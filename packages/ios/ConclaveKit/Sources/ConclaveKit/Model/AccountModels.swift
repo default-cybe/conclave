@@ -27,6 +27,8 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
     public var starter: AccountStarter?
     /// The models this plan serves (the starter's model picker).
     public var models: [PlanModel] = []
+    /// An API key's provider id (anthropic, zai).
+    public var provider: String?
 
     public init(id: String, label: String = "", vendor: String = "", vendorName: String = "", kind: String = "api", enabled: Bool = true, state: String = "ready") {
         self.id = id
@@ -41,7 +43,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         gone = false
     }
 
-    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models }
+    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models, provider }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -61,6 +63,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         prefix = try? c.opt(.prefix)
         starter = try? c.opt(.starter)
         models = (try? c.or(.models, [PlanModel]())) ?? []
+        provider = try? c.opt(.provider)
     }
 }
 
@@ -113,6 +116,44 @@ public struct AccountStarter: Sendable, Hashable, Decodable {
         until = try? c.opt(.until)
         reason = try? c.opt(.reason)
         failures = try? c.opt(.failures)
+    }
+}
+
+/// Settings > When a model refuses (web settings/refusal.tsx, lib/accounts.ts refusalMarkedLine).
+public enum RefusalWords {
+    private static let makers: [(String, String)] = [
+        ("claude", "anthropic"), ("gpt|(^|/)o\\d|codex", "openai"), ("gemini|gemma", "gemini"), ("glm", "zai"), ("muse", "meta"),
+        ("deepseek", "deepseek"), ("kimi|moonshot", "moonshot"), ("qwen", "qwen"), ("mistral|codestral|devstral", "mistral"), ("grok", "xai"),
+    ]
+
+    /// The vendor an account serves for a model ref (makerOf on the part after the provider; google is gemini).
+    public static func vendor(_ ref: String) -> String? {
+        let id = (ref.firstIndex(of: "/").map { String(ref[ref.index(after: $0)...]) } ?? ref).lowercased()
+        return makers.first { id.range(of: $0.0, options: .regularExpression) != nil }?.1
+    }
+
+    /// What a step with no account runs on, and why (defaultRoute).
+    public static func route(_ ref: String, _ accounts: [PlanAccount]) -> (String, String) {
+        let provider = ref.firstIndex(of: "/").map { String(ref[..<$0]) } ?? ""
+        if provider.isEmpty || provider == "cliproxy" { return ("Your order", "The first account in Accounts that has it") }
+        let name = ModelRefs.providerName(provider)
+        return (accounts.first { $0.kind == "api" && $0.provider == provider }?.label ?? "\(name) API key", "Runs on \(name)'s own key, not a plan")
+    }
+
+    /// The plans and keys marked "Use when a model refuses", tried first; or how to mark one.
+    public static func markedLine(_ s: AccountsStatus?) -> String {
+        let marked = (s?.accounts ?? []).filter(\.refusal)
+        if marked.isEmpty { return "No plan or key is marked yet. Turn on Use when a model refuses on one in Plan order and limits, and a refused reply is tried there first, same model, before this list." }
+        let rank = { (a: PlanAccount) in s?.routes.first { $0.vendor == a.vendor && $0.match == nil }?.order.firstIndex(of: a.id) ?? 0 }
+        var vendors: [String] = []
+        for a in marked where !vendors.contains(a.vendor) { vendors.append(a.vendor) }
+        let parts = vendors.map { v -> String in
+            let list = marked.filter { $0.vendor == v }.sorted { rank($0) < rank($1) }
+            let names = list.map { $0.kind == "subscription" ? ($0.prefix ?? $0.label) : $0.label }
+            let joined = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
+            return "\(joined) on \(list[0].vendorName)"
+        }
+        return "Tried first: \(parts.joined(separator: "; "))."
     }
 }
 

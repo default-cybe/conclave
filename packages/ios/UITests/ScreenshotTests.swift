@@ -205,6 +205,7 @@ final class ScreenshotTests: XCTestCase {
     /// Settings scrolled to the GitHub, Logs and Browser rows (the last of the v0.4.112 hub rows).
     @MainActor func testHubRowsLight() throws { try settingsAt("hubrows", "light", "Profile folder") }
     @MainActor func testSecRolesLight() throws { try settingsAt("secroles", "light", "Use its own") }
+    @MainActor func testRefusalOrderLight() throws { try settingsAt("refusalorder", "light", "Tried first: Z.ai on GLM.") }
     @MainActor func testPrivacyLight() throws { try settingsAt("privacy", "light", "Lock with Face ID") }
     @MainActor func testPrivacyDark() throws { try settingsAt("privacy", "dark", "Lock with Face ID") }
     @MainActor func testMoveToCodeLight() throws { try moveToCode("light") }

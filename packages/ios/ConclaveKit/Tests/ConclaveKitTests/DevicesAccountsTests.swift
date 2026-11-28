@@ -19,6 +19,22 @@ struct DevicesAccountsTests {
         #expect(AccountWords.starterLine(s, now: 0).0 == "Waiting for the first usage read.")
     }
 
+    // web settings/refusal.tsx vendorOfRef and lib/accounts.ts refusalMarkedLine
+    @Test func refusalVendorsAndTheMarkedLine() {
+        #expect(RefusalWords.vendor("cliproxy/claude-opus-5-5") == "anthropic")
+        #expect(RefusalWords.vendor("openai/gpt-5.5") == "openai")
+        #expect(RefusalWords.vendor("google/gemini-3-pro") == "gemini")
+        #expect(RefusalWords.vendor("zai/glm-5") == "zai")
+        #expect(RefusalWords.route("cliproxy/claude-opus-5-5", []).0 == "Your order")
+        #expect(RefusalWords.markedLine(AccountsStatus()).hasPrefix("No plan or key is marked yet."))
+        var a = PlanAccount(id: "sub:a", label: "personal", vendor: "anthropic", vendorName: "Claude", kind: "subscription")
+        a.refusal = true
+        a.prefix = "kai"
+        var b = PlanAccount(id: "api:zai", label: "Z.ai", vendor: "zai", vendorName: "GLM")
+        b.refusal = true
+        #expect(RefusalWords.markedLine(AccountsStatus(accounts: [a, b])) == "Tried first: kai on Claude; Z.ai on GLM.")
+    }
+
     @Test func renameSendsTheNameAndReadsTheDevice() async throws {
         let hub = MockHub()
         hub.enqueue(#"{"id":"mac-1","name":"Studio","online":true,"roots":[],"createdAt":1}"#)

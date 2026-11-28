@@ -14,6 +14,8 @@ struct HubSettingsSections: View {
     @State private var editingPassword = false
     @State private var newPassword = ""
     @State private var line: String?
+    /// Plans and keys, for the refusal order's account menus.
+    @State private var accounts: AccountsStatus?
 
     var body: some View {
         Group {
@@ -159,11 +161,12 @@ struct HubSettingsSections: View {
             if roles.isEmpty { CardRow("Roles", "No sec-* roles are installed") }
             ForEach(roles) { a in role(c, a) }
         }
-        // web settings/refusal.tsx: the switches; the model order stays on the web
-        CardSection(title: "When a model refuses", note: "The order of models to try is set on the web: Settings, When a model refuses.") {
+        // web settings/refusal.tsx: the switches, then the order of models to try (models.refusalFallback.entries)
+        CardSection(title: "When a model refuses", note: RefusalWords.markedLine(accounts)) {
             toggle(c, "Try the next model on its own", "models.refusalFallback.enabled", def: false, help: "Off: a refused reply shows Try the next model instead.")
             toggle(c, "Stay on the model that answered", "models.refusalFallback.stay", def: false, help: "Off: the next message goes to the chat's own model again.")
         }
+        refusalOrder(c)
         // which notices the hub sends (notifications.on; web NOTIFY_EVENTS, every one on by default)
         CardSection(title: "Notifications", note: "The hub sends them to your devices. While you use Conclave on another device, the hub holds the rest.") {
             ForEach([("approvalNeeded", "Approvals and questions"), ("errors", "Failures"), ("stuck", "Stuck sessions"), ("fileConflict", "File conflicts"),
@@ -186,6 +189,76 @@ struct HubSettingsSections: View {
             Toggle(label, isOn: Binding(get: { ConfigPath.value(c, path)?.bool ?? def }, set: { v in Task { await set(path, .bool(v)) } }))
                 .labelsHidden().tint(Tone.signal)
         }
+    }
+
+    /// The refusal order: each step a model and, optionally, the plan or key that runs it; up, down, remove, Add a model.
+    private func refusalOrder(_ c: JSONValue) -> some View {
+        let entries = ConfigPath.value(c, "models.refusalFallback.entries")?.array ?? []
+        let write: ([JSONValue]) -> Void = { list in _ = Task { await set("models.refusalFallback.entries", .array(list)) } }
+        return CardSection(title: "Order", note: "First tried first, after the marked plans and keys. Pick an account to keep a step on that plan or key.") {
+            if entries.isEmpty {
+                Text("No models yet. Add the ones to try when a model refuses, in order.").font(.sans(13)).foregroundStyle(Tone.fg3).padding(14)
+            }
+            ForEach(Array(entries.enumerated()), id: \.offset) { i, e in
+                let ref = e["model"]?.string ?? ""
+                let account = e["account"]?.string
+                let vendor = RefusalWords.vendor(ref)
+                let mine = (accounts?.accounts ?? []).filter { $0.vendor == vendor }
+                let entry: (String, String?) -> JSONValue = { m, a in
+                    var o: JSONObject = ["model": .string(m)]
+                    if let a { o["account"] = .string(a) }
+                    return .object(o)
+                }
+                let moved = { (by: Int) -> [JSONValue] in var l = entries; l.swapAt(i, i + by); return l }
+                HStack(spacing: 8) {
+                    Text("\(i + 1)").font(.mono(12.5)).foregroundStyle(Tone.fg3).frame(width: 16, alignment: .trailing)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { stepMenus(i, ref, account, mine, entries, entry, write, vendor) }
+                        VStack(alignment: .leading, spacing: 6) { stepMenus(i, ref, account, mine, entries, entry, write, vendor) }
+                    }
+                    Spacer(minLength: 4)
+                    Button { write(moved(-1)) } label: { Image(systemName: "chevron.up").frame(width: 32, height: 32) }
+                        .buttonStyle(QuietPress()).disabled(i == 0).opacity(i == 0 ? 0.3 : 1).accessibilityLabel("Move up")
+                    Button { write(moved(1)) } label: { Image(systemName: "chevron.down").frame(width: 32, height: 32) }
+                        .buttonStyle(QuietPress()).disabled(i == entries.count - 1).opacity(i == entries.count - 1 ? 0.3 : 1).accessibilityLabel("Move down")
+                    Button { write(entries.enumerated().filter { $0.offset != i }.map(\.element)) } label: { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                        .buttonStyle(QuietPress()).accessibilityLabel("Remove")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            HStack {
+                modelMenu(nil, empty: "Add a model", label: "Add a model") { m in if let m { write(entries + [.object(["model": .string(m)])]) } }
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+    }
+
+    /// A step's model and account menus.
+    @ViewBuilder private func stepMenus(_ i: Int, _ ref: String, _ account: String?, _ mine: [PlanAccount], _ entries: [JSONValue],
+                                        _ entry: @escaping (String, String?) -> JSONValue, _ write: @escaping ([JSONValue]) -> Void, _ vendor: String?) -> some View {
+        let replace = { (v: JSONValue) in var l = entries; l[i] = v; write(l) }
+        modelMenu(ref, empty: "Pick a model", label: "Step \(i + 1) model") { m in
+            // the account stays only when the new model is the same vendor's
+            if let m { replace(entry(m, RefusalWords.vendor(m) == vendor ? account : nil)) }
+        }
+        Menu {
+            Button(RefusalWords.route(ref, accounts?.accounts ?? []).0) { replace(entry(ref, nil)) }
+            ForEach(mine) { a in
+                Button { replace(entry(ref, a.id)) } label: {
+                    Text(a.label + " · " + (a.kind == "api" ? "API key" : a.plan.map { "\(a.vendorName) \($0)" } ?? "Plan") + (a.prefix.map { " · ids as \($0)/" } ?? ""))
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(account.map { id in mine.first { $0.id == id }?.label ?? "\(id) (not found)" } ?? RefusalWords.route(ref, accounts?.accounts ?? []).0)
+                    .font(.sans(13, .medium)).foregroundStyle(account == nil ? Tone.fg3 : Tone.fg).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tone.fg3)
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .panel(.clear, radius: Radius.r2, border: Tone.rule2)
+        }
+        .accessibilityLabel("Step \(i + 1) account")
     }
 
     /// One sec-* role: its model and fallback, or Use its own (security.roles.<name> = null).
@@ -274,6 +347,7 @@ struct HubSettingsSections: View {
         // both answer only the owner; a miss leaves the row out, never an error
         update = try? await hub.client.hubUpdate()
         password = try? await hub.client.passwordStatus()
+        accounts = try? await hub.client.accounts()
     }
 
     private func apply(_ version: String) async {
