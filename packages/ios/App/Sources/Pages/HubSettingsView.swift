@@ -237,21 +237,21 @@ struct HubSettingsSections: View {
     /// A step's model and account menus.
     @ViewBuilder private func stepMenus(_ i: Int, _ ref: String, _ account: String?, _ mine: [PlanAccount], _ entries: [JSONValue],
                                         _ entry: @escaping (String, String?) -> JSONValue, _ write: @escaping ([JSONValue]) -> Void, _ vendor: String?) -> some View {
-        let replace = { (v: JSONValue) in var l = entries; l[i] = v; write(l) }
+        let replace: (JSONValue) -> Void = { v in var l = entries; l[i] = v; write(l) }
+        let route: String = RefusalWords.route(ref, accounts?.accounts ?? []).0
+        let picked: String = account.map { id in mine.first { $0.id == id }?.label ?? "\(id) (not found)" } ?? route
         modelMenu(ref, empty: "Pick a model", label: "Step \(i + 1) model") { m in
             // the account stays only when the new model is the same vendor's
             if let m { replace(entry(m, RefusalWords.vendor(m) == vendor ? account : nil)) }
         }
         Menu {
-            Button(RefusalWords.route(ref, accounts?.accounts ?? []).0) { replace(entry(ref, nil)) }
+            Button(route) { replace(entry(ref, nil)) }
             ForEach(mine) { a in
-                Button { replace(entry(ref, a.id)) } label: {
-                    Text(a.label + " · " + (a.kind == "api" ? "API key" : a.plan.map { "\(a.vendorName) \($0)" } ?? "Plan") + (a.prefix.map { " · ids as \($0)/" } ?? ""))
-                }
+                Button(Self.accountWords(a)) { replace(entry(ref, a.id)) }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(account.map { id in mine.first { $0.id == id }?.label ?? "\(id) (not found)" } ?? RefusalWords.route(ref, accounts?.accounts ?? []).0)
+                Text(picked)
                     .font(.sans(13, .medium)).foregroundStyle(account == nil ? Tone.fg3 : Tone.fg).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tone.fg3)
             }
@@ -259,6 +259,14 @@ struct HubSettingsSections: View {
             .panel(.clear, radius: Radius.r2, border: Tone.rule2)
         }
         .accessibilityLabel("Step \(i + 1) account")
+    }
+
+    /// "personal · Claude Max 20x · ids as kai/": an account in the step's menu.
+    private static func accountWords(_ a: PlanAccount) -> String {
+        var kind = "API key"
+        if a.kind != "api" { kind = a.plan.map { p in "\(a.vendorName) \(p)" } ?? "Plan" }
+        let ids: String = a.prefix.map { " · ids as \($0)/" } ?? ""
+        return "\(a.label) · \(kind)\(ids)"
     }
 
     /// One sec-* role: its model and fallback, or Use its own (security.roles.<name> = null).
