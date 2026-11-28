@@ -4,7 +4,8 @@ import SwiftUI
 /// Settings > Plan order and limits (web settings/accounts.tsx): each vendor's accounts in the order
 /// calls take them, the first first; the next takes over when one is at a limit, resting or paused.
 /// Move up or down, Pause or Resume, Try now, "Use when a model refuses", Remove a gone sign-in.
-/// Owner only. Budgets, window starters and per-model orders stay on the web for now.
+/// A plan row also has its short name and, on a plan with a 5-hour window, the window starter.
+/// Owner only. Budgets and per-model orders stay on the web for now.
 struct AccountsView: View {
     let hub: HubModel
     let back: () -> Void
@@ -12,6 +13,13 @@ struct AccountsView: View {
     @State private var busy: String?
     @State private var line: String?
     @State private var error: String?
+    /// Short names being typed, by account id.
+    @State private var names: [String: String] = [:]
+    @State private var nameError: [String: String] = [:]
+    /// The plan whose starter is being turned on (the once-only note) or changed.
+    @State private var noting: PlanAccount?
+    @State private var changing: PlanAccount?
+    @AppStorage("starter.noted") private var noted = false
 
     var body: some View {
         Page(title: "Plan order and limits", sub: "Which plan or key takes a call") {
@@ -37,6 +45,69 @@ struct AccountsView: View {
             }
         }
         .task { await load() }
+        .alert("Window starter", isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), presenting: noting) { a in
+            Button("Turn on") { noted = true; Task { await starter(a, ["enabled": .bool(true)], "Window starter is on for \(a.label).") } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text(AccountWords.starterNote) }
+        .sheet(item: $changing) { a in StarterSheet(account: a) { patch in await starter(a, patch, nil) } }
+    }
+
+    private func starter(_ a: PlanAccount, _ patch: JSONObject, _ done: String?) async {
+        await run(a.id, done) { try await hub.client.updateAccount(a.id, ["starter": .object(patch)]) }
+    }
+
+    /// Short name and window starter under a plan (web settings/shortname.tsx, starter.tsx).
+    @ViewBuilder private func extras(_ a: PlanAccount) -> some View {
+        // shortcut: a key plan with usage windows (Z.ai) stands in for the web's `a.subscription`; decode that field if a key plan shows it wrongly
+        if let s = a.starter, a.kind == "subscription" || !a.windows.isEmpty {
+            let line = AccountWords.starterLine(s, now: Int64(Date().timeIntervalSince1970 * 1000))
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Window starter").font(.sans(13, .medium)).foregroundStyle(Tone.fg)
+                    Text("Start the next 5-hour window automatically: one tiny request right after each reset.").font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                    if s.enabled, !line.0.isEmpty { Text(line.0).font(.sans(12.5)).foregroundStyle(stateColor(line.1)).fixedSize(horizontal: false, vertical: true) }
+                    if s.enabled {
+                        HStack(spacing: 10) {
+                            Text([s.model ?? s.autoModel.map { "\($0.split(separator: "/").last ?? ""), the cheapest" }, "\(s.start) to \(s.end)", s.tz].compactMap { $0 }.joined(separator: " · "))
+                                .font(.sans(12)).foregroundStyle(Tone.fg3)
+                            Button("Change") { changing = a }.buttonStyle(CVButton(look: .quiet, height: 26))
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Toggle("Start the next 5-hour window automatically", isOn: Binding(get: { s.enabled }, set: { v in
+                    if v, !noted { noting = a } else { Task { await starter(a, ["enabled": .bool(v)], nil) } }
+                })).labelsHidden().tint(Tone.signal).disabled(busy != nil)
+            }
+        }
+        if a.kind == "subscription" {
+            let saved = a.prefix ?? ""
+            let value = names[a.id] ?? saved
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Short name").font(.sans(13, .medium)).foregroundStyle(Tone.fg)
+                Text(a.prefix.map { "Ids also as \($0)/, so Conclave can pick this plan. Empty removes it." } ?? "Lets Conclave pick this plan (Refusal fallback, Window starter).")
+                    .font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    TextField("neu", text: Binding(get: { value }, set: { names[a.id] = String($0.lowercased().prefix(24)) }))
+                        .font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(.horizontal, 10).frame(height: 32).panel(Tone.sunk, radius: Radius.r2, border: nameError[a.id] == nil ? Tone.rule2 : Tone.fault)
+                        .frame(maxWidth: 200).accessibilityLabel("Short name for \(a.label)")
+                        .onSubmit { Task { await saveName(a, value) } }
+                    Button("Save") { Task { await saveName(a, value) } }.buttonStyle(CVButton(look: .outline, height: 32))
+                        .disabled(value.trimmingCharacters(in: .whitespaces) == saved || busy != nil)
+                }
+                if let e = nameError[a.id] { Text(e).font(.sans(12)).foregroundStyle(Tone.fault) }
+            }
+        }
+    }
+
+    private func saveName(_ a: PlanAccount, _ value: String) async {
+        let name = value.trimmingCharacters(in: .whitespaces).lowercased()
+        let taken = (status?.accounts ?? []).filter { $0.id != a.id }.compactMap(\.prefix)
+        if let p = AccountWords.prefixProblem(name, taken: taken) { nameError[a.id] = p; return }
+        nameError[a.id] = nil
+        await run(a.id, name.isEmpty ? "\(a.label) has no short name now." : "\(a.label) has the short name \(name).") { try await hub.client.setAccountPrefix(a.id, name) }
+        names[a.id] = nil
     }
 
     private func row(_ a: PlanAccount, rank: Int, order: [String], vendor: String) -> some View {
@@ -53,6 +124,7 @@ struct AccountsView: View {
                     Text(w.0).font(.sans(12.5)).foregroundStyle(stateColor(w.1)).fixedSize()
                 }
                 if !sub.isEmpty { Text(sub).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
+                extras(a).padding(.top, 8)
             }
             Spacer(minLength: 8)
             if busy == a.id { ProgressView().controlSize(.small) }
@@ -110,5 +182,72 @@ struct AccountsView: View {
         case .warn: Tone.warn
         case .fault: Tone.fault
         }
+    }
+}
+
+/// Change a window starter (web settings/starter.tsx StarterDialog): model, hours on the half hour, time zone.
+private struct StarterSheet: View {
+    let account: PlanAccount
+    let save: (JSONObject) async -> Void
+    @State private var model = ""
+    @State private var start = "00:00"
+    @State private var end = "23:30"
+    @State private var tz = ""
+    @State private var error: String?
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var s: AccountStarter { account.starter ?? AccountStarter() }
+    /// Every half hour, plus the saved hours when they are off the half hour.
+    private var times: [String] {
+        let all = (0..<48).map { String(format: "%02d:%02d", $0 / 2, ($0 % 2) * 30) }
+        return Array(Set(all + [s.start, s.end])).sorted()
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Window starter for \(account.label)").font(.sans(18, .semibold)).foregroundStyle(Tone.fg)
+                    Spacer()
+                    Button("Cancel") { dismiss() }.buttonStyle(CVButton(look: .quiet))
+                }
+                Text("Right after the 5-hour window resets, it asks for OK, with no tools and at most 4 tokens, so the next window starts at once.")
+                    .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+                CardSection(title: "Starter") {
+                    CardRow(label: "Model", detail: "The cheapest one the plan offers is enough.") {
+                        Picker("Model", selection: $model) {
+                            Text(s.autoModel.map { "Cheapest: \($0.split(separator: "/").last ?? "")" } ?? "Cheapest").tag("")
+                            ForEach(account.models) { m in Text(m.name).tag(m.id) }
+                        }.tint(Tone.fg)
+                    }
+                    CardRow(label: "From") { Picker("From", selection: $start) { ForEach(times, id: \.self) { Text($0).tag($0) } }.tint(Tone.fg) }
+                    CardRow(label: "Until", detail: "A reset later than this waits for the start the next day.") {
+                        Picker("Until", selection: $end) { ForEach(times, id: \.self) { Text($0).tag($0) } }.tint(Tone.fg)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Time zone").font(.sans(14)).foregroundStyle(Tone.fg)
+                        TextField(s.zone, text: $tz).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .padding(.horizontal, 10).frame(height: 34).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule2)
+                        Text("A name like Europe/Berlin. Empty uses yours: \(s.zone).").font(.sans(12)).foregroundStyle(Tone.fg3)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                if let error { Text(error).font(.sans(13)).foregroundStyle(Tone.fault) }
+                Button(saving ? "Saving…" : "Save") {
+                    guard start != end else { error = "The hours need a start and an end that differ."; return }
+                    Task {
+                        saving = true
+                        await save(["model": .string(model), "start": .string(start), "end": .string(end), "tz": .string(tz.trimmingCharacters(in: .whitespaces))])
+                        saving = false
+                        dismiss()
+                    }
+                }
+                .buttonStyle(CVButton(look: .solid, height: 40, full: true)).disabled(saving)
+            }
+            .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .background(Tone.bg.ignoresSafeArea())
+        .onAppear { model = s.model ?? ""; start = s.start; end = s.end; tz = s.tz ?? "" }
     }
 }

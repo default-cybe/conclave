@@ -6,6 +6,19 @@ import Testing
 // account list's pure rules (Logic/Accounts.swift). Android has no account switching to port.
 
 struct DevicesAccountsTests {
+    // core accounts/prefix.ts prefixProblem and web lib/accounts.ts starterLine
+    @Test func shortNamesAndTheStarterLine() {
+        #expect(AccountWords.prefixProblem("", taken: ["kai"]) == nil)
+        #expect(AccountWords.prefixProblem("neu", taken: ["kai"]) == nil)
+        #expect(AccountWords.prefixProblem("Neu Work", taken: []) == "Use 1 to 24 lowercase letters, digits and dashes.")
+        #expect(AccountWords.prefixProblem("kai", taken: ["KAI"]) == "Another plan already has the short name kai.")
+        #expect(AccountWords.starterLine(AccountStarter(enabled: false, state: "scheduled"), now: 0).0.isEmpty)
+        #expect(AccountWords.starterLine(AccountStarter(enabled: true, state: "checking"), now: 0).1 == .live)
+        var s = AccountStarter(enabled: true, state: "waiting")
+        s.reason = "No usage read yet"
+        #expect(AccountWords.starterLine(s, now: 0).0 == "Waiting for the first usage read.")
+    }
+
     @Test func renameSendsTheNameAndReadsTheDevice() async throws {
         let hub = MockHub()
         hub.enqueue(#"{"id":"mac-1","name":"Studio","online":true,"roots":[],"createdAt":1}"#)

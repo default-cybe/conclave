@@ -125,6 +125,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testRemoteLight() throws { try page("remote", "light", ["-openPage", "remote"]) { Self.text($0, "Wi-Fi 192.168.1.20") } }
     @MainActor func testPeopleLight() throws { try page("people", "light", ["-openPage", "people"]) { Self.text($0, "Sam Lee") } }
     @MainActor func testAccountsLight() throws { try page("accounts", "light", ["-openPage", "accounts"]) { Self.text($0, "At its limit") } }
+    @MainActor func testAccountsDark() throws { try page("accounts", "dark", ["-openPage", "accounts"]) { Self.text($0, "Window starter") } }
     @MainActor func testSecretsLight() throws { try page("secrets", "light", ["-openPage", "secrets"]) { Self.text($0, "github-token") } }
     @MainActor func testHubSettingsLight() throws { try hubSettings("light") }
     @MainActor func testHubSettingsDark() throws { try hubSettings("dark") }

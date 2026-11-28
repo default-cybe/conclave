@@ -21,6 +21,12 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
     /// "Use when a model refuses".
     public var refusal: Bool
     public var gone: Bool
+    /// Its short name (CLIProxyAPI prefix): its models also read <prefix>/model.
+    public var prefix: String?
+    /// The window starter, on plans with a 5-hour window.
+    public var starter: AccountStarter?
+    /// The models this plan serves (the starter's model picker).
+    public var models: [PlanModel] = []
 
     public init(id: String, label: String = "", vendor: String = "", vendorName: String = "", kind: String = "api", enabled: Bool = true, state: String = "ready") {
         self.id = id
@@ -35,7 +41,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         gone = false
     }
 
-    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone }
+    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -52,6 +58,61 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         windows = (try? c.or(.windows, [LimitWindow]())) ?? []
         refusal = try c.or(.refusal, false)
         gone = try c.or(.gone, false)
+        prefix = try? c.opt(.prefix)
+        starter = try? c.opt(.starter)
+        models = (try? c.or(.models, [PlanModel]())) ?? []
+    }
+}
+
+public struct PlanModel: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    public var name: String
+    private enum K: String, CodingKey { case id, name }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.or(.name, id)
+    }
+}
+
+/// A plan's window starter (core client/accounts.ts StarterDto): one tiny request right after each reset.
+public struct AccountStarter: Sendable, Hashable, Decodable {
+    public var enabled = false
+    public var model: String?
+    public var start = "00:00"
+    public var end = "23:30"
+    public var tz: String?
+    public var zone = ""
+    public var autoModel: String?
+    /// scheduled, checking, stopped, paused, never, setup or waiting
+    public var state = "waiting"
+    public var nextAt: Int64?
+    public var startedAt: Int64?
+    public var until: Int64?
+    public var reason: String?
+    public var failures: Int?
+
+    public init(enabled: Bool = false, state: String = "waiting") {
+        self.enabled = enabled
+        self.state = state
+    }
+
+    private enum K: String, CodingKey { case enabled, model, start, end, tz, zone, autoModel, state, nextAt, startedAt, until, reason, failures }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        enabled = try c.or(.enabled, false)
+        model = try? c.opt(.model)
+        start = try c.or(.start, "00:00")
+        end = try c.or(.end, "23:30")
+        tz = try? c.opt(.tz)
+        zone = try c.or(.zone, "")
+        autoModel = try? c.opt(.autoModel)
+        state = try c.or(.state, "waiting")
+        nextAt = try? c.opt(.nextAt)
+        startedAt = try? c.opt(.startedAt)
+        until = try? c.opt(.until)
+        reason = try? c.opt(.reason)
+        failures = try? c.opt(.failures)
     }
 }
 
@@ -116,6 +177,42 @@ public enum AccountWords {
         }
     }
 
+    /// core accounts/prefix.ts prefixProblem: nil when the short name can be used; empty removes it.
+    public static func prefixProblem(_ name: String, taken: [String]) -> String? {
+        if name.isEmpty { return nil }
+        let ok = name.count <= 24 && name.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-").contains($0) }
+        if !ok { return "Use 1 to 24 lowercase letters, digits and dashes." }
+        return taken.contains { $0.lowercased() == name } ? "Another plan already has the short name \(name)." : nil
+    }
+
+    public static let starterNote = "Some providers limit automated use of subscription accounts. This sends one tiny request per window. Use at your own risk."
+
+    /// web lib/accounts.ts starterLine: what the starter is doing now, and its tone. Empty when off.
+    public static func starterLine(_ s: AccountStarter?, now: Int64) -> (String, Providers.Tone) {
+        guard let s, s.enabled else { return ("", .dim) }
+        let at = { (ts: Int64) in Date(timeIntervalSince1970: Double(ts) / 1000).formatted(date: .omitted, time: .shortened) }
+        switch s.state {
+        case "scheduled":
+            if (s.failures ?? 0) > 0 { return ("Failed: \((s.reason ?? "error").lowercased()). Next try \(s.nextAt.map(at) ?? "soon").", .warn) }
+            let next = s.nextAt.map { $0 <= now ? "Starting now." : "Next start \(at($0))." }
+            return ([next, s.startedAt.map { "Started \(at($0))." }].compactMap { $0 }.joined(separator: " "), .ok)
+        case "checking": return ("Sent its request. Checking that the window started.", .live)
+        case "stopped": return ("Stopped until \(s.until.map(at) ?? "tomorrow"): \(s.reason ?? "error").", .fault)
+        case "paused": return ("Paused: weekly limit used up" + (s.until.map { " until \(at($0))" } ?? "") + ".", .warn)
+        case "never": return ("This plan has no 5-hour window, so there is nothing to start.", .dim)
+        case "setup":
+            switch s.reason {
+            case "Cannot pin a request to it": return ("Cannot reach this account alone. Give it a short name below.", .warn)
+            case "Pick a model": return ("No model to ask. Pick one.", .warn)
+            default: return ("\(s.reason ?? "Cannot run as set").", .warn)
+            }
+        default:
+            if s.reason == "No usage read yet" { return ("Waiting for the first usage read.", .dim) }
+            if s.reason == "Account paused" { return ("Waits while the account is paused.", .dim) }
+            return ("Waiting: \(s.reason ?? "not signed in").", .dim)
+        }
+    }
+
     /// The vendors' default orders, each with its accounts in order; accounts the route leaves out go last.
     public static func vendorOrders(_ s: AccountsStatus) -> [(AccountRoute, [PlanAccount])] {
         let byId = Dictionary(s.accounts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -149,6 +246,11 @@ extension ConclaveClient {
     /// PATCH /api/accounts/:id with `enabled` or `refusal`.
     public func updateAccount(_ id: String, _ patch: JSONObject) async throws -> AccountsStatus {
         try await send("PATCH", ["api", "accounts", id], JSONValue.object(patch))
+    }
+
+    /// PUT /api/accounts/:id/prefix: the short name; empty removes it.
+    public func setAccountPrefix(_ id: String, _ prefix: String) async throws -> AccountsStatus {
+        try await send("PUT", ["api", "accounts", id, "prefix"], JSONValue.object(["prefix": .string(prefix)]))
     }
 
     public func tryAccountNow(_ id: String) async throws -> AccountsStatus { try await call("POST", ["api", "accounts", id, "try"]) }
