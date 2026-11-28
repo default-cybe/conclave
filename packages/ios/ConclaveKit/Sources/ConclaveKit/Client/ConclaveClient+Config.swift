@@ -45,6 +45,14 @@ public struct PasswordStatus: Sendable, Hashable, Decodable {
     }
 }
 
+/// models.hidden (web defaults.tsx hiddenList): one model ref or glob per line, blanks and repeats dropped.
+public enum HiddenModels {
+    public static func list(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+}
+
 /// The workflow caps of Settings > Workflows (core config/schema.ts WORKFLOW_LIMITS, workflows/limits.ts DEFAULTS).
 public enum WorkflowCaps {
     public struct Row: Sendable, Hashable {

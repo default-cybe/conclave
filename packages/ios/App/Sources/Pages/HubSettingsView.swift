@@ -57,6 +57,12 @@ struct HubSettingsSections: View {
             model(c, "Smart", "models.tiers.smart", help: "Most subagent work. Empty: the session's own model.", empty: "Session's model", clears: true)
             model(c, "Deep", "models.tiers.deep", help: "Hard reasoning and reviews. Empty: the strongest model you have set up.", empty: "Picked by the hub", clears: true)
         }
+        CardSection(title: "Hidden models") {
+            TextRow(label: "Hidden models", help: "One model or pattern per line, * matches anything (cliproxy/glm-*). Pickers leave them out and no tier, fallback, agent or workflow uses them.",
+                    placeholder: "cliproxy/glm-*", mono: true, saved: (ConfigPath.value(c, "models.hidden")?.arrayStrings ?? []).joined(separator: "\n")) { text in
+                await set("models.hidden", .array(HiddenModels.list(text).map(JSONValue.string)))
+            }
+        }
         CardSection(title: "Per conversation") {
             toggle(c, "Same model for all work", "models.sameModel", def: false, help: "New chats and sessions start with Delegate, Task and workflow agents on the conversation's model. Each one can still turn it off in the model picker.")
         }
@@ -65,6 +71,13 @@ struct HubSettingsSections: View {
             toggle(c, "Wait if the reset is under 5 minutes", "limits.waitShortResets", def: true, help: "A long chat waits for a reset that close instead of switching, since the new model would read the whole chat again with no cache.")
             NumberRow(label: "Offer a handover over", unit: "tokens", help: "A model switch in a chat this long shows its price first and offers a short handover next to the full history. 0 never offers it.",
                       saved: ConfigPath.value(c, "context.switchBriefAt")?.number ?? 50_000) { await set("context.switchBriefAt", .number($0)) }
+            TextRow(label: "Resume message", help: "What the session is told when it continues.", placeholder: "", mono: false,
+                    saved: ConfigPath.value(c, "limits.resumePrompt")?.string ?? "") { text in
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                // an empty message is not one the hub can send
+                guard !t.isEmpty else { return }
+                await set("limits.resumePrompt", .string(t))
+            }
         }
         CardSection(title: "Spend and time limits", note: "Each chat, routine run or subagent stops when it, and everything it starts, reaches one of these. Empty or 0: no limit. A routine's own limits in its editor win.") {
             ForEach([("session", "Each chat or session"), ("routine", "Each routine run"), ("subagent", "Each subagent")], id: \.0) { kind, label in
@@ -261,6 +274,39 @@ private struct RuleList: View {
 }
 
 /// A number setting as a row: label, help, and a box that saves on Return or when it loses focus.
+/// A text setting (web Textarea with Save and Undo changes): the buttons show once it differs from the hub's.
+private struct TextRow: View {
+    let label: String
+    let help: String
+    let placeholder: String
+    let mono: Bool
+    let saved: String
+    let save: (String) async -> Void
+    @State private var text: String?
+    @State private var busy = false
+
+    var body: some View {
+        let current = text ?? saved
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.sans(14)).foregroundStyle(Tone.fg)
+            Text(help).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+            TextField(placeholder, text: Binding(get: { current }, set: { text = $0 }), axis: .vertical)
+                .font(mono ? .mono(13) : .sans(14)).lineLimit(2...8)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 10).padding(.vertical, 8).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule2)
+                .accessibilityLabel(label)
+            if current != saved {
+                HStack(spacing: 8) {
+                    Button(busy ? "Saving" : "Save") { Task { busy = true; await save(current); busy = false; text = nil } }
+                        .buttonStyle(CVButton(look: .solid, height: 30)).disabled(busy)
+                    Button("Undo changes") { text = nil }.buttonStyle(CVButton(look: .quiet, height: 30))
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+}
+
 private struct NumberRow: View {
     let label: String
     let unit: String
