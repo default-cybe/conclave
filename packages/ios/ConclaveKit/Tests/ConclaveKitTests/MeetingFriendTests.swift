@@ -103,6 +103,15 @@ struct MeetingFriendTests {
         #expect(GatewayWords.snippet("codex", hub: "https://h", key: "k").1.contains("base_url = \"https://h/gw/openai/v1\""))
     }
 
+    // web settings/backup.tsx backupFileName, and the restore's summary
+    @Test func backupWords() throws {
+        let at = Date(timeIntervalSince1970: 1_764_300_000)
+        #expect(BackupWords.fileName(hub: "Kai's Hub!", at: at) == "conclave-backup-kai-s-hub-2025-11-28.json")
+        #expect(BackupWords.fileName(hub: "***", at: at) == "conclave-backup-hub-2025-11-28.json")
+        let r = try JSONDecoder().decode(RestoreResult.self, from: Data(#"{"config":true,"secrets":0,"restored":{"agents":0,"routines":1,"tasks":0,"memories":2,"sessions":1,"messages":0},"skipped":{"agents":0,"routines":0,"tasks":0,"memories":0,"sessions":0,"messages":0},"missingKeys":["zai"],"redacted":[]}"#.utf8))
+        #expect(BackupWords.result(r) == "Added 1 session, 2 memories, 1 routine. Settings merged in. Add keys for zai.")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

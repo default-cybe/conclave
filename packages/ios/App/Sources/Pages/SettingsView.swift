@@ -91,7 +91,10 @@ struct SettingsView: View {
             CardSection(title: "About") {
                 CardRow("App version", AppLogs.version)
                 CardRow("Hub version", info?.version.isEmpty == false ? info!.version : "…")
-                if me?.isMember == false { link("Hub updates", "The newest release, Update now, and automatic updates", .updates) }
+                if me?.isMember == false {
+                    link("Hub updates", "The newest release, Update now, and automatic updates", .updates)
+                    link("Backup and restore", "The hub's settings, memory and sessions as one file", .backup)
+                }
                 CardRow(label: "Updates", detail: "SideStore updates the app from the Conclave source.") {
                     Link("Check for updates", destination: Self.releaseURL).font(.sans(13, .medium)).foregroundStyle(Tone.signal)
                 }
