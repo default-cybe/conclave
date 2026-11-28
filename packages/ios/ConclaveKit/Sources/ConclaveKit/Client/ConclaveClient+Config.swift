@@ -12,6 +12,45 @@ extension ConclaveClient {
     public func patchConfig(_ patch: JSONValue) async throws {
         try await sendUnit("PATCH", ["api", "config"], patch)
     }
+
+    /// GET /api/update (owner only): the running hub, the newest release and `available`.
+    public func hubUpdate() async throws -> JSONValue { try await get(["api", "update"]) }
+
+    /// POST /api/update/apply (owner only): install `version` now; the hub restarts on its own.
+    public func applyHubUpdate(_ version: String) async throws -> JSONValue {
+        try await send("POST", ["api", "update", "apply"], JSONValue.object(["version": .string(version)]))
+    }
+
+    /// GET /api/auth/password: whether a hub password is set (a backup to pairing codes).
+    public func passwordStatus() async throws -> PasswordStatus { try await get(["api", "auth", "password"]) }
+
+    /// PUT /api/auth/password (owner only): 12 characters or more.
+    public func setHubPassword(_ password: String) async throws -> PasswordStatus {
+        try await send("PUT", ["api", "auth", "password"], JSONValue.object(["password": .string(password)]))
+    }
+
+    /// DELETE /api/auth/password (owner only): password sign-in off.
+    public func clearHubPassword() async throws -> PasswordStatus { try await call("DELETE", ["api", "auth", "password"]) }
+}
+
+public struct PasswordStatus: Sendable, Hashable, Decodable {
+    public var set = false
+    public var setAt: Int64?
+
+    private enum K: String, CodingKey { case set, setAt }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        set = try c.or(.set, false)
+        setAt = try? c.opt(.setAt)
+    }
+}
+
+/// The newest release when the hub can update to it (GET /api/update's `available` and `latest.version`).
+public enum HubUpdateWords {
+    public static func available(_ u: JSONValue?) -> String? {
+        guard u?["available"]?.bool == true, let v = u?["latest"]?["version"]?.string, !v.isEmpty else { return nil }
+        return v
+    }
 }
 
 public enum ConfigPath {

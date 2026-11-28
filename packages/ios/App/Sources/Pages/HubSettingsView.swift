@@ -9,6 +9,11 @@ struct HubSettingsSections: View {
     let hub: HubModel
     @State private var config: JSONValue?
     @State private var error: String?
+    @State private var update: JSONValue?
+    @State private var password: PasswordStatus?
+    @State private var editingPassword = false
+    @State private var newPassword = ""
+    @State private var line: String?
 
     var body: some View {
         Group {
@@ -25,6 +30,23 @@ struct HubSettingsSections: View {
 
     @ViewBuilder private func sections(_ c: JSONValue) -> some View {
         if let error { Text(error).font(.sans(12.5)).foregroundStyle(Tone.fault) }
+        // the hub itself: a new release to install and the password that backs up pairing codes
+        CardSection(title: "Hub", note: line) {
+            if let v = HubUpdateWords.available(update) {
+                CardRow(label: "Hub update available", detail: "Conclave \(v). Update now; the hub restarts on its own.") {
+                    Button("Update now") { Task { await apply(v) } }.buttonStyle(CVButton(look: .solid, height: 32))
+                }
+            }
+            CardRow(label: "Hub password", detail: password?.set == true ? "Set. Sign in with it when a code is out of reach." : "Not set") {
+                Button(password?.set == true ? "Change" : "Set") { newPassword = ""; editingPassword = true }.buttonStyle(CVButton(look: .outline, height: 32))
+            }
+        }
+        .alert("Hub password", isPresented: $editingPassword) {
+            SecureField("12 characters or more", text: $newPassword)
+            Button("Save") { Task { await setPassword() } }.disabled(newPassword.count < 12)
+            if password?.set == true { Button("Turn off", role: .destructive) { Task { await clearPassword() } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("A backup to pairing codes. 12 characters or more.") }
         CardSection(title: "New sessions") {
             model(c, "Small model", "smallModel", help: "Titles, summaries and memory notes. Pick something fast and cheap.", empty: "Not set")
             model(c, "Model that reads images", "models.vision", help: "Turns pictures and PDFs into text for a model that cannot see them, such as GLM. Empty: the first of the small and default models that can see.", empty: "Automatic", clears: true)
@@ -145,6 +167,30 @@ struct HubSettingsSections: View {
         } catch {
             if error is CancellationError { return }
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+        // both answer only the owner; a miss leaves the row out, never an error
+        update = try? await hub.client.hubUpdate()
+        password = try? await hub.client.passwordStatus()
+    }
+
+    private func apply(_ version: String) async {
+        do {
+            update = try await hub.client.applyHubUpdate(version)
+            line = "Updating to \(version). The hub restarts on its own; the app reconnects."
+        } catch { line = "Could not update. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
+
+    private func setPassword() async {
+        let pw = newPassword
+        newPassword = ""
+        do { password = try await hub.client.setHubPassword(pw); line = "Password saved." } catch {
+            line = "Not saved. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func clearPassword() async {
+        do { password = try await hub.client.clearHubPassword(); line = "Password sign-in is off." } catch {
+            line = "That did not work. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 

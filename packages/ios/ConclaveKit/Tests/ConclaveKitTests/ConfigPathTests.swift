@@ -41,6 +41,15 @@ struct ConfigPathTests {
         #expect(JSONValue.array([.string("a"), .number(1)]).arrayStrings == ["a"])
     }
 
+    @Test func hubUpdateAndPassword() throws {
+        let yes = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"available":true,"latest":{"version":"0.4.112"}}"#.utf8))
+        let no = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"available":false,"latest":{"version":"0.4.112"}}"#.utf8))
+        #expect(HubUpdateWords.available(yes) == "0.4.112")
+        #expect(HubUpdateWords.available(no) == nil)
+        #expect(HubUpdateWords.available(nil) == nil)
+        #expect(try JSONDecoder().decode(PasswordStatus.self, from: Data(#"{"set":true}"#.utf8)).set)
+    }
+
     @Test func remoteWords() throws {
         let s = try JSONDecoder().decode(RemoteStatus.self, from: Data(#"{"mode":"quick","state":"on","url":"https://a.trycloudflare.com","addresses":[{"url":"https://a.trycloudflare.com","kind":"quick","label":"Cloudflare"}],"lan":{"on":true,"listening":true}}"#.utf8))
         #expect(RemoteWords.state(s) == "On. Phones and computers reach the hub at https://a.trycloudflare.com.")

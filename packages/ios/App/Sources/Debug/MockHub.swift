@@ -90,6 +90,8 @@ enum MockHub {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"{"values":[{"name":"github-token","prefix":"ghp_","setAt":\#(now - 3 * 86_400_000)},{"name":"notion-key","prefix":"secr","setAt":\#(now - 7_200_000)},{"name":"telegram.bot","managedBy":"Settings > Notifications"}]}"#)
         }
+        if path == "/api/update" { return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112"}}"#) }
+        if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
         if path == "/api/map" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"{"at":\#(n),"live":true,"devices":[{"id":"local","name":"conclave","online":true},{"id":"d1","name":"MacBook","online":true}],"nodes":[{"id":"s2","kind":"session","title":"Fix login redirect after passkey","state":"running","agent":"coder","device":"local","startedAt":\#(n - 300000),"tool":{"name":"Running","target":"bun test auth"}},{"id":"s2a","kind":"subagent","title":"Explore auth flow","state":"running","device":"local","parentId":"s2","startedAt":\#(n - 100000)},{"id":"s3","kind":"session","title":"Backup script for PBS","state":"waiting","device":"d1","startedAt":\#(n - 900000)},{"id":"s1","kind":"chat","title":"Native iPad client plan","state":"idle","device":"local","startedAt":\#(n - 2000000)}]}"#)
