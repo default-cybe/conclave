@@ -24,6 +24,14 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     /// builtin, user, project, plugin, account or claude
     public var source = "user"
     public var plugin: String?
+    /// Tool names or patterns it may never use ("Never allowed").
+    public var disallowedTools: [String]?
+    /// MCP servers it may use; nil: every enabled one.
+    public var mcpServers: [String]?
+    /// false: no Conclave card in its prompt.
+    public var platformCard: Bool?
+    /// The file on the hub, for user and project agents.
+    public var path: String?
 
     public var id: String { name }
 
@@ -37,7 +45,7 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin
+        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin, disallowedTools, mcpServers, platformCard, path
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,6 +67,133 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
         thinking = try c.opt(.thinking)
         source = try c.or(.source, "user")
         plugin = try c.opt(.plugin)
+        disallowedTools = try c.opt(.disallowedTools)
+        mcpServers = try c.opt(.mcpServers)
+        platformCard = try c.opt(.platformCard)
+        path = try c.opt(.path)
+    }
+}
+
+/// The agent editor's rules (web features/agents AgentEditor.tsx, agentWords.tsx).
+public enum AgentEdit {
+    /// Built in, plugin, Claude Code and other CLIs' agents are files Conclave does not own.
+    public static func readOnly(_ a: AgentDef) -> Bool {
+        ["builtin", "plugin", "claude"].contains(a.source) || otherCli(a)
+    }
+
+    /// Codex, OpenCode, Gemini CLI and shared .agents files: "Copy to user" instead of Duplicate.
+    public static func otherCli(_ a: AgentDef) -> Bool { ["codex", "opencode", "gemini", "agents"].contains(a.source) }
+
+    /// Lowercase letters, numbers and dashes; nil when the name is fine.
+    public static func nameError(_ name: String, taken: [String]) -> String? {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if n.isEmpty { return "Give it a name." }
+        guard let f = n.unicodeScalars.first, CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789").contains(f),
+              n.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-").contains($0) }) else {
+            return "Use lowercase letters, numbers and dashes."
+        }
+        return taken.contains(n) ? "There is already an agent called \(n)." : nil
+    }
+
+    /// Where the file lives, in words (sourcePlace).
+    public static func place(_ a: AgentDef) -> String {
+        switch a.source {
+        case "builtin": "Built into Conclave"
+        case "user": "Your agents, " + (a.path ?? "~/.conclave/agents")
+        case "project": "This project, " + (a.path ?? ".conclave/agents")
+        case "account": "Your agents on this hub"
+        case "claude": "Claude Code, " + (a.path ?? "~/.claude/agents")
+        case "plugin": "Plugin " + (a.plugin ?? "")
+        default: a.path.map { "\(a.source), \($0)" } ?? a.source
+        }
+    }
+
+    /// PUT /api/agents/:name's body. The hub merges it over the file it has, so a cleared field goes as
+    /// null (toFrontmatter drops nulls) and every field the editor shows is sent.
+    public static func body(_ d: AgentDef, scope: String) -> JSONObject {
+        func list(_ v: [String]?) -> JSONValue { v.map { JSONValue.array($0.map(JSONValue.string)) } ?? .null }
+        func str(_ v: String?) -> JSONValue { v.flatMap { $0.isEmpty ? nil : JSONValue.string($0) } ?? .null }
+        return [
+            "name": .string(d.name.trimmingCharacters(in: .whitespaces)),
+            "description": .string(d.description),
+            "prompt": .string(d.prompt),
+            "model": str(d.model),
+            "thinking": str(d.thinking),
+            "mode": str(d.mode),
+            "device": str(d.device),
+            "permissionMode": str(d.permissionMode),
+            "memory": str(d.memory),
+            "tools": list(d.tools),
+            "disallowedTools": list(d.disallowedTools?.isEmpty == true ? nil : d.disallowedTools),
+            "skills": list(d.skills?.isEmpty == true ? nil : d.skills),
+            "mcpServers": list(d.mcpServers),
+            "untrusted": d.untrusted == true ? .bool(true) : .null,
+            "primary": .bool(d.primary != false),
+            "subagent": d.subagent == true ? .bool(true) : .null,
+            // only the off switch is written: on is the default
+            "platformCard": d.platformCard == false ? .bool(false) : .null,
+            "scope": .string(scope),
+        ]
+    }
+
+    /// Ticking a tool or server off a nil list ("every one") starts from all of them; ticking every one back is nil again.
+    public static func toggle(_ name: String, in current: [String]?, all: [String]) -> [String]? {
+        let cur = current ?? all
+        let next = cur.contains(name) ? cur.filter { $0 != name } : cur + [name]
+        return next.count == all.count && all.allSatisfy(next.contains) ? nil : next
+    }
+}
+
+/// GET /api/tools: a tool an agent may be given (core client ToolInfo).
+public struct ToolInfo: Sendable, Hashable, Decodable, Identifiable {
+    public var name: String
+    public var description = ""
+    public var readOnly = false
+    /// builtin or mcp
+    public var source = "builtin"
+    public var server: String?
+    public var id: String { name }
+
+    private enum CodingKeys: String, CodingKey { case name, description, readOnly, source, server }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.or(.description, "")
+        readOnly = try c.or(.readOnly, false)
+        source = try c.or(.source, "builtin")
+        server = try c.opt(.server)
+    }
+}
+
+/// GET /api/skills and GET /api/mcp, the fields the agent editor shows.
+public struct NamedItem: Sendable, Hashable, Decodable, Identifiable {
+    public var name: String
+    public var description = ""
+    /// MCP: connected, connecting, failed or disabled
+    public var status: String?
+    public var tools: Int?
+    public var id: String { name }
+
+    private enum CodingKeys: String, CodingKey { case name, description, status, tools }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.or(.description, "")
+        status = try c.opt(.status)
+        tools = try? c.decodeIfPresent(Int.self, forKey: .tools)
+    }
+}
+
+/// GET /api/agents/:name/default (owner): whether DELETE brings the shipped agent back.
+public struct AgentDefaultInfo: Sendable, Hashable, Decodable {
+    public var overridden = false
+    public var resettable = false
+
+    private enum CodingKeys: String, CodingKey { case overridden, resettable }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        overridden = try c.or(.overridden, false)
+        resettable = try c.or(.resettable, false)
     }
 }
 

@@ -38,4 +38,38 @@ struct AgentsTests {
         #expect(list[1].source == "user")
         #expect(list[1].prompt.isEmpty)
     }
+
+    // web AgentEditor.tsx: NAME_RE, isReadOnly, the tool toggle, and the PUT body clearing with null
+    @Test func theEditorChecksNamesAndKnowsReadOnlyAgents() {
+        #expect(AgentEdit.nameError("", taken: []) == "Give it a name.")
+        #expect(AgentEdit.nameError("Home Lab", taken: []) == "Use lowercase letters, numbers and dashes.")
+        #expect(AgentEdit.nameError("-lab", taken: []) == "Use lowercase letters, numbers and dashes.")
+        #expect(AgentEdit.nameError("researcher", taken: ["researcher"]) == "There is already an agent called researcher.")
+        #expect(AgentEdit.nameError("homelab-2", taken: ["researcher"]) == nil)
+        #expect(AgentEdit.readOnly(AgentDef("coder", source: "builtin")))
+        #expect(AgentEdit.readOnly(AgentDef("x", source: "codex")) && AgentEdit.otherCli(AgentDef("x", source: "codex")))
+        #expect(!AgentEdit.readOnly(AgentDef("researcher")))
+    }
+
+    @Test func untickingATool_startsFromAllAndTickingAllBackIsNil() {
+        let all = ["Bash", "Read", "Edit"]
+        #expect(AgentEdit.toggle("Bash", in: nil, all: all) == ["Read", "Edit"])
+        #expect(AgentEdit.toggle("Bash", in: ["Read", "Edit"], all: all) == nil)
+        #expect(AgentEdit.toggle("Read", in: [], all: all) == ["Read"])
+    }
+
+    @Test func theSaveBodyClearsWithNull() {
+        var d = AgentDef("homelab", description: "Proxmox admin")
+        d.prompt = "You run the lab."
+        d.tools = nil
+        d.disallowedTools = ["Bash(rm:*)"]
+        d.primary = false
+        let b = AgentEdit.body(d, scope: "user")
+        #expect(b["tools"] == .null)
+        #expect(b["model"] == .null)
+        #expect(b["disallowedTools"] == .array([.string("Bash(rm:*)")]))
+        #expect(b["primary"] == .bool(false))
+        #expect(b["platformCard"] == .null)
+        #expect(b["scope"] == .string("user"))
+    }
 }

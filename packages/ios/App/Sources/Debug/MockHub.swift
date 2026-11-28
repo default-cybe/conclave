@@ -152,6 +152,17 @@ enum MockHub {
         if path == "/api/questions" { return (200, questions) }
         if path == "/api/models" { return (200, models) }
         if path == "/api/agents" { return (200, agents) }
+        // the agent editor: saving answers with the saved file, as the hub does
+        if p.count == 3, p[0] == "api", p[1] == "agents" {
+            if method == "DELETE" { return (200, #"{"ok":true}"#) }
+            if method == "PUT", let body { return (200, String(decoding: body, as: UTF8.self)) }
+        }
+        if p.count == 4, p[1] == "agents", p[3] == "default" { return p[2] == "researcher" ? (404, #"{"error":"not shipped"}"#) : (200, #"{"overridden":false,"resettable":false}"#) }
+        if path == "/api/tools" {
+            return (200, #"[{"name":"Bash","description":"Run a shell command","readOnly":false,"source":"builtin"},{"name":"Read","description":"Read a file","readOnly":true,"source":"builtin"},{"name":"Edit","description":"Replace text in a file","readOnly":false,"source":"builtin"},{"name":"WebSearch","description":"Search the web","readOnly":true,"source":"builtin"},{"name":"WebFetch","description":"Fetch a page","readOnly":true,"source":"builtin"},{"name":"mcp__github__search_issues","description":"Search issues","readOnly":true,"source":"mcp","server":"github"}]"#)
+        }
+        if path == "/api/skills" { return (200, #"[{"name":"pdf-to-study-notes","description":"Turn a long PDF into study notes."},{"name":"x-post-ingest","description":"Read x.com posts without login."}]"#) }
+        if path == "/api/mcp" { return (200, #"[{"name":"github","status":"connected","tools":49},{"name":"notion","status":"failed"}]"#) }
         if path == "/api/assistant/today" { return (200, today) }
         if path == "/api/goals" { return (200, goals) }
         if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
@@ -300,7 +311,7 @@ enum MockHub {
      {"name":"security","description":"Hunts bugs within scope.yaml and proves each finding.","model":"anthropic/claude-opus-5-5","source":"builtin"},
      {"name":"assistant","description":"Your day: calendar, mail, goals and reminders.","model":"anthropic/claude-sonnet-5-5","source":"builtin"},
      {"name":"chat","description":"Plain chat.","source":"builtin"},
-     {"name":"researcher","description":"Web research with sources, checked against primary pages.","model":"openai/gpt-5.5","source":"user"},
+     {"name":"researcher","description":"Web research with sources, checked against primary pages.","model":"openai/gpt-5.5","source":"user","path":"~/.conclave/agents/researcher.md","thinking":"high","tools":["Read","WebSearch","WebFetch"],"disallowedTools":["Bash(rm:*)"],"skills":["x-post-ingest"],"prompt":"You research questions on the web. Open every page you cite and quote it."},
      {"name":"explore","description":"Read-only search of files and git history.","model":"anthropic/claude-haiku-5","source":"builtin","subagent":true,"primary":false},
      {"name":"reviewer","description":"Reviews a diff for bugs, security holes and test gaps.","source":"builtin","subagent":true,"primary":false}]
     """

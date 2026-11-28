@@ -24,6 +24,22 @@ extension ConclaveClient {
     /// GET /api/agents: the agents this account sees (routes.ts agentsFor).
     public func agents() async throws -> [AgentDef] { try await get(["api", "agents"]) }
 
+    /// PUT /api/agents/:name with AgentEdit.body: saves the file (a member's own one) and answers with it.
+    public func saveAgent(_ name: String, _ body: JSONObject) async throws -> AgentDef {
+        try await send("PUT", ["api", "agents", name], JSONValue.object(body))
+    }
+
+    /// DELETE /api/agents/:name: a user or member file; a copy over a built-in brings the shipped one back.
+    public func deleteAgent(_ name: String) async throws { try await sendUnit("DELETE", ["api", "agents", name]) }
+
+    /// GET /api/agents/:name/default (owner only; 404 for an agent that does not ship).
+    public func agentDefault(_ name: String) async throws -> AgentDefaultInfo { try await get(["api", "agents", name, "default"]) }
+
+    /// The agent editor's lists: GET /api/tools, /api/skills and /api/mcp.
+    public func tools() async throws -> [ToolInfo] { try await get(["api", "tools"]) }
+    public func skills() async throws -> [NamedItem] { try await get(["api", "skills"]) }
+    public func mcpServers() async throws -> [NamedItem] { try await get(["api", "mcp"]) }
+
     /// Agent, device and folder: PATCH fields SessionPatch leaves out. A new device on an agent session goes
     /// through the move's folder search and answers 409 when none was found (routes-projects.ts patchSession).
     public func updateSession(_ id: String, _ patch: SessionPlacePatch) async throws -> Session {

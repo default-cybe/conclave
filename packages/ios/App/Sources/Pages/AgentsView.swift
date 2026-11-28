@@ -2,17 +2,27 @@ import ConclaveKit
 import SwiftUI
 
 /// The hub's agents (Android agents/AgentsScreen.kt, web features/agents): agents one starts, then
-/// subagents; each row its name, description and default model. A tap opens the agent: what it runs
-/// with, its tools and skills, its prompt, and a new session with it.
+/// subagents; each row its name, description and default model. A tap opens the agent's editor
+/// (AgentEditor.swift); New makes one.
 struct AgentsView: View {
     let hub: HubModel
     let open: (String) -> Void
-    @State private var shown: AgentDef?
+    /// The editor's agent; nil inside means a new one.
+    @State private var editing: Editing?
     @State private var loaded = false
+
+    struct Editing: Identifiable {
+        let agent: AgentDef?
+        var id: String { agent?.name ?? "+new" }
+    }
 
     var body: some View {
         let (primary, sub) = AgentPicks.sections(hub.agents)
         Page(title: "Agents", sub: loaded ? "\(primary.count + sub.count) agents" : nil) {
+            Button("New") { editing = Editing(agent: nil) }
+                .buttonStyle(CVButton(look: .solid, height: 32))
+                .accessibilityIdentifier("agent-new")
+        } content: {
             if !loaded {
                 LoadingLine(text: "Reading the hub's agents")
             } else if hub.agents.isEmpty {
@@ -23,14 +33,23 @@ struct AgentsView: View {
             }
         }
         .refreshable { await hub.loadAgents(force: true) }
-        .task { await hub.loadAgents(force: true); loaded = true }
-        .sheet(item: $shown) { a in AgentSheet(hub: hub, agent: a) { id in shown = nil; open(id) } }
+        .task {
+            await hub.loadAgents(force: true)
+            loaded = true
+            #if DEBUG
+            // CI shots: `-openAgent <name>` opens its editor, `-openAgent new` a new one
+            if let n = UserDefaults.standard.string(forKey: "openAgent"), editing == nil {
+                editing = Editing(agent: n == "new" ? nil : hub.agents.first { $0.name == n })
+            }
+            #endif
+        }
+        .sheet(item: $editing) { e in AgentEditor(hub: hub, agent: e.agent) { id in editing = nil; open(id) } }
     }
 
     private func section(_ title: String, _ list: [AgentDef]) -> some View {
         CardSection(title: title) {
             ForEach(list) { a in
-                Button { shown = a } label: {
+                Button { editing = Editing(agent: a) } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(AgentPicks.label(a.name)).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
@@ -48,75 +67,5 @@ struct AgentsView: View {
                 .accessibilityIdentifier("agent-\(a.name)")
             }
         }
-    }
-}
-
-/// One agent (Android AgentDetailScreen): New session with it, then its settings, tools, skills and prompt.
-private struct AgentSheet: View {
-    let hub: HubModel
-    let agent: AgentDef
-    let created: (String) -> Void
-    @State private var starting = false
-    @State private var error: String?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text(AgentPicks.label(agent.name)).font(.sans(18, .semibold)).foregroundStyle(Tone.fg).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button("Close") { dismiss() }.buttonStyle(CVButton(look: .quiet))
-                }
-                if !agent.description.isEmpty { Text(agent.description).font(.sans(14)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
-                if agent.primary != false, agent.subagent != true {
-                    Button(starting ? "Starting…" : "New session with \(AgentPicks.label(agent.name))") { Task { await start() } }
-                        .buttonStyle(CVButton(look: .solid, height: 40, full: true))
-                        .disabled(starting)
-                }
-                if let error { Text(error).font(.sans(13)).foregroundStyle(Tone.fault) }
-                CardSection(title: "Runs with") {
-                    CardRow("Model", agent.model.map(ModelRefs.displayName) ?? "Hub default")
-                    if let v = agent.mode { CardRow("Mode", v) }
-                    if let v = agent.permissionMode { CardRow("Permissions", v) }
-                    if let v = agent.thinking { CardRow("Effort", v) }
-                    if let v = agent.memory { CardRow("Memory", v) }
-                    if let v = agent.device { CardRow("Device", v) }
-                    CardRow("Source", agent.plugin.map { "plugin \($0)" } ?? agent.source)
-                    if agent.untrusted == true { CardRow("Input", "Untrusted (no shell, no writes)") }
-                }
-                if let tools = agent.tools, !tools.isEmpty { chips("Tools", tools) }
-                if let skills = agent.skills, !skills.isEmpty { chips("Skills", skills) }
-                if !agent.prompt.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("System prompt").font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3)
-                        Text(agent.prompt).font(.mono(12.5)).foregroundStyle(Tone.fg2).textSelection(.enabled)
-                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
-                    }
-                }
-            }
-            .padding(24).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }
-        .background(Tone.bg.ignoresSafeArea())
-    }
-
-    private func chips(_ title: String, _ items: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3)
-            Text(items.joined(separator: "  ·  ")).font(.mono(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func start() async {
-        starting = true
-        do {
-            let s = try await hub.client.createSession(CreateSessionInput(agent: agent.name))
-            hub.apply(.sessionCreated(s))
-            created(s.id)
-        } catch {
-            self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
-        }
-        starting = false
     }
 }
