@@ -142,6 +142,16 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testCanvasListLight() throws { try page("canvaslist", "light", ["-openPage", "canvas"]) { Self.text($0, "Recent runs") } }
     @MainActor func testCanvasProgramLight() throws { try canvasProgram("light") }
     @MainActor func testCanvasProgramDark() throws { try canvasProgram("dark") }
+    /// A program block's inspector: the wire picker on "input", its last value, Remove block.
+    @MainActor func testCanvasBlockLight() throws {
+        try page("canvasblock", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-prog:s2:triage"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let block = app.buttons["block-sorted"]
+            if block.waitForExistence(timeout: 8) { block.tap() }
+            return app.buttons["block-remove"]
+        }
+    }
 
     @MainActor
     private func canvasProgram(_ appearance: String) throws {

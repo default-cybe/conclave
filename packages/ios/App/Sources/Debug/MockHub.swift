@@ -95,6 +95,10 @@ enum MockHub {
             return (200, #"[{"id":"q1","kind":"workflow","workflow":"deep-research","createdAt":1}]"#)
         }
         if path.hasPrefix("/api/canvas/queue/") { return (204, "") }
+        // the block catalog Canvas adds from (path only: the query ?use=program is not in it)
+        if path == "/api/graph/nodes" {
+            return (200, #"[{"block":"value","title":"Value","help":"A fixed value","family":"Inputs","inputs":[{"name":"value","widget":"text","default":""}],"output":true},{"block":"fetchUrl","title":"Fetch URL","help":"Read a web address","family":"Data","inputs":[{"name":"url","widget":"text","default":""},{"name":"as","widget":"combo","default":"text","options":["text","json"]}],"output":true},{"block":"askAi","title":"Call AI","help":"Ask a model","family":"AI","inputs":[{"name":"prompt","widget":"text","default":""},{"name":"input","widget":"text","default":""}],"output":true},{"block":"log","title":"Log","help":"Print a line","family":"Outputs","inputs":[{"name":"text","widget":"text","default":""}],"output":false}]"#)
+        }
         if path == "/api/canvas/programs" {
             return (200, #"{"sessionId":"s2","device":"local","cwd":"/home/conclave/canvas","view":{"name":"untitled-1","path":"flows/untitled-1.flow.ts","graph":{"nodes":[]}}}"#)
         }

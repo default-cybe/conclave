@@ -60,9 +60,10 @@ extension MockHub {
         // folder's newest Code session, the one Canvas reads it through)
         if p.count >= 4, p[0] == "api", p[1] == "sessions", p[3] == "flows" {
             if p.count == 4 { return (200, p[2] == "s2" ? #"[{"name":"triage","path":"flows/triage.flow.ts"}]"# : "[]") }
-            if p.count == 6, p[5] == "graph" {
-                return (200, #"{"name":"triage","path":"flows/triage.flow.ts","graph":{"nodes":[{"id":"f1","kind":"code","label":"Read open issues"},{"id":"f2","kind":"agent","label":"Sort by severity"},{"id":"f3","kind":"code","label":"Post the list"}]},"lastRun":{"runId":"fr1","status":"done","output":"12 issues sorted, 3 high.","nodes":{"f1":{"ok":true,"summary":"12 items"},"f2":{"ok":true,"summary":"3 high, 9 low"},"f3":{"ok":true,"summary":"posted"}}}}"#)
-            }
+            let view = #"{"name":"triage","path":"flows/triage.flow.ts","sha":"v1","graph":{"nodes":[{"id":"issues","kind":"block","block":"fetchUrl","label":"Read open issues","declares":["issues"],"span":{"start":3,"end":3},"args":{"url":{"value":"https://api.github.com/repos/default-cybe/conclave/issues"},"as":{"value":"json"}},"source":"const issues = await fetchUrl({ url: 'https://api.github.com/repos/default-cybe/conclave/issues', as: 'json' });"},{"id":"sorted","kind":"block","block":"askAi","label":"Sort by severity","declares":["sorted"],"span":{"start":4,"end":4},"args":{"prompt":{"value":"Sort these by severity"},"input":{"ref":"issues"}},"source":"const sorted = await askAi({ prompt: 'Sort these by severity', input: issues });"},{"id":"log-1","kind":"block","block":"log","label":"Post the list","declares":[],"span":{"start":5,"end":5},"args":{"text":{"ref":"sorted"}},"source":"log({ text: sorted });"}]},"lastRun":{"runId":"fr1","status":"done","output":"12 issues sorted, 3 high.","nodes":{"issues":{"ok":true,"summary":"12 items"},"sorted":{"ok":true,"summary":"3 high, 9 low","value":"3 high, 9 low"},"log-1":{"ok":true,"summary":"posted"}}}}"#
+            if p.count == 6, p[5] == "graph" { return (200, view) }
+            // an edit or an undo answers with the file as the hub wrote it
+            if p.count == 7, p[5] == "graph", p[6] == "op" || p[6] == "restore" { return (200, #"{"sha":"v2","diff":"","view":\#(view)}"#) }
             return (200, #"{"runId":"fr2","status":"running","nodes":{}}"#)
         }
         // s2 is a repo session with an open pull request whose checks run; other sessions are not (404)

@@ -37,6 +37,21 @@ struct CanvasTests {
         #expect(CanvasWords.word("waiting").0 == "waiting for you")
     }
 
+    @Test func programBlocksEditOps() throws {
+        let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"items","kind":"block","block":"fetchUrl","declares":["items"],"args":{"url":{"value":"https://x.dev","start":1,"end":2},"n":{"value":3}},"source":"const items = await fetchUrl()"},{"id":"out","kind":"block","block":"log","declares":[],"args":{"text":{"ref":"items","field":"title"},"x":{"locked":"computed"}}}]}"#.utf8))
+        #expect(g.nodes[0].args["url"]?.text == "https://x.dev" && g.nodes[0].args["n"]?.text == "3")
+        #expect(g.nodes[1].args["text"]?.wire == "items.title" && g.nodes[1].args["x"]?.locked == "computed")
+        // only blocks above can feed a wire
+        #expect(CanvasWords.wireSources(g, before: "out") == ["items"])
+        #expect(CanvasWords.wireSources(g, before: "items").isEmpty)
+        #expect(CanvasWords.setting("4.5", widget: "number") == .number(4.5))
+        #expect(CanvasWords.setting("four", widget: "number") == nil)
+        #expect(FlowOp.insert(block: "log", after: "items").body(baseSha: "s1") == .object(["op": "insert", "block": "log", "after": "items", "baseSha": "s1"]))
+        #expect(FlowOp.set(nodeId: "items", input: "n", value: 4).body(baseSha: "s1")["value"] == .number(4))
+        let specs = try JSONDecoder().decode([FlowBlockSpec].self, from: Data(#"[{"block":"log","title":"Log","family":"Outputs","inputs":[{"name":"text","widget":"text","default":""}]},{"block":"value","title":"Value","family":"Inputs","inputs":[]}]"#.utf8))
+        #expect(CanvasWords.families(specs).map(\.0) == ["Inputs", "Outputs"])
+    }
+
     @Test func programRuns() throws {
         let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#.utf8))
         let live = try JSONDecoder().decode(FlowRunView.self, from: Data(#"{"status":"running","nodes":{"a":{"ok":true,"summary":"12 items"}}}"#.utf8))

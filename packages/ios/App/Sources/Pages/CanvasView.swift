@@ -1,10 +1,10 @@
 import ConclaveKit
 import SwiftUI
 
-/// Canvas, read only (Android CanvasScreens, web features/canvas): your workflows, the library's and
-/// recent runs. One opens as its graph: block cards in statement order under phase headers, each
-/// phase lit by the run when it is a run. Editing stays on the web; the mode switch leaves Canvas out
-/// until this has been seen working.
+/// Canvas (Android CanvasScreens, web features/canvas): programs by folder, your workflows, the
+/// library's and recent runs. One opens as its graph: block cards in statement order under phase
+/// headers, lit by the run. A program edits here (blocks added, set, wired, renamed, removed; the hub
+/// writes the .flow.ts file); a workflow edits on the web.
 struct CanvasView: View {
     let hub: HubModel
     @State private var files: [CanvasWords.File]?
@@ -23,7 +23,7 @@ struct CanvasView: View {
     }
 
     private var list: some View {
-        Page(title: "Canvas", sub: "Programs and workflows as their blocks. Edit them on the web.") {
+        Page(title: "Canvas", sub: "Programs and workflows as their blocks, with their runs.") {
             Button(creating ? "Making" : "New") { Task { await newProgram() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(creating)
                 .accessibilityIdentifier("canvas-new")
         } content: {
@@ -111,7 +111,7 @@ extension CanvasView {
     }
 }
 
-/// One workflow's graph, or one run's lit by its calls.
+/// One workflow's graph, or one run's lit by its calls, or a program with its editor.
 private struct CanvasGraphView: View {
     let hub: HubModel
     let file: CanvasWords.File
@@ -122,6 +122,12 @@ private struct CanvasGraphView: View {
     @State private var error: String?
     @State private var line: String?
     @State private var busy = false
+    /// Editing a program: the block catalog, the open block, the versions Undo goes back through, and
+    /// Saving / Saved / Not saved.
+    @State private var catalog: [FlowBlockSpec] = []
+    @State private var editing: String?
+    @State private var undo: [String] = []
+    @State private var saving: String?
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
     private var flowLive: Bool { flow?.lastRun?.live ?? false }
@@ -138,6 +144,7 @@ private struct CanvasGraphView: View {
                 Button(action: back) { Label("Canvas", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 32))
             }
         } content: {
+            if file.isProgram, flow != nil { editBar }
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let g = graph {
@@ -149,9 +156,19 @@ private struct CanvasGraphView: View {
                     Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(6)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
                 }
+                if file.isProgram, g.nodes.isEmpty, g.error == nil { EmptyLine(text: "No blocks yet. Add one to start.") }
                 ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
                     CardSection(title: s.0 ?? "Start") {
-                        ForEach(s.1) { n in block(n, runs[n.id]) }
+                        ForEach(s.1) { n in
+                            if file.isProgram {
+                                // a tap opens the block's inspector; not while it runs, the file is in use
+                                Button { editing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
+                                    .accessibilityIdentifier("block-\(n.id)")
+                            } else {
+                                block(n, runs[n.id])
+                            }
+                        }
                     }
                 }
             } else if error == nil {
@@ -160,12 +177,47 @@ private struct CanvasGraphView: View {
         }
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
+        .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
+        .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            if let id = editing, let g = flow?.graph, let n = g.nodes.first(where: { $0.id == id }) {
+                CanvasBlockSheet(node: n, spec: catalog.first { $0.block == n.block }, catalog: catalog,
+                                 sources: CanvasWords.wireSources(g, before: id), live: flow?.lastRun?.nodes[id], saving: saving) { await apply($0) }
+                    .presentationDetents([.large])
+            }
+        }
         // a program's run has no events: read it every 2 s while it runs (Android POLL_MS)
         .task(id: flowLive) {
             while flowLive, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 await load()
             }
+        }
+    }
+
+    /// Add block (at the end), Undo and the save state, over a program's blocks.
+    private var editBar: some View {
+        HStack(spacing: 8) {
+            if !catalog.isEmpty {
+                Menu {
+                    ForEach(CanvasWords.families(catalog), id: \.0) { family, specs in
+                        Section(family) {
+                            ForEach(specs) { s in
+                                Button(s.title) { Task { await apply(.insert(block: s.block, after: flow?.graph.nodes.last(where: { $0.fn != true })?.id)) } }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Add block", systemImage: "plus")
+                }
+                .buttonStyle(CVButton(look: .outline, height: 32))
+                .disabled(flowLive || busy)
+                .accessibilityIdentifier("canvas-add")
+            }
+            if !undo.isEmpty {
+                Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
+            }
+            Spacer()
+            if let saving { Text(saving).font(.sans(12)).foregroundStyle(saving.hasPrefix("Not") ? Tone.fault : Tone.fg3).lineLimit(2) }
         }
     }
 
@@ -215,6 +267,51 @@ private struct CanvasGraphView: View {
         busy = true
         defer { busy = false }
         do { try await hub.client.stopFlow(sid, file.workflowId); await load() } catch { line = error.localizedDescription }
+    }
+
+    /// One edit: the hub writes the file and answers with it. A file changed elsewhere (409) is read
+    /// again, and the edit is not retried on the new version.
+    private func apply(_ op: FlowOp) async {
+        guard let sid = file.sessionId, let base = flow?.sha else { return }
+        busy = true
+        saving = "Saving"
+        defer { busy = false }
+        do {
+            let r = try await hub.client.editFlow(sid, file.workflowId, op, baseSha: base)
+            undo.append(base)
+            show(r.view)
+            if case .insert = op { editing = r.nodeId }
+            if case .rename = op, let id = r.nodeId { editing = id }
+            saving = "Saved"
+        } catch let e as ConclaveAPIError where e.status == 409 {
+            await load()
+            undo = []
+            saving = "Not saved: the file changed on disk, so Canvas read it again"
+        } catch {
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func undoLast() async {
+        guard let sid = file.sessionId, let base = flow?.sha, let back = undo.last else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await hub.client.restoreFlow(sid, file.workflowId, sha: back, baseSha: base)
+            undo.removeLast()
+            show(r.view)
+            saving = "Saved"
+        } catch {
+            if (error as? ConclaveAPIError)?.status == 409 { await load(); undo = [] }
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// The file as an edit left it; the last run stays when the answer leaves it out.
+    private func show(_ v: FlowView) {
+        var v = v
+        if v.lastRun == nil { v.lastRun = flow?.lastRun }
+        flow = v
     }
 
     private func load() async {

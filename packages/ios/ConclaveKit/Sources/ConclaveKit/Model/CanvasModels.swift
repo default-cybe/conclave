@@ -18,6 +18,12 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
     public var calls: [(name: String, label: String?)] = []
     /// opts.label when the call sets one in the script.
     public var optLabel: String?
+    /// A program block: its catalog entry (fetchUrl, value, log...), the names it declares (the sources
+    /// of wires), its inputs by name and the statement's text.
+    public var block: String?
+    public var declares: [String] = []
+    public var args: [String: FlowArg] = [:]
+    public var source = ""
 
     public init(id: String, kind: String = "code", label: String = "", phase: String? = nil, fn: Bool? = nil, start: Int = 0, end: Int = 0, calls: [(name: String, label: String?)] = [], optLabel: String? = nil) {
         self.id = id
@@ -31,13 +37,14 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
         self.optLabel = optLabel
     }
 
-    public static func == (a: GraphNode, b: GraphNode) -> Bool { a.id == b.id && a.kind == b.kind && a.label == b.label && a.phase == b.phase }
+    // source too: an edited block keeps its id, and its card must draw again
+    public static func == (a: GraphNode, b: GraphNode) -> Bool { a.id == b.id && a.kind == b.kind && a.label == b.label && a.phase == b.phase && a.source == b.source }
     public func hash(into h: inout Hasher) { h.combine(id) }
 
     private struct Span: Decodable { var start = 0; var end = 0 }
     private struct Inner: Decodable { var name = ""; var label: String? }
     private struct Literal: Decodable { var value: JSONValue? }
-    private enum K: String, CodingKey { case id, kind, label, phase, fn, span, calls, opts }
+    private enum K: String, CodingKey { case id, kind, label, phase, fn, span, calls, opts, block, declares, args, source }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -52,6 +59,41 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
         calls = inner.map { ($0.name, $0.label) }
         let opts: [String: Literal]? = try? c.opt(.opts)
         optLabel = opts?["label"]?.value?.string
+        block = try? c.opt(.block)
+        declares = (try? c.or(.declares, [String]())) ?? []
+        args = (try? c.or(.args, [String: FlowArg]())) ?? [:]
+        source = (try? c.or(.source, "")) ?? ""
+    }
+}
+
+/// One input of a program block (core client/graph.ts FlowArg): a setting, a wire from an earlier
+/// block (`ref`, `ref.field`), or a value Canvas cannot edit (`locked` says why).
+public struct FlowArg: Sendable, Hashable, Decodable {
+    public var value: JSONValue?
+    public var ref: String?
+    public var field: String?
+    public var locked: String?
+
+    /// What a wire reads, "items.title", when it is one.
+    public var wire: String? { ref.map { r in field.map { "\(r).\($0)" } ?? r } }
+
+    /// The setting as words for its field.
+    public var text: String {
+        switch value {
+        case .string(let s): s
+        case .number(let n): n == n.rounded() && abs(n) < 1e15 ? String(Int64(n)) : String(n)
+        case .bool(let b): b ? "true" : "false"
+        default: ""
+        }
+    }
+
+    private enum K: String, CodingKey { case value, ref, field, locked }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        value = try? c.opt(.value)
+        ref = try? c.opt(.ref)
+        field = try? c.opt(.field)
+        locked = try? c.opt(.locked)
     }
 }
 
@@ -294,15 +336,119 @@ public struct FlowView: Sendable, Hashable, Decodable {
     public var name = ""
     public var path = ""
     public var graph = WorkflowGraph()
+    /// The file's version: every edit names the one it was made on, and a changed file answers 409.
+    public var sha = ""
     public var lastRun: FlowRunView?
 
-    private enum K: String, CodingKey { case name, path, graph, lastRun }
+    private enum K: String, CodingKey { case name, path, graph, sha, lastRun }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         name = try c.or(.name, "")
         path = try c.or(.path, "")
         graph = try c.or(.graph, WorkflowGraph())
+        sha = try c.or(.sha, "")
         lastRun = try? c.opt(.lastRun)
+    }
+}
+
+/// One input of a block kind (core client/flows.ts FlowInputSpec). widget: text, number, toggle, combo.
+public struct FlowInputSpec: Sendable, Hashable, Decodable {
+    public var name: String
+    public var widget = "text"
+    public var defaultValue: JSONValue?
+    public var options: [String] = []
+    public var help: String?
+
+    private enum K: String, CodingKey { case name, widget, defaultValue = "default", options, help }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        name = try c.decode(String.self, forKey: .name)
+        widget = try c.or(.widget, "text")
+        defaultValue = try? c.opt(.defaultValue)
+        options = (try? c.or(.options, [String]())) ?? []
+        help = try? c.opt(.help)
+    }
+}
+
+/// A block kind of the catalog (GET /api/graph/nodes?use=program).
+public struct FlowBlockSpec: Sendable, Hashable, Decodable, Identifiable {
+    public var block: String
+    public var title = ""
+    public var help = ""
+    /// Inputs, Data, Outputs, Libraries, AI
+    public var family = "Data"
+    public var inputs: [FlowInputSpec] = []
+
+    public var id: String { block }
+
+    private enum K: String, CodingKey { case block, title, help, family, inputs }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        block = try c.decode(String.self, forKey: .block)
+        title = try c.or(.title, block)
+        help = try c.or(.help, "")
+        family = try c.or(.family, "Data")
+        inputs = try c.or(.inputs, [])
+    }
+}
+
+/// POST /api/sessions/:id/flows/:name/graph/op: the file as the hub wrote it, and the new block's id.
+public struct FlowEditResult: Sendable, Hashable, Decodable {
+    public var sha = ""
+    public var view: FlowView
+    public var nodeId: String?
+
+    private enum K: String, CodingKey { case sha, view, nodeId }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        sha = try c.or(.sha, "")
+        view = try c.decode(FlowView.self, forKey: .view)
+        nodeId = try? c.opt(.nodeId)
+    }
+}
+
+/// One edit of a program (core client/flows.ts FlowOp); the hub rewrites the .flow.ts file.
+public enum FlowOp: Sendable, Hashable {
+    case set(nodeId: String, input: String, value: JSONValue)
+    case connect(nodeId: String, input: String, from: String)
+    case disconnect(nodeId: String, input: String)
+    case insert(block: String, after: String?)
+    case remove(nodeId: String)
+    case rename(nodeId: String, name: String)
+
+    /// The request body with the version it was made on.
+    public func body(baseSha: String) -> JSONValue {
+        var o: [String: JSONValue] = ["baseSha": .string(baseSha)]
+        switch self {
+        case let .set(n, i, v): o.merge(["op": "set", "nodeId": .string(n), "input": .string(i), "value": v]) { $1 }
+        case let .connect(n, i, f): o.merge(["op": "connect", "nodeId": .string(n), "input": .string(i), "from": .string(f)]) { $1 }
+        case let .disconnect(n, i): o.merge(["op": "disconnect", "nodeId": .string(n), "input": .string(i)]) { $1 }
+        case let .insert(b, after): o.merge(["op": "insert", "block": .string(b)]) { $1 }; if let after { o["after"] = .string(after) }
+        case let .remove(n): o.merge(["op": "remove", "nodeId": .string(n)]) { $1 }
+        case let .rename(n, name): o.merge(["op": "rename", "nodeId": .string(n), "name": .string(name)]) { $1 }
+        }
+        return .object(o)
+    }
+}
+
+extension CanvasWords {
+    /// The names a block can be wired from: those declared by the blocks above it (web FlowInspector earlier).
+    public static func wireSources(_ g: WorkflowGraph, before id: String) -> [String] {
+        guard let i = g.nodes.firstIndex(where: { $0.id == id }) else { return [] }
+        return g.nodes[..<i].flatMap(\.declares)
+    }
+
+    /// A typed setting as the JSON its widget writes: a number field sends a number, a bad one nothing.
+    public static func setting(_ text: String, widget: String) -> JSONValue? {
+        if widget == "number" { return Double(text.trimmingCharacters(in: .whitespaces)).map(JSONValue.number) }
+        return .string(text)
+    }
+
+    /// The catalog by family, in the web's order.
+    public static func families(_ specs: [FlowBlockSpec]) -> [(String, [FlowBlockSpec])] {
+        let order = ["Inputs", "Data", "AI", "Libraries", "Outputs"]
+        let by = Dictionary(grouping: specs, by: \.family)
+        return (order + by.keys.filter { !order.contains($0) }.sorted()).compactMap { f in by[f].map { (f, $0) } }
     }
 }
 
@@ -400,6 +546,16 @@ extension ConclaveClient {
     public func flowGraph(_ sessionId: String, _ name: String) async throws -> FlowView { try await get(["api", "sessions", sessionId, "flows", name, "graph"]) }
     public func runFlow(_ sessionId: String, _ name: String) async throws -> FlowRunView { try await call("POST", ["api", "sessions", sessionId, "flows", name, "run"]) }
     public func stopFlow(_ sessionId: String, _ name: String) async throws { try await sendUnit("POST", ["api", "sessions", sessionId, "flows", name, "stop"]) }
+    /// The block catalog Canvas adds from (a member does not get the owner-only ones).
+    public func flowBlocks() async throws -> [FlowBlockSpec] { try await get(["api", "graph", "nodes"], query: [("use", "program")]) }
+    /// One edit; 409 when the file changed since `baseSha`.
+    public func editFlow(_ sessionId: String, _ name: String, _ op: FlowOp, baseSha: String) async throws -> FlowEditResult {
+        try await send("POST", ["api", "sessions", sessionId, "flows", name, "graph", "op"], op.body(baseSha: baseSha))
+    }
+    /// Undo: the file back to `sha`, if it is still `baseSha`.
+    public func restoreFlow(_ sessionId: String, _ name: String, sha: String, baseSha: String) async throws -> FlowEditResult {
+        try await send("POST", ["api", "sessions", sessionId, "flows", name, "graph", "restore"], JSONValue.object(["sha": .string(sha), "baseSha": .string(baseSha)]))
+    }
     /// Run a workflow from Canvas: it waits in the hub's queue when another file runs.
     public func queueWorkflowRun(_ workflow: String) async throws { try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["workflow": .string(workflow)])) }
 
