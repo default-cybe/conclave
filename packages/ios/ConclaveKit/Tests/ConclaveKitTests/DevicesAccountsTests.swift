@@ -17,6 +17,12 @@ struct DevicesAccountsTests {
         var s = AccountStarter(enabled: true, state: "waiting")
         s.reason = "No usage read yet"
         #expect(AccountWords.starterLine(s, now: 0).0 == "Waiting for the first usage read.")
+        // the starter row: signed in plans and key-paid plans (Z.ai), never a plain key
+        var key = PlanAccount(id: "api:anthropic", kind: "api")
+        #expect(!key.hasWindow)
+        key.subscription = "zai-coding"
+        #expect(key.hasWindow)
+        #expect(PlanAccount(id: "sub:a", kind: "subscription").hasWindow)
     }
 
     // web settings/refusal.tsx vendorOfRef and lib/accounts.ts refusalMarkedLine

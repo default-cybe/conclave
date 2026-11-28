@@ -29,6 +29,11 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
     public var models: [PlanModel] = []
     /// An API key's provider id (anthropic, zai).
     public var provider: String?
+    /// A plan paid with an API key (the Z.ai Coding Plan): the subscription it bills against, "zai-coding".
+    public var subscription: String?
+
+    /// A plan with a 5-hour window: signed in, or paid with a key (web settings/starter.tsx).
+    public var hasWindow: Bool { kind == "subscription" || !(subscription ?? "").isEmpty }
 
     public init(id: String, label: String = "", vendor: String = "", vendorName: String = "", kind: String = "api", enabled: Bool = true, state: String = "ready") {
         self.id = id
@@ -43,7 +48,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         gone = false
     }
 
-    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models, provider }
+    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models, provider, subscription }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -64,6 +69,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         starter = try? c.opt(.starter)
         models = (try? c.or(.models, [PlanModel]())) ?? []
         provider = try? c.opt(.provider)
+        subscription = try? c.opt(.subscription)
     }
 }
 

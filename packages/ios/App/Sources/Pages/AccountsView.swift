@@ -58,8 +58,8 @@ struct AccountsView: View {
 
     /// Short name and window starter under a plan (web settings/shortname.tsx, starter.tsx).
     @ViewBuilder private func extras(_ a: PlanAccount) -> some View {
-        // shortcut: a key plan with usage windows (Z.ai) stands in for the web's `a.subscription`; decode that field if a key plan shows it wrongly
-        if let s = a.starter, a.kind == "subscription" || !a.windows.isEmpty {
+        // a plan paid with a key (Z.ai) has a 5-hour window too
+        if let s = a.starter, a.hasWindow {
             let line = AccountWords.starterLine(s, now: Int64(Date().timeIntervalSince1970 * 1000))
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
