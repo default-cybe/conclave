@@ -68,6 +68,8 @@ struct ChatView: View {
             .animation(Motion.of(Motion.ease, reduce: reduce), value: chat.outgoing != nil)
         }
         .background(Tone.bg.ignoresSafeArea())
+        // the account's notes under the title, in every chat (Android NotesStrip)
+        .safeAreaInset(edge: .top, spacing: 0) { NotesStrip(hub: hub).background(Tone.bg) }
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
         .scrollPosition($position)

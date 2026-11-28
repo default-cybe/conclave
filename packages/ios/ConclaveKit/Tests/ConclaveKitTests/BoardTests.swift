@@ -142,6 +142,22 @@ struct BoardTests {
         #expect(paths.allSatisfy { $0.method == "POST" })
     }
 
+    // Android logic/Notes.kt: open notes in noteOrder, then the ones checked off in the last day
+    @Test func notesLine() throws {
+        let list = try JSONDecoder().decode([BoardTask].self, from: Data(#"""
+        [{"id":"a","title":"Second","status":"todo","labels":["note"],"createdAt":1,"meta":{"noteOrder":2}},
+         {"id":"b","title":"First","status":"todo","labels":["note"],"createdAt":9,"meta":{"noteOrder":1}},
+         {"id":"c","title":"Done today","status":"done","labels":["note"],"updatedAt":1000},
+         {"id":"d","title":"Done long ago","status":"done","labels":["note"],"updatedAt":1},
+         {"id":"e","title":"Not a note","status":"todo","labels":[]}]
+        """#.utf8))
+        let shown = Notes.shown(list, now: 86_400_500)
+        #expect(shown.map(\.id) == ["b", "a", "c"])
+        #expect(Notes.line(shown) == "2 to do: First")
+        #expect(Notes.line(shown.filter { $0.id == "c" }) == "All done")
+        #expect(TaskInput(title: "x", labels: ["note"]).labels == ["note"])
+    }
+
     @Test func tasksDecodeLenientlyAndTheClientHitsItsRoutes() async throws {
         let hub = MockHub()
         hub.enqueue(#"[{"id":"t1","title":"Ship iPad search","status":"doing","priority":2,"labels":["ios"],"updatedAt":5},{"id":"t2","status":"someday"}]"#)

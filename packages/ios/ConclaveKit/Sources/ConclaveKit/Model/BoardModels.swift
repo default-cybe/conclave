@@ -77,14 +77,39 @@ public struct TaskInput: Sendable, Hashable, Encodable {
     public var priority: Int?
     public var agent: String?
     public var project: String?
+    /// ["note"] for the notes strip.
+    public var labels: [String]?
 
-    public init(title: String? = nil, description: String? = nil, status: TaskStatus? = nil, priority: Int? = nil, agent: String? = nil, project: String? = nil) {
+    public init(title: String? = nil, description: String? = nil, status: TaskStatus? = nil, priority: Int? = nil, agent: String? = nil, project: String? = nil, labels: [String]? = nil) {
         self.title = title
         self.description = description
         self.status = status
         self.priority = priority
         self.agent = agent
         self.project = project
+        self.labels = labels
+    }
+}
+
+/// The notes line at the top of every chat (Android logic/Notes.kt, web chat/notes.ts): tasks with the
+/// "note" label in meta.noteOrder's order (else when made); a note checked off stays a day.
+public enum Notes {
+    public static let label = "note"
+
+    private static func order(_ t: BoardTask) -> Double { t.meta?["noteOrder"]?.number ?? Double(t.createdAt) }
+
+    public static func shown(_ tasks: [BoardTask], now: Int64) -> [BoardTask] {
+        let notes = tasks.filter { $0.labels.contains(label) }
+        let open = notes.filter { $0.status != .done }.sorted { order($0) < order($1) }
+        let done = notes.filter { $0.status == .done && now - $0.updatedAt < 86_400_000 }.sorted { $0.updatedAt > $1.updatedAt }
+        return open + done
+    }
+
+    /// "3 to do: Call the bank", or "All done".
+    public static func line(_ notes: [BoardTask]) -> String {
+        let open = notes.filter { $0.status != .done }
+        guard let first = open.first else { return "All done" }
+        return "\(open.count) to do: \(first.title)"
     }
 }
 

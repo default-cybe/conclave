@@ -134,6 +134,10 @@ extension MockHub {
             task("t3", "Port Tasks board", "review", 2, ["ios"], dueH: 26, 95),
             task("t4", "Widget for running tasks", "todo", 1, ["ios", "widget"], 300),
             task("t5", "Check share sheet on iPhone SE", "todo", 0, ["qa"], dueH: -30, 900),
+            // the notes strip: two open notes and one checked off today
+            task("n1", "Call the bank", "todo", 0, ["note"], 50),
+            task("n2", "Reply to Sam about Lisbon", "todo", 0, ["note"], 30),
+            task("n3", "Renew the parking permit", "done", 0, ["note"], 20),
             task("t6", "Idea: offline drafts", "inbox", 0, [], 1440),
             task("t7", "Pairing QR code", "done", 2, ["ios"], agent: "coder", 2880),
         ]
