@@ -352,7 +352,48 @@ extension CanvasWords {
     }
 }
 
+/// A run waiting in Canvas's queue on the hub: one file runs at a time. file is workflow:<id> or program:<session>:<name>.
+public struct CanvasQueuedRun: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    public var kind = "workflow"
+    public var workflow: String?
+    public var flow: String?
+    public var createdAt: Int64 = 0
+
+    public var title: String { flow.map { "\($0).flow.ts" } ?? workflow ?? id }
+
+    private enum K: String, CodingKey { case id, kind, workflow, flow, createdAt }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.or(.kind, "workflow")
+        workflow = try? c.opt(.workflow)
+        flow = try? c.opt(.flow)
+        createdAt = try c.or(.createdAt, 0)
+    }
+}
+
+/// POST /api/canvas/programs: the blank program and the folder's session it is read through.
+public struct NewCanvasProgram: Sendable, Hashable, Decodable {
+    public var sessionId = ""
+    public var cwd = ""
+    public var view: FlowView?
+
+    private enum K: String, CodingKey { case sessionId, cwd, view }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        sessionId = try c.or(.sessionId, "")
+        cwd = try c.or(.cwd, "")
+        view = try? c.opt(.view)
+    }
+}
+
 extension ConclaveClient {
+    /// Canvas's New: a blank flows/untitled-N.flow.ts in the owner's Canvas folder (a member gets 400).
+    public func newCanvasProgram() async throws -> NewCanvasProgram { try await send("POST", ["api", "canvas", "programs"], JSONValue.object([:])) }
+    public func canvasQueue() async throws -> [CanvasQueuedRun] { try await get(["api", "canvas", "queue"]) }
+    public func cancelCanvasRun(_ id: String) async throws { try await sendUnit("DELETE", ["api", "canvas", "queue", id]) }
+
     public func flows(_ sessionId: String) async throws -> [FlowSummary] { try await get(["api", "sessions", sessionId, "flows"]) }
     public func flowGraph(_ sessionId: String, _ name: String) async throws -> FlowView { try await get(["api", "sessions", sessionId, "flows", name, "graph"]) }
     public func runFlow(_ sessionId: String, _ name: String) async throws -> FlowRunView { try await call("POST", ["api", "sessions", sessionId, "flows", name, "run"]) }

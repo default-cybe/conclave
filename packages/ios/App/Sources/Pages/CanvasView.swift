@@ -8,8 +8,11 @@ import SwiftUI
 struct CanvasView: View {
     let hub: HubModel
     @State private var files: [CanvasWords.File]?
+    @State private var queue: [CanvasQueuedRun] = []
     @State private var error: String?
+    @State private var line: String?
     @State private var open: CanvasWords.File?
+    @State private var creating = false
 
     var body: some View {
         if let f = open {
@@ -20,10 +23,22 @@ struct CanvasView: View {
     }
 
     private var list: some View {
-        Page(title: "Canvas", sub: "Workflows as their blocks. Edit them on the web.") {
-            EmptyView()
+        Page(title: "Canvas", sub: "Programs and workflows as their blocks. Edit them on the web.") {
+            Button(creating ? "Making" : "New") { Task { await newProgram() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(creating)
+                .accessibilityIdentifier("canvas-new")
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
+            if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+            // one file runs at a time; the rest wait here until the last ends
+            if !queue.isEmpty {
+                CardSection(title: "Waiting to run") {
+                    ForEach(queue) { q in
+                        CardRow(label: q.title, detail: q.kind == "program" ? "Program" : "Workflow") {
+                            Button("Cancel") { Task { await cancel(q) } }.buttonStyle(CVButton(look: .quietFault, height: 30))
+                        }
+                    }
+                }
+            }
             if let files {
                 if files.isEmpty { EmptyLine(text: "No workflows yet.") }
                 ForEach(CanvasWords.groups(files), id: \.0) { group, rows in
@@ -64,11 +79,35 @@ struct CanvasView: View {
                 for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
             }
             files = programs + CanvasWords.files(try await lib, runs: try await runs)
+            queue = (try? await hub.client.canvasQueue()) ?? []
             error = nil
         } catch {
             if error is CancellationError { return }
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
         }
+    }
+}
+
+extension CanvasView {
+    /// Canvas's New: a blank program in the owner's Canvas folder on the hub, opened at once. A member's
+    /// programs live on a computer of their own (the hub answers 400), which the web's New picks.
+    fileprivate func newProgram() async {
+        creating = true
+        defer { creating = false }
+        do {
+            let made = try await hub.client.newCanvasProgram()
+            let name = made.view?.name ?? "untitled"
+            open = CanvasWords.File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(made.cwd), runId: nil, live: false, failed: false, sessionId: made.sessionId)
+            line = nil
+        } catch let e as ConclaveAPIError where e.status == 400 {
+            line = "Your programs live in a folder on one of your computers. Pick it with New on the web, then they show here."
+        } catch {
+            line = "Could not make one. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    fileprivate func cancel(_ q: CanvasQueuedRun) async {
+        do { try await hub.client.cancelCanvasRun(q.id); queue.removeAll { $0.id == q.id } } catch { line = error.localizedDescription }
     }
 }
 
