@@ -107,6 +107,32 @@ struct HubSettingsSections: View {
                 }
             }
         }
+        // web settings/github.tsx, logs.tsx and browser.tsx; ranges from core schema.ts CONFIG_NUMBERS
+        CardSection(title: "GitHub") {
+            TextRow(label: "Clone into", help: "The folder on each device where repositories are cloned, as <folder>/<owner>/<repo>. Empty: ~/repos.", placeholder: "~/repos", mono: true,
+                    saved: ConfigPath.value(c, "github.reposRoot")?.string ?? "") { await set("github.reposRoot", .string($0.trimmingCharacters(in: .whitespaces))) }
+            NumberRow(label: "Check pull requests every", unit: "seconds", help: "How often the hub reads open pull requests and their checks. 0 checks only when you ask. Up to 86,400.",
+                      saved: ConfigPath.value(c, "github.pollSeconds")?.number ?? 120) { v in
+                guard v <= 86_400 else { return }
+                await set("github.pollSeconds", .number(v))
+            }
+        }
+        CardSection(title: "Logs") {
+            NumberRow(label: "Keep for", unit: "days", help: "Daily files older than this are deleted. 1 to 3650.", saved: ConfigPath.value(c, "logs.keepDays")?.number ?? 28) { v in
+                guard v >= 1, v <= 3650 else { return }
+                await set("logs.keepDays", .number(v))
+            }
+            NumberRow(label: "Keep at most", unit: "MB", help: "All files together stay under this. The oldest days go first. 10 to 100,000.", saved: ConfigPath.value(c, "logs.maxMB")?.number ?? 500) { v in
+                guard v >= 10, v <= 100_000 else { return }
+                await set("logs.maxMB", .number(v))
+            }
+        }
+        CardSection(title: "Browser") {
+            TextRow(label: "Browser program", help: "A Chromium-based browser on the hub. Empty: the bundled Chromium, else a Chrome it finds.", placeholder: "Bundled Chromium or system Chrome", mono: true,
+                    saved: ConfigPath.value(c, "browser.executablePath")?.string ?? "") { await set("browser.executablePath", .string($0.trimmingCharacters(in: .whitespaces))) }
+            TextRow(label: "Profile folder", help: "Where profiles keep cookies and logins between runs. Empty: inside the hub's folder.", placeholder: "Inside the hub's folder", mono: true,
+                    saved: ConfigPath.value(c, "browser.profileDir")?.string ?? "") { await set("browser.profileDir", .string($0.trimmingCharacters(in: .whitespaces))) }
+        }
         CardSection(title: "Prompt cache") {
             CardRow(label: "Keep the cache for", detail: "Claude models only. A 5 minute write costs 1.25x and a 1 hour write 2x; a read costs a tenth. Auto: 1 hour while you chat, 5 minutes for subagents, routines and loops.") {
                 Segmented(options: [("auto", "Auto"), ("5m", "5 min"), ("1h", "1 hour")], selection: Binding(get: { ConfigPath.value(c, "cache.ttl")?.string ?? "auto" }, set: { v in Task { await set("cache.ttl", .string(v)) } }))
