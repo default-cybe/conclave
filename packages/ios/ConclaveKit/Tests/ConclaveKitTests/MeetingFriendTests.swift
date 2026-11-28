@@ -59,6 +59,15 @@ struct MeetingFriendTests {
         #expect(PimWords.kind(b) == "iCloud mail over IMAP")
     }
 
+    // web settings/meetings.tsx memberStt and sttInUse
+    @Test func sttWords() {
+        #expect(SttWords.fallback([]) == "deepgram")
+        #expect(SttWords.fallback(["stt.assemblyai"]) == "assemblyai")
+        #expect(SttWords.fallback(["stt.assemblyai", "stt.deepgram"]) == "deepgram")
+        #expect(SttWords.inUse("deepgram", keyed: { _ in false }).hasPrefix("Deepgram, once you save a key."))
+        #expect(SttWords.inUse("local", keyed: { _ in true }).hasPrefix("Local"))
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
