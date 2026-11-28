@@ -20,17 +20,14 @@ struct ProposalCard: View {
             if let e = p.event { event(p, e) }
             if let m = p.mail { mail(m) }
             if p.status != "pending" {
-                Text(ProposalWords.outcome(p)).font(.sans(13.5, .medium))
-                    .foregroundStyle(p.status == "applied" ? Tone.ok : p.status == "failed" ? Tone.fault : Tone.fg3).padding(.top, 4)
+                Text(ProposalWords.outcome(p)).font(.sans(13.5, .medium)).foregroundStyle(outcomeColor(p.status)).padding(.top, 4)
             } else {
                 if let error { Text(error).font(.sans(12.5)).foregroundStyle(Tone.fault) }
-                let buttons = Group {
-                    Button(busy == "approve" ? "Writing" : ProposalWords.approve(p)) { Task { await decide(true) } }
-                        .buttonStyle(CVButton(look: .solid, height: phone ? 44 : 32, full: phone)).disabled(busy != nil)
-                    Button(busy == "decline" ? "Declining" : "Decline") { Task { await decide(false) } }
-                        .buttonStyle(CVButton(look: .outline, height: phone ? 44 : 32, full: phone)).disabled(busy != nil)
+                if phone {
+                    VStack(spacing: 8) { buttons(p, phone: true) }.padding(.top, 4)
+                } else {
+                    HStack(spacing: 8) { buttons(p, phone: false) }.padding(.top, 4)
                 }
-                if phone { VStack(spacing: 8) { buttons }.padding(.top, 4) } else { HStack(spacing: 8) { buttons }.padding(.top, 4) }
             }
         }
         .padding(16)
@@ -40,16 +37,43 @@ struct ProposalCard: View {
         .accessibilityLabel("Proposal: \(p.summary)")
     }
 
+    @ViewBuilder private func buttons(_ p: Proposal, phone: Bool) -> some View {
+        let h: CGFloat = phone ? 44 : 32
+        let approve: String = busy == "approve" ? "Writing" : ProposalWords.approve(p)
+        Button(approve) { Task { await decide(true) } }
+            .buttonStyle(CVButton(look: .solid, height: h, full: phone)).disabled(busy != nil)
+        Button(busy == "decline" ? "Declining" : "Decline") { Task { await decide(false) } }
+            .buttonStyle(CVButton(look: .outline, height: h, full: phone)).disabled(busy != nil)
+    }
+
+    private func outcomeColor(_ status: String) -> Color {
+        switch status {
+        case "applied": Tone.ok
+        case "failed": Tone.fault
+        default: Tone.fg3
+        }
+    }
+
     @ViewBuilder private func event(_ p: Proposal, _ e: Proposal.Event) -> some View {
         Text(e.title).font(.sans(15.5, .medium)).foregroundStyle(Tone.fg).strikethrough(p.action == "delete", color: Tone.fg3)
         Text(ProposalWords.when(start: e.start, end: e.end, allDay: e.allDay, zone: zone)).font(.sans(13.5)).monospacedDigit().foregroundStyle(Tone.fg2)
         if let b = p.before, p.action == "update" {
-            Text("Was " + ProposalWords.when(start: b.start, end: b.end, allDay: b.allDay, zone: zone) + (b.title != e.title ? ", \(b.title)" : ""))
+            Text(wasLine(b, e))
                 .font(.sans(12.5)).foregroundStyle(Tone.fg3)
         }
         Text(eventPlace(e)).font(.sans(12.5)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
         if let d = e.description, !d.isEmpty { Text(d).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(2) }
         if let inv = ProposalWords.invites(p) { Text(inv).font(.sans(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
+    }
+
+    private func wasLine(_ b: Proposal.Before, _ e: Proposal.Event) -> String {
+        let when: String = ProposalWords.when(start: b.start, end: b.end, allDay: b.allDay, zone: zone)
+        return b.title != e.title ? "Was \(when), \(b.title)" : "Was \(when)"
+    }
+
+    private func toLine(_ m: Proposal.Mail) -> String {
+        let to: String = "To " + m.to.joined(separator: ", ")
+        return m.cc.isEmpty ? to : to + ", cc " + m.cc.joined(separator: ", ")
     }
 
     private func eventPlace(_ e: Proposal.Event) -> String {
@@ -60,7 +84,7 @@ struct ProposalCard: View {
     }
 
     @ViewBuilder private func mail(_ m: Proposal.Mail) -> some View {
-        Text("To " + m.to.joined(separator: ", ") + (m.cc.isEmpty ? "" : ", cc " + m.cc.joined(separator: ", "))).font(.sans(13.5)).foregroundStyle(Tone.fg2)
+        Text(toLine(m)).font(.sans(13.5)).foregroundStyle(Tone.fg2)
         Text(m.subject).font(.sans(15.5, .medium)).foregroundStyle(Tone.fg)
         ScrollView { Text(m.body).font(.sans(13.5)).foregroundStyle(Tone.fg).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
             .frame(maxHeight: 200).padding(12).panel(Tone.sunk, radius: 12, border: .clear)

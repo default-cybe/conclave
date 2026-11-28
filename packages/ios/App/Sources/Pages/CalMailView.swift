@@ -46,9 +46,9 @@ struct CalMailView: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(a.label).font(.sans(14, .medium)).foregroundStyle(Tone.fg)
-                    Text(PimWords.kind(a) + (granted.isEmpty ? "" : ". May " + granted.joined(separator: ", "))).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                    Text(kindLine(a, granted)).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(check.0).font(.sans(12.5, .medium)).foregroundStyle(check.1 == true ? Tone.ok : check.1 == false ? Tone.fault : Tone.fg3)
+                        Text(check.0).font(.sans(12.5, .medium)).foregroundStyle(checkColor(check.1))
                         if let d = check.2 { Text(d).font(.sans(12.5)).foregroundStyle(Tone.fg2).lineLimit(2) }
                     }
                 }
@@ -104,6 +104,18 @@ struct CalMailView: View {
                 }
             }
         }
+    }
+
+    /// "iCloud calendar. May read calendars, change events"
+    private func kindLine(_ a: PimAccount, _ granted: [String]) -> String {
+        let kind: String = PimWords.kind(a)
+        if granted.isEmpty { return kind }
+        return kind + ". May " + granted.joined(separator: ", ")
+    }
+
+    private func checkColor(_ ok: Bool?) -> Color {
+        guard let ok else { return Tone.fg3 }
+        return ok ? Tone.ok : Tone.fault
     }
 
     private func label(_ title: String, _ help: String) -> some View {
