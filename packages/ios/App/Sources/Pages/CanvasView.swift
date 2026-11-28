@@ -66,7 +66,9 @@ struct CanvasView: View {
             }
         }
         .refreshable { await load() }
-        .task { await load() }
+        // again once the sessions arrive: programs are read through each folder's newest session, and a
+        // Canvas opened at launch (run 46180853271) read none
+        .task(id: CanvasWords.folderSessions(hub.sessions).map(\.id)) { await load() }
     }
 
     /// Programs first, by folder, read through each folder's newest Code session (a folder that does

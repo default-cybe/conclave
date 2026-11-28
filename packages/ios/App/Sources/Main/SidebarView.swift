@@ -93,7 +93,7 @@ struct SidebarView: View {
         .navigationSplitViewColumnWidth(min: 240, ideal: 272, max: 340)
         .toolbar(.hidden, for: .navigationBar)
         // Canvas mode reads its files when it opens and on pull; on iPad it opens the Canvas page too
-        .task(id: inCanvas) {
+        .task(id: inCanvas ? CanvasWords.folderSessions(hub.sessions).map(\.id) : []) {
             guard inCanvas else { return }
             if sizeClass != .compact, page == nil, selection == nil { page = .canvas }
             canvasFiles = (try? await CanvasView.files(hub)) ?? canvasFiles ?? []
