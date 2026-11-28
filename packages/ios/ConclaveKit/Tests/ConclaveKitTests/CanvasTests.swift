@@ -14,6 +14,29 @@ struct CanvasTests {
         #expect(f[3].failed && f[4].live)
     }
 
+    @Test func nodeRunsMatchByLinesLabelAndOrder() throws {
+        let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"""
+        {"nodes":[
+          {"id":"read","kind":"code","span":{"start":1,"end":3}},
+          {"id":"rev","kind":"parallel","span":{"start":4,"end":9},"phase":"Review"},
+          {"id":"ver","kind":"agent","span":{"start":10,"end":12},"opts":{"label":{"value":"verify"}}},
+          {"id":"help","kind":"code","fn":true,"span":{"start":20,"end":30},"calls":[{"name":"agent"}]}]}
+        """#.utf8))
+        let calls = try JSONDecoder().decode([WorkflowCall].self, from: Data(#"""
+        [{"seq":1,"kind":"agent","state":"done","at":[5],"resultPreview":"looks fine"},
+         {"seq":2,"kind":"agent","state":"failed","at":[6],"error":"timeout"},
+         {"seq":3,"kind":"agent","state":"running","label":"verify","startedAt":7},
+         {"seq":4,"kind":"agent","state":"done","parentSeq":3}]
+        """#.utf8))
+        let r = CanvasWords.nodeRuns(g, calls)
+        // lines 5 and 6 sit in "rev": a failed call wins the card
+        #expect(r["rev"]?.state == "failed" && r["rev"]?.error == "timeout")
+        // the static label "verify" finds "ver"; a call under it (parentSeq 3) lights it too
+        #expect(r["ver"]?.state == "running" && r["ver"]?.startedAt == 7)
+        #expect(r["read"] == nil)
+        #expect(CanvasWords.word("waiting").0 == "waiting for you")
+    }
+
     @Test func sectionsAndPhaseState() throws {
         let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"1","phase":"Read"},{"id":"2","phase":"Read"},{"id":"h","fn":true},{"id":"3","phase":"Review"},{"id":"4","phase":"Read"}]}"#.utf8))
         let s = CanvasWords.sections(g)

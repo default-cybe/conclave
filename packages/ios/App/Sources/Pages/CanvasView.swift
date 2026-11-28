@@ -83,24 +83,44 @@ private struct CanvasGraphView: View {
             if let v = view {
                 if let e = v.graph.error { Text(e).font(.mono(12.5)).foregroundStyle(Tone.fault) }
                 if let r = v.readOnly { Text(r).font(.sans(12.5)).foregroundStyle(Tone.fg3) }
+                // each block lit by its own calls (Android nodeRuns): call-site lines, parent workflow, label
+                let runs = file.runId == nil ? [:] : CanvasWords.nodeRuns(v.graph, calls)
                 ForEach(Array(CanvasWords.sections(v.graph).enumerated()), id: \.offset) { _, s in
-                    let state = file.runId == nil ? nil : CanvasWords.phaseState(s.0, calls: calls)
-                    CardSection(title: (s.0 ?? "Start") + (state.map { "  \($0)" } ?? "")) {
-                        ForEach(s.1) { n in
-                            HStack(spacing: 10) {
-                                Text(n.kind).font(.mono(11)).foregroundStyle(Tone.fg3).frame(width: 64, alignment: .leading)
-                                Text(n.label.isEmpty ? n.id : n.label).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(2)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                        }
+                    CardSection(title: s.0 ?? "Start") {
+                        ForEach(s.1) { n in block(n, runs[n.id]) }
                     }
                 }
             } else if error == nil {
                 LoadingLine()
             }
         }
-        .task { await load() }
+        // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
+        .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
+    }
+
+    private func block(_ n: GraphNode, _ r: CanvasWords.NodeRun?) -> some View {
+        let w = CanvasWords.word(r?.state ?? "")
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 10) {
+                Text(n.kind).font(.mono(11)).foregroundStyle(Tone.fg3).frame(width: 64, alignment: .leading)
+                Text(n.label.isEmpty ? n.id : n.label).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(2)
+                Spacer(minLength: 6)
+                if !w.0.isEmpty { Text(w.0).font(.sans(12)).foregroundStyle(tone(w.1)) }
+            }
+            if let e = r?.error { Text(e).font(.sans(12)).foregroundStyle(Tone.fault).lineLimit(3).padding(.leading, 74) }
+            else if let v = r?.value { Text(v).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(2).padding(.leading, 74) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private func tone(_ t: String) -> Color {
+        switch t {
+        case "signal": Tone.signal
+        case "warn": Tone.warn
+        case "ok": Tone.ok
+        case "fault": Tone.fault
+        default: Tone.fg3
+        }
     }
 
     private func load() async {

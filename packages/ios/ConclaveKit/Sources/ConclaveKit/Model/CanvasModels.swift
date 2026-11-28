@@ -11,16 +11,33 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
     public var phase: String?
     /// A helper function: its calls light the node that called it, it is no card of its own.
     public var fn: Bool?
+    /// The script lines it spans.
+    public var start = 0
+    public var end = 0
+    /// The calls inside it (agent, parallel, lib.ask...), with their static labels.
+    public var calls: [(name: String, label: String?)] = []
+    /// opts.label when the call sets one in the script.
+    public var optLabel: String?
 
-    public init(id: String, kind: String = "code", label: String = "", phase: String? = nil, fn: Bool? = nil) {
+    public init(id: String, kind: String = "code", label: String = "", phase: String? = nil, fn: Bool? = nil, start: Int = 0, end: Int = 0, calls: [(name: String, label: String?)] = [], optLabel: String? = nil) {
         self.id = id
         self.kind = kind
         self.label = label
         self.phase = phase
         self.fn = fn
+        self.start = start
+        self.end = end
+        self.calls = calls
+        self.optLabel = optLabel
     }
 
-    private enum K: String, CodingKey { case id, kind, label, phase, fn }
+    public static func == (a: GraphNode, b: GraphNode) -> Bool { a.id == b.id && a.kind == b.kind && a.label == b.label && a.phase == b.phase }
+    public func hash(into h: inout Hasher) { h.combine(id) }
+
+    private struct Span: Decodable { var start = 0; var end = 0 }
+    private struct Inner: Decodable { var name = ""; var label: String? }
+    private struct Literal: Decodable { var value: JSONValue? }
+    private enum K: String, CodingKey { case id, kind, label, phase, fn, span, calls, opts }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -28,6 +45,13 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
         label = try c.or(.label, "")
         phase = try? c.opt(.phase)
         fn = try? c.opt(.fn)
+        let span: Span? = try? c.opt(.span)
+        start = span?.start ?? 0
+        end = span?.end ?? 0
+        let inner: [Inner] = (try? c.opt(.calls)) ?? []
+        calls = inner.map { ($0.name, $0.label) }
+        let opts: [String: Literal]? = try? c.opt(.opts)
+        optLabel = opts?["label"]?.value?.string
     }
 }
 
@@ -116,6 +140,99 @@ public enum CanvasWords {
         if mine.contains(where: { $0.state == .running || $0.state == .queued }) { return "running" }
         if mine.contains(where: { $0.state == .failed }) { return "failed" }
         return "done"
+    }
+
+    /// A node's calls rolled up (core client/graph.ts NodeRun): the worst state wins the card.
+    public struct NodeRun: Sendable, Hashable {
+        /// failed, waiting, running, parked, queued, done, cached, skipped
+        public var state: String
+        public var startedAt: Int64?
+        public var error: String?
+        public var value: String?
+    }
+
+    static let rank = ["failed", "waiting", "running", "parked", "queued", "done", "cached", "skipped"]
+
+    static func stateOf(_ c: WorkflowCall) -> String {
+        if c.waiting != nil || (c.kind == .ask && c.state == .running) { return "waiting" }
+        return c.state.rawValue
+    }
+
+    /// The node a call belongs to: its parent workflow()'s, by call-site lines (blocks before helpers), else by label.
+    static func nodeOf(_ call: WorkflowCall, _ g: WorkflowGraph, _ bySeq: [Int: WorkflowCall], depth: Int = 0) -> GraphNode? {
+        if let p = call.parentSeq.flatMap({ bySeq[$0] }), p.seq != call.seq, depth < 32 { return nodeOf(p, g, bySeq, depth: depth + 1) }
+        if let at = call.at, !at.isEmpty {
+            for fn in [false, true] {
+                for line in at {
+                    if let n = g.nodes.first(where: { ($0.fn == true) == fn && line >= $0.start && line <= $0.end }) { return n }
+                }
+            }
+        }
+        guard let label = call.label else { return nil }
+        return g.nodes.first { $0.optLabel == label } ?? g.nodes.first { n in n.calls.contains { c in c.label.map { label.hasPrefix($0) } ?? false } }
+    }
+
+    /// Whether a node can make a call of this kind.
+    static func holds(_ n: GraphNode, _ kind: WorkflowCallKind) -> Bool {
+        if n.fn == true { return false }
+        let inner = { (names: Set<String>) in n.calls.contains { names.contains($0.name) } }
+        switch kind {
+        case .agent: return ["agent", "parallel", "pipeline"].contains(n.kind) || inner(["agent", "parallel", "pipeline", "lib.panel", "lib.judgePanel", "lib.loopUntilDry"])
+        case .check: return n.kind == "check" || inner(["lib.runCheck", "lib.exec"])
+        case .ask: return n.kind == "ask" || n.kind == "approve" || inner(["lib.ask", "lib.approve"])
+        case .workflow: return n.kind == "workflow" || inner(["workflow"])
+        default: return false
+        }
+    }
+
+    /// Each node's calls rolled up (Android Canvas.nodeRuns): a call with no lines and no parent goes to
+    /// the next node that can make it, in order.
+    public static func nodeRuns(_ g: WorkflowGraph, _ calls: [WorkflowCall]) -> [String: NodeRun] {
+        let bySeq = Dictionary(calls.map { ($0.seq, $0) }, uniquingKeysWith: { a, _ in a })
+        var acc: [String: [WorkflowCall]] = [:]
+        var order: [String] = []
+        var cursor = 0
+        for c in calls {
+            var n = nodeOf(c, g, bySeq)
+            if n == nil, (c.at ?? []).isEmpty, c.parentSeq == nil {
+                let fits = { (x: GraphNode) in holds(x, c.kind) && (c.phase == nil || x.phase == nil || x.phase == c.phase) && !(x.kind == "agent" && acc[x.id] != nil) }
+                n = g.nodes.dropFirst(cursor).first(where: fits) ?? g.nodes.first(where: fits)
+            }
+            guard let node = n else { continue }
+            if node.fn != true, let i = g.nodes.firstIndex(where: { $0.id == node.id }) { cursor = max(cursor, i) }
+            if acc[node.id] == nil { order.append(node.id) }
+            acc[node.id, default: []].append(c)
+        }
+        var out: [String: NodeRun] = [:]
+        for id in order {
+            let list = acc[id] ?? []
+            let states = list.map(stateOf)
+            var state = states.min { (rank.firstIndex(of: $0) ?? 99) < (rank.firstIndex(of: $1) ?? 99) } ?? "done"
+            // all cached stays cached; cached next to live answers reads as done
+            if state == "cached", states.contains("done") { state = "done" }
+            let live = list.filter { ["running", "waiting"].contains(stateOf($0)) }
+            out[id] = NodeRun(
+                state: state,
+                startedAt: live.compactMap(\.startedAt).min(),
+                error: list.first { $0.state == .failed }?.error,
+                value: list.last { ($0.state == .done || $0.state == .cached) && !($0.resultPreview ?? "").isEmpty }?.resultPreview.map { String($0.prefix(120)) })
+        }
+        return out
+    }
+
+    /// A block's word and tone (Android BlockState).
+    public static func word(_ state: String) -> (String, String) {
+        switch state {
+        case "queued": ("queued", "dim")
+        case "running": ("running", "signal")
+        case "waiting": ("waiting for you", "warn")
+        case "parked": ("waiting for the limit", "warn")
+        case "done": ("done", "ok")
+        case "cached": ("cached", "dim")
+        case "failed": ("failed", "fault")
+        case "skipped": ("skipped", "dim")
+        default: ("", "dim")
+        }
     }
 
     /// The cards to draw: helper functions left out, consecutive blocks of one phase under one header.

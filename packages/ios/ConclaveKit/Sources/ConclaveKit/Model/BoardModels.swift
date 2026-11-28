@@ -270,6 +270,10 @@ public struct WorkflowCall: Sendable, Hashable, Codable, Identifiable {
     public var error: String?
     public var startedAt: Int64?
     public var finishedAt: Int64?
+    /// The script's line numbers of the call site, innermost first (Canvas lights its block by them).
+    public var at: [Int]?
+    /// The start of its answer, for a block's short value.
+    public var resultPreview: String?
 
     public var id: Int { seq }
     public var tokens: Int64 { inputTokens + outputTokens }
@@ -311,6 +315,8 @@ public struct WorkflowCall: Sendable, Hashable, Codable, Identifiable {
         error = try c.opt(.error)
         startedAt = try c.opt(.startedAt)
         finishedAt = try c.opt(.finishedAt)
+        at = try? c.opt(.at)
+        resultPreview = try? c.opt(.resultPreview)
     }
 }
 
