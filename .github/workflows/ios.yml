@@ -109,12 +109,15 @@ jobs:
           TEST_RUNNER_SHOT_ORIENTATIONS=landscape,portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
           xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \
             -destination "id=$SIM" -derivedDataPath build -resultBundlePath logs/shots-ipad.xcresult $TEST_TIMEOUTS \
+            -retry-tests-on-failure -test-iterations 2 \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/shots-ipad.log \
             | grep -E --line-buffered "error:|Test Case .*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" \
             || { tail -60 logs/shots-ipad.log; exit 1; }
 
       - name: Screenshot the transcript on iPhone (mock hub)
-        # 10 minutes ran out after 16 of the light shots in run 46151025703
+        # 10 minutes ran out after 16 of the light shots in run 46151025703. Both shot steps retry a
+        # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
+        # at launch, a simulator flake, not the app
         timeout-minutes: 30
         run: |
           set -o pipefail
@@ -124,6 +127,7 @@ jobs:
           TEST_RUNNER_SHOT_ORIENTATIONS=portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
           xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \
             -destination "id=$PHONE" -derivedDataPath build -resultBundlePath logs/shots-iphone.xcresult $TEST_TIMEOUTS \
+            -retry-tests-on-failure -test-iterations 2 \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/shots-iphone.log \
             | grep -E --line-buffered "error:|Test Case .*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" \
             || { tail -60 logs/shots-iphone.log; exit 1; }

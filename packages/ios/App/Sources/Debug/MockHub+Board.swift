@@ -56,9 +56,10 @@ extension MockHub {
             }
         }
         if p.count == 6, p[0] == "api", p[1] == "sessions", p[3] == "checkpoints", p[5] == "restore" { return (200, #"{"ok":true}"#) }
-        // Canvas programs: s7's folder holds one, flows/triage.flow.ts, last run done
+        // Canvas programs: s2's folder holds one, flows/triage.flow.ts, last run done (s2 is that
+        // folder's newest Code session, the one Canvas reads it through)
         if p.count >= 4, p[0] == "api", p[1] == "sessions", p[3] == "flows" {
-            if p.count == 4 { return (200, p[2] == "s7" ? #"[{"name":"triage","path":"flows/triage.flow.ts"}]"# : "[]") }
+            if p.count == 4 { return (200, p[2] == "s2" ? #"[{"name":"triage","path":"flows/triage.flow.ts"}]"# : "[]") }
             if p.count == 6, p[5] == "graph" {
                 return (200, #"{"name":"triage","path":"flows/triage.flow.ts","graph":{"nodes":[{"id":"f1","kind":"code","label":"Read open issues"},{"id":"f2","kind":"agent","label":"Sort by severity"},{"id":"f3","kind":"code","label":"Post the list"}]},"lastRun":{"runId":"fr1","status":"done","output":"12 issues sorted, 3 high.","nodes":{"f1":{"ok":true,"summary":"12 items"},"f2":{"ok":true,"summary":"3 high, 9 low"},"f3":{"ok":true,"summary":"posted"}}}}"#)
             }

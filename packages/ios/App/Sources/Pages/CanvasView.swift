@@ -97,7 +97,7 @@ extension CanvasView {
         do {
             let made = try await hub.client.newCanvasProgram()
             let name = made.view?.name ?? "untitled"
-            open = CanvasWords.File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(made.cwd), runId: nil, live: false, failed: false, sessionId: made.sessionId)
+            open = CanvasWords.program(name, sessionId: made.sessionId, cwd: made.cwd)
             line = nil
         } catch let e as ConclaveAPIError where e.status == 400 {
             line = "Your programs live in a folder on one of your computers. Pick it with New on the web, then they show here."

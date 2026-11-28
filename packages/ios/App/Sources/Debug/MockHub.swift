@@ -96,7 +96,7 @@ enum MockHub {
         }
         if path.hasPrefix("/api/canvas/queue/") { return (204, "") }
         if path == "/api/canvas/programs" {
-            return (200, #"{"sessionId":"s7","device":"local","cwd":"/home/conclave/canvas","view":{"name":"untitled-1","path":"flows/untitled-1.flow.ts","graph":{"nodes":[]}}}"#)
+            return (200, #"{"sessionId":"s2","device":"local","cwd":"/home/conclave/canvas","view":{"name":"untitled-1","path":"flows/untitled-1.flow.ts","graph":{"nodes":[]}}}"#)
         }
         // a workflow's graph, and a run's (same shape); the run's calls come from the board mock
         if path.hasPrefix("/api/workflows/"), path.hasSuffix("/graph") {

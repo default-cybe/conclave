@@ -332,8 +332,10 @@ extension CanvasWords {
     }
 
     /// A program's list row, under its folder's name.
-    public static func program(_ name: String, in s: Session) -> File {
-        File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(s.cwd), runId: nil, live: false, failed: false, sessionId: s.id)
+    public static func program(_ name: String, in s: Session) -> File { program(name, sessionId: s.id, cwd: s.cwd) }
+
+    public static func program(_ name: String, sessionId: String, cwd: String) -> File {
+        File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(cwd), runId: nil, live: false, failed: false, sessionId: sessionId)
     }
 
     /// A program block's run (Android programBlocks): a live run marks blocks with no answer yet as running.
