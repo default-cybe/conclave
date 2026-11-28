@@ -130,6 +130,11 @@ enum MockHub {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"{"available":true,"profiles":[{"name":"default","engine":"chromium","label":"Chromium","open":false,"isDefault":true,"sites":[{"host":"github.com","at":\#(n - 7_200_000)},{"host":"news.ycombinator.com","at":\#(n - 172_800_000)}],"logins":[{"id":"l1","profile":"default","origin":"https://github.com","host":"github.com","username":"default-cybe","subdomains":false,"password":true,"totp":true,"createdAt":1,"updatedAt":1,"lastUsed":\#(n - 7_200_000)},{"id":"l2","profile":"default","origin":"https://www.linkedin.com","host":"linkedin.com","username":"kai@dymnitguys.com","subdomains":true,"password":true,"totp":false,"createdAt":1,"updatedAt":1,"problem":"The saved password was rejected last time. Edit it."}]},{"name":"jobs","engine":"camoufox","label":"Camoufox","open":true,"sites":[],"logins":[],"usedBy":[{"id":"r1","name":"Job board sweep"}]}]}"#)
         }
+        if path.hasPrefix("/api/gateway/keys") {
+            if method == "POST" { return (200, #"{"id":"g9","name":"Laptop Claude Code","prefix":"cgw_7f3a","createdAt":1764300000000,"revoked":false,"key":"cgw_7f3a9c21e0b84d55aa61f0c3"}"#) }
+            if method == "DELETE" { return (200, #"{"ok":true}"#) }
+            return (200, #"[{"id":"g1","name":"MacBook Claude Code","prefix":"cgw_41ad","device":"d1","createdAt":1763337600000,"lastUsedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 600_000),"revoked":false},{"id":"g2","name":"Old Codex","prefix":"cgw_9e02","createdAt":1760000000000,"revoked":true}]"#)
+        }
         if path.hasPrefix("/api/pim") {
             if path == "/api/pim" {
                 // ## delimiters: the calendar colour puts "# inside the string

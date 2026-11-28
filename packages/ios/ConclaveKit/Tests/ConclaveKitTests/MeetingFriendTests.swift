@@ -94,6 +94,15 @@ struct MeetingFriendTests {
         #expect(UpdateWords.job(j) == "Downloading Conclave 0.4.112, 25%." && UpdateWords.running(j))
     }
 
+    // web settings/gateway.tsx key order and snippet
+    @Test func gatewayWords() {
+        let keys = [GatewayKey(id: "a", name: "old", revoked: true, createdAt: 9), GatewayKey(id: "b", name: "x", createdAt: 1), GatewayKey(id: "c", name: "y", createdAt: 5)]
+        #expect(GatewayWords.ordered(keys).map(\.id) == ["c", "b", "a"])
+        let s = GatewayWords.snippet("claude", hub: "https://hub.example/", key: "cgw_1")
+        #expect(s.1 == "export ANTHROPIC_BASE_URL=\"https://hub.example/gw/anthropic\"\nexport ANTHROPIC_AUTH_TOKEN=\"cgw_1\"")
+        #expect(GatewayWords.snippet("codex", hub: "https://h", key: "k").1.contains("base_url = \"https://h/gw/openai/v1\""))
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
