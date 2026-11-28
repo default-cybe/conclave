@@ -24,6 +24,8 @@ final class HubModel {
     private(set) var workflowTick = 0
     /// Bumped by memory.updated and memory.deleted: the Memory page reads again.
     private(set) var memoryTick = 0
+    /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
+    private(set) var taskTick = 0
     /// The hub's model list, read when a picker first opens.
     private(set) var models: [ModelGroup] = []
     /// GET /api/agents, read when a picker or the Agents page first needs it.
@@ -144,6 +146,10 @@ final class HubModel {
             Task { if let d = try? await client.devices() { devices = d } }
         case .other(let type) where type.hasPrefix("workflow."):
             workflowTick += 1
+        case .other(let type) where type == "task.created" || type == "task.updated":
+            taskTick += 1
+        case .taskDeleted:
+            taskTick += 1
         case .approvalResolved, .questionAnswered:
             // the event names the one that asked, not where it showed: read the list again
             Task { await loadAsks() }

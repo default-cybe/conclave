@@ -5,7 +5,7 @@ import SwiftUI
 /// bank", a tap opens the checklist to check off and Add a note. Nothing until the first note.
 struct NotesStrip: View {
     let hub: HubModel
-    /// shortcut: reads the tasks when the chat opens and after each change, not on the hub's task events; read them in HubModel if two screens drift.
+    /// The account's tasks, read on open and again on each of the hub's task events (HubModel.taskTick).
     @State private var tasks: [BoardTask] = []
     @State private var open = false
     @State private var adding = false
@@ -50,7 +50,8 @@ struct NotesStrip: View {
                 }
             }
         }
-        .task { await load() }
+        // a note checked off or added on another screen or device shows here too
+        .task(id: hub.taskTick) { await load() }
         .alert("Add a note", isPresented: $adding) {
             TextField("Call the bank", text: $text)
             Button("Add") { Task { await add() } }
