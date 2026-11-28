@@ -35,6 +35,25 @@ struct DevicesAccountsTests {
         #expect(RefusalWords.markedLine(AccountsStatus(accounts: [a, b])) == "Tried first: kai on Claude; Z.ai on GLM.")
     }
 
+    // Android logic/Locations.kt bannerActions and hiddenKey
+    @Test func theLocationBannersActions() {
+        var l = SessionLocation(sessionId: "s1", device: "d3", state: "offline", cwd: "/root/scripts")
+        #expect(Locations.actions(l, otherComputers: 0) == [.wait])
+        #expect(Locations.actions(l, otherComputers: 2) == [.runOnOther, .wait])
+        l.suggestion = .init(device: "d1", deviceName: "MacBook")
+        #expect(Locations.actions(l, otherComputers: 2) == [.runOnSuggestion, .wait])
+        #expect(Locations.label(.runOnSuggestion, l) == "Run on MacBook")
+        l.state = "missing"
+        l.cloneUrl = "https://github.com/x/y"
+        #expect(Locations.actions(l, otherComputers: 0) == [.chooseFolder, .runOnSuggestion, .continueWithoutFiles, .cloneHere])
+        l.exists = true
+        #expect(Locations.actions(l, otherComputers: 0) == [.chooseFolder, .runOnSuggestion, .lookAgain, .hide, .cloneHere])
+        #expect(Locations.line(l) == "The folder /root/scripts is not on d3.")
+        #expect(Locations.shows(l, sessionId: "s1", hidden: []))
+        #expect(!Locations.shows(l, sessionId: "s1", hidden: [Locations.hiddenKey(l)]))
+        #expect(Locations.cloneInto("/home/kai/code/", l) == "/home/kai/code/scripts")
+    }
+
     @Test func renameSendsTheNameAndReadsTheDevice() async throws {
         let hub = MockHub()
         hub.enqueue(#"{"id":"mac-1","name":"Studio","online":true,"roots":[],"createdAt":1}"#)

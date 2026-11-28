@@ -121,6 +121,9 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSubscriptionsDark() throws { try page("subscriptions", "dark", ["-openPage", "subscriptions"]) { Self.text($0, "work account") } }
     @MainActor func testRepoLight() throws { try page("repo", "light", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
     @MainActor func testRepoDark() throws { try page("repo", "dark", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
+    /// The location banner above the composer: s3's computer is offline.
+    @MainActor func testLocationLight() throws { try page("location", "light", ["-openChat", "s3", "-emptyComposer"]) { Self.text($0, "Run on MacBook") } }
+    @MainActor func testLocationDark() throws { try page("location", "dark", ["-openChat", "s3", "-emptyComposer"]) { Self.text($0, "Run on MacBook") } }
     /// The conversation sheet, a tap on the chat's title.
     @MainActor func testFactsLight() throws { try page("facts", "light", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }
     @MainActor func testFactsDark() throws { try page("facts", "dark", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }

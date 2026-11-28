@@ -78,7 +78,10 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 // a repo session's push, pull request and clean up; nothing for any other session
-                if session.map({ !$0.isChat }) ?? false { RepoBar(hub: hub, sessionId: chat.sessionId, title: session?.title ?? "") }
+                if let session, !session.isChat {
+                    LocationBanner(hub: hub, session: session)
+                    RepoBar(hub: hub, sessionId: chat.sessionId, title: session.title)
+                }
                 ComposerView(chat: chat, hub: hub)
             }
                 .frame(maxWidth: 720)

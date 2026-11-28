@@ -152,6 +152,11 @@ enum MockHub {
         if path == "/api/questions" { return (200, questions) }
         if path == "/api/models" { return (200, models) }
         if path == "/api/agents" { return (200, agents) }
+        // the location banner: s3's computer is offline and the MacBook has the folder; every other session is fine
+        if p.count == 4, p[1] == "sessions", p[3] == "location" {
+            if p[2] == "s3" { return (200, #"{"sessionId":"s3","device":"d3","deviceName":"homelab","online":false,"cwd":"/root/scripts","state":"offline","line":"homelab is offline. The MacBook has /root/scripts too.","history":[],"suggestion":{"device":"d1","deviceName":"MacBook","cwd":"~/scripts","via":"syncthing","level":"exact"}}"#) }
+            return (200, #"{"sessionId":"\#(p[2])","device":"local","deviceName":"conclave","online":true,"cwd":"","state":"ok","history":[]}"#)
+        }
         // the agent editor: saving answers with the saved file, as the hub does
         if p.count == 3, p[0] == "api", p[1] == "agents" {
             if method == "DELETE" { return (200, #"{"ok":true}"#) }
