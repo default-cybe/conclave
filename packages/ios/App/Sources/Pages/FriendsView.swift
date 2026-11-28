@@ -7,6 +7,8 @@ import SwiftUI
 /// one-time link to send, or uses a link a friend sent.
 struct FriendsView: View {
     let hub: HubModel
+    /// Opens the Shares page.
+    let shares: () -> Void
     @State private var list: [Friend]?
     @State private var error: String?
     @State private var shown: Friend?
@@ -15,7 +17,10 @@ struct FriendsView: View {
 
     var body: some View {
         Page(title: "Friends", sub: "Other people's hubs you trade notes and shares with") {
-            Button("Add") { adding = true }.buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("add-friend")
+            HStack(spacing: 8) {
+                Button("Shares") { shares() }.buttonStyle(CVButton(look: .outline, height: 32)).accessibilityIdentifier("open-shares")
+                Button("Add") { adding = true }.buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("add-friend")
+            }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }

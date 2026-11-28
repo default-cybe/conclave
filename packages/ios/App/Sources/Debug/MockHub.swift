@@ -121,6 +121,15 @@ enum MockHub {
         }
         // ### delimiters: the Markdown heading puts "## inside the string
         if path == "/api/meetings/mt3/notes" { return (200, ###"{"summary":"","markdown":"## Decisions\n\n- Ship the verifier demo Friday.\n- Kai writes the threats section."}"###) }
+        if path == "/api/shares/received" {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"[{"id":"rs1","shareId":"x1","friendId":"f1","friendName":"Sam","kind":"session","title":"Fix flaky auth test","note":"The retry is the bit I am unsure about.","revision":1,"updateWaiting":false,"summary":{"messages":42,"sessions":1,"code":{"kind":"diff","files":12},"bytes":120000},"line":"","state":"offered","receivedAt":\#(now - 3_600_000),"expiresAt":\#(now + 2_505_600_000)},{"id":"rs2","shareId":"x2","friendId":"f1","friendName":"Sam","kind":"chat","title":"Lisbon food list","revision":1,"updateWaiting":false,"summary":{"messages":8,"sessions":1,"bytes":9000},"line":"","state":"accepted","receivedAt":\#(now - 432_000_000)}]"#)
+        }
+        if path == "/api/shares/sent" {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"[{"id":"ss1","sessionId":"s2","kind":"session","title":"Fix login redirect after passkey","revision":2,"state":"active","options":{},"summary":{"messages":30,"sessions":1,"code":{"kind":"diff","files":3},"bytes":50000},"createdAt":1,"updatedAt":\#(now - 7_200_000),"recipients":[{"friendId":"f1","friendName":"Sam","state":"accepted","revision":2,"acceptedRevision":1}]}]"#)
+        }
+        if path.hasPrefix("/api/shares/") { return (200, #"{"id":"rs1","state":"accepted"}"#) }
         if path == "/api/friends" {
             return (200, #"[{"id":"f1","name":"Ria's hub","status":"pending","direction":"in","safetyCode":"","createdAt":1},{"id":"f2","name":"Sam's hub","status":"active","verified":true,"safetyCode":"40219 88310 11742 90563","unread":2,"createdAt":1},{"id":"f3","name":"Lab server","status":"active","verified":false,"lastError":"Their hub did not answer","createdAt":1}]"#)
         }

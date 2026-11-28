@@ -209,6 +209,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMeetingsDark() throws { try page("meetings", "dark", ["-openPage", "meetings"]) { Self.text($0, "Capstone sync") } }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
+    @MainActor func testSharesLight() throws { try page("shares", "light", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
+    @MainActor func testSharesDark() throws { try page("shares", "dark", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
     @MainActor func testSignedInLight() throws { try settingsAt("signedin", "light", "Pixel 8") }
     /// Settings scrolled to the GitHub, Logs and Browser rows (the last of the v0.4.112 hub rows).
     @MainActor func testHubRowsLight() throws { try settingsAt("hubrows", "light", "Profile folder") }

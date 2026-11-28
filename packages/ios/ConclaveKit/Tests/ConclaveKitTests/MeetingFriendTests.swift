@@ -6,6 +6,22 @@ import Testing
 struct MeetingFriendTests {
     let now: Int64 = 1_000_000_000_000
 
+    // Android logic/ShareWords.kt: order, summary, states, Accept label
+    @Test func shares() throws {
+        let list = try JSONDecoder().decode([ReceivedShare].self, from: Data(#"""
+        [{"id":"a","friendName":"Sam","state":"accepted","receivedAt":1000000500000,"summary":{"messages":8}},
+         {"id":"b","friendName":"Sam","kind":"chat","state":"offered","receivedAt":1000000000000,"expiresAt":1000086400000,"summary":{"messages":1,"code":{"kind":"diff","files":2}}}]
+        """#.utf8))
+        #expect(ShareWords.receivedOrder(list).map(\.id) == ["b", "a"])
+        #expect(ShareWords.summary("chat", list[1].summary) == "Chat, 1 message, diff 2 files")
+        let w = ShareWords.received(list[1], now: now)
+        #expect(w.0 == "Waiting for you" && w.2 == "Nothing is fetched until you accept. It expires tomorrow.")
+        var up = list[0]
+        up.updateWaiting = true
+        up.revision = 3
+        #expect(ShareWords.acceptLabel(up) == "Accept revision 3" && ShareWords.waiting(up))
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
