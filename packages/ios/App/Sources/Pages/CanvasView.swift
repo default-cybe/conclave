@@ -232,7 +232,8 @@ private struct CanvasGraphView: View {
         let w = CanvasWords.word(r?.state ?? "")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
-                Text(n.kind).font(.mono(11)).foregroundStyle(Tone.fg3).frame(width: 64, alignment: .leading)
+                // a program's block says what it is (Call AI), not its kind ("block") on every row
+                Text(catalog.first { $0.block == n.block }?.title ?? n.kind).font(.mono(11)).foregroundStyle(Tone.fg3).lineLimit(1).frame(width: 64, alignment: .leading)
                 Text(n.label.isEmpty ? n.id : n.label).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(2)
                 Spacer(minLength: 6)
                 if !w.0.isEmpty { Text(w.0).font(.sans(12)).foregroundStyle(tone(w.1)) }

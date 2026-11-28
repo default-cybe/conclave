@@ -17,6 +17,8 @@ struct MainSplitView: View {
     @State private var canvasFile: CanvasWords.File?
     /// Collapsed (iPhone, a narrow window) the sidebar is not a List, so a pick pushes the chat through this.
     @State private var column = NavigationSplitViewColumn.sidebar
+    /// The sidebar's mode: on iPad, Canvas mode with nothing picked shows the Canvas page, as the web does.
+    @AppStorage("sideMode") private var sideMode = "chat"
 
     var body: some View {
         if let hub = model.hub {
@@ -54,6 +56,8 @@ struct MainSplitView: View {
                     } else if let id = selection {
                         ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "") { selection = $0 }
                             .id(id)
+                    } else if sideMode == "canvas", hub.me?.modeOn("canvas") != false {
+                        CanvasView(hub: hub, open: $canvasFile)
                     } else {
                         // the web's empty page: the knot and one quiet line, no system placeholder
                         VStack(spacing: 14) {

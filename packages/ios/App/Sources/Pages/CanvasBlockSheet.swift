@@ -80,7 +80,7 @@ struct CanvasBlockSheet: View {
     }
 
     private var about: String {
-        let lines = node.start > 0 ? " Lines \(node.start) to \(node.end)." : ""
+        let lines = node.start <= 0 ? "" : node.end > node.start ? " Lines \(node.start) to \(node.end)." : " Line \(node.start)."
         if let spec { return "\(spec.title): \(spec.help)" + (spec.help.hasSuffix(".") ? "" : ".") + lines }
         return node.kind + "." + lines
     }
