@@ -153,6 +153,12 @@ struct HubSettingsSections: View {
         }
         RuleList(title: "Rules", note: "Claude Code syntax, such as Bash(git push:*) or mcp__github. Deny wins over ask, ask over allow.", config: c, kinds: ["deny", "ask", "allow"], placeholder: "Bash(git push:*)", valid: PermissionWords.ruleOK) { path, list in await set(path, .array(list.map(JSONValue.string))) }
         RuleList(title: "Extra folders", note: "Folders sessions may use on top of each device's roots. Paths are on the device that runs the session.", config: c, kinds: ["additionalDirectories"], placeholder: "~/notes", valid: { !$0.isEmpty }) { path, list in await set(path, .array(list.map(JSONValue.string))) }
+        // web settings/security.tsx: a model and a fallback per sec-* role over the role's own
+        let roles = SecurityRoles.ordered(hub.agents)
+        CardSection(title: "Security roles", note: "First match wins: a model you name, then Same model for all work, then this table, then the role's own model, then the chat's model when none of those can run.") {
+            if roles.isEmpty { CardRow("Roles", "No sec-* roles are installed") }
+            ForEach(roles) { a in role(c, a) }
+        }
         // web settings/refusal.tsx: the switches; the model order stays on the web
         CardSection(title: "When a model refuses", note: "The order of models to try is set on the web: Settings, When a model refuses.") {
             toggle(c, "Try the next model on its own", "models.refusalFallback.enabled", def: false, help: "Off: a refused reply shows Try the next model instead.")
@@ -180,6 +186,54 @@ struct HubSettingsSections: View {
             Toggle(label, isOn: Binding(get: { ConfigPath.value(c, path)?.bool ?? def }, set: { v in Task { await set(path, .bool(v)) } }))
                 .labelsHidden().tint(Tone.signal)
         }
+    }
+
+    /// One sec-* role: its model and fallback, or Use its own (security.roles.<name> = null).
+    private func role(_ c: JSONValue, _ a: AgentDef) -> some View {
+        let path = "security.roles.\(a.name)"
+        let row = ConfigPath.value(c, path)
+        let picked = row?["model"]?.string
+        let fallback = row?["fallback"]?.arrayStrings ?? []
+        let own = ([a.model].compactMap { $0 } + (a.fallback ?? [])).map(ModelRefs.displayName).joined(separator: ", then ")
+        let write = { (model: String?, fb: [String]) in
+            Task { await set(path, .object(["model": model.map(JSONValue.string) ?? .null, "fallback": .array(fb.map(JSONValue.string))])) }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(a.name.replacingOccurrences(of: "sec-", with: "")).font(.sans(14)).foregroundStyle(Tone.fg)
+            if !own.isEmpty { Text("Its own: " + own).font(.sans(12)).foregroundStyle(Tone.fg3) }
+            HStack(spacing: 8) {
+                modelMenu(picked, empty: "Its own", label: "\(a.name) model") { write($0, fallback) }
+                modelMenu(fallback.first, empty: "No fallback", label: "\(a.name) fallback") { m in write(picked, m.map { [$0] } ?? []) }
+                if let row, row != .null {
+                    Button("Use its own") { Task { await set(path, .null) } }.buttonStyle(CVButton(look: .quiet, height: 28))
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A model menu that hands back the pick (nil: the empty choice).
+    private func modelMenu(_ current: String?, empty: String, label: String, pick: @escaping (String?) -> Void) -> some View {
+        Menu {
+            Button(empty) { pick(nil) }
+            ForEach(hub.models.filter { $0.enabled && $0.configured }, id: \.provider) { g in
+                Section(g.name.isEmpty ? g.provider : g.name) {
+                    ForEach(g.models) { m in
+                        Button { pick(m.ref) } label: { if m.ref == current { Label(m.name, systemImage: "checkmark") } else { Text(m.name) } }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(current.map { ref in hub.models.flatMap(\.models).first { $0.ref == ref }?.name ?? ModelRefs.displayName(ref) } ?? empty)
+                    .font(.sans(13, .medium)).foregroundStyle(current == nil ? Tone.fg3 : Tone.fg).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tone.fg3)
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .panel(.clear, radius: Radius.r2, border: Tone.rule2)
+        }
+        .accessibilityLabel(label)
     }
 
     private func model(_ c: JSONValue, _ label: String, _ path: String, help: String, empty: String, clears: Bool = false) -> some View {

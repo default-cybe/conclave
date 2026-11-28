@@ -79,7 +79,7 @@ enum MockHub {
         if path == "/api/info" { return (200, #"{"name":"conclave","version":"0.4.107","defaultModel":"anthropic/claude-sonnet-5-5"}"#) }
         if path == "/api/config" {
             if method == "PATCH" { return (200, #"{"ok":true}"#) }
-            return (200, #"{"config":{"ui":{"name":"Kai"},"smallModel":"anthropic/claude-haiku-5","models":{"tiers":{"deep":"anthropic/claude-opus-5-5"},"sameModel":true},"limits":{"autoResume":true,"maxSteps":250,"subagentMaxSteps":100,"stuck":{"minutes":5},"routine":{"tokens":1000000,"minutes":120},"session":{"costUsd":2.5}},"cache":{"ttl":"auto"},"permissions":{"onFileConflict":"warn"},"memory":{"enabled":true}},"user":{},"secrets":{"providers":["anthropic","zai"],"keyed":["openrouter"]}}"#)
+            return (200, #"{"config":{"ui":{"name":"Kai"},"smallModel":"anthropic/claude-haiku-5","models":{"tiers":{"deep":"anthropic/claude-opus-5-5"},"sameModel":true},"limits":{"autoResume":true,"maxSteps":250,"subagentMaxSteps":100,"stuck":{"minutes":5},"routine":{"tokens":1000000,"minutes":120},"session":{"costUsd":2.5}},"cache":{"ttl":"auto"},"permissions":{"onFileConflict":"warn"},"memory":{"enabled":true},"security":{"roles":{"sec-hunter":{"model":"anthropic/claude-opus-5-5","fallback":["anthropic/claude-sonnet-5-5"]}}}},"user":{},"secrets":{"providers":["anthropic","zai"],"keyed":["openrouter"]}}"#)
         }
         if path.hasPrefix("/api/providers/"), path.hasSuffix("/test") {
             if path.contains("zai") { return (200, #"{"ok":false,"detail":"HTTP 401 Unauthorized"}"#) }
@@ -313,7 +313,9 @@ enum MockHub {
      {"name":"chat","description":"Plain chat.","source":"builtin"},
      {"name":"researcher","description":"Web research with sources, checked against primary pages.","model":"openai/gpt-5.5","source":"user","path":"~/.conclave/agents/researcher.md","thinking":"high","tools":["Read","WebSearch","WebFetch"],"disallowedTools":["Bash(rm:*)"],"skills":["x-post-ingest"],"prompt":"You research questions on the web. Open every page you cite and quote it."},
      {"name":"explore","description":"Read-only search of files and git history.","model":"anthropic/claude-haiku-5","source":"builtin","subagent":true,"primary":false},
-     {"name":"reviewer","description":"Reviews a diff for bugs, security holes and test gaps.","source":"builtin","subagent":true,"primary":false}]
+     {"name":"reviewer","description":"Reviews a diff for bugs, security holes and test gaps.","source":"builtin","subagent":true,"primary":false},
+     {"name":"sec-hunter","description":"Finds bugs in scope.","model":"anthropic/claude-opus-5-5","fallback":["openai/gpt-5.5"],"source":"builtin","group":"security","subagent":true,"primary":false},
+     {"name":"sec-recon","description":"Maps the target.","model":"anthropic/claude-sonnet-5-5","source":"builtin","group":"security","subagent":true,"primary":false}]
     """
 
     static var today: String {

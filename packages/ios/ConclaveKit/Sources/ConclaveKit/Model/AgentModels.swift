@@ -32,6 +32,10 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     public var platformCard: Bool?
     /// The file on the hub, for user and project agents.
     public var path: String?
+    /// "security" for the sec-* roles.
+    public var group: String?
+    /// Models to try when its own is out.
+    public var fallback: [String]?
 
     public var id: String { name }
 
@@ -45,7 +49,7 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin, disallowedTools, mcpServers, platformCard, path
+        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin, disallowedTools, mcpServers, platformCard, path, group, fallback
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +75,18 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
         mcpServers = try c.opt(.mcpServers)
         platformCard = try c.opt(.platformCard)
         path = try c.opt(.path)
+        group = try c.opt(.group)
+        fallback = try? c.decodeIfPresent([String].self, forKey: .fallback)
+    }
+}
+
+/// Settings > Security roles (web settings/security.tsx): the sec-* agents in the order Security mode works.
+public enum SecurityRoles {
+    static let order = ["sec-recon", "sec-hunter", "sec-fuzzer", "sec-validator", "sec-exploiter", "sec-refuter", "sec-chainer", "sec-reporter", "sec-patcher"]
+
+    public static func ordered(_ agents: [AgentDef]) -> [AgentDef] {
+        let rank = { (n: String) in order.firstIndex(of: n) ?? order.count }
+        return agents.filter { $0.group == "security" }.sorted { rank($0.name) < rank($1.name) }
     }
 }
 
