@@ -13,13 +13,15 @@ struct MainSplitView: View {
     /// A page in the detail column instead of a chat; picking a chat closes it.
     @State private var page: SidePage?
     @State private var showInspector = false
+    /// The Canvas file open in the detail column (Canvas page, or the sidebar in Canvas mode).
+    @State private var canvasFile: CanvasWords.File?
     /// Collapsed (iPhone, a narrow window) the sidebar is not a List, so a pick pushes the chat through this.
     @State private var column = NavigationSplitViewColumn.sidebar
 
     var body: some View {
         if let hub = model.hub {
             NavigationSplitView(preferredCompactColumn: $column) {
-                SidebarView(hub: hub, selection: $selection, page: $page)
+                SidebarView(hub: hub, selection: $selection, page: $page, canvasFile: $canvasFile)
             } detail: {
               HStack(spacing: 0) {
                 Group {
@@ -34,7 +36,7 @@ struct MainSplitView: View {
                         case .friends: FriendsView(hub: hub)
                         case .map: MapView(hub: hub) { open($0) }
                         case .files: FilesView(hub: hub)
-                        case .canvas: CanvasView(hub: hub)
+                        case .canvas: CanvasView(hub: hub, open: $canvasFile)
                         case .reflect: ReflectView(hub: hub) { self.page = .settings }
                         case .remote: RemoteView(hub: hub) { self.page = .settings }
                         case .people: PeopleView(hub: hub) { self.page = .settings }

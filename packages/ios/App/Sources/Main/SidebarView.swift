@@ -12,6 +12,9 @@ struct SidebarView: View {
     let hub: HubModel
     @Binding var selection: String?
     @Binding var page: SidePage?
+    @Binding var canvasFile: CanvasWords.File?
+    /// Canvas mode's list: programs and workflows (web SideFiles), read when the mode opens.
+    @State private var canvasFiles: [CanvasWords.File]?
     @AppStorage("drawerGroup") private var groupWire = GroupBy.project.rawValue
     @AppStorage("sideMode") private var mode = "chat"
     @State private var query = ""
@@ -24,9 +27,12 @@ struct SidebarView: View {
 
     private var m: Metrics { Metrics(sizeClass) }
 
-    /// The modes this person has: Security unless they turned it off (Settings, Modes on the web).
-    /// Canvas is not here: the app has no canvas yet, and a dead mode is worse than none.
+    /// The modes this person has: Security and Canvas unless they turned them off (Settings, Modes on the web).
     private var modes: [StartMode] { StartMode.allCases.filter { $0 != .security || hub.me?.modeOn("security") != false } }
+    private var canvasOn: Bool { hub.me?.modeOn("canvas") != false }
+    /// Canvas is a mode of the switch (web START_MODES) but no StartMode: it starts no conversation,
+    /// its list is files and its page is Canvas.
+    private var inCanvas: Bool { mode == "canvas" && canvasOn }
     private var start: StartMode { StartMode(rawValue: mode).flatMap { modes.contains($0) ? $0 : nil } ?? .chat }
 
     var body: some View {
@@ -38,7 +44,9 @@ struct SidebarView: View {
             nav.padding(.horizontal, 8).padding(.top, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if hub.loaded && groups.isEmpty {
+                    if inCanvas {
+                        canvasList
+                    } else if hub.loaded && groups.isEmpty {
                         Text(query.isEmpty ? start.emptyWords : "Nothing matches \"\(query)\".")
                             .font(.sans(m.compact ? 14 : 12.5))
                             .foregroundStyle(Tone.fg3)
@@ -46,7 +54,7 @@ struct SidebarView: View {
                     } else if !hub.loaded {
                         SkeletonRows(m: m)
                     }
-                    ForEach(groups) { g in
+                    ForEach(inCanvas ? [] : groups) { g in
                         // sidebar.ts: by project, the folderless group is "No folder"
                         Text(g.key == Drawer.chats ? "No folder" : g.title)
                             .font(.sans(m.compact ? 14 : 12.5, .semibold))
@@ -71,7 +79,10 @@ struct SidebarView: View {
                 .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 20)
             }
             .scrollIndicators(.hidden)
-            .refreshable { await hub.load() }
+            .refreshable {
+                await hub.load()
+                if inCanvas { canvasFiles = (try? await CanvasView.files(hub)) ?? canvasFiles }
+            }
             .sessionActionSheets(hub: hub, sheets: sheets)
             ConnectionLine(state: hub.connection, error: hub.error) { Task { await hub.load() } }
             AccountRow(hub: hub, m: m, page: $page).padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 8)
@@ -81,6 +92,12 @@ struct SidebarView: View {
         // the web's sidebar is 264 px; the system default (320) made it read wide on iPad
         .navigationSplitViewColumnWidth(min: 240, ideal: 272, max: 340)
         .toolbar(.hidden, for: .navigationBar)
+        // Canvas mode reads its files when it opens and on pull; on iPad it opens the Canvas page too
+        .task(id: inCanvas) {
+            guard inCanvas else { return }
+            if sizeClass != .compact, page == nil, selection == nil { page = .canvas }
+            canvasFiles = (try? await CanvasView.files(hub)) ?? canvasFiles ?? []
+        }
         .sheet(isPresented: $picking) {
             NewCodeSessionSheet(hub: hub, mode: start) { id in
                 picking = false
@@ -94,7 +111,7 @@ struct SidebarView: View {
         HStack(spacing: 8) {
             KnotMark(size: 20, ground: Tone.side)
             Spacer(minLength: 0)
-            ModeSwitch(mode: $mode, modes: modes)
+            ModeSwitch(mode: $mode, modes: modes, canvas: canvasOn)
         }
         .padding(.leading, 16).padding(.trailing, 8)
         .frame(height: 52)
@@ -123,10 +140,16 @@ struct SidebarView: View {
                     .keyboardShortcut("k", modifiers: .command)
                     .accessibilityIdentifier("nav-search")
             }
-            NavRow(icon: "square.and.pencil", label: creating ? "Starting…" : start.newWords, m: m) { newSession() }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(creating)
-                .accessibilityIdentifier("nav-new")
+            if inCanvas {
+                // web: Canvas's New row is "All of Canvas", the list page with New and the run queue
+                NavRow(icon: "square.grid.2x2", label: "All of Canvas", m: m, on: page == .canvas && canvasFile == nil) { canvasFile = nil; page = .canvas }
+                    .accessibilityIdentifier("nav-new")
+            } else {
+                NavRow(icon: "square.and.pencil", label: creating ? "Starting…" : start.newWords, m: m) { newSession() }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(creating)
+                    .accessibilityIdentifier("nav-new")
+            }
             NavRow(icon: "tray", label: "Inbox", m: m, count: hub.approvals.count + hub.questions.count, on: page == .inbox) { page = .inbox }
                 .accessibilityIdentifier("nav-inbox")
             // the Assistant's home and its schedules, where the assistant is used (web AssistantHome)
@@ -146,8 +169,8 @@ struct SidebarView: View {
                 Button("Memory", systemImage: "brain") { page = .memory }
                 Button("Map", systemImage: "map") { page = .map }
                 Button("Files", systemImage: "folder") { page = .files }
-                // read only for now: the mode switch gets Canvas once it has been seen working on screen
-                Button("Canvas", systemImage: "square.grid.3x1.below.line.grid.1x2") { page = .canvas }
+                // also here for someone who turned Canvas mode off, as the web's More
+                Button("Canvas", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { canvasFile = nil; page = .canvas }
                 Button("Meetings", systemImage: "person.3") { page = .meetings }
                 Button("Friends", systemImage: "person.2.wave.2") { page = .friends }
                 Button("Usage", systemImage: "chart.bar") { page = .usage }
@@ -166,6 +189,42 @@ struct SidebarView: View {
             .accessibilityIdentifier("nav-more")
         }
         .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: searching)
+    }
+
+    /// Canvas mode's list (web features/canvas/files.tsx): programs by folder, workflows, recent runs;
+    /// a tap opens the file in the detail column.
+    @ViewBuilder private var canvasList: some View {
+        if let files = canvasFiles {
+            if files.isEmpty {
+                Text("No programs or workflows yet.").font(.sans(m.compact ? 14 : 12.5)).foregroundStyle(Tone.fg3)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+            }
+            ForEach(CanvasWords.groups(files), id: \.0) { group, rows in
+                Text(group)
+                    .font(.sans(m.compact ? 14 : 12.5, .semibold)).foregroundStyle(Tone.fg)
+                    .frame(height: m.compact ? 32 : 24, alignment: .bottom)
+                    .padding(.leading, 10).padding(.top, group == files.first?.group ? 0 : 8).padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(rows) { f in
+                    let on = page == .canvas && canvasFile?.id == f.id
+                    Button { canvasFile = f; page = .canvas } label: {
+                        HStack(spacing: 8) {
+                            Text(f.title).font(.sans(m.compact ? 16 : m.row)).foregroundStyle(on || m.compact ? Tone.fg : Tone.fg2).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if f.live { Text("running").font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.signal) }
+                            if f.failed { Text("failed").font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.fault) }
+                        }
+                        .padding(.horizontal, 10).frame(height: m.compact ? 44 : 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(fill: Tone.sideHover, radius: m.compact ? 10 : Radius.row, selected: on, selectedFill: m.compact ? Tone.surface2 : Tone.sideActive))
+                    .hoverEffect(.highlight)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("side-canvas-\(f.id)")
+                }
+            }
+        } else {
+            SkeletonRows(m: m)
+        }
     }
 
     /// New in the open mode, with the person's defaults (HubModel.newSession); the haptic says it started.
@@ -306,19 +365,23 @@ private struct SkeletonRows: View {
 private struct ModeSwitch: View {
     @Binding var mode: String
     let modes: [StartMode]
+    /// Canvas last, as the web's START_MODES.
+    let canvas: Bool
     @Namespace private var ns
     @Environment(\.accessibilityReduceMotion) private var reduce
-    private static let looks: [StartMode: (String, String)] = [
-        .chat: ("bubble.left", "Chat"), .assistant: ("calendar", "Assistant"),
-        .code: ("chevron.left.forwardslash.chevron.right", "Code"), .security: ("checkmark.shield", "Security"),
+    private static let looks: [String: (String, String)] = [
+        "chat": ("bubble.left", "Chat"), "assistant": ("calendar", "Assistant"),
+        "code": ("chevron.left.forwardslash.chevron.right", "Code"), "security": ("checkmark.shield", "Security"),
+        "canvas": ("point.topleft.down.to.point.bottomright.curvepath", "Canvas"),
     ]
+
+    private var values: [String] { modes.map(\.rawValue) + (canvas ? ["canvas"] : []) }
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(modes, id: \.self) { m in
-                let (icon, label) = Self.looks[m]!
-                let value = m.rawValue
-                let on = value == mode || (m == .chat && !modes.map(\.rawValue).contains(mode))
+            ForEach(values, id: \.self) { value in
+                let (icon, label) = Self.looks[value] ?? ("circle", value)
+                let on = value == mode || (value == "chat" && !values.contains(mode))
                 Button {
                     withAnimation(Motion.of(.spring(response: 0.3, dampingFraction: 0.85), reduce: reduce)) { mode = value }
                 } label: {

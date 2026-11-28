@@ -11,12 +11,13 @@ struct CanvasView: View {
     @State private var queue: [CanvasQueuedRun] = []
     @State private var error: String?
     @State private var line: String?
-    @State private var open: CanvasWords.File?
+    /// The open file; the sidebar's Canvas mode opens one here too.
+    @Binding var open: CanvasWords.File?
     @State private var creating = false
 
     var body: some View {
         if let f = open {
-            CanvasGraphView(hub: hub, file: f) { open = nil }
+            CanvasGraphView(hub: hub, file: f) { open = nil }.id(f.id)
         } else {
             list
         }
@@ -68,17 +69,21 @@ struct CanvasView: View {
         .task { await load() }
     }
 
+    /// Programs first, by folder, read through each folder's newest Code session (a folder that does
+    /// not answer is left out, never an error); then workflows and recent runs.
+    static func files(_ hub: HubModel) async throws -> [CanvasWords.File] {
+        async let lib = hub.client.workflows()
+        async let runs = hub.client.workflowRuns()
+        var programs: [CanvasWords.File] = []
+        for s in CanvasWords.folderSessions(hub.sessions) {
+            for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
+        }
+        return programs + CanvasWords.files(try await lib, runs: try await runs)
+    }
+
     private func load() async {
         do {
-            async let lib = hub.client.workflows()
-            async let runs = hub.client.workflowRuns()
-            // programs first, by folder, read through each folder's newest Code session (a folder that
-            // does not answer is left out, never an error)
-            var programs: [CanvasWords.File] = []
-            for s in CanvasWords.folderSessions(hub.sessions) {
-                for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
-            }
-            files = programs + CanvasWords.files(try await lib, runs: try await runs)
+            files = try await Self.files(hub)
             queue = (try? await hub.client.canvasQueue()) ?? []
             error = nil
         } catch {
