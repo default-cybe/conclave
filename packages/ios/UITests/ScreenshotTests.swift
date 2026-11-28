@@ -229,6 +229,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testCalMailLight() throws { try page("calmail", "light", ["-openPage", "calmail"]) { Self.text($0, "US Holidays") } }
     @MainActor func testCalMailDark() throws { try page("calmail", "dark", ["-openPage", "calmail"]) { Self.text($0, "US Holidays") } }
+    @MainActor func testSiteLoginsLight() throws { try page("sitelogins", "light", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
+    @MainActor func testSiteLoginsDark() throws { try page("sitelogins", "dark", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
     @MainActor func testSttLight() throws { try page("stt", "light", ["-openPage", "meetingsettings"]) { Self.text($0, "Recommended") } }
     @MainActor func testMapsSettingsLight() throws { try page("mapssettings", "light", ["-openPage", "maps"]) { Self.text($0, "12 of 300 calls") } }
     @MainActor func testMapsSettingsDark() throws { try page("mapssettings", "dark", ["-openPage", "maps"]) { Self.text($0, "12 of 300 calls") } }

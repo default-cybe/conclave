@@ -68,6 +68,20 @@ struct MeetingFriendTests {
         #expect(SttWords.inUse("local", keyed: { _ in true }).hasPrefix("Local"))
     }
 
+    // web settings/browserLoginWords.ts siteRows, siteRowWords, deleteProfileWords
+    @Test func siteLoginRows() {
+        var p = BrowserProfile(name: "default", label: "Chromium", sites: [.init(host: "github.com", at: 50), .init(host: "b.com", at: 10), .init(host: "a.com", at: 10)],
+                               logins: [BrowserLogin(id: "l1", host: "github.com", username: "kai", totp: true, lastUsed: 20)])
+        let rows = BrowserLoginWords.rows(p)
+        #expect(rows.map(\.host) == ["github.com", "a.com", "b.com"])
+        #expect(rows[0].lastUsed == 50 && rows[0].login != nil && rows[0].signedIn == 50)
+        #expect(BrowserLoginWords.line(rows[0], now: 50).hasPrefix("kai. Signed in, login saved with a 2FA key, last used"))
+        #expect(BrowserLoginWords.line(rows[1], now: 10).hasPrefix("Account not saved. Signed in"))
+        p.open = true
+        #expect(BrowserLoginWords.deleteProfile(p).hasSuffix("Its browser is open now and closes first."))
+        #expect(BrowserLoginWords.deleteProfile(p).contains("Its saved login goes too."))
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

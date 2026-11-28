@@ -59,6 +59,7 @@ struct SettingsView: View {
                 link("Maps", "Places and directions: provider, key, home and travel mode", .maps)
                 link("Web search", "The engine WebSearch uses, and its keys", .websearch)
                 link("Connected apps", "Chatbots that reach your memory, and how to add one", .apps)
+                if me?.isMember == false { link("Sites and logins", "What each browser profile is signed in to, and saved logins", .sitelogins) }
             }
             // the hub's own settings: a member sees none of them (v0.4.112)
             if me?.isMember == false { HubSettingsSections(hub: hub) }
