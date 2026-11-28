@@ -22,6 +22,17 @@ struct MeetingFriendTests {
         #expect(ShareWords.acceptLabel(up) == "Accept revision 3" && ShareWords.waiting(up))
     }
 
+    // web settings/maps.tsx todayWords and websearch.tsx key lines and order
+    @Test func mapsAndWebSearchWords() throws {
+        let m = try JSONDecoder().decode(MapsSettings.self, from: Data(#"{"provider":"osm","google":{"keySet":false},"osm":{"nominatimUrl":"a","osrmUrl":"b","tileUrl":"c","publicServers":true},"mode":"walk","links":"google","dailyCap":300,"today":{"date":"d","calls":12,"byApi":{"routes":6,"places":4,"tiles":0}}}"#.utf8))
+        #expect(MapsWords.today(m) == "12 of 300 calls: places 4, routes 6.")
+        #expect(MapsWords.keyLine(m, member: true) == "Not set. Maps do not work for you until you add one.")
+        let k = WebSearchSettings.Key(label: "lab", last4: "9f0c", status: "credit")
+        #expect(WebSearchWords.keyLine(k, 1) == "Key 2, lab, …9f0c: out of credit.")
+        #expect(WebSearchWords.moved(count: 3, 2, by: -1) == [0, 2, 1])
+        #expect(WebSearchWords.moved(count: 3, 0, by: -1) == [0, 1, 2])
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
