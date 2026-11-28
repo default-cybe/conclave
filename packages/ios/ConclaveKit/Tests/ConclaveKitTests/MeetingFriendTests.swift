@@ -33,6 +33,19 @@ struct MeetingFriendTests {
         #expect(WebSearchWords.moved(count: 3, 0, by: -1) == [0, 1, 2])
     }
 
+    // web home/proposalWords.ts
+    @Test func proposalWords() throws {
+        var p = try JSONDecoder().decode(Proposal.self, from: Data(#"{"id":"p","kind":"event","action":"update","status":"pending","summary":"","event":{"title":"Gym","start":0,"end":3600000,"allDay":false,"calendar":"Personal","account":"iCloud","attendees":["a@b.c"]}}"#.utf8))
+        #expect(ProposalWords.question(p) == "Change in Personal?" && ProposalWords.approve(p) == "Change")
+        #expect(ProposalWords.invites(p) == "With a@b.c. This calendar sends no invitations.")
+        #expect(ProposalWords.when(start: 0, end: 86_400_000, allDay: true, zone: "UTC").hasSuffix(", all day"))
+        p.status = "failed"
+        p.error = "403"
+        #expect(ProposalWords.outcome(p) == "Failed: 403")
+        p.kind = "mail"; p.action = "send"; p.status = "applied"
+        #expect(ProposalWords.outcome(p) == "Sent" && ProposalWords.question(p) == "Send this message?")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

@@ -124,6 +124,10 @@ enum MockHub {
         if path == "/api/maps" || path == "/api/maps/key" {
             return (200, #"{"provider":"google","google":{"keySet":true,"keyFrom":"hub"},"osm":{"nominatimUrl":"https://nominatim.openstreetmap.org","osrmUrl":"https://router.project-osrm.org","tileUrl":"https://tile.openstreetmap.org/{z}/{x}/{y}.png","publicServers":true},"home":{"address":"5000 Forbes Ave, Pittsburgh","lat":40.4433,"lng":-79.9436,"zone":"America/New_York"},"mode":"transit","links":"apple","dailyCap":300,"today":{"date":"2026-11-28","calls":12,"byApi":{"places":4,"routes":6,"staticmap":2}}}"#)
         }
+        if path.hasPrefix("/api/proposals") {
+            if path.hasSuffix("/approve") { return (200, #"{"id":"p1","kind":"event","action":"create","status":"applied","summary":"Add Gym","event":{"title":"Gym","start":1764439200000,"end":1764442800000,"allDay":false,"calendarId":"c1","calendar":"Personal","account":"iCloud"}}"#) }
+            return (200, #"[{"id":"p1","kind":"event","action":"create","status":"pending","summary":"Add Gym, Sat 15:30","createdAt":1,"sessionId":"s1","event":{"title":"Gym","start":1764439200000,"end":1764442800000,"allDay":false,"calendarId":"c1","calendar":"Personal","account":"iCloud","location":"CMU Fitness Center","attendees":["sam@example.org"],"invites":"server"}}]"#)
+        }
         if path.hasPrefix("/api/oauth/apps") {
             if method == "DELETE" { return (200, #"{"ok":true}"#) }
             return (200, #"[{"id":"a1","name":"Claude","host":"claude.ai","kind":"cimd","scopes":[{"id":"memory:read","label":"Read your memory"},{"id":"chats:read","label":"Search your chats"}],"createdAt":1762128000000,"lastUsedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 7_200_000)},{"id":"a2","name":"ChatGPT","host":"chatgpt.com","identity":"openai.com","kind":"dcr","scopes":[{"id":"memory:read","label":"Read your memory"},{"id":"memory:write","label":"Save memories"}],"createdAt":1763337600000}]"#)

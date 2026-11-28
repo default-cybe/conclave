@@ -11,6 +11,7 @@ struct TodayView: View {
     @State private var goals: [Goal] = []
     @State private var error: String?
     @State private var answering: String?
+    @State private var proposals: [Proposal] = []
     @State private var answerLine: String?
 
     var body: some View {
@@ -20,6 +21,8 @@ struct TodayView: View {
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let t = today {
+                // proposals wait on you, first (web home: the one filled card on the page)
+                ForEach(proposals) { p in ProposalCard(hub: hub, proposal: p, zone: t.timezone) }
                 plan(t)
                 if t.dueToday + t.overdue > 0 {
                     CardSection(title: "Tasks") {
@@ -130,6 +133,8 @@ struct TodayView: View {
             let (day, list) = try await (t, g)
             today = day
             goals = list ?? []
+            // no calendar or mail account: the hub answers with none, and an older hub with 404
+            proposals = (try? await hub.client.proposals()) ?? []
             error = nil
         } catch {
             if (error as? URLError)?.code == .cancelled { return }
