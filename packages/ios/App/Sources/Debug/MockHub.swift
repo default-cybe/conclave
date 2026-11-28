@@ -106,7 +106,9 @@ enum MockHub {
         if path.hasPrefix("/api/workflows/"), path.hasSuffix("/graph") {
             return (200, #"{"source":"builtin","editable":false,"readOnly":"Built-in workflows are read only. Copy it on the web to edit.","graph":{"name":"review-changes","phases":["Read","Review","Verify"],"nodes":[{"id":"n1","kind":"code","label":"git diff main","phase":"Read"},{"id":"n2","kind":"agent","label":"Summarize the change","phase":"Read"},{"id":"n3","kind":"parallel","label":"Three reviewers","phase":"Review"},{"id":"n4","kind":"agent","label":"Refute each finding","phase":"Verify"},{"id":"h1","kind":"code","label":"helper","fn":true}]}}"#)
         }
-        if path == "/api/update" { return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112"}}"#) }
+        if path == "/api/update" || path == "/api/update/check" || path == "/api/update/settings" {
+            return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"Canvas programs run from the phone. Location banner. Faster sidebar.","signed":true},"checkedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"checking":false,"install":{"kind":"systemd-user","canUpdate":true,"dir":"~/.conclave/app"},"keyMissing":false,"auto":{"on":true,"window":"night","hours":"03:00 to 05:00"}}"#)
+        }
         if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
         if path == "/api/map" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)

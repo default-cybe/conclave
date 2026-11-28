@@ -82,6 +82,18 @@ struct MeetingFriendTests {
         #expect(BrowserLoginWords.deleteProfile(p).contains("Its saved login goes too."))
     }
 
+    // web lib/updates.ts latestWords, cannotWords, jobWords
+    @Test func updateWords() throws {
+        var s = try JSONDecoder().decode(HubUpdateStatus.self, from: Data(#"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"","signed":false},"checking":false,"install":{"kind":"docker","canUpdate":false},"keyMissing":false,"auto":{"on":false,"window":"idle","hours":""}}"#.utf8))
+        #expect(UpdateWords.latest(s) == "0.4.112 is out")
+        #expect(UpdateWords.cannot(s)?.hasPrefix("This release is unsigned") == true)
+        s.latest?.signed = true
+        #expect(UpdateWords.cannot(s) == "This hub cannot update itself.")
+        #expect(UpdateWords.install(s.install) == "Docker")
+        let j = try JSONDecoder().decode(HubUpdateStatus.Job.self, from: Data(#"{"version":"0.4.112","phase":"downloading","done":50,"total":200}"#.utf8))
+        #expect(UpdateWords.job(j) == "Downloading Conclave 0.4.112, 25%." && UpdateWords.running(j))
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
