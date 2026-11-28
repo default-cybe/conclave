@@ -48,6 +48,9 @@ struct NotesStrip: View {
                     }
                     Rectangle().fill(Tone.rule).frame(height: 1)
                 }
+            } else {
+                // something to hang .task on: a view that renders nothing never runs its task
+                Color.clear.frame(height: 0).accessibilityHidden(true)
             }
         }
         // a note checked off or added on another screen or device shows here too
