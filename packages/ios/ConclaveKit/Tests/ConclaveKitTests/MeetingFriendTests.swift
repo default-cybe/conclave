@@ -46,6 +46,19 @@ struct MeetingFriendTests {
         #expect(ProposalWords.outcome(p) == "Sent" && ProposalWords.question(p) == "Send this message?")
     }
 
+    // web settings/calmailWords.ts accountKind, scopeWords, checkWords
+    @Test func pimWords() throws {
+        let a = try JSONDecoder().decode(PimAccount.self, from: Data(#"{"id":"g","kind":"google","label":"me","mail":true,"calendar":true,"scopes":["https://www.googleapis.com/auth/gmail.readonly","https://www.googleapis.com/auth/calendar.events","offline_access"],"signedIn":true}"#.utf8))
+        #expect(PimWords.kind(a) == "Google mail and calendar")
+        #expect(PimWords.scopes(a.scopes) == ["read mail", "change events", "stay signed in"])
+        #expect(PimWords.check(a).0 == "Not checked yet")
+        var b = a
+        b.signedIn = false
+        #expect(PimWords.check(b).1 == false)
+        b.kind = "imap"; b.preset = "icloud"
+        #expect(PimWords.kind(b) == "iCloud mail over IMAP")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

@@ -54,6 +54,7 @@ struct SettingsView: View {
             }
             CardSection(title: "Assistant") {
                 link("Reflect", "Nightly reflection and the learnings waiting for you", .reflect)
+                link("Calendar and mail", "Accounts the assistant reads, and where it may propose", .calmail)
                 link("Maps", "Places and directions: provider, key, home and travel mode", .maps)
                 link("Web search", "The engine WebSearch uses, and its keys", .websearch)
                 link("Connected apps", "Chatbots that reach your memory, and how to add one", .apps)
