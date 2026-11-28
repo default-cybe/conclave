@@ -54,6 +54,7 @@ struct SettingsView: View {
             }
             CardSection(title: "Assistant") {
                 link("Reflect", "Nightly reflection and the learnings waiting for you", .reflect)
+                link("Maps", "Places and directions: provider, key, home and travel mode", .maps)
             }
             // the hub's own settings: a member sees none of them (v0.4.112)
             if me?.isMember == false { HubSettingsSections(hub: hub) }

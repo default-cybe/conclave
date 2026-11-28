@@ -437,7 +437,7 @@ private struct RuleList: View {
 
 /// A number setting as a row: label, help, and a box that saves on Return or when it loses focus.
 /// A text setting (web Textarea with Save and Undo changes): the buttons show once it differs from the hub's.
-private struct TextRow: View {
+struct TextRow: View {
     let label: String
     let help: String
     let placeholder: String
@@ -469,7 +469,7 @@ private struct TextRow: View {
     }
 }
 
-private struct NumberRow: View {
+struct NumberRow: View {
     let label: String
     let unit: String
     let help: String

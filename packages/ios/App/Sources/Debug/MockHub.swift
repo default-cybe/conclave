@@ -121,6 +121,10 @@ enum MockHub {
         }
         // ### delimiters: the Markdown heading puts "## inside the string
         if path == "/api/meetings/mt3/notes" { return (200, ###"{"summary":"","markdown":"## Decisions\n\n- Ship the verifier demo Friday.\n- Kai writes the threats section."}"###) }
+        if path == "/api/maps" || path == "/api/maps/key" {
+            return (200, #"{"provider":"google","google":{"keySet":true,"keyFrom":"hub"},"osm":{"nominatimUrl":"https://nominatim.openstreetmap.org","osrmUrl":"https://router.project-osrm.org","tileUrl":"https://tile.openstreetmap.org/{z}/{x}/{y}.png","publicServers":true},"home":{"address":"5000 Forbes Ave, Pittsburgh","lat":40.4433,"lng":-79.9436,"zone":"America/New_York"},"mode":"transit","links":"apple","dailyCap":300,"today":{"date":"2026-11-28","calls":12,"byApi":{"places":4,"routes":6,"staticmap":2}}}"#)
+        }
+        if path == "/api/maps/test" { return (200, #"{"provider":"google","ok":false,"steps":[{"api":"places","name":"Places API (New)","ok":true,"message":"Works. Found 3 cafes."},{"api":"timezone","name":"Time Zone API","ok":false,"message":"Not enabled for this key. Enable it in the console."}]}"#) }
         if path == "/api/shares/received" {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"[{"id":"rs1","shareId":"x1","friendId":"f1","friendName":"Sam","kind":"session","title":"Fix flaky auth test","note":"The retry is the bit I am unsure about.","revision":1,"updateWaiting":false,"summary":{"messages":42,"sessions":1,"code":{"kind":"diff","files":12},"bytes":120000},"line":"","state":"offered","receivedAt":\#(now - 3_600_000),"expiresAt":\#(now + 2_505_600_000)},{"id":"rs2","shareId":"x2","friendId":"f1","friendName":"Sam","kind":"chat","title":"Lisbon food list","revision":1,"updateWaiting":false,"summary":{"messages":8,"sessions":1,"bytes":9000},"line":"","state":"accepted","receivedAt":\#(now - 432_000_000)}]"#)

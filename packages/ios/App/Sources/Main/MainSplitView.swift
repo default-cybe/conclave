@@ -2,7 +2,7 @@ import ConclaveKit
 import SwiftUI
 
 /// The pages the sidebar opens besides chats.
-enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas }
+enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps }
 
 /// The iPad layout: sidebar, transcript and an inspector. On iPhone and in a narrow window it
 /// collapses to a stack. Each window keeps its own selection.
@@ -38,6 +38,7 @@ struct MainSplitView: View {
                         case .friends: FriendsView(hub: hub) { self.page = .shares }
                         case .shares: SharesView(hub: hub) { open($0) }
                         case .map: MapView(hub: hub) { open($0) }
+                        case .maps: MapsSettingsView(hub: hub)
                         case .files: FilesView(hub: hub)
                         case .canvas: CanvasView(hub: hub, open: $canvasFile)
                         case .reflect: ReflectView(hub: hub) { self.page = .settings }
