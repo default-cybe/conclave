@@ -98,8 +98,7 @@ struct TodayView: View {
             }
             if let answerLine { Text(answerLine).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
         }
-        .padding(.top, 10)
-        .overlay(alignment: .top) { Rectangle().fill(Tone.rule).frame(height: 1) }
+        .padding(.top, 4)
     }
 
     @ViewBuilder private func options(_ q: PlanQuestion) -> some View {

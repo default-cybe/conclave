@@ -35,7 +35,8 @@ struct ConversationSheet: View {
             .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .background(Tone.bg.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
+        // tall enough for all seven rows; the medium detent cut off Cost and Started on iPad
+        .presentationDetents([.height(600), .large])
     }
 
     /// "Today, 8:53 PM" or "17 October, 8:53 PM".

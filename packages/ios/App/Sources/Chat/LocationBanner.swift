@@ -64,6 +64,9 @@ struct LocationBanner: View {
             .overlay(alignment: .top) { Rectangle().fill(Tone.rule).frame(height: 1) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("location-banner")
+        } else {
+            // something to hang .task on: a view that renders nothing never runs its task, so the banner never loaded
+            Color.clear.frame(height: 0).accessibilityHidden(true)
         }
     }
 
