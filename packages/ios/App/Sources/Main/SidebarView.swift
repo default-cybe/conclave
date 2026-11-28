@@ -146,6 +146,8 @@ struct SidebarView: View {
                 Button("Memory", systemImage: "brain") { page = .memory }
                 Button("Map", systemImage: "map") { page = .map }
                 Button("Files", systemImage: "folder") { page = .files }
+                // read only for now: the mode switch gets Canvas once it has been seen working on screen
+                Button("Canvas", systemImage: "square.grid.3x1.below.line.grid.1x2") { page = .canvas }
                 Button("Meetings", systemImage: "person.3") { page = .meetings }
                 Button("Friends", systemImage: "person.2.wave.2") { page = .friends }
                 Button("Usage", systemImage: "chart.bar") { page = .usage }

@@ -90,6 +90,10 @@ enum MockHub {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"{"values":[{"name":"github-token","prefix":"ghp_","setAt":\#(now - 3 * 86_400_000)},{"name":"notion-key","prefix":"secr","setAt":\#(now - 7_200_000)},{"name":"telegram.bot","managedBy":"Settings > Notifications"}]}"#)
         }
+        // a workflow's graph, and a run's (same shape); the run's calls come from the board mock
+        if path.hasPrefix("/api/workflows/"), path.hasSuffix("/graph") {
+            return (200, #"{"source":"builtin","editable":false,"readOnly":"Built-in workflows are read only. Copy it on the web to edit.","graph":{"name":"review-changes","phases":["Read","Review","Verify"],"nodes":[{"id":"n1","kind":"code","label":"git diff main","phase":"Read"},{"id":"n2","kind":"agent","label":"Summarize the change","phase":"Read"},{"id":"n3","kind":"parallel","label":"Three reviewers","phase":"Review"},{"id":"n4","kind":"agent","label":"Refute each finding","phase":"Verify"},{"id":"h1","kind":"code","label":"helper","fn":true}]}}"#)
+        }
         if path == "/api/update" { return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112"}}"#) }
         if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
         if path == "/api/map" {

@@ -139,6 +139,20 @@ final class ScreenshotTests: XCTestCase {
     // "files" is the inspector's tab (testFilesLight above): the Files page is "browse"
     @MainActor func testBrowseLight() throws { try page("browse", "light", ["-openPage", "files"]) { Self.text($0, "Up") } }
     @MainActor func testBrowseDark() throws { try page("browse", "dark", ["-openPage", "files"]) { Self.text($0, "Up") } }
+    @MainActor func testCanvasListLight() throws { try page("canvaslist", "light", ["-openPage", "canvas"]) { Self.text($0, "Recent runs") } }
+    @MainActor func testCanvasRunDark() throws { try canvasRun("dark") }
+    @MainActor func testCanvasRunLight() throws { try canvasRun("light") }
+
+    /// Canvas, then the review-changes run: its blocks under phase headers.
+    @MainActor
+    private func canvasRun(_ appearance: String) throws {
+        try page("canvasrun", appearance, ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-run:wfr_review"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "Refute each finding")
+        }
+    }
+
     @MainActor func testMemoryMapLight() throws { try memoryMap("light") }
     @MainActor func testMemoryMapDark() throws { try memoryMap("dark") }
 
