@@ -213,6 +213,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMapsSettingsDark() throws { try page("mapssettings", "dark", ["-openPage", "maps"]) { Self.text($0, "12 of 300 calls") } }
     @MainActor func testWebSearchLight() throws { try page("websearch", "light", ["-openPage", "websearch"]) { Self.text($0, "out of credit") } }
     @MainActor func testWebSearchDark() throws { try page("websearch", "dark", ["-openPage", "websearch"]) { Self.text($0, "out of credit") } }
+    @MainActor func testAppsLight() throws { try page("apps", "light", ["-openPage", "apps"]) { Self.text($0, "chatgpt.com") } }
     @MainActor func testSharesLight() throws { try page("shares", "light", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
     @MainActor func testSharesDark() throws { try page("shares", "dark", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
     @MainActor func testSignedInLight() throws { try settingsAt("signedin", "light", "Pixel 8") }
