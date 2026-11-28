@@ -31,7 +31,7 @@ struct CanvasView: View {
                         ForEach(rows) { f in
                             Button { open = f } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: f.runId == nil ? "square.grid.3x1.below.line.grid.1x2" : "play.circle").foregroundStyle(Tone.fg3).frame(width: 20)
+                                    Image(systemName: f.isProgram ? "doc.text" : f.runId == nil ? "square.grid.3x1.below.line.grid.1x2" : "play.circle").foregroundStyle(Tone.fg3).frame(width: 20)
                                     Text(f.title).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(1)
                                     Spacer(minLength: 8)
                                     if f.live { Text("running").font(.sans(12)).foregroundStyle(Tone.signal) }
@@ -57,7 +57,13 @@ struct CanvasView: View {
         do {
             async let lib = hub.client.workflows()
             async let runs = hub.client.workflowRuns()
-            files = CanvasWords.files(try await lib, runs: try await runs)
+            // programs first, by folder, read through each folder's newest Code session (a folder that
+            // does not answer is left out, never an error)
+            var programs: [CanvasWords.File] = []
+            for s in CanvasWords.folderSessions(hub.sessions) {
+                for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
+            }
+            files = programs + CanvasWords.files(try await lib, runs: try await runs)
             error = nil
         } catch {
             if error is CancellationError { return }
@@ -72,20 +78,39 @@ private struct CanvasGraphView: View {
     let file: CanvasWords.File
     let back: () -> Void
     @State private var view: WorkflowGraphView?
+    @State private var flow: FlowView?
     @State private var calls: [WorkflowCall] = []
     @State private var error: String?
+    @State private var line: String?
+    @State private var busy = false
+
+    private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
+    private var flowLive: Bool { flow?.lastRun?.live ?? false }
 
     var body: some View {
-        Page(title: file.title, sub: file.runId == nil ? "Workflow" : "Run") {
-            Button(action: back) { Label("Canvas", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 32))
+        Page(title: file.title, sub: file.isProgram ? flow?.path : file.runId == nil ? "Workflow" : "Run") {
+            HStack(spacing: 8) {
+                if file.isProgram {
+                    if flowLive { Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy) }
+                    else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
+                } else if file.runId == nil {
+                    Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
+                }
+                Button(action: back) { Label("Canvas", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 32))
+            }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
-            if let v = view {
-                if let e = v.graph.error { Text(e).font(.mono(12.5)).foregroundStyle(Tone.fault) }
-                if let r = v.readOnly { Text(r).font(.sans(12.5)).foregroundStyle(Tone.fg3) }
-                // each block lit by its own calls (Android nodeRuns): call-site lines, parent workflow, label
-                let runs = file.runId == nil ? [:] : CanvasWords.nodeRuns(v.graph, calls)
-                ForEach(Array(CanvasWords.sections(v.graph).enumerated()), id: \.offset) { _, s in
+            if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+            if let g = graph {
+                if let e = g.error { Text(e).font(.mono(12.5)).foregroundStyle(Tone.fault) }
+                if let r = view?.readOnly { Text(r).font(.sans(12.5)).foregroundStyle(Tone.fg3) }
+                // each block lit by its own calls (Android nodeRuns), or by a program run's node answers
+                let runs = file.isProgram ? CanvasWords.programRuns(g, flow?.lastRun) : file.runId == nil ? [:] : CanvasWords.nodeRuns(g, calls)
+                if let out = flow?.lastRun?.output, !out.isEmpty, !flowLive {
+                    Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(6)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+                }
+                ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
                     CardSection(title: s.0 ?? "Start") {
                         ForEach(s.1) { n in block(n, runs[n.id]) }
                     }
@@ -96,6 +121,13 @@ private struct CanvasGraphView: View {
         }
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
+        // a program's run has no events: read it every 2 s while it runs (Android POLL_MS)
+        .task(id: flowLive) {
+            while flowLive, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await load()
+            }
+        }
     }
 
     private func block(_ n: GraphNode, _ r: CanvasWords.NodeRun?) -> some View {
@@ -123,9 +155,34 @@ private struct CanvasGraphView: View {
         }
     }
 
+    private func run() async {
+        busy = true
+        defer { busy = false }
+        do {
+            if let sid = file.sessionId {
+                _ = try await hub.client.runFlow(sid, file.workflowId)
+                line = nil
+                await load()
+            } else {
+                // a workflow waits in the hub's Canvas queue when another file runs
+                try await hub.client.queueWorkflowRun(file.workflowId)
+                line = "Started. It shows under Recent runs, or waits in the queue while another file runs."
+            }
+        } catch { line = "Did not start. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
+
+    private func stop() async {
+        guard let sid = file.sessionId else { return }
+        busy = true
+        defer { busy = false }
+        do { try await hub.client.stopFlow(sid, file.workflowId); await load() } catch { line = error.localizedDescription }
+    }
+
     private func load() async {
         do {
-            if let run = file.runId {
+            if let sid = file.sessionId {
+                flow = try await hub.client.flowGraph(sid, file.workflowId)
+            } else if let run = file.runId {
                 view = try await hub.client.workflowRunGraph(run)
                 calls = (try? await hub.client.workflowRun(run))?.calls ?? []
             } else {

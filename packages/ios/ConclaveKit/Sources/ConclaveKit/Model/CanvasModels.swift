@@ -99,13 +99,18 @@ public struct WorkflowGraphView: Sendable, Hashable, Decodable {
 public enum CanvasWords {
     /// A Canvas file in the list: a workflow (yours or the library's) or one run of it.
     public struct File: Sendable, Hashable, Identifiable {
-        public var id: String { runId.map { "run:\($0)" } ?? "wf:\(workflowId)" }
+        public var id: String { sessionId.map { "prog:\($0):\(workflowId)" } ?? runId.map { "run:\($0)" } ?? "wf:\(workflowId)" }
+        /// A workflow's id, or a program's name (flows/<name>.flow.ts).
         public let workflowId: String
         public let title: String
         public let group: String
         public let runId: String?
         public let live: Bool
         public let failed: Bool
+        /// A program: the folder's Code session it is read through.
+        public var sessionId: String? = nil
+
+        public var isProgram: Bool { sessionId != nil }
     }
 
     static let library: Set<String> = ["builtin", "plugin", "claude-code"]
@@ -245,7 +250,116 @@ public enum CanvasWords {
     }
 }
 
+/// The last value or error a program block had in a run.
+public struct FlowNodeLive: Sendable, Hashable, Decodable {
+    public var ok = false
+    public var summary: String?
+    public var value: String?
+    public var error: String?
+
+    private enum K: String, CodingKey { case ok, summary, value, error }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        ok = try c.or(.ok, false)
+        summary = try? c.opt(.summary)
+        value = try? c.opt(.value)
+        error = try? c.opt(.error)
+    }
+}
+
+/// A program's run (GET/POST /api/sessions/:id/flows/:name/run). status: approval, running, done, failed, stopped, refused.
+public struct FlowRunView: Sendable, Hashable, Decodable {
+    public var runId = ""
+    public var status = "done"
+    public var output = ""
+    /// By node id: present once the block ended.
+    public var nodes: [String: FlowNodeLive] = [:]
+    public var error: String?
+
+    public var live: Bool { status == "running" || status == "approval" }
+
+    private enum K: String, CodingKey { case runId, status, output, nodes, error }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        runId = try c.or(.runId, "")
+        status = try c.or(.status, "done")
+        output = try c.or(.output, "")
+        nodes = (try? c.or(.nodes, [String: FlowNodeLive]())) ?? [:]
+        error = try? c.opt(.error)
+    }
+}
+
+/// GET /api/sessions/:id/flows/:name/graph: a program, flows/<name>.flow.ts, and its last run.
+public struct FlowView: Sendable, Hashable, Decodable {
+    public var name = ""
+    public var path = ""
+    public var graph = WorkflowGraph()
+    public var lastRun: FlowRunView?
+
+    private enum K: String, CodingKey { case name, path, graph, lastRun }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        name = try c.or(.name, "")
+        path = try c.or(.path, "")
+        graph = try c.or(.graph, WorkflowGraph())
+        lastRun = try? c.opt(.lastRun)
+    }
+}
+
+/// GET /api/sessions/:id/flows: one program in the session's folder.
+public struct FlowSummary: Sendable, Hashable, Decodable {
+    public var name: String
+    public var path = ""
+
+    private enum K: String, CodingKey { case name, path }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.or(.path, "")
+    }
+}
+
+extension CanvasWords {
+    /// The newest Code session of each folder (device and cwd), newest folder first: programs are read
+    /// through it (Android Canvas.folderSessions).
+    public static func folderSessions(_ sessions: [Session], max: Int = 12) -> [Session] {
+        var best: [String: Session] = [:]
+        for s in sessions where !s.archived && s.parentId == nil && StartMode.of(s) == .code && !s.cwd.isEmpty {
+            let key = s.device + "\u{0}" + s.cwd
+            if (best[key]?.updatedAt ?? .min) < s.updatedAt { best[key] = s }
+        }
+        return Array(best.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(max))
+    }
+
+    /// A program's list row, under its folder's name.
+    public static func program(_ name: String, in s: Session) -> File {
+        File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(s.cwd), runId: nil, live: false, failed: false, sessionId: s.id)
+    }
+
+    /// A program block's run (Android programBlocks): a live run marks blocks with no answer yet as running.
+    public static func programRuns(_ g: WorkflowGraph, _ run: FlowRunView?) -> [String: NodeRun] {
+        guard let run else { return [:] }
+        var out: [String: NodeRun] = [:]
+        for n in g.nodes where n.fn != true {
+            if let v = run.nodes[n.id] {
+                out[n.id] = NodeRun(state: v.ok ? "done" : "failed", startedAt: nil, error: v.ok ? nil : (v.error ?? run.error ?? "failed"), value: v.ok ? (v.summary ?? v.value).map { String($0.prefix(120)) } : nil)
+            } else if run.live {
+                // the first block with no answer is the one running; later ones wait
+                if !out.values.contains(where: { $0.state == "running" }) { out[n.id] = NodeRun(state: "running", startedAt: nil, error: nil, value: nil) }
+            }
+        }
+        return out
+    }
+}
+
 extension ConclaveClient {
+    public func flows(_ sessionId: String) async throws -> [FlowSummary] { try await get(["api", "sessions", sessionId, "flows"]) }
+    public func flowGraph(_ sessionId: String, _ name: String) async throws -> FlowView { try await get(["api", "sessions", sessionId, "flows", name, "graph"]) }
+    public func runFlow(_ sessionId: String, _ name: String) async throws -> FlowRunView { try await call("POST", ["api", "sessions", sessionId, "flows", name, "run"]) }
+    public func stopFlow(_ sessionId: String, _ name: String) async throws { try await sendUnit("POST", ["api", "sessions", sessionId, "flows", name, "stop"]) }
+    /// Run a workflow from Canvas: it waits in the hub's queue when another file runs.
+    public func queueWorkflowRun(_ workflow: String) async throws { try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["workflow": .string(workflow)])) }
+
     public func workflowGraph(_ id: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", id, "graph"]) }
     public func workflowRunGraph(_ runId: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", "runs", runId, "graph"]) }
 }

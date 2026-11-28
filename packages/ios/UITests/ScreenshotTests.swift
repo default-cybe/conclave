@@ -140,6 +140,13 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testBrowseLight() throws { try page("browse", "light", ["-openPage", "files"]) { Self.text($0, "Up") } }
     @MainActor func testBrowseDark() throws { try page("browse", "dark", ["-openPage", "files"]) { Self.text($0, "Up") } }
     @MainActor func testCanvasListLight() throws { try page("canvaslist", "light", ["-openPage", "canvas"]) { Self.text($0, "Recent runs") } }
+    @MainActor func testCanvasProgramLight() throws {
+        try page("canvasprogram", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-prog:s7:triage"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "3 high, 9 low")
+        }
+    }
     @MainActor func testCanvasRunDark() throws { try canvasRun("dark") }
     @MainActor func testCanvasRunLight() throws { try canvasRun("light") }
 

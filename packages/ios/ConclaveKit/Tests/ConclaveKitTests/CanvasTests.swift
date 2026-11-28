@@ -37,6 +37,19 @@ struct CanvasTests {
         #expect(CanvasWords.word("waiting").0 == "waiting for you")
     }
 
+    @Test func programRuns() throws {
+        let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#.utf8))
+        let live = try JSONDecoder().decode(FlowRunView.self, from: Data(#"{"status":"running","nodes":{"a":{"ok":true,"summary":"12 items"}}}"#.utf8))
+        let r = CanvasWords.programRuns(g, live)
+        // a is answered; b, the first with no answer, runs; c waits with no word
+        #expect(r["a"]?.state == "done" && r["a"]?.value == "12 items")
+        #expect(r["b"]?.state == "running")
+        #expect(r["c"] == nil)
+        let failed = try JSONDecoder().decode(FlowRunView.self, from: Data(#"{"status":"failed","error":"boom","nodes":{"a":{"ok":false}}}"#.utf8))
+        #expect(CanvasWords.programRuns(g, failed)["a"]?.error == "boom")
+        #expect(CanvasWords.programRuns(g, nil).isEmpty)
+    }
+
     @Test func sectionsAndPhaseState() throws {
         let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"1","phase":"Read"},{"id":"2","phase":"Read"},{"id":"h","fn":true},{"id":"3","phase":"Review"},{"id":"4","phase":"Read"}]}"#.utf8))
         let s = CanvasWords.sections(g)
