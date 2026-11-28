@@ -169,6 +169,7 @@ enum MockHub {
         if path == "/api/skills" { return (200, #"[{"name":"pdf-to-study-notes","description":"Turn a long PDF into study notes."},{"name":"x-post-ingest","description":"Read x.com posts without login."}]"#) }
         if path == "/api/mcp" { return (200, #"[{"name":"github","status":"connected","tools":49},{"name":"notion","status":"failed"}]"#) }
         if path == "/api/assistant/today" { return (200, today) }
+        if path == "/api/assistant/today/answer" { return (200, #"{"plan":{"summary":"Gym moved after the call.","items":[],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"],"answer":"After the call"}},"sessionId":"s1"}"#) }
         if path == "/api/goals" { return (200, goals) }
         if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
         if path == "/api/routines" { return (200, method == "POST" ? #"{"id":"r9","name":"New routine","schedule":"0 9 * * *"}"# : routineList) }
@@ -324,7 +325,7 @@ enum MockHub {
     """
 
     static var today: String {
-        #"{"date":"2026-11-28","timezone":"America/Los_Angeles","tasks":{"dueToday":3,"overdue":1},"plan":{"summary":"FSE camera-ready is the big one today; gym after lunch, then interview prep.","focus":{"text":"Threats to validity rewrite","start":"09:30","end":"11:30"},"items":[{"time":"09:30","text":"Deep work: FSE threats to validity","kind":"focus"},{"time":"12:30","text":"Gym","kind":"event"},{"time":"15:00","text":"Recruiter call, Cloudflare","kind":"event"},{"text":"LeetCode 238 in Python","kind":"task"}]},"events":[{"id":"e1","title":"Recruiter call","start":\#(now + 7_200_000),"end":\#(now + 9_000_000),"calendar":"Work"},{"id":"e2","title":"CyLab group meeting","start":\#(now + 14_400_000),"end":\#(now + 18_000_000),"calendar":"CMU"}]}"#
+        #"{"date":"2026-11-28","timezone":"America/Los_Angeles","tasks":{"dueToday":3,"overdue":1},"plan":{"summary":"FSE camera-ready is the big one today; gym after lunch, then interview prep.","focus":{"text":"Threats to validity rewrite","start":"09:30","end":"11:30"},"items":[{"time":"09:30","text":"Deep work: FSE threats to validity","kind":"focus"},{"time":"12:30","text":"Gym","kind":"event"},{"time":"15:00","text":"Recruiter call, Cloudflare","kind":"event"},{"text":"LeetCode 238 in Python","kind":"task"}],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"]}},"events":[{"id":"e1","title":"Recruiter call","start":\#(now + 7_200_000),"end":\#(now + 9_000_000),"calendar":"Work"},{"id":"e2","title":"CyLab group meeting","start":\#(now + 14_400_000),"end":\#(now + 18_000_000),"calendar":"CMU"}]}"#
     }
 
     static let goals = #"[{"id":"g1","title":"Land a full-time security role","area":"career","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active"},{"id":"g2","title":"Ship the FSE paper","area":"study","nextStep":"Camera-ready by Dec 5","status":"active"}]"#

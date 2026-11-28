@@ -107,6 +107,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testAgentNewLight() throws { try page("agentnew", "light", ["-openPage", "agents", "-openAgent", "new"]) { Self.text($0, "New agent") } }
     @MainActor func testTodayLight() throws { try page("today", "light", ["-openPage", "today"]) { Self.text($0, "Recruiter call") } }
     @MainActor func testTodayDark() throws { try page("today", "dark", ["-openPage", "today"]) { Self.text($0, "Recruiter call") } }
+    /// The plan's question: on iPhone the options stack; the shot shows them before a tap.
+    @MainActor func testPlanQuestionLight() throws { try page("planquestion", "light", ["-openPage", "today"]) { Self.text($0, "Skip today") } }
     @MainActor func testRoutinesLight() throws { try page("routines", "light", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
     @MainActor func testRoutinesDark() throws { try page("routines", "dark", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
     @MainActor func testLibraryLight() throws { try page("library", "light", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }

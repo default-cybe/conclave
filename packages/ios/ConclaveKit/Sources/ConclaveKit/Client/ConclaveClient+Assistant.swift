@@ -4,6 +4,11 @@ import Foundation
 extension ConclaveClient {
     public func today() async throws -> Today { try await get(["api", "assistant", "today"]) }
 
+    /// The plan's question, answered: POST /api/assistant/today/answer; the plan comes back with `answer` set.
+    public func answerToday(_ option: String) async throws -> TodayAnswer {
+        try await send("POST", ["api", "assistant", "today", "answer"], JSONValue.object(["option": .string(option)]))
+    }
+
     public func goals(status: String = "active") async throws -> [Goal] { try await get(["api", "goals"], query: [("status", status)]) }
 
     public func routines() async throws -> [Routine] { try await get(["api", "routines"]) }

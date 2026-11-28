@@ -63,6 +63,12 @@ public struct DayPlan: Sendable, Hashable, Decodable {
     }
 }
 
+/// POST /api/assistant/today/answer's answer: the plan with the option picked, and the session it went to.
+public struct TodayAnswer: Sendable, Hashable, Decodable {
+    public var plan: DayPlan?
+    public var sessionId: String?
+}
+
 public struct TodayEvent: Sendable, Hashable, Decodable, Identifiable {
     public var id: String
     public var title = ""

@@ -10,6 +10,8 @@ struct TodayView: View {
     @State private var today: Today?
     @State private var goals: [Goal] = []
     @State private var error: String?
+    @State private var answering: String?
+    @State private var answerLine: String?
 
     var body: some View {
         Page(title: "Today", sub: today.map { dateWords($0.date) }) {
@@ -79,9 +81,46 @@ struct TodayView: View {
                         }
                     }
                 }
+                if let q = p.question, !q.options.isEmpty { question(q) }
             }
         } else {
             EmptyLine(text: "No plan for today yet. Ask the assistant to plan your day.")
+        }
+    }
+
+    /// The plan's one question (web home/today.tsx): tap an option, the assistant takes it from there.
+    private func question(_ q: PlanQuestion) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(q.text).font(.sans(14)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { options(q) }
+                VStack(alignment: .leading, spacing: 6) { options(q) }
+            }
+            if let answerLine { Text(answerLine).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+        }
+        .padding(.top, 10)
+        .overlay(alignment: .top) { Rectangle().fill(Tone.rule).frame(height: 1) }
+    }
+
+    @ViewBuilder private func options(_ q: PlanQuestion) -> some View {
+        ForEach(q.options, id: \.self) { o in
+            let picked = q.answer == o
+            Button(answering == o ? "Sending" : picked ? "\(o), picked" : o) { Task { await answer(o) } }
+                .buttonStyle(CVButton(look: picked ? .solid : .outline, height: 34))
+                .disabled(q.answer != nil || answering != nil)
+                .accessibilityAddTraits(picked ? .isSelected : [])
+        }
+    }
+
+    private func answer(_ option: String) async {
+        answering = option
+        defer { answering = nil }
+        do {
+            let r = try await hub.client.answerToday(option)
+            today?.plan = r.plan
+            answerLine = "Sent to the plan."
+        } catch {
+            answerLine = "Could not send it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 
