@@ -33,7 +33,7 @@ struct UpdatesView: View {
     @ViewBuilder private func content(_ s: HubUpdateStatus) -> some View {
         CardSection(title: "Conclave") {
             CardRow("Running", s.current, mono: true)
-            CardRow(label: "Newest release", detail: (s.checkedAt.map { "Looked \(AppWords.ago($0, now: Int64(Date().timeIntervalSince1970 * 1000))). " } ?? "") + "The hub looks \(s.auto.on && s.auto.window == "idle" ? "every hour" : "once a day").") {
+            CardRow(label: "Newest release", detail: lookedLine(s)) {
                 HStack(spacing: 10) {
                     Text(UpdateWords.latest(s)).font(.sans(13.5)).foregroundStyle(Tone.fg)
                     Button(busy == "check" ? "Checking" : "Check now") { Task { await call("check") { try await hub.client.checkUpdate() } } }
@@ -98,6 +98,14 @@ struct UpdatesView: View {
                 }
             }
         }
+    }
+
+    /// "Looked 1h ago. The hub looks once a day."
+    private func lookedLine(_ s: HubUpdateStatus) -> String {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let looked: String = s.checkedAt.map { "Looked " + AppWords.ago($0, now: now) + ". " } ?? ""
+        let often: String = s.auto.on && s.auto.window == "idle" ? "every hour" : "once a day"
+        return looked + "The hub looks " + often + "."
     }
 
     private func load() async {
