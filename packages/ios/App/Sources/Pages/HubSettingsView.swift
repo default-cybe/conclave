@@ -13,6 +13,7 @@ struct HubSettingsSections: View {
     @State private var password: PasswordStatus?
     @State private var editingPassword = false
     @State private var newPassword = ""
+    @State private var againPassword = ""
     @State private var line: String?
     /// Plans and keys, for the refusal order's account menus.
     @State private var accounts: AccountsStatus?
@@ -39,16 +40,22 @@ struct HubSettingsSections: View {
                     Button("Update now") { Task { await apply(v) } }.buttonStyle(CVButton(look: .solid, height: 32))
                 }
             }
+            // web settings/identity.tsx: a phone that logs in with the password shows it once; the two should match
+            CardRow(label: "Fingerprint", detail: "A phone that logs in with the password shows it once. Check that the two match.") {
+                Text(hub.info?.fingerprint.map(PairingWords.grouped) ?? "None yet. Update the hub to give it a key.")
+                    .font(hub.info?.fingerprint == nil ? .sans(13) : .mono(13)).foregroundStyle(Tone.fg2).textSelection(.enabled)
+            }
             CardRow(label: "Hub password", detail: password?.set == true ? "Set. Sign in with it when a code is out of reach." : "Not set") {
                 Button(password?.set == true ? "Change" : "Set") { newPassword = ""; editingPassword = true }.buttonStyle(CVButton(look: .outline, height: 32))
             }
         }
         .alert("Hub password", isPresented: $editingPassword) {
             SecureField("12 characters or more", text: $newPassword)
-            Button("Save") { Task { await setPassword() } }.disabled(newPassword.count < 12)
+            SecureField("The same again", text: $againPassword)
+            Button("Save") { Task { await setPassword() } }.disabled(newPassword.count < 12 || newPassword != againPassword)
             if password?.set == true { Button("Turn off", role: .destructive) { Task { await clearPassword() } } }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("A backup to pairing codes. 12 characters or more.") }
+        } message: { Text("A backup to pairing codes. 12 characters or more, typed twice.") }
         CardSection(title: "New sessions") {
             model(c, "Small model", "smallModel", help: "Titles, summaries and memory notes. Pick something fast and cheap.", empty: "Not set")
             model(c, "Model that reads images", "models.vision", help: "Turns pictures and PDFs into text for a model that cannot see them, such as GLM. Empty: the first of the small and default models that can see.", empty: "Automatic", clears: true)
@@ -368,6 +375,7 @@ struct HubSettingsSections: View {
     private func setPassword() async {
         let pw = newPassword
         newPassword = ""
+        againPassword = ""
         do { password = try await hub.client.setHubPassword(pw); line = "Password saved." } catch {
             line = "Not saved. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
