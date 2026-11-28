@@ -84,6 +84,16 @@ struct HubSettingsSections: View {
             NumberRow(label: "In a chat or session", unit: "calls", help: "Model calls in one of your turns. 1 to 2000.", saved: ConfigPath.value(c, "limits.maxSteps")?.number ?? 250) { await set("limits.maxSteps", .number($0)) }
             NumberRow(label: "In a subagent", unit: "calls", help: "Model calls in one subagent's turn. 1 to 2000.", saved: ConfigPath.value(c, "limits.subagentMaxSteps")?.number ?? 100) { await set("limits.subagentMaxSteps", .number($0)) }
         }
+        // web settings/workflows.tsx: the caps on workflow agents (WORKFLOW_LIMITS defaults and maxima)
+        CardSection(title: "Workflow agents at once", note: "Only workflow agents count here. Extra calls wait in a queue and still finish. A higher number can hit a plan's rate limits sooner.") {
+            ForEach(WorkflowCaps.rows, id: \.key) { r in
+                NumberRow(label: r.label, unit: r.unit, help: "\(r.help) 1 to \(r.max.formatted()).", saved: ConfigPath.value(c, "workflows.\(r.key)")?.number ?? Double(r.def)) { v in
+                    // 0 or past the max is not a cap the hub takes: the box keeps the saved one
+                    guard v >= 1, v <= Double(r.max) else { return }
+                    await set("workflows.\(r.key)", .number(v))
+                }
+            }
+        }
         CardSection(title: "Prompt cache") {
             CardRow(label: "Keep the cache for", detail: "Claude models only. A 5 minute write costs 1.25x and a 1 hour write 2x; a read costs a tenth. Auto: 1 hour while you chat, 5 minutes for subagents, routines and loops.") {
                 Segmented(options: [("auto", "Auto"), ("5m", "5 min"), ("1h", "1 hour")], selection: Binding(get: { ConfigPath.value(c, "cache.ttl")?.string ?? "auto" }, set: { v in Task { await set("cache.ttl", .string(v)) } }))

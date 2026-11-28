@@ -45,6 +45,26 @@ public struct PasswordStatus: Sendable, Hashable, Decodable {
     }
 }
 
+/// The workflow caps of Settings > Workflows (core config/schema.ts WORKFLOW_LIMITS, workflows/limits.ts DEFAULTS).
+public enum WorkflowCaps {
+    public struct Row: Sendable, Hashable {
+        public let key: String
+        public let label: String
+        public let unit: String
+        public let help: String
+        public let def: Int
+        public let max: Int
+    }
+
+    public static let rows: [Row] = [
+        Row(key: "concurrency", label: "At once in one run", unit: "agents", help: "Agents one workflow run keeps going at the same time. Runs that start after a change use it.", def: 8, max: 16),
+        Row(key: "perProvider", label: "At once per provider, all runs", unit: "agents", help: "Workflow agents on one provider at the same time, across every run.", def: 6, max: 32),
+        Row(key: "hubMax", label: "At once on this hub", unit: "agents", help: "Workflow agents at the same time on the whole hub. Applies at once.", def: 16, max: 64),
+        Row(key: "maxAgents", label: "Most agents one run can start", unit: "agents", help: "When a run reaches it, its next agent call fails.", def: 1000, max: 10_000),
+        Row(key: "autoApproveTokens", label: "Start Ultra runs without asking under", unit: "tokens", help: "In Ultra, a run estimated under this many tokens starts at once; a bigger one asks first.", def: 2_000_000, max: 100_000_000),
+    ]
+}
+
 /// The newest release when the hub can update to it (GET /api/update's `available` and `latest.version`).
 public enum HubUpdateWords {
     public static func available(_ u: JSONValue?) -> String? {

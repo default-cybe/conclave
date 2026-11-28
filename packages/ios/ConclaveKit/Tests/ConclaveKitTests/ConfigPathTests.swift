@@ -48,6 +48,9 @@ struct ConfigPathTests {
         #expect(HubUpdateWords.available(no) == nil)
         #expect(HubUpdateWords.available(nil) == nil)
         #expect(try JSONDecoder().decode(PasswordStatus.self, from: Data(#"{"set":true}"#.utf8)).set)
+        // every cap's default sits inside its range, and the keys are the hub's
+        #expect(WorkflowCaps.rows.allSatisfy { $0.def >= 1 && $0.def <= $0.max })
+        #expect(WorkflowCaps.rows.map(\.key) == ["concurrency", "perProvider", "hubMax", "maxAgents", "autoApproveTokens"])
     }
 
     @Test func remoteWords() throws {
