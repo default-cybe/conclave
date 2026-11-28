@@ -121,6 +121,9 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSubscriptionsDark() throws { try page("subscriptions", "dark", ["-openPage", "subscriptions"]) { Self.text($0, "work account") } }
     @MainActor func testRepoLight() throws { try page("repo", "light", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
     @MainActor func testRepoDark() throws { try page("repo", "dark", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
+    /// The conversation sheet, a tap on the chat's title.
+    @MainActor func testFactsLight() throws { try page("facts", "light", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }
+    @MainActor func testFactsDark() throws { try page("facts", "dark", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }
     @MainActor func testReflectLight() throws { try page("reflect", "light", ["-openPage", "reflect"]) { Self.text($0, "no, use pnpm here") } }
     @MainActor func testRemoteLight() throws { try page("remote", "light", ["-openPage", "remote"]) { Self.text($0, "Wi-Fi 192.168.1.20") } }
     @MainActor func testPeopleLight() throws { try page("people", "light", ["-openPage", "people"]) { Self.text($0, "Sam Lee") } }

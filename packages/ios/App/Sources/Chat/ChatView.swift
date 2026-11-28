@@ -13,6 +13,7 @@ struct ChatView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// Rename and Delete of the session menu, and why an action failed.
     @State private var sheets = SessionSheets()
+    @State private var facts = false
     /// Edit asks first: the message and what follows it leave the chat.
     @State private var editing: Message?
     /// The media viewer, open on a picture with every picture of the chat to swipe through.
@@ -110,7 +111,11 @@ struct ChatView: View {
                 }
             }
             ToolbarItem(placement: .principal) {
-                Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                // a tap on the title opens the conversation's facts (Android ConversationSheet)
+                Button { facts = session != nil } label: {
+                    Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                }
+                .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
             }
             if let session {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -126,6 +131,7 @@ struct ChatView: View {
             }
         }
         .sessionActionSheets(hub: hub, sheets: sheets)
+        .sheet(isPresented: $facts) { if let session { ConversationSheet(hub: hub, session: session) } }
         .confirmationDialog("Edit this message?", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { msg in
             Button("Edit") { Task { await chat.edit(msg, busy: chat.busy(hub.session(chat.sessionId))) } }
             Button("Cancel", role: .cancel) {}
@@ -143,6 +149,8 @@ struct ChatView: View {
                 }
             }
             #if DEBUG
+            // CI screenshots: `-openFacts` opens the conversation sheet
+            if ProcessInfo.processInfo.arguments.contains("-openFacts") { facts = true }
             // CI screenshots: `-scrollTop` reads the chat from its first message
             if ProcessInfo.processInfo.arguments.contains("-scrollTop") {
                 try? await Task.sleep(for: .milliseconds(400))
