@@ -69,9 +69,9 @@ struct ComposerView: View {
                     // the web's ChatComposer row: + then the model pick ({talk}), send at the right
                     if let session { ModelMenu(hub: hub, session: session) }
                     Spacer()
+                    // how full the window is, with Compact (web ComposerParts ContextRing)
+                    ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)
                     if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
-                    // TRY B (screenshot runs only, revert after): voice and ring swapped, so the ring sits where
-                    // the voice button took its taps on iPad ({1012,747}) and the voice where the ring lost them
                     Button {
                         if Self.probe { voiceTaps += 1; return }
                         Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } }
@@ -85,8 +85,6 @@ struct ComposerView: View {
                     .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
                     .accessibilityIdentifier("voice")
                     .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
-                    // how full the window is, with Compact (web ComposerParts ContextRing)
-                    ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)
                     SendStop(stops: stops, ready: chat.canSend, phone: phone) {
                         voice.stop()
                         Task { if stops { await chat.stop() } else { await chat.send(busy: busy) } }
