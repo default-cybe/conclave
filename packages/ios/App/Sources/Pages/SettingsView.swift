@@ -59,6 +59,7 @@ struct SettingsView: View {
                 link("Secrets", "Tokens MCP servers use by name", .secrets)
             }
             CardSection(title: "Assistant") {
+                link("What reaches you", "What the assistant tells you on its own, message hours, heartbeat", .assistant)
                 link("Reflect", "Nightly reflection and the learnings waiting for you", .reflect)
                 link("Calendar and mail", "Accounts the assistant reads, and where it may propose", .calmail)
                 link("Meetings", "Speech to text for meetings, and its key", .meetingsettings)

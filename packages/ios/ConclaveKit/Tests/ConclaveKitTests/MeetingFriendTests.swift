@@ -120,6 +120,21 @@ struct MeetingFriendTests {
         #expect(me.preferences.memory?.autoInject == nil)
     }
 
+    // web settings/assistant.tsx lines, HHMM, RunRow; a thin hub reply still decodes
+    @Test func assistantSettings() throws {
+        #expect(AssistantWords.lines("- uni deadlines\n\n* sports \nbackups") == ["uni deadlines", "sports", "backups"])
+        #expect(AssistantWords.validTime("09:00") && AssistantWords.validTime("23:59"))
+        #expect(!AssistantWords.validTime("9:00") && !AssistantWords.validTime("24:00") && !AssistantWords.validTime("12:60"))
+        let thin = try JSONDecoder().decode(AssistantSettings.self, from: Data(#"{"prefs":{"tell":["x"]}}"#.utf8))
+        #expect(thin.prefs.tell == ["x"] && thin.prefs.start == "09:00" && thin.heartbeat.enabled == false)
+        var r = AssistantSettings.Routine()
+        #expect(AssistantWords.run(r, now: 0) == "Off. Turning it on adds the routine.")
+        r.routineId = "r"
+        r.today.ran = 2
+        r.today.skipped = 14
+        #expect(AssistantWords.run(r, now: 0) == "Has not run yet. Today 2 ran, 14 skipped.")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
