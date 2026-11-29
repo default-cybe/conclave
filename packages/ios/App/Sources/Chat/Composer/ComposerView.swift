@@ -16,6 +16,9 @@ struct ComposerView: View {
     /// Mock hub only: taps the voice button's action saw, as its accessibility value; the button does
     /// not start dictation then. Tells a row that gets no touches from one button that does not.
     @State private var voiceTaps = 0
+    /// The context ring's panel and tap count, here and not in the ring (see ContextRing.open).
+    @State private var contextOpen = false
+    @State private var contextTaps = 0
     private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
@@ -67,7 +70,7 @@ struct ComposerView: View {
                     if let session { ModelMenu(hub: hub, session: session) }
                     Spacer()
                     // how full the window is, with Compact (web ComposerParts ContextRing)
-                    if let session { ContextRing(hub: hub, session: session) }
+                    if let session { ContextRing(hub: hub, session: session, open: $contextOpen, taps: $contextTaps) }
                     if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
                     Button {
                         if Self.probe { voiceTaps += 1; return }

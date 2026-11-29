@@ -7,12 +7,12 @@ import SwiftUI
 struct ContextRing: View {
     let hub: HubModel
     let session: Session
+    /// Kept by the composer, which outlives the ring: on iPad the ring's own state was lost between the
+    /// tap and the panel (its tap count read 0 while the voice button's, kept by the composer, read 1).
+    @Binding var open: Bool
+    /// Mock hub only: taps the action saw, as the accessibility value (kept by the composer too).
+    @Binding var taps: Int
     @State private var usage: ContextUsage?
-    /// The panel is the ring's own: a popover on iPad, a sheet on a phone, state kept here.
-    @State private var open = false
-    /// Taps the button's action saw, shown as its accessibility value in the mock hub only, so a
-    /// screenshot run can tell a tap that never reached the action from a panel that never came up.
-    @State private var taps = 0
     private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
 
     var body: some View {
