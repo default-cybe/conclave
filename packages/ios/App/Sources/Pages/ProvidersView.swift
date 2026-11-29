@@ -158,7 +158,12 @@ struct SubscriptionsView: View {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let s = status {
-                if !Providers.usable(s) {
+                // a member's plans run on a CLIProxyAPI the hub starts for them alone at the first sign-in
+                // (web member-plans.tsx); how the hub reaches one is the owner's, so it is never their fix
+                if hub.me?.isMember == true {
+                    Text("Your own plans, on a CLIProxyAPI the hub runs for you alone. The first sign-in starts it; signing out of the last plan stops it and deletes it.")
+                        .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+                } else if !Providers.usable(s) {
                     Text(s.managementNote ?? "Sign in needs the hub's CLIProxyAPI with its management key. Set it up in the web app: Settings, Subscriptions.")
                         .font(.sans(13)).foregroundStyle(Tone.warn)
                 }
