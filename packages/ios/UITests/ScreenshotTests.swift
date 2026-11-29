@@ -190,6 +190,14 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "345K of 1M")
         }
     }
+    /// The ring pressed instead of tapped (a 0.05 s press): whether the iPad loss is XCUITest's tap.
+    @MainActor func testContextPressLight() throws {
+        try page("contextpress", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
+            let ring = app.buttons["context-ring"]
+            if ring.waitForExistence(timeout: 12) { sleep(1); ring.press(forDuration: 0.05) }
+            return Self.text(app, "345K of 1M")
+        }
+    }
     /// The context panel itself, opened by `-openContext` (no tap): its picture on iPad and iPhone.
     @MainActor func testContextPanelLight() throws {
         try page("contextpanel", "light", ["-openChat", "s1", "-emptyComposer", "-openContext"]) { Self.text($0, "345K of 1M") }

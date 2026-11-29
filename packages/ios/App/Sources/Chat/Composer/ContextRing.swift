@@ -45,14 +45,20 @@ struct ContextRing: View {
         .task(id: session.map(ContextWords.reloadKey) ?? sessionId) {
             if let u = try? await hub.client.contextUsage(sessionId) { usage = u }
         }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            Group {
-                if let session { ContextPanelSheet(hub: hub, session: session) } else { LoadingLine(text: "Reading the session") }
-            }
-            .frame(idealWidth: 360, idealHeight: 520)
-            .presentationCompactAdaptation(.sheet)
-            .presentationDetents([.medium, .large])
+        // the popover hangs on a zero-size sibling behind the button, not on the button: on iPad a tap on
+        // the button never ran its action while the popover was anchored on that same view
+        .background(alignment: .top) {
+            Color.clear.frame(width: 1, height: 1).allowsHitTesting(false).popover(isPresented: $open, arrowEdge: .bottom) { panel }
         }
+    }
+
+    private var panel: some View {
+        Group {
+            if let session { ContextPanelSheet(hub: hub, session: session) } else { LoadingLine(text: "Reading the session") }
+        }
+        .frame(idealWidth: 360, idealHeight: 520)
+        .presentationCompactAdaptation(.sheet)
+        .presentationDetents([.medium, .large])
     }
 }
 
