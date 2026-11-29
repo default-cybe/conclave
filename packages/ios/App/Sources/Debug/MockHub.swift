@@ -144,7 +144,9 @@ enum MockHub {
         }
         if path.hasPrefix("/api/proposals") {
             if path.hasSuffix("/approve") { return (200, #"{"id":"p1","kind":"event","action":"create","status":"applied","summary":"Add Gym","event":{"title":"Gym","start":1764439200000,"end":1764442800000,"allDay":false,"calendarId":"c1","calendar":"Personal","account":"iCloud"}}"#) }
-            return (200, #"[{"id":"p1","kind":"event","action":"create","status":"pending","summary":"Add Gym, Sat 15:30","createdAt":1,"sessionId":"s1","event":{"title":"Gym","start":1764439200000,"end":1764442800000,"allDay":false,"calendarId":"c1","calendar":"Personal","account":"iCloud","location":"CMU Fitness Center","attendees":["sam@example.org"],"invites":"server"}}]"#)
+            // three hours from now, so the card's day matches Today's
+            let at = Int64(Date().timeIntervalSince1970 * 1000) + 10_800_000
+            return (200, #"[{"id":"p1","kind":"event","action":"create","status":"pending","summary":"Add Gym","createdAt":1,"sessionId":"s1","event":{"title":"Gym","start":\#(at),"end":\#(at + 3_600_000),"allDay":false,"calendarId":"c1","calendar":"Personal","account":"iCloud","location":"CMU Fitness Center","attendees":["sam@example.org"],"invites":"server"}}]"#)
         }
         if path.hasPrefix("/api/oauth/apps") {
             if method == "DELETE" { return (200, #"{"ok":true}"#) }
@@ -367,8 +369,17 @@ enum MockHub {
      {"name":"sec-recon","description":"Maps the target.","model":"anthropic/claude-sonnet-5-5","source":"builtin","group":"security","subagent":true,"primary":false}]
     """
 
+    /// Today in the plan's zone, "2026-11-28".
+    static var todayYMD: String {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        let d = c.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", d.year ?? 2026, d.month ?? 1, d.day ?? 1)
+    }
+
     static var today: String {
-        #"{"date":"2026-11-28","timezone":"America/Los_Angeles","tasks":{"dueToday":3,"overdue":1},"plan":{"summary":"FSE camera-ready is the big one today; gym after lunch, then interview prep.","focus":{"text":"Threats to validity rewrite","start":"09:30","end":"11:30"},"items":[{"time":"09:30","text":"Deep work: FSE threats to validity","kind":"focus"},{"time":"12:30","text":"Gym","kind":"event"},{"time":"15:00","text":"Recruiter call, Cloudflare","kind":"event"},{"text":"LeetCode 238 in Python","kind":"task"}],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"]}},"events":[{"id":"e1","title":"Recruiter call","start":\#(now + 7_200_000),"end":\#(now + 9_000_000),"calendar":"Work"},{"id":"e2","title":"CyLab group meeting","start":\#(now + 14_400_000),"end":\#(now + 18_000_000),"calendar":"CMU"}]}"#
+        // the day the shot runs, as the events and the proposal are: a fixed date read a day off them
+        #"{"date":"\#(Self.todayYMD)","timezone":"America/Los_Angeles","tasks":{"dueToday":3,"overdue":1},"plan":{"summary":"FSE camera-ready is the big one today; gym after lunch, then interview prep.","focus":{"text":"Threats to validity rewrite","start":"09:30","end":"11:30"},"items":[{"time":"09:30","text":"Deep work: FSE threats to validity","kind":"focus"},{"time":"12:30","text":"Gym","kind":"event"},{"time":"15:00","text":"Recruiter call, Cloudflare","kind":"event"},{"text":"LeetCode 238 in Python","kind":"task"}],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"]}},"events":[{"id":"e1","title":"Recruiter call","start":\#(now + 7_200_000),"end":\#(now + 9_000_000),"calendar":"Work"},{"id":"e2","title":"CyLab group meeting","start":\#(now + 14_400_000),"end":\#(now + 18_000_000),"calendar":"CMU"}]}"#
     }
 
     static let goals = #"[{"id":"g1","title":"Land a full-time security role","area":"career","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active"},{"id":"g2","title":"Ship the FSE paper","area":"study","nextStep":"Camera-ready by Dec 5","status":"active"}]"#

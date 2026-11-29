@@ -34,10 +34,11 @@ struct UpdatesView: View {
         CardSection(title: "Conclave") {
             CardRow("Running", s.current, mono: true)
             CardRow(label: "Newest release", detail: lookedLine(s)) {
-                HStack(spacing: 10) {
-                    Text(UpdateWords.latest(s)).font(.sans(13.5)).foregroundStyle(Tone.fg)
+                // stacked: side by side, "Check now" was cut to "Check…" on iPhone
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(UpdateWords.latest(s)).font(.sans(13.5)).foregroundStyle(Tone.fg).multilineTextAlignment(.trailing)
                     Button(busy == "check" ? "Checking" : "Check now") { Task { await call("check") { try await hub.client.checkUpdate() } } }
-                        .buttonStyle(CVButton(look: .quiet, height: 30)).disabled(busy != nil || s.checking)
+                        .buttonStyle(CVButton(look: .quiet, height: 30)).fixedSize().disabled(busy != nil || s.checking)
                 }
             }
             if let l = s.latest, s.available, !l.notes.isEmpty {

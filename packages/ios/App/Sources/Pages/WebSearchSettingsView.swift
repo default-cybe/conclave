@@ -99,8 +99,14 @@ struct WebSearchSettingsView: View {
     private func keyRow(_ p: WebSearchSettings.Provider, _ k: WebSearchSettings.Key, _ i: Int) -> some View {
         let bad: Bool = k.status != "working"
         return HStack(spacing: 6) {
-            Text(WebSearchWords.keyLine(k, i)).font(.sans(13)).foregroundStyle(bad ? Tone.warn : Tone.fg).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            // the key on one line, its state under it: one wrapped line split "…a1b2" off on iPhone
+            let parts: [String] = WebSearchWords.keyLine(k, i).components(separatedBy: ": ")
+            let state: String = parts.dropFirst().joined(separator: ": ")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(parts.first ?? "").font(.sans(13)).foregroundStyle(Tone.fg).lineLimit(1).truncationMode(.middle)
+                Text(state.prefix(1).uppercased() + state.dropFirst()).font(.sans(12)).foregroundStyle(bad ? Tone.warn : Tone.fg3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(busy == "test\(i)" ? "Testing" : "Test") { Task { await test(p.id, i) } }.buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil)
             Button { Task { await call("move") { try await hub.client.patchWebSearchKeys(["provider": .string(p.id), "order": .array(WebSearchWords.moved(count: p.keys.count, i, by: -1).map { .number(Double($0)) })]) } } } label: {
                 Image(systemName: "chevron.up").frame(width: 28, height: 28)
