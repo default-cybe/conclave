@@ -21,6 +21,21 @@ struct MapTests {
         #expect(MapWords.children(s, of: "b") == 1)
     }
 
+    // Android MemoryGraphModel buildTree: areas Other last, then by size; links grouped by label
+    @Test func memoryTree() throws {
+        let g = try JSONDecoder().decode(MemoryGraph.self, from: Data(#"""
+        {"nodes":[{"id":"a","area":"People","degree":3},{"id":"b","area":"Work","degree":1},{"id":"c","degree":0},
+                  {"id":"d","area":"Work","degree":2},{"id":"e","area":"Work","degree":2}],
+         "edges":[[0,1,0],[0,3,0],[0,4,1],[1,3,1]],"labels":["works on","knows"]}
+        """#.utf8))
+        let areas = g.areas()
+        #expect(areas.map(\.name) == ["Work", "People", "Other"])
+        #expect(areas[0].items == [3, 4, 1])
+        let groups = g.linkGroups(0)
+        #expect(groups.map(\.label) == ["works on", "knows"])
+        #expect(groups[0].items == [3, 1])
+    }
+
     @Test func graphLinks() throws {
         let g = try JSONDecoder().decode(MemoryGraph.self, from: Data(#"{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}],"edges":[[0,1,0],[1,1,0],[0,9,0],[2,0]],"labels":["about"]}"#.utf8))
         // a self-link and one to a missing node are dropped

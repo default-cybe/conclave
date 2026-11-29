@@ -212,11 +212,12 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor func testMemoryMapLight() throws { try memoryMap("light") }
     @MainActor func testMemoryMapDark() throws { try memoryMap("dark") }
+    @MainActor func testMemoryRingsLight() throws { try memoryMap("light", name: "memoryrings", view: "rings") }
 
-    /// Memory, then its Map button: the rings.
+    /// Memory, then its Map button: the tree (or the rings, with `view`).
     @MainActor
-    private func memoryMap(_ appearance: String) throws {
-        try page("memorymap", appearance, ["-openPage", "memory"]) { app in
+    private func memoryMap(_ appearance: String, name: String = "memorymap", view: String = "tree") throws {
+        try page(name, appearance, ["-openPage", "memory", "-memoryMapView", view]) { app in
             let b = app.buttons["memory-map"]
             if b.waitForExistence(timeout: 12) { b.tap() }
             return Self.text(app, "7 items")

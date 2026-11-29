@@ -1,15 +1,23 @@
 import ConclaveKit
 import SwiftUI
 
-/// Memory > Map (Android MemoryMapScreen's Rings, web /memory/map): every memory item on one circle,
-/// grouped by kind, with its links drawn through the middle. A tap on an item opens what it is and
-/// what it links to. Owner only: a member gets the hub's 403 as a line. Tree and 3D stay on the web.
+/// Memory > Map (Android MemoryMapScreen, web /memory/map), Tree or Rings. Tree is the mind map as an
+/// outline: the brain's areas, each opening to its items (8, then 20 more at a time); an item becomes the
+/// centre, its links grouped by label, and any of them can be the next centre. Rings: every item on one
+/// circle, grouped by kind, links drawn through the middle. Owner only: a member gets the hub's 403 as
+/// a line. The 3D view needs WebGL and stays on the web.
 struct MemoryMapView: View {
     let hub: HubModel
     let back: () -> Void
     @State private var graph: MemoryGraph?
     @State private var error: String?
     @State private var picked: Int?
+    /// The view, remembered on this device as on the web.
+    @AppStorage("memoryMapView") private var mode = "tree"
+    /// Tree: the item in the middle (nil: the brain), the areas open, and how many items each shows.
+    @State private var center: Int?
+    @State private var open: Set<String> = []
+    @State private var shown: [String: Int] = [:]
 
     var body: some View {
         Page(title: "Memory map", sub: graph.map { "\($0.nodes.count) items, \($0.links.count) links" }) {
@@ -17,10 +25,18 @@ struct MemoryMapView: View {
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let g = graph {
-                if g.nodes.isEmpty { EmptyLine(text: "No memory yet. Items show here once sessions save what they learn.") }
-                else { rings(g) }
-                if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
-                legend(g)
+                if g.nodes.isEmpty {
+                    EmptyLine(text: "No memory yet. Items show here once sessions save what they learn.")
+                } else {
+                    Segmented(options: [("tree", "Tree"), ("rings", "Rings")], selection: $mode).frame(maxWidth: 260)
+                    if mode == "rings" {
+                        rings(g)
+                        if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
+                        legend(g)
+                    } else {
+                        tree(g)
+                    }
+                }
             } else if error == nil {
                 LoadingLine()
             }
@@ -62,6 +78,61 @@ struct MemoryMapView: View {
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
         .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+    }
+
+    @ViewBuilder private func tree(_ g: MemoryGraph) -> some View {
+        if let c = center, g.nodes.indices.contains(c) {
+            let n = g.nodes[c]
+            HStack(spacing: 8) {
+                Button { center = nil } label: { Label("The brain", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 30))
+                Text(n.area.isEmpty ? n.kind : "\(n.area), \(n.kind)").font(.sans(12.5)).foregroundStyle(Tone.fg3)
+            }
+            Text(n.title.isEmpty ? "Untitled" : n.title).font(.sans(17, .semibold)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
+            let groups = g.linkGroups(c)
+            if groups.isEmpty { EmptyLine(text: "No links yet.") }
+            ForEach(groups, id: \.label) { grp in
+                CardSection(title: "\(grp.label), \(grp.items.count)") { itemRows(g, grp.items, key: "g:\(c):\(grp.label)") }
+            }
+        } else {
+            let areas = g.areas()
+            Text("\(g.nodes.count) items in \(areas.count) areas. Open an area, or tap an item to see what it links to.")
+                .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            CardSection(title: "The brain") {
+                ForEach(areas, id: \.name) { a in
+                    Button { if open.contains(a.name) { open.remove(a.name) } else { open.insert(a.name) } } label: {
+                        CardRow(label: a.name) {
+                            HStack(spacing: 8) {
+                                Text("\(a.items.count)").font(.sans(13)).monospacedDigit().foregroundStyle(Tone.fg3)
+                                Image(systemName: open.contains(a.name) ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tone.fg3)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(radius: 0))
+                    .accessibilityHint(open.contains(a.name) ? "Closes the area" : "Opens the area")
+                    if open.contains(a.name) { itemRows(g, a.items, key: "a:\(a.name)").padding(.leading, 16) }
+                }
+            }
+        }
+    }
+
+    /// Up to 8 items, then "N more" adds 20 at a time (MemoryGraphModel CAP_AREA, MORE_STEP).
+    @ViewBuilder private func itemRows(_ g: MemoryGraph, _ items: [Int], key: String) -> some View {
+        let cap: Int = shown[key] ?? 8
+        ForEach(items.prefix(cap), id: \.self) { i in
+            let n = g.nodes[i]
+            Button { center = i; picked = i } label: {
+                CardRow(label: n.title.isEmpty ? n.kind : n.title, detail: n.degree > 0 ? "\(n.kind), \(n.degree) links" : n.kind) {
+                    Circle().fill(kindColor(n.kind)).frame(width: 8, height: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(QuietPress(radius: 0))
+        }
+        if items.count > cap {
+            Button("\(items.count - cap) more") { shown[key] = cap + 20 }
+                .font(.sans(13.5, .medium)).foregroundStyle(Tone.signal).padding(.horizontal, 14).padding(.vertical, 10)
+        }
     }
 
     private func detail(_ g: MemoryGraph, _ i: Int) -> some View {

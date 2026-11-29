@@ -192,6 +192,34 @@ public struct MemoryGraph: Sendable, Hashable, Decodable {
         return out
     }
 
+    /// Tree (Android MemoryGraphModel buildTree, web graph-model.ts): the brain's areas, Other last,
+    /// then by size and name; each area's items by links, most first. Indexes into `nodes`.
+    public func areas() -> [(name: String, items: [Int])] {
+        var members: [String: [Int]] = [:]
+        for i in nodes.indices { members[nodes[i].area.isEmpty ? "Other" : nodes[i].area, default: []].append(i) }
+        let ranked = members.map { name, ids in
+            (name: name, items: ids.sorted { nodes[$0].degree != nodes[$1].degree ? nodes[$0].degree > nodes[$1].degree : nodes[$0].id < nodes[$1].id })
+        }
+        return ranked.sorted { a, b in
+            if (a.name == "Other") != (b.name == "Other") { return b.name == "Other" }
+            return a.items.count != b.items.count ? a.items.count > b.items.count : a.name < b.name
+        }
+    }
+
+    /// Tree around one item: its links grouped by label, the most used label first; each group's items
+    /// by links, most first.
+    public func linkGroups(_ i: Int) -> [(label: String, items: [Int])] {
+        var groups: [String: [Int]] = [:]
+        for e in edges where e.count >= 2 {
+            let other = e[0] == i ? e[1] : e[1] == i ? e[0] : -1
+            guard nodes.indices.contains(other), other != i else { continue }
+            let label = e.count > 2 && labels.indices.contains(e[2]) ? labels[e[2]] : "linked"
+            if !(groups[label]?.contains(other) ?? false) { groups[label, default: []].append(other) }
+        }
+        return groups.map { label, ids in (label: label, items: ids.sorted { nodes[$0].degree > nodes[$1].degree }) }
+            .sorted { $0.items.count != $1.items.count ? $0.items.count > $1.items.count : $0.label < $1.label }
+    }
+
     /// The items linked to `i`, with the link's label.
     public func neighbours(_ i: Int) -> [(MemoryGraphNode, String)] {
         edges.compactMap { e in
