@@ -157,6 +157,22 @@ struct MeetingFriendTests {
         #expect(measured.measured == 190_000 && measured.systemKnown)
     }
 
+    // a running chat: the list refresh moves updatedAt each time, and the ring must not read again for that
+    @Test func contextReloadOnRunningChat() throws {
+        func s(_ json: String) throws -> Session { try JSONDecoder().decode(Session.self, from: Data(json.utf8)) }
+        let a = try s(#"{"id":"s2","status":"running","updatedAt":1000,"stats":{"messages":30}}"#)
+        let b = try s(#"{"id":"s2","status":"running","updatedAt":2000,"stats":{"messages":30}}"#)
+        let more = try s(#"{"id":"s2","status":"running","updatedAt":3000,"stats":{"messages":31}}"#)
+        let done = try s(#"{"id":"s2","status":"idle","updatedAt":4000,"stats":{"messages":31}}"#)
+        let waiting = try s(#"{"id":"s2","status":"waiting_approval","updatedAt":5000,"stats":{"messages":31}}"#)
+        #expect(ContextWords.reloadKey(a) == ContextWords.reloadKey(b))
+        #expect(ContextWords.reloadKey(b) != ContextWords.reloadKey(more))
+        #expect(ContextWords.reloadKey(more) != ContextWords.reloadKey(done))
+        // idle and waiting both mean the turn is not streaming: no read for that change alone
+        #expect(ContextWords.reloadKey(done) == ContextWords.reloadKey(waiting))
+        #expect(ContextWords.reloadKey(a) != ContextWords.reloadKey(try s(#"{"id":"s1","status":"running","stats":{"messages":30}}"#)))
+    }
+
     // web features/goals words: the row line, areas in order, a detail with subgoal entries
     @Test func goalWords() throws {
         let list = try JSONDecoder().decode([Goal].self, from: Data(#"[{"id":"b","title":"zeta","area":"study"},{"id":"a","title":"Alpha","area":"career","nextStep":"Apply","targetDate":"2027-03-01","subgoals":[{"id":"s","title":"x"}],"openTasks":2},{"id":"c","title":"beta","area":"study"}]"#.utf8))

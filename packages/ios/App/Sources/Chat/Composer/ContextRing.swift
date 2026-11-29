@@ -23,8 +23,11 @@ struct ContextRing: View {
         .buttonStyle(QuietPress(radius: Radius.r1))
         .accessibilityLabel(usage.map { $0.used > 0 ? "Context, \(Int(($0.share * 100).rounded()))% used" : "Context, nothing used yet" } ?? "Context")
         .accessibilityIdentifier("context-ring")
-        // again after each turn: the session's updatedAt moves when a reply lands
-        .task(id: "\(session.id) \(session.updatedAt) \(session.status.rawValue)") { usage = try? await hub.client.contextUsage(session.id) }
+        // again when a turn starts or ends or a message lands, not on every updatedAt (see reloadKey);
+        // a failed or cancelled read keeps the last numbers, so the ring never draws empty
+        .task(id: ContextWords.reloadKey(session)) {
+            if let u = try? await hub.client.contextUsage(session.id) { usage = u }
+        }
         // a popover like the model picker beside it (web ContextPanel is one too); a sheet from here
         // never came up in the screenshot run, the chat's own sheets sit above the composer
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -89,9 +92,7 @@ private struct ContextSheet: View {
         do {
             let r = try await hub.client.runCommand(session.id, line: "/compact")
             line = r.output?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Compacted."
-            let u = try? await hub.client.contextUsage(session.id)
-            usage = u
-            reload(u)
+            if let u = try? await hub.client.contextUsage(session.id) { usage = u; reload(u) }
         } catch {
             line = "Could not compact. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

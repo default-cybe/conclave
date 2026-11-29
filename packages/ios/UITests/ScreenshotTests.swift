@@ -174,9 +174,17 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.
     @MainActor func testContextLight() throws {
-        // s1, idle, as the picker shot: in s2 (a running turn) the tap opened nothing twice; see FULLPASS.md
         try page("context", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
             let ring = app.buttons["context-ring"]
+            if ring.waitForExistence(timeout: 12) { ring.tap() }
+            return Self.text(app, "Compact now")
+        }
+    }
+    /// The same on s2, a running turn: its updatedAt moves on every refresh, which used to cancel the
+    /// ring's read (empty ring) and keep the panel from opening. The ring must say its share first.
+    @MainActor func testContextRunningLight() throws {
+        try page("contextrunning", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
+            let ring = app.buttons.matching(NSPredicate(format: "identifier == 'context-ring' AND label CONTAINS '% used'")).firstMatch
             if ring.waitForExistence(timeout: 12) { ring.tap() }
             return Self.text(app, "Compact now")
         }

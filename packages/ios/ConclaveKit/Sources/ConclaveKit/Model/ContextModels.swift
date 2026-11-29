@@ -97,6 +97,13 @@ public enum ContextWords {
         return "\(n)"
     }
 
+    /// When the ring reads the window again: a new session, a turn starting or ending, or a message more.
+    /// Not updatedAt: a running session's moves on every list refresh, and each change cancelled the
+    /// read in flight, so the ring drew empty and its panel would not stay open.
+    public static func reloadKey(_ s: Session) -> String {
+        "\(s.id) \(s.status == .running ? "running" : "still") \(s.stats.messages)"
+    }
+
     /// "41, 12 from MCP, 3 behind ToolSearch" (web ContextPanel's tools line).
     public static func tools(_ u: ContextUsage) -> String {
         var s = "\(u.toolCount)"
