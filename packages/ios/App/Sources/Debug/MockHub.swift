@@ -218,6 +218,10 @@ enum MockHub {
         if path == "/api/models" { return (200, models) }
         if path == "/api/agents" { return (200, agents) }
         // the location banner: s3's computer is offline and the MacBook has the folder; every other session is fine
+        // the context ring: about a third of a 1M window
+        if p.count == 4, p[1] == "sessions", p[3] == "context" {
+            return (200, #"{"model":"anthropic/claude-opus-5-5","window":1000000,"compactAt":0.8,"compactTokens":800000,"parts":{"system":21000,"tools":34000,"messages":210000,"toolOutput":80000},"systemKnown":true,"total":345000,"toolCount":41,"mcpTools":12,"deferredTools":0,"messageCount":120,"summarized":false,"olderTokens":0}"#)
+        }
         if p.count == 4, p[1] == "sessions", p[3] == "location" {
             if p[2] == "s3" { return (200, #"{"sessionId":"s3","device":"d3","deviceName":"homelab","online":false,"cwd":"/root/scripts","state":"offline","line":"homelab is offline. The MacBook has /root/scripts too.","history":[],"suggestion":{"device":"d1","deviceName":"MacBook","cwd":"~/scripts","via":"syncthing","level":"exact"}}"#) }
             return (200, #"{"sessionId":"\#(p[2])","device":"local","deviceName":"conclave","online":true,"cwd":"","state":"ok","history":[]}"#)

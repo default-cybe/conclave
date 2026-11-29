@@ -135,6 +135,15 @@ struct MeetingFriendTests {
         #expect(AssistantWords.run(r, now: 0) == "Has not run yet. Today 2 ran, 14 skipped.")
     }
 
+    // web ComposerParts ContextRing: the provider's count over the estimate; compact numbers
+    @Test func contextRing() throws {
+        #expect(ContextWords.compact(345_000) == "345K" && ContextWords.compact(1_000_000) == "1M" && ContextWords.compact(1_200_000) == "1.2M" && ContextWords.compact(940) == "940")
+        let u = try JSONDecoder().decode(ContextUsage.self, from: Data(#"{"window":1000000,"total":345000,"parts":{"system":1}}"#.utf8))
+        #expect(ContextWords.line(u) == "345K of 1M, 35%")
+        #expect(ContextUsage(window: 200_000, total: 10, measured: 190_000).share == 0.95)
+        #expect(ContextWords.line(ContextUsage(window: 0, total: 0)) == "Nothing used yet")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

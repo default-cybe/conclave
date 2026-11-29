@@ -127,6 +127,14 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPlanQuestionLight() throws { try page("planquestion", "light", ["-openPage", "today"]) { Self.text($0, "Skip today") } }
     @MainActor func testRoutinesLight() throws { try page("routines", "light", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
     @MainActor func testRoutinesDark() throws { try page("routines", "dark", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
+    /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.
+    @MainActor func testContextLight() throws {
+        try page("context", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
+            let ring = app.buttons["context-ring"]
+            if ring.waitForExistence(timeout: 12) { ring.tap() }
+            return Self.text(app, "Compact now")
+        }
+    }
     @MainActor func testLibraryLight() throws { try page("library", "light", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLibraryDark() throws { try page("library", "dark", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLaunchLight() throws { try page("launch", "light", ["-openPage", "workflows", "-openWorkflow", "review-changes"]) { Self.text($0, "ios branch") } }
