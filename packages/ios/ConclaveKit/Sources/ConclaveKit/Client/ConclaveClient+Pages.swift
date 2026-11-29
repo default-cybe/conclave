@@ -37,4 +37,9 @@ extension ConclaveClient {
     public func setDefaultModel(_ ref: String?) async throws {
         try await sendUnit("PATCH", ["api", "me"], JSONValue.object(["defaultModel": ref.map(JSONValue.string) ?? JSONValue.null]))
     }
+
+    /// PATCH /api/me with any of the person's own fields (MePatch); null clears one. Read `me()` after.
+    public func updateMe(_ patch: JSONObject) async throws {
+        try await sendUnit("PATCH", ["api", "me"], JSONValue.object(patch))
+    }
 }

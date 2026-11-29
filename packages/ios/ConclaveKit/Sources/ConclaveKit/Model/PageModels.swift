@@ -161,12 +161,29 @@ public struct MePreferences: Sendable, Hashable, Codable {
     public var smallModel: String?
     public var defaultAgent: String?
     public var modes: ModesPreference?
+    /// A member's own: where a new code session runs, the second opinion model, models left out of
+    /// their pickers, and their memory switches (core people/member-defaults.ts).
+    public var defaultDevice: String?
+    public var reviewer: String?
+    public var hiddenModels: [String]?
+    public var memory: MemberMemory?
 
     public init(defaultModel: String? = nil, smallModel: String? = nil, defaultAgent: String? = nil) {
         self.defaultModel = defaultModel
         self.smallModel = smallModel
         self.defaultAgent = defaultAgent
     }
+}
+
+/// A member's memory switches; a missing one follows the hub's.
+public struct MemberMemory: Sendable, Hashable, Codable {
+    public var enabled: Bool?
+    public var autoInject: Bool?
+    public var injectLimit: Int?
+    public var recallEpisodes: Bool?
+    public var autoExtract: Bool?
+
+    public init() {}
 }
 
 /// GET /api/me: who this token signs in as, owner or member, and their own defaults.

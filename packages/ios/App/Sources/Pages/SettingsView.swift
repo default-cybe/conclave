@@ -36,6 +36,8 @@ struct SettingsView: View {
                 CardRow(label: "Default model", detail: me?.preferences.defaultModel == nil ? info.map { "Hub default: \(ModelRefs.displayName($0.defaultModel))" } : nil) {
                     modelMenu
                 }
+                // a member's other defaults are theirs alone (web member-defaults.tsx); the owner's are the hub's
+                if me?.isMember == true { link("More of your defaults", "Agent, computer, small and second opinion models, hidden models, memory", .memberdefaults) }
             }
             SignedInSection(hub: hub)
             if me?.isMember == false {

@@ -112,6 +112,14 @@ struct MeetingFriendTests {
         #expect(BackupWords.result(r) == "Added 1 session, 2 memories, 1 routine. Settings merged in. Add keys for zai.")
     }
 
+    // a member's own preferences (core people/member-defaults.ts) decode from GET /api/me
+    @Test func memberPreferences() throws {
+        let me = try JSONDecoder().decode(Me.self, from: Data(#"{"id":"m1","name":"sam","role":"member","preferences":{"defaultDevice":"d1","reviewer":"openai/gpt-5.5","hiddenModels":["openrouter/*"],"memory":{"enabled":true,"injectLimit":10,"autoExtract":false}}}"#.utf8))
+        #expect(me.isMember && me.preferences.defaultDevice == "d1" && me.preferences.reviewer == "openai/gpt-5.5")
+        #expect(me.preferences.hiddenModels == ["openrouter/*"] && me.preferences.memory?.injectLimit == 10 && me.preferences.memory?.autoExtract == false)
+        #expect(me.preferences.memory?.autoInject == nil)
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},
