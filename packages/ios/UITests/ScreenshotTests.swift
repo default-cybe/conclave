@@ -144,7 +144,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testExtHooksLight() throws { try page("exthooks", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { Self.text($0, "Matches Bash") } }
     @MainActor func testExtSkillsLight() throws { try page("extskills", "light", ["-openPage", "extensions", "-extTab", "skills"]) { Self.text($0, "Written by agents") } }
     @MainActor func testExtDiscoverLight() throws { try page("extdiscover", "light", ["-openPage", "extensions", "-extTab", "discover"]) { Self.text($0, "Basic Memory") } }
-    @MainActor func testExtCommandsLight() throws { try page("extcommands", "light", ["-openPage", "extensions", "-extTab", "commands"]) { Self.text($0, "/review [focus]") } }
+    @MainActor func testExtCommandsLight() throws { try page("extcommands", "light", ["-openPage", "extensions", "-extTab", "commands"]) { Self.text($0, "/compact [instructions]") } }
     @MainActor func testExtSourcesLight() throws { try page("extsources", "light", ["-openPage", "extensions", "-extTab", "sources"]) { Self.text($0, "Codex (~/.codex)") } }
     /// Discover: an item's preview with its steps, needs, an input and Add.
     @MainActor func testExtPreviewLight() throws {

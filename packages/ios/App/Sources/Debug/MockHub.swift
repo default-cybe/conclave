@@ -52,6 +52,10 @@ enum MockHub {
         }
         if p.count >= 3, p[0] == "api", p[1] == "sessions" {
             let id = p[2]
+            // the context ring, before any other session route: about a third of a 1M window
+            if p.count == 4, p[3] == "context", method == "GET" {
+                return (200, #"{"model":"anthropic/claude-opus-5-5","window":1000000,"compactAt":0.8,"compactTokens":800000,"parts":{"system":21000,"tools":34000,"messages":210000,"toolOutput":80000},"systemKnown":true,"total":345000,"toolCount":41,"mcpTools":12,"deferredTools":0,"messageCount":120,"summarized":false,"olderTokens":0}"#)
+            }
             if p.count == 4, p[3] == "files" { return (200, files) }
             // PATCH and seen answer with the session, as GET does
             if p.count == 3 || (p.count == 4 && p[3] == "seen") { return session(id, patch: method == "PATCH" ? body : nil) }
@@ -218,10 +222,6 @@ enum MockHub {
         if path == "/api/models" { return (200, models) }
         if path == "/api/agents" { return (200, agents) }
         // the location banner: s3's computer is offline and the MacBook has the folder; every other session is fine
-        // the context ring: about a third of a 1M window
-        if p.count == 4, p[1] == "sessions", p[3] == "context" {
-            return (200, #"{"model":"anthropic/claude-opus-5-5","window":1000000,"compactAt":0.8,"compactTokens":800000,"parts":{"system":21000,"tools":34000,"messages":210000,"toolOutput":80000},"systemKnown":true,"total":345000,"toolCount":41,"mcpTools":12,"deferredTools":0,"messageCount":120,"summarized":false,"olderTokens":0}"#)
-        }
         if p.count == 4, p[1] == "sessions", p[3] == "location" {
             if p[2] == "s3" { return (200, #"{"sessionId":"s3","device":"d3","deviceName":"homelab","online":false,"cwd":"/root/scripts","state":"offline","line":"homelab is offline. The MacBook has /root/scripts too.","history":[],"suggestion":{"device":"d1","deviceName":"MacBook","cwd":"~/scripts","via":"syncthing","level":"exact"}}"#) }
             return (200, #"{"sessionId":"\#(p[2])","device":"local","deviceName":"conclave","online":true,"cwd":"","state":"ok","history":[]}"#)
@@ -239,7 +239,6 @@ enum MockHub {
         if path == "/api/mcp" { return (200, #"[{"name":"github","status":"connected","tools":49,"origin":"config","transport":"stdio","enabled":true},{"name":"notion","status":"failed","error":"401 from the server","origin":"config","transport":"http","enabled":true},{"name":"context7","status":"connected","tools":2,"origin":"plugin","plugin":"docs-pack","enabled":true}]"#) }
         if path == "/api/skills/learned" { return (200, #"[{"name":"x-post-ingest","description":"Read x.com posts without login.","enabled":true,"sessionTitle":"Read a thread"}]"#) }
         if path == "/api/plugins" { return (200, #"[{"name":"docs-pack","manifest":{"name":"docs-pack","description":"Library docs lookup and a docs skill."},"version":"1.2.0","enabled":true,"source":"docs-pack@claude-plugins-official","installedAt":1,"hooksEnabled":true}]"#) }
-        if path == "/api/commands" { return (200, #"[{"name":"compact","description":"Summarize the conversation to free context","source":"builtin","chat":true},{"name":"review","description":"Review the current diff for bugs","argumentHint":"[focus]","source":"user","chat":false},{"name":"standup","description":"What I did yesterday and today, as bullets","source":"claude-user","chat":false}]"#) }
         if path == "/api/extensions/sources" { return (200, #"[{"id":"conclave-user","label":"Your Conclave folder","on":true,"toggle":null,"paths":["~/.conclave"],"counts":{"agents":3,"skills":12,"commands":4}},{"id":"claude-user","label":"Claude Code (~/.claude)","on":true,"toggle":"claudeCode","paths":["~/.claude"],"counts":{"agents":1,"skills":5,"commands":2}},{"id":"codex-user","label":"Codex (~/.codex)","on":false,"toggle":"codex","paths":["~/.codex"],"counts":{"agents":0,"skills":0,"commands":0}}]"#) }
         if path == "/api/catalog" || path == "/api/catalog/search" { return (200, #"{"items":[{"id":"mcp:basic-memory","kind":"mcp","name":"Basic Memory","repo":"basicmachines-co/basic-memory","stars":2400,"description":"Notes in Markdown your agents read and write.","ready":{"ok":true,"missing":[]}},{"id":"plugin:hookify","kind":"plugin","name":"hookify","repo":"anthropics/claude-plugins-official","stars":900,"description":"Write hooks from plain words.","installed":{"at":1},"ready":{"ok":true,"missing":[]}},{"id":"skill:pdf","kind":"skill","name":"pdf","repo":"anthropics/skills","stars":15000,"description":"Read, fill and make PDFs.","ready":{"ok":false,"missing":[{"bin":"qpdf","where":"hub","why":"merges pages"}]}}],"total":3,"status":{}}"#) }
         if path == "/api/catalog/preview" { return (200, #"{"planId":"p1","steps":[{"say":"Save the server basic-memory in your config.","run":"uvx basic-memory mcp"},{"say":"Connect to it once to list its tools."}],"inputs":[{"name":"PROJECT","label":"Notes folder","description":"Where the notes live on the hub.","required":true,"secret":false}],"files":[],"warnings":[{"level":"info","text":"Runs a program on the hub with your user's rights."}],"needs":[{"bin":"uvx","found":true}],"equivalent":"claude mcp add basic-memory -- uvx basic-memory mcp","license":"AGPL-3.0","hooks":[],"mcpServers":[],"scripts":[],"touches":[]}"#) }

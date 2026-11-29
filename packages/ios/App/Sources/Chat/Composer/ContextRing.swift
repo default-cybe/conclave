@@ -20,13 +20,18 @@ struct ContextRing: View {
             }
             .frame(width: 14, height: 14).frame(width: 32, height: 32).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuietPress(radius: Radius.r1))
         .accessibilityLabel(usage.map { $0.used > 0 ? "Context, \(Int(($0.share * 100).rounded()))% used" : "Context, nothing used yet" } ?? "Context")
         .accessibilityIdentifier("context-ring")
         // again after each turn: the session's updatedAt moves when a reply lands
         .task(id: "\(session.id) \(session.updatedAt) \(session.status.rawValue)") { usage = try? await hub.client.contextUsage(session.id) }
-        .sheet(isPresented: $open) {
-            ContextSheet(hub: hub, session: session, usage: usage) { usage = $0 }.presentationDetents([.medium, .large])
+        // a popover like the model picker beside it (web ContextPanel is one too); a sheet from here
+        // never came up in the screenshot run, the chat's own sheets sit above the composer
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ContextSheet(hub: hub, session: session, usage: usage) { usage = $0 }
+                .frame(idealWidth: 360, idealHeight: 520)
+                .presentationCompactAdaptation(.sheet)
+                .presentationDetents([.medium, .large])
         }
     }
 }
@@ -34,7 +39,7 @@ struct ContextRing: View {
 private struct ContextSheet: View {
     let hub: HubModel
     let session: Session
-    let usage: ContextUsage?
+    @State var usage: ContextUsage?
     let reload: (ContextUsage?) -> Void
     @State private var busy = false
     @State private var line: String?
@@ -50,6 +55,11 @@ private struct ContextSheet: View {
                         LabeledContent("Tools", value: ContextWords.compact(u.parts.tools))
                         LabeledContent("Messages", value: ContextWords.compact(u.parts.messages))
                         LabeledContent("Tool output", value: ContextWords.compact(u.parts.toolOutput))
+                        LabeledContent("Tools loaded", value: ContextWords.tools(u))
+                        LabeledContent("In the window", value: ContextWords.messages(u))
+                    }
+                    if let u = usage, !u.systemKnown {
+                        Text("The computer is offline, so its instruction files are not counted.").font(.sans(12)).foregroundStyle(Tone.fg3)
                     }
                 } footer: {
                     if let u = usage, u.compactAt > 0 { Text("Compaction runs on its own at \(Int((u.compactAt * 100).rounded()))% of the window." + (u.summarized ? " A summary already stands in for older messages." : "")) }
@@ -67,6 +77,10 @@ private struct ContextSheet: View {
             .navigationTitle("Context").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        // fresh numbers each time it opens; the ring's are from the last turn
+        .task {
+            if let u = try? await hub.client.contextUsage(session.id) { usage = u; reload(u) }
+        }
     }
 
     private func compact() async {
@@ -75,7 +89,9 @@ private struct ContextSheet: View {
         do {
             let r = try await hub.client.runCommand(session.id, line: "/compact")
             line = r.output?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Compacted."
-            reload(try? await hub.client.contextUsage(session.id))
+            let u = try? await hub.client.contextUsage(session.id)
+            usage = u
+            reload(u)
         } catch {
             line = "Could not compact. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

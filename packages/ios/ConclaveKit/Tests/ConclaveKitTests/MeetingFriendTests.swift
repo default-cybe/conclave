@@ -142,6 +142,19 @@ struct MeetingFriendTests {
         #expect(ContextWords.line(u) == "345K of 1M, 35%")
         #expect(ContextUsage(window: 200_000, total: 10, measured: 190_000).share == 0.95)
         #expect(ContextWords.line(ContextUsage(window: 0, total: 0)) == "Nothing used yet")
+        // the whole ContextUsageDto, with token counts the estimate leaves fractional
+        let full = try JSONDecoder().decode(ContextUsage.self, from: Data(#"""
+        {"model":"anthropic/claude-opus-5-5","window":1000000,"compactAt":0.8,"compactTokens":800000,
+         "parts":{"system":21000.4,"tools":34000,"messages":210000.6,"toolOutput":80000},"systemKnown":false,
+         "total":345000.5,"measured":null,"toolCount":41,"mcpTools":12,"deferredTools":3,"messageCount":120,
+         "summarized":true,"olderTokens":80000}
+        """#.utf8))
+        #expect(full.total == 345_001 && full.parts.system == 21_000 && full.parts.messages == 210_001 && full.measured == nil)
+        #expect(!full.systemKnown && full.compactTokens == 800_000 && full.used == 345_001)
+        #expect(ContextWords.tools(full) == "41, 12 from MCP, 3 behind ToolSearch")
+        #expect(ContextWords.messages(full) == "120 messages, and a summary of 80K older")
+        let measured = try JSONDecoder().decode(ContextUsage.self, from: Data(#"{"window":200000,"total":10,"measured":190000}"#.utf8))
+        #expect(measured.measured == 190_000 && measured.systemKnown)
     }
 
     // web features/goals words: the row line, areas in order, a detail with subgoal entries
