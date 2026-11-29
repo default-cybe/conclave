@@ -63,7 +63,7 @@ struct ComposerView: View {
                     if let session { ModelMenu(hub: hub, session: session) }
                     Spacer()
                     // how full the window is, with Compact (web ComposerParts ContextRing)
-                    if let session { ContextRing(hub: hub, session: session) }
+                    if let session { ContextRing(hub: hub, session: session, chat: chat) }
                     if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
                     Button { Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } } } label: {
                         Image(systemName: voice.listening ? "mic.fill" : "mic")

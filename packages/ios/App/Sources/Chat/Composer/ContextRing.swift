@@ -7,12 +7,12 @@ import SwiftUI
 struct ContextRing: View {
     let hub: HubModel
     let session: Session
+    let chat: ChatModel
     @State private var usage: ContextUsage?
-    @State private var open = false
 
     var body: some View {
         let share: Double = usage?.share ?? 0
-        Button { open = true } label: {
+        Button { chat.contextOpen = true } label: {
             ZStack {
                 Circle().stroke(Tone.rule2, lineWidth: 1.5)
                 Circle().trim(from: 0, to: share).stroke(share > 0.8 ? Tone.warn : Tone.fg2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
@@ -28,22 +28,14 @@ struct ContextRing: View {
         .task(id: ContextWords.reloadKey(session)) {
             if let u = try? await hub.client.contextUsage(session.id) { usage = u }
         }
-        // a popover like the model picker beside it (web ContextPanel is one too); a sheet from here
-        // never came up in the screenshot run, the chat's own sheets sit above the composer
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            ContextSheet(hub: hub, session: session, usage: usage) { usage = $0 }
-                .frame(idealWidth: 360, idealHeight: 520)
-                .presentationCompactAdaptation(.sheet)
-                .presentationDetents([.medium, .large])
-        }
     }
 }
 
-private struct ContextSheet: View {
+/// What fills the window, the session's tokens and cost, and Compact (shown by ChatView).
+struct ContextPanelSheet: View {
     let hub: HubModel
     let session: Session
-    @State var usage: ContextUsage?
-    let reload: (ContextUsage?) -> Void
+    @State private var usage: ContextUsage?
     @State private var busy = false
     @State private var line: String?
     @Environment(\.dismiss) private var dismiss
@@ -82,7 +74,7 @@ private struct ContextSheet: View {
         }
         // fresh numbers each time it opens; the ring's are from the last turn
         .task {
-            if let u = try? await hub.client.contextUsage(session.id) { usage = u; reload(u) }
+            if let u = try? await hub.client.contextUsage(session.id) { usage = u }
         }
     }
 
@@ -92,7 +84,7 @@ private struct ContextSheet: View {
         do {
             let r = try await hub.client.runCommand(session.id, line: "/compact")
             line = r.output?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Compacted."
-            if let u = try? await hub.client.contextUsage(session.id) { usage = u; reload(u) }
+            if let u = try? await hub.client.contextUsage(session.id) { usage = u }
         } catch {
             line = "Could not compact. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

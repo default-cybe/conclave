@@ -28,6 +28,8 @@ final class ChatModel {
     var notice: String?
     /// The Markdown /export made, for the share sheet.
     var exported: String?
+    /// The context ring was tapped: ChatView shows the context panel, as it does the Conversation sheet.
+    var contextOpen = false
 
     init(sessionId: String, client: ConclaveClient) {
         self.sessionId = sessionId

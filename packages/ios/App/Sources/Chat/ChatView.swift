@@ -137,6 +137,11 @@ struct ChatView: View {
         }
         .sessionActionSheets(hub: hub, sheets: sheets)
         .sheet(isPresented: $facts) { if let session { ConversationSheet(hub: hub, session: session) } }
+        // the context ring's panel, from here like the Conversation sheet: from inside the composer
+        // neither a sheet nor a popover came up in the screenshot runs
+        .sheet(isPresented: Bindable(chat).contextOpen) {
+            if let session { ContextPanelSheet(hub: hub, session: session).presentationDetents([.medium, .large]) }
+        }
         .confirmationDialog("Edit this message?", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { msg in
             Button("Edit") { Task { await chat.edit(msg, busy: chat.busy(hub.session(chat.sessionId))) } }
             Button("Cancel", role: .cancel) {}
