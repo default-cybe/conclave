@@ -111,7 +111,8 @@ jobs:
           if [ -n "${TAG:-}" ]; then
             export IPA_URL="$REPO_URL/releases/download/$TAG/Conclave-$TAG.ipa" SOURCE_NAME="Conclave" SOURCE_ID="dev.conclave.source"
           elif [ "$GITHUB_REF_NAME" = feat/ios-native ]; then
-            export IPA_URL="$REPO_URL/releases/download/ios-preview/Conclave.ipa" SOURCE_NAME="Conclave (preview)" SOURCE_ID="dev.conclave.source.preview"
+            # a file per version: the source only ever names an IPA that is already uploaded
+            export IPA_URL="$REPO_URL/releases/download/ios-preview/Conclave-$VERSION.ipa" SOURCE_NAME="Conclave (preview)" SOURCE_ID="dev.conclave.source.preview"
           else
             export IPA_URL="$REPO_URL/actions/runs/$GITHUB_RUN_ID" SOURCE_NAME="Conclave (test build)" SOURCE_ID="dev.conclave.source.test"
           fi
@@ -175,9 +176,14 @@ jobs:
           else
             gh release create ios-preview --target "$GITHUB_SHA" --prerelease --latest=false --title "Conclave iPad preview" --notes "$notes"
           fi
-          for a in Conclave.ipa sidestore-source.json; do gh release delete-asset ios-preview "$a" --yes 2> /dev/null || true; done
-          cp "out/Conclave-$VERSION.ipa" /tmp/Conclave.ipa
-          gh release upload ios-preview /tmp/Conclave.ipa out/sidestore-source.json
+          # Deleting both assets and then uploading left the source naming a missing IPA for the length
+          # of the upload (SideStore: "IPA doesn't exist"), and --clobber also deletes before it uploads.
+          # So: the new IPA under its own name first, then the source that names it, then the old IPAs.
+          gh release upload ios-preview "out/Conclave-$VERSION.ipa" --clobber
+          gh release upload ios-preview out/sidestore-source.json --clobber
+          gh release view ios-preview --json assets --jq '.assets[].name' \
+            | grep -E '^Conclave(-[0-9.]+)?\.ipa$' | grep -vx "Conclave-$VERSION.ipa" \
+            | while read -r old; do gh release delete-asset ios-preview "$old" --yes || true; done
 
       - name: Attach to the v* release
         if: github.ref_type == 'tag'
