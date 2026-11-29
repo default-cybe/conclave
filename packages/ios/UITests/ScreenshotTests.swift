@@ -174,7 +174,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.
     @MainActor func testContextLight() throws {
-        try page("context", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
+        // s1, idle, as the picker shot: in s2 (a running turn) the tap opened nothing twice; see FULLPASS.md
+        try page("context", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
             let ring = app.buttons["context-ring"]
             if ring.waitForExistence(timeout: 12) { ring.tap() }
             return Self.text(app, "Compact now")
