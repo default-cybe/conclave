@@ -1,0 +1,176 @@
+import ConclaveKit
+import SwiftUI
+
+/// Extensions > Hooks (web Hooks.tsx, hooks/EventSection.tsx): every event with its groups. Hooks in your
+/// config can be added, edited and removed here; project and plugin hooks are shown with where they come
+/// from. Saving rewrites the whole user scope, as the web does (saveHooks replaces it).
+struct ExtensionsHooksTab: View {
+    let hub: HubModel
+    @Binding var line: String?
+    @State private var ov: HooksOverview?
+    @State private var form: HookDraft?
+    @State private var removing: HookRef?
+
+    var body: some View {
+        Group {
+            Text("Hooks are your scripts that run at fixed points in a session. They can block an action, change its input, or add context for the model.")
+                .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            Button("Add a hook") { form = HookDraft(event: "PreToolUse") }
+                .buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("hook-add")
+            if let ov {
+                let used = ExtensionWords.usedEvents(ov)
+                if used.isEmpty { EmptyLine(text: "No hooks yet.") }
+                ForEach(used) { e in section(e) }
+            } else {
+                LoadingLine(text: "Reading the hooks")
+            }
+        }
+        .task { await load() }
+        .sheet(item: $form) { d in
+            HookFormSheet(draft: d, events: ov?.events ?? []) { draft in await save(draft) }
+        }
+        .confirmationDialog("Remove this hook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r) } } }
+        }
+    }
+
+    private func section(_ e: HookEvent) -> some View {
+        CardSection(title: e.event, note: e.gloss.isEmpty ? nil : e.gloss) {
+            ForEach(Array(e.groups.enumerated()), id: \.offset) { gi, g in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(g.matcher.flatMap { $0.isEmpty ? nil : "Matches \($0)" } ?? HookEdit.anyWords(e)).font(.sans(13, .medium)).foregroundStyle(Tone.fg)
+                        Text(Self.sourceWord(g)).font(.sans(11.5)).foregroundStyle(Tone.fg4)
+                        if !g.active { Text("Off: the folder is not trusted yet").font(.sans(11.5)).foregroundStyle(Tone.warn) }
+                    }
+                    ForEach(Array(g.hooks.enumerated()), id: \.offset) { hi, h in
+                        handlerRow(e, gi, g, hi, h)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func handlerRow(_ e: HookEvent, _ gi: Int, _ g: HookEvent.Group, _ hi: Int, _ h: HookEvent.Handler) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(h.what).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(3)
+            Spacer(minLength: 6)
+            if g.userScope {
+                let ref = HookRef(event: e.event, group: HookEdit.index(e, gi), handler: hi)
+                Menu {
+                    Button("Edit", systemImage: "pencil") {
+                        form = HookDraft(event: e.event, matcher: g.matcher ?? "", type: h.type == "prompt" ? "prompt" : "command", text: h.command ?? h.prompt ?? "",
+                                         timeout: h.timeout.map { String(Int($0)) } ?? "", from: ref, keep: hi < g.raw.count ? g.raw[hi] : nil)
+                    }
+                    Button("Remove", systemImage: "trash", role: .destructive) { removing = ref }
+                } label: {
+                    Image(systemName: "ellipsis.circle").foregroundStyle(Tone.fg3).frame(width: 28, height: 24)
+                }
+                .accessibilityLabel("Hook actions")
+            }
+        }
+    }
+
+    static func sourceWord(_ g: HookEvent.Group) -> String {
+        switch g.source {
+        case "config": return "your config"
+        case "plugin": return "plugin " + (g.plugin ?? "")
+        case "project": return "project .conclave/settings.json"
+        case "claude-project": return "Claude Code project"
+        case "claude-user": return "Claude Code settings"
+        default: return g.source
+        }
+    }
+
+    private func load() async {
+        ov = (try? await hub.client.hooks()) ?? ov ?? HooksOverview()
+    }
+
+    private func write(_ cfg: JSONObject, _ ok: String) async -> String? {
+        do {
+            try await hub.client.saveUserHooks(cfg)
+            line = ok
+            await load()
+            return nil
+        } catch {
+            return (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func save(_ d: HookDraft) async -> String? {
+        guard let ov else { return "The hooks are not loaded yet." }
+        let t = Double(d.timeout.trimmingCharacters(in: .whitespaces))
+        let h = HookEdit.handler(type: d.type, text: d.text.trimmingCharacters(in: .whitespacesAndNewlines), timeout: t, keep: d.keep)
+        let cfg = HookEdit.place(HookEdit.userScope(ov), event: d.event, matcher: d.matcher, handler: h, from: d.from)
+        return await write(cfg, d.from == nil ? "Hook added." : "Hook saved.")
+    }
+
+    private func remove(_ r: HookRef) async {
+        removing = nil
+        guard let ov else { return }
+        if let err = await write(HookEdit.remove(HookEdit.userScope(ov), at: r), "Hook removed.") { line = "Could not remove it. " + err }
+    }
+}
+
+struct HookDraft: Identifiable {
+    var id = UUID()
+    var event: String
+    var matcher = ""
+    var type = "command"
+    var text = ""
+    var timeout = ""
+    var from: HookRef?
+    var keep: JSONValue?
+}
+
+/// Add or edit one hook: when (event), on what (matcher), what it runs (a command or a prompt), timeout.
+private struct HookFormSheet: View {
+    @State var draft: HookDraft
+    let events: [HookEvent]
+    let save: (HookDraft) async -> String?
+    @State private var err: String?
+    @State private var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var event: HookEvent? { events.first { $0.event == draft.event } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("When", selection: $draft.event) {
+                        ForEach(events.map(\.event), id: \.self) { Text($0).tag($0) }
+                    }
+                } footer: { Text(event?.gloss ?? "") }
+                if let mv = event?.matcherValue {
+                    Section {
+                        TextField(event.map(HookEdit.anyWords) ?? "", text: $draft.matcher).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } header: { Text("Matches") } footer: { Text("Compared with the \(mv). Empty matches every one; Bash|Edit matches either.") }
+                }
+                Section {
+                    Picker("Runs", selection: $draft.type) { Text("A command").tag("command"); Text("A prompt").tag("prompt") }.pickerStyle(.segmented)
+                    TextField(draft.type == "prompt" ? "Check the change is safe. Answer ok or block." : "~/.conclave/hooks/guard.sh", text: $draft.text, axis: .vertical)
+                        .font(.mono(13)).lineLimit(2...6).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Timeout in seconds (optional)", text: $draft.timeout).keyboardType(.numberPad)
+                } footer: { Text("A command gets the event as JSON on stdin. Exit 2 blocks, with stderr as the reason.") }
+                if let err { Section { Text(err).foregroundStyle(Tone.fault) } }
+            }
+            .navigationTitle(draft.from == nil ? "Add a hook" : "Edit hook").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(busy ? "Saving" : "Save") { Task { await go() } }
+                        .disabled(busy || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func go() async {
+        busy = true
+        defer { busy = false }
+        if let e = await save(draft) { err = e } else { dismiss() }
+    }
+}

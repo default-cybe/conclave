@@ -130,9 +130,15 @@ public struct HookEvent: Sendable, Hashable, Decodable, Identifiable {
         public var plugin: String?
         public var active = true
         public var editable = false
+        public var path: String?
         public var hooks: [Handler] = []
+        /// Each handler as the hub sent it, so a save writes back every field (web hooks/model.ts stripHandler).
+        public var raw: [JSONValue] = []
 
-        private enum K: String, CodingKey { case matcher, source, plugin, active, editable, hooks }
+        /// Editable here: the user scope (config.json), as web canEdit for scope user.
+        public var userScope: Bool { source == "config" }
+
+        private enum K: String, CodingKey { case matcher, source, plugin, active, editable, path, hooks }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: K.self)
             matcher = try? c.opt(.matcher)
@@ -141,26 +147,147 @@ public struct HookEvent: Sendable, Hashable, Decodable, Identifiable {
             plugin = try? c.opt(.plugin)
             active = (try? c.or(.active, true)) ?? true
             editable = (try? c.or(.editable, false)) ?? false
+            path = try? c.opt(.path)
             hooks = (try? c.or(.hooks, [Handler]())) ?? []
+            raw = (try? c.or(.hooks, [JSONValue]())) ?? []
         }
     }
 
     public var event: String
     public var gloss = ""
+    /// What a matcher is compared with ("tool name"), or nil when the event ignores matchers.
+    public var matcherValue: String?
     public var groups: [Group] = []
     public var id: String { event }
 
-    private enum K: String, CodingKey { case event, gloss, groups }
+    private enum K: String, CodingKey { case event, gloss, matcherValue, groups }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         event = try c.decode(String.self, forKey: .event)
         gloss = (try? c.or(.gloss, "")) ?? ""
+        matcherValue = try? c.opt(.matcherValue)
         groups = (try? c.or(.groups, [Group]())) ?? []
+    }
+}
+
+/// Where a handler sits in the user scope: event, group position among that event's user groups, handler.
+public struct HookRef: Sendable, Hashable {
+    public var event: String
+    public var group: Int
+    public var handler: Int
+    public init(event: String, group: Int, handler: Int) { self.event = event; self.group = group; self.handler = handler }
+}
+
+/// Hook editing, as web hooks/model.ts: saveHooks replaces the whole user scope, so every edit rebuilds
+/// it from the overview, changes one handler and writes it all back.
+public enum HookEdit {
+    /// Fields the hub adds to a listed handler that are not stored.
+    static let added: Set<String> = ["plugin", "pluginRoot", "tokensPerSession"]
+
+    static func stored(_ h: JSONValue) -> JSONValue {
+        guard var o = h.object else { return h }
+        for k in added { o[k] = nil }
+        return .object(o)
+    }
+
+    /// The user scope (config.json) as a HooksConfig: event -> [{matcher?, hooks}].
+    public static func userScope(_ ov: HooksOverview) -> JSONObject {
+        var out: JSONObject = [:]
+        for ev in ov.events {
+            let list = ev.groups.filter(\.userScope)
+            if list.isEmpty { continue }
+            out[ev.event] = .array(list.map { g in
+                var o: JSONObject = ["hooks": .array(g.raw.map(stored))]
+                if let m = g.matcher, !m.isEmpty { o["matcher"] = .string(m) }
+                return .object(o)
+            })
+        }
+        return out
+    }
+
+    /// A user group's position among the event's user groups.
+    public static func index(_ ev: HookEvent, _ groupAt: Int) -> Int {
+        ev.groups.prefix(groupAt).filter(\.userScope).count
+    }
+
+    private static func groups(_ cfg: JSONObject, _ event: String) -> [JSONObject] { (cfg[event]?.array ?? []).compactMap(\.object) }
+    private static func hooksOf(_ g: JSONObject) -> [JSONValue] { g["hooks"]?.array ?? [] }
+
+    private static func put(_ cfg: inout JSONObject, _ event: String, _ list: [JSONObject]) {
+        let kept = list.filter { !hooksOf($0).isEmpty }
+        cfg[event] = kept.isEmpty ? nil : .array(kept.map(JSONValue.object))
+    }
+
+    /// Put a handler at event + matcher: in place when editing the same spot, else into a group with the same
+    /// matcher or a new one (web placeHandler).
+    public static func place(_ cfg: JSONObject, event: String, matcher: String, handler: JSONValue, from: HookRef? = nil) -> JSONObject {
+        var next = cfg
+        let m = matcher.trimmingCharacters(in: .whitespaces)
+        let h = stored(handler)
+        if let from {
+            var list = groups(next, from.event)
+            if from.group < list.count {
+                var hs = hooksOf(list[from.group])
+                let same = from.event == event && (list[from.group]["matcher"]?.string ?? "") == m
+                if from.handler < hs.count {
+                    if same { hs[from.handler] = h } else { hs.remove(at: from.handler) }
+                }
+                list[from.group]["hooks"] = .array(hs)
+                put(&next, from.event, list)
+                if same { return next }
+            }
+        }
+        var list = groups(next, event)
+        if let i = list.firstIndex(where: { ($0["matcher"]?.string ?? "") == m }) {
+            list[i]["hooks"] = .array(hooksOf(list[i]) + [h])
+        } else {
+            var g: JSONObject = ["hooks": .array([h])]
+            if !m.isEmpty { g["matcher"] = .string(m) }
+            list.append(g)
+        }
+        put(&next, event, list)
+        return next
+    }
+
+    public static func remove(_ cfg: JSONObject, at: HookRef) -> JSONObject {
+        var next = cfg
+        var list = groups(next, at.event)
+        guard at.group < list.count else { return next }
+        var hs = hooksOf(list[at.group])
+        if at.handler < hs.count { hs.remove(at: at.handler) }
+        list[at.group]["hooks"] = .array(hs)
+        put(&next, at.event, list)
+        return next
+    }
+
+    /// The handler a form makes: a command or a prompt, with a timeout in seconds; other fields of the
+    /// handler being edited stay as they were.
+    public static func handler(type: String, text: String, timeout: Double?, keep: JSONValue? = nil) -> JSONValue {
+        var o = keep?.object ?? [:]
+        o["type"] = .string(type)
+        o["command"] = nil
+        o["prompt"] = nil
+        o[type == "prompt" ? "prompt" : "command"] = .string(text)
+        o["timeout"] = timeout.map(JSONValue.number)
+        return .object(o)
+    }
+
+    /// Words for an empty matcher (web anyWords).
+    public static func anyWords(_ ev: HookEvent) -> String {
+        guard ev.matcherValue != nil else { return "Always" }
+        let e = ev.event
+        if e.contains("ToolUse") || e.contains("PermissionRequest") { return "Every tool" }
+        if e == "SessionStart" { return "Every source" }
+        if e == "Notification" { return "Every notification" }
+        if e == "SubagentStart" || e == "SubagentStop" { return "Every agent" }
+        if e == "PreCompact" { return "Manual and auto" }
+        return "Every reason"
     }
 }
 
 public struct HooksOverview: Sendable, Hashable, Decodable {
     public var events: [HookEvent] = []
+    public init(events: [HookEvent] = []) { self.events = events }
     private enum K: String, CodingKey { case events }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -217,4 +344,13 @@ extension ConclaveClient {
     public func removePlugin(_ name: String) async throws { try await sendUnit("DELETE", ["api", "plugins", name]) }
 
     public func hooks() async throws -> HooksOverview { try await get(["api", "hooks"]) }
+    /// PUT /api/hooks: replaces the whole user scope (config.json).
+    public func saveUserHooks(_ hooks: JSONObject) async throws {
+        try await sendUnit("PUT", ["api", "hooks"], JSONValue.object(["scope": .string("user"), "hooks": .object(hooks)]))
+    }
+    /// PATCH /api/mcp/:name with a whole new config (web ServerForm for an existing server).
+    public func updateMcpConfig(_ name: String, config: JSONObject) async throws {
+        try await sendUnit("PATCH", ["api", "mcp", name], JSONValue.object(["config": .object(config)]))
+    }
+    public func extensionSources() async throws -> [ExtensionSource] { try await get(["api", "extensions", "sources"]) }
 }

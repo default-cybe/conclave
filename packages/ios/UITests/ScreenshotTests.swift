@@ -143,6 +143,33 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testExtPluginsLight() throws { try page("extplugins", "light", ["-openPage", "extensions", "-extTab", "plugins"]) { Self.text($0, "docs-pack 1.2.0") } }
     @MainActor func testExtHooksLight() throws { try page("exthooks", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { Self.text($0, "Matches Bash") } }
     @MainActor func testExtSkillsLight() throws { try page("extskills", "light", ["-openPage", "extensions", "-extTab", "skills"]) { Self.text($0, "Written by agents") } }
+    @MainActor func testExtDiscoverLight() throws { try page("extdiscover", "light", ["-openPage", "extensions", "-extTab", "discover"]) { Self.text($0, "Basic Memory") } }
+    @MainActor func testExtCommandsLight() throws { try page("extcommands", "light", ["-openPage", "extensions", "-extTab", "commands"]) { Self.text($0, "/review [focus]") } }
+    @MainActor func testExtSourcesLight() throws { try page("extsources", "light", ["-openPage", "extensions", "-extTab", "sources"]) { Self.text($0, "Codex (~/.codex)") } }
+    /// Discover: an item's preview with its steps, needs, an input and Add.
+    @MainActor func testExtPreviewLight() throws {
+        try page("extpreview", "light", ["-openPage", "extensions", "-extTab", "discover"]) { app in
+            let row = app.buttons["discover-mcp:basic-memory"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "Notes folder")
+        }
+    }
+    /// Hooks: the add form (event, matcher, command or prompt, timeout).
+    @MainActor func testExtHookFormLight() throws {
+        try page("exthookform", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let add = app.buttons["hook-add"]
+            if add.waitForExistence(timeout: 12) { add.tap() }
+            return Self.text(app, "Exit 2 blocks")
+        }
+    }
+    /// MCP servers: editing github shows its command and environment from the config.
+    @MainActor func testExtMcpEditLight() throws {
+        try page("extmcpedit", "light", ["-openPage", "extensions"]) { app in
+            let edit = app.buttons["mcp-edit-github"]
+            if edit.waitForExistence(timeout: 12) { edit.tap() }
+            return Self.text(app, "Edit github")
+        }
+    }
     /// A goal's detail: what done looks like, the progress log, subgoals.
     @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.

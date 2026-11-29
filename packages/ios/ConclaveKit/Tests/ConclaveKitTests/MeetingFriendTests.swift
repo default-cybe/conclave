@@ -236,4 +236,60 @@ struct MeetingFriendTests {
         #expect(split?.0 == "npx" && split?.1 == ["-y", "pkg"])
         #expect(ExtensionWords.splitCommand("  ") == nil)
     }
+
+    @Test func hookEditing() throws {
+        // a config group with an extra field, a plugin group (not written back), a project group
+        let ov = try JSONDecoder().decode(HooksOverview.self, from: Data(#"""
+        {"events":[
+          {"event":"PreToolUse","matcherValue":"tool name","groups":[
+            {"matcher":"Bash","source":"plugin","plugin":"p","hooks":[{"type":"command","command":"p.sh","plugin":"p","pluginRoot":"/x"}]},
+            {"matcher":"Bash","source":"config","hooks":[{"type":"command","command":"guard.sh","once":true,"tokensPerSession":40}]},
+            {"matcher":"Edit","source":"project","hooks":[{"type":"command","command":"proj.sh"}]}]},
+          {"event":"Stop","matcherValue":null,"groups":[]}]}
+        """#.utf8))
+        let user = HookEdit.userScope(ov)
+        #expect(user.keys.sorted() == ["PreToolUse"])
+        let g0 = user["PreToolUse"]?.array?.first?.object
+        #expect(g0?["matcher"]?.string == "Bash")
+        let h0 = g0?["hooks"]?.array?.first?.object
+        #expect(h0?["once"] == .bool(true) && h0?["tokensPerSession"] == nil && h0?["command"]?.string == "guard.sh")
+        // the config group is the second group of the event, and the first of the user scope
+        #expect(HookEdit.index(ov.events[0], 1) == 0)
+
+        // add to Stop: a new group with no matcher
+        let added = HookEdit.place(user, event: "Stop", matcher: " ", handler: HookEdit.handler(type: "prompt", text: "Done?", timeout: 30))
+        let stop = added["Stop"]?.array?.first?.object
+        #expect(stop?["matcher"] == nil)
+        #expect(stop?["hooks"]?.array?.first?["prompt"]?.string == "Done?" && stop?["hooks"]?.array?.first?["timeout"] == .number(30))
+
+        // edit in place keeps the fields the form does not show
+        let ref = HookRef(event: "PreToolUse", group: 0, handler: 0)
+        let keep = ov.events[0].groups[1].raw[0]
+        let edited = HookEdit.place(user, event: "PreToolUse", matcher: "Bash", handler: HookEdit.handler(type: "command", text: "g2.sh", timeout: nil, keep: keep), from: ref)
+        let e0 = edited["PreToolUse"]?.array?.first?["hooks"]?.array
+        #expect(e0?.count == 1 && e0?.first?["command"]?.string == "g2.sh" && e0?.first?["once"] == .bool(true))
+
+        // moving it to another matcher leaves no empty group behind
+        let moved = HookEdit.place(user, event: "PreToolUse", matcher: "Write", handler: HookEdit.handler(type: "command", text: "g.sh", timeout: nil), from: ref)
+        #expect(moved["PreToolUse"]?.array?.count == 1 && moved["PreToolUse"]?.array?.first?["matcher"]?.string == "Write")
+
+        // removing the last handler drops the event
+        #expect(HookEdit.remove(user, at: ref).isEmpty)
+        #expect(HookEdit.anyWords(ov.events[0]) == "Every tool" && HookEdit.anyWords(ov.events[1]) == "Always")
+    }
+
+    @Test func discoverAndSources() throws {
+        let page = try JSONDecoder().decode(DiscoverPage.self, from: Data(#"""
+        {"items":[{"id":"mcp:a","kind":"mcp","name":"A","repo":"o/a","stars":2400,"description":"x","installed":{"at":1},"ready":{"ok":true,"missing":[]}},
+                  {"id":"skill:b","kind":"skill","name":"B","stars":12,"description":"y","ready":{"ok":false,"missing":[{"bin":"qpdf","where":"hub"}]}}]}
+        """#.utf8))
+        #expect(page.items[0].installed && !page.items[1].installed)
+        #expect(DiscoverWords.line(page.items[0]) == "MCP server, o/a, 2.4k stars")
+        #expect(!page.items[1].ready && page.items[1].missing == ["qpdf on the hub"])
+        let p = try JSONDecoder().decode(DiscoverPreview.self, from: Data(#"{"planId":"p","inputs":[{"name":"K","label":"Key","required":true,"secret":true}],"steps":[{"say":"s"}]}"#.utf8))
+        #expect(!p.ready([:]) && p.ready(["K": "v"]))
+        let s = try JSONDecoder().decode([ExtensionSource].self, from: Data(#"[{"id":"a","label":"A","on":true,"toggle":null,"counts":{"skills":1,"commands":2}},{"id":"b","label":"B","on":false,"toggle":["x","y"]}]"#.utf8))
+        #expect(s[0].toggle == nil && s[0].countWords == "1 skill, 2 commands")
+        #expect(s[1].toggle == nil && s[1].toggles == ["x", "y"] && s[1].countWords == "Nothing yet")
+    }
 }
