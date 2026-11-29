@@ -63,7 +63,9 @@ struct WebSearchSettingsView: View {
                         }
                     }
                 }
+                // the card centres a narrower child: full width keeps the steps at the left edge
                 .padding(.horizontal, 14).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if p.needs == "url", !member {
                 TextRow(label: "SearXNG address", help: s.urlFrom == "env" ? "From the hub environment." : "Your SearXNG server, with JSON output turned on.", placeholder: "https://searx.example.org", mono: true, saved: s.url ?? "") { v in

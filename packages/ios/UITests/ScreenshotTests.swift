@@ -238,8 +238,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSttLight() throws { try page("stt", "light", ["-openPage", "meetingsettings"]) { Self.text($0, "Recommended") } }
     @MainActor func testMapsSettingsLight() throws { try page("mapssettings", "light", ["-openPage", "maps"]) { Self.text($0, "12 of 300 calls") } }
     @MainActor func testMapsSettingsDark() throws { try page("mapssettings", "dark", ["-openPage", "maps"]) { Self.text($0, "12 of 300 calls") } }
-    @MainActor func testWebSearchLight() throws { try page("websearch", "light", ["-openPage", "websearch"]) { Self.text($0, "out of credit") } }
-    @MainActor func testWebSearchDark() throws { try page("websearch", "dark", ["-openPage", "websearch"]) { Self.text($0, "out of credit") } }
+    @MainActor func testWebSearchLight() throws { try page("websearch", "light", ["-openPage", "websearch"]) { Self.text($0, "Out of credit") } }
+    @MainActor func testWebSearchDark() throws { try page("websearch", "dark", ["-openPage", "websearch"]) { Self.text($0, "Out of credit") } }
     @MainActor func testAppsLight() throws { try page("apps", "light", ["-openPage", "apps"]) { Self.text($0, "chatgpt.com") } }
     @MainActor func testSharesLight() throws { try page("shares", "light", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
     @MainActor func testShareOpenLight() throws { try page("shareopen", "light", ["-openPage", "shares", "-openShare", "rs2"]) { Self.text($0, "Continue as a fork") } }
