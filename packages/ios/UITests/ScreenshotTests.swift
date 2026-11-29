@@ -127,6 +127,14 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPlanQuestionLight() throws { try page("planquestion", "light", ["-openPage", "today"]) { Self.text($0, "Skip today") } }
     @MainActor func testRoutinesLight() throws { try page("routines", "light", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
     @MainActor func testRoutinesDark() throws { try page("routines", "dark", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
+    /// Routines with a watch, then the watch's items: a new one, a price drop, a sold one.
+    @MainActor func testWatchLight() throws {
+        try page("watch", "light", ["-openPage", "routines"]) { app in
+            let row = app.buttons["watch-r1"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "2018 Toyota Tacoma SR5")
+        }
+    }
     @MainActor func testGoalsLight() throws { try page("goals", "light", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
     @MainActor func testGoalsDark() throws { try page("goals", "dark", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
     /// A goal's detail: what done looks like, the progress log, subgoals.

@@ -155,6 +155,18 @@ struct MeetingFriendTests {
         #expect(d.entries.first?.source == "owner" && d.subgoals.isEmpty && d.tasks.isEmpty)
     }
 
+    // web features/watches: filters, the struck old price, the state word
+    @Test func watchWords() throws {
+        let d = try JSONDecoder().decode(WatchDetail.self, from: Data(#"{"items":[{"id":"a","mark":"new"},{"id":"b","mark":"price_down","price":26900,"history":[{"kind":"price","price":26900,"from":28500}]},{"id":"c","present":false,"status":"sold","mark":"gone"},{"id":"d"}]}"#.utf8))
+        #expect(d.items.filter { WatchWords.matches($0, "new") }.map(\.id) == ["a"])
+        #expect(d.items.filter { WatchWords.matches($0, "price") }.map(\.id) == ["b"])
+        #expect(d.items.filter { WatchWords.matches($0, "gone") }.map(\.id) == ["c"])
+        #expect(d.items.filter { WatchWords.matches($0, "still") }.map(\.id) == ["b", "d"])
+        #expect(WatchWords.was(d.items[1]) == 28500 && WatchWords.markWord(d.items[2]) == "Sold" && WatchWords.markWord(d.items[3]) == nil)
+        #expect(WatchWords.price(nil, text: "Free", currency: nil) == "Free" && WatchWords.price(nil, text: nil, currency: nil) == nil)
+        #expect(WatchWords.line(3, nil, now: 0) == "3 listed. Not run yet.")
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

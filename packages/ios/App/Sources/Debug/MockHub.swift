@@ -248,6 +248,15 @@ enum MockHub {
             return (200, #"{"goal":{"id":"g1","title":"Land a full-time security role","area":"career","description":"An offer for a security engineer or researcher role, full time, by March. It turns the CyLab work into a job.","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active","taskIds":[]},"subgoals":[{"id":"g1a","title":"Resume tailored for each posting","area":"career","status":"done","parentId":"g1"},{"id":"g1b","title":"Ten mock interviews","area":"career","status":"active","parentId":"g1"}],"entries":[{"id":"e2","goalId":"g1","date":"2026-11-27","text":"Applied to Cloudflare and Trail of Bits.","source":"owner","createdAt":2},{"id":"e1","goalId":"g1b","date":"2026-11-25","text":"Mock interview 3 of 10 done.","source":"assistant","createdAt":1}],"tasks":[]}"#)
         }
         if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
+        // r1 also keeps a site's listings: the Watches section and a watch page
+        if path == "/api/watches" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"[{"routineId":"r1","count":24,"newCount":3,"last":{"runId":"x","routineId":"r1","at":\#(n - 7_200_000),"counts":{"new":3,"gone":1,"priceDown":1,"priceUp":0,"changed":0,"still":20},"total":24,"changes":{"new":[],"gone":[],"priceDown":[],"priceUp":[],"changed":[]},"words":"3 new, 1 gone, 1 price drop"}}]"#)
+        }
+        if path == "/api/watches/r1" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"{"routineId":"r1","count":24,"newCount":3,"last":{"at":\#(n - 7_200_000),"total":24,"words":"3 new, 1 gone, 1 price drop"},"spec":{"url":"https://example.org/search?q=tacoma","currency":"USD"},"items":[{"id":"i1","title":"2019 Toyota Tacoma TRD Off-Road","price":31500,"location":"Pittsburgh, PA","url":"https://example.org/i1","status":"available","fields":{"mileage":"48,000"},"present":true,"mark":"new","firstSeen":\#(n - 7_200_000),"lastSeen":\#(n - 7_200_000),"history":[]},{"id":"i2","title":"2018 Toyota Tacoma SR5","price":26900,"location":"Monroeville, PA","url":"https://example.org/i2","status":"available","fields":{"mileage":"61,200"},"present":true,"mark":"price_down","firstSeen":\#(n - 259_200_000),"lastSeen":\#(n - 7_200_000),"history":[{"at":\#(n - 7_200_000),"kind":"price","price":26900,"from":28500}]},{"id":"i3","title":"2017 Toyota Tacoma Limited","price":24000,"location":"Erie, PA","status":"sold","present":false,"mark":"gone","firstSeen":\#(n - 604_800_000),"lastSeen":\#(n - 86_400_000),"history":[]}],"runs":[]}"#)
+        }
         if path == "/api/routines" { return (200, method == "POST" ? #"{"id":"r9","name":"New routine","schedule":"0 9 * * *"}"# : routineList) }
         if path.hasPrefix("/api/routines/"), path.hasSuffix("/runs") { return (200, routineRuns) }
         return (200, "[]")

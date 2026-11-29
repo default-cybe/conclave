@@ -11,6 +11,9 @@ struct RoutinesView: View {
     @State private var error: String?
     @State private var shown: Routine?
     @State private var editing: RoutineEdit?
+    /// The routines that watch a site's listings, with what they keep (web Routines watch rows).
+    @State private var watches: [WatchSummary] = []
+    @State private var watching: WatchSummary?
 
     var body: some View {
         Page(title: "Routines", sub: routines.map { $0.count == 1 ? "1 routine" : "\($0.count) routines" }) {
@@ -23,6 +26,7 @@ struct RoutinesView: View {
                 if routines.isEmpty {
                     EmptyLine(text: "No routines. Scheduled prompts (morning brief, nightly checks) appear here.")
                 } else {
+                    if !watches.isEmpty { watchSection(routines) }
                     CardSection(title: "Scheduled") {
                         ForEach(routines.sorted { $0.name.lowercased() < $1.name.lowercased() }) { r in
                             Button { shown = r } label: { RoutineRow(routine: r) { on in Task { await set(r, enabled: on) } } }
@@ -43,6 +47,7 @@ struct RoutinesView: View {
                 shown = nil
             })
         }
+        .sheet(item: $watching) { w in WatchView(hub: hub, routineId: w.routineId, name: routines?.first { $0.id == w.routineId }?.name ?? "Watch") }
         .sheet(item: $editing) { e in
             RoutineEditor(hub: hub, routine: e.routine) { saved in
                 routines = [saved] + (routines ?? []).filter { $0.id != saved.id }
@@ -50,7 +55,30 @@ struct RoutinesView: View {
         }
     }
 
+    private func watchSection(_ routines: [Routine]) -> some View {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return CardSection(title: "Watches") {
+            ForEach(watches) { w in
+                Button { watching = w } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(routines.first { $0.id == w.routineId }?.name ?? "Watch").font(.sans(14, .medium)).foregroundStyle(Tone.fg)
+                            Text(WatchWords.line(w.count, w.last, now: now)).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        if w.newCount > 0 { Text("\(w.newCount) new").font(.sans(12, .medium)).foregroundStyle(Tone.ok) }
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Tone.fg4)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("watch-\(w.routineId)")
+            }
+        }
+    }
+
     private func load() async {
+        // an older hub has no watches: the list stays empty
+        watches = (try? await hub.client.watches()) ?? []
         do {
             routines = try await hub.client.routines()
             error = nil
