@@ -196,7 +196,8 @@ final class ScreenshotTests: XCTestCase {
             if row.waitForExistence(timeout: 12) { row.tap() }
             let step = app.buttons["step-w2"]
             if step.waitForExistence(timeout: 8) { step.tap() }
-            return Self.text(app, "Turn today's sessions")
+            // a text field's value is not its label: wait on the model menu's word
+            return Self.text(app, "Sonnet 5.5")
         }
     }
 
