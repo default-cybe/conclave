@@ -176,9 +176,9 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testContextLight() throws {
         try page("context", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
             let ring = app.buttons["context-ring"]
-            // as the session menu's shots: the chat settles its scroll first, then a tap at the middle
-            if ring.waitForExistence(timeout: 12) { sleep(1); ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-            return Self.text(app, "Compact now")
+            if ring.waitForExistence(timeout: 12) { sleep(1); ring.tap() }
+            // the panel's first row: "Compact now" sits under the fold of a half-height sheet on a phone
+            return Self.text(app, "345K of 1M")
         }
     }
     /// The same on s2, a running turn: its updatedAt moves on every refresh, which used to cancel the
@@ -186,8 +186,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testContextRunningLight() throws {
         try page("contextrunning", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
             let ring = app.buttons.matching(NSPredicate(format: "identifier == 'context-ring' AND label CONTAINS '% used'")).firstMatch
-            if ring.waitForExistence(timeout: 12) { sleep(1); ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-            return Self.text(app, "Compact now")
+            if ring.waitForExistence(timeout: 12) { sleep(1); ring.tap() }
+            return Self.text(app, "345K of 1M")
         }
     }
     /// The composer's button row takes touches: the voice button next to the ring counts its taps in
