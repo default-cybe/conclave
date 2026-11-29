@@ -26,7 +26,13 @@ struct MeetingSettingsView: View {
                 let keyed: (String) -> Bool = { p in p == "local" || saved.contains(SttWords.secret(p)) }
                 let shown = open ?? chosen
                 CardSection(title: "Speech to text", note: "A cloud service is faster and more accurate; the desktop app streams the audio straight to it with a short-lived token, and your key stays on the hub.") {
-                    CardRow("In use", SttWords.inUse(chosen, keyed: keyed))
+                    // the in-use sentence is long: under its label, wrapped, not a one-line row value (cut on iPhone)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("In use").font(.sans(14)).foregroundStyle(Tone.fg)
+                        Text(SttWords.inUse(chosen, keyed: keyed)).font(.sans(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(SttWords.choices) { c in choiceRow(c, chosen: chosen, shown: shown, keyed: keyed(c.id)) }
                 }
                 if let c = SttWords.choices.first(where: { $0.id == shown }) { detail(c, chosen: chosen, keyed: keyed(c.id)) }
