@@ -189,6 +189,17 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// A workflow of yours, its agent step open: label, model, agent, prompt.
+    @MainActor func testCanvasStepLight() throws {
+        try page("canvasstep", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-wf:nightly-notes"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let step = app.buttons["step-w2"]
+            if step.waitForExistence(timeout: 8) { step.tap() }
+            return Self.text(app, "Turn today's sessions")
+        }
+    }
+
     @MainActor
     private func canvasProgram(_ appearance: String) throws {
         try page("canvasprogram", appearance, ["-openPage", "canvas"]) { app in

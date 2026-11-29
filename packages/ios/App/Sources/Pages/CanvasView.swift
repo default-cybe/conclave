@@ -178,6 +178,8 @@ private struct CanvasGraphView: View {
     /// Rename the program's file (web CanvasPage rename): a name, then back to Canvas under it.
     @State private var renaming = false
     @State private var newName = ""
+    /// A workflow's agent step open for editing.
+    @State private var wfEditing: String?
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
     private var flowLive: Bool { flow?.lastRun?.live ?? false }
@@ -215,6 +217,10 @@ private struct CanvasGraphView: View {
                                 Button { editing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
                                     .accessibilityIdentifier("block-\(n.id)")
+                            } else if file.runId == nil, view?.editable == true, n.kind == "agent" {
+                                // a workflow's agent step edits too: its label, model, agent and prompt
+                                Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
                             } else {
                                 block(n, runs[n.id])
                             }
@@ -228,6 +234,12 @@ private struct CanvasGraphView: View {
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
         .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
+        .sheet(isPresented: Binding(get: { wfEditing != nil }, set: { if !$0 { wfEditing = nil } })) {
+            if let id = wfEditing, let n = view?.graph.nodes.first(where: { $0.id == id }) {
+                WorkflowStepSheet(node: n, models: hub.models, agents: hub.agents, saving: saving) { field, value, part in await editStep(id, field, value, part) }
+                    .presentationDetents([.large])
+            }
+        }
         .alert("Rename the program", isPresented: $renaming) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { Task { await rename() } }
@@ -360,6 +372,24 @@ private struct CanvasGraphView: View {
             await load()
             undo = []
             saving = "Not saved: the file changed on disk, so Canvas read it again"
+        } catch {
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// One field of a workflow step, written into the script (POST workflows/:id/graph/edit).
+    private func editStep(_ id: String, _ field: String, _ value: String, _ part: Int?) async {
+        guard let base = view?.sha, !base.isEmpty else { return }
+        busy = true
+        saving = "Saving"
+        defer { busy = false }
+        do {
+            let r = try await hub.client.editWorkflowGraph(file.workflowId, nodeId: id, field: field, value: value, part: part, baseSha: base)
+            view = r.view
+            saving = "Saved"
+        } catch let e as ConclaveAPIError where e.status == 409 {
+            await load()
+            saving = "Not saved: the script changed, so Canvas read it again"
         } catch {
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

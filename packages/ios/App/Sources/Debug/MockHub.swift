@@ -103,6 +103,10 @@ enum MockHub {
             return (200, #"{"sessionId":"s2","device":"local","cwd":"/home/conclave/canvas","view":{"name":"untitled-1","path":"flows/untitled-1.flow.ts","graph":{"nodes":[]}}}"#)
         }
         // a workflow's graph, and a run's (same shape); the run's calls come from the board mock
+        // nightly-notes is yours: its agent step opens the step editor
+        if path == "/api/workflows/nightly-notes/graph" || path == "/api/workflows/nightly-notes/graph/edit" {
+            return (200, #"{"sha":"s1","source":"user","editable":true,"graph":{"name":"nightly-notes","phases":["Read","Write"],"nodes":[{"id":"w1","kind":"code","label":"Read today's sessions","phase":"Read"},{"id":"w2","kind":"agent","label":"Write the notes","phase":"Write","opts":{"label":{"value":"Write the notes"},"model":{"value":"anthropic/claude-sonnet-5-5"},"agentType":{"value":"assistant"}},"promptParts":[{"value":"Turn today's sessions into short notes: what was decided, what is open."}]}]}}"#)
+        }
         if path.hasPrefix("/api/workflows/"), path.hasSuffix("/graph") {
             return (200, #"{"source":"builtin","editable":false,"readOnly":"Built-in workflows are read only. Copy it on the web to edit.","graph":{"name":"review-changes","phases":["Read","Review","Verify"],"nodes":[{"id":"n1","kind":"code","label":"git diff main","phase":"Read"},{"id":"n2","kind":"agent","label":"Summarize the change","phase":"Read"},{"id":"n3","kind":"parallel","label":"Three reviewers","phase":"Review"},{"id":"n4","kind":"agent","label":"Refute each finding","phase":"Verify"},{"id":"h1","kind":"code","label":"helper","fn":true}]}}"#)
         }

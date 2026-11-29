@@ -24,6 +24,12 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
     public var declares: [String] = []
     public var args: [String: FlowArg] = [:]
     public var source = ""
+    /// A workflow agent node: opts.model and opts.agentType when written as plain strings, the prompt's
+    /// string parts, and why the prompt cannot be edited when it cannot (web FlowInspector Inspector).
+    public var optModel: String?
+    public var optAgentType: String?
+    public var promptParts: [String] = []
+    public var promptLocked: String?
 
     public init(id: String, kind: String = "code", label: String = "", phase: String? = nil, fn: Bool? = nil, start: Int = 0, end: Int = 0, calls: [(name: String, label: String?)] = [], optLabel: String? = nil) {
         self.id = id
@@ -44,7 +50,7 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
     private struct Span: Decodable { var start = 0; var end = 0 }
     private struct Inner: Decodable { var name = ""; var label: String? }
     private struct Literal: Decodable { var value: JSONValue? }
-    private enum K: String, CodingKey { case id, kind, label, phase, fn, span, calls, opts, block, declares, args, source }
+    private enum K: String, CodingKey { case id, kind, label, phase, fn, span, calls, opts, block, declares, args, source, promptParts, promptLocked }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -59,6 +65,10 @@ public struct GraphNode: Sendable, Hashable, Decodable, Identifiable {
         calls = inner.map { ($0.name, $0.label) }
         let opts: [String: Literal]? = try? c.opt(.opts)
         optLabel = opts?["label"]?.value?.string
+        optModel = opts?["model"]?.value?.string
+        optAgentType = opts?["agentType"]?.value?.string
+        promptParts = ((try? c.or(.promptParts, [Literal]())) ?? []).compactMap { $0.value?.string }
+        promptLocked = try? c.opt(.promptLocked)
         block = try? c.opt(.block)
         declares = (try? c.or(.declares, [String]())) ?? []
         args = (try? c.or(.args, [String: FlowArg]())) ?? [:]
@@ -127,15 +137,25 @@ public struct WorkflowGraphView: Sendable, Hashable, Decodable {
     public var editable = false
     /// Why it cannot be edited here, when it cannot.
     public var readOnly: String?
+    /// The script's version: an edit names it, and a changed script answers 409.
+    public var sha = ""
 
-    private enum K: String, CodingKey { case graph, source, editable, readOnly }
+    private enum K: String, CodingKey { case graph, source, editable, readOnly, sha }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         graph = try c.or(.graph, WorkflowGraph())
         source = try c.or(.source, "user")
         editable = try c.or(.editable, false)
         readOnly = try? c.opt(.readOnly)
+        sha = (try? c.or(.sha, "")) ?? ""
     }
+}
+
+/// POST /api/workflows/:id/graph/edit's answer: the new version, its diff, and the graph again.
+public struct WorkflowEditResult: Sendable, Hashable, Decodable {
+    public var sha = ""
+    public var diff = ""
+    public var view: WorkflowGraphView
 }
 
 public enum CanvasWords {
@@ -583,5 +603,11 @@ extension ConclaveClient {
     public func queueWorkflowRun(_ workflow: String) async throws { try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["workflow": .string(workflow)])) }
 
     public func workflowGraph(_ id: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", id, "graph"]) }
+    /// Edit one field of a workflow agent node: model, agentType, label, or one string part of its prompt.
+    public func editWorkflowGraph(_ id: String, nodeId: String, field: String, value: String, part: Int? = nil, baseSha: String) async throws -> WorkflowEditResult {
+        var b: JSONObject = ["nodeId": .string(nodeId), "field": .string(field), "value": .string(value), "baseSha": .string(baseSha)]
+        if let part { b["part"] = .number(Double(part)) }
+        return try await send("POST", ["api", "workflows", id, "graph", "edit"], JSONValue.object(b))
+    }
     public func workflowRunGraph(_ runId: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", "runs", runId, "graph"]) }
 }

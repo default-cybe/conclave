@@ -1,0 +1,65 @@
+import ConclaveKit
+import SwiftUI
+
+/// A workflow's agent step, edited (web graph/Inspector.tsx): its label, model, agent type and the string
+/// parts of its prompt. Each field saves on its own with POST /api/workflows/:id/graph/edit; a value the
+/// script builds in code shows read only with the reason.
+struct WorkflowStepSheet: View {
+    let node: GraphNode
+    let models: [ModelGroup]
+    let agents: [AgentDef]
+    let saving: String?
+    let save: (String, String, Int?) async -> Void
+    @State private var label = ""
+    @State private var parts: [String] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Label") {
+                    TextField("Step name", text: $label).submitLabel(.done).onSubmit { Task { await save("label", label, nil) } }
+                }
+                Section("Model") {
+                    Menu {
+                        ForEach(models.filter { $0.enabled && $0.configured }, id: \.provider) { g in
+                            Section(g.name.isEmpty ? g.provider : g.name) {
+                                ForEach(g.models) { m in Button(m.name) { Task { await save("model", m.ref, nil) } } }
+                            }
+                        }
+                    } label: {
+                        Text(node.optModel.map(ModelRefs.displayName) ?? "The workflow's default").foregroundStyle(Tone.fg)
+                    }
+                }
+                Section("Agent") {
+                    Menu {
+                        ForEach(agents) { a in Button(AgentPicks.label(a.name)) { Task { await save("agentType", a.name, nil) } } }
+                    } label: {
+                        Text(node.optAgentType.map(AgentPicks.label) ?? "The workflow's default").foregroundStyle(Tone.fg)
+                    }
+                }
+                Section {
+                    if let locked = node.promptLocked {
+                        Text(locked).font(.sans(13)).foregroundStyle(Tone.fg3)
+                    } else {
+                        ForEach(parts.indices, id: \.self) { i in
+                            TextField("Prompt", text: Binding(get: { parts[i] }, set: { parts[i] = $0 }), axis: .vertical).lineLimit(3...12)
+                            if parts[i] != (node.promptParts.indices.contains(i) ? node.promptParts[i] : "") {
+                                Button("Save this part") { Task { await save("prompt", parts[i], parts.count > 1 ? i : nil) } }
+                            }
+                        }
+                    }
+                } header: { Text("Prompt") } footer: {
+                    if parts.count > 1 { Text("The prompt is built from \(parts.count) parts; each saves on its own.") }
+                }
+            }
+            .navigationTitle(node.label.isEmpty ? "Step" : node.label).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if let saving { ToolbarItem(placement: .status) { Text(saving).font(.sans(12)).foregroundStyle(saving.hasPrefix("Not") ? Tone.fault : Tone.fg3) } }
+            }
+            .onChange(of: node.label, initial: true) { label = node.optLabel ?? node.label }
+            .onChange(of: node.promptParts, initial: true) { parts = node.promptParts }
+        }
+    }
+}

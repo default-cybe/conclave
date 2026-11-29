@@ -56,6 +56,15 @@ struct CanvasTests {
         #expect(CanvasWords.duplicateOps(g.nodes[1], newId: "o2") == nil)
     }
 
+    // web graph/Inspector.tsx: an agent step's model, agent type and prompt parts decode for editing
+    @Test func workflowStepFields() throws {
+        let v = try JSONDecoder().decode(WorkflowGraphView.self, from: Data(#"{"sha":"s9","editable":true,"source":"user","graph":{"nodes":[{"id":"a","kind":"agent","label":"Review","opts":{"label":{"value":"Review"},"model":{"value":"openai/gpt-5.5"},"agentType":{"value":"reviewer"}},"promptParts":[{"value":"Review this diff."},{"value":"Be brief."}]},{"id":"b","kind":"agent","promptLocked":"Built in code."}]}}"#.utf8))
+        #expect(v.sha == "s9" && v.editable)
+        let a = v.graph.nodes[0]
+        #expect(a.optModel == "openai/gpt-5.5" && a.optAgentType == "reviewer" && a.promptParts == ["Review this diff.", "Be brief."])
+        #expect(v.graph.nodes[1].promptLocked == "Built in code." && v.graph.nodes[1].promptParts.isEmpty)
+    }
+
     @Test func programRuns() throws {
         let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#.utf8))
         let live = try JSONDecoder().decode(FlowRunView.self, from: Data(#"{"status":"running","nodes":{"a":{"ok":true,"summary":"12 items"}}}"#.utf8))
