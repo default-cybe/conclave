@@ -190,6 +190,10 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "345K of 1M")
         }
     }
+    /// The context panel itself, opened by `-openContext` (no tap): its picture on iPad and iPhone.
+    @MainActor func testContextPanelLight() throws {
+        try page("contextpanel", "light", ["-openChat", "s1", "-emptyComposer", "-openContext"]) { Self.text($0, "345K of 1M") }
+    }
     /// The composer's button row takes touches: the voice button next to the ring counts its taps in
     /// the mock hub (it does not start dictation there), and the shot waits for the count.
     @MainActor func testComposerTapsLight() throws {

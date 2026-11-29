@@ -6,7 +6,10 @@ import SwiftUI
 /// of the session, and Compact, which summarises older messages into one (the /compact command).
 struct ContextRing: View {
     let hub: HubModel
-    let session: Session
+    /// The id, not the Session: the button is always in the row and keeps one identity while the
+    /// sessions list refreshes. Behind `if let session` it was torn down and rebuilt whenever the
+    /// session dropped out for a moment, which ends a press before its action runs.
+    let sessionId: String
     /// Kept by the composer, which outlives the ring: on iPad the ring's own state was lost between the
     /// tap and the panel (its tap count read 0 while the voice button's, kept by the composer, read 1).
     @Binding var open: Bool
@@ -14,6 +17,8 @@ struct ContextRing: View {
     @Binding var taps: Int
     @State private var usage: ContextUsage?
     private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
+
+    private var session: Session? { hub.session(sessionId) }
 
     var body: some View {
         let share: Double = usage?.share ?? 0
@@ -37,14 +42,16 @@ struct ContextRing: View {
         .accessibilityValue(Self.probe ? "\(taps) taps" : "")
         // again when a turn starts or ends or a message lands, not on every updatedAt (see reloadKey);
         // a failed or cancelled read keeps the last numbers, so the ring never draws empty
-        .task(id: ContextWords.reloadKey(session)) {
-            if let u = try? await hub.client.contextUsage(session.id) { usage = u }
+        .task(id: session.map(ContextWords.reloadKey) ?? sessionId) {
+            if let u = try? await hub.client.contextUsage(sessionId) { usage = u }
         }
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            ContextPanelSheet(hub: hub, session: session)
-                .frame(idealWidth: 360, idealHeight: 520)
-                .presentationCompactAdaptation(.sheet)
-                .presentationDetents([.medium, .large])
+            Group {
+                if let session { ContextPanelSheet(hub: hub, session: session) } else { LoadingLine(text: "Reading the session") }
+            }
+            .frame(idealWidth: 360, idealHeight: 520)
+            .presentationCompactAdaptation(.sheet)
+            .presentationDetents([.medium, .large])
         }
     }
 }

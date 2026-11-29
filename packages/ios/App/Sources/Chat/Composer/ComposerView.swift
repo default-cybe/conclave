@@ -70,7 +70,7 @@ struct ComposerView: View {
                     if let session { ModelMenu(hub: hub, session: session) }
                     Spacer()
                     // how full the window is, with Compact (web ComposerParts ContextRing)
-                    if let session { ContextRing(hub: hub, session: session, open: $contextOpen, taps: $contextTaps) }
+                    ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)
                     if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
                     Button {
                         if Self.probe { voiceTaps += 1; return }
@@ -108,6 +108,13 @@ struct ComposerView: View {
             return true
         }
         .task(id: chat.sessionId) { await chat.loadCommands(chat: session?.isChat ?? false) }
+        // CI screenshots: `-openContext` opens the context panel once the composer is laid out, so the
+        // panel has its picture on both devices apart from the tap shots
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-openContext") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            contextOpen = true
+        }
         .onDisappear { voice.stop() }
         .sheet(item: Binding(get: { chat.exported.map(ExportedText.init(text:)) }, set: { chat.exported = $0?.text })) { e in
             ShareSheet(items: [e.text]).presentationDetents([.medium, .large])
