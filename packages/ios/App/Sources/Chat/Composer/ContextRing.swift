@@ -9,10 +9,14 @@ struct ContextRing: View {
     let session: Session
     let chat: ChatModel
     @State private var usage: ContextUsage?
+    /// Taps the button's action saw, shown as its accessibility value in the mock hub only, so a
+    /// screenshot run can tell a tap that never reached the action from a panel that never came up.
+    @State private var taps = 0
+    private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
 
     var body: some View {
         let share: Double = usage?.share ?? 0
-        Button { chat.contextOpen = true } label: {
+        Button { taps += 1; chat.contextOpen = true } label: {
             ZStack {
                 Circle().stroke(Tone.rule2, lineWidth: 1.5)
                 Circle().trim(from: 0, to: share).stroke(share > 0.8 ? Tone.warn : Tone.fg2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
@@ -23,6 +27,7 @@ struct ContextRing: View {
         .buttonStyle(QuietPress(radius: Radius.r1))
         .accessibilityLabel(usage.map { $0.used > 0 ? "Context, \(Int(($0.share * 100).rounded()))% used" : "Context, nothing used yet" } ?? "Context")
         .accessibilityIdentifier("context-ring")
+        .accessibilityValue(Self.probe ? "\(taps) taps" : "")
         // again when a turn starts or ends or a message lands, not on every updatedAt (see reloadKey);
         // a failed or cancelled read keeps the last numbers, so the ring never draws empty
         .task(id: ContextWords.reloadKey(session)) {

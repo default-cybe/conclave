@@ -176,7 +176,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testContextLight() throws {
         try page("context", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
             let ring = app.buttons["context-ring"]
-            if ring.waitForExistence(timeout: 12) { ring.tap() }
+            // as the session menu's shots: the chat settles its scroll first, then a tap at the middle
+            if ring.waitForExistence(timeout: 12) { sleep(1); ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
             return Self.text(app, "Compact now")
         }
     }
@@ -185,7 +186,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testContextRunningLight() throws {
         try page("contextrunning", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
             let ring = app.buttons.matching(NSPredicate(format: "identifier == 'context-ring' AND label CONTAINS '% used'")).firstMatch
-            if ring.waitForExistence(timeout: 12) { ring.tap() }
+            if ring.waitForExistence(timeout: 12) { sleep(1); ring.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
             return Self.text(app, "Compact now")
         }
     }
@@ -546,8 +547,10 @@ final class ScreenshotTests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
             add(XCTAttachment(string: app.debugDescription))
-            // also in the shots artifact, which is easier to open than the xcresult
+            // also in the shots artifact, which is easier to open than the xcresult: the picture and
+            // the element tree (frames, values) at the moment it gave up
             try? Self.upright(screen.image).write(to: folder.appendingPathComponent("fail-\(name).png"))
+            try? app.debugDescription.write(to: folder.appendingPathComponent("fail-\(name).txt"), atomically: true, encoding: .utf8)
             XCTFail("\(name): what it waits for did not show in 15 s")
             return
         }

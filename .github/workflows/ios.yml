@@ -126,6 +126,7 @@ jobs:
       # UITests/ScreenshotTests.swift turns the device and writes the PNGs; TEST_RUNNER_ vars reach it.
       # The connect screen is shot there too: simctl install took 7.5 minutes in run 45871676418.
       - name: Screenshot connect, sidebar and transcript on iPad (mock hub)
+        id: ipadshots
         # twelve shots now (picker, top and end of chat added): 10 minutes ran out on the ninth;
         # library, launch, findings, slash, checkpoints and hub settings added 14 more; the Settings
         # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more; about 130 by
@@ -147,9 +148,11 @@ jobs:
       - name: Screenshot the transcript on iPhone (mock hub)
         # 10 minutes ran out after 16 of the light shots in run 46151025703. Both shot steps retry a
         # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
-        # at launch, a simulator flake, not the app
+        # at launch, a simulator flake, not the app. Runs after a failed iPad step too (the job still
+        # fails), so one failing iPad shot does not hide every iPhone shot
         timeout-minutes: 50
-        if: env.SHOT_ONLY != 'none'
+        # only when the iPad step ran (passed or failed): a failed build or unit test still stops here
+        if: ${{ !cancelled() && env.SHOT_ONLY != 'none' && (steps.ipadshots.outcome == 'success' || steps.ipadshots.outcome == 'failure') }}
         run: |
           set -o pipefail
           # one simulator at a time: booting a second next to the iPad took 15 minutes
