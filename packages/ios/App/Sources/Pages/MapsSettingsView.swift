@@ -28,7 +28,7 @@ struct MapsSettingsView: View {
     @ViewBuilder private func content(_ s: MapsSettings) -> some View {
         CardSection(title: "Provider", note: member ? "Places, directions and maps in your chats come from Google Maps, on your own key. The hub owner's key is never used for you." : "Google Maps has ratings, opening hours, public transport and traffic, and needs a key with billing. OpenStreetMap needs no key and has none of those.") {
             if !member {
-                CardRow(label: "Provider", detail: s.chosen == nil ? "Now \(s.provider == "google" ? "Google Maps, because a key is set" : "OpenStreetMap, because no Google key is set")." : "Chosen here.") {
+                CardRow(label: "Provider", detail: s.chosen == nil ? "Now \(s.provider == "google" ? "Google Maps, because a key is set" : "OpenStreetMap, because no Google key is set")." : "Chosen here.", below: true) {
                     Segmented(options: [("google", "Google Maps"), ("osm", "OpenStreetMap")], selection: Binding(get: { s.provider }, set: { v in Task { await patch("provider", ["provider": .string(v)]) } }))
                 }
             }

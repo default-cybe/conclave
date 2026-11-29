@@ -116,7 +116,17 @@ struct AccountsView: View {
         let window = a.windows.compactMap { win in UsageWords.used(win).map { (win, $0) } }.max { $0.1 < $1.1 }
         let sub = [a.plan ?? (a.kind == "api" ? "API key" : nil), a.email, a.detail, window.map { "\($0.0.name) \($0.1)% used" + (UsageWords.reset($0.0, now: now).map { ", " + $0 } ?? "") }]
             .compactMap { $0 }.joined(separator: ". ")
-        return HStack(alignment: .top, spacing: 10) {
+        // the starter and short name sit under the whole row: beside the reorder buttons an iPhone
+        // left them a column a word wide
+        return VStack(alignment: .leading, spacing: 8) {
+            head(a, rank: rank, order: order, vendor: vendor, w: w, sub: sub)
+            extras(a).padding(.leading, 26)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private func head(_ a: PlanAccount, rank: Int, order: [String], vendor: String, w: (String, Providers.Tone), sub: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
             Text("\(rank)").font(.mono(12.5)).foregroundStyle(Tone.fg3).frame(width: 16, alignment: .trailing).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
@@ -124,7 +134,6 @@ struct AccountsView: View {
                     Text(w.0).font(.sans(12.5)).foregroundStyle(stateColor(w.1)).fixedSize()
                 }
                 if !sub.isEmpty { Text(sub).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
-                extras(a).padding(.top, 8)
             }
             Spacer(minLength: 8)
             if busy == a.id { ProgressView().controlSize(.small) }
@@ -144,7 +153,6 @@ struct AccountsView: View {
             } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
                 .accessibilityLabel("\(a.label) actions")
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
     private func load() async {

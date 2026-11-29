@@ -47,26 +47,17 @@ struct CanvasBlockSheet: View {
                     field("Value, last run") { code(v) }
                 }
                 field("Code") { code(node.source.isEmpty ? node.label : node.source) }
-                HStack(spacing: 8) {
-                    if !catalog.isEmpty {
-                        Menu {
-                            ForEach(CanvasWords.families(catalog), id: \.0) { family, specs in
-                                Section(family) {
-                                    ForEach(specs) { s in Button(s.title) { Task { await apply(.insert(block: s.block, after: node.id)) } } }
-                                }
-                            }
-                        } label: {
-                            Label("Add a block below", systemImage: "plus")
-                        }
-                        .buttonStyle(CVButton(look: .outline, height: 40))
+                // one row on iPad; on iPhone Remove goes under, so Add a block below is not cut to "Add a bl..."
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        addAndDuplicate
+                        Spacer()
+                        removeButton
                     }
-                    if let duplicate, CanvasWords.duplicateOps(node, newId: "") != nil {
-                        Button("Duplicate") { Task { await duplicate() } }.buttonStyle(CVButton(look: .outline, height: 40))
-                            .accessibilityIdentifier("block-duplicate")
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) { addAndDuplicate }
+                        removeButton
                     }
-                    Spacer()
-                    Button("Remove block") { confirmRemove = true }.buttonStyle(CVButton(look: .quietFault, height: 40))
-                        .accessibilityIdentifier("block-remove")
                 }
             }
             .padding(24).frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -83,6 +74,30 @@ struct CanvasBlockSheet: View {
         } message: {
             Text("Its line goes out of the file. Undo puts it back.")
         }
+    }
+
+    @ViewBuilder private var addAndDuplicate: some View {
+        if !catalog.isEmpty {
+            Menu {
+                ForEach(CanvasWords.families(catalog), id: \.0) { family, specs in
+                    Section(family) {
+                        ForEach(specs) { s in Button(s.title) { Task { await apply(.insert(block: s.block, after: node.id)) } } }
+                    }
+                }
+            } label: {
+                Label("Add a block below", systemImage: "plus")
+            }
+            .buttonStyle(CVButton(look: .outline, height: 40))
+        }
+        if let duplicate, CanvasWords.duplicateOps(node, newId: "") != nil {
+            Button("Duplicate") { Task { await duplicate() } }.buttonStyle(CVButton(look: .outline, height: 40))
+                .accessibilityIdentifier("block-duplicate")
+        }
+    }
+
+    private var removeButton: some View {
+        Button("Remove block") { confirmRemove = true }.buttonStyle(CVButton(look: .quietFault, height: 40))
+            .accessibilityIdentifier("block-remove")
     }
 
     private var about: String {

@@ -84,19 +84,37 @@ struct CardSection<Content: View>: View {
 struct CardRow<Value: View>: View {
     let label: String
     var detail: String? = nil
+    /// On a phone, put the value under the words: for a wide control (a segmented choice) that would
+    /// otherwise squeeze its labels to "Googl...".
+    var below = false
     @ViewBuilder var value: () -> Value
+    @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.sans(14)).foregroundStyle(Tone.fg)
-                if let detail { Text(detail).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
+        Group {
+            if below, size == .compact {
+                VStack(alignment: .leading, spacing: 8) {
+                    words
+                    value()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 12) {
+                    words
+                    Spacer(minLength: 8)
+                    value()
+                }
             }
-            Spacer(minLength: 8)
-            value()
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .frame(minHeight: 44)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.sans(14)).foregroundStyle(Tone.fg)
+            if let detail { Text(detail).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
+        }
     }
 }
 

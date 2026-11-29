@@ -155,11 +155,12 @@ struct MemoryMapView: View {
 
     private func legend(_ g: MemoryGraph) -> some View {
         let kinds = Array(Set(g.nodes.map(\.kind))).sorted()
-        return HStack(spacing: 14) {
+        // a grid, not one row: five kinds in a row on a phone broke words ("procedur / e 1")
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 6) {
             ForEach(kinds, id: \.self) { k in
                 HStack(spacing: 5) {
                     Circle().fill(kindColor(k)).frame(width: 8, height: 8)
-                    Text("\(k) \(g.nodes.filter { $0.kind == k }.count)").font(.sans(12)).foregroundStyle(Tone.fg3)
+                    Text("\(k) \(g.nodes.filter { $0.kind == k }.count)").font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1).fixedSize()
                 }
             }
         }

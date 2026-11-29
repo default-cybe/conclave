@@ -116,7 +116,8 @@ extension MockHub {
     private static func boardAgo(_ min: Double) -> Int64 { boardNow - Int64(min * 60_000) }
 
     private static func boardJSON(_ v: Any) -> String {
-        String(decoding: (try? JSONSerialization.data(withJSONObject: v)) ?? Data("null".utf8), as: UTF8.self)
+        // sorted keys: a Swift dictionary has no order, so without it each launch lists args differently
+        String(decoding: (try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys])) ?? Data("null".utf8), as: UTF8.self)
     }
 
     private static func boardTasks() -> [[String: Any]] {

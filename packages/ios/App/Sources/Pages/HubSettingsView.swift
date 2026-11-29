@@ -143,8 +143,10 @@ struct HubSettingsSections: View {
                     saved: ConfigPath.value(c, "browser.profileDir")?.string ?? "") { await set("browser.profileDir", .string($0.trimmingCharacters(in: .whitespaces))) }
         }
         CardSection(title: "Prompt cache") {
-            CardRow(label: "Keep the cache for", detail: "Claude models only. A 5 minute write costs 1.25x and a 1 hour write 2x; a read costs a tenth. Auto: 1 hour while you chat, 5 minutes for subagents, routines and loops.") {
+            CardRow(label: "Keep the cache for", detail: "Claude models only. A 5 minute write costs 1.25x and a 1 hour write 2x; a read costs a tenth. Auto: 1 hour while you chat, 5 minutes for subagents, routines and loops.", below: true) {
+                // below + fixedSize: beside the long help on iPhone it was squeezed to "A... 5... 1 hour"
                 Segmented(options: [("auto", "Auto"), ("5m", "5 min"), ("1h", "1 hour")], selection: Binding(get: { ConfigPath.value(c, "cache.ttl")?.string ?? "auto" }, set: { v in Task { await set("cache.ttl", .string(v)) } }))
+                    .fixedSize()
             }
         }
         CardSection(title: "Sessions that need you") {
