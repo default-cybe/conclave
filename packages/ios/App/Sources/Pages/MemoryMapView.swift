@@ -28,7 +28,8 @@ struct MemoryMapView: View {
                 if g.nodes.isEmpty {
                     EmptyLine(text: "No memory yet. Items show here once sessions save what they learn.")
                 } else {
-                    Segmented(options: [("tree", "Tree"), ("rings", "Rings")], selection: $mode).frame(maxWidth: 260)
+                    // its own width, at the left edge: in a 260 frame it sat centred, indented from the page
+                    Segmented(options: [("tree", "Tree"), ("rings", "Rings")], selection: $mode).fixedSize()
                     if mode == "rings" {
                         rings(g)
                         if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
