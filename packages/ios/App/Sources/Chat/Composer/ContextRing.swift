@@ -18,12 +18,18 @@ struct ContextRing: View {
     var body: some View {
         let share: Double = usage?.share ?? 0
         Button { taps += 1; open = true } label: {
-            ZStack {
-                Circle().stroke(Tone.rule2, lineWidth: 1.5)
-                Circle().trim(from: 0, to: share).stroke(share > 0.8 ? Tone.warn : Tone.fg2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 14, height: 14).frame(width: 32, height: 32).contentShape(Rectangle())
+            // one plain 32 pt view takes the touch, the ring is drawn over it and takes none: on iPad a
+            // label of stroked shapes never ran the action, the voice button's single Image beside it did
+            Color.clear.frame(width: 32, height: 32).contentShape(Rectangle())
+                .overlay {
+                    ZStack {
+                        Circle().stroke(Tone.rule2, lineWidth: 1.5)
+                        Circle().trim(from: 0, to: share).stroke(share > 0.8 ? Tone.warn : Tone.fg2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 14, height: 14)
+                    .allowsHitTesting(false)
+                }
         }
         .buttonStyle(QuietPress(radius: Radius.r1))
         .accessibilityLabel(usage.map { $0.used > 0 ? "Context, \(Int(($0.share * 100).rounded()))% used" : "Context, nothing used yet" } ?? "Context")
