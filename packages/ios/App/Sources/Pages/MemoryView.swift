@@ -11,14 +11,16 @@ struct MemoryView: View {
     @State private var kind: MemoryKind?
     @State private var editing: MemoryEdit?
     @State private var mapShown = false
+    @State private var importShown = false
 
     var body: some View {
-        if mapShown { MemoryMapView(hub: hub) { mapShown = false } } else { list }
+        if mapShown { MemoryMapView(hub: hub) { mapShown = false } } else if importShown { MemoryImportView(hub: hub) { importShown = false } } else { list }
     }
 
     private var list: some View {
         Page(title: "Memory", sub: entries.map { MemoryWords.count($0.count) }) {
             Button("Map") { mapShown = true }.buttonStyle(CVButton(look: .outline)).accessibilityIdentifier("memory-map")
+            Button("Import") { importShown = true }.buttonStyle(CVButton(look: .outline)).accessibilityIdentifier("memory-import")
             Button("Add") { editing = MemoryEdit(entry: nil) }
                 .buttonStyle(CVButton(look: .solid))
                 .accessibilityIdentifier("memory-add")

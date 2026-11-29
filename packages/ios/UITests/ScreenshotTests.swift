@@ -212,6 +212,14 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor func testMemoryMapLight() throws { try memoryMap("light") }
     @MainActor func testMemoryMapDark() throws { try memoryMap("dark") }
+    /// Memory, then Import: the projects on the hub and a running batch.
+    @MainActor func testMemoryImportLight() throws {
+        try page("memoryimport", "light", ["-openPage", "memory"]) { app in
+            let b = app.buttons["memory-import"]
+            if b.waitForExistence(timeout: 12) { b.tap() }
+            return Self.text(app, "fse-paper")
+        }
+    }
     @MainActor func testMemoryRingsLight() throws { try memoryMap("light", name: "memoryrings", view: "rings") }
 
     /// Memory, then its Map button: the tree (or the rings, with `view`).

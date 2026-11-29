@@ -36,6 +36,17 @@ struct MapTests {
         #expect(groups[0].items == [3, 1])
     }
 
+    // Android ImportWords: a project's line, a batch's line, the cost line
+    @Test func importWords() throws {
+        let g = try JSONDecoder().decode(ImportGroup.self, from: Data(#"{"key":"k","name":"conclave","sources":["claude-code","codex","gemini-cli"],"sessions":38,"imported":12}"#.utf8))
+        #expect(ImportWords.group(g) == "38 chats, 12 imported, Claude Code, Codex and Gemini CLI")
+        let b = try JSONDecoder().decode(ImportBatch.self, from: Data(#"{"id":"b","status":"importing","total":40,"imported":10,"updated":1,"skipped":1,"failed":0}"#.utf8))
+        #expect(ImportWords.batch(b).0 == "Importing, 12 of 40." && ImportWords.running(b))
+        let e = try JSONDecoder().decode(ImportEstimate.self, from: Data(#"{"sessions":36,"options":[{"model":"x/free","costUsd":0,"free":true,"usable":true}],"model":"x/free"}"#.utf8))
+        #expect(ImportWords.cost(e, mode: "chats") == "36 chats. Copying costs nothing.")
+        #expect(ImportWords.cost(e, mode: "learn").hasPrefix("36 chats. Free on your plan with"))
+    }
+
     @Test func graphLinks() throws {
         let g = try JSONDecoder().decode(MemoryGraph.self, from: Data(#"{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}],"edges":[[0,1,0],[1,1,0],[0,9,0],[2,0]],"labels":["about"]}"#.utf8))
         // a self-link and one to a missing node are dropped
