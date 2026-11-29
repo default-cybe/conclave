@@ -11,6 +11,9 @@ on:
       - "packages/ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
+  # the full shot set once a night (schedules run from the default branch's copy of this file)
+  schedule:
+    - cron: "30 9 * * *"
 
 permissions:
   contents: read
@@ -86,6 +89,29 @@ jobs:
               for x in xs:
                   if x["udid"] in sys.argv[1:]: print(rt, x["name"], x["udid"])' "$ipad" "$phone"
 
+      # Which shots: a push takes the keys in its commits' "Shots: a,b" trailers (ScreenshotTests.key:
+      # test name without test/Light/Dark, lowercased), "Shots: all" the full set, none listed only the
+      # chat; a manual or nightly run the full set; ios-ci-check none (a compile check, no shots).
+      - name: Which shots
+        env:
+          EVENT: ${{ github.event_name }}
+          COMMITS: ${{ toJSON(github.event.commits) }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os, re
+          if os.environ["GITHUB_REF_NAME"] == "ios-ci-check":
+              print("SHOT_ONLY=none"); raise SystemExit
+          if os.environ["EVENT"] != "push":
+              print("SHOT_ONLY="); raise SystemExit
+          keys = set()
+          for c in json.loads(os.environ.get("COMMITS") or "[]") or []:
+              for m in re.finditer(r"^Shots:\s*(.+)$", c.get("message", ""), re.M):
+                  keys.update(k.strip().lower() for k in m.group(1).split(",") if k.strip())
+          if "all" in keys: print("SHOT_ONLY=")
+          else: print("SHOT_ONLY=" + ",".join(sorted(keys or {"landscape"})))
+          PY
+          grep SHOT_ONLY "$GITHUB_ENV"
+
       - name: Build and test
         timeout-minutes: 20
         run: |
@@ -103,8 +129,10 @@ jobs:
         # library, launch, findings, slash, checkpoints and hub settings added 14 more; the Settings
         # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more
         timeout-minutes: 45
+        if: env.SHOT_ONLY != 'none'
         run: |
           set -o pipefail
+          TEST_RUNNER_SHOT_ONLY="$SHOT_ONLY" \
           TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_SHOT_PREFIX=ipad TEST_RUNNER_SHOT_CONNECT=1 \
           TEST_RUNNER_SHOT_ORIENTATIONS=landscape,portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
           xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \
@@ -119,10 +147,12 @@ jobs:
         # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
         # at launch, a simulator flake, not the app
         timeout-minutes: 30
+        if: env.SHOT_ONLY != 'none'
         run: |
           set -o pipefail
           # one simulator at a time: booting a second next to the iPad took 15 minutes
           xcrun simctl shutdown "$SIM" || true
+          TEST_RUNNER_SHOT_ONLY="$SHOT_ONLY" \
           TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_SHOT_PREFIX=iphone \
           TEST_RUNNER_SHOT_ORIENTATIONS=portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
           xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \

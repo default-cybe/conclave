@@ -5,13 +5,26 @@ import XCTest
 /// cannot turn itself, so the UI test turns the device. One test per shot: each gets its own time
 /// allowance, and a slow launch fails one shot, not the run.
 /// Settings come from xcodebuild's TEST_RUNNER_ variables: SHOTS (output folder), SHOT_PREFIX,
-/// SHOT_ORIENTATIONS and SHOT_APPEARANCES (comma lists), SHOT_CONNECT (1: the connect screen too).
+/// SHOT_ORIENTATIONS and SHOT_APPEARANCES (comma lists), SHOT_CONNECT (1: the connect screen too),
+/// SHOT_ONLY (comma list of keys; empty runs them all). A test's key is its name without "test" and
+/// the Light or Dark at the end, lowercased: testMapsSettingsDark is mapssettings.
 final class ScreenshotTests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
 
-    override func setUp() {
+    override func setUpWithError() throws {
         continueAfterFailure = false
         executionTimeAllowance = 120
+        let only = Set(list("SHOT_ONLY", "").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        if !only.isEmpty, !only.contains(Self.key(name)) { throw XCTSkip("not in SHOT_ONLY") }
+    }
+
+    /// "-[ScreenshotTests testMapsSettingsDark]" is "mapssettings".
+    static func key(_ testName: String) -> String {
+        var n = testName.split(separator: " ").last.map(String.init) ?? testName
+        n = n.trimmingCharacters(in: CharacterSet(charactersIn: "]"))
+        if n.hasPrefix("test") { n.removeFirst(4) }
+        for end in ["Light", "Dark"] where n.hasSuffix(end) { n.removeLast(end.count) }
+        return n.lowercased()
     }
 
     // the mock hub's chat: sidebar, transcript, approval and question cards, composer with a file
