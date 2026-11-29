@@ -43,7 +43,8 @@ jobs:
   app:
     name: App on iPad simulator
     runs-on: macos-15
-    timeout-minutes: 100
+    # a full pass (every shot) takes about 90 minutes of shots; a push with a few shots about 15
+    timeout-minutes: 160
     defaults:
       run:
         working-directory: packages/ios
@@ -127,8 +128,9 @@ jobs:
       - name: Screenshot connect, sidebar and transcript on iPad (mock hub)
         # twelve shots now (picker, top and end of chat added): 10 minutes ran out on the ninth;
         # library, launch, findings, slash, checkpoints and hub settings added 14 more; the Settings
-        # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more
-        timeout-minutes: 45
+        # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more; about 130 by
+        # 2026-11-29, and the full pass 46219346659 ran out at 45 minutes
+        timeout-minutes: 90
         if: env.SHOT_ONLY != 'none'
         run: |
           set -o pipefail
@@ -146,7 +148,7 @@ jobs:
         # 10 minutes ran out after 16 of the light shots in run 46151025703. Both shot steps retry a
         # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
         # at launch, a simulator flake, not the app
-        timeout-minutes: 30
+        timeout-minutes: 50
         if: env.SHOT_ONLY != 'none'
         run: |
           set -o pipefail
