@@ -13,6 +13,10 @@ struct ComposerView: View {
     @State private var showCamera = false
     @State private var dropping = false
     @State private var voice = VoiceInput()
+    /// Mock hub only: taps the voice button's action saw, as its accessibility value; the button does
+    /// not start dictation then. Tells a row that gets no touches from one button that does not.
+    @State private var voiceTaps = 0
+    private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -63,9 +67,12 @@ struct ComposerView: View {
                     if let session { ModelMenu(hub: hub, session: session) }
                     Spacer()
                     // how full the window is, with Compact (web ComposerParts ContextRing)
-                    if let session { ContextRing(hub: hub, session: session, chat: chat) }
+                    if let session { ContextRing(hub: hub, session: session) }
                     if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
-                    Button { Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } } } label: {
+                    Button {
+                        if Self.probe { voiceTaps += 1; return }
+                        Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } }
+                    } label: {
                         Image(systemName: voice.listening ? "mic.fill" : "mic")
                             .font(.system(size: phone ? 17 : 15)).foregroundStyle(voice.listening ? Tone.signal : Tone.fg2)
                             .frame(width: phone ? 40 : 32, height: phone ? 40 : 32).contentShape(Rectangle())
@@ -74,6 +81,7 @@ struct ComposerView: View {
                     .buttonStyle(QuietPress())
                     .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
                     .accessibilityIdentifier("voice")
+                    .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
                     SendStop(stops: stops, ready: chat.canSend, phone: phone) {
                         voice.stop()
                         Task { if stops { await chat.stop() } else { await chat.send(busy: busy) } }
@@ -81,6 +89,10 @@ struct ComposerView: View {
                 }
                 .padding(.horizontal, phone ? 6 : 8)
                 .padding(.bottom, phone ? 6 : 8)
+                // the buttons' row above the text field in hit order: the field is a UIKit text view, and
+                // on iPad a tap on the ring never reached its action (screenshot run 46240360994)
+                .contentShape(Rectangle())
+                .zIndex(1)
             }
             .background(phone ? Tone.surface2 : Tone.sunk, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(line, lineWidth: dropping ? 2 : 1))

@@ -190,6 +190,15 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "Compact now")
         }
     }
+    /// The composer's button row takes touches: the voice button next to the ring counts its taps in
+    /// the mock hub (it does not start dictation there), and the shot waits for the count.
+    @MainActor func testComposerTapsLight() throws {
+        try page("composertaps", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
+            let voice = app.buttons["voice"]
+            if voice.waitForExistence(timeout: 12) { sleep(1); voice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            return app.buttons.matching(NSPredicate(format: "identifier == 'voice' AND value == '1 taps'")).firstMatch
+        }
+    }
     @MainActor func testLibraryLight() throws { try page("library", "light", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLibraryDark() throws { try page("library", "dark", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLaunchLight() throws { try page("launch", "light", ["-openPage", "workflows", "-openWorkflow", "review-changes"]) { Self.text($0, "ios branch") } }

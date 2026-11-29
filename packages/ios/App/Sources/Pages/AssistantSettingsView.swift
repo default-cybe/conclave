@@ -41,7 +41,8 @@ struct AssistantSettingsView: View {
                 if listsDirty { Text("Not saved yet").font(.sans(12)).foregroundStyle(Tone.fg3) }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            CardRow(label: "How", detail: "How a message the assistant sends on its own reads.") {
+            // below: beside the words on an iPhone the choice was squeezed to "O... Sh... Ful..."
+            CardRow(label: "How", detail: "How a message the assistant sends on its own reads.", below: true) {
                 Segmented(options: [("line", "One line"), ("list", "Short list"), ("page", "Full page")],
                           selection: Binding(get: { s.prefs.how }, set: { v in Task { await call("how") { try await hub.client.setAssistantPrefs(["how": .string(v)]) } } }))
             }

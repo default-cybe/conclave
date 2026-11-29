@@ -7,8 +7,9 @@ import SwiftUI
 struct ContextRing: View {
     let hub: HubModel
     let session: Session
-    let chat: ChatModel
     @State private var usage: ContextUsage?
+    /// The panel is the ring's own: a popover on iPad, a sheet on a phone, state kept here.
+    @State private var open = false
     /// Taps the button's action saw, shown as its accessibility value in the mock hub only, so a
     /// screenshot run can tell a tap that never reached the action from a panel that never came up.
     @State private var taps = 0
@@ -16,7 +17,7 @@ struct ContextRing: View {
 
     var body: some View {
         let share: Double = usage?.share ?? 0
-        Button { taps += 1; chat.contextOpen = true } label: {
+        Button { taps += 1; open = true } label: {
             ZStack {
                 Circle().stroke(Tone.rule2, lineWidth: 1.5)
                 Circle().trim(from: 0, to: share).stroke(share > 0.8 ? Tone.warn : Tone.fg2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
@@ -32,6 +33,12 @@ struct ContextRing: View {
         // a failed or cancelled read keeps the last numbers, so the ring never draws empty
         .task(id: ContextWords.reloadKey(session)) {
             if let u = try? await hub.client.contextUsage(session.id) { usage = u }
+        }
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ContextPanelSheet(hub: hub, session: session)
+                .frame(idealWidth: 360, idealHeight: 520)
+                .presentationCompactAdaptation(.sheet)
+                .presentationDetents([.medium, .large])
         }
     }
 }
