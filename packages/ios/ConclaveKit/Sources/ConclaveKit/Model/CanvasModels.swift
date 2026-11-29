@@ -538,7 +538,17 @@ public struct NewCanvasProgram: Sendable, Hashable, Decodable {
 
 extension ConclaveClient {
     /// Canvas's New: a blank flows/untitled-N.flow.ts in the owner's Canvas folder (a member gets 400).
-    public func newCanvasProgram() async throws -> NewCanvasProgram { try await send("POST", ["api", "canvas", "programs"], JSONValue.object([:])) }
+    /// With a device and folder: New in folder, a member's only way (their programs live on their computers).
+    public func newCanvasProgram(device: String? = nil, cwd: String? = nil) async throws -> NewCanvasProgram {
+        var b: JSONObject = [:]
+        if let device { b["device"] = .string(device) }
+        if let cwd { b["cwd"] = .string(cwd) }
+        return try await send("POST", ["api", "canvas", "programs"], JSONValue.object(b))
+    }
+    /// Rename a program's file; the hub answers with the program under its new name.
+    public func renameFlow(_ sessionId: String, _ name: String, to: String) async throws -> FlowView {
+        try await send("POST", ["api", "sessions", sessionId, "flows", name, "rename"], JSONValue.object(["to": .string(to)]))
+    }
     public func canvasQueue() async throws -> [CanvasQueuedRun] { try await get(["api", "canvas", "queue"]) }
     public func cancelCanvasRun(_ id: String) async throws { try await sendUnit("DELETE", ["api", "canvas", "queue", id]) }
 

@@ -14,6 +14,10 @@ struct CanvasView: View {
     /// The open file; the sidebar's Canvas mode opens one here too.
     @Binding var open: CanvasWords.File?
     @State private var creating = false
+    /// New in folder: the sheet, and the computer and folder picked in it.
+    @State fileprivate var picking = false
+    @State fileprivate var pickDevice = ""
+    @State fileprivate var pickCwd = ""
 
     var body: some View {
         if let f = open {
@@ -25,7 +29,9 @@ struct CanvasView: View {
 
     private var list: some View {
         Page(title: "Canvas", sub: "Programs and workflows as their blocks, with their runs.") {
-            Button(creating ? "Making" : "New") { Task { await newProgram() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(creating)
+            // a member's programs live in a folder on a computer of their own, so their New asks for one
+            Button(creating ? "Making" : "New") { if hub.me?.isMember == true { picking = true } else { Task { await newProgram() } } }
+                .buttonStyle(CVButton(look: .solid, height: 32)).disabled(creating)
                 .accessibilityIdentifier("canvas-new")
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
@@ -66,6 +72,7 @@ struct CanvasView: View {
             }
         }
         .refreshable { await load() }
+        .sheet(isPresented: $picking) { folderSheet }
         // again once the sessions arrive: programs are read through each folder's newest session, and a
         // Canvas opened at launch (run 46180853271) read none
         .task(id: CanvasWords.folderSessions(hub.sessions).map(\.id)) { await load() }
@@ -98,19 +105,52 @@ struct CanvasView: View {
 extension CanvasView {
     /// Canvas's New: a blank program in the owner's Canvas folder on the hub, opened at once. A member's
     /// programs live on a computer of their own (the hub answers 400), which the web's New picks.
-    fileprivate func newProgram() async {
+    fileprivate func newProgram(device: String? = nil, cwd: String? = nil) async {
         creating = true
         defer { creating = false }
         do {
-            let made = try await hub.client.newCanvasProgram()
+            let made = try await hub.client.newCanvasProgram(device: device, cwd: cwd)
             let name = made.view?.name ?? "untitled"
+            picking = false
             open = CanvasWords.program(name, sessionId: made.sessionId, cwd: made.cwd)
             line = nil
-        } catch let e as ConclaveAPIError where e.status == 400 {
-            line = "Your programs live in a folder on one of your computers. Pick it with New on the web, then they show here."
+        } catch let e as ConclaveAPIError where e.status == 400 && device == nil {
+            picking = true
         } catch {
             line = "Could not make one. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
+    }
+
+    /// New in folder (web NewFile.tsx): a computer of yours and a folder on it; the program is
+    /// flows/untitled-N.flow.ts there.
+    fileprivate var folderSheet: some View {
+        NavigationStack {
+            Form {
+                Section { Text("flows/untitled-N.flow.ts in the folder you pick, on a computer you paired.").font(.sans(13)).foregroundStyle(Tone.fg2) }
+                Section("Computer") {
+                    Picker("Computer", selection: $pickDevice) {
+                        ForEach(hub.devices.filter { $0.id != "local" || hub.me?.isMember != true }) { d in Text(d.id == "local" ? "The hub" : d.name).tag(d.id) }
+                    }
+                }
+                if !pickDevice.isEmpty {
+                    Section("Folder") {
+                        NavigationLink(pickCwd.isEmpty ? "Choose a folder" : pickCwd) {
+                            FolderBrowser(client: hub.client, device: pickDevice, start: nil) { pickCwd = $0 }
+                        }
+                    }
+                }
+                if let line { Section { Text(line).foregroundStyle(Tone.fault) } }
+            }
+            .navigationTitle("New program in a folder").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(creating ? "Making" : "Create") { Task { await newProgram(device: pickDevice, cwd: pickCwd) } }
+                        .disabled(creating || pickDevice.isEmpty || pickCwd.isEmpty)
+                }
+            }
+        }
+        .onAppear { if pickDevice.isEmpty { pickDevice = hub.devices.first { $0.id != "local" && $0.online }?.id ?? "" } }
     }
 
     fileprivate func cancel(_ q: CanvasQueuedRun) async {
@@ -135,6 +175,9 @@ private struct CanvasGraphView: View {
     @State private var editing: String?
     @State private var undo: [String] = []
     @State private var saving: String?
+    /// Rename the program's file (web CanvasPage rename): a name, then back to Canvas under it.
+    @State private var renaming = false
+    @State private var newName = ""
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
     private var flowLive: Bool { flow?.lastRun?.live ?? false }
@@ -185,6 +228,11 @@ private struct CanvasGraphView: View {
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
         .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
+        .alert("Rename the program", isPresented: $renaming) {
+            TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Rename") { Task { await rename() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Its file becomes flows/<name>.flow.ts in the same folder.") }
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let id = editing, let g = flow?.graph, let n = g.nodes.first(where: { $0.id == id }) {
                 CanvasBlockSheet(node: n, spec: catalog.first { $0.block == n.block }, catalog: catalog,
@@ -198,6 +246,20 @@ private struct CanvasGraphView: View {
                 try? await Task.sleep(for: .seconds(2))
                 await load()
             }
+        }
+    }
+
+    private func rename() async {
+        let to = newName.trimmingCharacters(in: .whitespaces)
+        guard let sid = file.sessionId, let from = flow?.name, !to.isEmpty, to != from else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await hub.client.renameFlow(sid, from, to: to)
+            // the file's name is its id: Canvas reads the list again and shows it under the new one
+            back()
+        } catch {
+            line = "Could not rename it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 
@@ -223,6 +285,8 @@ private struct CanvasGraphView: View {
             if !undo.isEmpty {
                 Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
             }
+            Button("Rename") { newName = flow?.name ?? ""; renaming = true }
+                .buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
             Spacer()
             if let saving { Text(saving).font(.sans(12)).foregroundStyle(saving.hasPrefix("Not") ? Tone.fault : Tone.fg3).lineLimit(2) }
         }

@@ -16,6 +16,21 @@ public struct ImportGroup: Sendable, Hashable, Decodable, Identifiable {
     public var first: Int64 = 0
     public var last: Int64 = 0
     public var id: String { key }
+
+    private enum K: String, CodingKey { case key, name, repo, cwd, sources, sessions, imported, skipped, first, last }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        key = try c.decode(String.self, forKey: .key)
+        name = try c.or(.name, "")
+        repo = try? c.opt(.repo)
+        cwd = try? c.opt(.cwd)
+        sources = try c.or(.sources, [])
+        sessions = try c.or(.sessions, 0)
+        imported = try c.or(.imported, 0)
+        skipped = try c.or(.skipped, 0)
+        first = try c.or(.first, 0)
+        last = try c.or(.last, 0)
+    }
 }
 
 /// One chat on the device; `skip` set for the ones a batch leaves out by default, `parentKey` for a subagent's.
@@ -23,6 +38,14 @@ public struct ImportChat: Sendable, Hashable, Decodable {
     public var key = ""
     public var skip: String?
     public var parentKey: String?
+
+    private enum K: String, CodingKey { case key, skip, parentKey }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        key = try c.or(.key, "")
+        skip = try? c.opt(.skip)
+        parentKey = try? c.opt(.parentKey)
+    }
 }
 
 public struct ImportScan: Sendable, Hashable, Decodable {
@@ -31,6 +54,16 @@ public struct ImportScan: Sendable, Hashable, Decodable {
         public var imported = 0
         public var behind = 0
         public var skipped = 0
+
+        public init() {}
+        private enum K: String, CodingKey { case new, imported, behind, skipped }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            new = try c.or(.new, 0)
+            imported = try c.or(.imported, 0)
+            behind = try c.or(.behind, 0)
+            skipped = try c.or(.skipped, 0)
+        }
     }
 
     public struct Failed: Sendable, Hashable, Decodable {
@@ -46,6 +79,19 @@ public struct ImportScan: Sendable, Hashable, Decodable {
     public var groups: [ImportGroup]?
     public var items: [ImportChat] = []
     public var next: String?
+
+    private enum K: String, CodingKey { case total, offline, scannedAt, failed, counts, groups, items, next }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        total = try c.or(.total, 0)
+        offline = try? c.opt(.offline)
+        scannedAt = try? c.opt(.scannedAt)
+        failed = (try? c.or(.failed, [Failed]())) ?? []
+        counts = (try? c.or(.counts, Counts())) ?? Counts()
+        groups = try? c.opt(.groups)
+        items = (try? c.or(.items, [ImportChat]())) ?? []
+        next = try? c.opt(.next)
+    }
 }
 
 public struct ImportEstimate: Sendable, Hashable, Decodable {
@@ -55,12 +101,31 @@ public struct ImportEstimate: Sendable, Hashable, Decodable {
         public var configured: Bool?
         public var free: Bool?
         public var usable = false
+
+        private enum K: String, CodingKey { case model, costUsd, configured, free, usable }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            model = try c.or(.model, "")
+            costUsd = try c.or(.costUsd, 0.0)
+            configured = try? c.opt(.configured)
+            free = try? c.opt(.free)
+            usable = try c.or(.usable, false)
+        }
     }
 
     public var sessions = 0
     public var alreadyImported = 0
     public var options: [Option] = []
     public var model = ""
+
+    private enum K: String, CodingKey { case sessions, alreadyImported, options, model }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        sessions = try c.or(.sessions, 0)
+        alreadyImported = try c.or(.alreadyImported, 0)
+        options = try c.or(.options, [])
+        model = try c.or(.model, "")
+    }
 }
 
 public struct ImportBatch: Sendable, Hashable, Decodable, Identifiable {
@@ -81,11 +146,40 @@ public struct ImportBatch: Sendable, Hashable, Decodable, Identifiable {
     public var resumeAt: Int64?
     public var error: String?
     public var undoUntil: Int64?
+
+    private enum K: String, CodingKey { case id, device, mode, status, total, imported, updated, skipped, failed, learnedSessions, memoriesAdded, costUsd, createdAt, resumeAt, error, undoUntil }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        device = try c.or(.device, "")
+        mode = try c.or(.mode, "chats")
+        status = try c.or(.status, "importing")
+        total = try c.or(.total, 0)
+        imported = try c.or(.imported, 0)
+        updated = try c.or(.updated, 0)
+        skipped = try c.or(.skipped, 0)
+        failed = try c.or(.failed, 0)
+        learnedSessions = try c.or(.learnedSessions, 0)
+        memoriesAdded = try c.or(.memoriesAdded, 0)
+        costUsd = try c.or(.costUsd, 0.0)
+        createdAt = try c.or(.createdAt, 0)
+        resumeAt = try? c.opt(.resumeAt)
+        error = try? c.opt(.error)
+        undoUntil = try? c.opt(.undoUntil)
+    }
 }
 
 public struct ImportBatches: Sendable, Hashable, Decodable {
     public var batches: [ImportBatch] = []
     public var notLearned = 0
+
+    public init() {}
+    private enum K: String, CodingKey { case batches, notLearned }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        batches = try c.or(.batches, [])
+        notLearned = try c.or(.notLearned, 0)
+    }
 }
 
 public enum ImportWords {
