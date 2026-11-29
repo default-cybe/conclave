@@ -13,6 +13,8 @@ struct CanvasBlockSheet: View {
     let live: FlowNodeLive?
     let saving: String?
     let apply: (FlowOp) async -> Void
+    /// Copy and paste of this one block (web editor.ts): nil where the block cannot be copied.
+    var duplicate: (() async -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var drafts: [String: String] = [:]
     @State private var name = ""
@@ -57,6 +59,10 @@ struct CanvasBlockSheet: View {
                             Label("Add a block below", systemImage: "plus")
                         }
                         .buttonStyle(CVButton(look: .outline, height: 40))
+                    }
+                    if let duplicate, CanvasWords.duplicateOps(node, newId: "") != nil {
+                        Button("Duplicate") { Task { await duplicate() } }.buttonStyle(CVButton(look: .outline, height: 40))
+                            .accessibilityIdentifier("block-duplicate")
                     }
                     Spacer()
                     Button("Remove block") { confirmRemove = true }.buttonStyle(CVButton(look: .quietFault, height: 40))

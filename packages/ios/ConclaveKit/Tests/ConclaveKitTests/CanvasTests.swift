@@ -50,6 +50,10 @@ struct CanvasTests {
         #expect(FlowOp.set(nodeId: "items", input: "n", value: 4).body(baseSha: "s1")["value"] == .number(4))
         let specs = try JSONDecoder().decode([FlowBlockSpec].self, from: Data(#"[{"block":"log","title":"Log","family":"Outputs","inputs":[{"name":"text","widget":"text","default":""}]},{"block":"value","title":"Value","family":"Inputs","inputs":[]}]"#.utf8))
         #expect(CanvasWords.families(specs).map(\.0) == ["Inputs", "Outputs"])
+        // web editor.ts copyClip/pasteClip for one block: settings and wires again; a computed input cannot be copied
+        let dup = CanvasWords.duplicateOps(g.nodes[0], newId: "items2")
+        #expect(dup == [.set(nodeId: "items2", input: "n", value: 3), .set(nodeId: "items2", input: "url", value: "https://x.dev")])
+        #expect(CanvasWords.duplicateOps(g.nodes[1], newId: "o2") == nil)
     }
 
     @Test func programRuns() throws {

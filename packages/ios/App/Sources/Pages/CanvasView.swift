@@ -236,7 +236,8 @@ private struct CanvasGraphView: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let id = editing, let g = flow?.graph, let n = g.nodes.first(where: { $0.id == id }) {
                 CanvasBlockSheet(node: n, spec: catalog.first { $0.block == n.block }, catalog: catalog,
-                                 sources: CanvasWords.wireSources(g, before: id), live: flow?.lastRun?.nodes[id], saving: saving) { await apply($0) }
+                                 sources: CanvasWords.wireSources(g, before: id), live: flow?.lastRun?.nodes[id], saving: saving,
+                                 apply: { await apply($0) }, duplicate: { await duplicate(n) })
                     .presentationDetents([.large])
             }
         }
@@ -360,6 +361,33 @@ private struct CanvasGraphView: View {
             undo = []
             saving = "Not saved: the file changed on disk, so Canvas read it again"
         } catch {
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// Duplicate (web copy and paste of one block): a new block of the same kind under this one, then
+    /// its settings and wires. One Undo takes back the whole duplicate.
+    private func duplicate(_ n: GraphNode) async {
+        guard let sid = file.sessionId, let base = flow?.sha, let block = n.block else { return }
+        busy = true
+        saving = "Saving"
+        defer { busy = false }
+        do {
+            let made = try await hub.client.editFlow(sid, file.workflowId, .insert(block: block, after: n.id), baseSha: base)
+            var sha = made.view.sha
+            show(made.view)
+            if let id = made.nodeId, let ops = CanvasWords.duplicateOps(n, newId: id) {
+                for op in ops {
+                    let r = try await hub.client.editFlow(sid, file.workflowId, op, baseSha: sha)
+                    sha = r.view.sha
+                    show(r.view)
+                }
+            }
+            undo.append(base)
+            editing = made.nodeId
+            saving = "Saved"
+        } catch {
+            await load()
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }

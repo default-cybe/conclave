@@ -432,6 +432,19 @@ public enum FlowOp: Sendable, Hashable {
 }
 
 extension CanvasWords {
+    /// Duplicate a block (web editor.ts copyClip and pasteClip for one block): after the new block is
+    /// inserted under `newId`, the ops that give it the same settings and wires. Nil when it cannot be
+    /// copied: not a block, or an input computed from code there is no op to write.
+    public static func duplicateOps(_ n: GraphNode, newId: String) -> [FlowOp]? {
+        guard n.kind == "block", n.block != nil, !n.args.values.contains(where: { $0.locked != nil }) else { return nil }
+        var ops: [FlowOp] = []
+        for (input, a) in n.args.sorted(by: { $0.key < $1.key }) {
+            if let w = a.wire { ops.append(.connect(nodeId: newId, input: input, from: w)) }
+            else if let v = a.value { ops.append(.set(nodeId: newId, input: input, value: v)) }
+        }
+        return ops
+    }
+
     /// The names a block can be wired from: those declared by the blocks above it (web FlowInspector earlier).
     public static func wireSources(_ g: WorkflowGraph, before id: String) -> [String] {
         guard let i = g.nodes.firstIndex(where: { $0.id == id }) else { return [] }
