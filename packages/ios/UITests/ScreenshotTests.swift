@@ -127,6 +127,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPlanQuestionLight() throws { try page("planquestion", "light", ["-openPage", "today"]) { Self.text($0, "Skip today") } }
     @MainActor func testRoutinesLight() throws { try page("routines", "light", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
     @MainActor func testRoutinesDark() throws { try page("routines", "dark", ["-openPage", "routines"]) { Self.text($0, "Morning brief") } }
+    @MainActor func testGoalsLight() throws { try page("goals", "light", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
+    @MainActor func testGoalsDark() throws { try page("goals", "dark", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
+    /// A goal's detail: what done looks like, the progress log, subgoals.
+    @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.
     @MainActor func testContextLight() throws {
         try page("context", "light", ["-openChat", "s2", "-emptyComposer"]) { app in

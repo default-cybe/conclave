@@ -144,6 +144,17 @@ struct MeetingFriendTests {
         #expect(ContextWords.line(ContextUsage(window: 0, total: 0)) == "Nothing used yet")
     }
 
+    // web features/goals words: the row line, areas in order, a detail with subgoal entries
+    @Test func goalWords() throws {
+        let list = try JSONDecoder().decode([Goal].self, from: Data(#"[{"id":"b","title":"zeta","area":"study"},{"id":"a","title":"Alpha","area":"career","nextStep":"Apply","targetDate":"2027-03-01","subgoals":[{"id":"s","title":"x"}],"openTasks":2},{"id":"c","title":"beta","area":"study"}]"#.utf8))
+        #expect(GoalWords.byArea(list).map(\.0) == ["study", "career"])
+        #expect(GoalWords.byArea(list)[0].1.map(\.id) == ["c", "b"])
+        #expect(GoalWords.line(list[1]).hasPrefix("Apply. Due ") && GoalWords.line(list[1]).hasSuffix("1 subgoal. 2 open tasks"))
+        #expect(GoalWords.area("homelab") == "Homelab and projects" && GoalWords.due("bad") == nil)
+        let d = try JSONDecoder().decode(GoalDetail.self, from: Data(#"{"goal":{"id":"g"},"entries":[{"id":"e","goalId":"s","date":"2026-11-25","text":"x"}]}"#.utf8))
+        #expect(d.entries.first?.source == "owner" && d.subgoals.isEmpty && d.tasks.isEmpty)
+    }
+
     @Test func sections() throws {
         let list = try JSONDecoder().decode([Meeting].self, from: Data(#"""
         [{"id":"a","status":"ready","scheduledAt":1000000600000,"durationMin":30},

@@ -131,8 +131,15 @@ public struct Goal: Sendable, Hashable, Decodable, Identifiable {
     /// active or done
     public var status = "active"
     public var parentId: String?
+    /// Two or three sentences: what done looks like and why it matters.
+    public var description = ""
+    /// On the list's top-level goals only (GoalSummary).
+    public var subgoals: [Goal] = []
+    public var lastEntry: GoalEntry?
+    public var entryCount = 0
+    public var openTasks = 0
 
-    private enum CodingKeys: String, CodingKey { case id, title, area, nextStep, targetDate, status, parentId }
+    private enum CodingKeys: String, CodingKey { case id, title, area, nextStep, targetDate, status, parentId, description, subgoals, lastEntry, entryCount, openTasks }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -142,6 +149,88 @@ public struct Goal: Sendable, Hashable, Decodable, Identifiable {
         targetDate = try c.opt(.targetDate)
         status = try c.or(.status, "active")
         parentId = try c.opt(.parentId)
+        description = (try? c.or(.description, "")) ?? ""
+        subgoals = (try? c.or(.subgoals, [Goal]())) ?? []
+        lastEntry = try? c.opt(.lastEntry)
+        entryCount = (try? c.or(.entryCount, 0)) ?? 0
+        openTasks = (try? c.or(.openTasks, 0)) ?? 0
+    }
+}
+
+/// One progress note on a goal (or a subgoal: goalId says which).
+public struct GoalEntry: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    public var goalId = ""
+    /// Local date, YYYY-MM-DD.
+    public var date = ""
+    public var text = ""
+    /// owner, assistant or routine
+    public var source = "owner"
+
+    private enum K: String, CodingKey { case id, goalId, date, text, source }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        goalId = (try? c.or(.goalId, "")) ?? ""
+        date = (try? c.or(.date, "")) ?? ""
+        text = (try? c.or(.text, "")) ?? ""
+        source = (try? c.or(.source, "owner")) ?? "owner"
+    }
+}
+
+/// GET /api/goals/:id: the goal, its parent or subgoals, every entry newest first, and linked tasks.
+public struct GoalDetail: Sendable, Hashable, Decodable {
+    public var goal: Goal
+    public var parent: Goal?
+    public var subgoals: [Goal] = []
+    public var entries: [GoalEntry] = []
+    public var tasks: [BoardTask] = []
+
+    private enum K: String, CodingKey { case goal, parent, subgoals, entries, tasks }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        goal = try c.decode(Goal.self, forKey: .goal)
+        parent = try? c.opt(.parent)
+        subgoals = (try? c.or(.subgoals, [Goal]())) ?? []
+        entries = (try? c.or(.entries, [GoalEntry]())) ?? []
+        tasks = (try? c.or(.tasks, [BoardTask]())) ?? []
+    }
+}
+
+public enum GoalWords {
+    public static let areas: [(String, String)] = [
+        ("study", "Study"), ("career", "Career"), ("health", "Health"), ("money", "Money"),
+        ("homelab", "Homelab and projects"), ("relationships", "Relationships"), ("interests", "Interests"), ("other", "Something else"),
+    ]
+
+    public static func area(_ a: String) -> String { areas.first { $0.0 == a }?.1 ?? a.capitalized }
+
+    /// "Due 1 Mar 2027", from YYYY-MM-DD; nil for none or a bad date.
+    public static func due(_ ymd: String?) -> String? {
+        guard let ymd, ymd.count == 10 else { return nil }
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: ymd) else { return nil }
+        return "Due " + d.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    /// The list row's second line: next step, then due, subgoals and tasks.
+    public static func line(_ g: Goal) -> String {
+        var parts: [String] = []
+        if let n = g.nextStep, !n.isEmpty { parts.append(n) }
+        if let d = due(g.targetDate) { parts.append(d) }
+        if !g.subgoals.isEmpty { parts.append("\(g.subgoals.count) \(g.subgoals.count == 1 ? "subgoal" : "subgoals")") }
+        if g.openTasks > 0 { parts.append("\(g.openTasks) open \(g.openTasks == 1 ? "task" : "tasks")") }
+        return parts.joined(separator: ". ")
+    }
+
+    /// Goals by area, in the area order, each area's goals by title.
+    public static func byArea(_ goals: [Goal]) -> [(String, [Goal])] {
+        areas.compactMap { a, _ in
+            let g = goals.filter { $0.area == a }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return g.isEmpty ? nil : (a, g)
+        }
     }
 }
 

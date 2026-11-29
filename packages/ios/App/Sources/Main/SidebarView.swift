@@ -166,6 +166,7 @@ struct SidebarView: View {
                 Button("Workflows", systemImage: "point.3.connected.trianglepath.dotted") { page = .workflows }
                 Button("Agents", systemImage: "person.2") { page = .agents }
                 Button("Routines", systemImage: "clock.arrow.circlepath") { page = .routines }
+                Button("Goals", systemImage: "flag") { page = .goals }
                 Button("Memory", systemImage: "brain") { page = .memory }
                 Button("Map", systemImage: "map") { page = .map }
                 Button("Files", systemImage: "folder") { page = .files }

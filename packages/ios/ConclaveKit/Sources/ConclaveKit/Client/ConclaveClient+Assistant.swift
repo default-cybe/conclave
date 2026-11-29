@@ -10,6 +10,15 @@ extension ConclaveClient {
     }
 
     public func goals(status: String = "active") async throws -> [Goal] { try await get(["api", "goals"], query: [("status", status)]) }
+    public func goal(_ id: String) async throws -> GoalDetail { try await get(["api", "goals", id]) }
+    /// title, area, description, nextStep, targetDate, parentId; on PATCH also status, and null clears.
+    public func createGoal(_ input: JSONObject) async throws -> Goal { try await send("POST", ["api", "goals"], JSONValue.object(input)) }
+    public func updateGoal(_ id: String, _ patch: JSONObject) async throws -> Goal { try await send("PATCH", ["api", "goals", id], JSONValue.object(patch)) }
+    public func deleteGoal(_ id: String) async throws { try await sendUnit("DELETE", ["api", "goals", id]) }
+    public func addGoalEntry(_ id: String, text: String) async throws -> GoalEntry {
+        try await send("POST", ["api", "goals", id, "entries"], JSONValue.object(["text": .string(text)]))
+    }
+    public func deleteGoalEntry(_ id: String, entryId: String) async throws { try await sendUnit("DELETE", ["api", "goals", id, "entries", entryId]) }
 
     public func routines() async throws -> [Routine] { try await get(["api", "routines"]) }
 

@@ -239,7 +239,14 @@ enum MockHub {
         if path == "/api/mcp" { return (200, #"[{"name":"github","status":"connected","tools":49},{"name":"notion","status":"failed"}]"#) }
         if path == "/api/assistant/today" { return (200, today) }
         if path == "/api/assistant/today/answer" { return (200, #"{"plan":{"summary":"Gym moved after the call.","items":[],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"],"answer":"After the call"}},"sessionId":"s1"}"#) }
-        if path == "/api/goals" { return (200, goals) }
+        if path == "/api/goals" {
+            // the Goals page asks for done ones too
+            if query.contains(where: { $0.name == "status" && $0.value == "done" }) { return (200, #"[{"id":"g9","title":"Pass the OSCP","area":"career","status":"done"}]"#) }
+            return (200, goals)
+        }
+        if path.hasPrefix("/api/goals/g1") {
+            return (200, #"{"goal":{"id":"g1","title":"Land a full-time security role","area":"career","description":"An offer for a security engineer or researcher role, full time, by March. It turns the CyLab work into a job.","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active","taskIds":[]},"subgoals":[{"id":"g1a","title":"Resume tailored for each posting","area":"career","status":"done","parentId":"g1"},{"id":"g1b","title":"Ten mock interviews","area":"career","status":"active","parentId":"g1"}],"entries":[{"id":"e2","goalId":"g1","date":"2026-11-27","text":"Applied to Cloudflare and Trail of Bits.","source":"owner","createdAt":2},{"id":"e1","goalId":"g1b","date":"2026-11-25","text":"Mock interview 3 of 10 done.","source":"assistant","createdAt":1}],"tasks":[]}"#)
+        }
         if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
         if path == "/api/routines" { return (200, method == "POST" ? #"{"id":"r9","name":"New routine","schedule":"0 9 * * *"}"# : routineList) }
         if path.hasPrefix("/api/routines/"), path.hasSuffix("/runs") { return (200, routineRuns) }
