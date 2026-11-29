@@ -137,6 +137,12 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testGoalsLight() throws { try page("goals", "light", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
     @MainActor func testGoalsDark() throws { try page("goals", "dark", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
+    /// Extensions: MCP servers (a failed one, a plugin's one), skills agents wrote, plugins, hooks.
+    @MainActor func testExtensionsLight() throws { try page("extensions", "light", ["-openPage", "extensions"]) { Self.text($0, "401 from the server") } }
+    @MainActor func testExtensionsDark() throws { try page("extensions", "dark", ["-openPage", "extensions"]) { Self.text($0, "401 from the server") } }
+    @MainActor func testExtPluginsLight() throws { try page("extplugins", "light", ["-openPage", "extensions", "-extTab", "plugins"]) { Self.text($0, "docs-pack 1.2.0") } }
+    @MainActor func testExtHooksLight() throws { try page("exthooks", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { Self.text($0, "Matches Bash") } }
+    @MainActor func testExtSkillsLight() throws { try page("extskills", "light", ["-openPage", "extensions", "-extTab", "skills"]) { Self.text($0, "Written by agents") } }
     /// A goal's detail: what done looks like, the progress log, subgoals.
     @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.

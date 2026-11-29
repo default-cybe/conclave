@@ -168,6 +168,7 @@ struct SidebarView: View {
                 Button("Routines", systemImage: "clock.arrow.circlepath") { page = .routines }
                 Button("Goals", systemImage: "flag") { page = .goals }
                 Button("Memory", systemImage: "brain") { page = .memory }
+                Button("Extensions", systemImage: "puzzlepiece.extension") { page = .extensions }
                 Button("Map", systemImage: "map") { page = .map }
                 Button("Files", systemImage: "folder") { page = .files }
                 // also here for someone who turned Canvas mode off, as the web's More

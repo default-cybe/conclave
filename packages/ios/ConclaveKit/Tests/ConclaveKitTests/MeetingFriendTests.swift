@@ -214,4 +214,26 @@ struct MeetingFriendTests {
         #expect(FriendWords.state(list[3]).0 == "Not reached")
         #expect(FriendWords.linkOK("conclave://friend?fp=ab&url=x") && !FriendWords.linkOK("https://x"))
     }
+
+    @Test func extensions() throws {
+        let mcp = try JSONDecoder().decode([McpServer].self, from: Data(#"""
+        [{"name":"github","status":"connected","tools":49},
+         {"name":"notion","status":"failed","error":"401"},
+         {"name":"c7","status":"connected","tools":1,"origin":"plugin","plugin":"docs"},
+         {"name":"off","status":"disabled"}]
+        """#.utf8))
+        #expect(ExtensionWords.mcpLine(mcp[0]) == "Connected, 49 tools")
+        #expect(ExtensionWords.mcpLine(mcp[1]) == "Failed: 401")
+        #expect(ExtensionWords.mcpLine(mcp[2]) == "Connected, 1 tool, from docs")
+        #expect(!mcp[3].enabled && mcp[0].enabled)
+        let p = try JSONDecoder().decode([PluginInfo].self, from: Data(#"[{"name":"d","manifest":{"name":"d","description":"Docs","version":"2"},"enabled":false}]"#.utf8))
+        #expect(p[0].description == "Docs" && p[0].version == "2" && !p[0].enabled && p[0].hooksEnabled)
+        let h = try JSONDecoder().decode(HooksOverview.self, from: Data(#"{"events":[{"event":"Stop","groups":[]},{"event":"PreToolUse","groups":[{"matcher":"Bash","source":{"scope":"user"},"hooks":[{"type":"command","command":"g.sh"}]}]}]}"#.utf8))
+        let used = ExtensionWords.usedEvents(h)
+        #expect(used.map(\.event) == ["PreToolUse"])
+        #expect(used[0].groups[0].source == "user" && used[0].groups[0].hooks[0].what == "g.sh")
+        let split = ExtensionWords.splitCommand("npx -y  pkg")
+        #expect(split?.0 == "npx" && split?.1 == ["-y", "pkg"])
+        #expect(ExtensionWords.splitCommand("  ") == nil)
+    }
 }
