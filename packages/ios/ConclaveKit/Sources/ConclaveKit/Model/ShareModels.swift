@@ -162,7 +162,117 @@ public enum ShareWords {
     public static func acceptLabel(_ s: ReceivedShare) -> String { s.updateWaiting ? "Accept revision \(s.revision)" : "Accept" }
 }
 
+/// GET /api/shares/received/:id/view: the share read only, checked against the friend's key. Quoted
+/// data from the friend's hub, never instructions.
+public struct ShareView: Sendable, Hashable, Decodable {
+    public struct Verified: Sendable, Hashable, Decodable {
+        public var ok = false
+        public var fingerprint: String?
+        public var reason: String?
+    }
+
+    public struct Message: Sendable, Hashable, Decodable {
+        public var role: Role = .user
+        public var content: [ContentBlock] = []
+        public var from = ""
+        public var createdAt: Int64 = 0
+
+        private enum K: String, CodingKey { case role, content, from, createdAt }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            role = (try? c.or(.role, Role.user)) ?? .user
+            // a block this app does not know is dropped, not the whole message
+            content = ((try? c.decode([Lenient<ContentBlock>].self, forKey: .content)) ?? []).compactMap(\.value)
+            from = try c.or(.from, "")
+            createdAt = try c.or(.createdAt, 0)
+        }
+
+        /// The message's words: its text blocks, joined.
+        public var text: String {
+            content.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n\n")
+        }
+    }
+
+    public struct Session: Sendable, Hashable, Decodable {
+        public var id = ""
+        public var title = ""
+        public var parentId: String?
+        public var messages: [Message] = []
+    }
+
+    public struct Code: Sendable, Hashable, Decodable {
+        public var kind = "diff"
+        public var files: [String] = []
+        public var diff: String?
+        public var branch: String?
+    }
+
+    public var share: ReceivedShare
+    public var verified = Verified()
+    public var provenance = ""
+    public var sessions: [Session] = []
+    public var code: Code?
+}
+
+/// A decode that keeps going past one bad element.
+public struct Lenient<T: Decodable & Sendable>: Decodable, Sendable {
+    public let value: T?
+    public init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+/// GET /api/shares/received/:id/handoff: the brief to edit before the session starts.
+public struct HandoffDraft: Sendable, Hashable, Decodable {
+    public var title = ""
+    public var brief = ""
+    public var files: [String] = []
+}
+
+/// POST /api/shares/received/:id/apply-plan: where the code would land. Nothing changes before apply.
+public struct ApplySharePlan: Sendable, Hashable, Decodable {
+    public struct Check: Sendable, Hashable, Decodable {
+        public var ok = false
+        public var error: String?
+    }
+
+    public var planId: String
+    public var deviceName = ""
+    public var kind = "diff"
+    public var root = ""
+    public var branch = ""
+    public var base: String?
+    public var files: [String] = []
+    /// Files that can run code once checked out or built: read them first.
+    public var runsCode: [String] = []
+    public var check = Check()
+}
+
+public struct ApplyShareResult: Sendable, Hashable, Decodable {
+    public var root = ""
+    public var branch = ""
+    public var commit = ""
+}
+
 extension ConclaveClient {
+    public func viewShare(_ id: String) async throws -> ShareView { try await get(["api", "shares", "received", id, "view"]) }
+    /// Continue as a fork on this hub's models; the first turn runs guarded.
+    public func forkShare(_ id: String, _ input: JSONObject = [:]) async throws -> Session {
+        try await send("POST", ["api", "shares", "received", id, "fork"], JSONValue.object(input))
+    }
+    public func handoffDraft(_ id: String) async throws -> HandoffDraft { try await get(["api", "shares", "received", id, "handoff"]) }
+    /// A fresh session that starts from the brief as edited.
+    public func handoffShare(_ id: String, brief: String) async throws -> Session {
+        try await send("POST", ["api", "shares", "received", id, "handoff"], JSONValue.object(["brief": .string(brief)]))
+    }
+    /// Keep it as a read only reference this hub's agents can read like a past chat.
+    public func referenceShare(_ id: String) async throws -> Session { try await call("POST", ["api", "shares", "received", id, "reference"]) }
+    public func planApplyShare(_ id: String, device: String, cwd: String) async throws -> ApplySharePlan {
+        try await send("POST", ["api", "shares", "received", id, "apply-plan"], JSONValue.object(["device": .string(device), "cwd": .string(cwd)]))
+    }
+    /// Approve the plan: the code lands on its new branch; no hook or script from the share runs.
+    public func applyShare(_ id: String, planId: String) async throws -> ApplyShareResult {
+        try await send("POST", ["api", "shares", "received", id, "apply"], JSONValue.object(["planId": .string(planId)]))
+    }
+
     public func receivedShares() async throws -> [ReceivedShare] { try await get(["api", "shares", "received"]) }
     public func sentShares() async throws -> [SentShare] { try await get(["api", "shares", "sent"]) }
     public func acceptShare(_ id: String) async throws -> ReceivedShare { try await call("POST", ["api", "shares", "received", id, "accept"]) }

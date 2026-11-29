@@ -13,6 +13,8 @@ struct SharesView: View {
     @State private var line: String?
     @State private var error: String?
     @State private var unsending: SentShare?
+    /// An accepted share, opened: read it, fork it, hand it off, keep it, apply its code.
+    @State private var opened: ReceivedShare?
 
     var body: some View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -39,6 +41,16 @@ struct SharesView: View {
         .confirmationDialog("Unsend this share?", isPresented: Binding(get: { unsending != nil }, set: { if !$0 { unsending = nil } }), titleVisibility: .visible, presenting: unsending) { s in
             Button("Unsend", role: .destructive) { Task { await run(s.id, "Unsent. Their hubs are asked to delete their copies.") { _ = try await hub.client.unsendShare(s.id) } } }
         } message: { _ in Text("Each friend's hub is asked to delete its copy. Forks and handoffs they made stay theirs.") }
+        .sheet(item: $opened) { s in ReceivedShareSheet(hub: hub, share: s, open: open) }
+        .task {
+            #if DEBUG
+            // CI shots: `-openShare <id>` opens that share once the list is in
+            if let id = UserDefaults.standard.string(forKey: "openShare") {
+                await load()
+                opened = received?.first { $0.id == id }
+            }
+            #endif
+        }
     }
 
     private func receivedRow(_ s: ReceivedShare, _ now: Int64) -> some View {
@@ -52,12 +64,17 @@ struct SharesView: View {
             Text("From \(s.friendName). \(ShareWords.summary(s.kind, s.summary)).").font(.sans(12.5)).foregroundStyle(Tone.fg3)
             if let note = s.note, !note.isEmpty { Text("“\(note)”").font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
             if let more = w.2 { Text(more).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
-            if ShareWords.waiting(s) || s.state == "declined" {
+            if s.state == "accepted", !s.updateWaiting {
+                Button("Open") { opened = s }.buttonStyle(CVButton(look: .outline, height: 32))
+            } else if ShareWords.waiting(s) || s.state == "declined" {
                 HStack(spacing: 8) {
                     Button(busy == s.id ? "Fetching" : ShareWords.acceptLabel(s)) {
-                        Task { await run(s.id, "Accepted. Open it on the web to read it or continue it.") { _ = try await hub.client.acceptShare(s.id) } }
+                        Task { await run(s.id, "Accepted. Open it to read it or continue it.") { _ = try await hub.client.acceptShare(s.id) } }
                     }
                     .buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy != nil)
+                    if s.state == "accepted" {
+                        Button("Open") { opened = s }.buttonStyle(CVButton(look: .outline, height: 32))
+                    }
                     if s.state == "offered" {
                         Button("Decline") { Task { await run(s.id, "Declined. \(s.friendName)'s hub is not told.") { _ = try await hub.client.declineShare(s.id) } } }
                             .buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy != nil)

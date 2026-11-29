@@ -242,6 +242,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testWebSearchDark() throws { try page("websearch", "dark", ["-openPage", "websearch"]) { Self.text($0, "out of credit") } }
     @MainActor func testAppsLight() throws { try page("apps", "light", ["-openPage", "apps"]) { Self.text($0, "chatgpt.com") } }
     @MainActor func testSharesLight() throws { try page("shares", "light", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
+    @MainActor func testShareOpenLight() throws { try page("shareopen", "light", ["-openPage", "shares", "-openShare", "rs2"]) { Self.text($0, "Continue as a fork") } }
     @MainActor func testSharesDark() throws { try page("shares", "dark", ["-openPage", "shares"]) { Self.text($0, "Fix flaky auth test") } }
     @MainActor func testSignedInLight() throws { try settingsAt("signedin", "light", "Pixel 8") }
     /// Settings scrolled to the GitHub, Logs and Browser rows (the last of the v0.4.112 hub rows).

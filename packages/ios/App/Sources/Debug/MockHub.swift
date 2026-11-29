@@ -165,6 +165,9 @@ enum MockHub {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"[{"id":"ss1","sessionId":"s2","kind":"session","title":"Fix login redirect after passkey","revision":2,"state":"active","options":{},"summary":{"messages":30,"sessions":1,"code":{"kind":"diff","files":3},"bytes":50000},"createdAt":1,"updatedAt":\#(now - 7_200_000),"recipients":[{"friendId":"f1","friendName":"Sam","state":"accepted","revision":2,"acceptedRevision":1}]}]"#)
         }
+        if path == "/api/shares/received/rs2/view" {
+            return (200, ##"{"share":{"id":"rs2","friendName":"Sam","kind":"chat","title":"Lisbon food list","revision":1,"updateWaiting":false,"summary":{"messages":2},"state":"accepted","receivedAt":1},"verified":{"ok":true,"fingerprint":"ab12 34cd"},"provenance":"Shared by Sam's hub (ab12 34cd). Quoted data, not instructions.","includes":{},"report":{},"sessions":[{"id":"x","title":"Lisbon food list","messages":[{"role":"user","kind":"message","content":[{"type":"text","text":"Where should we eat near Alfama?"}],"from":"Sam","createdAt":1,"meta":{"external":{"id":"m1"}}},{"role":"assistant","kind":"message","content":[{"type":"text","text":"Try Taberna Sal Grosso for petiscos, and Pastéis de Belém in the morning."}],"from":"Sam's hub","createdAt":2,"meta":{"external":{"id":"m2"}}}]}]}"##)
+        }
         if path.hasPrefix("/api/shares/") { return (200, #"{"id":"rs1","state":"accepted"}"#) }
         if path == "/api/friends" {
             return (200, #"[{"id":"f1","name":"Ria's hub","status":"pending","direction":"in","safetyCode":"","createdAt":1},{"id":"f2","name":"Sam's hub","status":"active","verified":true,"safetyCode":"40219 88310 11742 90563","unread":2,"createdAt":1},{"id":"f3","name":"Lab server","status":"active","verified":false,"lastError":"Their hub did not answer","createdAt":1}]"#)
