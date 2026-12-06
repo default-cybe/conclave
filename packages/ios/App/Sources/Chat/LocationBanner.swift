@@ -46,9 +46,13 @@ struct LocationBanner: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(Locations.line(l)).font(.sans(13.5)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
                 if let note { Text(note).font(.sans(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
-                // the buttons sit in a row, and stack on a phone too narrow for them
+                // the buttons sit in a row, then two rows, and stack on a phone too narrow for that
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { buttons(actions, l) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) { buttons(Array(actions.prefix(2)), l) }
+                        HStack(spacing: 8) { buttons(Array(actions.dropFirst(2)), l, from: 2) }
+                    }
                     VStack(alignment: .leading, spacing: 6) { buttons(actions, l) }
                 }
             }
@@ -63,10 +67,10 @@ struct LocationBanner: View {
         }
     }
 
-    @ViewBuilder private func buttons(_ actions: [Locations.Action], _ l: SessionLocation) -> some View {
+    @ViewBuilder private func buttons(_ actions: [Locations.Action], _ l: SessionLocation, from: Int = 0) -> some View {
         ForEach(Array(actions.enumerated()), id: \.element) { i, a in
             Button(busy != nil && pressed == a ? (busy ?? "") : Locations.label(a, l)) { act(a, l) }
-                .buttonStyle(CVButton(look: i == 0 ? .solid : a.hides ? .quiet : .outline, height: 32))
+                .buttonStyle(CVButton(look: i + from == 0 ? .solid : a.hides ? .quiet : .outline, height: 32))
                 .disabled(busy != nil && !a.hides)
         }
     }
