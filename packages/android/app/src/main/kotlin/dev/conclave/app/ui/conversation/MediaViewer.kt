@@ -300,7 +300,7 @@ private fun ViewerPage(item: ViewerItem, active: Boolean, onZoom: (Boolean) -> U
                 MediaKind.SVG -> SvgPage(s.bytes, name)
                 MediaKind.VIDEO -> VideoPage(item, s.bytes, name, active)
                 MediaKind.PDF -> PdfPage(item, s.bytes, name)
-                MediaKind.TEXT -> TextPage(s.bytes)
+                MediaKind.TEXT -> TextPage(s.bytes, item.card)
                 null -> Message("This file cannot be shown here. Use Open with in the menu.")
             }
         }
@@ -538,7 +538,7 @@ private fun PdfPage(item: ViewerItem, bytes: ByteArray, name: String) {
 
 /** Text or code: monospace in the app's CodeBox, scrolling both ways; the first Media.TEXT_MAX bytes of a bigger file. */
 @Composable
-private fun TextPage(bytes: ByteArray) {
+private fun TextPage(bytes: ByteArray, card: FileCardData) {
     val text by produceState<String?>(null, bytes) {
         value = withContext(Dispatchers.Default) {
             if (bytes.size <= Media.TEXT_MAX) bytes.decodeToString()
@@ -546,7 +546,24 @@ private fun TextPage(bytes: ByteArray) {
         }
     }
     val t = text ?: return CircularProgressIndicator(color = Color.White)
+    val markdown = Media.isMarkdown(card.mediaType, card.name)
+    // a markdown file opens rendered; Source shows its text
+    var source by remember(card.toolUseId) { mutableStateOf(false) }
+    val (wrap, setWrap) = rememberWrap(card.name.substringAfterLast('.', ""))
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = BarHeight).verticalScroll(rememberScrollState()).padding(12.dp)) {
-        CodeBox(t)
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            if (markdown) {
+                androidx.compose.material3.TextButton(onClick = { source = !source }) {
+                    Text(if (source) "Show rendered" else "Show source", color = Color.White)
+                }
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            if (!markdown || source) WrapIconButton(wrap, setWrap, tint = Color.White.copy(alpha = 0.7f))
+        }
+        if (markdown && !source) {
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(5.dp), modifier = Modifier.fillMaxWidth()) {
+                dev.conclave.app.ui.common.MarkdownText(t, Modifier.padding(16.dp))
+            }
+        } else CodeBox(t, wrap = wrap)
     }
 }

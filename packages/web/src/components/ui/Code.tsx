@@ -4,10 +4,11 @@
  * r-2, mono 12.5/1.6. Inside the approval card pass `bare` (fill, no border).
  */
 import { Fragment, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, WrapText } from 'lucide-react';
 import { cn, diffSpan, parseDiff, type DiffFile, type DiffLine } from '@/lib/text';
 import { useCopy, useIsMobile } from '@/lib/hooks';
-import { highlight, langFromPath } from '@/lib/highlight';
+import { highlight, htmlLines, langFromPath } from '@/lib/highlight';
+import { setWrap, useWrapChoice, wrapKind, wraps } from '@/lib/wrap';
 import { Swap } from '../motion/Swap';
 import { Button } from './Button';
 import { Textarea } from './Field';
@@ -32,11 +33,33 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
   );
 }
 
+/** Wrap long lines or scroll them: pressed while it wraps. The choice is kept per kind (lib/wrap.ts). */
+function WrapButton({ on, onClick, className }: { on: boolean; onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      aria-label="Wrap lines"
+      title={on ? 'Wrap on: long lines wrap' : 'Wrap off: long lines scroll'}
+      className={cn('grid size-6 shrink-0 place-items-center rounded-[var(--r-1)] transition-colors hover:bg-hover hover:text-fg coarse:size-11', on ? 'text-fg' : 'text-fg-3', className)}
+    >
+      <WrapText className="size-3.5" strokeWidth={1.75} />
+    </button>
+  );
+}
+
+/** Classes of a block's lines when they wrap: long unbroken strings (a URL, a hash) break too. */
+export const WRAP = 'whitespace-pre-wrap [overflow-wrap:anywhere]';
+
 /**
  * A code block. With `lang` or `copy` it gets a header line inside the box:
- * the language word in meta fg-3 and a Copy button (on hover and focus on
- * desktop, always on phones). `shell` prefixes lines with a $ in fg-4 that
- * is not copied.
+ * the language word in meta fg-3, Wrap and a Copy button (on hover and focus
+ * on desktop, always on phones). Prose (text, markdown, a letter) wraps by
+ * default and code scrolls, until the owner picks otherwise (lib/wrap.ts);
+ * a `wrap` given by the caller is fixed and has no button. `lineNumbers`
+ * puts a number gutter beside each line (the file viewer). `shell` prefixes
+ * lines with a $ in fg-4 that is not copied.
  */
 export function CodeBlock({
   code,
@@ -47,6 +70,7 @@ export function CodeBlock({
   bare,
   maxLines,
   wrap,
+  lineNumbers,
   className,
   title,
 }: {
@@ -59,8 +83,10 @@ export function CodeBlock({
   bare?: boolean;
   /** Collapse to this many lines with "Show all N lines". */
   maxLines?: number;
-  /** Wrap long lines instead of scrolling. */
+  /** Wrap long lines instead of scrolling, fixed (no Wrap button). Left out: the owner's choice for prose or code. */
   wrap?: boolean;
+  /** A line number beside each line. */
+  lineNumbers?: boolean;
   className?: string;
   /** Replaces the language word in the header. */
   title?: ReactNode;
@@ -71,18 +97,32 @@ export function CodeBlock({
   const shown = long ? lines.slice(0, maxLines).join('\n') : lines.join('\n');
   const html = useMemo(() => (shell || !closed ? null : highlight(shown, lang)), [shown, lang, shell, closed]);
   const mobile = useIsMobile();
+  const kind = wrapKind(lang);
+  const choice = useWrapChoice();
+  const toggles = wrap === undefined && !shell;
+  const wrapped = wrap ?? wraps(choice, kind);
+  const tools = toggles || copy;
   // phones always get the header line, so the 44px Copy button never sits on top of the first line
-  const header = !!(lang || title) || (copy && mobile);
+  const header = !!(lang || title) || (tools && mobile);
+  const buttons = (
+    <>
+      {toggles && <WrapButton on={wrapped} onClick={() => setWrap(kind, !wrapped)} className="reveal-code opacity-0 focus-visible:opacity-100 coarse:opacity-100" />}
+      {copy && <CopyButton text={code} className="reveal-code opacity-0 focus-visible:opacity-100 coarse:opacity-100" />}
+    </>
+  );
+  const numbered = lineNumbers && !shell;
   return (
-    <div data-hover="code" className={cn('relative', BOX, !bare && 'border border-rule', className)}>
+    <div data-hover="code" data-wrap={wrapped ? '' : undefined} className={cn('relative', BOX, !bare && 'border border-rule', className)}>
       {header && (
         <div className="flex h-8 items-center justify-between pr-1.5 pl-3 coarse:h-11 coarse:pr-0">
           <span className="font-sans text-[12px] font-normal tracking-normal text-fg-3">{title ?? lang ?? ''}</span>
-          {copy && <CopyButton text={code} className="reveal-code opacity-0 focus-visible:opacity-100 coarse:opacity-100" />}
+          {tools && <span className="flex items-center gap-0.5">{buttons}</span>}
         </div>
       )}
-      <pre className={cn('m-0 overflow-x-auto px-3 pb-2.5', !header && 'pt-2.5', wrap && 'break-words whitespace-pre-wrap')}>
-        {shell ? (
+      <pre className={cn('m-0 overflow-x-auto px-3 pb-2.5', !header && 'pt-2.5', wrapped && WRAP)}>
+        {numbered ? (
+          <Numbered html={html} text={shown} />
+        ) : shell ? (
           shown.split('\n').map((l, i) => (
             <div key={i}>
               <span className="text-fg-4 select-none">$ </span>
@@ -100,8 +140,26 @@ export function CodeBlock({
           Show all {lines.length} lines
         </button>
       )}
-      {!header && copy && <CopyButton text={code} className="absolute top-1.5 right-1.5 bg-sunk reveal-code opacity-0 focus-visible:opacity-100 coarse:opacity-100" />}
+      {!header && tools && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-[var(--r-1)] bg-sunk">{buttons}</span>}
     </div>
+  );
+}
+
+/** Lines in rows beside their numbers (fg-4, not selected with the code); a wrapped line keeps one number. */
+function Numbered({ html, text }: { html: string | null; text: string }) {
+  const rows = html !== null ? htmlLines(html) : text.split('\n');
+  const w = `${String(rows.length).length + 1}ch`;
+  return (
+    <code className={html !== null ? 'hljs block' : 'block'}>
+      {rows.map((r, i) => (
+        <span key={i} className="flex">
+          <span aria-hidden className="shrink-0 pr-3 text-right text-fg-4 select-none" style={{ width: w }}>
+            {i + 1}
+          </span>
+          {html !== null ? <span className="min-w-0 flex-1" dangerouslySetInnerHTML={{ __html: r || ' ' }} /> : <span className="min-w-0 flex-1">{r || ' '}</span>}
+        </span>
+      ))}
+    </code>
   );
 }
 

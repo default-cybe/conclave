@@ -171,7 +171,7 @@ function Folded() {
           <Mark size={20} />
         </Link>
       </div>
-      {/* the modes one click away while the strip is all there is (a file open in Canvas folds the sidebar) */}
+      {/* the modes one click away while the strip is all there is */}
       <ModeSwitch compact vertical className="mb-1" />
       <Tooltip content={`Open the sidebar (${MOD} \\)`} side="right">
         <button type="button" aria-label="Open the sidebar" onClick={() => setRailOpen(true)} className={icon}>

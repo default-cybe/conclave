@@ -66,6 +66,9 @@ data class AppSettings(
     val switchBrief: Boolean = false,
     /** Appearance, "Show pictures from tools in the transcript": a tool's screenshots as thumbnails under its row, on this phone. */
     val toolPictures: Boolean = Media.TOOL_PICTURES_DEFAULT,
+    /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
+    val wrapProse: Boolean? = null,
+    val wrapCode: Boolean? = null,
 )
 
 /** A new chat's model and switches (CHAT-AND-MOTION 2.5). Null model: the hub's default. */
@@ -146,6 +149,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val updateAtStartup = booleanPreferencesKey("update_at_startup")
         val switchBrief = booleanPreferencesKey("switch_brief")
         val toolPictures = booleanPreferencesKey("tool_pictures")
+        val wrapProse = booleanPreferencesKey("wrap_prose")
+        val wrapCode = booleanPreferencesKey("wrap_code")
     }
 
     /** Code's device pick and its folder's device, from picks of any version (Start.savedPlace). */
@@ -192,6 +197,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         updateAtStartup = p[Keys.updateAtStartup] ?: true,
         switchBrief = p[Keys.switchBrief] ?: false,
         toolPictures = p[Keys.toolPictures] ?: Media.TOOL_PICTURES_DEFAULT,
+        wrapProse = p[Keys.wrapProse],
+        wrapCode = p[Keys.wrapCode],
     )
 
     /** Null until the first read finishes. */
@@ -249,6 +256,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setUpdateAtStartup(on: Boolean) = edit { it[Keys.updateAtStartup] = on }
     suspend fun setSwitchBrief(on: Boolean) = edit { it[Keys.switchBrief] = on }
     suspend fun setToolPictures(on: Boolean) = edit { it[Keys.toolPictures] = on }
+    suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->
         if (d.model != null) p[Keys.chatModel] = d.model else p.remove(Keys.chatModel)

@@ -39,7 +39,7 @@ import { QuestionCard } from '@/components/inbox/QuestionCard';
 import { Checkbox } from '@/components/ui/Field';
 import { CodeBlock, Diff } from '@/components/ui/Code';
 import { commentTo } from './CommentTray';
-import { fillDirection, grow, idleDirection, mountedRange, partsOf, sticks, unitIndexOf, WINDOW, type Span } from './window';
+import { fillDirection, followSends, grow, idleDirection, mountedRange, partsOf, sticks, unitIndexOf, WINDOW, type Span } from './window';
 import { ConfirmDialog, MenuList, Popover, Sheet } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { ModelList } from '@/components/pickers/ModelPicker';
@@ -165,6 +165,17 @@ export function PhoneTranscript({ session }: { session: Session }) {
   }, [session.id, loaded]);
 
   const lastTop = useRef(0);
+  // a send pins the log again, wherever you had scrolled: the reply comes into view and is followed
+  useEffect(
+    () =>
+      followSends(session.id, () => {
+        stick.current = true;
+        setAtBottom(true);
+        lastTop.current = 0;
+        if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+      }),
+    [session.id],
+  );
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;

@@ -371,7 +371,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
 
 /** Monospace block with horizontal scroll, for tool input and output. */
 @Composable
-fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, wrap: Boolean = false) {
     val extra = LocalExtraColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -379,8 +379,8 @@ fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX
         shape = RoundedCornerShape(5.dp),
         border = BorderStroke(1.dp, Conclave.colors.rule),
     ) {
-        Box(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
-            Text(text, style = CodeStyle, maxLines = maxLines, overflow = TextOverflow.Clip, softWrap = false)
+        Box((if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())).padding(10.dp)) {
+            Text(text, style = CodeStyle, maxLines = maxLines, overflow = TextOverflow.Clip, softWrap = wrap)
         }
     }
 }
