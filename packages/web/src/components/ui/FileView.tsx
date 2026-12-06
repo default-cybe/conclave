@@ -67,7 +67,7 @@ export function parseCsv(text: string, sep = ','): string[][] {
 /** Most rows a CSV table draws; the rest is a Download away. */
 const CSV_ROWS = 2000;
 
-const PANEL = 'min-h-full rounded-[var(--r-2)] border border-rule bg-raise text-fg';
+const PANEL = 'rounded-[var(--r-2)] border border-rule bg-raise text-fg';
 
 function CsvTable({ text, tab }: { text: string; tab: boolean }) {
   const rows = useMemo(() => parseCsv(text, tab ? '\t' : ','), [text, tab]);

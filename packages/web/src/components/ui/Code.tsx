@@ -153,7 +153,8 @@ function Numbered({ html, text }: { html: string | null; text: string }) {
     <code className={html !== null ? 'hljs block' : 'block'}>
       {rows.map((r, i) => (
         <span key={i} className="flex">
-          <span aria-hidden className="shrink-0 pr-3 text-right text-fg-4 select-none" style={{ width: w }}>
+          {/* box-content: the width is the digits, the padding comes on top; nowrap: Wrap never breaks a number */}
+          <span aria-hidden className="box-content shrink-0 pr-3 text-right whitespace-nowrap text-fg-4 select-none [overflow-wrap:normal]" style={{ width: w }}>
             {i + 1}
           </span>
           {html !== null ? <span className="min-w-0 flex-1" dangerouslySetInnerHTML={{ __html: r || ' ' }} /> : <span className="min-w-0 flex-1">{r || ' '}</span>}

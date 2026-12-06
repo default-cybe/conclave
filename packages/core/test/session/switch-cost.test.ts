@@ -9,7 +9,7 @@
  * switched to Sonnet 5.5, with prices from the Claude pricing page of
  * 2026-10-22.
  */
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { clearLiteLLMData, lookupModel } from '../../src/providers/catalog';
 import {
   askOnceUsd,
@@ -30,6 +30,8 @@ import type { ContentBlock, Message } from '../../src/types';
 
 // the worked example uses the shipped catalog: a LiteLLM overlay another test in the same process loaded would change the prices
 clearLiteLLMData();
+// again before each test: a refresh another file started may finish while this one runs
+beforeEach(clearLiteLLMData);
 const opus = lookupModel('anthropic', 'claude-opus-5-5');
 const sonnet = lookupModel('anthropic', 'claude-sonnet-5-5');
 const haiku = lookupModel('anthropic', 'claude-haiku-5-5');
