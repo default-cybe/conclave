@@ -80,6 +80,8 @@ struct SidebarView: View {
                             SideRow(item: item, on: page == nil && selection == item.id, m: m) {
                                 withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { selection = item.id }
                             }
+                            // iPad: drag a row out to the screen's edge for a window on that chat
+                            .modifier(DragOut(id: item.id))
                             .contextMenu {
                                 if let s = hub.session(item.id) {
                                     SessionMenu(hub: hub, session: s, sheets: sheets) { id in
@@ -743,4 +745,17 @@ private struct ConnectionLine: View {
 struct SideProject: Identifiable {
     let id: String
     let name: String
+}
+
+/// iPad only: a row dragged to the screen's edge opens a window on that chat. A phone keeps the
+/// long press for the session menu.
+struct DragOut: ViewModifier {
+    let id: String
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.onDrag { ChatWindow.provider(id) }
+        } else {
+            content
+        }
+    }
 }

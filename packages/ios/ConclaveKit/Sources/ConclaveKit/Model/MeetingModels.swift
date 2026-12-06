@@ -1,7 +1,7 @@
 import Foundation
 
-// Meetings (core meeting/wire.ts; Android model/Meetings.kt and logic/Meetings.kt). The phone and
-// iPad never listen: no segments or answers here. Status and prep state stay strings.
+// Meetings (core meeting/wire.ts; Android model/Meetings.kt and logic/Meetings.kt). Listening,
+// segments and answers are in Logic/MeetingListen.swift. Status and prep state stay strings.
 
 public struct PrepProgress: Sendable, Hashable, Decodable {
     public var phase = ""

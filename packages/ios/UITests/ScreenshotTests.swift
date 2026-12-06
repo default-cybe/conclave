@@ -651,6 +651,21 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "Keep mine")
         }
     }
+    /// A live meeting another app listens to: its answers, the newest still streaming, and Answer now.
+    @MainActor func testMeetingLiveLight() throws {
+        try page("meetinglive", "light", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Standup with Maya")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "Is the demo ready for Friday?")
+        }
+    }
+    @MainActor func testMeetingLiveDark() throws {
+        try page("meetinglive", "dark", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Standup with Maya")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "Is the demo ready for Friday?")
+        }
+    }
     /// The Steering tab: presets, the text, answer length, Answers from.
     @MainActor func testMeetingSteeringLight() throws {
         try page("meetingsteering", "light", ["-openPage", "meetings"]) { app in

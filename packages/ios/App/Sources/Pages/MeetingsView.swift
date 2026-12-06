@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Meetings (Android MeetingsScreen, web features/meeting): Now, Upcoming and Past with the
 /// countdown, status and prep words. A meeting opens its notes once it ended, with Save to memory
-/// and Open as chat; New schedules one (or prepares it now). Listening stays on a computer.
+/// and Open as chat; New schedules one (or prepares it now). A meeting can listen on this device
+/// (MeetingLivePanel), and a live one shows its answers wherever it listens.
 struct MeetingsView: View {
     let hub: HubModel
     let open: (String) -> Void
@@ -133,8 +134,8 @@ private struct MeetingSheet: View {
                             .buttonStyle(CVButton(look: .outline, height: 34)).accessibilityIdentifier("meeting-open-chat")
                         }
                         if let notes { MarkdownView(blocks: MarkdownBlocks.parse(notes)) } else { LoadingLine() }
-                    } else if ahead {
-                        Text("Start it on a computer: the hub listens there and answers while it runs.").font(.sans(13)).foregroundStyle(Tone.fg3)
+                    } else if meeting.status != "failed", meeting.status != "ending" {
+                        MeetingLivePanel(hub: hub, meeting: $meeting)
                     }
                     MeetingPrepPanel(hub: hub, meeting: meeting, ahead: ahead)
                 }

@@ -46,7 +46,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Conclave
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_NSCameraUsageDescription: "Conclave uses the camera to scan your hub's pairing QR code and to take photos you send in a chat."
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Conclave listens after you tap the mic in a chat and types what you say."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Conclave listens after you tap the mic in a chat and types what you say, or after you tap Listen on this device in a meeting."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Conclave turns what you say into text for your message, on this device when it can."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Conclave asks for Face ID when Lock with Face ID is on in Settings."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Conclave saves pictures from your chats to Photos when you tap the download icon."
@@ -58,6 +58,8 @@ targets:
         # one chat per window on iPad (Stage Manager, Split View)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
+        # a sidebar row dragged out opens a window on that chat (ConclaveApp ChatWindow)
+        NSUserActivityTypes: [dev.conclave.app.chat]
         CFBundleURLTypes:
           - CFBundleURLName: dev.conclave.app
             CFBundleURLSchemes: [conclave]

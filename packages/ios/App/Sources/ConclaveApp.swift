@@ -15,6 +15,9 @@ struct ConclaveApp: App {
         WindowGroup { root(nil) }
         // "Open in new window": a window that starts on that chat, then keeps its own selection
         WindowGroup(for: String.self) { $id in root(id) }
+        // a sidebar row dragged out on iPad: the drop carries ChatWindow.provider's chat id
+        WindowGroup(id: ChatWindow.type) { DraggedWindow { root($0) } }
+            .handlesExternalEvents(matching: [ChatWindow.type])
     }
 
     private func root(_ chat: String?) -> some View {
@@ -44,6 +47,30 @@ struct ConclaveApp: App {
         if ProcessInfo.processInfo.arguments.contains("-mockInvite") { return MockHub.inviteModel() }
         #endif
         return AppModel(store: KeychainStore())
+    }
+}
+
+/// Drag a chat out to a new window (iPadOS): an NSUserActivity aimed at the dragged-window scene.
+enum ChatWindow {
+    static let type = "dev.conclave.app.chat"
+
+    static func provider(_ id: String) -> NSItemProvider {
+        let a = NSUserActivity(activityType: type)
+        a.targetContentIdentifier = type
+        a.userInfo = ["id": id]
+        a.title = "Chat"
+        return NSItemProvider(object: a)
+    }
+}
+
+/// The scene a dragged row opens: its chat once the activity arrives.
+private struct DraggedWindow<Content: View>: View {
+    @ViewBuilder let content: (String?) -> Content
+    @State private var id: String?
+
+    var body: some View {
+        content(id).id(id)
+            .onContinueUserActivity(ChatWindow.type) { id = $0.userInfo?["id"] as? String }
     }
 }
 

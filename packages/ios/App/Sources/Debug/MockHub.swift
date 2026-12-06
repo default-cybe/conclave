@@ -85,6 +85,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "s4" { return (200, mapsMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -193,7 +194,7 @@ enum MockHub {
         }
         if path == "/api/meetings" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
-            return (200, #"{"meetings":[{"id":"mt1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","steering":"What changed, what is blocked, what I need.","steeringPreset":"status"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
+            return (200, #"{"meetings":[{"id":"mt0","sessionId":"smt","title":"Standup with Maya","status":"live","createdAt":1,"startedAt":\#(n - 600_000),"audioClientId":"cli_desktop","prepState":"done"},{"id":"mt1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","steering":"What changed, what is blocked, what I need.","steeringPreset":"status"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
         }
         if path == "/api/meetings/presets" {
             return (200, #"{"presets":[{"id":"defence","label":"Defence / viva","text":"Lead with the claim, then the proof."},{"id":"status","label":"Status update","text":"What changed, what is blocked, what I need."},{"id":"interview","label":"Interview","text":"Situation, what I did, the result."},{"id":"demo","label":"Demo","text":"Say what they see, then why it matters."}]}"#)
@@ -209,6 +210,12 @@ enum MockHub {
             // ### delimiters: the Markdown headings put "## inside the string
             return (200, ###"{"state":"done","draft":"## Where it stands\n\n- Verifier proves 41 of 50 findings.\n- Demo flow runs end to end.\n\n## Likely questions\n\n- Why 9 unproven? Two need a target build.","edited":"## Where it stands\n\n- Verifier proves 38 of 50 findings.\n\n## Weak spots\n\n- The demo needs the staging hub.","at":\###(n - 600_000),"editedAt":\###(n - 7_200_000),"sources":{"sessions":14,"chunks":30,"workflows":2,"commits":9,"files":3,"tokensIn":180000},"extra":["s1"]}"###)
         }
+        // mt0 listens on the Mac: two answers, the newest still streaming
+        if path == "/api/meetings/mt0" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"{"id":"mt0","sessionId":"smt","title":"Standup with Maya","status":"live","createdAt":1,"startedAt":\#(n - 600_000),"audioClientId":"cli_desktop","prepState":"done","segments":[],"files":[],"liveModel":{"ref":"groq/llama-4-scout"},"answers":[{"id":"a1","meetingId":"mt0","messageId":"ma1","trigger":"question","question":"Where does the verifier stand?","state":"done","createdAt":\#(n - 240_000),"model":"groq/llama-4-scout"},{"id":"a2","meetingId":"mt0","messageId":"ma2","trigger":"question","question":"Is the demo ready for Friday?","state":"streaming","createdAt":\#(n - 20_000)}]}"#)
+        }
+        if path.hasPrefix("/api/meetings/mt0/") { return (202, #"{"answerId":"a3","messageId":"ma3"}"#) }
         // ### delimiters: the Markdown heading puts "## inside the string
         if path == "/api/meetings/mt3/notes" { return (200, ###"{"summary":"","markdown":"## Decisions\n\n- Ship the verifier demo Friday.\n- Kai writes the threats section."}"###) }
         if path == "/api/maps" || path == "/api/maps/key" {
@@ -649,6 +656,12 @@ enum MockHub {
         ]
         """
     }
+
+    /// The live meeting mt0's answers (messages ma1, ma2 in session smt).
+    static let meetingMessages = #"""
+    [{"id":"ma1","sessionId":"smt","seq":1,"role":"assistant","content":[{"type":"text","text":"It proves 41 of 50 findings now. The 9 left need a target build, which I get Thursday."}]},
+     {"id":"ma2","sessionId":"smt","seq":2,"role":"assistant","content":[{"type":"text","text":"Yes. The demo runs end to end on staging; I will do one dry run Thursday"}]}]
+    """#
 
     /// s8's transcript: an SVG chart in a code block, with Preview.
     static let previewMessages = ##"""
