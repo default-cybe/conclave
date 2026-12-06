@@ -135,6 +135,8 @@ extension CardRow where Value == RowValue {
 struct Segmented<T: Hashable>: View {
     let options: [(T, String)]
     @Binding var selection: T
+    /// Names each option "<id>-<label>" for UI tests, where a bare label is not unique on screen.
+    var id: String? = nil
     @Namespace private var ns
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -158,6 +160,7 @@ struct Segmented<T: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier(id.map { "\($0)-\(label)" } ?? label)
             }
         }
         .padding(2)

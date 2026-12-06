@@ -170,6 +170,24 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMemoryDark() throws { try page("memory", "dark", ["-openPage", "memory"]) { Self.text($0, "The owner prefers pnpm") } }
     @MainActor func testUsageLight() throws { try page("usage", "light", ["-openPage", "usage"]) { Self.text($0, "Claude Max 20x") } }
     @MainActor func testUsageDark() throws { try page("usage", "dark", ["-openPage", "usage"]) { Self.text($0, "Claude Max 20x") } }
+    /// Memory > Connections with Basic Memory open: details, On, Test, Sync, Edit, Clear, Remove.
+    @MainActor func testMemoryConnectionsLight() throws {
+        try page("memoryconnections", "light", ["-openPage", "memory"]) { app in
+            let tab = app.buttons["memorytab-Connections"]
+            if tab.waitForExistence(timeout: 12) { tab.tap() }
+            let row = app.buttons["connection-bm"]
+            if row.waitForExistence(timeout: 8) { row.tap() }
+            return Self.text(app, "Sync now")
+        }
+    }
+    /// Memory > Share: the hub's MCP endpoint, its tools and the per-CLI setup.
+    @MainActor func testMemoryShareLight() throws {
+        try page("memoryshare", "light", ["-openPage", "memory"]) { app in
+            let tab = app.buttons["memorytab-Share"]
+            if tab.waitForExistence(timeout: 12) { tab.tap() }
+            return Self.text(app, "memory_search")
+        }
+    }
     /// The 14-day recap: spend and requests stacked per provider.
     @MainActor func testUsageRecapLight() throws { try usageAt("usagerecap", "light", "Last 14 days") }
     @MainActor func testUsageRecapDark() throws { try usageAt("usagerecap", "dark", "Last 14 days") }

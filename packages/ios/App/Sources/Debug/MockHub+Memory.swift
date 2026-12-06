@@ -22,6 +22,12 @@ extension MockHub {
             return (200, memoryJSON(n))
         case ("GET", "/api/usage"): return (200, memoryUsage)
         case ("GET", "/api/usage/recent"): return (200, memoryRecent)
+        case ("GET", "/api/memory/connections"): return (200, memoryConnections)
+        case ("POST", "/api/memory/connections/bm/test"):
+            return (200, #"{"ok":true,"latencyMs":212,"steps":[{"step":"start","ok":true},{"step":"search","ok":true,"detail":"3 hits"}]}"#)
+        case ("POST", "/api/memory/connections/bm/sync"):
+            return (200, #"{"added":2,"updated":1,"removed":0,"unchanged":41,"total":44,"skipped":0}"#)
+        case ("GET", "/api/mcp-server/snippets"): return (200, memorySnippets)
         case ("GET", "/api/limits"), ("POST", "/api/limits/refresh"): return (200, memoryLimits)
         default: break
         }
@@ -46,21 +52,45 @@ extension MockHub {
     }
 
     private static func memoryNotes() -> [[String: Any]] {
-        func note(_ id: String, _ kind: String, _ content: String, _ tags: [String], _ h: Double, _ used: Int, scope: String = "global", key: String? = nil) -> [String: Any] {
+        func note(_ id: String, _ kind: String, _ content: String, _ tags: [String], _ h: Double, _ used: Int, scope: String = "global", key: String? = nil, from: String? = nil) -> [String: Any] {
             var n: [String: Any] = ["id": id, "scope": scope, "kind": kind, "content": content, "tags": tags, "importance": 0.6,
                                     "createdAt": memoryAgo(h + 200), "updatedAt": memoryAgo(h), "useCount": used]
             if let key { n["scopeKey"] = key }
+            if let from { n["sourceSessionId"] = from }
             return n
         }
         return [
             note("mem1", "profile", "The owner prefers pnpm", ["tools"], 2, 14),
-            note("mem2", "fact", "Hub runs on Proxmox CT conclave", ["homelab", "proxmox"], 5, 9),
+            note("mem2", "fact", "Hub runs on Proxmox CT conclave", ["homelab", "proxmox", "imported", "source:bm"], 5, 9),
             note("mem3", "profile", "The owner prefers short answers that include the technical details and the best evidence.", ["style"], 26, 31),
-            note("mem4", "procedure", "Deploys run with make release on the server, then the hub reloads by itself.", ["deploy"], 50, 3, scope: "project", key: "conclave"),
+            note("mem4", "procedure", "Deploys run with make release on the server, then the hub reloads by itself.", ["deploy"], 50, 3, scope: "project", key: "conclave", from: "s7"),
             note("mem5", "fact", "The owner's daily reminders are in the America/Los_Angeles timezone.", ["reminders"], 72, 6),
             note("mem6", "episode", "Moved auth middleware to jose on 2026-11-20; the old token check was removed.", ["auth"], 190, 1, scope: "project", key: "conclave"),
         ]
     }
+
+    // Basic Memory working and mirrored, a mem0 store resting after failures
+    private static var memoryConnections: String {
+        """
+        [{"id":"bm","name":"Basic Memory","type":"basic-memory","enabled":true,"mode":"mirror","search":true,"timeoutMs":4000,
+          "options":{"project":"main"},"capabilities":{"search":true,"write":true,"pull":true},
+          "status":{"state":"ok","failures":0,"imported":44,"lastSync":{"at":\(memoryAgo(3)),"added":2,"updated":1,"removed":0,"unchanged":41,"total":44,"skipped":0}}},
+         {"id":"mem0","name":"mem0 cloud","type":"mem0","enabled":true,"mode":"read","search":true,"timeoutMs":4000,
+          "options":{"userId":"kai","apiKey":"********"},"capabilities":{"search":true,"write":false,"pull":false},
+          "status":{"state":"backoff","failures":3,"retryAt":\(memoryAhead(25)),"lastError":"401 Unauthorized: the API key was revoked.","imported":0}}]
+        """
+    }
+
+    private static let memorySnippets = ##"""
+        {"url":"https://hub.example.ts.net/mcp","tokenEnv":"CONCLAVE_TOKEN",
+         "tools":[{"name":"memory_search","description":"Search Conclave memory and its connections.","readOnly":true},
+                  {"name":"memory_save","description":"Save a fact, preference or procedure.","readOnly":false}],
+         "http":[{"cli":"claude","command":"claude mcp add --transport http conclave https://hub.example.ts.net/mcp --header \"Authorization: Bearer $CONCLAVE_TOKEN\"","file":"~/.claude.json","snippet":"{ \"mcpServers\": { \"conclave\": { \"type\": \"http\", \"url\": \"https://hub.example.ts.net/mcp\" } } }"},
+                 {"cli":"codex","file":"~/.codex/config.toml","snippet":"[mcp_servers.conclave]\nurl = \"https://hub.example.ts.net/mcp\""}],
+         "stdio":[{"cli":"claude","command":"claude mcp add conclave -- conclave mcp","file":"~/.claude.json","snippet":"{ \"mcpServers\": { \"conclave\": { \"command\": \"conclave\", \"args\": [\"mcp\"] } } }"},
+                  {"cli":"codex","file":"~/.codex/config.toml","snippet":"[mcp_servers.conclave]\ncommand = \"conclave\"\nargs = [\"mcp\"]"}],
+         "notes":["Each tool gets its own key, so you can revoke one without the others."]}
+        """##
 
     // Claude Max 5-hour at 42% and weekly at 71%, ChatGPT Pro well under; both read a few minutes ago
     private static var memoryLimits: String {

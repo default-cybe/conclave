@@ -2,9 +2,15 @@ import ConclaveKit
 import SwiftUI
 
 /// What the agents remember across chats (Android MemoryScreen): search, a kind filter, each note
-/// with its kind, scope and tags; tap one to edit or delete it, Add to write a new one.
+/// with its kind, scope and tags; tap one to edit or delete it, Add to write a new one. Tabs as on the
+/// web: Notes (profile first, a scope filter, where a note came from), Connections and Share.
 struct MemoryView: View {
     let hub: HubModel
+    var open: (String) -> Void = { _ in }
+    @State private var tab = MemoryTab.notes
+    @State private var scope: MemoryScope?
+    /// For the "from Basic Memory" line; loaded with the notes.
+    @State private var connections: [MemoryConnection] = []
     @State private var entries: [MemoryEntry]?
     @State private var error: String?
     @State private var query = ""
@@ -25,30 +31,11 @@ struct MemoryView: View {
                 .buttonStyle(CVButton(look: .solid))
                 .accessibilityIdentifier("memory-add")
         } content: {
-            search
-            ScrollView(.horizontal, showsIndicators: false) {
-                Segmented(options: kinds, selection: $kind)
-            }
-            if let error { ErrorBox(message: error) { Task { await load() } } }
-            if let entries {
-                if entries.isEmpty {
-                    EmptyLine(text: query.trimmingCharacters(in: .whitespaces).isEmpty
-                        ? "No memories yet. Facts, procedures and episodes the agents keep across chats show here."
-                        : "No memories match \u{201C}\(query.trimmingCharacters(in: .whitespaces))\u{201D}.")
-                } else {
-                    let now = Int64(Date().timeIntervalSince1970 * 1000)
-                    VStack(spacing: 0) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { i, m in
-                            if i > 0 { Rectangle().fill(Tone.rule).frame(height: 1) }
-                            Button { editing = MemoryEdit(entry: m) } label: { MemoryRow(entry: m, now: now) }
-                                .buttonStyle(QuietPress(radius: 0))
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.r3, style: .continuous))
-                    .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
-                }
-            } else if error == nil {
-                LoadingLine()
+            Segmented(options: MemoryTab.allCases.map { ($0, $0.rawValue) }, selection: $tab, id: "memorytab")
+            switch tab {
+            case .notes: notes
+            case .connections: MemoryConnectionsSection(hub: hub)
+            case .share: MemoryShareSection(hub: hub)
             }
         }
         .refreshable { await load() }
@@ -59,10 +46,54 @@ struct MemoryView: View {
             guard !Task.isCancelled else { return }
             await load()
         }
+        .task { connections = (try? await hub.client.memoryConnections()) ?? [] }
         .sheet(item: $editing) { e in
             MemoryEditSheet(entry: e.entry, save: { await save(e.entry, $0) }, delete: { await delete(e.entry) })
         }
     }
+
+    @ViewBuilder private var notes: some View {
+            search
+            ScrollView(.horizontal, showsIndicators: false) {
+                Segmented(options: kinds, selection: $kind)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Segmented(options: scopes, selection: $scope)
+            }
+            if let error { ErrorBox(message: error) { Task { await load() } } }
+            if let all = entries {
+                let entries = MemoryConnectionWords.ordered(all.filter { scope == nil || $0.scope == scope })
+                if entries.isEmpty {
+                    EmptyLine(text: query.trimmingCharacters(in: .whitespaces).isEmpty
+                        ? "No memories yet. Facts, procedures and episodes the agents keep across chats show here."
+                        : "No memories match \u{201C}\(query.trimmingCharacters(in: .whitespaces))\u{201D}.")
+                } else {
+                    let now = Int64(Date().timeIntervalSince1970 * 1000)
+                    VStack(spacing: 0) {
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { i, m in
+                            if i > 0 { Rectangle().fill(Tone.rule).frame(height: 1) }
+                            Button { editing = MemoryEdit(entry: m) } label: { MemoryRow(entry: m, now: now, connections: connections) }
+                                .buttonStyle(QuietPress(radius: 0))
+                            if let sid = m.sourceSessionId {
+                                Button { open(sid) } label: {
+                                    Label(hub.session(sid).map { "From \(Panel.title($0))" } ?? "From a session", systemImage: "arrow.up.right")
+                                        .font(.sans(12)).foregroundStyle(Tone.signal).lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 14).padding(.bottom, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.r3, style: .continuous))
+                    .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+                }
+            } else if error == nil {
+                LoadingLine()
+            }
+    }
+
+    private var scopes: [(MemoryScope?, String)] { [(nil, "Any scope"), (.global, "Global"), (.project, "Project"), (.agent, "Agent")] }
 
     private var kinds: [(MemoryKind?, String)] { [(nil, "All")] + MemoryKind.allCases.map { (Optional($0), $0.label) } }
 
@@ -133,17 +164,25 @@ private struct MemoryEdit: Identifiable {
     var id: String { entry?.id ?? "new" }
 }
 
+enum MemoryTab: String, CaseIterable, Hashable { case notes = "Notes", connections = "Connections", share = "Share" }
+
 private struct MemoryRow: View {
     let entry: MemoryEntry
     let now: Int64
+    var connections: [MemoryConnection] = []
 
     var body: some View {
+        let origin = MemoryConnectionWords.origin(entry.tags, connections: connections)
         VStack(alignment: .leading, spacing: 6) {
             Text(entry.content).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(4).multilineTextAlignment(.leading)
             HStack(spacing: 6) {
                 Pill(text: entry.kind.rawValue, color: Tone.signal)
                 Pill(text: MemoryWords.scope(entry), color: Tone.fg3)
-                ForEach(entry.tags.prefix(3), id: \.self) { Pill(text: "#\($0)", color: Tone.fg3) }
+                ForEach(origin.tags.prefix(3), id: \.self) { Pill(text: "#\($0)", color: Tone.fg3) }
+            }
+            if let from = origin.from {
+                Text("Imported from \(from). The next sync puts its text back; change it there to keep the edit.")
+                    .font(.sans(12)).foregroundStyle(Tone.fg3).multilineTextAlignment(.leading)
             }
             Text(MemoryWords.meta(entry, now: now)).font(.sans(12)).foregroundStyle(Tone.fg4)
         }
