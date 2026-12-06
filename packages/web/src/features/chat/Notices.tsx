@@ -17,7 +17,10 @@ import { Button, ButtonLink } from '@/components/ui/Button';
 import { Popover } from '@/components/ui/Overlay';
 import { ModelList } from '@/components/pickers/ModelPicker';
 import { SwitchModelList } from './SwitchChoice';
-import { windowLabel } from '@/components/ui/Meter';
+import { useLimitThresholds, windowLabel } from '@/components/ui/Meter';
+import { headsUp, openModelPicker, useChatFamilies } from '@/features/conversation/PlanChips';
+import { useNow } from '@/lib/hooks';
+import { X } from 'lucide-react';
 import { LogRow } from './Log';
 import { Markdown } from './Markdown';
 import { fallbackModel, msgText } from './util';
@@ -182,6 +185,43 @@ function LimitNotice({ message, session, enter }: { message: Message; session: S
         <SwitchModelList session={session} harnesses onDone={() => setPicking(false)} onSwitched={() => void attempt(() => api().send(session.id, { text: CONTINUE }))} />
       </Popover>
     </LogRow>
+  );
+}
+
+/** Where a dismissed near-limit line is kept: per plan, window and reset, so the next window brings it back. */
+const HEADS_UP = 'limit-heads-up:';
+
+/**
+ * The near-limit line above the composer (spec B, #418): a plan the chat uses
+ * is at the fault threshold or fills within 30 minutes at its pace. Notice
+ * style, not boxed. Dismissed until that window resets; at 100% the limit
+ * notice takes over.
+ */
+export function LimitHeadsUp({ session, model, className }: { session?: Session; model?: string; className?: string }) {
+  const fams = useChatFamilies(session, model);
+  const t = useLimitThresholds();
+  const now = useNow(30_000);
+  const [, setGone] = useState(0);
+  const h = headsUp(fams, t.fault, now);
+  if (!h || session?.status === 'waiting_reset' || sessionStorage.getItem(HEADS_UP + h.key)) return null;
+  return (
+    <div role="status" className={cn('flex items-baseline gap-3 px-1 pb-1.5 text-[12px] leading-[1.4] text-warn phone:text-[13px]', className)}>
+      <span className="min-w-0 flex-1">{h.text}</span>
+      <button type="button" className="link shrink-0 phone:min-h-9" onClick={openModelPicker}>
+        Switch model
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        className="grid size-5 shrink-0 place-items-center self-center rounded-[var(--r-1)] text-fg-3 hov:bg-hover hov:text-fg phone:size-9"
+        onClick={() => {
+          sessionStorage.setItem(HEADS_UP + h.key, '1');
+          setGone((n) => n + 1);
+        }}
+      >
+        <X className="size-3.5" strokeWidth={1.75} aria-hidden />
+      </button>
+    </div>
   );
 }
 

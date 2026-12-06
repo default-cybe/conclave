@@ -193,6 +193,7 @@ fun ChatThreadScreen(
     val me by hub.me.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val groups by hub.models.collectAsStateWithLifecycle()
+    val allSessions by hub.sessions.collectAsStateWithLifecycle()
     val c = Conclave.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -504,6 +505,8 @@ fun ChatThreadScreen(
                 placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply",
                 onSend = vm::send,
                 onStop = vm::stop,
+                // subagents, Delegate jobs and workflow agents the app knows of: their families join the limits chip
+                planModels = s?.let { p -> allSessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
             ),
             groups = groups,
             onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
