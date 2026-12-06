@@ -92,6 +92,13 @@ extension ConclaveClient {
         try await send("POST", ["api", "sessions", id, "retry-provider"], JSONValue.object(["messageId": .string(messageId), "model": .string(model)]))
     }
 
+    /// Pause after the current tool call; Resume continues a paused or cut turn.
+    public func pauseSession(_ id: String) async throws -> Session { try await call("POST", ["api", "sessions", id, "pause"]) }
+    public func resumeSession(_ id: String) async throws -> Session { try await call("POST", ["api", "sessions", id, "resume"]) }
+
+    /// Delegated work becomes a normal session of its kind.
+    public func moveToMainList(_ id: String) async throws -> Session { try await call("POST", ["api", "sessions", id, "main-list"]) }
+
     /// What switching to `model` costs; `confirm` says to show the price step first.
     public func switchEstimate(_ id: String, model: String) async throws -> SwitchEstimate {
         try await get(["api", "sessions", id, "switch-estimate"], query: [("model", model)])

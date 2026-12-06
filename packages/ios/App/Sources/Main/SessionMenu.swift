@@ -29,8 +29,17 @@ struct SessionMenu: View {
     let opened: (String?) -> Void
 
     var body: some View {
-        if [.running, .waitingApproval, .waitingInput].contains(session.status) {
+        // delegated work: a normal session of its kind from now on (web delegated.tsx)
+        if Delegated.isDelegated(session) {
+            Button("Move to main list", systemImage: "arrow.up.to.line") { Task { await sheets.run(hub) { try await hub.client.moveToMainList(session.id) } } }
+        }
+        let live = [.running, .waitingApproval, .waitingInput].contains(session.status)
+        if live {
             Button("Stop", systemImage: "stop.circle") { Task { await sheets.stop(session.id, hub: hub) } }
+            // Pause lets the call in progress finish, then waits for Resume (kept across restarts)
+            Button("Pause after this tool call", systemImage: "pause.circle") { Task { await sheets.run(hub) { try await hub.client.pauseSession(session.id) } } }
+        } else if session.status.rawValue == "paused" || (session.status == .idle && session.meta?["stoppedTurn"] != nil) {
+            Button("Resume", systemImage: "play.circle") { Task { await sheets.run(hub) { try await hub.client.resumeSession(session.id) } } }
         }
         Button("Rename", systemImage: "pencil") { sheets.rename(session) }
         Button(session.pinned ? "Unpin" : "Pin", systemImage: session.pinned ? "pin.slash" : "pin") {
@@ -49,6 +58,7 @@ struct SessionMenu: View {
             Button("Move to Code", systemImage: "chevron.left.forwardslash.chevron.right") { sheets.moveToCode(session, then: opened) }
         }
         Button("Share as Markdown", systemImage: "square.and.arrow.up") { Task { await sheets.export(session.id, hub: hub) } }
+        Button("Share as JSON", systemImage: "curlybraces") { Task { await sheets.export(session.id, hub: hub, format: "json") } }
         let groups = ModelPicks.groups(hub.models)
         if !groups.isEmpty {
             // the composer's ModelMenu reads the list; a pick is the chat's default from now on, as there
@@ -136,9 +146,14 @@ final class SessionSheets {
         }
     }
 
-    func export(_ id: String, hub: HubModel) async {
+    /// A session change the hub answers with the session (Pause, Resume, Move to main list).
+    func run(_ hub: HubModel, _ work: () async throws -> Session) async {
+        do { hub.apply(.sessionUpdated(try await work())) } catch { self.error = Self.words(error) }
+    }
+
+    func export(_ id: String, hub: HubModel, format: String = "md") async {
         do {
-            let r = try await hub.client.exportSession(id)
+            let r = try await hub.client.exportSession(id, format: format)
             exported = ExportedText(text: r.content)
         } catch {
             self.error = Self.words(error)

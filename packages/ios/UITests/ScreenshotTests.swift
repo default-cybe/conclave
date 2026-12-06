@@ -141,7 +141,7 @@ final class ScreenshotTests: XCTestCase {
     }
     /// A subagent's report row open at the chat's end: the report and Open session.
     @MainActor func testAgentResultLight() throws {
-        try page("agentresult", "light", ["-openChat", "s1"]) { app in
+        try page("agentresult", "light", ["-openChat", "s1", "-scrollTo", "m5"]) { app in
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Message from subagent'")).firstMatch
             if row.waitForExistence(timeout: 12) { sleep(1); row.tap(); sleep(1) }
             return app.buttons["Open session"]
