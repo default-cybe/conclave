@@ -23,6 +23,8 @@ struct ChatView: View {
     /// The session's subagents and workflow runs: the fan-out cards and the running tasks line.
     @State private var children: [Session] = []
     @State private var runs: [WorkflowRun] = []
+    /// The session's browser on the hub, for the live line (read once the session used the browser).
+    @State private var browser: BrowserLive?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dismiss) private var dismiss
@@ -41,6 +43,7 @@ struct ChatView: View {
         let fan = fanContext(t, busy: busy)
         // a turn's work as rows and summary groups, by the message each stretch starts in
         let work = Work.layout(t.messages, hide: fan.index.folded)
+        let usedBrowser = LiveBrowser.calls(t.messages, running: []).used
         ScrollView {
             LazyVStack(alignment: .leading, spacing: m.compact ? 20 : 24) {
               // each row centres itself: frames on the LazyVStack moved the stack, but its rows
@@ -103,6 +106,7 @@ struct ChatView: View {
                 // the plan and the tasks running under this session, just above the box
                 TodoStrip(todos: t.todos)
                 RunningTasksLine(items: RunningTasks.items(children: children, runs: runs), hub: hub, open: fan.open)
+                BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
                 // a repo session's push, pull request and clean up; nothing for any other session
                 if let session, !session.isChat {
                     LocationBanner(hub: hub, session: session)
@@ -151,6 +155,9 @@ struct ChatView: View {
             guard session?.isChat == true, let rows = try? await chat.client.chatParticipants(chat.sessionId) else { return }
             chat.people = rows
             if let seat = SharedChats.mine(rows, meId: hub.me?.id)?.seatId { await hub.loadSeat(chat.sessionId, seat) }
+        }
+        .task(id: "\(chat.sessionId)|\(usedBrowser)") {
+            await BrowserLiveLine.poll(chat.client, chat.sessionId, used: usedBrowser, into: $browser)
         }
         // subagents and runs read again when one starts, works or ends
         .task(id: "\(chat.sessionId)|\(hub.childTick)|\(hub.workflowTick)") {
