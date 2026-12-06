@@ -473,6 +473,47 @@ describe('the usage fallback list (models.limitFallback): by model, each on its 
     });
   });
 
+  test('#419: a tier child moved to another family switches back to its asked model after the reset, not before', async () => {
+    const parent = await engine.createSession({ cwd, title: 'parent', model: 'cliproxy/spare-gpt/gpt-6-sol' } as never);
+    const child = await engine.createSession({ cwd, title: 'child', model: 'cliproxy/claude-opus-5-5' } as never);
+    const resetAt = Date.now() + 60 * 60_000;
+    // what handleLimit's tier overflow step writes (session/limits.ts): the asked model, the family it moved to, until the reset
+    engine.repos.sessions.update({ ...engine.repos.sessions.get(child.id)!, parentId: parent.id });
+    engine.patchMeta(child.id, {
+      modelSource: 'tier',
+      askedModel: 'deep',
+      limitFallback: { from: 'cliproxy/personal-gpt/gpt-6-sol', to: 'cliproxy/claude-opus-5-5', at: Date.now(), until: resetAt },
+      overflow: { from: 'cliproxy/personal-gpt/gpt-6-sol', to: 'cliproxy/claude-opus-5-5', reason: 'quota', waitMs: 0, at: Date.now(), until: resetAt },
+    });
+    // before the reset it stays on the other family
+    expect(switchBackModel(engine, child.id)).toBeUndefined();
+    expect(engine.getSession(child.id)!.model).toBe('cliproxy/claude-opus-5-5');
+    // after the reset it goes back to the model it asked for and drops the fallback
+    const lf = engine.getSession(child.id)!.meta!.limitFallback as Record<string, unknown>;
+    engine.patchMeta(child.id, { limitFallback: { ...lf, until: Date.now() - 1000 } });
+    expect(switchBackModel(engine, child.id)).toBe('cliproxy/personal-gpt/gpt-6-sol');
+    expect(engine.getSession(child.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
+    expect(engine.getSession(child.id)!.meta?.limitFallback).toBeUndefined();
+  });
+
+  test('#419: a named or pinned child at its limit never takes a fallback model', async () => {
+    engine.config.update({ limits: { fallbacks: { 'cliproxy/personal-gpt/gpt-6-sol': ['cliproxy/gpt-6-mini'] } } } as never);
+    try {
+      feed({ backup: { disabled: true }, spare: { disabled: true } });
+      for (const meta of [{ modelSource: 'explicit' }, { pinnedModel: true }]) {
+        const s = await engine.createSession({ cwd, title: 'pinned', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+        engine.patchMeta(s.id, meta);
+        expect(await limit(s.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ parked: true });
+        expect(engine.getSession(s.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
+      }
+      // the same session with no pin takes the fallback, as before
+      const loose = await engine.createSession({ cwd, title: 'loose', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+      expect(await limit(loose.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
+    } finally {
+      engine.config.update({ limits: { fallbacks: {} } } as never);
+    }
+  });
+
   test('sticky model fallback: sticks across turns, header model equals what ran, switches back to a higher list model or from, manual pick ends it, members untouched', async () => {
     const ALL = [{ id: 'gpt-6-sol' }, { id: 'gpt-6-mini' }, { id: 'gpt-6-nano' }];
     const out = (model: string) => ({ reason: 'quota', model, until: Date.now() + 3_600_000 });

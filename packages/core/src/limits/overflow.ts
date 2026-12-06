@@ -46,6 +46,8 @@ export interface RouteInfo {
   key: string;
   ready: number;
   label: string;
+  /** A pool of subscription plans (not pay per token). */
+  pool: boolean;
 }
 
 /** The route a resolved model counts against (spec 2.1), with its ready plans and label. `own`: a member's own plan or key pays. */
@@ -55,10 +57,13 @@ export function routeOf(engine: Engine, provider: string, model: string, account
   const vendor = vendorOfModel(bareModel(model));
   const key = routeKey({ provider, gateway, vendor, paidBy: own ? 'own' : 'hub', accountId });
   const plans = !own && provider === gateway && accounts ? accounts.readyAccounts(model).filter((a) => a.kind === 'subscription').length : undefined;
-  const ready = plans ?? 1;
+  // an API key the accounts track counts 0 while it is blocked (quota, spend cap), so its route cools instead of resetting on the next call
+  const keyId = plans === undefined && !own ? accounts?.accountFor(provider, model) : undefined;
+  const key$ = keyId ? accounts!.account(keyId) : undefined;
+  const ready = plans ?? (key$?.kind === 'api' && (key$.state === 'limited' || key$.state === 'budget' || key$.state === 'paused') ? 0 : 1);
   const name = vendor ? vendorName(vendor) : engine.providerLabel(provider);
   const label = own ? `Own ${name}` : plans !== undefined ? `${vendor ? vendorName(vendor) : 'Other'} plans (${ready})` : `${engine.providerLabel(provider)} key`;
-  return { key, ready, label };
+  return { key, ready, label, pool: plans !== undefined };
 }
 
 /** The route a model ref counts against for this account, or undefined when it does not resolve. */
@@ -187,7 +192,8 @@ export async function pickOverflow(
     const r = routeFor(engine, ref, acct);
     if (!r || r.ready === 0) continue;
     const check = checkFallback(engine, parent, ref, o.needs?.promptTokens, undefined, true);
-    const metered = !!check.paid;
+    // pay per token: the policy says so, or a priced model off a plan pool (a free local model is not metered)
+    const metered = !!check.paid || (!r.pool && info.inputPrice > 0);
     if (!check.ok) continue;
     if (metered && (cfg.metered !== true || accounts?.budgetStop(resolved.provider))) continue;
     const lim = routes.route(r.key, r.ready, r.label);

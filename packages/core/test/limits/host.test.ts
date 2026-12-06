@@ -1,0 +1,78 @@
+/**
+ * Host guard (limits/host.ts, #419): new agents wait while the hub's load
+ * or memory is high; running agents and the owner's own turn never do. The
+ * local agent command gate (tools/heavy-gate.ts agentCommandGate) caps local
+ * commands; background shells count but never wait.
+ */
+import { describe, expect, test } from 'bun:test';
+import { HostGuard, agentCommandsDefault, loadWords, type HostSample } from '../../src/limits/host';
+import { agentCommandGate } from '../../src/tools/heavy-gate';
+
+const GB = 1024 ** 3;
+const sample = (load1: number, freeGb = 4): HostSample => ({ load1, cores: 2, memAvailable: freeGb * GB, memTotal: 8 * GB, rss: 0, at: 0 });
+
+describe('admission', () => {
+  test('high load or low memory holds new agents; class 0 never waits; abort leaves', async () => {
+    let s = sample(0.5);
+    const busy: string[] = [];
+    const h = new HostGuard({ sampler: () => s, timer: false });
+    await h.admit(2);
+    s = sample(4.6, 0.9);
+    expect(h.busy()).toBe(true);
+    await h.admit(0); // the owner's own turn
+    let in2 = false;
+    let in3 = false;
+    const order: number[] = [];
+    const p3 = h.admit(3, undefined, (w) => busy.push(w)).then(() => ((in3 = true), order.push(3)));
+    const p2 = h.admit(2).then(() => ((in2 = true), order.push(2)));
+    const ac = new AbortController();
+    const gone = h.admit(2, ac.signal);
+    ac.abort();
+    await expect(gone).rejects.toThrow('aborted');
+    await Bun.sleep(0);
+    expect([in2, in3]).toEqual([false, false]);
+    expect(busy).toEqual(['hub busy: load 4.6 / 2 cores, 0.9 GB free; new agents wait']);
+    // memory alone: still held
+    s = sample(1, 1);
+    h.drainAdmit();
+    await Bun.sleep(0);
+    expect(in2).toBe(false);
+    // room again: one per check, lower class first
+    s = sample(1, 4);
+    h.drainAdmit();
+    h.drainAdmit();
+    await Promise.all([p2, p3]);
+    expect(order).toEqual([2, 3]);
+    h.dispose();
+  });
+
+  test('defaults and words', () => {
+    expect(agentCommandsDefault(2)).toBe(4);
+    expect(agentCommandsDefault(1)).toBe(2);
+    expect(loadWords(sample(4.567, 0.9))).toBe('load 4.6 / 2 cores, 0.9 GB free');
+    const h = new HostGuard({ sampler: () => sample(0), timer: false, agentCommands: () => undefined });
+    expect(h.snapshot().commands.cap).toBe(4);
+    const off = new HostGuard({ sampler: () => sample(0), timer: false, agentCommands: () => 0 });
+    expect(off.snapshot().commands.cap).toBe(0);
+  });
+});
+
+describe('agent command gate', () => {
+  test('caps commands at once; a hold never waits; the owner goes to the front; release frees the next', async () => {
+    const a = await agentCommandGate.acquire(2);
+    const b = await agentCommandGate.acquire(2);
+    const order: string[] = [];
+    const c = agentCommandGate.acquire(2).then((r) => (order.push('agent'), r));
+    const owner = agentCommandGate.acquire(2, undefined, undefined, true).then((r) => (order.push('owner'), r));
+    const bg = agentCommandGate.hold(); // a background shell: counted, never waits
+    await Bun.sleep(0);
+    expect([order.length, agentCommandGate.waiting]).toEqual([0, 2]);
+    a();
+    b();
+    bg();
+    (await owner)();
+    (await c)();
+    expect(order).toEqual(['owner', 'agent']);
+    expect([agentCommandGate.active, agentCommandGate.waiting]).toEqual([0, 0]);
+  });
+});
