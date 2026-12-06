@@ -1,7 +1,8 @@
 <#
 Screenshots of the Windows desktop app with the demo hub (scripts/demo-hub.ts):
 the connection page on a first start, Home after pairing with a
-conclave://pair link, and a session. Light, then dark.
+conclave://pair link, a session, and a picture pasted into its composer from a
+"PNG"-only clipboard. Light, then dark.
 
   pwsh scripts/screenshots/windows.ps1 -App packages/desktop/src-tauri/target/debug/conclave-desktop.exe -Out shots
 
@@ -175,6 +176,31 @@ try {
       Save-Shot $h "session-$theme.png"
     } catch {
       Write-Host "no session shot: $($_.Exception.Message)"
+    }
+
+    # a picture on the clipboard only as the registered "PNG" format (what some snipping tools and
+    # browsers leave), which WebView2 hands the page as no file: the app's paste_files reads it
+    # (desktop paste.rs). Ctrl V in the composer should show it as an attachment.
+    try {
+      $pic = New-Object System.Drawing.Bitmap 320, 180
+      $pg = [System.Drawing.Graphics]::FromImage($pic)
+      $pg.Clear([System.Drawing.Color]::FromArgb(255, 124, 92, 255))
+      $pg.DrawString('PASTED', (New-Object System.Drawing.Font 'Segoe UI', 36), [System.Drawing.Brushes]::White, 40, 50)
+      $ms = New-Object System.IO.MemoryStream
+      $pic.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $pg.Dispose(); $pic.Dispose()
+      $data = New-Object System.Windows.Forms.DataObject
+      $data.SetData('PNG', $false, $ms)
+      [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)
+      Write-Host "clipboard formats: $([System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ', ')"
+      # the composer sits at the bottom of the session column
+      Click $h 700 740
+      Start-Sleep -Seconds 1
+      [System.Windows.Forms.SendKeys]::SendWait('^v')
+      Start-Sleep -Seconds 3
+      Save-Shot $h "paste-$theme.png"
+    } catch {
+      Write-Host "no paste shot: $($_.Exception.Message)"
     }
     Stop-App
   }
