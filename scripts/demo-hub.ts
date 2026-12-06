@@ -1089,15 +1089,15 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // and two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour limit and ChatGPT at its weekly one
   await api.updateAccount('api-anthropic', { budget: { usd: 50, period: 'month' } }).catch((err) => console.error(`demo: no budget (${(err as Error).message})`));
   const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
-  const at = Date.now();
-  const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: at + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: at - 60_000 });
+  const readAt = Date.now();
+  const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: readAt + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: readAt - 60_000 });
   accountsOf(engine)?.setCliproxy({
     provider: 'cliproxy',
     management: true,
-    refreshedAt: at,
+    refreshedAt: readAt,
     credentials: [
-      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: at - 60_000 },
-      { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: at + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: at - 60_000 },
+      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: readAt - 60_000 },
+      { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: readAt + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: readAt - 60_000 },
     ],
   });
 
