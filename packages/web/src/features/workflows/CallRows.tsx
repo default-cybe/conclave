@@ -149,8 +149,9 @@ function CallRow({ run, call, lastTool, actions, selected, tools, still }: { run
       <div className={cn('flex items-start gap-3 py-2.5', selected && 'bg-raise')}>
         <button type="button" onClick={() => actions.open(call)} className="min-w-0 flex-1 text-left">
           <span className="t-row block truncate text-fg">{label}</span>
-          <span className="mt-0.5 block truncate text-[13px] text-fg-3">{/* the status line's order, the last tool after it, so a long path is what gets cut */}
-            {[model, tokens ? `${compact(tokens)} tokens` : '', cost, lastTool].filter(Boolean).join(', ')}</span>
+          <span className="mt-0.5 block truncate text-[13px] text-fg-3" title={moved?.tip}>{/* the status line's order, the last tool after it, so a long path is what gets cut */}
+            {moved && <span className="text-warn">{model}, </span>}
+            {[moved ? '' : model, tokens ? `${compact(tokens)} tokens` : '', cost, lastTool].filter(Boolean).join(', ')}</span>
         </button>
         <span className="cv-state inline-flex items-baseline gap-1.5 pt-0.5 text-[13px]">
           {glyph}
