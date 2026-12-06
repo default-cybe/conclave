@@ -202,16 +202,23 @@ function useLoaded(item: MediaItem, kind: MediaKind): Loaded {
     setState({});
     if (direct || kind === 'other') return;
     let alive = true;
+    let typed: string | undefined;
     const p = item.load ? item.load() : blobOf(item).then((blob) => ({ url: item.src!, blob }));
     p.then(async ({ url, blob }) => {
       // a PDF known by its name only (shared as octet-stream) would download in the frame: typed, it shows
-      if (kind === 'pdf' && blob.type !== 'application/pdf') return alive && setState({ url: URL.createObjectURL(new Blob([blob], { type: 'application/pdf' })) });
+      if (kind === 'pdf' && blob.type !== 'application/pdf') {
+        if (!alive) return;
+        typed = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+        return setState({ url: typed });
+      }
       if (kind !== 'text') return alive && setState({ url });
       const text = await blob.slice(0, TEXT_MAX).text();
       if (alive) setState({ url, text, cut: blob.size > TEXT_MAX });
     }).catch((e: unknown) => alive && setState({ error: message(e) }));
     return () => {
       alive = false;
+      // the typed copy is this view's own URL; the item's URL belongs to its card
+      if (typed) URL.revokeObjectURL(typed);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item, kind, direct]);
