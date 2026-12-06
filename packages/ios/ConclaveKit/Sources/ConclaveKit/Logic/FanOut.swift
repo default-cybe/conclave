@@ -45,6 +45,8 @@ public enum FanOut {
         public var folded: Set<String> = []
         /// By notice id.
         public var notices: [String: Notice] = [:]
+
+        public init() {}
     }
 
     public enum LineState: String, Sendable { case running, done, failed, limited, pending }
