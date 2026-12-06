@@ -321,6 +321,10 @@ public struct SessionPatch: Sendable, Hashable {
     public var modeConfig: JSONObject?
     /// Security mode: the lane picked from the lane chip (the hub logs the change).
     public var lane: String?
+    /// The session panel's Connectors: servers off in this session; [] sends null (all on).
+    public var mcpOff: [String]?
+    /// The Environment card's Task: "" sends null (no task).
+    public var taskId: String?
 
     public init(
         title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, model: String? = nil, chat: ChatSettingsPatch? = nil,
@@ -349,6 +353,8 @@ public struct SessionPatch: Sendable, Hashable {
         if let ultra { o["ultra"] = .bool(ultra) }
         if let modeConfig { o["modeConfig"] = .object(modeConfig) }
         if let lane { o["lane"] = .string(lane) }
+        if let mcpOff { o["mcpOff"] = mcpOff.isEmpty ? .null : .array(mcpOff.map { .string($0) }) }
+        if let taskId { o["taskId"] = taskId.isEmpty ? .null : .string(taskId) }
         return o
     }
 }

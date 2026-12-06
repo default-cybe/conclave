@@ -1,19 +1,25 @@
 import ConclaveKit
 import SwiftUI
 
-/// The iPad inspector for the open chat, as the web's right sidebar (ContextPanel): Files and
-/// Tasks behind a segmented switch. A sheet on iPhone.
+/// The iPad inspector for the open chat, as the web's right sidebar (ContextPanel): Details (the
+/// session's cards), Files and Tasks behind a segmented switch. A sheet on iPhone.
 struct InspectorView: View {
     let sessionId: String
     let hub: HubModel
-    @AppStorage("inspectorTab") private var tab = "files"
+    /// Manage connectors and Edit memory open their pages.
+    var openPage: ((SidePage) -> Void)?
+    @AppStorage("inspectorTab") private var tab = "details"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Segmented(options: [("files", "Files"), ("tasks", "Tasks")], selection: $tab)
+            Segmented(options: [("details", "Details"), ("files", "Files"), ("tasks", "Tasks")], selection: $tab)
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
             Rectangle().fill(Tone.rule).frame(height: 1)
-            if tab == "tasks" { TasksPane(sessionId: sessionId, hub: hub) } else { FilesPane(sessionId: sessionId, client: hub.client) }
+            switch tab {
+            case "tasks": TasksPane(sessionId: sessionId, hub: hub)
+            case "files": FilesPane(sessionId: sessionId, client: hub.client)
+            default: DetailsPane(sessionId: sessionId, hub: hub, openPage: openPage)
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Tone.side.ignoresSafeArea())
@@ -130,6 +136,7 @@ struct TasksPane: View {
     let sessionId: String
     let hub: HubModel
     @State private var children: [Session]?
+    @State private var hubShells: [ShellInfo]?
     @State private var open: Session?
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -145,13 +152,17 @@ struct TasksPane: View {
                     ForEach(TaskKinds.sorted(children)) { s in
                         TaskRow(session: s) { open = s }.rise()
                     }
+                    ShellList(shells: SessionPanel.shells(hub.chat(sessionId).transcript.messages, hub: hubShells))
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
                 }
             }
             .padding(8).padding(.top, 6)
         }
-        .task(id: "\(sessionId)-\(hub.childTick)") { children = (try? await hub.client.children(sessionId)) ?? children ?? [] }
+        .task(id: "\(sessionId)-\(hub.childTick)") {
+            children = (try? await hub.client.children(sessionId)) ?? children ?? []
+            hubShells = (try? await hub.client.shells(sessionId)) ?? hubShells
+        }
         .sheet(item: $open) { s in
             NavigationStack {
                 ChatView(chat: hub.chat(s.id), hub: hub, title: s.title.isEmpty ? TaskKinds.who(s) : s.title)
@@ -159,6 +170,43 @@ struct TasksPane: View {
             }
         }
         .accessibilityIdentifier("tasks-pane")
+    }
+}
+
+/// The shells the session started with Bash run_in_background (web ContextPanel TasksCard): running
+/// ones with how long they run, then the ones that ended. The hub has no route to stop one; the
+/// agent stops it with KillShell, as on the web.
+private struct ShellList: View {
+    let shells: [BackgroundShell]
+
+    var body: some View {
+        if !shells.isEmpty {
+            let live = shells.filter { $0.state == .running }
+            Text(live.isEmpty ? "Background shells" : "Background shells, \(live.count) running")
+                .font(.sans(12, .medium)).foregroundStyle(Tone.fg3).padding(.horizontal, 6).padding(.top, 14).padding(.bottom, 4)
+            ForEach(live + shells.filter { $0.state != .running }) { sh in row(sh) }
+        }
+    }
+
+    private func row(_ sh: BackgroundShell) -> some View {
+        let live = sh.state == .running
+        let since = Ago.short(sh.startedAt, now: Int64(Date().timeIntervalSince1970 * 1000))
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(live ? Tone.signal : Tone.fg3).frame(width: 18).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sh.description ?? sh.command).font(.mono(12.5)).foregroundStyle(Tone.fg).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text(sh.word).foregroundStyle(live ? Tone.signal : sh.state == .failed ? Tone.fault : Tone.fg3)
+                    Text(since).foregroundStyle(Tone.fg4)
+                    Text(sh.id).font(.mono(11)).foregroundStyle(Tone.fg4)
+                }
+                .font(.sans(12))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("shell-row")
     }
 }
 

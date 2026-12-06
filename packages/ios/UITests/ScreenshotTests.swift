@@ -95,6 +95,26 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testFilesDark() throws { try page("files", "dark", ["-openChat", "s1", "-inspectorTab", "files"]) { $0.staticTexts["ipad-plan.pdf"] } }
     @MainActor func testTasksLight() throws { try page("tasks", "light", ["-openChat", "s1", "-inspectorTab", "tasks"]) { $0.staticTexts["4 tasks, 2 running, 1 failed"] } }
     @MainActor func testTasksDark() throws { try page("tasks", "dark", ["-openChat", "s1", "-inspectorTab", "tasks"]) { $0.staticTexts["4 tasks, 2 running, 1 failed"] } }
+    // the session panel's Details (web ContextPanel): Context, Environment, Plan, Changes; then its end
+    // (Connectors, Memory used); and s2's Tasks with its background shell
+    @MainActor func testSessionPanelLight() throws { try page("sessionpanel", "light", ["-openChat", "s2", "-inspectorTab", "details"]) { $0.buttons["panel-change:packages/web/src/auth/redirect.ts"] } }
+    @MainActor func testSessionPanelDark() throws { try page("sessionpanel", "dark", ["-openChat", "s2", "-inspectorTab", "details"]) { $0.buttons["panel-change:packages/web/src/auth/redirect.ts"] } }
+    @MainActor func testSessionPanelEndLight() throws { try panelEnd("light") }
+    @MainActor func testSessionPanelEndDark() throws { try panelEnd("dark") }
+    @MainActor func testSessionShellsLight() throws { try page("sessionshells", "light", ["-openChat", "s2", "-inspectorTab", "tasks"]) { $0.descendants(matching: .any)["shell-row"].firstMatch } }
+    @MainActor func testSessionShellsDark() throws { try page("sessionshells", "dark", ["-openChat", "s2", "-inspectorTab", "tasks"]) { $0.descendants(matching: .any)["shell-row"].firstMatch } }
+
+    @MainActor
+    private func panelEnd(_ appearance: String) throws {
+        try page("sessionpanelend", appearance, ["-openChat", "s2", "-inspectorTab", "details"]) { app in
+            let pane = app.scrollViews["details-pane"]
+            if app.buttons["panel-change:packages/web/src/auth/redirect.ts"].waitForExistence(timeout: 15) {
+                for _ in 0..<4 { pane.exists ? pane.swipeUp() : app.staticTexts["Checkpoints"].firstMatch.swipeUp() }
+            }
+            return app.buttons["Edit memory"]
+        }
+    }
+
     @MainActor func testInboxLight() throws { try page("inbox", "light", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
     @MainActor func testInboxDark() throws { try page("inbox", "dark", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
     /// iPad landscape: the list beside the selected item with the session's last words and tool calls;

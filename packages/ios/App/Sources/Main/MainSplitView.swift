@@ -91,7 +91,7 @@ struct MainSplitView: View {
                 // laid itself over a dimmed chat at this width, the chat's cards running under it
                 if sizeClass != .compact, inspectorShown, let id = selection {
                     Rectangle().fill(Tone.rule).frame(width: 1).ignoresSafeArea(edges: .bottom)
-                    InspectorView(sessionId: id, hub: hub).frame(width: 320)
+                    InspectorView(sessionId: id, hub: hub) { page = $0 }.frame(width: 320)
                 }
               }
                 .background(Tone.bg.ignoresSafeArea())
@@ -100,7 +100,7 @@ struct MainSplitView: View {
                         Button {
                             showInspector.toggle()
                         } label: {
-                            Label("Files and tasks", systemImage: "sidebar.right")
+                            Label("Session details", systemImage: "sidebar.right")
                         }
                         .keyboardShortcut("i", modifiers: [.command, .option])
                         .accessibilityIdentifier("inspector-toggle")
@@ -108,7 +108,9 @@ struct MainSplitView: View {
                 }
                 // iPhone: a sheet, as .inspector gave it
                 .sheet(isPresented: Binding(get: { sizeClass == .compact && inspectorShown }, set: { showInspector = $0 })) {
-                    if let id = selection { InspectorView(sessionId: id, hub: hub).presentationDetents([.medium, .large]) }
+                    if let id = selection {
+                        InspectorView(sessionId: id, hub: hub) { p in showInspector = false; page = p }.presentationDetents([.medium, .large])
+                    }
                 }
                 // a model switch in a big chat: its price, Full history or Short handover, Ask once
                 .sheet(item: Binding(get: { hub.switchStep }, set: { hub.switchStep = $0 })) { step in

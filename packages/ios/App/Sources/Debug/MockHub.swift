@@ -90,6 +90,11 @@ enum MockHub {
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
+            // the session panel's Changes and Tasks: s2 changed two files and runs a dev server
+            if p.count == 4, p[3] == "diff" { return (200, id == "s2" ? sessionDiff : #"{"diff":"","files":[]}"#) }
+            if p.count == 4, p[3] == "shells" {
+                return (200, id == "s2" ? #"[{"id":"bash_1","sessionId":"s2","command":"bun dev --port 5173","description":"Dev server","toolUseId":"tsh","cwd":"/home/conclave/work/conclave","status":"running","exitCode":null,"startedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 1_080_000)}]"# : "[]")
+            }
             // a block of the transcript (the Files tab's uploaded picture): every one is the picture
             if p.count == 7, p[3] == "messages", p[5] == "blocks" { return (200, #"{"type":"image","mediaType":"image/png","data":"\#(png)"}"#) }
         }
@@ -724,10 +729,12 @@ enum MockHub {
     static let mapSVG = ##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" viewBox="0 0 600 320"><rect width="600" height="320" fill="#e8e6e1"/><path d="M0 210 L600 150" stroke="#fff" stroke-width="14"/><path d="M120 0 L220 320" stroke="#fff" stroke-width="10"/><rect x="0" y="250" width="600" height="70" fill="#aad3df"/><path d="M470 70 C400 120 300 140 150 220" fill="none" stroke="#7a4aba" stroke-width="6"/><circle cx="470" cy="70" r="10" fill="#17171c"/><circle cx="150" cy="220" r="10" fill="#17171c"/></svg>"##
 
     /// s2's transcript: three Task and Delegate calls as one fan-out card, a background result folded in.
+    static let sessionDiff = #"{"diff":"diff --git a/packages/web/src/auth/redirect.ts b/packages/web/src/auth/redirect.ts\nindex 1a2b..3c4d 100644\n--- a/packages/web/src/auth/redirect.ts\n+++ b/packages/web/src/auth/redirect.ts\n@@ -40,4 +40,6 @@\n export function returnTo(q) {\n-  const next = q.get('next')\n+  const next = q.get('next') ?? sessionStorage.getItem('next')\n+  sessionStorage.removeItem('next')\n+  if (!next?.startsWith('/')) return '/'\n   return next\n diff --git a/packages/web/test/redirect.test.ts b/packages/web/test/redirect.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/packages/web/test/redirect.test.ts\n@@ -0,0 +1,3 @@\n+test('keeps next after the passkey sheet', () => {\n+  expect(returnTo(new URLSearchParams())).toBe('/settings')\n+})\n","files":["packages/web/src/auth/redirect.ts","packages/web/test/redirect.test.ts"]}"#
+
     static var fanoutMessages: String {
         """
         [
-         {"id":"f1","sessionId":"s2","seq":1,"role":"user","content":[{"type":"text","text":"Find why the login redirect drops the return URL."}]},
+         {"id":"f1","sessionId":"s2","seq":1,"role":"user","content":[{"type":"text","text":"Find why the login redirect drops the return URL."}],"meta":{"recalled":["mem1","mem3"]}},
          {"id":"f2","sessionId":"s2","seq":2,"role":"assistant","content":[{"type":"text","text":"Splitting this three ways."},
            {"type":"tool_use","id":"ta","name":"Task","input":{"description":"Trace the passkey redirect","subagent_type":"explore","prompt":"Find where the return URL is lost."}},
            {"type":"tool_use","id":"tb","name":"Task","input":{"description":"Review the session cookie code","subagent_type":"reviewer","prompt":"Review src/auth/session.ts.","run_in_background":true}},
