@@ -30,6 +30,8 @@ struct ChatView: View {
         let ends = SessionActions.turnEnds(t.messages)
         let lastEnd = t.messages.last { ends.contains($0.id) }?.id
         let lastUser = SessionActions.lastUser(t.messages)?.id
+        // a turn's work as rows and summary groups, by the message each stretch starts in
+        let work = Work.layout(t.messages)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: m.compact ? 20 : 24) {
               // each row centres itself: frames on the LazyVStack moved the stack, but its rows
@@ -41,7 +43,7 @@ struct ChatView: View {
                         .onAppear { Task { await older() } }
                 }
                 ForEach(t.messages) { msg in
-                    MessageView(message: msg, transcript: t, client: chat.client,
+                    MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client,
                                 actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
                 }
                 // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
@@ -233,6 +235,8 @@ struct MessageActions {
 
 private struct MessageView: View {
     let message: Message
+    /// Work.layout's rows for an assistant message: blocks, and groups of two or more steps.
+    let pieces: [Work.Piece]
     let transcript: Transcript
     let client: ConclaveClient
     var actions = MessageActions()
@@ -261,22 +265,10 @@ private struct MessageView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(message.content.enumerated()), id: \.offset) { _, b in
-                    switch b {
-                    case .text(let s) where !b.isReminder: MarkdownView(s, scrollId: message.id)
-                    case .thinking(let th): Fold(title: th.durationMs.map { "Thought for \(max(1, $0 / 1000))s" } ?? "Thinking") {
-                        Text(th.thinking).font(.sans(13)).lineSpacing(4).foregroundStyle(Tone.fg2).textSelection(.enabled)
-                    }
-                    case .toolUse(let u):
-                        ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client)
-                        // a file the tool handed over shows as its card, outside the fold (Android FileCards)
-                        if let f = SharedFile(transcript.toolResults[u.id]) {
-                            FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
-                                     media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
-                        }
-                    case .image(let m): PictureView(media: m, client: client)
-                    case .document(let m): DocumentCard(media: m, client: client)
-                    default: EmptyView()
+                ForEach(Array(pieces.enumerated()), id: \.offset) { _, p in
+                    switch p {
+                    case .block(let b): block(b)
+                    case .group(let steps): group(steps)
                     }
                 }
                 if actions.row { turnRow }
@@ -288,6 +280,51 @@ private struct MessageView: View {
                 if let retry = actions.retry { Button("Retry", systemImage: "arrow.clockwise", action: retry) }
             }
         }
+    }
+
+    @ViewBuilder private func block(_ b: ContentBlock) -> some View {
+        switch b {
+        case .text(let s) where !b.isReminder: MarkdownView(s, scrollId: message.id)
+        case .thinking(let th): thought(th)
+        case .redactedThinking: Text("The provider hid this reasoning.").font(.sans(13)).foregroundStyle(Tone.fg3)
+        case .toolUse(let u):
+            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client)
+            // a file the tool handed over shows as its card, outside the fold (Android FileCards)
+            if let f = SharedFile(transcript.toolResults[u.id]) {
+                FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
+                         media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
+            }
+        case .image(let m): PictureView(media: m, client: client)
+        case .document(let m): DocumentCard(media: m, client: client)
+        default: EmptyView()
+        }
+    }
+
+    private func thought(_ th: ThinkingBlock) -> some View {
+        Fold(title: th.durationMs.map { Work.thoughtFor($0) } ?? "Thinking") {
+            Text(th.thinking).font(.sans(13)).lineSpacing(4).foregroundStyle(Tone.fg2).textSelection(.enabled)
+        }
+    }
+
+    /// Two or more steps as one row, "Thought for 15s, ran 6 commands", that opens to them in order
+    /// (web toolGroups.ts). It says what runs now while a call runs, and how many failed.
+    private func group(_ steps: [Work.Step]) -> some View {
+        let calls = Work.calls(steps)
+        let running = calls.last { transcript.runningTools.contains($0.id) }
+        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count
+        let state = running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (failed > 0 ? ", \(failed) failed" : "")
+        return Fold(title: Work.summary(steps) + state, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
+                    switch s {
+                    case .call(let u): block(.toolUse(u))
+                    case .thought(let th?): thought(th)
+                    case .thought(nil): block(.redactedThinking(""))
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("work-group")
     }
 
     /// Under a finished turn, as Android's icon row: Copy the turn's words, Retry the last one.
