@@ -321,6 +321,7 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
             workflow: { runId: o.runId, seq: o.seq, label, ...(spec.phase ? { phase: spec.phase } : {}), ...(spec.effort ? { effort: spec.effort } : {}) },
             ...(o.rules ? { workflowRules: o.rules } : {}),
             modelSource,
+            ...(word ? { askedModel: word } : {}),
             ...(meta.overflow ? { overflow: meta.overflow } : {}),
           },
           onCreated: (id) => o.register(id, stepState),

@@ -618,6 +618,7 @@ export class LiveRun {
     const releases: Array<() => void> = [];
     let worktree: Worktree | undefined;
     let wtRelease: (() => void) | undefined;
+    const queuedAt = Date.now();
     try {
       await this.gate(callController.signal);
       // caps: per run (only when set), live agents across the hub; each logs once when it makes a call wait
@@ -713,7 +714,12 @@ export class LiveRun {
         if (out.overflow && !continueChild) this.log(`${c.label ?? `agent ${c.seq}`}: ${out.overflow.fromLabel ?? out.overflow.from} ${out.overflow.reason}; runs on ${out.overflow.to} (same tier)`);
         for (const n of out.notes) this.logCap(`note:${n}`, n);
         const child = out.childSessionId ? this.engine.getSession(out.childSessionId) : undefined;
-        const cur = { ...this.calls.get(c.seq)!, ...(out.childSessionId ? { childSessionId: out.childSessionId } : {}) };
+        const cur: CallRow = { ...this.calls.get(c.seq)!, ...(out.childSessionId ? { childSessionId: out.childSessionId } : {}) };
+        // #419: what the call asked for, where it came from, and the family it moved to; kept from the first attempt
+        if (out.askedModel && !cur.askedModel) cur.askedModel = out.askedModel;
+        if (out.modelSource && !cur.modelSource) cur.modelSource = out.modelSource;
+        if (out.overflow && !cur.overflow) cur.overflow = out.overflow;
+        if (cur.queueMs === undefined && cur.startedAt) cur.queueMs = Math.max(0, cur.startedAt - queuedAt);
         if (child) {
           cur.inputTokens = child.stats.inputTokens;
           cur.outputTokens = child.stats.outputTokens;

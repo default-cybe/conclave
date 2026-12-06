@@ -101,6 +101,72 @@ export interface WorkflowCall {
   finishedAt?: number;
   /** Script lines of the call site, innermost first: maps the call to a graph node (client/graph.ts nodeOf). */
   at?: number[];
+  /** The model word the call asked for (deep, a provider/model) and where it came from (#419). */
+  askedModel?: string;
+  modelSource?: ModelSource;
+  /** The call started on another family because its own route was busy (#419). */
+  overflow?: CallOverflow;
+  /** Time it waited for a run or hub slot and host admission before it started. */
+  queueMs?: number;
+}
+
+/** Where an agent's model came from (#419); only `tier` may move to another family. */
+export type ModelSource = 'tier' | 'explicit' | 'pin' | 'profile' | 'inherited';
+
+/** An agent that started on the same tier in another family: from, to, why, and the home route then. */
+export interface CallOverflow {
+  from: string;
+  to: string;
+  reason: 'full' | 'cooling' | 'quota';
+  waitMs: number;
+  at: number;
+  /** cooling: when the home route is back. */
+  until?: number;
+  /** The home route's label ("Claude plans"). */
+  fromLabel?: string;
+  /** Requests waiting on the home route then. */
+  queued?: number;
+}
+
+/** One route gate (#419, limits/routes.ts RouteSnapshot). */
+export interface RouteDto {
+  key: string;
+  label: string;
+  limit: number;
+  ceiling: number;
+  ready: number;
+  inFlight: number;
+  queued: number;
+  p50Ms: number;
+  p95Ms: number;
+  waitMs: number;
+  state: 'learning' | 'ok' | 'full' | 'backing_off' | 'cooling';
+  until?: number;
+  reason?: string;
+  rateLimitsHour: number;
+  overflowsHour: number;
+  retries: number;
+  retryBudget: number;
+}
+
+/** GET /api/workflows/routes. */
+export interface WorkflowRoutesDto {
+  adaptive: boolean;
+  routes: RouteDto[];
+  host: {
+    load1: number;
+    cores: number;
+    memAvailable: number;
+    memTotal: number;
+    rss: number;
+    at: number;
+    commands: { running: number; waiting: number; cap: number };
+    admission: { waiting: number; busy: boolean };
+  } | null;
+  liveAgents: number;
+  hubMax: number;
+  /** prev: the old maximums the one-time migration cleared, until Undo or dismiss. */
+  migration: { done: boolean; prev?: Partial<Record<'concurrency' | 'hubMax', number>> };
 }
 
 export interface WorkflowCounts {

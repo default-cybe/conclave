@@ -42,9 +42,10 @@ import { logger } from '../util/log';
 import { WorkflowStore, runDto, callDto, sha256, type CallRow, type RunRow } from './store';
 import { WorkflowRegistry, loadMeta, readScriptFile, summaryOf, type RegistryDeps } from './registry';
 import { LiveRun, SKIPPED_BY_OWNER } from './run';
-import { DEFAULTS, LEGACY, LIMITS_MIGRATION_PREV, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
+import { DEFAULTS, LEGACY, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
 import { adaptiveOn, routesOf } from '../limits/attached';
 import { priorityWeight } from '../limits/routes';
+import { clearedLimits } from '../limits/migrate';
 import { resolveProfile, type StepState } from './agents';
 import { repoInfo, worktreeAction as runWorktreeAction, pruneWorktrees } from './worktrees';
 import { setWorkflows } from './attached';
@@ -209,7 +210,7 @@ export class WorkflowService {
    */
   legacyLimit(key: 'perProvider' | 'hubMax' | 'concurrency'): number {
     const v = this.engine.config.get().workflows?.[key];
-    const prev = this.engine.repos.kv.get<Record<string, number | undefined>>(LIMITS_MIGRATION_PREV, {})?.[key];
+    const prev = clearedLimits(this.engine.repos.kv)[key];
     const max = key === 'perProvider' ? LEGACY.perProviderMax : key === 'hubMax' ? LEGACY.hubMaxMax : LEGACY.maxConcurrency;
     return Math.min(v ?? prev ?? LEGACY[key], max);
   }

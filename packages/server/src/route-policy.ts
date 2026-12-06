@@ -426,6 +426,11 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/workflows/:id/graph/insert': 'self',
   'POST /api/workflows/:id/graph/remove': 'self',
   'POST /api/workflows/:id/copy': 'self',
+  // hub-wide limits and load: the owner's
+  'GET /api/workflows/routes': 'admin',
+  'POST /api/workflows/routes/:key/reset': 'admin',
+  'POST /api/workflows/limits-migration/undo': 'admin',
+  'POST /api/workflows/limits-migration/dismiss': 'admin',
   'GET /api/workflows/runs': 'self',
   'POST /api/workflows/runs': 'self',
   'GET /api/workflows/runs/:id': own({ id: 'workflowRun' }),

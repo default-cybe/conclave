@@ -9,6 +9,9 @@ import type { FindingVerdict, KeepWinnerHow, StartWorkflowInput, WorkflowRunStat
 import type { GraphEditField } from '@conclave/core/client/graph.ts';
 import { INSERT_KINDS, type InsertKind } from '@conclave/core/workflows/graph.ts';
 import { workflowsOf } from '@conclave/core/workflows/attached.ts';
+import { adaptiveOn, hostOf, routesOf } from '@conclave/core/limits/attached.ts';
+import { dismissLimitsMigration, limitsMigration, undoLimitsMigration } from '@conclave/core/limits/migrate.ts';
+import { accountsOf } from '@conclave/core/accounts/attached.ts';
 import type { WorkflowService } from '@conclave/core/workflows/service.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { HttpError, badRequest, optString, qNum, readJson } from './http';
@@ -83,6 +86,46 @@ export function registerWorkflowRoutes(app: Hono<HonoEnv>, ctx: ServerContext, a
     const detail = await svc().createBlank();
     audit(c, 'workflow.create', detail.path ?? detail.id);
     return c.json(detail, 201);
+  });
+
+  // #419: route gates, hub load and the cap migration, for Settings > Workflows (live through the routes.updated event)
+  app.get('/api/workflows/routes', (c) => {
+    const s = workflowsOf(engine);
+    return c.json({
+      adaptive: adaptiveOn(engine.config.get()),
+      routes: routesOf(engine)?.snapshot() ?? [],
+      host: hostOf(engine)?.snapshot() ?? null,
+      liveAgents: s?.hubSemaphore.inUse ?? 0,
+      hubMax: s?.hubLimit() ?? 0,
+      migration: limitsMigration(engine),
+    });
+  });
+
+  // Reset: the learned limit back to its start, cooling cleared; a plan pool also gets CLIProxyAPI's Try now on each resting plan
+  app.post('/api/workflows/routes/:key/reset', async (c) => {
+    const key = c.req.param('key');
+    if (!routesOf(engine)?.reset(key)) throw new HttpError(404, 'That route has not been used since the hub started.');
+    const vendor = key.startsWith('cliproxy:') ? key.slice('cliproxy:'.length) : undefined;
+    const accounts = accountsOf(engine);
+    if (vendor && accounts) {
+      for (const a of accounts.status().accounts) {
+        if (a.vendor === vendor && a.kind === 'subscription' && (a.state === 'cooldown' || a.state === 'limited')) await ctx.cliproxy.tryNow(a.id).catch(() => {});
+      }
+      accounts.publish();
+    }
+    audit(c, 'workflows.routes.reset', key);
+    return c.json({ routes: routesOf(engine)?.snapshot() ?? [] });
+  });
+
+  app.post('/api/workflows/limits-migration/undo', (c) => {
+    if (!undoLimitsMigration(engine)) throw new HttpError(409, 'There is nothing to undo.');
+    audit(c, 'workflows.limits.undo', 'concurrency, hubMax');
+    return c.json(limitsMigration(engine));
+  });
+
+  app.post('/api/workflows/limits-migration/dismiss', (c) => {
+    dismissLimitsMigration(engine);
+    return c.json(limitsMigration(engine));
   });
 
   // runs first, so "runs" never reads as a workflow id

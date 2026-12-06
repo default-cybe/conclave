@@ -50,6 +50,7 @@ import { ImportOffers, ImportService, attachImport, attachImportOffers } from '.
 import { DailyDigest, attachDigest } from '../memory/digest';
 import { WorkflowService } from '../workflows/service';
 import { attachRoutes } from '../limits/attached';
+import { migrateLimits } from '../limits/migrate';
 import { attachCanvasQueue } from '../canvas/queue';
 import { AccountsService } from '../accounts/service';
 import { PimService, attachPim, PROPOSALS_PRUNE_JOB, type PimHost } from '../pim';
@@ -499,6 +500,12 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   digest = new DailyDigest(engine);
   attachDigest(engine, digest);
   // route gates and the host guard (limits/, #419): before workflows, so a resumed run's first request is gated
+  // the one-time #419 cap migration (limits/migrate.ts): old maximums cleared, kept in kv for Undo
+  try {
+    migrateLimits(engine);
+  } catch (err) {
+    log.warn('limits migration failed', err);
+  }
   attachRoutes(engine, { timer: !opts.noBackground });
   // workflows (workflows/service.ts): the library, runs and their journal, Ultra; runs a restart left resume here
   new WorkflowService(engine, { plugins: () => plugins.plugins().map((p) => ({ name: p.name, dir: p.dir, enabled: p.enabled })) }).start();

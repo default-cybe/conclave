@@ -23,9 +23,15 @@ const ROWS: Array<{ key: LimitKey; label: string; help: string }> = [
 /** Ultra's threshold (workflows.autoApproveTokens): its own group, it is not a cap on agents at once. */
 const ULTRA_ROW: { key: LimitKey; label: string; help: string } = { key: 'autoApproveTokens', label: 'Start Ultra runs without asking under', help: 'In Ultra, a run estimated under this many tokens starts at once; a bigger one asks first.' };
 
-/** The number typed, when it is a whole number from 1 to the key's max; undefined otherwise. */
-export function limitValue(key: LimitKey, raw: string): number | undefined {
+/** A cap with no default (workflows.concurrency): blank means no cap. */
+function defaultOf(key: LimitKey): number | undefined {
+  return (WORKFLOW_LIMITS[key] as { default?: number }).default;
+}
+
+/** The number typed, when it is a whole number from 1 to the key's max; null for blank on a cap with no default; undefined otherwise. */
+export function limitValue(key: LimitKey, raw: string): number | null | undefined {
   const t = raw.trim();
+  if (!t && defaultOf(key) === undefined) return null;
   if (!/^\d+$/.test(t)) return undefined;
   const n = Number(t);
   return n >= 1 && n <= WORKFLOW_LIMITS[key].max ? n : undefined;
@@ -75,28 +81,29 @@ export function WorkflowsBody({ values }: { values: Partial<Record<LimitKey, num
 function LimitRow({ row, saved }: { row: (typeof ROWS)[number]; saved?: number }) {
   const mobile = useIsMobile();
   const size = mobile ? 'touch' : 'sm';
-  const { default: def, max } = WORKFLOW_LIMITS[row.key];
+  const { max } = WORKFLOW_LIMITS[row.key];
+  const def = defaultOf(row.key);
   const current = saved ?? def;
-  const [text, setText] = useState(String(current));
+  const [text, setText] = useState(current === undefined ? '' : String(current));
   const [busy, setBusy] = useState(false);
   const value = limitValue(row.key, text);
-  const dirty = text.trim() !== String(current);
+  const dirty = text.trim() !== (current === undefined ? '' : String(current));
   const run = async (v: number | null) => {
     setBusy(true);
     const ok = await saveLimit(row.key, v);
     setBusy(false);
-    if (ok) setText(String(v ?? def));
+    if (ok) setText(v === null ? (def === undefined ? '' : String(def)) : String(v));
   };
   return (
     <SettingRow label={row.label} help={`${row.help} 1 to ${max.toLocaleString('en-US')}.`} top>
       <div className="flex flex-wrap items-center gap-2 md:justify-end">
-        <span className="text-[12px] text-fg-3 phone:text-[13px]">Default {def.toLocaleString('en-US')}</span>
+        <span className="text-[12px] text-fg-3 phone:text-[13px]">{def === undefined ? 'Blank: no cap' : `Default ${def.toLocaleString('en-US')}`}</span>
         {saved !== undefined && !dirty && (
           <Button variant="quiet" size={size} disabled={busy} onClick={() => void run(null)}>
             Reset
           </Button>
         )}
-        <Input mono inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} aria-label={row.label} className="w-[88px]!" size="sm" invalid={value === undefined} />
+        <Input mono inputMode="numeric" value={text} placeholder={def === undefined ? 'No cap' : undefined} onChange={(e) => setText(e.target.value)} aria-label={row.label} className="w-[88px]!" size="sm" invalid={value === undefined} />
         {dirty && (
           <Button variant="solid" size={size} disabled={value === undefined} busy={busy ? 'Saving' : false} onClick={() => value !== undefined && void run(value)}>
             Save

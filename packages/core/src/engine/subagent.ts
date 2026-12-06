@@ -15,6 +15,9 @@ import { memberCanUse } from '../session/member-fallbacks';
 import { isMember } from '../people/context';
 import { checkFallback } from '../session/limit-tree';
 import { ProviderError } from '../providers/types';
+import { isUnattended } from '../session/runner';
+import { adaptiveOn, hostOf } from '../limits/attached';
+import { overflowAtStart, overflowNotice, sourceOf, type ModelSource, type OverflowRecord } from '../limits/overflow';
 
 const log = logger('subagent');
 
@@ -121,7 +124,21 @@ export async function runSubagent(
   const route = accountRole(engine, def, acct);
   const picked = dlg?.model ?? subagentModel(engine, opts.model, route.model, parent.model, pin, route.fallback);
   // a member's security role never runs on a model their account may not use, such as the owner's plans: it takes their own chat model (SECURITY-MODE.md 4.7)
-  const model = def.group && isMember(acct) && !memberCanUse(engine, acct, picked) ? parent.model : picked;
+  let model = def.group && isMember(acct) && !memberCanUse(engine, acct, picked) ? parent.model : picked;
+  // #419: where the model came from; a Task child whose model came from a tier word may start in another family when its route is busy.
+  // A workflow call worked this out in workflows/agents.ts; a Delegate's model was picked for the job and never moves.
+  const word = opts.model ?? route.model;
+  const modelSource: ModelSource = dlg ? (dlg.meta?.pinnedModel ? 'pin' : 'profile') : pin && !opts.model?.includes('/') ? 'pin' : opts.model ? sourceOf(opts.model, false) : word ? (sourceOf(word, false) === 'tier' ? 'tier' : 'profile') : 'inherited';
+  let overflow: OverflowRecord | undefined;
+  if (!opts.workflow) {
+    // the hub's CPU and memory (limits/host.ts): a new child waits while the hub is busy; the owner's own turn never does
+    if (adaptiveOn(engine.config.get())) await hostOf(engine)?.admit(isUnattended(parent, parent.mode, runnerDepthOf(engine, parent) ?? 0) ? 3 : 1, opts.signal);
+    if (!dlg && !isHarnessModel(engine, model)) {
+      const moved = await overflowAtStart(engine, { parentSessionId: parent.id, model, tier: word, source: modelSource });
+      model = moved.model;
+      overflow = moved.overflow;
+    }
+  }
   // a parent that saves nothing to memory ("Use only", Off) passes that on, as an incognito parent passes incognito
   const own: Session['chat'] = dlg?.chat ?? (parent.chat?.memory === false || parent.chat?.memorySave === false ? { webSearch: true, memory: parent.chat.memory !== false, memorySave: false } : undefined);
   // Same model and Security carry down, so Task and Delegate children keep the pin, the sec-* roster and the scope guard's anchor
@@ -154,13 +171,14 @@ export async function runSubagent(
     createdAt: now,
     updatedAt: now,
     stats: { messages: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
-    meta: { subagent: true, ...(untrusted ? { untrusted: true } : {}), ...(wf?.meta ?? {}) },
+    meta: { subagent: true, ...(untrusted ? { untrusted: true } : {}), ...(opts.workflow ? {} : { modelSource, ...(word ? { askedModel: word } : {}), ...(overflow ? { overflow } : {}) }), ...(wf?.meta ?? {}) },
     ...(chat ? { chat } : {}),
     ...(parent.incognito ? { incognito: true } : {}),
   };
   engine.repos.sessions.insert(sub);
   engine.bus.emit({ type: 'session.created', session: sub });
   wf?.onCreated?.(sub.id);
+  if (overflow) engine.notice(sub.id, overflowNotice(overflow), 'info');
 
   const runner = engine.runnerFor(sub.id);
   runner.depth = (runnerDepthOf(engine, parent) ?? 0) + 1;

@@ -20,24 +20,11 @@ import { checkFallback } from '../session/limit-tree';
 import { routeKey, ROUTE_TUNING, type RouteSnapshot } from './routes';
 import { routesOf } from './attached';
 
-/** Where an agent's model came from (spec 4.1). Only `tier` may overflow. */
-export type ModelSource = 'tier' | 'explicit' | 'pin' | 'profile' | 'inherited';
+import type { CallOverflow, ModelSource } from '../client/workflows';
 
-export type OverflowReason = 'full' | 'cooling' | 'quota';
-
-export interface OverflowRecord {
-  from: string;
-  to: string;
-  reason: OverflowReason;
-  waitMs: number;
-  at: number;
-  /** cooling: when the home route is back. */
-  until?: number;
-  /** The home route's label ("Claude plans"). */
-  fromLabel?: string;
-  /** Requests waiting on the home route then. */
-  queued?: number;
-}
+export type { ModelSource };
+export type OverflowRecord = CallOverflow;
+export type OverflowReason = CallOverflow['reason'];
 
 export const OVERFLOW_DEFAULTS = { waitSec: 15 };
 

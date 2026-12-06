@@ -15,8 +15,9 @@ describe('Settings > Workflows and subagents', () => {
   test('four caps with their defaults and ranges, the queue note, and Reset only on a saved one', () => {
     const html = renderToStaticMarkup(<WorkflowsBody values={{ hubMax: 24 }} />);
     for (const l of ['At once in one run', 'At once per provider, all runs', 'At once on this hub', 'Most agents one run can start']) expect(html).toContain(l);
-    for (const d of ['Default 8', 'Default 6', 'Default 16', 'Default 1,000']) expect(html).toContain(d);
-    for (const r of ['1 to 16.', '1 to 32.', '1 to 64.', '1 to 10,000.']) expect(html).toContain(r);
+    // #419: the per-run cap has no default (blank = no cap); the others are runaway guards with higher ceilings
+    for (const d of ['Blank: no cap', 'Default 8', 'Default 128', 'Default 1,000']) expect(html).toContain(d);
+    for (const r of ['1 to 1,000.', '1 to 256.', '1 to 1,024.', '1 to 10,000.']) expect(html).toContain(r);
     expect(html).toContain('wait in a queue and still finish');
     expect(html).toContain('Task subagent started from a chat is not held');
     expect(html).toContain('value="24"');
@@ -25,8 +26,11 @@ describe('Settings > Workflows and subagents', () => {
 
   test('only a whole number from 1 to the cap passes', () => {
     expect(limitValue('concurrency', '16')).toBe(16);
-    expect(limitValue('concurrency', '17')).toBeUndefined();
+    expect(limitValue('concurrency', '1001')).toBeUndefined();
+    // blank on the per-run cap means no cap: it saves null
+    expect(limitValue('concurrency', ' ')).toBeNull();
     expect(limitValue('hubMax', ' 64 ')).toBe(64);
+    expect(limitValue('hubMax', '1025')).toBeUndefined();
     for (const bad of ['0', '-1', '2.5', '', 'abc', '1e3']) expect(limitValue('perProvider', bad)).toBeUndefined();
     expect(limitValue('maxAgents', '10000')).toBe(10_000);
     expect(limitValue('maxAgents', '10001')).toBeUndefined();
