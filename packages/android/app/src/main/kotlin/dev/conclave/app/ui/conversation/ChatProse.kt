@@ -20,6 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.WrapText
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.HorizontalDivider
@@ -310,9 +316,28 @@ fun CopyIconButton(text: () -> String, modifier: Modifier = Modifier, label: Str
     }
 }
 
+/** Does a block of [lang] wrap, and how to change it: the owner's choice per kind, kept in DataStore (Wrap.kt, as the web's lib/wrap.ts). */
+@Composable
+internal fun rememberWrap(lang: String?): Pair<Boolean, (Boolean) -> Unit> {
+    val container = dev.conclave.app.ui.common.LocalAppContainer.current
+    val settings by container.settings.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val on = dev.conclave.client.logic.Wrap.wraps(lang, settings?.wrapProse, settings?.wrapCode)
+    return on to { next -> scope.launch { container.settings.setWrap(dev.conclave.client.logic.Wrap.isProse(lang), next) } }
+}
+
+/** Wrap long lines or scroll them, next to Copy. */
+@Composable
+internal fun WrapIconButton(on: Boolean, onToggle: (Boolean) -> Unit, tint: androidx.compose.ui.graphics.Color = Conclave.colors.fg3) {
+    IconButton(onClick = { onToggle(!on) }, modifier = Modifier.size(36.dp).semantics { stateDescription = if (on) "On" else "Off" }) {
+        Icon(Icons.AutoMirrored.Outlined.WrapText, contentDescription = "Wrap lines", modifier = Modifier.size(16.dp), tint = if (on) Conclave.colors.fg else tint)
+    }
+}
+
 @Composable
 private fun CodeBlock(block: MdBlock.Code, reveal: InkState) {
     val c = Conclave.colors
+    val (wrap, setWrap) = rememberWrap(block.lang)
     Surface(
         color = c.bgSunk,
         shape = RoundedCornerShape(5.dp),
@@ -323,17 +348,18 @@ private fun CodeBlock(block: MdBlock.Code, reveal: InkState) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // while the fence line streams in the language is not known yet: show nothing rather than a wrong word
                 Text(block.lang.ifBlank { if (block.closed) "text" else "" }, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                WrapIconButton(wrap, setWrap)
                 CopyIconButton({ block.text }, label = "Copy code")
             }
             val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
-            // code scrolls sideways inside its box, never the page
-            Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+            // unwrapped code scrolls sideways inside its box, never the page
+            Box((if (wrap) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 Text(
                     block.text,
                     modifier = Modifier.ink(reveal, layout, { block.textStart + it }, block.text.length, c.bgSunk, remember(c) { inkTiers(c.signal, c.fg) }),
                     style = CodeStyle,
                     color = c.fg,
-                    softWrap = false,
+                    softWrap = wrap,
                     onTextLayout = { layout.value = it },
                 )
             }

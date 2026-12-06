@@ -323,9 +323,10 @@ fun ChatThreadScreen(
     val listState = rememberLazyListState()
     OlderOnTop(listState, vm::loadOlder)
     val reduced = reducedMotion()
-    // sending brings you back to the bottom
-    LaunchedEffect(pending?.at) {
-        if (pending != null) {
+    // sending brings you back to the bottom, a message queued behind a running reply too (its id is the newest last)
+    val newestQueued = queued.lastOrNull()?.id
+    LaunchedEffect(pending?.at, newestQueued) {
+        if (pending != null || newestQueued != null) {
             if (reduced) listState.scrollToItem(0) else listState.animateScrollToItem(0)
         }
     }

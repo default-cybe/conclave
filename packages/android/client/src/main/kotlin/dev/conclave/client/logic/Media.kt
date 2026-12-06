@@ -62,11 +62,20 @@ object Media {
             t == "image/svg+xml" -> MediaKind.SVG
             t.startsWith("video/") -> MediaKind.VIDEO
             t == "application/pdf" -> MediaKind.PDF
+            // a PDF shared as bytes: its extension says it is one, so it opens in the viewer and not only in Open with
+            (t.isEmpty() || t == "application/octet-stream") && ext == "pdf" -> MediaKind.PDF
             t.startsWith("text/") || t in TEXT_TYPES -> MediaKind.TEXT
             // a script or source file sent as octet-stream: its extension says it is text
             (t.isEmpty() || t == "application/octet-stream") && ext in CODE_EXTENSIONS -> MediaKind.TEXT
             else -> null
         }
+    }
+
+    /** A text file the viewer renders as markdown (with Source a tap away). */
+    fun isMarkdown(mediaType: String, name: String): Boolean {
+        val t = mediaType.substringBefore(';').trim().lowercase(Locale.US)
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        return t == "text/markdown" || t == "text/x-markdown" || ext == "md" || ext == "markdown"
     }
 
     /** A file card the viewer can show. */

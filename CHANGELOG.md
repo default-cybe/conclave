@@ -9,8 +9,16 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Changed
+
+- Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
+- Updates from Jash: files open in a viewer made for their type. Markdown is rendered with a Rendered/Source switch, JSON is pretty-printed, CSV and TSV show as a table, and code and text files are highlighted by extension with line numbers, Wrap and Copy. Android renders markdown files with Show source, and opens a PDF shared as bytes in its viewer.
+- Updates from Jash: every code and text block has a Wrap button next to Copy. Prose (plain text, markdown, an email or a letter) wraps by default and code scrolls; the choice is remembered per kind (this browser, or DataStore on Android). Wrapped long strings break anywhere. On Android, tool output boxes have the Wrap button too.
+- Updates from Jash: opening a Canvas file no longer folds the app sidebar. The block library's toggle has its own icon and says "Show blocks" or "Hide blocks", so it no longer looks like the sidebar button.
+
 ### Fixed
 
+- Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
 - The live "Running …" line under a running turn stays on one line and ends in "…" inside the transcript column, instead of running past it to the page edge with a long command. Hover shows the whole command; a tap opens it in full.
 - Settings > Import & export: the past chats list keeps room for its scrollbar, so an overlay scrollbar (macOS, Linux) no longer covers the start of the Show buttons ("how").
 - Pasting a picture copied from a web page that left only HTML on the clipboard (Google's "Copy image" at times, Firefox, Safari): a data: picture is attached, and an http(s) one is fetched by the page without cookies when its site allows it. Before, nothing was attached.
