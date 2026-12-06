@@ -506,6 +506,17 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testWatchCardLight() throws { try page("watchcard", "light", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
     @MainActor func testWatchCardDark() throws { try page("watchcard", "dark", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
 
+    /// s8: the SVG code block opened in the sandboxed preview.
+    @MainActor func testPreviewLight() throws { try preview("light") }
+    @MainActor func testPreviewDark() throws { try preview("dark") }
+    @MainActor private func preview(_ appearance: String) throws {
+        try page("preview", appearance, ["-openChat", "s8"]) { app in
+            let b = app.buttons["code-preview"]
+            if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
+            return app.staticTexts["Allow scripts"]
+        }
+    }
+
     @MainActor
     private func greeting(_ appearance: String) throws {
         let dir = try folder()

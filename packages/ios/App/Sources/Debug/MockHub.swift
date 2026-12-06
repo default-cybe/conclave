@@ -76,6 +76,7 @@ enum MockHub {
             }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s4" { return (200, mapsMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -513,6 +514,14 @@ enum MockHub {
         ]
         """
     }
+
+    /// s8's transcript: an SVG chart in a code block, with Preview.
+    static let previewMessages = ##"""
+        [
+         {"id":"v1","sessionId":"s8","seq":1,"role":"user","content":[{"type":"text","text":"Chart the restore times for the 40 GB database."}]},
+         {"id":"v2","sessionId":"s8","seq":2,"role":"assistant","content":[{"type":"text","text":"Restore times, in minutes:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 160\"><rect x=\"20\" y=\"40\" width=\"50\" height=\"110\" fill=\"#7a4aba\"/><rect x=\"90\" y=\"70\" width=\"50\" height=\"80\" fill=\"#7a4aba\"/><rect x=\"160\" y=\"90\" width=\"50\" height=\"60\" fill=\"#7a4aba\"/><rect x=\"230\" y=\"20\" width=\"50\" height=\"130\" fill=\"#b0b0b8\"/></svg>\n```\n\npgBackRest restores fastest with parallel jobs."}]}
+        ]
+        """##
 
     /// s4's transcript: a place search, directions with leave-by and the map of the route.
     static let mapsMessages = """

@@ -1,3 +1,4 @@
+import ConclaveKit
 import SwiftUI
 import UIKit
 
@@ -115,13 +116,22 @@ struct CodeBlockView: View {
     let language: String?
     let text: String
     @State private var copied = false
+    /// html and svg blocks open in a sandboxed preview (web ChatMarkdown Preview).
+    @State private var previewing = false
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
+        let preview = CodePreview.lang(language, text)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language ?? "").font(.sans(12)).foregroundStyle(Tone.fg3)
                 Spacer()
+                if preview != nil {
+                    Button("Preview") { previewing = true }
+                        .font(.sans(12.5, .medium)).foregroundStyle(Tone.fg2).buttonStyle(.plain)
+                        .frame(minHeight: 32).padding(.horizontal, 6)
+                        .accessibilityIdentifier("code-preview")
+                }
                 Button {
                     UIPasteboard.general.string = text
                     withAnimation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce)) { copied = true }
@@ -155,6 +165,9 @@ struct CodeBlockView: View {
             .scrollIndicators(.hidden)
         }
         .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+        .sheet(isPresented: $previewing) {
+            if let preview { PreviewSheet(code: text, lang: preview) }
+        }
     }
 }
 
