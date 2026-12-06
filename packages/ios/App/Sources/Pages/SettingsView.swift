@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var error: String?
     @State private var confirmForget = false
     @State private var setupAgain = false
+    /// Set up later (web SetupLaterGroup): every item and whether it is set up; owner only.
+    @State private var later: [(step: Setup.Step, done: Bool)] = []
 
     static let sourceURL = "https://github.com/default-cybe/conclave/releases/download/ios-preview/sidestore-source.json"
     static let releaseURL = URL(string: "https://github.com/default-cybe/conclave/releases/tag/ios-preview")!
@@ -58,6 +60,7 @@ struct SettingsView: View {
                     .buttonStyle(QuietPress(radius: 0))
                     .accessibilityIdentifier("settings-setup")
                 }
+                if !later.isEmpty { laterSection }
             }
             CardSection(title: "Models and plans") {
                 if me?.isMember == false {
@@ -146,6 +149,7 @@ struct SettingsView: View {
         .task {
             await hub.loadModels()
             await hub.loadAccount()
+            await loadLater()
         }
         .refreshable { await hub.loadAccount() }
         .fullScreenCover(isPresented: $setupAgain) { SetupView(hub: hub) { setupAgain = false } }
@@ -183,6 +187,27 @@ struct SettingsView: View {
             .panel(.clear, radius: Radius.r2, border: Tone.rule2)
         }
         .accessibilityIdentifier("default-model")
+    }
+
+    private var laterSection: some View {
+        CardSection(title: "Set up later") {
+            ForEach(later, id: \.step.id) { row in
+                CardRow(label: row.step.name, detail: row.done ? row.step.line + ". Set up." : row.step.line) {
+                    // Defaults and Notifications live on this page
+                    if SetupLater.page(row.step.id) != .settings {
+                        Button(row.done ? "Change" : "Set up") { open(SetupLater.page(row.step.id)) }
+                            .buttonStyle(CVButton(look: .outline, height: 28))
+                            .accessibilityIdentifier("settings-later-" + row.step.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadLater() async {
+        guard me?.isMember == false, let config = try? await hub.client.hubConfig() else { return }
+        let facts = await SetupLater.facts(hub, config)
+        later = Setup.later.map { ($0, Setup.laterDone($0.id, facts, config: config)) }
     }
 
     private func link(_ label: String, _ detail: String, _ to: SidePage) -> some View {

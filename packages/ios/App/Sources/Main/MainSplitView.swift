@@ -83,7 +83,7 @@ struct MainSplitView: View {
                         CanvasView(hub: hub, open: $canvasFile)
                     } else {
                         // web Home: the greeting and a box in the sidebar's mode
-                        HomeStart(hub: hub, open: { open($0) }) { page = .inbox }
+                        HomeStart(hub: hub, open: { open($0) }, inbox: { page = .inbox }, page: { page = $0 })
                     }
                 }
                 .frame(maxWidth: .infinity)

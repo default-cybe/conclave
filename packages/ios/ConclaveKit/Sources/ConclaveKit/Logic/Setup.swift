@@ -58,6 +58,81 @@ public enum Setup {
         return .object(["ui": .object(["onboardingSteps": .array(done.map(JSONValue.string))]), "setup": .object(["progress": .object(progress)])])
     }
 
+    // MARK: Set up later (web onboarding/SetupLater.tsx, progress.ts laterDone)
+
+    /// The old setup pages that are not one of the four steps.
+    public static let later: [Step] = [
+        Step(id: "extensions", name: "Extension packs", line: "Recommended tools", lede: "", skippable: false),
+        Step(id: "agents", name: "Coding agents", line: "Claude Code, Codex and others as engines", lede: "", skippable: false),
+        Step(id: "defaults", name: "Defaults", line: "Models per agent", lede: "", skippable: false),
+        Step(id: "import", name: "Past chats", line: "Claude Code, Codex and Gemini CLI", lede: "", skippable: false),
+        Step(id: "devices", name: "Devices", line: "Computers and phones", lede: "", skippable: false),
+        Step(id: "notifications", name: "Notifications", line: "What reaches you", lede: "", skippable: false),
+        Step(id: "routines", name: "Routines", line: "Starter set", lede: "", skippable: false),
+    ]
+
+    /// What is set up, from live hub state.
+    public struct LaterFacts: Sendable {
+        public var logins = 0, imported = 0, devices = 0, channels = 0, routines = 0
+        public var defaultUsable = true
+        public init(logins: Int = 0, defaultUsable: Bool = true, imported: Int = 0, devices: Int = 0, channels: Int = 0, routines: Int = 0) {
+            self.logins = logins; self.defaultUsable = defaultUsable; self.imported = imported
+            self.devices = devices; self.channels = channels; self.routines = routines
+        }
+    }
+
+    /// Ids only the thirteen step setup wrote (web FOLDED).
+    static let folded: Set<String> = ["subscriptions", "providers", "modes", "memory", "done"]
+
+    private static func strings(_ config: JSONValue?, _ path: String) -> [String] {
+        (config.flatMap { ConfigPath.value($0, path)?.array } ?? []).compactMap(\.string)
+    }
+
+    /// A hub that finished the old setup: its owner already chose, so Home does not list Set up later.
+    public static func finishedOldSetup(_ config: JSONValue?) -> Bool {
+        guard let config, ConfigPath.value(config, "setup.completedAt") != nil else { return false }
+        return (strings(config, "ui.onboardingSteps") + strings(config, "setup.progress.skipped")).contains { folded.contains($0) }
+    }
+
+    /// CLI logins chosen in setup (setup.progress.logins).
+    public static func logins(_ config: JSONValue?) -> Int { strings(config, "setup.progress.logins").count }
+
+    public static func laterDone(_ id: String, _ f: LaterFacts, config: JSONValue?) -> Bool {
+        if strings(config, "ui.onboardingSteps").contains(id) { return true }
+        switch id {
+        case "agents": return f.logins > 0
+        case "defaults": return f.defaultUsable
+        case "import": return f.imported > 0
+        case "devices": return f.devices > 1
+        case "notifications": return f.channels > 0
+        case "routines": return f.routines > 0
+        default: return false
+        }
+    }
+
+    /// Home's list: none before setup is done, once hidden, or on a hub that finished the old setup.
+    public static func laterLeft(_ config: JSONValue?, _ f: LaterFacts) -> [Step] {
+        guard done(config) == true, ConfigPath.value(config, "setup.laterHidden")?.bool != true, !finishedOldSetup(config) else { return [] }
+        return later.filter { !laterDone($0.id, f, config: config) }
+    }
+
+    public static let hideLaterPatch: JSONValue = .object(["setup": .object(["laterHidden": .bool(true)])])
+
+    /// The default model's provider is ready, or it runs as the same model on a ready route (web modelUsable).
+    /// No model list yet: not shown as missing.
+    public static func modelUsable(_ ref: String?, _ groups: [ModelGroup]) -> Bool {
+        if groups.isEmpty { return true }
+        let ready = { (r: String) -> Bool in
+            guard let slash = r.firstIndex(of: "/") else { return false }
+            let p = String(r[..<slash])
+            return groups.contains { $0.provider == p && $0.configured && $0.enabled && $0.error == nil }
+        }
+        guard let ref, ref.contains("/") else { return false }
+        if ready(ref) { return true }
+        let same = groups.flatMap(\.models).first { $0.ref == ref }?.sameAs
+        return same.map(ready) ?? false
+    }
+
     /// Connect a model's line: "One account signed in, 2 providers ready", or what is missing.
     public static func modelLine(accounts: Int, providers: Int) -> String {
         var parts: [String] = []

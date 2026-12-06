@@ -25,7 +25,9 @@ struct HomeStart: View {
     let hub: HubModel
     let open: (String) -> Void
     let inbox: () -> Void
+    var page: (SidePage) -> Void = { _ in }
     @AppStorage("sideMode") private var sideMode = "chat"
+    @State private var later: [Setup.Step] = []
     @State private var text = ""
     @State private var form = NewChat.Form()
     @State private var sending = false
@@ -45,9 +47,11 @@ struct HomeStart: View {
                     .accessibilityIdentifier("home-need")
             }
             box.padding(.top, 28)
+            if !later.isEmpty { laterList.padding(.top, 28) }
             Spacer()
             Spacer()
         }
+        .task(id: hub.deviceTick) { later = await SetupLater.left(hub) }
         .padding(.horizontal, 32)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -112,6 +116,39 @@ struct HomeStart: View {
         .panel(Tone.raise, radius: Radius.tile, border: Tone.rule2)
     }
 
+    /// Set up later (web SetupLaterSection): the old setup pages still to do, until hidden.
+    private var laterList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Set up later").font(.sans(13, .semibold)).foregroundStyle(Tone.fg2)
+                Text("\(later.count)").font(.sans(12)).foregroundStyle(Tone.fg3)
+                Spacer()
+                Button("Hide") { Task { await hide() } }
+                    .buttonStyle(CVButton(look: .quiet))
+                    .accessibilityIdentifier("home-later-hide")
+            }
+            .padding(.bottom, 4)
+            ForEach(later, id: \.id) { s in
+                Button { page(SetupLater.page(s.id)) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(s.name).font(.sans(13.5, .medium)).foregroundStyle(Tone.fg)
+                        Spacer(minLength: 0)
+                        Text(s.line).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    }
+                    .padding(.vertical, 10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("home-later-" + s.id)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-later")
+    }
+
+    private func hide() async {
+        if (try? await hub.client.patchConfig(Setup.hideLaterPatch)) != nil { later = [] }
+    }
+
     private func send() async {
         guard !words.isEmpty, !sending else { return }
         sending = true
@@ -121,5 +158,38 @@ struct HomeStart: View {
             open(id)
         }
         sending = false
+    }
+}
+
+/// Set up later's facts from the hub, and the page each item opens.
+enum SetupLater {
+    /// Owner only; empty when loading fails.
+    @MainActor static func left(_ hub: HubModel) async -> [Setup.Step] {
+        guard hub.me?.role == "owner", let config = try? await hub.client.hubConfig() else { return [] }
+        return Setup.laterLeft(config, await facts(hub, config))
+    }
+
+    @MainActor static func facts(_ hub: HubModel, _ config: JSONValue?) async -> Setup.LaterFacts {
+        async let routines = try? hub.client.routines()
+        async let channels = try? hub.client.notifyDevices()
+        let model = ConfigPath.value(config, "defaultModel")?.string ?? hub.info?.defaultModel
+        return Setup.LaterFacts(
+            logins: Setup.logins(config),
+            defaultUsable: Setup.modelUsable(model, hub.models),
+            imported: hub.sessions.filter { $0.tags.contains("imported") }.count,
+            devices: hub.devices.count,
+            channels: (await channels)?.count ?? 0,
+            routines: (await routines)?.count ?? 0)
+    }
+
+    static func page(_ id: String) -> SidePage {
+        switch id {
+        case "extensions": .extensions
+        case "agents": .agents
+        case "import": .memory
+        case "devices": .devices
+        case "routines": .routines
+        default: .settings
+        }
     }
 }

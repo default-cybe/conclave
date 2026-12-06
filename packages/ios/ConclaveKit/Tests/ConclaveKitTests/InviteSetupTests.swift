@@ -73,4 +73,21 @@ struct InviteSetupTests {
         let s = Setup.progressPatch(.object([:]), step: "model", skipped: true, resumeAt: "yours")
         #expect(ConfigPath.value(s, "setup.progress.skipped") == .array([.string("model")]))
     }
+
+    @Test func setupLaterList() {
+        let on: JSONValue = .object(["ui": .object(["onboarded": .bool(true), "onboardingSteps": .array([.string("extensions")])])])
+        let facts = Setup.LaterFacts(logins: 0, defaultUsable: true, imported: 3, devices: 1, channels: 0, routines: 2)
+        #expect(Setup.laterLeft(on, facts).map(\.id) == ["agents", "devices", "notifications"])
+        #expect(Setup.laterLeft(.object([:]), facts).isEmpty)
+        let hidden: JSONValue = .object(["ui": .object(["onboarded": .bool(true)]), "setup": .object(["laterHidden": .bool(true)])])
+        #expect(Setup.laterLeft(hidden, facts).isEmpty)
+        let old: JSONValue = .object(["ui": .object(["onboardingSteps": .array([.string("memory")])]), "setup": .object(["completedAt": .number(1)])])
+        #expect(Setup.finishedOldSetup(old))
+        #expect(Setup.laterLeft(old, facts).isEmpty)
+        let groups = [ModelGroup(provider: "anthropic", models: [ModelInfo(id: "x", ref: "plan/opus", sameAs: "anthropic/opus")])]
+        #expect(Setup.modelUsable("anthropic/opus", groups))
+        #expect(Setup.modelUsable("plan/opus", groups))
+        #expect(!Setup.modelUsable("openai/gpt", groups))
+        #expect(Setup.modelUsable(nil, []))
+    }
 }
