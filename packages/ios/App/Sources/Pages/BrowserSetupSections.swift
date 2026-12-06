@@ -32,7 +32,7 @@ struct BrowserEnginesSection: View {
                     steps: setup.lines.map { (setup.say, $0) },
                     note: "apt-get downloads about 150 MB, so this can take a few minutes.",
                     run: { try await hub.client.browserLibs(lines: setup.lines) },
-                    words: BrowserSetupWords.libsResult,
+                    words: { r in BrowserSetupWords.libsResult(r) },
                     reload: { try? await hub.client.browserStatus() }, done: onStatus
                 )
             }
@@ -193,7 +193,7 @@ struct BrowserProxySection: View {
     var body: some View {
         CardSection(title: "Proxy", note: BrowserSetupWords.proxyHelp) {
             CardRow(label: "Provider", detail: BrowserSetupWords.provider(px), below: true) {
-                Segmented(options: [("none", "None"), ("dataimpulse", "DataImpulse"), ("custom", "Custom")], selection: Binding(get: { provider }, set: choose), id: "proxy")
+                Segmented(options: [("none", "None"), ("dataimpulse", "DataImpulse"), ("custom", "Custom")], selection: Binding(get: { provider }, set: { v in choose(v) }), id: "proxy")
             }
             if provider == "dataimpulse" {
                 field("Login", px.dataimpulse.login ? "Saved" : "Login", $login, secure: false)
@@ -214,7 +214,7 @@ struct BrowserProxySection: View {
             if saved { testRow }
             if let line { Text(line.text).font(.sans(12.5)).foregroundStyle(line.ok ? Tone.ok : Tone.fault).padding(14).fixedSize(horizontal: false, vertical: true) }
         }
-        .onAppear(perform: fill)
+        .onAppear { fill() }
         .onChange(of: px) { fill() }
     }
 
@@ -252,7 +252,7 @@ struct BrowserProxySection: View {
     private func choose(_ p: String) {
         provider = p
         line = nil
-        if p == "none", px.provider != "none" { Task { await save("none") } }
+        if p == "none", px.provider != "none" { Task { @MainActor in await save("none") } }
     }
 
     private func save(_ next: String) async {
