@@ -171,7 +171,21 @@ enum MockHub {
         }
         if path == "/api/meetings" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
-            return (200, #"{"meetings":[{"id":"mt1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
+            return (200, #"{"meetings":[{"id":"mt1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","steering":"What changed, what is blocked, what I need.","steeringPreset":"status"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
+        }
+        if path == "/api/meetings/presets" {
+            return (200, #"{"presets":[{"id":"defence","label":"Defence / viva","text":"Lead with the claim, then the proof."},{"id":"status","label":"Status update","text":"What changed, what is blocked, what I need."},{"id":"interview","label":"Interview","text":"Situation, what I did, the result."},{"id":"demo","label":"Demo","text":"Say what they see, then why it matters."}]}"#)
+        }
+        if path == "/api/meetings/models" {
+            return (200, #"{"models":[{"ref":"groq/llama-4-scout","label":"Llama 4 Scout on Groq","speed":"fastest"},{"ref":"anthropic/claude-haiku-5","label":"Haiku 5","speed":"fast"},{"ref":"anthropic/claude-opus-5-5","label":"Opus 5.5","speed":"best"}]}"#)
+        }
+        if path.hasPrefix("/api/meetings/"), path.contains("/prep") || method == "PATCH" {
+            if method != "GET" { return (200, #"{"ok":true,"state":"queued"}"#) }
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            if path == "/api/meetings/mt2/prep" { return (200, #"{"state":"running","progress":{"phase":"map","done":34,"total":120,"startedAt":\#(n - 240_000),"medianMs":6000}}"#) }
+            // mt1: Kai edited the brief, then a Re-run wrote a newer draft: the Compare banner shows
+            // ### delimiters: the Markdown headings put "## inside the string
+            return (200, ###"{"state":"done","draft":"## Where it stands\n\n- Verifier proves 41 of 50 findings.\n- Demo flow runs end to end.\n\n## Likely questions\n\n- Why 9 unproven? Two need a target build.","edited":"## Where it stands\n\n- Verifier proves 38 of 50 findings.\n\n## Weak spots\n\n- The demo needs the staging hub.","at":\###(n - 600_000),"editedAt":\###(n - 7_200_000),"sources":{"sessions":14,"chunks":30,"workflows":2,"commits":9,"files":3,"tokensIn":180000},"extra":["s1"]}"###)
         }
         // ### delimiters: the Markdown heading puts "## inside the string
         if path == "/api/meetings/mt3/notes" { return (200, ###"{"summary":"","markdown":"## Decisions\n\n- Ship the verifier demo Friday.\n- Kai writes the threats section."}"###) }

@@ -28,6 +28,8 @@ final class HubModel {
     private(set) var memoryTick = 0
     /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
     private(set) var taskTick = 0
+    /// Bumps on meeting.* events: a meeting's prep reads its state again.
+    private(set) var meetingTick = 0
     /// The latest hubcopy.progress per session: the Move to hub and Move back sheets show it.
     private(set) var hubCopy: [String: HubCopyProgress] = [:]
     /// The hub's model list, read when a picker first opens.
@@ -233,6 +235,8 @@ final class HubModel {
             taskTick += 1
         case .taskDeleted:
             taskTick += 1
+        case .other(let type) where type.hasPrefix("meeting."):
+            meetingTick += 1
         case .hubCopyProgress(let p):
             hubCopy[p.sessionId] = p
         case .other(let type) where type == "alert.raised" || type == "alert.cleared":

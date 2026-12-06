@@ -564,6 +564,26 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor func testMeetingsLight() throws { try page("meetings", "light", ["-openPage", "meetings"]) { Self.text($0, "Capstone sync") } }
     @MainActor func testMeetingsDark() throws { try page("meetings", "dark", ["-openPage", "meetings"]) { Self.text($0, "Capstone sync") } }
+    /// A ready meeting's prep: the new-draft banner, then Compare with Mine and New.
+    @MainActor func testMeetingPrepLight() throws {
+        try page("meetingprep", "light", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Capstone sync")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let compare = app.buttons["prep-compare"]
+            if compare.waitForExistence(timeout: 10) { compare.tap() }
+            return Self.text(app, "Keep mine")
+        }
+    }
+    /// The Steering tab: presets, the text, answer length, Answers from.
+    @MainActor func testMeetingSteeringLight() throws {
+        try page("meetingsteering", "light", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Capstone sync")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let tab = app.buttons["meeting-tab-Steering"]
+            if tab.waitForExistence(timeout: 10) { tab.tap() }
+            return app.buttons["steering-save"]
+        }
+    }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testAssistantSettingsLight() throws { try page("assistantsettings", "light", ["-openPage", "assistant"]) { Self.text($0, "Never tell me about") } }

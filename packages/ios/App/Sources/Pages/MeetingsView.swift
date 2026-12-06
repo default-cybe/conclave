@@ -103,7 +103,10 @@ private struct MeetingSheet: View {
     @State private var notes: String?
     @State private var line: String?
     @State private var deleting = false
+    @State private var adding = false
     @Environment(\.dismiss) private var dismiss
+
+    private var ahead: Bool { meeting.status == "scheduled" || meeting.status == "ready" }
 
     var body: some View {
         NavigationStack {
@@ -122,12 +125,18 @@ private struct MeetingSheet: View {
                         HStack(spacing: 8) {
                             Button(meeting.memoryId == nil ? "Save to memory" : "Saved to memory") { Task { await save() } }
                                 .buttonStyle(CVButton(look: .outline, height: 34)).disabled(meeting.memoryId != nil)
-                            Button("Open as chat") { Task { await asChat() } }.buttonStyle(CVButton(look: .outline, height: 34))
+                            Menu("Open as chat") {
+                                Button("Open in chat") { Task { await asChat() } }
+                                if !meeting.cwd.isEmpty { Button("Open in Code") { Task { await asChat(to: "code") } } }
+                                Button("Add to chat…") { adding = true }
+                            }
+                            .buttonStyle(CVButton(look: .outline, height: 34)).accessibilityIdentifier("meeting-open-chat")
                         }
                         if let notes { MarkdownView(blocks: MarkdownBlocks.parse(notes)) } else { LoadingLine() }
-                    } else if meeting.status == "scheduled" || meeting.status == "ready" {
+                    } else if ahead {
                         Text("Start it on a computer: the hub listens there and answers while it runs.").font(.sans(13)).foregroundStyle(Tone.fg3)
                     }
+                    MeetingPrepPanel(hub: hub, meeting: meeting, ahead: ahead)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -144,14 +153,19 @@ private struct MeetingSheet: View {
             } message: { Text("Its prep, transcript and notes go too.") }
         }
         .task { if meeting.status == "ended" { notes = (try? await hub.client.meetingNotes(meeting.id)) ?? "No notes were written." } }
+        .sheet(isPresented: $adding) { MeetingAddToChat(hub: hub) { id in Task { await addTo(id) } } }
+    }
+
+    private func addTo(_ sessionId: String) async {
+        do { let s = try await hub.client.addMeetingToChat(meeting.id, sessionId: sessionId); dismiss(); open(s.id) } catch { line = "Could not add it. " + error.localizedDescription }
     }
 
     private func save() async {
         do { meeting = try await hub.client.saveMeetingToMemory(meeting.id); line = "Saved to memory."; changed() } catch { line = "Could not save. " + error.localizedDescription }
     }
 
-    private func asChat() async {
-        do { let s = try await hub.client.meetingToChat(meeting.id); dismiss(); open(s.id) } catch { line = "Could not open it. " + error.localizedDescription }
+    private func asChat(to: String = "chat") async {
+        do { let s = try await hub.client.meetingToChat(meeting.id, to: to); dismiss(); open(s.id) } catch { line = "Could not open it. " + error.localizedDescription }
     }
 
     private func delete() async {
@@ -171,6 +185,10 @@ struct NewMeetingSheet: View {
     @State private var scheduled = true
     @State private var at = Date().addingTimeInterval(3600)
     @State private var minutes = 30
+    @State private var steering = ""
+    @State private var preset: String?
+    @State private var long = false
+    @State private var model = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -186,6 +204,10 @@ struct NewMeetingSheet: View {
                 }
                 if let cwd, !cwd.isEmpty {
                     LabeledContent("Folder", value: MeetingWords.folderName(cwd))
+                }
+                Section("How it answers") {
+                    SteeringFields(hub: hub, steering: $steering, preset: $preset, long: $long)
+                    AnswerModelMenu(hub: hub, model: $model)
                 }
                 if let error { Text(error).foregroundStyle(Tone.fault) }
             }
@@ -203,7 +225,8 @@ struct NewMeetingSheet: View {
     private func create() async {
         do {
             _ = try await hub.client.createMeeting(title: title.trimmingCharacters(in: .whitespaces), agenda: agenda, device: device, cwd: cwd,
-                                                   scheduledAt: scheduled ? Int64(at.timeIntervalSince1970 * 1000) : nil, durationMin: scheduled ? minutes : nil)
+                                                   scheduledAt: scheduled ? Int64(at.timeIntervalSince1970 * 1000) : nil, durationMin: scheduled ? minutes : nil,
+                                                   steering: steering, preset: preset, answerLength: long ? "long" : "short", answerModel: model)
             created()
             dismiss()
         } catch {

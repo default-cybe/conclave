@@ -8,21 +8,25 @@ public struct PrepProgress: Sendable, Hashable, Decodable {
     public var done = 0
     public var total = 0
     public var startedAt: Int64?
+    /// Median model call time so far, for "about 6 min left".
+    public var medianMs: Double?
 
-    public init(phase: String, done: Int = 0, total: Int = 0, startedAt: Int64? = nil) {
+    public init(phase: String, done: Int = 0, total: Int = 0, startedAt: Int64? = nil, medianMs: Double? = nil) {
+        self.medianMs = medianMs
         self.phase = phase
         self.done = done
         self.total = total
         self.startedAt = startedAt
     }
 
-    private enum K: String, CodingKey { case phase, done, total, startedAt }
+    private enum K: String, CodingKey { case phase, done, total, startedAt, medianMs }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         phase = try c.or(.phase, "")
         done = try c.or(.done, 0)
         total = try c.or(.total, 0)
         startedAt = try? c.opt(.startedAt)
+        medianMs = try? c.opt(.medianMs)
     }
 }
 
@@ -47,6 +51,13 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
     public var prepProgress: PrepProgress?
     public var prepEditedAt: Int64?
     public var memoryId: String?
+    public var steering: String?
+    /// A preset id, or "custom".
+    public var steeringPreset: String?
+    /// short or long
+    public var answerLength = "short"
+    /// Empty: the hub default.
+    public var answerModel: String?
 
     public init(id: String, title: String = "", status: String = "scheduled", createdAt: Int64 = 0, scheduledAt: Int64? = nil, durationMin: Int? = nil) {
         self.id = id
@@ -58,7 +69,7 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum K: String, CodingKey {
-        case id, sessionId, device, cwd, title, agenda, status, createdAt, startedAt, endedAt, error, scheduledAt, durationMin, tz, prepState, prepProgress, prepEditedAt, memoryId
+        case id, sessionId, device, cwd, title, agenda, status, createdAt, startedAt, endedAt, error, scheduledAt, durationMin, tz, prepState, prepProgress, prepEditedAt, memoryId, steering, steeringPreset, answerLength, answerModel
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -80,6 +91,10 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
         prepProgress = try? c.opt(.prepProgress)
         prepEditedAt = try? c.opt(.prepEditedAt)
         memoryId = try? c.opt(.memoryId)
+        steering = try? c.opt(.steering)
+        steeringPreset = try? c.opt(.steeringPreset)
+        answerLength = try c.or(.answerLength, "short")
+        answerModel = try? c.opt(.answerModel)
     }
 }
 
@@ -214,8 +229,13 @@ extension ConclaveClient {
     }
 
     /// A meeting scheduled at `scheduledAt`, or prepared now without one ("Start now").
-    public func createMeeting(title: String, agenda: String?, device: String?, cwd: String?, scheduledAt: Int64?, durationMin: Int?) async throws -> Meeting {
-        var b: JSONObject = ["title": .string(title), "tz": .string(TimeZone.current.identifier)]
+    public func createMeeting(title: String, agenda: String?, device: String?, cwd: String?, scheduledAt: Int64?, durationMin: Int?,
+                              steering: String = "", preset: String? = nil, answerLength: String = "short", answerModel: String = "") async throws -> Meeting {
+        var b: JSONObject = ["title": .string(title), "tz": .string(TimeZone.current.identifier), "answerLength": .string(answerLength)]
+        let s = steering.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.isEmpty { b["steering"] = .string(s) }
+        if let preset, !s.isEmpty { b["steeringPreset"] = .string(preset) }
+        if !answerModel.isEmpty { b["answerModel"] = .string(answerModel) }
         if let agenda, !agenda.isEmpty { b["agenda"] = .string(agenda) }
         if let device, !device.isEmpty { b["device"] = .string(device) }
         if let cwd, !cwd.isEmpty { b["cwd"] = .string(cwd) }
