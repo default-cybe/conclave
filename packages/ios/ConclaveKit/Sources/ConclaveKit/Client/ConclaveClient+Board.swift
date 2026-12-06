@@ -12,6 +12,9 @@ extension ConclaveClient {
 
     public func updateTask(_ id: String, _ patch: TaskInput) async throws -> BoardTask { try await send("PATCH", ["api", "tasks", id], patch) }
 
+    /// A task's details as raw fields: null clears one (due, project, agent), which TaskInput cannot send.
+    public func patchTask(_ id: String, _ patch: JSONObject) async throws -> BoardTask { try await send("PATCH", ["api", "tasks", id], JSONValue.object(patch)) }
+
     public func deleteTask(_ id: String) async throws { try await sendUnit("DELETE", ["api", "tasks", id]) }
 
     /// Starts a session on the task; open the session it returns.

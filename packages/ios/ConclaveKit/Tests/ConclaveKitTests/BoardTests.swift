@@ -231,4 +231,24 @@ struct BoardTests {
         #expect(BoardWords.meta(t, now: now) == "high, ios, coder")
         #expect(BoardWords.priorityWord(1) == nil)
     }
+
+    // web TasksPage filters and TaskDetail's review and link
+    @Test func boardFiltersAndDetail() throws {
+        let ts = [
+            BoardTask(id: "a", title: "Fix login", status: .todo, agent: "coder", project: "site", labels: ["ios"]),
+            BoardTask(id: "b", title: "Backup PBS", status: .doing, agent: "assistant", labels: ["homelab", "ios"]),
+            BoardTask(id: "c", title: "Read paper", description: "FSE draft", status: .inbox),
+        ]
+        #expect(BoardWords.areas(ts).map { $0.value } == ["ios", "homelab", "site"])
+        #expect(BoardWords.filter(ts, area: "ios", agent: nil, status: nil, query: "").map(\.id) == ["a", "b"])
+        #expect(BoardWords.filter(ts, area: "ios", agent: "coder", status: nil, query: "").map(\.id) == ["a"])
+        #expect(BoardWords.filter(ts, area: nil, agent: nil, status: .doing, query: "").map(\.id) == ["b"])
+        #expect(BoardWords.filter(ts, area: nil, agent: nil, status: nil, query: "login site").map(\.id) == ["a"])
+        #expect(BoardWords.reviewPrompt(ts[2]) == "Review the work done for the task \"Read paper\".\n\nFSE draft\n\nRead the diff, run the tests, and list bugs first.")
+        #expect(BoardWords.link(ts[0], hub: "https://hub.example/") == "https://hub.example/tasks/a")
+        var input = CreateSessionInput(agent: "reviewer")
+        input.taskId = "a"
+        let json = try #require(String(data: JSONEncoder().encode(input), encoding: .utf8))
+        #expect(json.contains(#""taskId":"a""#))
+    }
 }

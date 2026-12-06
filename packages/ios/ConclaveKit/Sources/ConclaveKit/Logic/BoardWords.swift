@@ -30,6 +30,38 @@ public enum BoardWords {
         TaskStatus.allCases.map { s in BoardColumn(status: s, tasks: sorted(tasks.filter { $0.status == s }, s)) }
     }
 
+    /// The board's "Project or label" choices (web taskWords areas): each project and label with how
+    /// many tasks carry it, most used first.
+    public static func areas(_ tasks: [BoardTask]) -> [(value: String, count: Int)] {
+        var n: [String: Int] = [:]
+        for t in tasks { for a in Set((t.project.map { [$0] } ?? []) + t.labels) { n[a, default: 0] += 1 } }
+        return n.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
+    /// The board's filters (web TasksPage): a project or label, an agent, a status, and words in the
+    /// title, labels, project or agent. Nil or empty means any.
+    public static func filter(_ tasks: [BoardTask], area: String?, agent: String?, status: TaskStatus?, query: String) -> [BoardTask] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return tasks.filter { t in
+            if let area, t.project != area, !t.labels.contains(area) { return false }
+            if let agent, t.agent != agent { return false }
+            if let status, t.status != status { return false }
+            if q.isEmpty { return true }
+            let hay = ([t.title, t.project ?? "", t.agent ?? ""] + t.labels).joined(separator: " ").lowercased()
+            return q.split(separator: " ").allSatisfy { hay.contains($0) }
+        }
+    }
+
+    /// Review with a model (web TaskDetail StartBar): the reviewer's first message.
+    public static func reviewPrompt(_ t: BoardTask) -> String {
+        "Review the work done for the task \"\(t.title)\"." + (t.description.isEmpty ? "" : "\n\n\(t.description)") + "\n\nRead the diff, run the tests, and list bugs first."
+    }
+
+    /// Copy link: the task's page on the hub's web app.
+    public static func link(_ t: BoardTask, hub: String) -> String {
+        (hub.hasSuffix("/") ? String(hub.dropLast()) : hub) + "/tasks/" + t.id
+    }
+
     /// Only the top two priorities get a word.
     public static func priorityWord(_ p: Int) -> String? { p == 3 ? "urgent" : p == 2 ? "high" : nil }
 

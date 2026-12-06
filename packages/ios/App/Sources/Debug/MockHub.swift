@@ -368,7 +368,7 @@ enum MockHub {
          {"id":"s1","title":"Native iPad client plan","kind":"chat","model":"anthropic/claude-opus-5-5","chat":{"thinking":"high","sameModel":true},"updatedAt":\(ago(0.2))},
          {"id":"s2","title":"Fix login redirect after the passkey prompt is dismissed on Safari and the hub restarts","agent":"coder","model":"anthropic/claude-sonnet-5-5","cwd":"/home/conclave/work/conclave","device":"local","status":"running","updatedAt":\(ago(1))},
          {"id":"s3","title":"Backup script for PBS","agent":"coder","model":"openai/gpt-5.5","cwd":"/root/scripts","device":"d3","status":"waiting_approval","updatedAt":\(ago(3))},
-         {"id":"s7","title":"Move auth middleware to jose","agent":"coder","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(5))},
+         {"id":"s7","title":"Move auth middleware to jose","agent":"coder","cwd":"/home/conclave/work/conclave","taskId":"t1","updatedAt":\(ago(5))},
          {"id":"s8","title":"Compare Postgres backup tools: pgBackRest, Barman, WAL-G and plain pg_dump on a 40 GB database","kind":"chat","model":"openai/gpt-5.5","meta":{"doneAt":\(ago(7))},"updatedAt":\(ago(7))},
          {"id":"s12","title":"Why does the Sonarr import keep failing for anime batches with absolute numbering","kind":"chat","meta":{"doneAt":\(ago(8)),"seenAt":\(ago(9))},"updatedAt":\(ago(8))},
          {"id":"s13","title":"FSE paper: rewrite threats to validity","kind":"chat","model":"anthropic/claude-opus-5-5","updatedAt":\(ago(9))},

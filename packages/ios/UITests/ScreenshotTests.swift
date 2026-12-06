@@ -172,6 +172,25 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testUsageDark() throws { try page("usage", "dark", ["-openPage", "usage"]) { Self.text($0, "Claude Max 20x") } }
     @MainActor func testBoardLight() throws { try page("board", "light", ["-openPage", "tasks"]) { Self.text($0, "Ship iPad search") } }
     @MainActor func testBoardDark() throws { try page("board", "dark", ["-openPage", "tasks"]) { Self.text($0, "Ship iPad search") } }
+    /// A task open: title, status, description, fields, its session, Start and Review with a model.
+    @MainActor func testTaskDetailLight() throws {
+        try page("taskdetail", "light", ["-openPage", "tasks"]) { app in
+            let t = app.buttons["task-t1"]
+            if t.waitForExistence(timeout: 12) { t.tap() }
+            return Self.text(app, "Move auth middleware to jose")
+        }
+    }
+    /// The board filtered by the "widget" label: one task left.
+    @MainActor func testTaskFilterLight() throws {
+        try page("taskfilter", "light", ["-openPage", "tasks"]) { app in
+            let area = app.buttons["tasks-area"]
+            if area.waitForExistence(timeout: 12) { area.tap() }
+            let w = app.buttons["widget"]
+            if w.waitForExistence(timeout: 5) { w.tap() }
+            // the words show only once a filter is on
+            return app.buttons["Clear filters"]
+        }
+    }
     @MainActor func testRunLight() throws { try page("run", "light", ["-openPage", "workflows", "-openRun", "wfr_parity"]) { Self.text($0, "Porting 2 pages in parallel.") } }
     @MainActor func testRunDark() throws { try page("run", "dark", ["-openPage", "workflows", "-openRun", "wfr_parity"]) { Self.text($0, "Porting 2 pages in parallel.") } }
     @MainActor func testSessionMenuLight() throws { try sessionMenu("light") }

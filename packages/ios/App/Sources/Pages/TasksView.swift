@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The board (web TasksPage, Android TasksScreen): Inbox, To do, Doing, Review and Done. On iPad
 /// the columns sit side by side as on the web; on a phone the non-empty ones stack as cards. A
-/// task's status menu moves it; tapping it opens a sheet to move, start or delete it. Start opens
-/// the session the hub makes for it.
+/// task's status menu moves it; tapping it opens its details (TaskDetailSheet). Filters above the
+/// board: project or label, agent, status (phone) and words.
 struct TasksView: View {
     let hub: HubModel
     let open: (String) -> Void
@@ -15,7 +15,13 @@ struct TasksView: View {
     @State private var adding = false
     @State private var newTitle = ""
     @State private var picked: BoardTask?
+    @State private var area: String?
+    @State private var agent: String?
+    @State private var status: TaskStatus?
+    @State private var query = ""
     @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var filtered: Bool { area != nil || agent != nil || status != nil || !query.isEmpty }
 
     var body: some View {
         let m = Metrics(sizeClass)
@@ -31,10 +37,20 @@ struct TasksView: View {
             if let tasks {
                 if tasks.isEmpty {
                     EmptyLine(text: "No tasks. Add one, then start it with an agent.")
-                } else if m.compact {
-                    phoneList(tasks)
                 } else {
-                    board(tasks)
+                    filters(tasks, phone: m.compact)
+                    let shown = BoardWords.filter(tasks, area: area, agent: agent, status: m.compact ? status : nil, query: query)
+                    if filtered, shown.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("No task matches these filters.").font(.sans(13)).foregroundStyle(Tone.fg2)
+                            Button("Clear filters") { clearFilters() }
+                                .font(.sans(13)).foregroundStyle(Tone.signal).accessibilityIdentifier("tasks-clear")
+                        }
+                    } else if m.compact {
+                        phoneList(shown)
+                    } else {
+                        board(shown)
+                    }
                 }
             } else if let error {
                 ErrorBox(message: error) { Task { await load() } }
@@ -51,11 +67,58 @@ struct TasksView: View {
         }
         .sheet(item: $picked) { t in
             // follow the task's latest state while its sheet is open
-            TaskSheet(task: tasks?.first(where: { $0.id == t.id }) ?? t,
-                      move: { s in Task { await setStatus(t, s) } },
-                      start: { Task { await start(t) } },
-                      delete: { Task { await delete(t) } })
+            TaskDetailSheet(hub: hub, task: tasks?.first(where: { $0.id == t.id }) ?? t,
+                            changed: { upsert($0) },
+                            openSession: { id in picked = nil; open(id); Task { await load() } },
+                            delete: { Task { await delete(t) } })
         }
+    }
+
+    private func clearFilters() {
+        area = nil
+        agent = nil
+        status = nil
+        query = ""
+    }
+
+    /// web TasksPage: Project or label, Agent and words; a phone also filters by status.
+    private func filters(_ tasks: [BoardTask], phone: Bool) -> some View {
+        let areas = BoardWords.areas(tasks).prefix(9).map { $0.value }
+        let agents = Array(Set(tasks.compactMap(\.agent))).sorted()
+        let statuses = TaskStatus.allCases.map { ($0.label, $0.rawValue) }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if phone {
+                    filterMenu("Status", status?.label, options: statuses, id: "tasks-status") { status = $0.flatMap(TaskStatus.init(rawValue:)) }
+                }
+                filterMenu("Project or label", area, options: areas.map { ($0, $0) }, id: "tasks-area") { area = $0 }
+                filterMenu("Agent", agent.map(AgentPicks.label), options: agents.map { (AgentPicks.label($0), $0) }, id: "tasks-agent") { agent = $0 }
+                TextField("Filter", text: $query).font(.sans(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(.horizontal, 10).frame(width: 150, height: 30)
+                    .panel(Tone.raise, radius: Radius.r2, border: Tone.rule2)
+                    .accessibilityIdentifier("tasks-filter")
+                if filtered {
+                    Button("Clear filters") { clearFilters() }.buttonStyle(CVButton(look: .quiet, height: 30))
+                }
+            }
+        }
+    }
+
+    /// "Agent: All" with a menu of choices; nil is any.
+    private func filterMenu(_ name: String, _ value: String?, options: [(String, String)], id: String, set: @escaping (String?) -> Void) -> some View {
+        Menu {
+            Button("All") { set(nil) }
+            ForEach(options, id: \.1) { o in Button(o.0) { set(o.1) } }
+        } label: {
+            HStack(spacing: 4) {
+                Text(name + ":").foregroundStyle(Tone.fg3)
+                Text(value ?? "All").foregroundStyle(value == nil ? Tone.fg2 : Tone.signal)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg3)
+            }
+            .font(.sans(13)).padding(.horizontal, 10).frame(height: 30)
+            .background(Tone.hover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .accessibilityIdentifier(id)
     }
 
     /// iPad: the web's columns side by side, scrolling sideways past the page's width.
@@ -188,47 +251,6 @@ struct TasksView: View {
             failed = nil
         } catch {
             failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
-        }
-    }
-}
-
-/// One task: its words, the five statuses to move it, Start and Delete.
-private struct TaskSheet: View {
-    let task: BoardTask
-    let move: (TaskStatus) -> Void
-    let start: () -> Void
-    let delete: () -> Void
-    @State private var confirming = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(task.title.isEmpty ? "Untitled" : task.title).font(.sans(18, .semibold)).foregroundStyle(Tone.fg)
-                    Spacer()
-                    Button("Done") { dismiss() }.buttonStyle(CVButton(look: .quiet))
-                }
-                let meta = BoardWords.meta(task, now: Int64(Date().timeIntervalSince1970 * 1000))
-                if !meta.isEmpty { Text(meta).font(.sans(13)).foregroundStyle(Tone.fg3) }
-                if !task.description.isEmpty {
-                    Text(task.description).font(.sans(14)).foregroundStyle(Tone.fg2).lineSpacing(3).textSelection(.enabled)
-                }
-                Segmented(options: TaskStatus.allCases.map { ($0, $0.label) }, selection: Binding(get: { task.status }, set: { move($0) }))
-                Button(action: start) { Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                    .buttonStyle(CVButton(look: .solid))
-                    .accessibilityIdentifier("task-start")
-                Button("Delete task") { confirming = true }
-                    .buttonStyle(CVButton(look: .quietFault))
-            }
-            .padding(24)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
-        }
-        .background(Tone.bg.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
-        .confirmationDialog("Delete \(task.title)?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { delete() }
         }
     }
 }
