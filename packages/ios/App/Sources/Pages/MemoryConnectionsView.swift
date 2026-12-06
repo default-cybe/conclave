@@ -403,8 +403,8 @@ private struct StepBox: View {
     }
 }
 
-/// Monospaced text with Copy.
-private struct SnippetBox: View {
+/// Monospaced text with Copy (also the browser install steps).
+struct SnippetBox: View {
     let text: String
     @State private var copied = false
 

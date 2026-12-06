@@ -655,6 +655,23 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testAppearanceLight() throws { try settingsAt("appearance", "light", "Live transcripts, answers") }
     @MainActor func testAppearanceDark() throws { try settingsAt("appearance", "dark", "Live transcripts, answers") }
     @MainActor func testNotifyDevicesLight() throws { try settingsAt("notifications", "light", "Chrome on macOS") }
+    /// Sites and logins: engines with Install on the hub and the missing library, each profile's engine.
+    @MainActor func testBrowserEnginesLight() throws { try page("browserengines", "light", ["-openPage", "sitelogins"]) { $0.buttons["Install on the hub"] } }
+    /// Sites and logins scrolled to the hub's proxy: DataImpulse, Japan by default, and Test.
+    @MainActor func testBrowserProxyLight() throws {
+        try page("browserproxy", "light", ["-openPage", "sitelogins"]) { app in
+            if app.buttons["Install on the hub"].waitForExistence(timeout: 12) { app.swipeUp(); app.swipeUp(); app.swipeUp() }
+            return app.buttons["Test"]
+        }
+    }
+    /// Remote access, Stable address picked: the saved token's domain and Set up conclave.dymnitguys.com.
+    @MainActor func testRemoteStableLight() throws {
+        try page("remotestable", "light", ["-openPage", "remote"]) { app in
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Stable address'")).firstMatch
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return app.buttons["Set up conclave.dymnitguys.com"]
+        }
+    }
     @MainActor func testAuditLight() throws { try page("audit", "light", ["-openPage", "audit"]) { Self.text($0, "Paired MacBook") } }
     @MainActor func testLimitFallbackLight() throws { try page("limitfallback", "light", ["-openPage", "limitfallback"]) { Self.text($0, "Use this list") } }
     @MainActor func testMoveToCodeLight() throws { try moveToCode("light") }

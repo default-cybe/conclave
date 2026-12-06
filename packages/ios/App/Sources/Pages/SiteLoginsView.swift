@@ -1,10 +1,11 @@
 import ConclaveKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings > Sites and logins (web settings/sitesLogins.tsx): per browser profile, each site it is
 /// signed in to or has a saved login for, with Edit or Save login, Forget and Delete login; Add a
-/// login; Delete profile (not the default). Import cookies takes a file from a desktop browser and
-/// stays on the web.
+/// login; Import cookies from a file; each profile's engine; Delete profile (not the default). Above
+/// them the engines with Install on the hub, below them the hub's proxy (BrowserSetupSections).
 struct SiteLoginsView: View {
     let hub: HubModel
     @State private var s: BrowserStatus?
@@ -15,6 +16,8 @@ struct SiteLoginsView: View {
     @State private var dropping: BrowserLogin?
     @State private var deleting: BrowserProfile?
     @State private var closing: BrowserProfile?
+    @State private var cookiesFor: String?
+    @State private var pickingCookies = false
 
     var body: some View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -26,7 +29,9 @@ struct SiteLoginsView: View {
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
             if let s {
                 if !s.available, let r = s.reason { Text(r).font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
+                if s.engines != nil { BrowserEnginesSection(hub: hub, s: s) { self.s = $0 } }
                 ForEach(s.profiles) { p in profile(p, now: now) }
+                if let px = s.proxy { BrowserProxySection(hub: hub, px: px) { self.s = $0 } }
             } else if error == nil {
                 LoadingLine(text: "Reading the browser profiles")
             }
@@ -61,6 +66,30 @@ struct SiteLoginsView: View {
         .confirmationDialog("Close it and delete?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), titleVisibility: .visible, presenting: closing) { p in
             Button("Close and delete", role: .destructive) { Task { await deleteProfile(p, close: true) } }
         } message: { _ in Text("A session has this profile open now.") }
+        .alert("Import cookies into \(cookiesFor ?? "")", isPresented: Binding(get: { cookiesFor != nil && !pickingCookies }, set: { if !$0, !pickingCookies { cookiesFor = nil } })) {
+            Button("Pick a file") { pickingCookies = true }
+            Button("Cancel", role: .cancel) { cookiesFor = nil }
+        } message: { Text(BrowserSetupWords.cookiesHelp + " " + BrowserSetupWords.cookiesWarning) }
+        .fileImporter(isPresented: $pickingCookies, allowedContentTypes: [.json, .plainText, .text]) { r in
+            let profile = cookiesFor
+            cookiesFor = nil
+            guard case .success(let url) = r, let profile else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let d = try? Data(contentsOf: url), let text = String(data: d, encoding: .utf8) else { line = "Could not read that file."; return }
+            guard d.count <= 5 * 1024 * 1024 else { line = "The file is over 5 MB."; return }
+            Task { await importCookies(profile, text) }
+        }
+    }
+
+    private func importCookies(_ profile: String, _ text: String) async {
+        do {
+            let r = try await hub.client.importBrowserCookies(profile, file: text)
+            line = BrowserSetupWords.imported(r, profile: profile)
+            await load()
+        } catch {
+            line = "Could not import. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
     }
 
     private func profile(_ p: BrowserProfile, now: Int64) -> some View {
@@ -85,9 +114,14 @@ struct SiteLoginsView: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !p.isDefault {
-                Button("Delete profile") { deleting = p }.buttonStyle(CVButton(look: .quietFault, height: 32)).padding(.horizontal, 14).padding(.vertical, 8)
+            HStack(spacing: 8) {
+                if let st = s, st.engines != nil {
+                    ProfileEngineMenu(hub: hub, profile: p, s: st, onStatus: { s = $0 }, failed: { line = $0 })
+                }
+                Button("Import cookies") { cookiesFor = p.name }.buttonStyle(CVButton(look: .outline, height: 30))
+                if !p.isDefault { Button("Delete profile") { deleting = p }.buttonStyle(CVButton(look: .quietFault, height: 30)) }
             }
+            .padding(.horizontal, 14).padding(.vertical, 8)
         }
     }
 

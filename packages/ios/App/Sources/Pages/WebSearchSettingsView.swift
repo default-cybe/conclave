@@ -4,7 +4,7 @@ import SwiftUI
 /// Settings > Web search (web settings/websearch.tsx): which engine WebSearch uses, and for the one
 /// picked its sign-up steps, its keys in the order WebSearch tries them (label and last 4 only, with
 /// their state; Test, up, down, Remove; Add a key), or the SearXNG address. A member sees only their
-/// own keys; the engine choice and the SearXNG address are the owner's. The member proxy stays on the web.
+/// own keys and their own proxy; the engine choice and the SearXNG address are the owner's.
 struct WebSearchSettingsView: View {
     let hub: HubModel
     @State private var s: WebSearchSettings?
@@ -22,6 +22,7 @@ struct WebSearchSettingsView: View {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let s { content(s) } else if error == nil { LoadingLine(text: "Reading the web search settings") }
+            if member { MemberProxySection(hub: hub) }
         }
         .task { await load() }
     }

@@ -25,8 +25,12 @@ public struct RemoteStatus: Sendable, Hashable, Decodable {
     public var error: String?
     public var lan = Lan()
     public var stable: Stable?
+    /// A Cloudflare token is saved, so the zones can be listed.
+    public var cloudflareToken = false
+    /// Remove stable address: the tunnel or DNS name could not be deleted at Cloudflare.
+    public var warning: String?
 
-    private enum K: String, CodingKey { case mode, state, url, addresses, detail, error, lan, stable }
+    private enum K: String, CodingKey { case mode, state, url, addresses, detail, error, lan, stable, cloudflareToken, warning }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         mode = try c.or(.mode, "off")
@@ -37,6 +41,8 @@ public struct RemoteStatus: Sendable, Hashable, Decodable {
         error = try? c.opt(.error)
         lan = (try? c.or(.lan, Lan())) ?? Lan()
         stable = try? c.opt(.stable)
+        cloudflareToken = (try? c.or(.cloudflareToken, false)) ?? false
+        warning = try? c.opt(.warning)
     }
 }
 

@@ -53,6 +53,10 @@ public struct BrowserProfile: Sendable, Hashable, Decodable, Identifiable {
 
     public var name: String
     public var label = ""
+    /// chromium or cloak
+    public var engine = "chromium"
+    /// It has run: a new engine would be a new identity, so a change asks first.
+    public var folder = false
     public var open = false
     public var sites: [Site] = []
     public var logins: [BrowserLogin] = []
@@ -67,11 +71,13 @@ public struct BrowserProfile: Sendable, Hashable, Decodable, Identifiable {
         self.logins = logins
     }
 
-    private enum K: String, CodingKey { case name, label, open, sites, logins, isDefault, usedBy }
+    private enum K: String, CodingKey { case name, label, engine, folder, open, sites, logins, isDefault, usedBy }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         name = try c.decode(String.self, forKey: .name)
         label = try c.or(.label, "")
+        engine = try c.or(.engine, "chromium")
+        folder = try c.or(.folder, false)
         open = try c.or(.open, false)
         sites = (try? c.or(.sites, [Site]())) ?? []
         logins = (try? c.or(.logins, [BrowserLogin]())) ?? []
@@ -80,11 +86,15 @@ public struct BrowserProfile: Sendable, Hashable, Decodable, Identifiable {
     }
 }
 
-/// GET /api/browser: only the profiles are read here; the engine and proxy rows stay on the web.
+/// GET /api/browser: profiles, and for the owner the engines, missing libraries and the hub's proxy.
 public struct BrowserStatus: Sendable, Hashable, Decodable {
     public var available = false
     public var reason: String?
     public var profiles: [BrowserProfile] = []
+    public var engines: [BrowserEngine]?
+    public var libs: BrowserLibs?
+    public var proxy: BrowserProxySettings?
+    public var newProfileEngine: String?
 }
 
 public enum BrowserLoginWords {
