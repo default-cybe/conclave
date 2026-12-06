@@ -1085,9 +1085,11 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // (j) a calendar, and two focus blocks the assistant proposed for tomorrow, waiting on Today
   const calendar = await seedCalendar(api, sessionState);
 
-  // (k) limits for Usage and the chat's chips (#417, #418): a $50 budget on the Anthropic key the chats run on,
+  // (k) limits for Usage and the chat's chips (#417, #418): a $2 budget on the Anthropic key the chats run on,
   // and two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour limit and ChatGPT at its weekly one
-  await api.updateAccount('api-anthropic', { budget: { usd: 50, period: 'month' } }).catch((err) => console.error(`demo: no budget (${(err as Error).message})`));
+  const keyId = (await api.accounts()).accounts.find((a) => a.kind === 'api' && a.vendor === 'anthropic')?.id ?? 'api-anthropic';
+  // $2 so the few demo calls show up as a used share on the chat's chip
+  await api.updateAccount(keyId, { budget: { usd: 2, period: 'month' } }).catch((err) => console.error(`demo: no budget (${(err as Error).message})`));
   const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
   const readAt = Date.now();
   const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: readAt + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: readAt - 60_000 });
