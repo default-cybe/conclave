@@ -21,6 +21,8 @@ extension MockHub {
             return (200, #"{"ok":true}"#)
         case "move":
             guard let device = input["device"] as? String else { return (400, #"{"error":"device is required"}"#) }
+            // -folderMissing: the move finds no folder (MockHub's not-found answer with candidates)
+            if id == "s3", ProcessInfo.processInfo.arguments.contains("-folderMissing"), input["withoutFiles"] == nil { return nil }
             return (200, #"{"resolved":true,"cwd":"~","via":"same","level":"exact","line":"Moved to \#(device).","session":{"id":"\#(id)","device":"\#(device)","updatedAt":\#(now)}}"#)
         default:
             return nil

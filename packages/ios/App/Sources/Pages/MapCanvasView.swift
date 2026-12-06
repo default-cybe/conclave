@@ -1,0 +1,119 @@
+import ConclaveKit
+import SwiftUI
+
+/// The iPad map (web map/MapCanvas.tsx, without WebGL): the hub in the middle, devices and
+/// projects in columns to each side, curved links from each mark to its parent. Drag to pan,
+/// pinch to zoom, Fit shows it all; a tap on a mark picks it.
+struct MapCanvasView: View {
+    let places: [MapPlace]
+    let selected: String?
+    let select: (String) -> Void
+    @State private var offset: CGSize = .zero
+    @State private var scale: CGFloat = 1
+    @GestureState private var drag: CGSize = .zero
+    @GestureState private var pinch: CGFloat = 1
+    @State private var fitted = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let k = min(max(scale * pinch, 0.4), 2.5)
+            let c = CGPoint(x: geo.size.width / 2 + offset.width + drag.width, y: geo.size.height / 2 + offset.height + drag.height)
+            ZStack(alignment: .topLeading) {
+                Color.clear.contentShape(Rectangle())
+                links(c, k)
+                ForEach(places) { p in mark(p, at: point(p, c, k), k: k) }
+            }
+            .gesture(pan.simultaneously(with: zoom))
+            .overlay(alignment: .bottomTrailing) {
+                Button("Fit") { fit(geo.size) }.buttonStyle(CVButton(look: .outline)).padding(16).accessibilityIdentifier("map-fit")
+            }
+            .onAppear { if !fitted { fit(geo.size); fitted = true } }
+        }
+        .clipped()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("map-canvas")
+    }
+
+    private func point(_ p: MapPlace, _ c: CGPoint, _ k: CGFloat) -> CGPoint {
+        CGPoint(x: c.x + p.x * k, y: c.y + p.y * k)
+    }
+
+    private func links(_ c: CGPoint, _ k: CGFloat) -> some View {
+        let byId = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return Canvas { ctx, _ in
+            for p in places {
+                guard let parentId = p.parent, let q = byId[parentId] else { continue }
+                let a = point(p, c, k), b = point(q, c, k)
+                let mx = (a.x + b.x) / 2
+                var path = Path()
+                path.move(to: a)
+                path.addCurve(to: b, control1: CGPoint(x: mx, y: a.y), control2: CGPoint(x: mx, y: b.y))
+                let live = p.state == "running" || p.state == "waiting"
+                ctx.stroke(path, with: .color(live ? mapTone(p.state).opacity(0.55) : Tone.rule2), lineWidth: live ? 1.5 : 1)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func mark(_ p: MapPlace, at pt: CGPoint, k: CGFloat) -> some View {
+        let on = p.id == selected
+        let r: CGFloat = p.kind == .hub ? 9 : p.kind == .node ? 5 : 7
+        // a leaf's label sits beside it on the outer side; a parent's above it
+        let beside = p.leaf && p.side != 0
+        let w: CGFloat = 180
+        let lx = beside ? pt.x + CGFloat(p.side) * (r + 10 + w / 2) : pt.x
+        let ly = beside ? pt.y : pt.y - r - 20
+        let align: HorizontalAlignment = beside ? (p.side > 0 ? .leading : .trailing) : .center
+        let frameAlign: Alignment = beside ? (p.side > 0 ? .leading : .trailing) : .center
+        let weight: Font.Weight = on || p.kind != .node ? .semibold : .medium
+        let fill: Color = p.kind == .node || p.kind == .hub ? mapTone(p.state) : Tone.raise
+        let ring: Color = on ? Tone.fg : (p.kind == .node ? .clear : Tone.edge)
+        let metaTint: Color = p.state == "waiting" && p.kind == .node ? Tone.warn : Tone.fg3
+        let d = r * 2 + (on ? 4 : 0)
+        return ZStack(alignment: .topLeading) {
+            Circle()
+                .fill(fill)
+                .overlay(Circle().strokeBorder(ring, lineWidth: on ? 2 : 1))
+                .frame(width: d, height: d)
+                .position(pt)
+                .accessibilityHidden(true)
+            Button { select(p.id) } label: {
+                VStack(alignment: align, spacing: 1) {
+                    Text(p.title).font(.sans(13, weight)).foregroundStyle(Tone.fg).lineLimit(1)
+                    if k >= 0.8, !p.meta.isEmpty {
+                        Text(p.meta).font(.sans(11)).foregroundStyle(metaTint).lineLimit(1)
+                    }
+                }
+                .frame(width: w, alignment: frameAlign)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .position(x: lx, y: ly)
+            .accessibilityLabel([p.title, p.meta].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("map-node-\(p.id)")
+        }
+    }
+
+    private var pan: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .updating($drag) { v, s, _ in s = v.translation }
+            .onEnded { v in offset.width += v.translation.width; offset.height += v.translation.height }
+    }
+
+    private var zoom: some Gesture {
+        MagnifyGesture()
+            .updating($pinch) { v, s, _ in s = v.magnification }
+            .onEnded { v in scale = min(max(scale * v.magnification, 0.4), 2.5) }
+    }
+
+    /// Everything in sight, labels included, at most a little larger than life.
+    private func fit(_ size: CGSize) {
+        guard !places.isEmpty else { return }
+        let xs = places.map(\.x), ys = places.map(\.y)
+        let w = (xs.max()! - xs.min()!) + 2 * 220, h = (ys.max()! - ys.min()!) + 120
+        let k = min(1.2, max(0.4, min(size.width / w, size.height / h)))
+        scale = k
+        offset = CGSize(width: -(xs.max()! + xs.min()!) / 2 * k, height: -(ys.max()! + ys.min()!) / 2 * k)
+    }
+}

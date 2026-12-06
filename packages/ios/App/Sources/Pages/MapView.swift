@@ -1,9 +1,10 @@
 import ConclaveKit
 import SwiftUI
 
-/// The Map (Android MapScreen, web features/map): everything running now, by computer. Each row is
-/// a chat, session or workflow with what it does this second and how many subagents work under it;
-/// a tap opens the chat, Stop stops it. Refreshes every few seconds while open.
+/// The Map (Android MapScreen, web features/map): everything running now, by computer. On iPad the
+/// web's map (hub, devices, projects, links) with a List view beside it; on a phone the list. A tap
+/// opens the node's details (a column on iPad, a sheet on a phone) with Open chat and Stop.
+/// Refreshes every few seconds while open.
 struct MapView: View {
     let hub: HubModel
     let open: (String) -> Void
@@ -13,10 +14,101 @@ struct MapView: View {
     /// Replay (web map Scrubber): the time shown, nil while live; the slider's place while dragged.
     @State private var replay: Int64?
     @State private var drag: Double?
+    @State private var selected: String?
+    /// iPad: the list instead of the map.
+    @State private var listShown = false
+    /// Open run on a workflow node: the run page in a sheet.
+    @State private var run: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var phone: Bool { Metrics(sizeClass).compact }
+    private var node: MapNode? { selected.flatMap { id in snapshot?.nodes.first { $0.id == id } } }
 
     var body: some View {
+        polled(pages)
+            .sheet(isPresented: Binding(get: { phone && node != nil }, set: { if !$0 { selected = nil } })) {
+                if let n = node, let s = snapshot { detail(n, s).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+            }
+            .sheet(isPresented: Binding(get: { run != nil }, set: { if !$0 { run = nil } })) {
+                if let run {
+                    NavigationStack { WorkflowRunView(hub: hub, runId: run, open: { id in self.run = nil; open(id) }, back: { self.run = nil }) }
+                }
+            }
+        #if DEBUG
+        // CI shots: `-mapSelect <id>` opens that node's details
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-mapSelect"), i + 1 < args.count { selected = args[i + 1] }
+        }
+        #endif
+    }
+
+    private var pages: some View {
+        HStack(spacing: 0) {
+            if phone || listShown { listPage } else { canvasPage }
+            if !phone, let n = node, let s = snapshot {
+                Rectangle().fill(Tone.rule).frame(width: 1)
+                detail(n, s).frame(width: 360)
+            }
+        }
+        .background(Tone.bg.ignoresSafeArea())
+    }
+
+    private func detail(_ n: MapNode, _ s: MapSnapshot) -> some View {
+        MapNodeDetail(node: n, snap: s, replay: replay != nil, phone: phone,
+                      select: { selected = $0 },
+                      open: { m in
+                          selected = nil
+                          guard m.kind == "workflow", let r = m.runId else { return open(m.id) }
+                          // a phone's details sheet has to leave before the run's sheet can come up
+                          Task { try? await Task.sleep(for: .milliseconds(phone ? 450 : 0)); run = r }
+                      },
+                      stop: { stopping = $0 },
+                      close: { selected = nil })
+    }
+
+    private var viewPicker: some View {
+        Segmented(options: [(false, "Map"), (true, "List")], selection: $listShown, id: "map-view")
+    }
+
+    /// iPad: the title, the sentence and the replay above the map, which takes the rest.
+    private var canvasPage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Map").font(.sans(20, .semibold)).foregroundStyle(Tone.fg).accessibilityAddTraits(.isHeader)
+                    if let s = snapshot { Text(summary(s)).font(.sans(13)).foregroundStyle(Tone.fg3) }
+                }
+                Spacer(minLength: 0)
+                viewPicker
+            }
+            .padding(.horizontal, 28).padding(.top, 28)
+            scrubber.padding(.horizontal, 28)
+            if let error { ErrorBox(message: error) { Task { await load() } }.padding(.horizontal, 28) }
+            canvas
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Tone.bg, for: .navigationBar)
+    }
+
+    @ViewBuilder private var canvas: some View {
+        if let s = snapshot, !s.nodes.isEmpty {
+            MapCanvasView(places: MapLayout.places(s), selected: selected) { id in
+                if s.nodes.contains(where: { $0.id == id }) { selected = id }
+            }
+        } else if snapshot != nil {
+            EmptyLine(text: "Nothing runs now. Chats and sessions show here while they work.")
+            Spacer(minLength: 0)
+        } else if error == nil {
+            LoadingLine()
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var listPage: some View {
         Page(title: "Map", sub: snapshot.map(summary)) {
-            EmptyView()
+            if !phone { viewPicker }
         } content: {
             scrubber
             if let error { ErrorBox(message: error) { Task { await load() } } }
@@ -33,6 +125,11 @@ struct MapView: View {
             }
         }
         .refreshable { await load() }
+    }
+
+    /// The polling, the replay and the Stop alert, on whichever page shows.
+    private func polled(_ content: some View) -> some View {
+        content
         #if DEBUG
         // CI shots: `-mapReplay` shows the hub three hours ago
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-mapReplay"), replay == nil { replay = Int64(Date().timeIntervalSince1970 * 1000) - 10_800_000 } }
@@ -92,7 +189,7 @@ struct MapView: View {
         let live = n.state == "running"
         return HStack(spacing: 10) {
             Circle().fill(dot(n.state)).frame(width: 8, height: 8)
-            Button { if n.kind != "workflow" { open(n.id) } } label: {
+            Button { selected = n.id } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(n.title.isEmpty ? (n.kind == "workflow" ? "Workflow" : "Untitled") : n.title).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
                     Text([MapWords.line(n), kids > 0 ? "\(kids) \(kids == 1 ? "subagent" : "subagents")" : nil, n.agent].compactMap { $0 }.joined(separator: " · "))
@@ -101,6 +198,7 @@ struct MapView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("map-row-\(n.id)")
             if live, replay == nil { Button("Stop") { stopping = n }.buttonStyle(CVButton(look: .quietFault, height: 30)) }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)

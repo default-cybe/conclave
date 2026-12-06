@@ -4,14 +4,117 @@ import Foundation
 // (GET /api/memory/graph, owner only). Kinds and states stay strings.
 
 public struct MapTool: Sendable, Hashable, Decodable {
+    public var id: String?
     public var name = ""
     public var target: String?
+    public var startedAt: Int64 = 0
+    /// nil while it runs
+    public var durationMs: Int64?
+    public var error = false
 
-    private enum K: String, CodingKey { case name, target }
+    public init(name: String, target: String? = nil, startedAt: Int64 = 0, durationMs: Int64? = nil, error: Bool = false) {
+        self.name = name
+        self.target = target
+        self.startedAt = startedAt
+        self.durationMs = durationMs
+        self.error = error
+    }
+
+    private enum K: String, CodingKey { case id, name, target, startedAt, durationMs, error }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
+        id = try? c.opt(.id)
         name = try c.or(.name, "")
         target = try? c.opt(.target)
+        startedAt = try c.or(.startedAt, 0)
+        durationMs = try? c.opt(.durationMs)
+        error = try c.or(.error, false)
+    }
+}
+
+public struct MapUsage: Sendable, Hashable, Decodable {
+    public var inputTokens: Int64 = 0
+    public var outputTokens: Int64 = 0
+    public var cacheReadTokens: Int64 = 0
+    public var cacheWriteTokens: Int64 = 0
+    public var costUsd: Double = 0
+
+    public init() {}
+
+    private enum K: String, CodingKey { case inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        inputTokens = try c.or(.inputTokens, 0)
+        outputTokens = try c.or(.outputTokens, 0)
+        cacheReadTokens = try c.or(.cacheReadTokens, 0)
+        cacheWriteTokens = try c.or(.cacheWriteTokens, 0)
+        costUsd = try c.or(.costUsd, 0)
+    }
+}
+
+/// A finished child folded into its parent node.
+public struct MapFoldedNode: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    public var title = ""
+    /// done or failed
+    public var state = "done"
+    public var endedAt: Int64?
+    public var error: String?
+
+    private enum K: String, CodingKey { case id, title, state, endedAt, error }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.or(.title, "")
+        state = try c.or(.state, "done")
+        endedAt = try? c.opt(.endedAt)
+        error = try? c.opt(.error)
+    }
+}
+
+public struct MapFolded: Sendable, Hashable, Decodable {
+    public var done = 0
+    public var failed = 0
+    public var usage = MapUsage()
+    public var nodes: [MapFoldedNode] = []
+
+    public init(done: Int, failed: Int) {
+        self.done = done
+        self.failed = failed
+    }
+
+    private enum K: String, CodingKey { case done, failed, usage, nodes }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        done = try c.or(.done, 0)
+        failed = try c.or(.failed, 0)
+        usage = try c.or(.usage, MapUsage())
+        nodes = try c.or(.nodes, [])
+    }
+}
+
+/// A project, a folder without one, or the chats. A project on two devices is two groups.
+public struct MapGroup: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    /// project, folder or chats
+    public var kind = "folder"
+    public var name = ""
+    public var device = "local"
+
+    public init(id: String, kind: String = "folder", name: String, device: String = "local") {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.device = device
+    }
+
+    private enum K: String, CodingKey { case id, kind, name, device }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.or(.kind, "folder")
+        name = try c.or(.name, "")
+        device = try c.or(.device, "local")
     }
 }
 
@@ -31,6 +134,19 @@ public struct MapNode: Sendable, Hashable, Decodable, Identifiable {
     public var runId: String?
     public var startedAt: Int64 = 0
     public var tool: MapTool?
+    /// MapGroup.id; empty from an older hub
+    public var group = ""
+    public var lastActivityAt: Int64 = 0
+    public var endedAt: Int64?
+    /// The last tools, newest first, at most 5.
+    public var tools: [MapTool] = []
+    public var usage = MapUsage()
+    public var tokensPerMin: Double = 0
+    public var rate: Double = 0
+    public var error: String?
+    public var resumeAt: Int64?
+    public var stuckSince: Int64?
+    public var folded: MapFolded?
 
     public init(id: String, kind: String = "session", title: String = "", state: String = "idle", device: String = "local", parentId: String? = nil) {
         self.id = id
@@ -41,7 +157,10 @@ public struct MapNode: Sendable, Hashable, Decodable, Identifiable {
         self.parentId = parentId
     }
 
-    private enum K: String, CodingKey { case id, kind, title, state, waitingOn, agent, model, device, cwd, parentId, runId, startedAt, tool }
+    private enum K: String, CodingKey {
+        case id, kind, title, state, waitingOn, agent, model, device, cwd, parentId, runId, startedAt, tool
+        case group, lastActivityAt, endedAt, tools, usage, tokensPerMin, rate, error, resumeAt, stuckSince, folded
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -57,6 +176,17 @@ public struct MapNode: Sendable, Hashable, Decodable, Identifiable {
         runId = try? c.opt(.runId)
         startedAt = try c.or(.startedAt, 0)
         tool = try? c.opt(.tool)
+        group = try c.or(.group, "")
+        lastActivityAt = try c.or(.lastActivityAt, startedAt)
+        endedAt = try? c.opt(.endedAt)
+        tools = try c.or(.tools, [])
+        usage = try c.or(.usage, MapUsage())
+        tokensPerMin = try c.or(.tokensPerMin, 0)
+        rate = try c.or(.rate, 0)
+        error = try? c.opt(.error)
+        resumeAt = try? c.opt(.resumeAt)
+        stuckSince = try? c.opt(.stuckSince)
+        folded = try? c.opt(.folded)
     }
 }
 
@@ -75,13 +205,27 @@ public struct MapDevice: Sendable, Hashable, Decodable, Identifiable {
 }
 
 public struct MapSnapshot: Sendable, Hashable, Decodable {
+    /// The time it shows.
+    public var at: Int64 = 0
+    public var hubName = ""
     public var devices: [MapDevice] = []
+    public var groups: [MapGroup] = []
     public var nodes: [MapNode] = []
 
-    private enum K: String, CodingKey { case devices, nodes }
+    public init(nodes: [MapNode], groups: [MapGroup] = [], devices: [MapDevice] = []) {
+        self.nodes = nodes
+        self.groups = groups
+        self.devices = devices
+    }
+
+    private struct Hub: Decodable { var name: String? }
+    private enum K: String, CodingKey { case at, hub, devices, groups, nodes }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
+        at = try c.or(.at, 0)
+        hubName = (try? c.decode(Hub.self, forKey: .hub))?.name ?? ""
         devices = try c.or(.devices, [])
+        groups = try c.or(.groups, [])
         nodes = try c.or(.nodes, [])
     }
 }

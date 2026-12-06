@@ -36,7 +36,12 @@ struct RepoBar: View {
                     Spacer(minLength: 6)
                     if let b = busy { Text(b).font(.sans(12)).foregroundStyle(Tone.fg3) }
                     if a.cleanUp { Button("Clean up") { cleaning = true }.buttonStyle(CVButton(look: .outline, height: 30)) }
-                    else if fix { Button("Fix failing checks") { Task { await fixChecks() } }.buttonStyle(CVButton(look: .solid, height: 30)).accessibilityIdentifier("repo-fix-checks") }
+                    else if fix {
+                        // a phone has room for two words; the menu and VoiceOver keep the full name
+                        Button(UIDevice.current.userInterfaceIdiom == .phone ? "Fix checks" : "Fix failing checks") { Task { await fixChecks() } }
+                            .buttonStyle(CVButton(look: .solid, height: 30)).fixedSize()
+                            .accessibilityLabel("Fix failing checks").accessibilityIdentifier("repo-fix-checks")
+                    }
                     else if a.openPr { Button("Open pull request") { Task { await openDraft() } }.buttonStyle(CVButton(look: .solid, height: 30)) }
                     else if a.push { Button("Push") { message = RepoWords.commitMessage(title); pushing = true }.buttonStyle(CVButton(look: .outline, height: 30)) }
                     Menu {
