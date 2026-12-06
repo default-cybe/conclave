@@ -9,7 +9,24 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { api, connectClient } from '../src/lib/api';
 import { useHub } from '../src/store/store';
-import { familyOrder, limitValue, routeState, saveLimit, WorkflowsBody } from '../src/features/settings/workflows';
+import { familyOrder, limitValue, moveFamily, routeState, saveLimit, WorkflowsBody } from '../src/features/settings/workflows';
+import { overflowWords, waitStrip, waitWord } from '../src/features/workflows/words';
+
+describe('run limits words (#419)', () => {
+  test('wait strip per route, wait word with named/pinned, overflow chip, family drag', () => {
+    const w = (seq: number, route: string, label: string, ahead: number, pauseMs?: number) => ({ seq, route, label, ahead, ...(pauseMs ? { pauseMs } : {}) });
+    expect(waitStrip([w(5, 'cliproxy:anthropic', 'Claude plans', 4, 40_000), w(6, 'cliproxy:anthropic', 'Claude plans', 6, 39_200), w(7, 'zai', 'Z.ai key', 0)])).toEqual(['2 waiting on Claude plans, backing off 40 s', '1 waiting on Z.ai key']);
+    expect(waitStrip(undefined)).toEqual([]);
+    expect(waitWord(w(5, 'k', 'Claude plans', 6), 'tier')).toBe('waiting for Claude plans (6 ahead)');
+    expect(waitWord(w(5, 'k', 'Claude plans', 0), 'explicit')).toBe('waiting for Claude plans (0 ahead) (named)');
+    expect(waitWord(w(5, 'k', 'Claude plans', 1), 'pin')).toBe('waiting for Claude plans (1 ahead) (pinned)');
+    const o = { from: 'a/claude-opus-5-5', to: 'b/gpt-5.5', reason: 'full' as const, waitMs: 1, at: 0, fromLabel: 'Claude plans', queued: 14 };
+    expect(overflowWords(o, 'deep', (r) => r.split('/')[1]).chip).toBe('deep · ran on gpt-5.5 · Claude plans full (14 waiting)');
+    expect(overflowWords({ ...o, reason: 'quota' }, 'a/claude-opus-5-5', (r) => r).chip).toBe('ran on b/gpt-5.5 · Claude plans at its limit');
+    expect(moveFamily(['a', 'b', 'c', 'd'], 3, 0)).toEqual(['d', 'a', 'b', 'c']);
+    expect(moveFamily(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
+  });
+});
 
 describe('Settings > Workflows and subagents', () => {
   test('four caps with their defaults and ranges, the queue note, and Reset only on a saved one', () => {

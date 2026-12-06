@@ -36,7 +36,8 @@ like `## [0.4.16] - 2026-10-24`.
 - Adaptive agent limits (#419). Workflows, Task and Delegate no longer have a fixed number of agents at once. Each route (a vendor's plans, an API key, a member's own plan) learns how many model requests it takes: up while it answers, halved on a rate limit, cooling only when every plan is at its usage limit. Your own chat turns always go first, and workflows leave a quarter of a route free while you chat. Learned limits survive a restart.
 - Overflow across model families (#419). An agent that asked for fast, smart or deep starts on the same tier in another family when its own plans are full or out, and goes back after the reset. A model you named, Same model for all work and a Delegate's model never move. The run view and the Task card say where it ran and why.
 - Hub load guard (#419): new agents wait while the hub's CPU or memory is busy, and `server.agentCommands` (default cores x 2) caps the commands agents run on the hub at once. Your own turn never waits.
-- Settings > Workflows and subagents: a live Routes table with Reset, overflow settings (family order, never use, pay-per-token keys, wait before switching), hub load, and the old caps as runaway guards.
+- Settings > Workflows and subagents: a live Routes table with Reset, overflow settings (family order you drag, never use, pay-per-token keys, wait before switching), hub load, and the old caps as runaway guards.
+- Run view: a call waiting on a route says which one and how far back in line, a line sums up what waits and any backoff, and each live run has its own Other families when busy, Priority and At once controls (#419).
 
 ### Changed
 

@@ -11,7 +11,9 @@ import type { RouteDto, WorkflowRoutesDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
 import { onHubEvent, useHub } from '@/store/store';
 import { useIsMobile } from '@/lib/hooks';
-import { Button } from '@/components/ui/Button';
+import { ChevronDown, ChevronUp, GripVertical } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui/Button';
+import { cn } from '@/lib/text';
 import { Checkbox, Input, OnOff } from '@/components/ui/Field';
 import { Table, type Column } from '@/components/ui/Table';
 import { errText, Group, NumberSetting, save, SettingRow } from './parts';
@@ -196,6 +198,14 @@ function SpeedGroup({ adaptive, data, error, reload }: { adaptive: boolean; data
   );
 }
 
+/** The family ids with one moved from `from` to `to` (a drag or an arrow). */
+export function moveFamily(ids: string[], from: number, to: number): string[] {
+  const next = ids.slice();
+  const [x] = next.splice(from, 1);
+  next.splice(to, 0, x);
+  return next;
+}
+
 /** Families in the owner's order, then the rest in the default order. */
 export function familyOrder(order: string[] | undefined): Array<{ id: string; name: string }> {
   const byId = new Map(FAMILIES.map((f) => [f.id, f]));
@@ -208,10 +218,12 @@ function BusyGroup({ cfg, off }: { cfg: OverflowCfg; off: boolean }) {
   const on = cfg.mode !== 'off';
   const list = familyOrder(cfg.order);
   const excluded = new Set(cfg.exclude ?? []);
-  const move = (i: number) => {
-    const ids = list.map((f) => f.id);
-    [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
-    void save({ models: { overflow: { order: ids } } });
+  // the refusal order's drag rows (settings/refusal.tsx): a grip on a computer, arrows everywhere
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= list.length || from === to) return;
+    void save({ models: { overflow: { order: moveFamily(list.map((f) => f.id), from, to) } } });
   };
   const never = (id: string, v: boolean) => void save({ models: { overflow: { exclude: v ? [...excluded, id] : [...excluded].filter((x) => x !== id) } } });
   return (
@@ -221,16 +233,53 @@ function BusyGroup({ cfg, off }: { cfg: OverflowCfg; off: boolean }) {
       </SettingRow>
       {on && !off && (
         <>
-          <SettingRow label="Family order" help="Tried top first. Never use leaves a family out." stack>
-            <ol className="space-y-1">
+          <SettingRow label="Family order" help="Tried top first. Drag a row or use the arrows. Never use leaves a family out." stack>
+            <ol className="m-0 list-none p-0">
               {list.map((f, i) => (
-                <li key={f.id} className="flex items-center gap-3">
-                  <span className="w-5 text-right text-[12px] text-fg-3 tabular-nums">{i + 1}</span>
-                  <span className="min-w-[88px] text-[13.5px] phone:text-[15px]">{f.name}</span>
-                  <Button variant="quiet" size={mobile ? 'touch' : 'sm'} disabled={i === 0} onClick={() => move(i)} aria-label={`Move ${f.name} up`}>
-                    Up
-                  </Button>
+                <li
+                  key={f.id}
+                  className={cn('flex items-center gap-3 py-1', dragging === i && 'opacity-50', over === i && dragging !== null && dragging !== i && 'shadow-[inset_0_2px_0_var(--signal)]')}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setOver(i);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragging !== null) move(dragging, i);
+                    setDragging(null);
+                    setOver(null);
+                  }}
+                >
+                  <span className="num w-4 shrink-0 text-right text-[12.5px] text-fg-3" aria-label={`Step ${i + 1}`}>
+                    {i + 1}
+                  </span>
+                  {!mobile && (
+                    <span
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDragging(i);
+                      }}
+                      onDragEnd={() => {
+                        setDragging(null);
+                        setOver(null);
+                      }}
+                      className="-ml-1 cursor-grab text-fg-4 hover:text-fg-2"
+                      aria-hidden
+                    >
+                      <GripVertical className="size-4" strokeWidth={1.75} />
+                    </span>
+                  )}
+                  <span className={cn('min-w-0 flex-1 text-[13.5px] phone:text-[15px]', excluded.has(f.id) && 'text-fg-3 line-through')}>{f.name}</span>
                   <Checkbox checked={excluded.has(f.id)} onChange={(v) => never(f.id, v)} label="Never use" />
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <IconButton label={`Move ${f.name} up`} size={mobile ? 'touch' : 'sm'} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                      <ChevronUp />
+                    </IconButton>
+                    <IconButton label={`Move ${f.name} down`} size={mobile ? 'touch' : 'sm'} disabled={i === list.length - 1} onClick={() => move(i, i + 1)}>
+                      <ChevronDown />
+                    </IconButton>
+                  </span>
                 </li>
               ))}
             </ol>

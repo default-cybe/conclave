@@ -435,6 +435,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/workflows/runs': 'self',
   'GET /api/workflows/runs/:id': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/pause': own({ id: 'workflowRun' }),
+  'PATCH /api/workflows/runs/:id/controls': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/resume': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/stop': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/rerun': own({ id: 'workflowRun' }),

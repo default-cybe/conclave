@@ -110,6 +110,24 @@ export interface WorkflowCall {
   queueMs?: number;
 }
 
+/** A run's own #419 controls (run view): other families when busy, priority on the routes, live agents at once. Unset follows the hub. */
+export interface RunControls {
+  overflow?: boolean;
+  priority?: 'low' | 'normal' | 'high';
+  concurrency?: number;
+}
+
+/** A call whose model request waits on a route now (#419). */
+export interface RunWait {
+  seq: number;
+  route: string;
+  label: string;
+  /** Requests ahead of it in line. */
+  ahead: number;
+  /** The route is backing off for this long. */
+  pauseMs?: number;
+}
+
 /** Where an agent's model came from (#419); only `tier` may move to another family. */
 export type ModelSource = 'tier' | 'explicit' | 'pin' | 'profile' | 'inherited';
 
@@ -195,6 +213,10 @@ export interface WorkflowRun {
   phaseIndex: number;
   phaseTitle?: string;
   budget?: { tokens?: number; costUsd?: number };
+  /** The run's own #419 controls, when any is set (PATCH /api/workflows/runs/:id/controls). */
+  controls?: RunControls;
+  /** Calls waiting on a route now (#419): the route, its label, the call's place in line and any backoff. */
+  waits?: RunWait[];
   inputTokens: number;
   outputTokens: number;
   costUsd: number;

@@ -16,6 +16,7 @@ import type {
   CallOverflow,
   FindingVerdict,
   ModelSource,
+  RunControls,
   WorkflowCall,
   WorkflowCallKind,
   WorkflowCallState,
@@ -710,6 +711,17 @@ export class WorkflowStore {
   }
 }
 
+/** The run's own #419 controls kept in its meta: overflow on/off, priority, At once. Only the ones set. */
+export function runControls(meta: Record<string, unknown> | undefined): { controls?: RunControls } {
+  const m = meta ?? {};
+  const c: RunControls = {
+    ...(typeof m.overflow === 'boolean' ? { overflow: m.overflow } : {}),
+    ...(m.priority === 'low' || m.priority === 'normal' || m.priority === 'high' ? { priority: m.priority } : {}),
+    ...(typeof m.concurrency === 'number' && m.concurrency >= 1 ? { concurrency: m.concurrency } : {}),
+  };
+  return Object.keys(c).length ? { controls: c } : {};
+}
+
 export function runDto(r: RunRow, calls: CallRow[]): WorkflowRun {
   const counts = { agents: 0, queued: 0, running: 0, done: 0, cached: 0, failed: 0, skipped: 0, parked: 0 };
   for (const c of calls) {
@@ -743,6 +755,7 @@ export function runDto(r: RunRow, calls: CallRow[]): WorkflowRun {
     ...(r.resumedFrom ? { resumedFrom: r.resumedFrom } : {}),
     ...(r.resumeAt ? { resumeAt: r.resumeAt } : {}),
     ...(r.error ? { error: r.error } : {}),
+    ...runControls(r.meta),
     createdAt: r.createdAt,
     ...(r.startedAt ? { startedAt: r.startedAt } : {}),
     ...(r.finishedAt ? { finishedAt: r.finishedAt } : {}),

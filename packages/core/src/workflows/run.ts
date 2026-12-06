@@ -30,7 +30,8 @@ import { preludeSource } from './prelude';
 import { callDto, callKey, runDto, sha256, type CallRow, type RunRow } from './store';
 import { keyParts, panelModels, readAgentSpec, runStep, type AgentSpec, type StepState } from './agents';
 import { DEFAULTS, LEGACY, Semaphore, count } from './limits';
-import { hostOf } from '../limits/attached';
+import { hostOf, routesOf } from '../limits/attached';
+import type { RunControls, RunWait, WorkflowRun } from '../client/workflows';
 import { branchCommit, codeFingerprint, createWorktree, finishWorktree, repoInfo, shq, syncthingMarkerAbove, withDetached, worktreePath, type Worktree } from './worktrees';
 import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
@@ -211,7 +212,66 @@ export class LiveRun {
   }
 
   emitRun(): void {
-    this.engine.bus.emit({ type: 'workflow.run', run: runDto(this.row, [...this.calls.values()]) });
+    this.engine.bus.emit({ type: 'workflow.run', run: this.dto() });
+  }
+
+  /** The run as the clients see it, with its calls waiting on a route now (#419). */
+  dto(): WorkflowRun {
+    const dto = runDto(this.row, [...this.calls.values()]);
+    const waits = this.waitsNow();
+    return waits.length ? { ...dto, waits } : dto;
+  }
+
+  /** Calls waiting on a route gate (session/stream.ts onWait), by seq. */
+  private routeWaits = new Map<number, { key: string; label: string }>();
+  private waitTicker?: ReturnType<typeof setInterval>;
+
+  /** A call's model request waits on a route: the run view says where and how far back, every 2 s while it waits. */
+  noteRouteWait(seq: number, key: string, label: string): void {
+    this.routeWaits.set(seq, { key, label });
+    if (!this.waitTicker) {
+      this.waitTicker = setInterval(() => (this.routeWaits.size ? this.emitRun() : this.stopWaitTicker()), 2000);
+      (this.waitTicker as { unref?: () => void }).unref?.();
+    }
+    this.emitRun();
+  }
+
+  /** The request got its slot, or gave up. */
+  clearRouteWait(seq: number): void {
+    if (this.routeWaits.delete(seq)) this.emitRun();
+  }
+
+  private stopWaitTicker(): void {
+    if (this.waitTicker) clearInterval(this.waitTicker);
+    this.waitTicker = undefined;
+  }
+
+  private waitsNow(): RunWait[] {
+    const gates = routesOf(this.engine);
+    const now = Date.now();
+    const out: RunWait[] = [];
+    for (const [seq, w] of this.routeWaits) {
+      const r = gates?.peek(w.key);
+      const ahead = r?.ahead(`${this.row.id}#${seq}`);
+      if (!r || ahead === undefined) continue; // granted or gone: the next clear drops it
+      out.push({ seq, route: w.key, label: r.label || w.label, ahead, ...(r.pauseUntil > now ? { pauseMs: r.pauseUntil - now } : {}) });
+    }
+    return out.sort((a, b) => a.seq - b.seq);
+  }
+
+  /** The owner changed this run's controls in the run view (#419): kept in its meta, live at once. */
+  setControls(c: RunControls): void {
+    const meta: Record<string, unknown> = { ...(this.row.meta ?? {}) };
+    for (const k of ['overflow', 'priority', 'concurrency'] as const) {
+      if (!(k in c)) continue;
+      const v = c[k];
+      if (v === undefined || v === null) delete meta[k];
+      else meta[k] = v;
+    }
+    this.row = { ...this.row, meta: meta as RunRow['meta'] };
+    this.svc.store.updateRun(this.row);
+    this.resizeRun();
+    this.emitRun();
   }
 
   private emitCall(c: CallRow): void {
@@ -1417,6 +1477,8 @@ export class LiveRun {
       }
     } finally {
       if (this.ticker) clearInterval(this.ticker);
+      this.stopWaitTicker();
+      this.routeWaits.clear();
       await this.removeViews().catch(() => {});
     }
     if (this.svc.closed) {

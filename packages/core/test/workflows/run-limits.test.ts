@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { startTestEngine, type TestEngine } from '../engine/harness';
 import { noHarnesses, svcOf } from './helpers';
 import { LIMITS_MIGRATION } from '../../src/workflows/limits';
+import { routesOf } from '../../src/limits/attached';
 
 let t: TestEngine;
 
@@ -34,6 +35,32 @@ test('adaptive: hub guard 128, no per-run cap, the run setting wins, and a confi
   expect((live as unknown as { semaphore: { full: boolean; inUse: number } }).semaphore).toBeDefined();
   live.row = { ...live.row, meta: { ...live.row.meta!, concurrency: 2 } as never };
   expect(live.runLimit()).toBe(2);
+  svc.stop(run.id);
+});
+
+test('run controls: set live, shown on the run, null clears back to the hub; ahead() follows the line', async () => {
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const run = await svc.startRun({ script: `export const meta = { name: 'c', description: 'c' }\nawait sleep(2000)\nreturn 1`, sessionId: s.id });
+  const live = svc.live.get(run.id)!;
+  expect(svc.setControls(run.id, { overflow: false, priority: 'high', concurrency: 2 }).controls).toEqual({ overflow: false, priority: 'high', concurrency: 2 });
+  expect(live.runLimit()).toBe(2);
+  expect(routesOf(t.engine)!.weightOf(run.id)).toBe(2);
+  expect(svc.setControls(run.id, { concurrency: null, priority: null } as never).controls).toEqual({ overflow: false });
+  expect(live.runLimit()).toBe(Number.MAX_SAFE_INTEGER);
+  // a call waiting on a route shows its place in line, and leaves the run when it gets the slot
+  const g = routesOf(t.engine)!;
+  const r = g.route('test:route', 1);
+  const held = [await r.acquire({ cls: 2, fairKey: 'x' }), await r.acquire({ cls: 2, fairKey: 'x' }), await r.acquire({ cls: 2, fairKey: 'x' }), await r.acquire({ cls: 2, fairKey: 'x' })];
+  const before = r.acquire({ cls: 2, fairKey: 'y' });
+  const mine = r.acquire({ cls: 2, fairKey: run.id, tag: `${run.id}#1` });
+  live.noteRouteWait(1, 'test:route', 'Test route');
+  expect(live.dto().waits).toEqual([{ seq: 1, route: 'test:route', label: 'test:route', ahead: 1 }]);
+  for (const h of held) h.release();
+  (await before).release();
+  (await mine).release();
+  live.clearRouteWait(1);
+  expect(live.dto().waits).toBeUndefined();
   svc.stop(run.id);
 });
 

@@ -73,6 +73,8 @@ export interface RouteRequest {
   signal?: AbortSignal;
   /** Runs once when the request has to wait. */
   onWait?: (w: RouteWait) => void;
+  /** Names the waiter for ahead() (a workflow call: runId#seq). */
+  tag?: string;
 }
 
 export interface RouteWait {
@@ -127,6 +129,7 @@ interface Waiter {
   fairKey: string;
   weight: number;
   at: number;
+  tag?: string;
   grant: () => void;
 }
 
@@ -267,7 +270,7 @@ export class RouteLimiter {
     const now = this.gates.now();
     this.tick(now);
     if (req.cls <= 1) this.lastInteractive = now;
-    const w: Waiter = { seq: this.seq++, cls: req.cls, fairKey: req.fairKey, weight: req.weight && req.weight > 0 ? req.weight : 1, at: now, grant: () => undefined };
+    const w: Waiter = { seq: this.seq++, cls: req.cls, fairKey: req.fairKey, weight: req.weight && req.weight > 0 ? req.weight : 1, at: now, ...(req.tag ? { tag: req.tag } : {}), grant: () => undefined };
     return new Promise<RouteSlot>((resolve, reject) => {
       const onAbort = () => {
         const i = this.waiters.indexOf(w);
@@ -322,6 +325,13 @@ export class RouteLimiter {
         this.gates.changed();
       },
     };
+  }
+
+  /** Requests ahead of the waiter with this tag (a lower class, or the same class and earlier), or undefined when it is not waiting. */
+  ahead(tag: string): number | undefined {
+    const me = this.waiters.find((w) => w.tag === tag);
+    if (!me) return undefined;
+    return this.waiters.filter((w) => w !== me && (w.cls < me.cls || (w.cls === me.cls && w.seq < me.seq))).length;
   }
 
   /** True while classes 2-3 must leave the reserve free. */

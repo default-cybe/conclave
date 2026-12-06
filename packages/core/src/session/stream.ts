@@ -16,6 +16,7 @@ import { servedNotice, type CyberProgram } from '../providers/access-programs';
 import { splitAccount } from '../providers/split';
 import { vendorName, vendorOfModel } from '../accounts/vendors';
 import { adaptiveOn, routesOf } from '../limits/attached';
+import { workflowsOf } from '../workflows/attached';
 import { routeOf } from '../limits/overflow';
 import { classOf, waitWords, type RouteClass, type RouteLimiter, type RouteSlot } from '../limits/routes';
 
@@ -409,17 +410,25 @@ async function streamCall(
       }
       if (route) {
         const wf = session?.meta?.workflow as { runId?: string; seq?: number } | undefined;
+        const call = wf?.runId && typeof wf.seq === 'number' ? { runId: wf.runId, seq: wf.seq } : undefined;
+        // the run view shows a waiting call's route and place in line (workflows/run.ts noteRouteWait)
+        const live = call ? workflowsOf(engine)?.live.get(call.runId) : undefined;
         try {
           slot = await gates.acquire(route.key, route.ready, {
             cls: gate.cls,
             fairKey: gate.fairKey,
             signal: req.signal,
+            ...(call ? { tag: `${call.runId}#${call.seq}` } : {}),
             onWait: (w) => {
-              if (wf?.runId && typeof wf.seq === 'number') engine.bus.emit({ type: 'workflow.progress', runId: wf.runId, callSeq: wf.seq, lastTool: waitWords(w) });
+              if (!call) return;
+              live?.noteRouteWait(call.seq, w.route, w.label);
+              engine.bus.emit({ type: 'workflow.progress', runId: call.runId, callSeq: call.seq, lastTool: waitWords(w) });
             },
           });
         } catch {
           throw new ProviderError('aborted', 'aborted');
+        } finally {
+          if (call) live?.clearRouteWait(call.seq);
         }
       }
     }

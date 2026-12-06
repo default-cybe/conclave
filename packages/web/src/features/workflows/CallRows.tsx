@@ -17,7 +17,7 @@ import { compact } from '@/lib/format';
 import { cn } from '@/lib/text';
 import { useIsMobile } from '@/lib/hooks';
 import { callCostWord } from '@/features/chat/panel';
-import { CALL_TONE, CALL_WORD, isLive, overflowWords } from './words';
+import { CALL_TONE, CALL_WORD, isLive, overflowWords, waitWord } from './words';
 
 export interface CallActions {
   open(call: WorkflowCall): void;
@@ -100,8 +100,13 @@ function stoppedByRun(call: WorkflowCall): boolean {
 function CallRow({ run, call, lastTool, actions, selected, tools, still }: { run: WorkflowRun; call: WorkflowCall; lastTool?: string; actions: CallActions; selected?: boolean; tools: boolean; still?: boolean }) {
   const phone = useIsMobile();
   const live = isLive(run.status);
-  const state =
-    call.state === 'running' && call.waiting ? (
+  // #419: a call whose model request waits on a route says which and how far back
+  const routeWait = call.state === 'running' ? run.waits?.find((w) => w.seq === call.seq) : undefined;
+  const state = routeWait ? (
+    <span className="min-w-0 truncate" title={waitWord(routeWait, call.modelSource)}>
+      <StateWord tone="warn">{waitWord(routeWait, call.modelSource)}</StateWord>
+    </span>
+  ) : call.state === 'running' && call.waiting ? (
       <StateWord tone="warn">waiting</StateWord>
     ) : call.state === 'running' ? (
       <span className="state-word inline-flex items-baseline gap-1.5 text-signal">

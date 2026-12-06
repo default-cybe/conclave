@@ -326,7 +326,8 @@ export function registerWorkflows(ctx: MockCtx): void {
     const rid = 'wfr_research1';
     const rcalls: WorkflowCall[] = [
       call(1, { label: 'frame', phase: 'Frame', state: 'done', agentType: 'researcher', model: 'anthropic/claude-sonnet-5-5', lastTool: 'MemorySearch homelab reverse proxy' }, t1),
-      ...[1, 2, 3, 4, 5].map((i) => call(i + 1, { label: `search r1 ${i}`, phase: 'Search', state: i <= 2 ? 'done' : i === 3 ? 'running' : 'queued', agentType: 'web-searcher', model: 'anthropic/claude-haiku-5-5', ...(i <= 3 ? { lastTool: i === 3 ? 'WebFetch doc.traefik.io' : 'WebFetch caddyserver.com' } : {}) }, t1 + i * 30_000)),
+      // #419: searches 4 and 5 wait on the Claude plans; search 2 started on GPT while they were full; search 5 named its model
+      ...[1, 2, 3, 4, 5].map((i) => call(i + 1, { label: `search r1 ${i}`, phase: 'Search', state: i <= 2 ? 'done' : 'running', agentType: 'web-searcher', model: i === 2 ? 'openai/gpt-5.4-mini' : 'anthropic/claude-haiku-5-5', askedModel: i === 5 ? 'anthropic/claude-haiku-5-5' : 'fast', modelSource: i === 5 ? 'explicit' : 'tier', ...(i === 2 ? { overflow: { from: 'anthropic/claude-haiku-5-5', to: 'openai/gpt-5.4-mini', reason: 'full' as const, waitMs: 31_000, at: t1, fromLabel: 'Claude plans', queued: 9 } } : {}), ...(i <= 3 ? { lastTool: i === 3 ? 'WebFetch doc.traefik.io' : 'WebFetch caddyserver.com' } : {}) }, t1 + i * 30_000)),
     ];
     const research: MockRun = {
       run: {
@@ -343,6 +344,11 @@ export function registerWorkflows(ctx: MockCtx): void {
         phaseIndex: 1,
         phaseTitle: 'Search',
         budget: { tokens: 2_000_000 },
+        controls: { priority: 'high' },
+        waits: [
+          { seq: 5, route: 'cliproxy:anthropic', label: 'Claude plans', ahead: 4, pauseMs: 40_000 },
+          { seq: 6, route: 'cliproxy:anthropic', label: 'Claude plans', ahead: 6, pauseMs: 40_000 },
+        ],
         inputTokens: 0,
         outputTokens: 0,
         costUsd: 0,
@@ -623,6 +629,16 @@ export function registerWorkflows(ctx: MockCtx): void {
     if (r.run.status !== 'running') return ctx.fail(409, 'the run is not running');
     addLog(r, 'Paused: running calls finish, new ones wait.');
     status(r, 'paused');
+    return structuredClone(r.run);
+  });
+  // #419: the run's own controls; null clears one
+  ctx.on('PATCH', '/api/workflows/runs/:id/controls', ({ params, body }) => {
+    const r = find(params[0]);
+    const next: Record<string, unknown> = { ...(r.run.controls ?? {}) };
+    for (const [k, v] of Object.entries((body ?? {}) as Record<string, unknown>)) if (v === null) delete next[k];
+    else next[k] = v;
+    r.run.controls = Object.keys(next).length ? next : undefined;
+    emitRun(r);
     return structuredClone(r.run);
   });
   ctx.on('POST', '/api/workflows/runs/:id/resume', ({ params }) => {

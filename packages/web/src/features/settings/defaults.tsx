@@ -171,7 +171,7 @@ export function DefaultsSection() {
       {/* the model picker's old Settings drawer (design review #7): each switch is one conversation's, so it lives in that composer's Options */}
       <Group title="Per conversation" id="per-conversation">
         {/* models.sameModel: the hub starts each new chat and session pinned; the picker's switch still turns it off for one */}
-        <SettingRow label="Same model for all work" help="New chats and sessions start with Delegate, Task and workflow agents on the conversation's model. Each one can still turn it off in the model picker.">
+        <SettingRow label="Same model for all work" help="New chats and sessions start with Delegate, Task and workflow agents on the conversation's model, never moved to another family when it is busy. Each one can still turn it off in the model picker.">
           <OnOff label="Same model for all work" checked={sameModel} onChange={(v) => void save({ models: { sameModel: v } })} size={mobile ? 'touch' : 'sm'} />
         </SettingRow>
         <SettingRow label="Security" help="Turns a conversation into a scoped hunt. In the composer's Options while Security mode is on, and always shown on the Options chip once on.">

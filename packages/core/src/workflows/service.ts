@@ -21,6 +21,7 @@ import type {
   WorkflowFinding,
   WorkflowMetaDto,
   WorkflowPreset,
+  RunControls,
   WorkflowRun,
   WorkflowRunDetail,
   WorkflowRunsQuery,
@@ -1054,7 +1055,7 @@ export class WorkflowService {
   runs(q: WorkflowRunsQuery & { accountId?: string } = {}): WorkflowRun[] {
     return this.store.listRuns({ ...q, accountId: q.accountId ?? currentAccount() ?? OWNER_ID }).map((r) => {
       const live = this.live.get(r.id);
-      return live ? runDto(live.row, [...live.calls.values()]) : runDto(r, this.store.calls(r.id));
+      return live ? live.dto() : runDto(r, this.store.calls(r.id));
     });
   }
 
@@ -1065,7 +1066,7 @@ export class WorkflowService {
     const calls = live ? [...live.calls.values()].sort((a, b) => a.seq - b.seq) : this.store.calls(id);
     const votes = live?.votes;
     return {
-      run: runDto(row, calls),
+      run: live ? live.dto() : runDto(row, calls),
       ...(row.meta ? { meta: row.meta } : {}),
       calls: calls.map((c) => this.callView(c)),
       logs: this.store.logs(id),
@@ -1169,11 +1170,32 @@ export class WorkflowService {
     return r;
   }
 
+  /**
+   * A run's own controls from the run view (#419): other families when busy,
+   * priority on the routes, live agents at once. null clears one back to the
+   * hub's setting. Live at once; a finished run keeps them in its row.
+   */
+  setControls(id: string, c: RunControls): WorkflowRun {
+    const live = this.live.get(id);
+    if (live) {
+      live.setControls(c);
+      return live.dto();
+    }
+    const row = this.store.getRun(id);
+    if (!row) throw new EngineError(404, `run ${id} not found`);
+    const meta: Record<string, unknown> = { ...(row.meta ?? {}) };
+    for (const [k, v] of Object.entries(c)) if (v === undefined || v === null) delete meta[k];
+    else meta[k] = v;
+    const next = { ...row, meta: meta as RunRow['meta'] };
+    this.store.updateRun(next);
+    return runDto(next, this.store.calls(id));
+  }
+
   pause(id: string): WorkflowRun {
     const live = this.live.get(id);
     if (!live) throw new EngineError(409, `run ${id} is not running`);
     live.pause();
-    return runDto(live.row, [...live.calls.values()]);
+    return live.dto();
   }
 
   /**
@@ -1204,7 +1226,7 @@ export class WorkflowService {
       if (rerun) throw new EngineError(409, 'stop the run before you rerun it');
       live.resume();
       live.wakeParked();
-      return runDto(live.row, [...live.calls.values()]);
+      return live.dto();
     }
     const row = this.store.getRun(id);
     if (!row) throw new EngineError(404, `run ${id} not found`);
@@ -1257,7 +1279,7 @@ export class WorkflowService {
     if (live) {
       live.stop('stopped');
       if (live.row.sessionId) this.engine.audit(live.row.sessionId, 'workflow.stop', `${live.row.name} (${id})`);
-      return runDto(live.row, [...live.calls.values()]);
+      return live.dto();
     }
     const row = this.requireRun(id);
     if (row.status === 'interrupted' || row.status === 'waiting_reset' || row.status === 'paused' || row.status === 'queued') {
@@ -1289,7 +1311,7 @@ export class WorkflowService {
     if (!live) throw new EngineError(409, `run ${id} is not running`);
     if (!live.skip(seq)) throw new EngineError(409, `call ${seq} is not waiting or running`);
     live.log(`Skipped call ${seq} (${live.calls.get(seq)?.label ?? ''}); it returns null.`);
-    return runDto(live.row, [...live.calls.values()]);
+    return live.dto();
   }
 
   /** The owner's Diff, Merge, Cherry-pick and Discard on a call's kept branch. */

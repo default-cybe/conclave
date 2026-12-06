@@ -5,7 +5,7 @@
  * packages/core/src/workflows; these handlers validate and call it.
  */
 import type { Hono } from 'hono';
-import type { FindingVerdict, KeepWinnerHow, StartWorkflowInput, WorkflowRunStatus, WorktreeAction } from '@conclave/core/client/workflows.ts';
+import type { FindingVerdict, KeepWinnerHow, RunControls, StartWorkflowInput, WorkflowRunStatus, WorktreeAction } from '@conclave/core/client/workflows.ts';
 import type { GraphEditField } from '@conclave/core/client/graph.ts';
 import { INSERT_KINDS, type InsertKind } from '@conclave/core/workflows/graph.ts';
 import { workflowsOf } from '@conclave/core/workflows/attached.ts';
@@ -193,6 +193,26 @@ export function registerWorkflowRoutes(app: Hono<HonoEnv>, ctx: ServerContext, a
     const res = await svc().keepWinner(c.req.param('id'), how);
     audit(c, 'workflow.race.keep', `${c.req.param('id')} ${how}: ${res.ok ? 'ok' : 'failed'}`);
     return c.json(res);
+  });
+
+  // #419: a run's own controls from the run view; null clears one back to the hub's setting
+  app.patch('/api/workflows/runs/:id/controls', async (c) => {
+    const body = await readJson<Record<string, unknown>>(c);
+    const out: RunControls = {};
+    if ('overflow' in body) {
+      if (body.overflow !== null && typeof body.overflow !== 'boolean') throw badRequest('overflow must be true, false or null');
+      (out as Record<string, unknown>).overflow = body.overflow;
+    }
+    if ('priority' in body) {
+      if (body.priority !== null && !['low', 'normal', 'high'].includes(body.priority as string)) throw badRequest('priority must be low, normal, high or null');
+      (out as Record<string, unknown>).priority = body.priority;
+    }
+    if ('concurrency' in body) {
+      const n = body.concurrency;
+      if (n !== null && !(Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000)) throw badRequest('concurrency must be a whole number from 1 to 1000, or null');
+      (out as Record<string, unknown>).concurrency = n;
+    }
+    return c.json(svc().setControls(c.req.param('id'), out));
   });
 
   app.post('/api/workflows/runs/:id/findings/:findingId', async (c) => {

@@ -282,6 +282,17 @@ limit, requests in flight and waiting, the wait, its state and the rate
 limits and overflows in the last hour. Reset sends a route back to its start
 and tries resting plans again.
 
+In the run view, a call waiting on a route says so: `waiting for Claude plans
+(6 ahead)`, with `(named)` or `(pinned)` when its model never moves to another
+family, and a line under the status sums them up: `6 waiting on Claude plans,
+backing off 40 s`. Each live run has its own controls there, kept with the run
+and applied at once: Other families when busy (starts from
+`models.overflow.mode`), Priority (low, normal, high: a high run gets twice the
+requests of a normal one on a shared route, a low one half) and At once (live
+agents in this run; blank follows `workflows.concurrency`). The API is
+`PATCH /api/workflows/runs/:id/controls` with `overflow`, `priority` and
+`concurrency`; `null` clears one.
+
 ### When a model is busy
 
 An agent whose model came from a tier word (`fast`, `smart`, `deep`) starts on
