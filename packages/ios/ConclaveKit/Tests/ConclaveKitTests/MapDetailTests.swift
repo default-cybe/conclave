@@ -46,6 +46,18 @@ struct MapDetailTests {
         #expect(p.first { $0.id == "d:d1" }?.parent == "hub")
     }
 
+    @Test func labelDropsNoiseLikeTheWeb() {
+        let path = MapNode(id: "a", title: "conclave - fix the flaky upload test in /home/k/src/web/upload.ts (again)")
+        #expect(MapWords.label(path, group: "conclave") == "Fix the flaky upload test")
+        let prompt = MapNode(id: "b", kind: "chat", title: "so can you check why ses_ab12cd34ef fails?")
+        #expect(MapWords.label(prompt) == "Check why fails")
+        #expect(MapWords.label(MapNode(id: "c", kind: "chat", title: "New chat"), device: "laptop") == "Chat on laptop")
+        #expect(MapWords.label(MapNode(id: "d", kind: "agent", title: "nightly / summarize-notes")) == "Summarize notes")
+        var sec = MapNode(id: "e", title: "")
+        sec.agent = "security-review"
+        #expect(MapWords.modeWord(sec) == "Security review" && MapWords.label(sec, device: "hub") == "Security review chat on hub")
+    }
+
     @Test func conflictsDecodeAndNameTheOther() throws {
         let s = try Wire.decoder().decode(MapSnapshot.self, from: Data(#"""
         {"at":1,"nodes":[{"id":"a","kind":"session","title":"Fix login","state":"running","device":"local","startedAt":1},

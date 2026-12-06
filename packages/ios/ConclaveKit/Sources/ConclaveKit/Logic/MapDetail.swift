@@ -87,16 +87,95 @@ extension MapWords {
         return max(0, (n.endedAt ?? (busy ? at : n.lastActivityAt)) - n.startedAt)
     }
 
-    /// A node's name on the map: up to 5 words that fit 30 characters, cut at a word.
-    /// shortcut: the web's mapLabel also drops paths, ids and filler openers; port it if titles read badly.
-    public static func label(_ title: String, fallback: String) -> String {
-        var words: [Substring] = []
-        for w in title.split(separator: " ").prefix(5) {
-            if !words.isEmpty, (words + [w]).joined(separator: " ").count > 30 { break }
-            words.append(w)
+    /// What a node is in one word (web modeWord): Chat, Code, Assistant, Workflow, or its agent.
+    public static func modeWord(_ n: MapNode) -> String {
+        if n.kind == "chat" { return "Chat" }
+        if n.kind == "workflow" { return "Workflow" }
+        let a = n.agent ?? ""
+        if a == "assistant" { return "Assistant" }
+        if n.kind == "session", a.isEmpty || a == "coder" || a == "default" { return "Code" }
+        return a.isEmpty ? "Code" : cap(sub(a, "[-_]+", " "))
+    }
+
+    /// A node's name on the map (web mapLabel): 2 to 5 words from its title that fit 30
+    /// characters. Drops the project the marks around it already name, paths, ids, dates,
+    /// asides and "so can you" openers, cuts at a word, and falls back to "<agent> chat on <device>".
+    public static func label(_ n: MapNode, group: String? = nil, device: String? = nil) -> String {
+        var t = n.title.trimmingCharacters(in: .whitespaces)
+        let unquoted = sub(t, "\\s*[\"“][^\"”]*[\"”]?", " ").trimmingCharacters(in: .whitespaces)
+        if count(unquoted) >= 2 { t = unquoted }
+        t = sub(sub(t, "[*`“”\"]+", " "), "\\s+", " ").trimmingCharacters(in: .whitespaces)
+        // "<workflow> / <step>": the run's mark already names the workflow
+        if let r = t.range(of: " / ", options: .backwards), !t[..<r.lowerBound].isEmpty, !t[..<r.lowerBound].contains(" ") {
+            t = String(t[r.upperBound...])
         }
-        let t = words.joined(separator: " ")
-        return t.isEmpty ? fallback : (t.count > 30 ? String(t.prefix(29)) + "…" : t)
+        let folder = n.cwd?.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
+        for name in [group, folder].compactMap({ $0 }) where name.count > 1 {
+            t = sub(t, "^" + NSRegularExpression.escapedPattern(for: name) + "\\s*(-|–|—|:|/)\\s*", "", ci: true)
+        }
+        t = sub(t, "\\s*\\.\\.\\.$|\\s*…$", "")
+        t = sub(t, "\\([^)]*\\)?", " ")
+        t = sub(t, "(^|\\s)(~|\\.{1,2})?(?:/[^\\s/]+)*/([^\\s/]+)/?", "$1$3") // a path: its last part
+        t = sub(t, "(^|\\s)[A-Za-z]:\\\\\\S*", " ")
+        t = sub(t, "\\b\\d{4}-\\d\\d-\\d\\d([T ]\\d\\d:\\d\\d(:\\d\\d)?\\S*)?", " ")
+        t = sub(t, "\\b(ses|chat|run|wf|wfr|dev|prj)_(?=[a-z]*\\d)[a-z0-9]{8,}\\b|\\b[0-9a-f]{8,}\\b|\\b[0-9a-f]{8}-[0-9a-f-]{27,}\\b", " ", ci: true)
+        t = sub(t, "^skip to (main )?content\\b", "", ci: true)
+        t = sub(t, "\\s+", " ").trimmingCharacters(in: .whitespaces)
+        if empty(t) { t = "" }
+        // a raw prompt: its first sentence
+        if count(t) > 5, let first = t.components(separatedBy: rx("(?<=[?!.;])\\s")).first, count(first) >= 2 { t = first }
+        for _ in 0..<3 {
+            let less = sub(t, "^(yo|hey|hi|hello|so|ok(ay)?|um+|please|pls|can you|could you|would you|i want you to|i need you to|i want to|help me)\\b[\\s,]*", "", ci: true)
+            if count(less) < 2 { break }
+            t = less
+        }
+        if t.range(of: "^[a-z0-9]+(-[a-z0-9]+)+$", options: .regularExpression) != nil { t = t.replacingOccurrences(of: "-", with: " ") }
+        let all = t.split(separator: " ").map(String.init)
+        var words = Array(all.prefix(5))
+        while words.count > 2, words.joined(separator: " ").count > 30 { words.removeLast() }
+        // cut short: end at a clause ("Fix review findings: harness" reads "Fix review findings")
+        if words.count < all.count, let end = words.dropLast().indices.last(where: { $0 >= 1 && words[$0].last.map { ":,;".contains($0) } == true }) {
+            words = Array(words.prefix(end + 1))
+        }
+        t = words.joined(separator: " ")
+        let stopEnd = "\\s+(to|the|a|an|of|for|and|or|in|on|at|with|is|are|from|by|that|this|my)$"
+        for _ in 0..<3 where count(t) > 2 && t.range(of: stopEnd, options: [.regularExpression, .caseInsensitive]) != nil {
+            t = sub(t, stopEnd, "", ci: true)
+        }
+        t = sub(t, "[\\s.,;:!?\\-–—]+$", "")
+        if t.isEmpty || empty(t) {
+            let who = n.kind == "chat" ? "Chat" : modeWord(n) == "Code" ? "Code chat" : "\(modeWord(n)) chat"
+            return device.map { "\(who) on \($0)" } ?? who
+        }
+        return cap(t)
+    }
+
+    private static func empty(_ t: String) -> Bool {
+        t.range(of: "^(new chat|untitled|conclave chat|continue previous \\w+ chat|continued in [\\w ]+ on .*|session continued from (the )?prior context)$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    private static func count(_ t: String) -> Int { t.split(separator: " ").count }
+    private static func cap(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+    private static func rx(_ p: String, ci: Bool = false) -> NSRegularExpression {
+        // patterns are literals in this file, so a bad one is a programming error
+        try! NSRegularExpression(pattern: p, options: ci ? [.caseInsensitive] : [])
+    }
+    private static func sub(_ s: String, _ p: String, _ with: String, ci: Bool = false) -> String {
+        rx(p, ci: ci).stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: with)
+    }
+}
+
+extension String {
+    /// Splits at every match of a regular expression.
+    func components(separatedBy re: NSRegularExpression) -> [String] {
+        var out: [String] = []
+        var start = startIndex
+        for m in re.matches(in: self, range: NSRange(startIndex..., in: self)) {
+            guard let r = Range(m.range, in: self) else { continue }
+            out.append(String(self[start..<r.lowerBound]))
+            start = r.upperBound
+        }
+        out.append(String(self[start...]))
+        return out
     }
 }
 
@@ -140,7 +219,10 @@ public enum MapLayout {
     public static func places(_ s: MapSnapshot) -> [MapPlace] {
         let ids = Set(s.nodes.map(\.id))
         func node(_ n: MapNode) -> Item {
-            let it = Item(n.id, .node, MapWords.label(n.title, fallback: MapWords.kindWord(n.kind)), MapWords.kindWord(n.kind) + " · " + MapWords.stateWord(n.state), n.state)
+            let group = s.groups.first { $0.id == n.group }?.name ?? n.group.split(separator: ":").last.map(String.init)
+            let device = n.device == "local" && !s.hubName.isEmpty ? s.hubName : MapWords.name(n.device, s)
+            let title = MapWords.label(n, group: group, device: device)
+            let it = Item(n.id, .node, title, MapWords.modeWord(n) + " · " + MapWords.stateWord(n.state), n.state)
             it.kids = s.nodes.filter { $0.parentId == n.id }.sorted { $0.startedAt < $1.startedAt }.map(node)
             return it
         }
