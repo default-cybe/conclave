@@ -968,6 +968,8 @@ export type EngineEvent =
   | { type: 'workflow.phase'; runId: string; index: number; title: string }
   | { type: 'workflow.agent'; runId: string; call: import('./client/workflows').WorkflowCall }
   | { type: 'workflow.log'; runId: string; ts: number; text: string }
+  /** The route gates or hub load changed (limits/, #419): Settings > Workflows reads GET /api/workflows/routes again. At most once a second. */
+  | { type: 'routes.updated' }
   /** High volume: kept out of the replay buffer like tool.progress. */
   // callSeq, not seq: the event envelope's own seq would overwrite it
   | { type: 'workflow.progress'; runId: string; callSeq: number; lastTool: string; waiting?: 'approval' | false }

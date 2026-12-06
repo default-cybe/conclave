@@ -407,6 +407,13 @@ export interface ConclaveConfig {
      * line off. Paired devices are never limited.
      */
     heavyCommands?: number;
+    /**
+     * Local commands agents run on the hub's own machine at once (limits/host.ts,
+     * #419); the test-and-build line (heavyCommands) sits inside it. Default
+     * cores x 2, 0 turns it off. The owner's own turn goes first; paired devices
+     * are never limited.
+     */
+    agentCommands?: number;
     /** One uploaded file at most, in MB (POST /api/uploads). Default 500. Read when the hub starts. */
     uploadMaxMb?: number;
   };
@@ -694,6 +701,24 @@ export interface ConclaveConfig {
     refusalFallback?: RefusalFallbackConfig;
     /** Usage fallback by model (Settings > Models > Usage fallback). Off and empty unless set. */
     limitFallback?: LimitFallbackConfig;
+    /**
+     * Cross-family overflow (#419, limits/overflow.ts): an agent whose model came
+     * from a tier word starts on the same tier in another family when its own
+     * route is cooling or badly queued. Never a model the owner named, Same
+     * model for all work or a Delegate's pinned model.
+     */
+    overflow?: {
+      /** 'tier' (default) or 'off'. */
+      mode?: 'tier' | 'off';
+      /** Pay-per-token keys may take overflow too. Off unless set. */
+      metered?: boolean;
+      /** Families in the owner's order (anthropic, openai, zai...). Empty: automatic. */
+      order?: string[];
+      /** Families never used for overflow. */
+      exclude?: string[];
+      /** Seconds a new agent would wait on its route before it moves. Default 15. */
+      waitSec?: number;
+    };
   };
 
   /** Security mode (docs/design/SECURITY-MODE.md). */
@@ -722,11 +747,18 @@ export interface ConclaveConfig {
 
   /** Workflow engine (docs/WORKFLOWS.md). */
   workflows?: {
-    /** agent() calls in flight per run. Default 8, at most 16. */
+    /**
+     * Adaptive limits (#419): model requests in flight per route, learned from
+     * rate limits, plus the hub load guard and cross-family overflow. false
+     * runs the fixed caps of 0.4.116 (concurrency, perProvider, hubMax as
+     * semaphores). Default true.
+     */
+    adaptive?: boolean;
+    /** Live agents at once in one run, a runaway guard. Unset: no cap per run (adaptive), 8 with adaptive off. At most 1000. */
     concurrency?: number;
-    /** Calls in flight per provider across all runs. Default 6. */
+    /** Most model requests in flight per plan or key (the route's ceiling is this x its ready plans). Default 8, at most 256. */
     perProvider?: number;
-    /** Calls in flight across the hub. Default 16. */
+    /** Live workflow agents across the hub, a memory and runaway guard. Default 128, at most 1024. */
     hubMax?: number;
     /** In Ultra, runs whose estimate is under this many tokens start without asking. Default 2,000,000. */
     autoApproveTokens?: number;
@@ -962,8 +994,8 @@ export const DEFAULT_CONFIG: ConclaveConfig = {
  */
 export const WORKFLOW_LIMITS = {
   concurrency: { default: WF.concurrency, max: WF.maxConcurrency },
-  perProvider: { default: WF.perProvider, max: 32 },
-  hubMax: { default: WF.hubMax, max: 64 },
+  perProvider: { default: WF.perProvider, max: 256 },
+  hubMax: { default: WF.hubMax, max: 1024 },
   maxAgents: { default: WF.maxAgents, max: 10_000 },
   autoApproveTokens: { default: WF.autoApproveTokens, max: 100_000_000 },
 } as const;
@@ -985,6 +1017,9 @@ export const CONFIG_NUMBERS: Record<string, { default: number; min: number; max:
   'logs.keepDays': { default: 28, min: 1, max: 3650 },
   'logs.maxMB': { default: 500, min: 10, max: 100_000 },
   'server.heavyCommands': { default: 1, min: 0, max: 32 },
+  // default cores x 2 (limits/host.ts agentCommandsDefault); 4 on a 2-core hub
+  'server.agentCommands': { default: 4, min: 0, max: 64 },
+  'models.overflow.waitSec': { default: 15, min: 0, max: 600 },
   'server.uploadMaxMb': { default: 500, min: 1, max: 20_480 },
   ...Object.fromEntries(
     (['session', 'routine', 'subagent'] as const).flatMap((k) => [
@@ -1002,6 +1037,9 @@ const CONFIG_CHOICES: Record<string, readonly unknown[]> = {
   'permissions.onFileConflict': ['warn', 'ask'],
   'limits.waitShortResets': [true, false],
   'models.sameModel': [true, false],
+  'models.overflow.mode': ['tier', 'off'],
+  'models.overflow.metered': [true, false],
+  'workflows.adaptive': [true, false],
 };
 
 /** Model refs the apps edit: "provider/model", or null to unset. */

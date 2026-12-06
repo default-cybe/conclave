@@ -7,6 +7,25 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Adaptive agent limits (#419). Workflows, Task and Delegate no longer have a fixed number of agents at once. Each route (a vendor's plans, an API key, a member's own plan) learns how many model requests it takes: up while it answers, halved on a rate limit, cooling only when every plan is at its usage limit. Your own chat turns always go first, and workflows leave a quarter of a route free while you chat. Learned limits survive a restart.
+- Overflow across model families (#419). An agent that asked for fast, smart or deep starts on the same tier in another family when its own plans are full or out, and goes back after the reset. A model you named, Same model for all work and a Delegate's model never move. The run view and the Task card say where it ran and why.
+- Hub load guard (#419): new agents wait while the hub's CPU or memory is busy, and `server.agentCommands` (default cores x 2) caps the commands agents run on the hub at once. Your own turn never waits.
+- Settings > Workflows and subagents: a live Routes table with Reset, overflow settings (family order you drag, never use, pay-per-token keys, wait before switching), hub load, and the old caps as runaway guards.
+- Run view: a call waiting on a route says which one and how far back in line, a line sums up what waits and any backoff, and each live run has its own Other families when busy, Priority and At once controls (#419).
+
+### Changed
+
+- Workflow caps mean runaway guards now: no per-run cap unless set, `perProvider` 8 per plan or key (up to 256), `hubMax` 128 live agents (up to 1,024). The first start clears `concurrency` 16 and `hubMax` 64 (the old maximums) and offers Undo; other values stay. `workflows.adaptive: false` brings back the fixed caps of 0.4.116 exactly.
+
+### Fixed
+
+- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419). With `workflows.adaptive: false` it falls back as before.
+- The Windows screenshots job really pastes now: it finds the message box by its name, focuses it and waits for the pasted picture's chip, and fails the run when no chip shows. Before, it clicked under the box and the paste went nowhere (#425).
+
 ## [0.4.119] - 2026-12-06
 
 ### Changed

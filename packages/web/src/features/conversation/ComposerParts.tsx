@@ -100,7 +100,7 @@ interface PickerProps {
 
 export const SECURITY_HELP = 'Loads the security agent and its sec-* roles, and checks every network call against scope.yaml. Off brings back the agent you had.';
 
-export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another. If its plan is out or refuses, the usual fallback order applies.';
+export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another, and never move to another family when it is busy. If its plan is out or refuses, the usual fallback order applies.';
 
 /** The Cyber access programs a model takes (ModelInfo.cyber); none where there is no choice. */
 const useCyberChoices = (model: string | undefined) => useHub((s) => (model ? s.models.flatMap((g) => g.models).find((m) => m.ref === model)?.cyber : undefined));

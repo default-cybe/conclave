@@ -32,6 +32,7 @@ import { Findings } from './Findings';
 import { workflowHref } from '../canvas/model';
 import { useModeOn } from '@/features/home/modes';
 import { Worktrees } from './Worktrees';
+import { RunControls, WaitStrip } from './RunLimits';
 import { Race, raceOf } from './Race';
 import { byPhase, isLive, petFor, runSummary, statusParts } from './words';
 
@@ -74,6 +75,8 @@ export function RunView({ id }: { id: string }) {
   // a running call whose agent waits on an approval counts as waiting, not running
   const waitingApproval = detail.calls.filter((c) => c.kind === 'agent' && c.state === 'running' && c.waiting).length;
   const runningNow = Math.max(0, run.counts.running - waitingApproval);
+  // #419: calls that started on another family because their own route was busy
+  const moved = detail.calls.filter((c) => c.overflow).length;
   const actions = {
     open: (c: WorkflowCall) => setOpenCall(c),
     skip: (c: WorkflowCall) => void attempt(() => api().skipWorkflowCall(run.id, c.seq), `Skipped ${c.label ?? `call ${c.seq}`}`),
@@ -154,8 +157,10 @@ export function RunView({ id }: { id: string }) {
                 </span>
               )}
               . <Roll value={compact(run.inputTokens + run.outputTokens)} /> tokens, <Roll value={usd(run.costUsd)} />.
+              {moved > 0 && <span className="text-fg-2"> {moved === 1 ? '1 call ran' : `${moved} calls ran`} on another family.</span>}
             </p>
           </div>
+          <WaitStrip run={run} />
           {live && activity && (
             <div className="mt-2 ml-11 text-[13px] text-fg-2 phone:text-[14px]">
               <Steps step={{ id: `${activity.seq}:${activity.text}`, verb: activityCall?.label ?? `Call ${activity.seq}`, target: activity.text }} />
@@ -172,6 +177,11 @@ export function RunView({ id }: { id: string }) {
               </>
             )}
           </div>
+          {owner && (
+            <div className="mt-3 ml-11">
+              <RunControls key={`${run.id}:${run.controls?.concurrency ?? ''}`} run={run} live={live} />
+            </div>
+          )}
           {run.budget?.tokens && (
             <div className="mt-3 ml-11 max-w-[420px]">
               <Meter value={run.outputTokens} max={run.budget.tokens} tone={run.outputTokens / run.budget.tokens >= 0.9 ? 'fault' : run.outputTokens / run.budget.tokens >= 0.7 ? 'warn' : 'neutral'} label={`Budget, ${compact(run.outputTokens)} of ${compact(run.budget.tokens)} output tokens`} />

@@ -2,11 +2,43 @@
  * Words for workflow state (spec 1.2: state is a word in a fixed place) and
  * the status sentence a run opens with.
  */
-import type { WorkflowCall, WorkflowCallState, WorkflowRun, WorkflowRunStatus, WorkflowSource } from '@conclave/core/client';
+import type { CallOverflow, RunWait, WorkflowCall, WorkflowCallState, WorkflowRun, WorkflowRunStatus, WorkflowSource } from '@conclave/core/client';
 import type { StateTone } from '@/components/ui/List';
 import type { MarkState } from '@/components/motion';
 import { busiestKind, petState, type PetState } from '@/components/motion/agentGlyphs';
 import { compact, durationShort, usd } from '@/lib/format';
+
+/**
+ * The overflow chip (#419, spec 7.2) for a call or a Task child that started
+ * on another family: "deep · ran on GPT-6.1 · Claude full (14 waiting)", and
+ * its tooltip with the reason and, for cooling, the reset time.
+ */
+export function overflowWords(o: CallOverflow, asked: string | undefined, name: (ref: string) => string): { chip: string; tip: string } {
+  const from = o.fromLabel ?? name(o.from);
+  const why = o.reason === 'cooling' ? 'cooling' : o.reason === 'quota' ? 'at its limit' : `full${o.queued ? ` (${o.queued} waiting)` : ''}`;
+  const until = o.reason === 'cooling' && o.until ? ` until ${new Date(o.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  const chip = [asked && !asked.includes('/') ? asked : '', `ran on ${name(o.to)}`, `${from} ${why}`].filter(Boolean).join(' · ');
+  const tip = `${from} was ${why}${until}, so this agent started on ${name(o.to)}, the same tier. It goes back after the reset.`;
+  return { chip, tip };
+}
+
+/** One line per route a run's calls wait on (#419): "6 waiting on Claude plans, backing off 40 s". */
+export function waitStrip(waits: RunWait[] | undefined): string[] {
+  const by = new Map<string, { label: string; n: number; pauseMs: number }>();
+  for (const w of waits ?? []) {
+    const g = by.get(w.route) ?? { label: w.label, n: 0, pauseMs: 0 };
+    g.n++;
+    g.pauseMs = Math.max(g.pauseMs, w.pauseMs ?? 0);
+    by.set(w.route, g);
+  }
+  return [...by.values()].map((g) => `${g.n} waiting on ${g.label}${g.pauseMs > 0 ? `, backing off ${Math.ceil(g.pauseMs / 1000)} s` : ''}`);
+}
+
+/** A waiting call's state word (#419): "waiting for Claude plans (6 ahead)", with (named) or (pinned) when it never moves to another family. */
+export function waitWord(w: RunWait, source: WorkflowCall['modelSource']): string {
+  const why = source === 'explicit' ? ' (named)' : source === 'pin' ? ' (pinned)' : '';
+  return `waiting for ${w.label} (${w.ahead} ahead)${why}`;
+}
 
 export const RUN_WORD: Record<WorkflowRunStatus, string> = {
   queued: 'queued',

@@ -8,6 +8,7 @@ import { regionTokens } from './compaction';
 import { SWITCH_BRIEF_AT } from '../modes/switch-math';
 import { logger } from '../util/log';
 import { accountsOf } from '../accounts/attached';
+import { adaptiveOn } from '../limits/attached';
 import { OWNER_ID, isMember } from '../people/context';
 import { splitAccount } from '../providers/split';
 import { refusalPlan, shortModelName, targetFor, usable } from './refusal-fallback';
@@ -18,6 +19,9 @@ import { forgetFallbackNotice } from './stream';
 import { PLAN_PROVIDER, entryServes } from '../people/plans';
 import type { AgentDef } from '../extensions/types';
 import type { AccountDto } from '../client/accounts';
+import { modelPin } from './model-pin';
+import { mayOverflow, modelName, pickOverflow, overflowNotice, type ModelSource } from '../limits/overflow';
+import { tierOf } from '../extensions/model-ref';
 
 const log = logger('limits');
 
@@ -352,7 +356,30 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
     return { fallback: next.ref };
   }
 
-  const fallback = (() => {
+  // #419: a named or pinned model never moves to another model (Same model for all work, a Delegate's pinnedModel, a model
+  // the call named): only another plan for the same model (above), else it parks. workflows.adaptive false keeps 0.4.116's
+  // behaviour exactly: the usage fallback list applies to every model, pinned or not
+  const source = session?.meta?.modelSource as ModelSource | undefined;
+  const pinned = adaptiveOn(engine.config.get()) && !!session && (!!modelPin(engine, session) || !!session.meta?.pinnedModel || source === 'explicit' || source === 'pin');
+  // a tier agent at its usage limit: the same tier in another family, back after the reset (switchBackModel reads limitFallback)
+  const parent = session?.parentId ? engine.repos.sessions.get(session.parentId) : undefined;
+  const tier = tierOf(typeof session?.meta?.askedModel === 'string' ? session.meta.askedModel : undefined);
+  if (!pinned && session && parent && tier && (err.kind === 'quota' || (resetAt ?? 0) - Date.now() > 120_000) && mayOverflow(engine, { source, parent })) {
+    const pick = await pickOverflow(engine, { parentSessionId: parent.id, primary: modelRef, tier, quota: true, exclude: tried, needs: { promptTokens: chatTokens() } }).catch(() => undefined);
+    if (pick) {
+      try {
+        engine.updateSession(sessionId, { model: pick.model });
+        engine.patchMeta(sessionId, { limitFallback: { from: modelRef, to: pick.model, at: Date.now(), ...(resetAt ? { until: resetAt } : {}) }, overflow: pick.record });
+      } catch (e) {
+        log.warn(`${sessionId}: could not keep ${pick.model}: ${(e as Error).message}`);
+      }
+      engine.notice(sessionId, overflowNotice(pick.record), 'warning');
+      log.info(`${sessionId}: ${modelRef} hit its limit; same tier on ${modelName(pick.model)}`);
+      return { fallback: pick.model };
+    }
+  }
+
+  const fallback = pinned ? undefined : (() => {
     const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined);
     if (!f) return undefined;
     const check = checkFallback(engine, session, f, chatTokens(), undefined, true);

@@ -21,6 +21,8 @@ import { useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { compact, durationShort } from '@/lib/format';
 import { modelName } from '@/lib/models';
+import type { CallOverflow } from '@conclave/core/client';
+import { overflowWords } from '@/features/workflows/words';
 import { thoughtTime } from '@/lib/toolLine';
 import { Elapsed } from '@/components/motion';
 import { StateWord, type StateTone } from '@/components/ui/List';
@@ -115,8 +117,15 @@ function FanOutLine({ item, sub, news, state, took, report }: { item: ToolItem; 
     const tokens = st ? st.inputTokens + st.cacheReadTokens + st.outputTokens : 0;
     return st && tokens ? `${compact(tokens)} tokens, ${callCostWord(st.costUsd, tokens, model)}` : '';
   });
+  // #419: a Task child that started on another family says where and why (child meta.overflow), as a workflow call does
+  const movedChip = useHub((s) => {
+    const m = sub.childId ? s.sessions[sub.childId]?.meta : undefined;
+    const o = m?.overflow as CallOverflow | undefined;
+    return o ? JSON.stringify(overflowWords(o, typeof m?.askedModel === 'string' ? m.askedModel : undefined, modelName)) : '';
+  });
+  const moved = movedChip ? (JSON.parse(movedChip) as { chip: string; tip: string }) : undefined;
   const detail = lineDetail(state, report, now);
-  const meta = [sub.handedTo ?? sub.agent, model && modelName(model), used, news && news.round > 1 ? `round ${news.round}` : ''].filter(Boolean).join(', ');
+  const meta = [sub.handedTo ?? sub.agent, moved ? moved.chip : model && modelName(model), used, news && news.round > 1 ? `round ${news.round}` : ''].filter(Boolean).join(', ');
   const label = news?.label ?? sub.description;
   return (
     <div id={`tool-${item.tool.id}`} data-fanout-line="" data-state={state}>
@@ -127,7 +136,7 @@ function FanOutLine({ item, sub, news, state, took, report }: { item: ToolItem; 
         <span className="min-w-0">
           <span title={typeof item.tool.input?.prompt === 'string' ? item.tool.input.prompt : label} className="block truncate tx-13.5 text-fg-2 phone:tx-15">
             {label}
-            {meta && <span className="text-fg-3">{`, ${meta}`}</span>}
+            {meta && <span className="text-fg-3" title={moved?.tip}>{`, ${meta}`}</span>}
           </span>
           <span data-fanout-detail="" className={cn('block truncate tx-12.5 phone:tx-14', detail.tone === 'warn' ? 'text-warn' : detail.tone === 'fault' ? 'text-fault' : 'text-fg-3')}>
             {detail.text}

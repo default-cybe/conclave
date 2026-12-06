@@ -268,7 +268,8 @@ describe('other routes', () => {
     // workflow caps (Settings > Advanced > Workflows and subagents): whole numbers in range only
     await client.updateConfig({ workflows: { hubMax: 24 } } as never);
     expect(hub.engine.config.get().workflows?.hubMax).toBe(24);
-    for (const bad of [0, -1, 2.5, 65]) expect(await status(client.request('PATCH', '/api/config', { workflows: { hubMax: bad } }))).toBe(400);
+    // #419: hubMax is a runaway guard now, 1 to 1,024
+    for (const bad of [0, -1, 2.5, 1025]) expect(await status(client.request('PATCH', '/api/config', { workflows: { hubMax: bad } }))).toBe(400);
     expect(hub.engine.config.get().workflows?.hubMax).toBe(24);
 
     expect(await client.notifyChannels()).toEqual([{ id: 'webpush', enabled: true }]);

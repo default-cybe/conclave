@@ -1,8 +1,13 @@
 /**
- * Caps on calls in flight (docs/WORKFLOWS.md, "Budgets and concurrency"):
- * per run (workflows.concurrency, default 8, at most 16), per provider
- * (default 6) and across the hub (default 16). Live worktrees are capped per
- * device (8). Every cap that makes a call wait is logged once by the caller.
+ * Workflow caps (docs/WORKFLOWS.md, "Budgets and concurrency", #419). With
+ * adaptive limits (the default) model requests are throttled per route in
+ * session/stream.ts (limits/routes.ts); what is left here are runaway guards
+ * on live agents: an optional per-run ceiling (workflows.concurrency, unset
+ * means none) and the hub's live workflow agents (workflows.hubMax, default
+ * 128). Live worktrees are capped per device (8). With workflows.adaptive
+ * false the fixed caps of 0.4.116 run instead (LEGACY): 8 per run, at most
+ * 16, 6 per route, 16 across the hub. Every cap that makes a call wait is
+ * logged once by the caller.
  */
 
 export class Semaphore {
@@ -86,11 +91,20 @@ export class SemaphoreMap {
   }
 }
 
+/** kv: the one-time #419 limits migration ran; and the values it cleared, for Undo. */
+export const LIMITS_MIGRATION = 'migrations.limits419';
+export const LIMITS_MIGRATION_PREV = 'migrations.limits419.prev';
+
+/** The fixed caps of 0.4.116, run when workflows.adaptive is false. */
+export const LEGACY = { concurrency: 8, maxConcurrency: 16, perProvider: 6, perProviderMax: 32, hubMax: 16, hubMaxMax: 64 };
+
 export const DEFAULTS = {
-  concurrency: 8,
-  maxConcurrency: 16,
-  perProvider: 6,
-  hubMax: 16,
+  /** Live agents per run: unset is no cap (adaptive). */
+  concurrency: undefined as number | undefined,
+  maxConcurrency: 1000,
+  /** Most model requests in flight per plan or key: the AIMD ceiling is this x the route's ready plans. */
+  perProvider: 8,
+  hubMax: 128,
   autoApproveTokens: 2_000_000,
   maxAgents: 1000,
   worktreesPerDevice: 8,

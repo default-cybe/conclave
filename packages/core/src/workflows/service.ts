@@ -21,6 +21,7 @@ import type {
   WorkflowFinding,
   WorkflowMetaDto,
   WorkflowPreset,
+  RunControls,
   WorkflowRun,
   WorkflowRunDetail,
   WorkflowRunsQuery,
@@ -42,7 +43,10 @@ import { logger } from '../util/log';
 import { WorkflowStore, runDto, callDto, sha256, type CallRow, type RunRow } from './store';
 import { WorkflowRegistry, loadMeta, readScriptFile, summaryOf, type RegistryDeps } from './registry';
 import { LiveRun, SKIPPED_BY_OWNER } from './run';
-import { DEFAULTS, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
+import { DEFAULTS, LEGACY, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
+import { adaptiveOn, routesOf } from '../limits/attached';
+import { priorityWeight } from '../limits/routes';
+import { clearedLimits } from '../limits/migrate';
 import { resolveProfile, type StepState } from './agents';
 import { repoInfo, worktreeAction as runWorktreeAction, pruneWorktrees } from './worktrees';
 import { setWorkflows } from './attached';
@@ -182,13 +186,39 @@ export class WorkflowService {
     this.store = new WorkflowStore(engine.repos.db);
     const home = deps.home ?? engine.config.paths.home;
     this.registry = new WorkflowRegistry({ ...deps, home, claudeCodeCompat: () => !!engine.config.get().compat?.claudeCode });
-    const cfg = () => engine.config.get().workflows ?? {};
-    this.hubSemaphore = new Semaphore(cfg().hubMax ?? DEFAULTS.hubMax);
+    this.hubSemaphore = new Semaphore(this.hubLimit());
     // a new hubMax applies at once: a higher one starts calls that wait, a lower one holds new calls
-    this.offConfig = engine.config.onChange(() => this.hubSemaphore.setLimit(cfg().hubMax ?? DEFAULTS.hubMax));
-    this.providerSemaphores = new SemaphoreMap(() => cfg().perProvider ?? DEFAULTS.perProvider);
+    this.offConfig = engine.config.onChange(() => {
+      this.hubSemaphore.setLimit(this.hubLimit());
+      for (const run of this.live.values()) run.resizeRun();
+    });
+    this.providerSemaphores = new SemaphoreMap(() => this.legacyLimit('perProvider'));
     this.worktreeSemaphores = new SemaphoreMap(() => DEFAULTS.worktreesPerDevice);
+    // a run's priority (low, normal, high) weighs its share of a route (limits/routes.ts)
+    const routes = routesOf(engine);
+    if (routes) routes.weightOf = (key) => priorityWeight(this.live.get(key)?.row.meta?.priority);
     setWorkflows(engine, this);
+  }
+
+  /** workflows.adaptive is not false (#419). */
+  adaptive(): boolean {
+    return adaptiveOn(this.engine.config.get());
+  }
+
+  /**
+   * A fixed cap of 0.4.116 for the kill switch path: the owner's value within the
+   * old maximum, else the value the #419 migration cleared, else the old default.
+   */
+  legacyLimit(key: 'perProvider' | 'hubMax' | 'concurrency'): number {
+    const v = this.engine.config.get().workflows?.[key];
+    const prev = clearedLimits(this.engine.repos.kv)[key];
+    const max = key === 'perProvider' ? LEGACY.perProviderMax : key === 'hubMax' ? LEGACY.hubMaxMax : LEGACY.maxConcurrency;
+    return Math.min(v ?? prev ?? LEGACY[key], max);
+  }
+
+  /** Live workflow agents across the hub: a guard with adaptive limits, the fixed hub cap without. */
+  hubLimit(): number {
+    return this.adaptive() ? (this.engine.config.get().workflows?.hubMax ?? DEFAULTS.hubMax) : this.legacyLimit('hubMax');
   }
 
   // ----- lifecycle -----
@@ -1025,7 +1055,7 @@ export class WorkflowService {
   runs(q: WorkflowRunsQuery & { accountId?: string } = {}): WorkflowRun[] {
     return this.store.listRuns({ ...q, accountId: q.accountId ?? currentAccount() ?? OWNER_ID }).map((r) => {
       const live = this.live.get(r.id);
-      return live ? runDto(live.row, [...live.calls.values()]) : runDto(r, this.store.calls(r.id));
+      return live ? live.dto() : runDto(r, this.store.calls(r.id));
     });
   }
 
@@ -1036,7 +1066,7 @@ export class WorkflowService {
     const calls = live ? [...live.calls.values()].sort((a, b) => a.seq - b.seq) : this.store.calls(id);
     const votes = live?.votes;
     return {
-      run: runDto(row, calls),
+      run: live ? live.dto() : runDto(row, calls),
       ...(row.meta ? { meta: row.meta } : {}),
       calls: calls.map((c) => this.callView(c)),
       logs: this.store.logs(id),
@@ -1140,11 +1170,32 @@ export class WorkflowService {
     return r;
   }
 
+  /**
+   * A run's own controls from the run view (#419): other families when busy,
+   * priority on the routes, live agents at once. null clears one back to the
+   * hub's setting. Live at once; a finished run keeps them in its row.
+   */
+  setControls(id: string, c: RunControls): WorkflowRun {
+    const live = this.live.get(id);
+    if (live) {
+      live.setControls(c);
+      return live.dto();
+    }
+    const row = this.store.getRun(id);
+    if (!row) throw new EngineError(404, `run ${id} not found`);
+    const meta: Record<string, unknown> = { ...(row.meta ?? {}) };
+    for (const [k, v] of Object.entries(c)) if (v === undefined || v === null) delete meta[k];
+    else meta[k] = v;
+    const next = { ...row, meta: meta as RunRow['meta'] };
+    this.store.updateRun(next);
+    return runDto(next, this.store.calls(id));
+  }
+
   pause(id: string): WorkflowRun {
     const live = this.live.get(id);
     if (!live) throw new EngineError(409, `run ${id} is not running`);
     live.pause();
-    return runDto(live.row, [...live.calls.values()]);
+    return live.dto();
   }
 
   /**
@@ -1175,7 +1226,7 @@ export class WorkflowService {
       if (rerun) throw new EngineError(409, 'stop the run before you rerun it');
       live.resume();
       live.wakeParked();
-      return runDto(live.row, [...live.calls.values()]);
+      return live.dto();
     }
     const row = this.store.getRun(id);
     if (!row) throw new EngineError(404, `run ${id} not found`);
@@ -1228,7 +1279,7 @@ export class WorkflowService {
     if (live) {
       live.stop('stopped');
       if (live.row.sessionId) this.engine.audit(live.row.sessionId, 'workflow.stop', `${live.row.name} (${id})`);
-      return runDto(live.row, [...live.calls.values()]);
+      return live.dto();
     }
     const row = this.requireRun(id);
     if (row.status === 'interrupted' || row.status === 'waiting_reset' || row.status === 'paused' || row.status === 'queued') {
@@ -1260,7 +1311,7 @@ export class WorkflowService {
     if (!live) throw new EngineError(409, `run ${id} is not running`);
     if (!live.skip(seq)) throw new EngineError(409, `call ${seq} is not waiting or running`);
     live.log(`Skipped call ${seq} (${live.calls.get(seq)?.label ?? ''}); it returns null.`);
-    return runDto(live.row, [...live.calls.values()]);
+    return live.dto();
   }
 
   /** The owner's Diff, Merge, Cherry-pick and Discard on a call's kept branch. */

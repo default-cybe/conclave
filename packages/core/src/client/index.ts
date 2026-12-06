@@ -165,12 +165,15 @@ import type {
   FindingVerdict,
   KeepWinnerHow,
   KeepWinnerResult,
+  RouteDto,
+  RunControls,
   StartWorkflowInput,
   WorkflowDetail,
   WorkflowFinding,
   WorkflowPreset,
   WorkflowRun,
   WorkflowRunDetail,
+  WorkflowRoutesDto,
   WorkflowRunsQuery,
   WorkflowSummary,
   WorktreeAction,
@@ -2461,8 +2464,15 @@ export class ConclaveClient {
   saveWorkflowPreset = (id: string, name: string, args: unknown) => this.request<WorkflowPreset>('POST', `/api/workflows/${encodeURIComponent(id)}/presets`, { name, args });
   deleteWorkflowPreset = (id: string, presetId: string) => this.request<{ ok: true }>('DELETE', `/api/workflows/${encodeURIComponent(id)}/presets/${encodeURIComponent(presetId)}`);
   startWorkflow = (input: StartWorkflowInput) => this.request<WorkflowRun>('POST', '/api/workflows/runs', input);
+  /** #419: route gates, hub load and the cap migration (Settings > Workflows). */
+  workflowRoutes = () => this.request<WorkflowRoutesDto>('GET', '/api/workflows/routes');
+  resetWorkflowRoute = (key: string) => this.request<{ routes: RouteDto[] }>('POST', `/api/workflows/routes/${encodeURIComponent(key)}/reset`);
+  undoLimitsMigration = () => this.request<WorkflowRoutesDto['migration']>('POST', '/api/workflows/limits-migration/undo');
+  dismissLimitsMigration = () => this.request<WorkflowRoutesDto['migration']>('POST', '/api/workflows/limits-migration/dismiss');
   workflowRuns = (q: WorkflowRunsQuery = {}) => this.request<WorkflowRun[]>('GET', '/api/workflows/runs', undefined, q as Query);
   workflowRun = (id: string) => this.request<WorkflowRunDetail>('GET', `/api/workflows/runs/${encodeURIComponent(id)}`);
+  /** #419: a run's own controls (other families when busy, priority, At once); null clears one. */
+  setWorkflowControls = (id: string, c: { [K in keyof RunControls]?: RunControls[K] | null }) => this.request<WorkflowRun>('PATCH', `/api/workflows/runs/${encodeURIComponent(id)}/controls`, c);
   pauseWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/pause`);
   resumeWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/resume`);
   stopWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/stop`);
