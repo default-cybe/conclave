@@ -69,6 +69,9 @@ extension ConclaveClient {
 
     public func abort(_ id: String) async throws { try await sendUnit("POST", ["api", "sessions", id, "abort"]) }
 
+    /// The session's plan (TodoWrite), as todo.updated last sent it.
+    public func todos(_ id: String) async throws -> [Todo] { try await get(["api", "sessions", id, "todos"]) }
+
     /// Messages waiting while the session works, in the order they will run.
     public func queue(_ id: String) async throws -> [QueuedMessage] { try await get(["api", "sessions", id, "queue"]) }
 

@@ -199,6 +199,7 @@ extension ChatModel {
         if let list = try? await client.queue(sessionId) {
             transcript = TranscriptReducer.loadedQueue(transcript, list, askedAt: asked, version: version)
         }
+        if let todos = try? await client.todos(sessionId) { transcript.todos = todos }
         if let a = try? await client.approvals() { transcript.approvals = Asks.of(a, sessionId) }
         if let q = try? await client.questions() { transcript.questions = Asks.of(q, sessionId) }
     }

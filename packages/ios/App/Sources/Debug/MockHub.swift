@@ -59,12 +59,14 @@ enum MockHub {
             if p.count == 4, p[3] == "files" { return (200, files) }
             // PATCH and seen answer with the session, as GET does
             if p.count == 3 || (p.count == 4 && p[3] == "seen") { return session(id, patch: method == "PATCH" ? body : nil) }
-            if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : messages) }
+            if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
+            // s2's plan: the strip above its composer
+            if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
             // a block of the transcript (the Files tab's uploaded picture): every one is the picture
             if p.count == 7, p[3] == "messages", p[5] == "blocks" { return (200, #"{"type":"image","mediaType":"image/png","data":"\#(png)"}"#) }
         }
         if path == "/api/sessions", let parent = query.first(where: { $0.name == "parentId" })?.value, parent != "none" {
-            return (200, parent == "s1" ? children : "[]")
+            return (200, parent == "s1" ? children : parent == "s2" ? fanoutChildren : "[]")
         }
         if path == "/api/sessions", method == "POST" {
             // a new session, as the hub makes it: the person's default model filled in
@@ -450,6 +452,34 @@ enum MockHub {
 
     static var routineRuns: String {
         #"[{"id":"rr1","sessionId":"a3","status":"ok","trigger":"schedule","startedAt":\#(ago(20)),"summary":"3 things due tomorrow."},{"id":"rr2","status":"error","trigger":"manual","startedAt":\#(ago(44)),"error":"Plan refused: rate limited"}]"#
+    }
+
+    static let todos = #"[{"content":"Trace the redirect","status":"completed"},{"content":"Pin the return URL","activeForm":"Pinning the return URL in the passkey callback","status":"in_progress"},{"content":"Add a Safari test","status":"pending"}]"#
+
+    /// s2's subagents: one done, one failed in the background, a delegated one still running on the Mac.
+    static var fanoutChildren: String {
+        """
+        [{"id":"c-a","parentId":"s2","title":"Trace the passkey redirect","agent":"explore","model":"anthropic/claude-haiku-5","status":"idle","createdAt":\(ago(0.3)),"updatedAt":\(ago(0.25))},
+         {"id":"c-b","parentId":"s2","title":"Review the session cookie code","agent":"reviewer","status":"error","createdAt":\(ago(0.3)),"updatedAt":\(ago(0.2))},
+         {"id":"c-c","parentId":"s2","title":"Run the Safari repro on the Mac","agent":"coder","model":"anthropic/claude-sonnet-5-5","status":"running","meta":{"delegate":{"to":"code","deviceName":"MacBook"}},"createdAt":\(ago(0.3)),"updatedAt":\(ago(0.01))}]
+        """
+    }
+
+    /// s2's transcript: three Task and Delegate calls as one fan-out card, a background result folded in.
+    static var fanoutMessages: String {
+        """
+        [
+         {"id":"f1","sessionId":"s2","seq":1,"role":"user","content":[{"type":"text","text":"Find why the login redirect drops the return URL."}]},
+         {"id":"f2","sessionId":"s2","seq":2,"role":"assistant","content":[{"type":"text","text":"Splitting this three ways."},
+           {"type":"tool_use","id":"ta","name":"Task","input":{"description":"Trace the passkey redirect","subagent_type":"explore","prompt":"Find where the return URL is lost."}},
+           {"type":"tool_use","id":"tb","name":"Task","input":{"description":"Review the session cookie code","subagent_type":"reviewer","prompt":"Review src/auth/session.ts.","run_in_background":true}},
+           {"type":"tool_use","id":"tc","name":"Delegate","input":{"description":"Run the Safari repro on the Mac","to":"code","device":"MacBook","prompt":"Run the Safari repro."}}]},
+         {"id":"f3","sessionId":"s2","seq":3,"role":"user","content":[{"type":"tool_result","toolUseId":"ta","content":"The return URL is dropped in `redirect.ts:42` when the passkey sheet closes.\\n\\nThe callback reads `next` from the query, but the sheet's cancel path rebuilds the URL without it.","meta":{"sessionId":"c-a","agent":"explore"}},
+           {"type":"tool_result","toolUseId":"tb","content":"Started in the background.","meta":{"sessionId":"c-b","background":true}}]},
+         {"id":"f4","sessionId":"s2","seq":4,"role":"assistant","kind":"notice","content":[{"type":"text","text":"Background task failed: Review the session cookie code."}],"meta":{"kind":"agent-result","agentResult":{"type":"subagent","id":"c-b","label":"Review the session cookie code","agent":"reviewer","state":"failed"}}},
+         {"id":"f5","sessionId":"s2","seq":5,"role":"user","content":[{"type":"text","text":"<system-reminder>\\n<subagent_result session=\\"c-b\\" agent=\\"reviewer\\" state=\\"failed\\" description=\\"Review the session cookie code\\">\\nCould not open src/auth/session.ts: permission denied.\\n</subagent_result>\\n</system-reminder>"}]}
+        ]
+        """
     }
 
     /// The composer as the screenshots show it: words and one picture.

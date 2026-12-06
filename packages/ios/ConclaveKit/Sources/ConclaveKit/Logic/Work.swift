@@ -18,6 +18,8 @@ public enum Work {
         case block(ContentBlock)
         /// Two or more steps as one summary row.
         case group([Step])
+        /// The Task and Delegate calls next to each other in a message, as one card (FanOut).
+        case fanout([ToolUseBlock])
     }
 
     static let alone: Set<String> = ["Workflow", "Task", "Delegate", "AskUserQuestion", "PlaceSearch", "PlaceDetails", "Directions", "MapImage", "WatchReport", "WatchCreate"]
@@ -30,7 +32,8 @@ public enum Work {
     /// Each message's pieces by its id. A user message with only tool results does not end a stretch;
     /// one with words, a picture or a notice does. A stretch belongs to the message it starts in, so
     /// later messages of the same stretch draw nothing for it.
-    public static func layout(_ messages: [Message]) -> [String: [Piece]] {
+    /// `hide`: calls drawn elsewhere (FanOut.Index.folded).
+    public static func layout(_ messages: [Message], hide: Set<String> = []) -> [String: [Piece]] {
         var out: [String: [Piece]] = [:]
         var run: [(owner: String, step: Step, block: ContentBlock)] = []
         func flush() {
@@ -49,6 +52,15 @@ public enum Work {
             }
             for b in m.content {
                 switch b {
+                case .toolUse(let u) where hide.contains(u.id):
+                    continue
+                case .toolUse(let u) where FanOut.isTask(u):
+                    flush()
+                    if case .fanout(let us)? = out[m.id]?.last {
+                        out[m.id]![out[m.id]!.count - 1] = .fanout(us + [u])
+                    } else {
+                        out[m.id, default: []].append(.fanout([u]))
+                    }
                 case .toolUse(let u) where standsAlone(u.name):
                     flush()
                     out[m.id, default: []].append(.block(b))

@@ -18,6 +18,9 @@ struct ChatView: View {
     @State private var editing: Message?
     /// The media viewer, open on a picture with every picture of the chat to swipe through.
     @State private var media = MediaPresenter()
+    /// The session's subagents and workflow runs: the fan-out cards and the running tasks line.
+    @State private var children: [Session] = []
+    @State private var runs: [WorkflowRun] = []
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dismiss) private var dismiss
@@ -30,8 +33,10 @@ struct ChatView: View {
         let ends = SessionActions.turnEnds(t.messages)
         let lastEnd = t.messages.last { ends.contains($0.id) }?.id
         let lastUser = SessionActions.lastUser(t.messages)?.id
+        // Task and Delegate calls as cards, and the later news about them folded in (FanOut)
+        let fan = fanContext(t, busy: busy)
         // a turn's work as rows and summary groups, by the message each stretch starts in
-        let work = Work.layout(t.messages)
+        let work = Work.layout(t.messages, hide: fan.index.folded)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: m.compact ? 20 : 24) {
               // each row centres itself: frames on the LazyVStack moved the stack, but its rows
@@ -43,7 +48,7 @@ struct ChatView: View {
                         .onAppear { Task { await older() } }
                 }
                 ForEach(t.messages) { msg in
-                    MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client,
+                    MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
                                 actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
                 }
                 // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
@@ -85,6 +90,9 @@ struct ChatView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
+                // the plan and the tasks running under this session, just above the box
+                TodoStrip(todos: t.todos)
+                RunningTasksLine(items: RunningTasks.items(children: children, runs: runs), hub: hub, open: fan.open)
                 // a repo session's push, pull request and clean up; nothing for any other session
                 if let session, !session.isChat {
                     LocationBanner(hub: hub, session: session)
@@ -151,6 +159,11 @@ struct ChatView: View {
         }
         // opened, or a turn finished while open: it is seen (unread bold in the sidebar)
         .task(id: hub.session(chat.sessionId)?.meta?["doneAt"]?.number) { await hub.markSeen(chat.sessionId) }
+        // subagents and runs read again when one starts, works or ends
+        .task(id: "\(chat.sessionId)|\(hub.childTick)|\(hub.workflowTick)") {
+            if let c = try? await chat.client.children(chat.sessionId) { children = c }
+            if let r = try? await chat.client.workflowRuns(sessionId: chat.sessionId, limit: 20) { runs = r }
+        }
         .task {
             await chat.loadIfNeeded()
             // a search hit: page back to its message, then bring it into view
@@ -182,6 +195,16 @@ struct ChatView: View {
             }
             #endif
         }
+    }
+
+    private func fanContext(_ t: Transcript, busy: Bool) -> FanContext {
+        var f = FanContext()
+        f.index = FanOut.index(t.messages)
+        f.children = Dictionary(children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        f.parentLive = busy
+        if let opened { f.open = { opened($0) } }
+        f.show = { id in withAnimation { position.scrollTo(id: id, anchor: .center) } }
+        return f
     }
 
     private static func clock(_ ms: Int64) -> String {
@@ -251,12 +274,16 @@ private struct MessageView: View {
     let pieces: [Work.Piece]
     let transcript: Transcript
     let client: ConclaveClient
+    let fan: FanContext
     var actions = MessageActions()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         if message.kind == .notice {
-            if let r = AgentResults.forNotice(transcript.messages, message) {
+            if let n = fan.index.notices[message.id] {
+                // its card draws it; prose came between them: a small line where it arrived
+                if !n.hide { updated(n) }
+            } else if let r = AgentResults.forNotice(transcript.messages, message) {
                 AgentResultRow(result: r, open: actions.open)
             } else {
                 Text(message.content.plainText).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
@@ -285,6 +312,7 @@ private struct MessageView: View {
                     switch p {
                     case .block(let b): block(b)
                     case .group(let steps): group(steps)
+                    case .fanout(let calls): FanOutCard(calls: calls, transcript: transcript, fan: fan)
                     }
                 }
                 if actions.row { turnRow }
@@ -314,6 +342,15 @@ private struct MessageView: View {
         case .document(let m): DocumentCard(media: m, client: client)
         default: EmptyView()
         }
+    }
+
+    private func updated(_ n: FanOut.Notice) -> some View {
+        HStack(spacing: 6) {
+            Text(n.words).foregroundStyle(Tone.fg3)
+            if let show = fan.show { Button("Show") { show(n.card) }.foregroundStyle(Tone.signal) }
+        }
+        .font(.sans(Metrics(sizeClass).compact ? 13 : 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func thought(_ th: ThinkingBlock) -> some View {

@@ -608,10 +608,18 @@ private struct SideRow: View {
         case .waiting: ("waiting", Tone.warn)
         case .failed: ("failed", Tone.fault)
         case .running: ("running", Tone.signal)
-        case .resumes(let at): (at.map { "resumes " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "waiting for reset", Tone.fg3)
+        case .resumes(let at): (resumesWord(at), Tone.fg3)
         case .none: nil
         }
     }
+}
+
+/// "resumes 3:59 AM" today, "resumes Thu 3:59 AM" on another day.
+func resumesWord(_ ms: Int64?) -> String {
+    guard let ms else { return "waiting for reset" }
+    let d = Date(timeIntervalSince1970: Double(ms) / 1000)
+    let time = d.formatted(date: .omitted, time: .shortened)
+    return "resumes " + (Calendar.current.isDateInToday(d) ? time : d.formatted(.dateTime.weekday(.abbreviated)) + " " + time)
 }
 
 /// Shown only while the socket is not open or a load failed; an error has Retry beside it.

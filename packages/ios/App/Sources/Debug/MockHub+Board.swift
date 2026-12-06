@@ -84,7 +84,11 @@ extension MockHub {
         // a run's graph is MockHub's (Canvas), not a run route here
         guard p.count >= 3, p[0] == "api", p[1] == "workflows", p[2] == "runs", p.last != "graph" else { return nil }
         let runs = boardRuns()
-        if p.count == 3, method == "GET" { return (200, boardJSON(runs)) }
+        if p.count == 3, method == "GET" {
+            // ?sessionId= (a chat's running tasks line): that session's runs only
+            let sid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "sessionId" }?.value
+            return (200, boardJSON(sid.map { s in runs.filter { $0["sessionId"] as? String == s } } ?? runs))
+        }
         if p.count == 3, method == "POST" {
             var run = runs[0]
             run["id"] = "wfr_parity"

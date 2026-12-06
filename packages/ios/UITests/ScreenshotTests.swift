@@ -105,6 +105,21 @@ final class ScreenshotTests: XCTestCase {
     /// A session at its usage limit: the stop card with its resume time and Switch model.
     @MainActor func testStopCardLight() throws { try page("stopcard", "light", ["-openChat", "s15"]) { $0.staticTexts["Usage limit"] } }
     @MainActor func testStopCardDark() throws { try page("stopcard", "dark", ["-openChat", "s15"]) { $0.staticTexts["Usage limit"] } }
+    /// s2's three subagents as one card, the plan strip and "1 running task" above the composer.
+    @MainActor func testFanOutLight() throws {
+        try page("fanout", "light", ["-openChat", "s2", "-emptyComposer"]) { $0.staticTexts["3 subagents, 1 running, 1 failed"] }
+    }
+    @MainActor func testFanOutDark() throws {
+        try page("fanout", "dark", ["-openChat", "s2", "-emptyComposer"]) { $0.staticTexts["3 subagents, 1 running, 1 failed"] }
+    }
+    /// The running tasks list opened from its line: the delegated subagent with Open session.
+    @MainActor func testRunningTasksLight() throws {
+        try page("runningtasks", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
+            let line = app.buttons["running-tasks"]
+            if line.waitForExistence(timeout: 12) { sleep(1); line.tap(); sleep(1) }
+            return app.staticTexts["Subagent coder: Run the Safari repro on the Mac"]
+        }
+    }
     /// A subagent's report row open at the chat's end: the report and Open session.
     @MainActor func testAgentResultLight() throws {
         try page("agentresult", "light", ["-openChat", "s1"]) { app in

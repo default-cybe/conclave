@@ -159,7 +159,7 @@ struct ConversationsView: View {
         case .answer: ("answer", Tone.warn)
         case .failed: ("failed", Tone.fault)
         case .running: ("running", Tone.signal)
-        case .resumes(let at): (at.map { "resumes " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "waiting for reset", Tone.fg3)
+        case .resumes(let at): (resumesWord(at), Tone.fg3)
         case .waiting, .none: nil
         }
     }
