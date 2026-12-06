@@ -594,6 +594,8 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
+    /// The Map three hours ago: the replay line with Back to live.
+    @MainActor func testMapReplayLight() throws { try page("mapreplay", "light", ["-openPage", "map", "-mapReplay"]) { $0.buttons["map-live"] } }
     /// A shared project's page: notes, a memory, a chat, members, the repo's pull requests, settings.
     @MainActor func testSharedProjectLight() throws { try page("sharedproject", "light", ["-openPage", "friends", "-openProject", "sp1"]) { Self.text($0, "Demo plan") } }
     @MainActor func testSharedProjectDark() throws { try page("sharedproject", "dark", ["-openPage", "friends", "-openProject", "sp1"]) { Self.text($0, "Demo plan") } }

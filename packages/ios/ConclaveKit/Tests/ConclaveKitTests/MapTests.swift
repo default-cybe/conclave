@@ -4,6 +4,14 @@ import Testing
 
 // The Map's rows by computer and the memory map's links (Android MapModel and MemoryMaps).
 struct MapTests {
+    @Test func replayClock() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now: Int64 = 1_764_590_400_000 // 2025-12-01 12:00 UTC
+        #expect(MapWords.clock(now - 3_300_000, now: now, calendar: cal) == "11:05")
+        #expect(MapWords.clock(now - 13 * 3_600_000 - 1_200_000, now: now, calendar: cal) == "Yesterday 22:40")
+    }
+
     @Test func byDeviceAndLines() throws {
         let s = try JSONDecoder().decode(MapSnapshot.self, from: Data(#"""
         {"devices":[{"id":"local","name":"hub"},{"id":"d1","name":"Alpha"}],

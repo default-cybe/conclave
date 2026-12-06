@@ -236,11 +236,22 @@ public struct MemoryGraph: Sendable, Hashable, Decodable {
 }
 
 extension ConclaveClient {
-    public func map() async throws -> MapSnapshot {
+    /// `at`: the hub as it was then (Map replay, the last 24 hours); nil is live.
+    public func map(at: Int64? = nil) async throws -> MapSnapshot {
         // minutes behind UTC, as JavaScript's getTimezoneOffset (Android MapWords.tzOffset)
         let mins = -TimeZone.current.secondsFromGMT() / 60
-        return try await get(["api", "map"], query: [("tz", String(mins))])
+        return try await get(["api", "map"], query: [("at", at.map(String.init)), ("tz", String(mins))])
     }
 
     public func memoryGraph() async throws -> MemoryGraph { try await get(["api", "memory", "graph"]) }
+}
+
+extension MapWords {
+    /// "14:05", or "Yesterday 22:40" when it is not today (web map/model.ts clockWords).
+    public static func clock(_ t: Int64, now: Int64, calendar: Calendar = .current) -> String {
+        let d = Date(timeIntervalSince1970: Double(t) / 1000)
+        let c = calendar.dateComponents([.hour, .minute], from: d)
+        let hm = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+        return calendar.isDate(d, inSameDayAs: Date(timeIntervalSince1970: Double(now) / 1000)) ? hm : "Yesterday \(hm)"
+    }
 }
