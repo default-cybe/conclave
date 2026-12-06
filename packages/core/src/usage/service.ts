@@ -192,6 +192,9 @@ export class UsageService {
       bySource: this.valued('source', usage.aggregate('source', range), range),
       byPurpose: this.valued('purpose', usage.aggregate('purpose', range), range),
       byAccount: this.valued('account', usage.aggregate('account', range), range),
+      // hourly columns for Today on Usage; longer ranges chart by day
+      ...(to - from <= 2 * DAY ? { byHour: this.valued('hour', usage.aggregate('hour', range, tz), range, tz) } : {}),
+      byDevice: this.valued('device', usage.aggregate('device', range), range),
       cacheHitRate: denom > 0 ? totals.cacheReadTokens / denom : 0,
       cacheSavingsUsd: this.cacheSavings(from, to, q.accountId),
       savedUsd: savedOf(totals),

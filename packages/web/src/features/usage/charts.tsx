@@ -15,6 +15,8 @@ export interface ColumnDatum {
   /** Full label for the readout and screen readers ("Friday 16 October"). */
   long: string;
   value: number;
+  /** The lower part of the column (Paid), drawn in meter-on under the rest (Plan) in meter-off. Clamped to value. */
+  inner?: number;
   /** Extra lines in the readout. */
   detail?: ReactNode;
   /** Draw in fg (today, this hour). */
@@ -65,6 +67,7 @@ export function CostColumns({
   labelAt = (i, n) => (n - 1 - i) % 7 === 0,
   dim,
   format,
+  axis = money,
 }: {
   data: ColumnDatum[];
   height?: number;
@@ -75,6 +78,8 @@ export function CostColumns({
   /** Refetching: hold the last render at reduced opacity. */
   dim?: boolean;
   format: (n: number) => string;
+  /** Gridline labels; dollars by default. */
+  axis?: (n: number, step: number) => string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
@@ -161,7 +166,7 @@ export function CostColumns({
             <g key={i}>
               <line x1={AXIS_W} x2={width} y1={Math.round(y(t)) + 0.5} y2={Math.round(y(t)) + 0.5} stroke={i === 0 ? 'var(--rule-2)' : 'var(--rule)'} strokeWidth="1" />
               <text x={AXIS_W - 10} y={y(t)} dy="0.32em" textAnchor="end" className="fill-[var(--fg-3)] font-mono text-[11px] font-[450]" style={{ fontFeatureSettings: '"zero" 1' }}>
-                {money(t, step)}
+                {axis(t, step)}
               </text>
             </g>
           ))}
@@ -172,14 +177,18 @@ export function CostColumns({
             const bx = x(i) - bw / 2;
             const by = TOP + plotH - h;
             const r = Math.min(1, h);
+            const stacked = d.inner !== undefined;
+            const ih = stacked && d.value > 0 ? Math.min(h, (Math.max(0, d.inner!) / d.value) * h) : 0;
+            const on = d.current || active === i;
             return (
               <g key={d.key}>
                 {h > 0 && (
                   <path
                     d={`M${bx},${by + h} V${by + r} Q${bx},${by} ${bx + r},${by} H${bx + bw - r} Q${bx + bw},${by} ${bx + bw},${by + r} V${by + h} Z`}
-                    fill={d.current || active === i ? 'var(--fg)' : 'color-mix(in oklab, var(--meter-on) 68%, var(--bg))'}
+                    fill={stacked ? (on ? 'color-mix(in oklab, var(--fg) 35%, var(--meter-off))' : 'var(--meter-off)') : on ? 'var(--fg)' : 'color-mix(in oklab, var(--meter-on) 68%, var(--bg))'}
                   />
                 )}
+                {ih > 0 && <rect data-part="paid" x={bx} y={by + h - ih} width={bw} height={ih} fill={on ? 'var(--fg)' : 'var(--meter-on)'} />}
                 {labelled.has(i) && active === null && (
                   <text
                     x={clampX(x(i), format(d.value))}
