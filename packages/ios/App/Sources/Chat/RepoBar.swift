@@ -24,6 +24,8 @@ struct RepoBar: View {
         VStack(spacing: 0) {
             if let r = repo {
                 let a = RepoWords.actions(r)
+                // the agent is busy while it runs: the message would wait behind its turn (web RepoBar)
+                let fix = a.fixChecks && hub.session(sessionId)?.status != .running
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(Tone.fg3)
                     VStack(alignment: .leading, spacing: 2) {
@@ -34,12 +36,14 @@ struct RepoBar: View {
                     Spacer(minLength: 6)
                     if let b = busy { Text(b).font(.sans(12)).foregroundStyle(Tone.fg3) }
                     if a.cleanUp { Button("Clean up") { cleaning = true }.buttonStyle(CVButton(look: .outline, height: 30)) }
+                    else if fix { Button("Fix failing checks") { Task { await fixChecks() } }.buttonStyle(CVButton(look: .solid, height: 30)).accessibilityIdentifier("repo-fix-checks") }
                     else if a.openPr { Button("Open pull request") { Task { await openDraft() } }.buttonStyle(CVButton(look: .solid, height: 30)) }
                     else if a.push { Button("Push") { message = RepoWords.commitMessage(title); pushing = true }.buttonStyle(CVButton(look: .outline, height: 30)) }
                     Menu {
                         if a.viewPr, let u = r.pr.flatMap({ URL(string: $0.url) }) { Button("View pull request", systemImage: "safari") { openURL(u) } }
                         if a.push { Button("Push", systemImage: "arrow.up") { message = RepoWords.commitMessage(title); pushing = true } }
                         if a.openPr { Button("Open pull request", systemImage: "arrow.triangle.pull") { Task { await openDraft() } } }
+                        if fix { Button("Fix failing checks", systemImage: "wrench.and.screwdriver") { Task { await fixChecks() } } }
                         if a.merge { Button("Merge into \(r.base)", systemImage: "arrow.triangle.merge") { merging = true } }
                         Button("Check now", systemImage: "arrow.clockwise") { Task { await load(refresh: true) } }
                         if a.cleanUp { Button("Clean up", systemImage: "trash") { cleaning = true } }
@@ -95,6 +99,16 @@ struct RepoBar: View {
         busy = "Drafting"
         defer { busy = nil }
         do { draft = try await hub.client.prDraft(sessionId) } catch { line = "Could not draft. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
+
+    /// POST repo/fix-checks: the failed checks' logs go to the agent as a message.
+    private func fixChecks() async {
+        busy = "Sending"
+        defer { busy = nil }
+        do {
+            let n = try await hub.client.fixChecks(sessionId)
+            line = "Sent \(n) failed \(n == 1 ? "check" : "checks") to the agent."
+        } catch { line = "Could not send the checks. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
     }
 
     private func push() async {

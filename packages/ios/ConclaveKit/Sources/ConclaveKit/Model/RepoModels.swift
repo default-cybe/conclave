@@ -117,6 +117,9 @@ public enum RepoWords {
         public var cleanUp = false
         public var merge = false
         public var discard = false
+        /// Fix failing checks: an open pull request whose checks failed (web lib/github.ts canFixChecks).
+        /// The view also hides it while the session runs: the message would wait behind its turn.
+        public var fixChecks = false
     }
 
     /// The branch without the conclave/ every repo session branch starts with.
@@ -133,6 +136,7 @@ public enum RepoWords {
         a.discard = r.folder && !r.cleaned && r.online && !r.merged
         if r.cleaned { return Actions(viewPr: a.viewPr) }
         a.cleanUp = r.canCleanUp
+        a.fixChecks = r.online && r.pullRequests != false && r.pr?.state == "open" && r.ci == "failure"
         // a folder worktree with no GitHub origin, or GitHub not connected: nothing to push to
         if r.pullRequests == false { return a }
         let commits = r.commits ?? 0, dirty = r.dirty ?? 0
@@ -209,6 +213,12 @@ extension ConclaveClient {
 
     public func cleanUpRepo(_ id: String, force: Bool, discard: Bool) async throws -> RepoSession {
         try await send("POST", ["api", "sessions", id, "repo", "cleanup"], JSONValue.object(["force": .bool(force), "discard": .bool(discard)]))
+    }
+
+    /// Sends the failed checks' logs to the agent as a message; how many checks it sent.
+    public func fixChecks(_ id: String) async throws -> Int {
+        let r: JSONValue = try await send("POST", ["api", "sessions", id, "repo", "fix-checks"], JSONValue.object([:]))
+        return Int(r["checks"]?.number ?? 0)
     }
 
     public func mergeRepo(_ id: String, squash: Bool) async throws -> RepoSession {

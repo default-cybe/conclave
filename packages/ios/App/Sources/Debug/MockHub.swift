@@ -467,8 +467,12 @@ enum MockHub {
     private static func sessionList() -> [[String: Any]] {
         let base = (try? JSONSerialization.jsonObject(with: Data(sessions.utf8))) as? [[String: Any]] ?? []
         let edits = edited.withLock { $0 }
+        let idle = ProcessInfo.processInfo.arguments.contains("-repoFailed")
         return base.map { s in
-            (s["id"] as? String).flatMap { edits[$0] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? s
+            var s = s
+            // `-repoFailed`: s2 rests, so Fix failing checks shows (it hides while the agent runs)
+            if idle, s["id"] as? String == "s2" { s["status"] = "idle" }
+            return (s["id"] as? String).flatMap { edits[$0] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? s
         }
     }
 

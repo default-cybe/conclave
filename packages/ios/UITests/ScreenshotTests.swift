@@ -603,6 +603,9 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testRepoLight() throws { try page("repo", "light", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
     @MainActor func testRepoDark() throws { try page("repo", "dark", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
+    // a failed check on the open pull request: Fix failing checks in the repo bar
+    @MainActor func testRepoFixChecksLight() throws { try page("repofixchecks", "light", ["-openChat", "s2", "-emptyComposer", "-repoFailed"]) { $0.buttons["repo-fix-checks"] } }
+    @MainActor func testRepoFixChecksDark() throws { try page("repofixchecks", "dark", ["-openChat", "s2", "-emptyComposer", "-repoFailed"]) { $0.buttons["repo-fix-checks"] } }
     /// The notes strip under the chat's title.
     @MainActor func testNotesLight() throws { try page("notes", "light", ["-openChat", "s4", "-emptyComposer"]) { Self.text($0, "2 to do: Call the bank") } }
     /// The location banner above the composer: s3's computer is offline.
