@@ -70,6 +70,10 @@ enum MockHub {
             if p.count == 4, p[3] == "hub-copy", method == "GET" {
                 return (200, #"{"device":"d1","deviceName":"MacBook","path":"~/work/conclave","target":"/srv/conclave-projects/macbook/conclave","bytes":1288490188,"files":48113,"freeBytes":90000000000,"fits":true,"line":"1.2 GB, 48,113 files to /srv/conclave-projects/macbook/conclave"}"#)
             }
+            // s3 (Side by side's second column) reads s1's transcript as its own; any other id stays empty
+            if p.count == 4, p[3] == "messages", method == "GET", id == "s3" {
+                return (200, messages.replacingOccurrences(of: #""sessionId":"s1""#, with: #""sessionId":"s3""#))
+            }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -346,8 +350,8 @@ enum MockHub {
         """
         [
          {"id":"s1","title":"Native iPad client plan","kind":"chat","model":"anthropic/claude-opus-5-5","chat":{"thinking":"high","sameModel":true},"updatedAt":\(ago(0.2))},
-         {"id":"s2","title":"Fix login redirect after the passkey prompt is dismissed on Safari and the hub restarts","agent":"coder","cwd":"/home/conclave/work/conclave","device":"local","status":"running","updatedAt":\(ago(1))},
-         {"id":"s3","title":"Backup script for PBS","agent":"coder","cwd":"/root/scripts","device":"d3","status":"waiting_approval","updatedAt":\(ago(3))},
+         {"id":"s2","title":"Fix login redirect after the passkey prompt is dismissed on Safari and the hub restarts","agent":"coder","model":"anthropic/claude-sonnet-5-5","cwd":"/home/conclave/work/conclave","device":"local","status":"running","updatedAt":\(ago(1))},
+         {"id":"s3","title":"Backup script for PBS","agent":"coder","model":"openai/gpt-5.5","cwd":"/root/scripts","device":"d3","status":"waiting_approval","updatedAt":\(ago(3))},
          {"id":"s7","title":"Move auth middleware to jose","agent":"coder","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(5))},
          {"id":"s8","title":"Compare Postgres backup tools: pgBackRest, Barman, WAL-G and plain pg_dump on a 40 GB database","kind":"chat","model":"openai/gpt-5.5","meta":{"doneAt":\(ago(7))},"updatedAt":\(ago(7))},
          {"id":"s12","title":"Why does the Sonarr import keep failing for anime batches with absolute numbering","kind":"chat","meta":{"doneAt":\(ago(8)),"seenAt":\(ago(9))},"updatedAt":\(ago(8))},

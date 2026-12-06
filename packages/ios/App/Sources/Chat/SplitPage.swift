@@ -63,21 +63,13 @@ struct SplitPage: View {
         HStack(spacing: 0) {
             ForEach(Array(ids.enumerated()), id: \.element) { i, id in
                 if i > 0 { Rectangle().fill(Tone.rule).frame(width: 1) }
-                // its own stack: each column's bar holds its own title and menus
-                NavigationStack {
-                    ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "") { next in
-                        if let next { open(next) } else { Task { await hub.saveSplit(Split.remove(ids, id)) } }
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { Task { await hub.saveSplit(Split.remove(ids, id)) } } label: {
-                                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).frame(width: 32, height: 32)
-                            }
-                            .accessibilityLabel("Remove \(hub.session(id).map(Panel.title) ?? "it") from Side by side")
-                            .accessibilityIdentifier("split-remove-\(id)")
-                        }
-                    }
-                }
+                // each column draws its own bar: a NavigationStack per column handed its toolbar
+                // to the page's bar (two X and two menus under one title)
+                ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "",
+                         opened: { next in
+                             if let next { open(next) } else { Task { await hub.saveSplit(Split.remove(ids, id)) } }
+                         },
+                         remove: { Task { await hub.saveSplit(Split.remove(ids, id)) } })
                 .frame(maxWidth: .infinity)
                 .id(id)
             }

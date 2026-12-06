@@ -513,7 +513,7 @@ final class ScreenshotTests: XCTestCase {
             if sam.waitForExistence(timeout: 12) { sleep(1); sam.tap() }
             let next = app.buttons["Next"]
             if next.waitForExistence(timeout: 4) { next.tap() }
-            return Self.text(app, "Taken out")
+            return Self.text(app, "A private path") // the "Taken out" header label is uppercased
         }
     }
 

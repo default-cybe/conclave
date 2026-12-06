@@ -10,6 +10,8 @@ struct ChatView: View {
     let title: String
     /// After the session menu's Fork (the new id) or Archive and Delete (nil). Nil: Archive and Delete go back.
     var opened: ((String?) -> Void)? = nil
+    /// A Side by side column: its own bar with this Remove, in place of the navigation bar's items.
+    var remove: (() -> Void)? = nil
     @State private var position = ScrollPosition(edge: .bottom)
     /// Rename and Delete of the session menu, and why an action failed.
     @State private var sheets = SessionSheets()
@@ -85,7 +87,10 @@ struct ChatView: View {
         .environment(chat)
         .background(Tone.bg.ignoresSafeArea())
         // the account's notes under the title, in every chat (Android NotesStrip)
-        .safeAreaInset(edge: .top, spacing: 0) { NotesStrip(hub: hub).background(Tone.bg) }
+        // a column has its own bar instead (the notes would repeat in every column)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let remove { columnBar(session, m, remove: remove) } else { NotesStrip(hub: hub).background(Tone.bg) }
+        }
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
         .scrollPosition($position)
@@ -120,65 +125,17 @@ struct ChatView: View {
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
-            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil {
+            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil {
                 // a new chat opens on the greeting, as Android's ChatStart and the web's Home
                 Greeting(hub: hub).allowsHitTesting(false)
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(remove == nil ? title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Tone.bg, for: .navigationBar)
         // phone: Android's top bar, the menu icon that opens the drawer (the split view's list), no "‹ Back"
         .navigationBarBackButtonHidden(m.compact)
-        .toolbar {
-            if m.compact {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "line.3.horizontal").font(.system(size: 18)).foregroundStyle(Tone.fg)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Open the chat list")
-                }
-            }
-            ToolbarItem(placement: .principal) {
-                // a tap on the title opens the conversation's facts (Android ConversationSheet)
-                VStack(spacing: 0) {
-                    Button { facts = session != nil } label: {
-                        Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
-                    }
-                    .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
-                    // web IncognitoMark: for as long as the conversation lasts
-                    if session?.isIncognito == true {
-                        Label("Incognito", systemImage: "eyeglasses").font(.sans(11.5, .medium)).foregroundStyle(Tone.fg2)
-                            .accessibilityLabel("Incognito: this conversation is not kept")
-                            .accessibilityIdentifier("chat-incognito")
-                    }
-                    // delegated work names its caller, "from Capstone chat", a tap opens it (web delegated.tsx FromLink)
-                    if let session, Delegated.underParent(session), let pid = session.parentId, let words = Delegated.from(hub.session(pid)), let opened {
-                        Button(words) { opened(pid) }.buttonStyle(.plain).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
-                            .accessibilityIdentifier("chat-from")
-                    }
-                }
-            }
-            // the chat's people, opening the list (web PeopleControl); only once someone else is in it
-            if let session, chat.shared {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PeopleControl(chat: chat, hub: hub, session: session) { sheets.askLeave(session, then: opened ?? { _ in dismiss() }) }
-                }
-            }
-            if let session {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        SessionMenu(hub: hub, session: session, sheets: sheets, opened: opened ?? { _ in dismiss() })
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: m.compact ? 18 : 15)).foregroundStyle(Tone.fg)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Session actions")
-                    .accessibilityIdentifier("session-menu")
-                }
-            }
-        }
+        .toolbar { if remove == nil { bar(session, m) } }
         .sessionActionSheets(hub: hub, sheets: sheets)
         .sheet(isPresented: $facts) { if let session { ConversationSheet(hub: hub, session: session) } }
         .confirmationDialog("Edit this message?", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { msg in
@@ -236,6 +193,83 @@ struct ChatView: View {
             }
             #endif
         }
+    }
+
+    @ToolbarContentBuilder
+    private func bar(_ session: Session?, _ m: Metrics) -> some ToolbarContent {
+        if m.compact {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 18)).foregroundStyle(Tone.fg)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Open the chat list")
+            }
+        }
+        ToolbarItem(placement: .principal) { titleStack(session, m) }
+        // the chat's people, opening the list (web PeopleControl); only once someone else is in it
+        if let session, chat.shared {
+            ToolbarItem(placement: .topBarTrailing) { people(session) }
+        }
+        if let session {
+            ToolbarItem(placement: .topBarTrailing) { menu(session, m) }
+        }
+    }
+
+    /// A Side by side column's bar: Remove, the title (facts on a tap), people and the session menu.
+    private func columnBar(_ session: Session?, _ m: Metrics, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.fg2)
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Remove \(title) from Side by side")
+            .accessibilityIdentifier("split-remove-\(chat.sessionId)")
+            titleStack(session, m).frame(maxWidth: .infinity)
+            if let session, chat.shared { people(session) }
+            if let session { menu(session, m) }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 44)
+        .background(Tone.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private func titleStack(_ session: Session?, _ m: Metrics) -> some View {
+        // a tap on the title opens the conversation's facts (Android ConversationSheet)
+        VStack(spacing: 0) {
+            Button { facts = session != nil } label: {
+                Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+            }
+            .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
+            // web IncognitoMark: for as long as the conversation lasts
+            if session?.isIncognito == true {
+                Label("Incognito", systemImage: "eyeglasses").font(.sans(11.5, .medium)).foregroundStyle(Tone.fg2)
+                    .accessibilityLabel("Incognito: this conversation is not kept")
+                    .accessibilityIdentifier("chat-incognito")
+            }
+            // delegated work names its caller, "from Capstone chat", a tap opens it (web delegated.tsx FromLink)
+            if let session, Delegated.underParent(session), let pid = session.parentId, let words = Delegated.from(hub.session(pid)), let opened {
+                Button(words) { opened(pid) }.buttonStyle(.plain).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    .accessibilityIdentifier("chat-from")
+            }
+        }
+    }
+
+    private func people(_ session: Session) -> some View {
+        PeopleControl(chat: chat, hub: hub, session: session) { sheets.askLeave(session, then: opened ?? { _ in dismiss() }) }
+    }
+
+    private func menu(_ session: Session, _ m: Metrics) -> some View {
+        Menu {
+            SessionMenu(hub: hub, session: session, sheets: sheets, opened: opened ?? { _ in dismiss() })
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: m.compact ? 18 : 15)).foregroundStyle(Tone.fg)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Session actions")
+        .accessibilityIdentifier("session-menu")
     }
 
     private func fanContext(_ t: Transcript, busy: Bool) -> FanContext {
