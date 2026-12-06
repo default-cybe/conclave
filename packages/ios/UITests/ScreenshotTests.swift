@@ -841,6 +841,7 @@ final class ScreenshotTests: XCTestCase {
     /// An ended meeting's page: the notes as sections, the answer with its timings, the transcript, the file.
     @MainActor func testMeetingDetailLight() throws { try meetingDetail("light") }
     @MainActor func testMeetingDetailDark() throws { try meetingDetail("dark") }
+    @MainActor
     private func meetingDetail(_ appearance: String) throws {
         try page("meetingdetail", appearance, ["-openPage", "meetings"]) { app in
             let row = Self.text(app, "Lab meeting")

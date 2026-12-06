@@ -124,6 +124,18 @@ jobs:
             | grep -E --line-buffered "error:|Test run with|Test .* failed|Executed|TEST (SUCCEEDED|FAILED)" \
             || { tail -60 logs/unit.log; exit 1; }
 
+      # ios-ci-check takes no shots, but still compiles the screenshot tests: run 47700400154 failed
+      # on a UITests compile error that the compile check had not built
+      - name: Compile the screenshot tests (ios-ci-check)
+        timeout-minutes: 15
+        if: env.SHOT_ONLY == 'none'
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Conclave.xcodeproj -scheme Screenshots \
+            -destination "id=$SIM" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/uitests-build.log \
+            | grep -E --line-buffered "error:|BUILD (SUCCEEDED|FAILED)|TEST BUILD (SUCCEEDED|FAILED)" \
+            || { tail -60 logs/uitests-build.log; exit 1; }
+
       # UITests/ScreenshotTests.swift turns the device and writes the PNGs; TEST_RUNNER_ vars reach it.
       # The connect screen is shot there too: simctl install took 7.5 minutes in run 45871676418.
       - name: Screenshot connect, sidebar and transcript on iPad (mock hub)
