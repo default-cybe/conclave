@@ -74,6 +74,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "s3" {
                 return (200, messages.replacingOccurrences(of: #""sessionId":"s1""#, with: #""sessionId":"s3""#))
             }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "s4" { return (200, mapsMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -95,6 +96,7 @@ enum MockHub {
             let tag = query.first { $0.name == "tag" }?.value
             return (200, json(sessionList().filter { tag == nil || ($0["tags"] as? [String])?.contains(tag!) == true }))
         }
+        if path.hasPrefix("/api/maps/image/") { return (200, mapSVG) }
         if path == "/api/devices" { return (200, devices) }
         if path == "/api/pairing" {
             return (200, #"{"code":"K7QM-4XPD","url":"https://hub.mock.test","deepLink":"conclave://pair?url=https%3A%2F%2Fhub.mock.test&code=K7QM-4XPD","expiresAt":\#(Int64(Date().timeIntervalSince1970 * 1000) + 582_000),"fingerprint":"9f3ac1e07b52d4e8"}"#)
@@ -484,6 +486,25 @@ enum MockHub {
          {"id":"c-c","parentId":"s2","title":"Run the Safari repro on the Mac","agent":"coder","model":"anthropic/claude-sonnet-5-5","status":"running","meta":{"delegate":{"to":"code","deviceName":"MacBook"}},"createdAt":\(ago(0.3)),"updatedAt":\(ago(0.01))}]
         """
     }
+
+    /// s4's transcript: a place search, directions with leave-by and the map of the route.
+    static let mapsMessages = """
+        [
+         {"id":"p1","sessionId":"s4","seq":1,"role":"user","content":[{"type":"text","text":"Coffee near the hotel, and how do I get to the LX Factory by 18:00?"}]},
+         {"id":"p2","sessionId":"s4","seq":2,"role":"assistant","content":[
+           {"type":"tool_use","id":"mp1","name":"PlaceSearch","input":{"query":"coffee","near":"Hotel Lisboa Plaza"}},
+           {"type":"tool_use","id":"mp2","name":"Directions","input":{"to":"LX Factory","mode":"transit","arriveBy":"18:00"}},
+           {"type":"tool_use","id":"mp3","name":"MapImage","input":{"route":"r1"}}]},
+         {"id":"p3","sessionId":"s4","seq":3,"role":"user","content":[
+           {"type":"tool_result","toolUseId":"mp1","content":"2 places","meta":{"maps":{"kind":"places","provider":"google","links":"google","places":[{"id":"pl1","name":"Fabrica Coffee Roasters","address":"Rua das Portas de Santo Antão 136, Lisboa","lat":38.716,"lng":-9.14,"rating":4.6,"ratings":1203,"openNow":true,"price":2,"mapsUrl":"https://maps.google.com/?q=Fabrica","directionsUrl":"https://maps.google.com/?daddr=Fabrica","distanceMeters":350},{"id":"pl2","name":"Copenhagen Coffee Lab","address":"Rua Nova da Piedade 10, Lisboa","lat":38.713,"lng":-9.152,"rating":4.4,"ratings":860,"openNow":false,"mapsUrl":"https://maps.google.com/?q=Copenhagen","directionsUrl":"https://maps.google.com/?daddr=Copenhagen","distanceMeters":1240}]}}},
+           {"type":"tool_result","toolUseId":"mp2","content":"24 min","meta":{"maps":{"kind":"route","provider":"google","links":"google","route":{"id":"r1","from":{"label":"Hotel Lisboa Plaza","lat":38.72,"lng":-9.145},"to":{"label":"LX Factory","lat":38.703,"lng":-9.178},"mode":"transit","durationSec":1440,"distanceMeters":5100,"departAt":0,"arriveAt":0,"leaveBy":0,"departText":"17:36","arriveText":"18:00","leaveByText":"17:36","zone":"Europe/Lisbon","summary":"Tram 15E","directionsUrl":"https://maps.google.com/?daddr=LX+Factory"}}}},
+           {"type":"tool_result","toolUseId":"mp3","content":"map","meta":{"maps":{"kind":"map","provider":"osm","image":{"id":"img1","width":600,"height":320,"alt":"Map of the transit route to LX Factory"},"attribution":"© OpenStreetMap contributors"}}}]},
+         {"id":"p4","sessionId":"s4","seq":4,"role":"assistant","content":[{"type":"text","text":"Fabrica is 350 m away and open now. For the LX Factory, leave by 17:36 and take tram 15E."}]}
+        ]
+        """
+
+    /// The map picture: an SVG as the OpenStreetMap provider draws it (tiles inline).
+    static let mapSVG = ##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="320" viewBox="0 0 600 320"><rect width="600" height="320" fill="#e8e6e1"/><path d="M0 210 L600 150" stroke="#fff" stroke-width="14"/><path d="M120 0 L220 320" stroke="#fff" stroke-width="10"/><rect x="0" y="250" width="600" height="70" fill="#aad3df"/><path d="M470 70 C400 120 300 140 150 220" fill="none" stroke="#7a4aba" stroke-width="6"/><circle cx="470" cy="70" r="10" fill="#17171c"/><circle cx="150" cy="220" r="10" fill="#17171c"/></svg>"##
 
     /// s2's transcript: three Task and Delegate calls as one fan-out card, a background result folded in.
     static var fanoutMessages: String {

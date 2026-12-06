@@ -498,6 +498,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSideBySideLight() throws { try page("sidebyside", "light", ["-openPage", "split"]) { Self.text($0, "Backup script for PBS") } }
     @MainActor func testSideBySideDark() throws { try page("sidebyside", "dark", ["-openPage", "split"]) { Self.text($0, "Backup script for PBS") } }
 
+    /// Maps cards in s4: two coffee places, the route with leave-by, and the map picture.
+    @MainActor func testMapsCardLight() throws { try page("mapscard", "light", ["-openChat", "s4"]) { Self.text($0, "Leave by 17:36") } }
+    @MainActor func testMapsCardDark() throws { try page("mapscard", "dark", ["-openChat", "s4"]) { Self.text($0, "Leave by 17:36") } }
+
     @MainActor
     private func greeting(_ appearance: String) throws {
         let dir = try folder()

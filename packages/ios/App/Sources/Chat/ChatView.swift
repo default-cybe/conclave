@@ -416,6 +416,9 @@ private struct MessageView: View {
         case .text(let s) where !b.isReminder: MarkdownView(s, scrollId: message.id)
         case .thinking(let th): thought(th)
         case .redactedThinking: Text("The provider hid this reasoning.").font(.sans(13)).foregroundStyle(Tone.fg3)
+        // a maps call is its line and card, not a fold (web MapsLine)
+        case .toolUse(let u) where Maps.isTool(u.name):
+            MapsLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), client: client)
         case .toolUse(let u):
             ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client)
             // a file the tool handed over shows as its card, outside the fold (Android FileCards)
