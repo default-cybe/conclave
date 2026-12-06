@@ -108,7 +108,7 @@ struct MemoryHoloView: UIViewRepresentable {
         return node
     }
 
-    final class Coordinator: NSObject {
+    @MainActor final class Coordinator: NSObject {
         var pick: (Int?) -> Void
         var graph: MemoryGraph?
         var dots: [SCNNode] = []
