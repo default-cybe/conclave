@@ -15,6 +15,9 @@ struct MapCanvasView: View {
     @GestureState private var drag: CGSize = .zero
     @GestureState private var pinch: CGFloat = 1
     @State private var fitted = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    /// Screenshots get the dots standing still, so the shot settles.
+    private static let still = ProcessInfo.processInfo.arguments.contains("-mockHub")
 
     var body: some View {
         GeometryReader { geo in
@@ -43,16 +46,37 @@ struct MapCanvasView: View {
 
     private func links(_ c: CGPoint, _ k: CGFloat) -> some View {
         let byId = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return Canvas { ctx, _ in
+        let paused = reduce || Self.still
+        return TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { tl in
+            let t = paused ? 0.35 : tl.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, _ in drawLinks(ctx, byId, c, k, t: t) }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Links, the streams on live ones (web map/streams.ts: dots flow from an agent up to its
+    /// project and on to the hub, more of them with more tokens a second), and the conflicts.
+    private func drawLinks(_ ctx: GraphicsContext, _ byId: [String: MapPlace], _ c: CGPoint, _ k: CGFloat, t: Double) {
             for p in places {
                 guard let parentId = p.parent, let q = byId[parentId] else { continue }
                 let a = point(p, c, k), b = point(q, c, k)
                 let mx = (a.x + b.x) / 2
+                let c1 = CGPoint(x: mx, y: a.y), c2 = CGPoint(x: mx, y: b.y)
                 var path = Path()
                 path.move(to: a)
-                path.addCurve(to: b, control1: CGPoint(x: mx, y: a.y), control2: CGPoint(x: mx, y: b.y))
+                path.addCurve(to: b, control1: c1, control2: c2)
                 let live = p.state == "running" || p.state == "waiting"
-                ctx.stroke(path, with: .color(live ? mapTone(p.state).opacity(0.55) : Tone.rule2), lineWidth: live ? 1.5 : 1)
+                let tone = mapTone(p.state)
+                ctx.stroke(path, with: .color(live ? tone.opacity(0.55) : Tone.rule2), lineWidth: live ? 1.5 : 1)
+                let n = MapWords.streamDots(flow: p.flow, state: p.state)
+                for i in 0..<n {
+                    // one trip along the link takes 1.6 s; dots are spread evenly over it
+                    let u = (t / 1.6 + Double(i) / Double(n)).truncatingRemainder(dividingBy: 1)
+                    let at = bezier(a, c1, c2, b, u)
+                    let r = 1.8 * (1 - u * 0.4)
+                    let dot = Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r))
+                    ctx.fill(dot, with: .color(tone.opacity(0.9 - u * 0.5)))
+                }
             }
             for x in conflicts {
                 guard let ends = conflictEnds(x, byId, c, k) else { continue }
@@ -61,8 +85,14 @@ struct MapCanvasView: View {
                 path.addQuadCurve(to: ends.b, control: ends.top)
                 ctx.stroke(path, with: .color(Tone.fault), style: StrokeStyle(lineWidth: 1.25, dash: [4, 3]))
             }
-        }
-        .allowsHitTesting(false)
+    }
+
+    private func bezier(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint, _ u: Double) -> CGPoint {
+        let v = 1 - u
+        let w0 = v * v * v, w1 = 3 * v * v * u, w2 = 3 * v * u * u, w3 = u * u * u
+        let x = w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x
+        let y = w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y
+        return CGPoint(x: x, y: y)
     }
 
     /// The two marks and the curve's control point, raised as the web's (MapCanvas conflicts).

@@ -46,6 +46,17 @@ struct MapDetailTests {
         #expect(p.first { $0.id == "d:d1" }?.parent == "hub")
     }
 
+    @Test func streamsFollowTheFlow() {
+        var a = MapNode(id: "a", title: "Fix", state: "running")
+        a.rate = 12
+        var a1 = MapNode(id: "a1", kind: "subagent", title: "Explore", state: "running", parentId: "a")
+        a1.rate = 3
+        let p = MapLayout.places(MapSnapshot(nodes: [a, a1, MapNode(id: "b", title: "Old")]))
+        #expect(p.first { $0.id == "a" }?.flow == 15 && p.first { $0.id == "a1" }?.flow == 3)
+        #expect(MapWords.streamDots(flow: 15, state: "running") == 7 && MapWords.streamDots(flow: 99, state: "running") == 8)
+        #expect(MapWords.streamDots(flow: 0, state: "waiting") == 1 && MapWords.streamDots(flow: 9, state: "idle") == 0)
+    }
+
     @Test func labelDropsNoiseLikeTheWeb() {
         let path = MapNode(id: "a", title: "conclave - fix the flaky upload test in /home/k/src/web/upload.ts (again)")
         #expect(MapWords.label(path, group: "conclave") == "Fix the flaky upload test")

@@ -194,6 +194,17 @@ public struct MapPlace: Sendable, Hashable, Identifiable {
     public var meta: String
     /// running, waiting, failed, idle...; a group or device takes its busiest node's.
     public var state: String
+    /// Tokens a second flowing up this mark's link: its own and everything under it.
+    public var flow = 0.0
+}
+
+extension MapWords {
+    /// How many dots stream along a link at once (web streams.ts emitRate, fewer for a
+    /// vector canvas): more with the tokens a second, one while it works without writing.
+    public static func streamDots(flow: Double, state: String) -> Int {
+        guard state == "running" || state == "waiting" else { return 0 }
+        return flow > 0 ? min(8, 2 + Int(flow / 3)) : 1
+    }
 }
 
 public enum MapLayout {
@@ -207,6 +218,8 @@ public enum MapLayout {
         let meta: String
         let state: String
         var kids: [Item] = []
+        var own = 0.0
+        var flow: Double { own + kids.reduce(0) { $0 + $1.flow } }
         init(_ id: String, _ kind: MapPlace.Kind, _ title: String, _ meta: String, _ state: String) {
             self.id = id; self.kind = kind; self.title = title; self.meta = meta; self.state = state
         }
@@ -223,6 +236,7 @@ public enum MapLayout {
             let device = n.device == "local" && !s.hubName.isEmpty ? s.hubName : MapWords.name(n.device, s)
             let title = MapWords.label(n, group: group, device: device)
             let it = Item(n.id, .node, title, MapWords.modeWord(n) + " · " + MapWords.stateWord(n.state), n.state)
+            it.own = n.rate
             it.kids = s.nodes.filter { $0.parentId == n.id }.sorted { $0.startedAt < $1.startedAt }.map(node)
             return it
         }
@@ -260,7 +274,7 @@ public enum MapLayout {
         for k in hub.kids {
             if right.reduce(0, { $0 + $1.leaves }) <= left.reduce(0, { $0 + $1.leaves }) { right.append(k) } else { left.append(k) }
         }
-        var out = [MapPlace(id: hub.id, kind: .hub, x: 0, y: 0, side: 0, parent: nil, leaf: hub.kids.isEmpty, title: hub.title, meta: hub.meta, state: hub.state)]
+        var out = [MapPlace(id: hub.id, kind: .hub, x: 0, y: 0, side: 0, parent: nil, leaf: hub.kids.isEmpty, title: hub.title, meta: hub.meta, state: hub.state, flow: hub.flow)]
         for (side, items) in [(1, right), (-1, left)] {
             var rowAt = 0.0
             var placed: [MapPlace] = []
@@ -273,7 +287,7 @@ public enum MapLayout {
                     let ys = it.kids.map { place($0, depth: depth + 1, parent: it.id) }
                     y = (ys.first! + ys.last!) / 2
                 }
-                placed.append(MapPlace(id: it.id, kind: it.kind, x: Double(side * depth) * column, y: y, side: side, parent: parent, leaf: it.kids.isEmpty, title: it.title, meta: it.meta, state: it.state))
+                placed.append(MapPlace(id: it.id, kind: it.kind, x: Double(side * depth) * column, y: y, side: side, parent: parent, leaf: it.kids.isEmpty, title: it.title, meta: it.meta, state: it.state, flow: it.flow))
                 return y
             }
             for it in items { _ = place(it, depth: 1, parent: hub.id) }
