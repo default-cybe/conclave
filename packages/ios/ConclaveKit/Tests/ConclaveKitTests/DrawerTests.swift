@@ -151,4 +151,36 @@ struct DrawerTests {
         #expect(items.map(\.dot) == [.running, .waiting, .none])
         #expect(items[2].title == "New session")
     }
+
+    @Test func byDeviceEachDeviceIsAGroupAndTheHubIsNamed() {
+        // a chat runs on the hub ("local") unless told otherwise
+        let sessions = [chat("c", at(22, 11)), code("a", at(22, 10)), code("b", at(22, 9))]
+        let devices = [Device(id: "mac", name: "MacBook")]
+        let g = Drawer.groups(sessions, by: .device, devices: devices, now: now, zone: utc)
+        #expect(g.map(\.title) == ["Hub", "MacBook"])
+        #expect(g.map(\.key) == ["d:local", "d:mac"])
+        #expect(ids(g) == ["c", "a", "b"])
+        // the device's name finds its sessions
+        #expect(ids(Drawer.groups(sessions, mode: .code, by: .device, devices: devices, query: "macbook", now: now, zone: utc)) == ["a", "b"])
+        #expect(GroupBy.from("device") == .device)
+    }
+
+    @Test func byProjectTheProjectListNamesGroupsAndClaimsFoldersOnItsDevice() {
+        let projects = [
+            Project(id: "p1", name: "Conclave", locations: [ProjectLocation(device: "mac", path: "/Users/sam/src")]),
+            Project(id: "p2", name: "Deep", locations: [ProjectLocation(device: "mac", path: "/Users/sam/src/conclave/")]),
+        ]
+        var other = code("other", at(22, 7), cwd: "/Users/sam/src/x")
+        other.device = "linux"
+        let sessions = [
+            code("byId", at(22, 10), cwd: "/tmp/a", projectId: "p1"),
+            code("deep", at(22, 9), cwd: "/Users/sam/src/conclave/web"),
+            code("shallow", at(22, 8), cwd: "/Users/sam/src/tools"),
+            other,
+        ]
+        let g = Drawer.groups(sessions, mode: .code, by: .project, projects: projects, now: now, zone: utc)
+        #expect(g.map(\.title) == ["Conclave", "Deep", "x"])
+        #expect(g[0].items.map(\.id) == ["byId", "shallow"])
+        #expect(g[1].items.map(\.id) == ["deep"])
+    }
 }

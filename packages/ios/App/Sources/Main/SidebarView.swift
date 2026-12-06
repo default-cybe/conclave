@@ -16,6 +16,8 @@ struct SidebarView: View {
     /// Canvas mode's list: programs and workflows (web SideFiles), read when the mode opens.
     @State private var canvasFiles: [CanvasWords.File]?
     @AppStorage("drawerGroup") private var groupWire = GroupBy.project.rawValue
+    /// Chat mode keeps its own choice, Time until changed (the web's chat list is by time).
+    @AppStorage("drawerGroupChat") private var chatGroupWire = GroupBy.time.rawValue
     @AppStorage("sideMode") private var mode = "chat"
     @State private var query = ""
     @State private var searching = false
@@ -36,14 +38,18 @@ struct SidebarView: View {
     private var start: StartMode { StartMode(rawValue: mode).flatMap { modes.contains($0) ? $0 : nil } ?? .chat }
 
     var body: some View {
-        // web lib/sidebar.ts sideGroups: a mode shows its own conversations; Code and Security group by
-        // the chosen key, Chat by time, the Assistant its home then History
-        let groups = Drawer.groups(hub.sessions, mode: start, by: start.inFolders ? GroupBy.from(groupWire) : .time, waiting: hub.waiting, query: query)
+        // web lib/sidebar.ts sideGroups: a mode shows its own conversations grouped by the chosen key
+        // (Android: Project, Device or Time in every mode), the Assistant its home then History
+        let groups = Drawer.groups(
+            hub.sessions, mode: start, by: GroupBy.from(groupBinding.wrappedValue), waiting: hub.waiting,
+            projects: hub.projects, devices: hub.devices, query: query
+        )
         VStack(spacing: 0) {
             header
             nav.padding(.horizontal, 8).padding(.top, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
+                    if !inCanvas && start != .assistant { groupByRow }
                     if inCanvas {
                         canvasList
                     } else if hub.loaded && groups.isEmpty {
@@ -56,7 +62,7 @@ struct SidebarView: View {
                     }
                     ForEach(inCanvas ? [] : groups) { g in
                         // sidebar.ts: by project, the folderless group is "No folder"
-                        Text(g.key == Drawer.chats ? "No folder" : g.title)
+                        Text(g.key == Drawer.chats && start.inFolders ? "No folder" : g.title)
                             .font(.sans(m.compact ? 14 : 12.5, .semibold))
                             .foregroundStyle(Tone.fg)
                             .frame(height: m.compact ? 32 : 24, alignment: .bottom)
@@ -177,11 +183,6 @@ struct SidebarView: View {
                 Button("Friends", systemImage: "person.2.wave.2") { page = .friends }
                 Button("Usage", systemImage: "chart.bar") { page = .usage }
                 Button("Devices", systemImage: "desktopcomputer") { page = .devices }
-                if start.inFolders {
-                    Picker("Group by", selection: $groupWire) {
-                        ForEach(GroupBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                    }
-                }
                 Button("Settings", systemImage: "gearshape") { page = .settings }
             } label: {
                 NavLabel(icon: "ellipsis", label: "More", m: m)
@@ -191,6 +192,35 @@ struct SidebarView: View {
             .accessibilityIdentifier("nav-more")
         }
         .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: searching)
+    }
+
+    /// The stored Group by of the open mode.
+    private var groupBinding: Binding<String> { start == .chat ? $chatGroupWire : $groupWire }
+
+    /// "Group by Time" by the list heading, as the web's list heading menu (Sidebar.tsx GroupByMenu)
+    /// and Android's GroupByRow: Project, Device or Time, never hidden in More.
+    private var groupByRow: some View {
+        let by = GroupBy.from(groupBinding.wrappedValue)
+        return HStack {
+            Spacer(minLength: 0)
+            Menu {
+                Picker("Group by", selection: groupBinding) {
+                    ForEach(GroupBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Group by \(by.label)").font(.sans(m.compact ? 13 : 12))
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(Tone.fg3)
+                .padding(.horizontal, 8).frame(height: m.compact ? 32 : 24).contentShape(Rectangle())
+            }
+            .buttonStyle(QuietPress(fill: Tone.sideHover))
+            .hoverEffect(.highlight)
+            .accessibilityLabel("Group by, \(by.label)")
+            .accessibilityIdentifier("group-by")
+        }
+        .padding(.bottom, 2)
     }
 
     /// Canvas mode's list (web features/canvas/files.tsx): programs by folder, workflows, recent runs;

@@ -1,9 +1,8 @@
 import Foundation
 
 // The sidebar's grouping and search (Android logic/Drawer.kt and Panel.kt).
-// shortcut: Group by device, the project list, Delegated work and Imported are not ported; they
-// come with the Devices and Projects pages (phase 5). Without the project list a session groups
-// under its folder, or under its projectId with the folder's name, as Android does before it loads.
+// shortcut: Delegated work and Imported are not ported yet (GAPS.md item 2). The device's home
+// folder is not known here (MachineInfo has no home), so "~/x" is not matched to a project location.
 
 /// Chat, Assistant, Code or Security (web lib/sidebar.ts sideModeOf, Android Start.modeOf).
 public enum StartMode: String, Sendable, Hashable, CaseIterable {
@@ -42,9 +41,15 @@ public enum StartMode: String, Sendable, Hashable, CaseIterable {
 }
 
 public enum GroupBy: String, Sendable, CaseIterable {
-    case project, time
+    case project, device, time
 
-    public var label: String { self == .project ? "Project" : "Time" }
+    public var label: String {
+        switch self {
+        case .project: "Project"
+        case .device: "Device"
+        case .time: "Time"
+        }
+    }
 
     /// The stored choice; Project when nothing, or something unknown, is stored.
     public static func from(_ wire: String?) -> GroupBy { wire.flatMap(GroupBy.init(rawValue:)) ?? .project }
@@ -98,18 +103,25 @@ public enum Drawer {
     /// `query` keeps titles that have it, or for a session its agent, folder or project name.
     public static func groups(
         _ sessions: [Session], mode: StartMode? = nil, by: GroupBy, waiting: Set<String> = [],
+        projects: [Project] = [], devices: [Device] = [],
         query: String = "", now: Int64 = nowMs(), zone: TimeZone = .current
     ) -> [DrawerGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let list = sessions.filter { Panel.shown($0) && (mode == nil || StartMode.of($0) == mode) }
             .enumerated().sorted { ($0.element.updatedAt, -$0.offset) > ($1.element.updatedAt, -$1.offset) }.map(\.element)
+        let byDevice = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [DrawerGroup] = []
         for s in list {
             // the assistant's: its home conversation, then History (web sideGroups)
             let home = s.meta?["home"].map { $0 != .null && $0 != .bool(false) } ?? false
             let (key, title) = mode == .assistant ? (home ? ("home", "Assistant") : ("history", "History"))
-                : s.pinned ? (pinned, "Pinned") : by == .project ? projectGroup(s) : timeGroup(s.updatedAt, now: now, zone: zone)
-            if !needle.isEmpty && !matches(s, needle, key.hasPrefix("p:") ? title : "") { continue }
+                : s.pinned ? (pinned, "Pinned")
+                : by == .project ? projectGroup(s, projects: projects)
+                : by == .device ? deviceGroup(s, byDevice)
+                : timeGroup(s.updatedAt, now: now, zone: zone)
+            // a project's or a device's name finds its sessions; Today, Pinned or No project does not
+            let named = key.hasPrefix("p:") || key.hasPrefix("d:")
+            if !needle.isEmpty && !matches(s, needle, named ? title : "") { continue }
             let row = Recent(id: s.id, title: Panel.title(s), isChat: s.isChat, dot: Panel.dot(s, asked: waiting.contains(s.id)))
             if let i = out.firstIndex(where: { $0.key == key }) { out[i].items.append(row) } else { out.append(DrawerGroup(key: key, title: title, items: [row])) }
         }
@@ -133,14 +145,41 @@ public enum Drawer {
         }
     }
 
-    /// Chats under Chats; a session under its project id, else its folder; no folder under No project.
-    public static func projectGroup(_ s: Session) -> (String, String) {
+    /// Chats under Chats; a session under its project, else the project with a location on its device
+    /// that holds its folder (the deepest), else its folder; no folder under No project (Android projectGroup).
+    public static func projectGroup(_ s: Session, projects: [Project] = []) -> (String, String) {
         if s.isChat { return (chats, "Chats") }
         let cwd = trim(s.cwd)
-        if cwd.isEmpty || cwd == "~" || cwd == "/" || cwd == "." { return (noProject, "No project") }
+        let none = cwd.isEmpty || cwd == "~" || cwd == "/" || cwd == "."
         let folder = lastSegment(cwd)
+        let named = { (p: Project) in p.name.trimmingCharacters(in: .whitespaces).isEmpty ? (folder.isEmpty ? "Project" : folder) : p.name.trimmingCharacters(in: .whitespaces) }
+        if let id = s.projectId, let p = projects.first(where: { $0.id == id }) { return ("p:\(p.id)", named(p)) }
+        if !none {
+            var best: (Project, Int)?
+            for p in projects {
+                for l in p.locations where l.device == s.device && !l.path.isEmpty && inside(cwd, l.path) {
+                    let len = trim(l.path).count
+                    if best == nil || len > best!.1 { best = (p, len) }
+                }
+            }
+            if let b = best { return ("p:\(b.0.id)", named(b.0)) }
+        }
+        if none { return (noProject, "No project") }
+        // a project the list has not loaded yet still keeps its sessions together
         if let p = s.projectId { return ("p:\(p)", folder) }
         return ("f:\(folder.lowercased())", folder)
+    }
+
+    /// The device's name; "Hub" for the hub itself when the list has no name for it (Android deviceGroup).
+    public static func deviceGroup(_ s: Session, _ devices: [String: Device]) -> (String, String) {
+        let id = s.device.isEmpty ? "local" : s.device
+        let name = devices[id]?.name.trimmingCharacters(in: .whitespaces)
+        return ("d:\(id)", name.flatMap { $0.isEmpty ? nil : $0 } ?? (id == "local" ? "Hub" : id))
+    }
+
+    private static func inside(_ path: String, _ root: String) -> Bool {
+        let r = trim(root)
+        return path == r || path.hasPrefix(r + "/") || path.hasPrefix(r + "\\")
     }
 
     private static func matches(_ s: Session, _ needle: String, _ group: String) -> Bool {

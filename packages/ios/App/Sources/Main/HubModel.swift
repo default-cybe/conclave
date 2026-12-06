@@ -32,6 +32,8 @@ final class HubModel {
     private(set) var agents: [AgentDef] = []
     /// GET /api/devices, for the session menu's Run on.
     private(set) var devices: [Device] = []
+    /// GET /api/projects: the sidebar groups by project across devices (Group by Project).
+    private(set) var projects: [Project] = []
     /// Who signs in with this token (GET /api/me), the hub's ui.name and its info: the account row.
     private(set) var me: Me?
     private(set) var uiName: String?
@@ -79,7 +81,9 @@ final class HubModel {
         async let i = try? client.info()
         async let a = try? client.agents()
         async let d = try? client.devices()
-        let (me, ui, info, agents, devices) = await (m, u, i, a, d)
+        async let p = try? client.projects()
+        let (me, ui, info, agents, devices, projects) = await (m, u, i, a, d, p)
+        if let projects { self.projects = projects }
         if let agents { self.agents = agents }
         if let devices { self.devices = devices }
         if let me { self.me = me }
