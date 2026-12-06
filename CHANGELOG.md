@@ -24,6 +24,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419). With `workflows.adaptive: false` it falls back as before.
+- The Windows screenshots job really pastes now: it finds the message box by its name, focuses it and waits for the pasted picture's chip, and fails the run when no chip shows. Before, it clicked under the box and the paste went nowhere (#425).
 
 ## [0.4.119] - 2026-12-06
 
