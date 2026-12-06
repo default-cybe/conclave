@@ -327,7 +327,8 @@ what it cleared, with Undo.
 
 `workflows.adaptive: false` turns all of this off: the fixed caps of 0.4.116
 come back (8 per run, 6 per provider, 16 on the hub, or the values you had),
-with no route gate, hub load guard, command gate or overflow.
+with no route gate, hub load guard, command gate or overflow, and a named or
+pinned model takes the usage fallback list again.
 
 Each run also has fixed caps that end it, so a script that loops cannot keep
 the hub busy: 10,000 timer and lib calls (plus the agent cap), 1,000

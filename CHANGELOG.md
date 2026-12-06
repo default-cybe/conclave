@@ -23,7 +23,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419).
+- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419). With `workflows.adaptive: false` it falls back as before.
 
 ## [0.4.119] - 2026-12-06
 

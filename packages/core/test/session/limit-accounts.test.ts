@@ -509,8 +509,13 @@ describe('the usage fallback list (models.limitFallback): by model, each on its 
       // the same session with no pin takes the fallback, as before
       const loose = await engine.createSession({ cwd, title: 'loose', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
       expect(await limit(loose.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
+      // kill switch (workflows.adaptive false): 0.4.116 exactly, so a pinned session takes the fallback list too
+      engine.config.update({ workflows: { adaptive: false } } as never);
+      const old = await engine.createSession({ cwd, title: 'pinned, kill switch', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+      engine.patchMeta(old.id, { modelSource: 'explicit' });
+      expect(await limit(old.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
     } finally {
-      engine.config.update({ limits: { fallbacks: {} } } as never);
+      engine.config.update({ limits: { fallbacks: {} }, workflows: { adaptive: null } } as never);
     }
   });
 

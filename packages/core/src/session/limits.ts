@@ -8,6 +8,7 @@ import { regionTokens } from './compaction';
 import { SWITCH_BRIEF_AT } from '../modes/switch-math';
 import { logger } from '../util/log';
 import { accountsOf } from '../accounts/attached';
+import { adaptiveOn } from '../limits/attached';
 import { OWNER_ID, isMember } from '../people/context';
 import { splitAccount } from '../providers/split';
 import { refusalPlan, shortModelName, targetFor, usable } from './refusal-fallback';
@@ -356,9 +357,10 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   }
 
   // #419: a named or pinned model never moves to another model (Same model for all work, a Delegate's pinnedModel, a model
-  // the call named): only another plan for the same model (above), else it parks
+  // the call named): only another plan for the same model (above), else it parks. workflows.adaptive false keeps 0.4.116's
+  // behaviour exactly: the usage fallback list applies to every model, pinned or not
   const source = session?.meta?.modelSource as ModelSource | undefined;
-  const pinned = !!session && (!!modelPin(engine, session) || !!session.meta?.pinnedModel || source === 'explicit' || source === 'pin');
+  const pinned = adaptiveOn(engine.config.get()) && !!session && (!!modelPin(engine, session) || !!session.meta?.pinnedModel || source === 'explicit' || source === 'pin');
   // a tier agent at its usage limit: the same tier in another family, back after the reset (switchBackModel reads limitFallback)
   const parent = session?.parentId ? engine.repos.sessions.get(session.parentId) : undefined;
   const tier = tierOf(typeof session?.meta?.askedModel === 'string' ? session.meta.askedModel : undefined);
