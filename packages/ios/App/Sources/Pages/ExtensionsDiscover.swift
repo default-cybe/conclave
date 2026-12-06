@@ -83,6 +83,8 @@ private struct DiscoverSheet: View {
     @State private var values: [String: String] = [:]
     @State private var err: String?
     @State private var busy = false
+    /// A routine item hands off to Suggested routines: its Add sheet opens here.
+    @State private var suggestion: SuggestionPick?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -100,15 +102,22 @@ private struct DiscoverSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy ? "Adding" : (item.installed ? "Add again" : "Add")) { Task { await install() } }
-                        .disabled(busy || !(preview?.ready(values) ?? false))
+                        .disabled(busy || preview?.handoff != nil || !(preview?.ready(values) ?? false))
                 }
             }
             .task { await load() }
+            .sheet(item: $suggestion) { p in
+                AddSuggestionSheet(hub: hub, s: p.s, data: p.data, added: { _ in done("Added \(p.s.name).") }, openRoutine: { _ in suggestion = nil })
+            }
         }
     }
 
     @ViewBuilder private func previewSections(_ p: DiscoverPreview) -> some View {
-        if let h = p.handoff { Section { Text("\(h.label) on the web.").foregroundStyle(Tone.fg2) } }
+        if let h = p.handoff {
+            Section {
+                Button(h.label) { Task { await openSuggestion(h.href) } }.accessibilityIdentifier("discover-handoff")
+            }
+        }
         if !p.steps.isEmpty {
             Section("What happens") {
                 ForEach(Array(p.steps.enumerated()), id: \.offset) { _, s in
@@ -166,6 +175,16 @@ private struct DiscoverSheet: View {
             if i.secret { SecureField(i.name, text: b) } else { TextField(i.name, text: b).textInputAutocapitalization(.never).autocorrectionDisabled() }
             if !i.description.isEmpty { Text(i.description + (i.secret ? " Saved in Secrets." : "")).font(.sans(11.5)).foregroundStyle(Tone.fg3) }
         }
+    }
+
+    /// href is /routines?suggest=<id> (core catalog install.ts).
+    private func openSuggestion(_ href: String) async {
+        let id = URLComponents(string: href)?.queryItems?.first { $0.name == "suggest" }?.value
+        do {
+            let data = try await hub.client.routineSuggestions()
+            guard let s = data.suggestions.first(where: { $0.id == id }) else { err = "That routine is no longer suggested."; return }
+            suggestion = SuggestionPick(s: s, data: data)
+        } catch { err = error.localizedDescription }
     }
 
     private func load() async {

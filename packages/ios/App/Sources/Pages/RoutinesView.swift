@@ -123,7 +123,7 @@ struct RoutineEdit: Identifiable {
     var template: RoutineTemplate? = nil
 }
 
-private struct SuggestionPick: Identifiable {
+struct SuggestionPick: Identifiable {
     let s: RoutineSuggestion
     let data: RoutineSuggestions
     var id: String { s.id }
