@@ -686,7 +686,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMemoryDigestLight() throws {
         try page("memorydigest", "light", ["-openPage", "settings"]) { app in
             let row = Self.text(app, "Last note: 2026-12-05")
-            for _ in 0..<12 where !(row.exists && row.isHittable) { app.swipeUp() }
+            // a long page: Memory sits below Notify me about, out of reach of 12 slow swipes on a phone
+            for _ in 0..<30 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .fast) }
             return row
         }
     }

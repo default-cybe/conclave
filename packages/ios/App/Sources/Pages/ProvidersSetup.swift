@@ -245,8 +245,9 @@ struct SubscriptionsSetup: View {
                 HStack(spacing: 10) {
                     Text(s.version ?? "none").font(.mono(13)).foregroundStyle(Tone.fg)
                     if let v = s.updateVersion {
-                        Button(busy == "update" ? "Updating" : "Update to \(v)") { Task { await update() } }
+                        Button(busy == "update" ? "Updating" : "Update") { Task { await update() } }
                             .buttonStyle(CVButton(look: .outline, height: 30, size: 12.5)).disabled(busy != nil)
+                            .fixedSize().accessibilityLabel("Update to \(v)")
                     }
                 }
             }

@@ -197,9 +197,12 @@ struct ChatView: View {
                 if ProcessInfo.processInfo.arguments.contains("-openHubCopy") { sheets.hubCopy = HubCopyAsk(session: s, back: false) }
             }
             // CI screenshots: `-scrollTop` reads the chat from its first message
-            if ProcessInfo.processInfo.arguments.contains("-scrollTop") {
-                try? await Task.sleep(for: .milliseconds(400))
-                position.scrollTo(edge: .top)
+            // the first row's id, twice like -scrollTo: edge .top landed on the lazy stack's estimate (findingcard showed the end)
+            if ProcessInfo.processInfo.arguments.contains("-scrollTop"), let first = JuryGroup.units(chat.transcript.messages, debateSession: false).first?.id {
+                try? await Task.sleep(for: .seconds(1))
+                position.scrollTo(id: first, anchor: .top)
+                try? await Task.sleep(for: .milliseconds(600))
+                position.scrollTo(id: first, anchor: .topLeading)
             }
             // `-scrollTo <id>`: a message's end (m2: its code block, table and quote) above the composer.
             // ScrollPosition finds only the scroll target layout's rows, so a message id, not a table's
@@ -337,7 +340,7 @@ struct ChatView: View {
         guard let i = args.firstIndex(of: "-scrollTo"), i + 1 < args.count else { return nil }
         return args[i + 1]
     }
-    private static var pinned: Bool { scrollTarget == nil }
+    private static var pinned: Bool { scrollTarget == nil && !ProcessInfo.processInfo.arguments.contains("-scrollTop") }
     #else
     private static let pinned = true
     #endif

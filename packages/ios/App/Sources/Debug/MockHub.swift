@@ -289,7 +289,7 @@ enum MockHub {
         }
         if path.hasPrefix("/api/shares/") { return (200, #"{"id":"rs1","state":"accepted"}"#) }
         if path == "/api/friends" {
-            return (200, #"[{"id":"f1","name":"Ria's hub","status":"pending","direction":"in","safetyCode":"","createdAt":1},{"id":"f2","name":"Sam's hub","status":"active","verified":true,"safetyCode":"40219 88310 11742 90563","unread":2,"createdAt":1},{"id":"f3","name":"Lab server","status":"active","verified":false,"lastError":"Their hub did not answer","createdAt":1},{"id":"f4","name":"Lee's hub","status":"blocked","fingerprint":"3f9a12c08e4107b2c1d0","pendingFingerprint":"b71e0c5592aa4d3e6f01","safetyCode":"","createdAt":1}]"#)
+            return (200, #"[{"id":"f1","name":"Ria's hub","status":"pending","direction":"in","safetyCode":"","createdAt":1},{"id":"f2","name":"Sam's hub","status":"active","verified":true,"safetyCode":"40219 88310 11742 90563","unread":2,"createdAt":1},{"id":"f3","name":"Lab server","status":"active","verified":false,"lastError":"Their hub did not answer","createdAt":1},{"id":"f4","name":"Lee","status":"blocked","fingerprint":"3f9a12c08e4107b2c1d0","pendingFingerprint":"b71e0c5592aa4d3e6f01","safetyCode":"","createdAt":1}]"#)
         }
         if path == "/api/friends/reachability" { return (200, #"{"ok":false,"mode":"tailscale"}"#) }
         if path == "/api/maps/leave-by" {

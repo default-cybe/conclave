@@ -19,7 +19,7 @@ struct InboxView: View {
     @State private var filter = UserDefaults.standard.string(forKey: "inboxFilter").flatMap(InboxFilter.init(rawValue:)) ?? .all
     /// Clear on Earlier: when it was pressed, on this device (web conclave.inbox.cleared).
     @AppStorage("inbox.clearedAt") private var clearedAt = 0.0
-    /// The page's width: at 1000 pt and up (a 13" iPad in landscape) the list and the item sit side by side.
+    /// The page's width: at 860 pt and up (an 11" or 13" iPad in landscape, beside the sidebar) the list and the item sit side by side.
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -37,7 +37,7 @@ struct InboxView: View {
 
     @ViewBuilder private var column: some View {
         let list = entries
-        if width >= 1000, hub.loaded, filter != .results, !list.isEmpty {
+        if width >= 860, hub.loaded, filter != .results, !list.isEmpty {
             wide(list)
         } else {
             narrow
