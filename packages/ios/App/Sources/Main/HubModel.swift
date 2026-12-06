@@ -42,6 +42,12 @@ final class HubModel {
     private(set) var me: Me?
     private(set) var uiName: String?
     private(set) var info: HubInfo?
+    /// Shared chats (web shared.tsx): invites to accept, chats someone else owns by id, and your seat in
+    /// each, whose status is your own turn. `peopleTick` bumps when a chat's people change.
+    private(set) var invites: [ChatInviteCard] = []
+    private(set) var sharedCards: [String: ChatInviteCard] = [:]
+    private(set) var seats: [String: Session] = [:]
+    private(set) var peopleTick = 0
 
     private let transport: any LiveTransport
     private var chats: [String: ChatModel] = [:]
@@ -83,6 +89,50 @@ final class HubModel {
         loaded = true
         await loadAsks()
         await loadAccount()
+        await loadShared()
+    }
+
+    /// Invites and chats someone else owns; each such chat joins the list by its own read, as the web's
+    /// reloadSharedChats. A hub from before shared chats answers 404: none.
+    func loadShared() async {
+        async let i = try? client.chatInvites()
+        async let s = try? client.sharedChats()
+        let (inv, shared) = await (i, s)
+        invites = inv ?? []
+        sharedCards = Dictionary((shared ?? []).map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
+        for c in shared ?? [] {
+            guard let got = try? await client.session(c.chatId) else { continue }
+            if let n = sessions.firstIndex(where: { $0.id == got.id }) { sessions[n] = got } else { sessions.append(got) }
+        }
+        peopleTick += 1
+    }
+
+    /// Someone else's chat you are in: its settings, rename and delete stay the owner's.
+    func isGuest(_ id: String) -> Bool { sharedCards[id] != nil }
+
+    /// Your seat in a shared chat, read once; the socket keeps its status after.
+    func loadSeat(_ chatId: String, _ seatId: String) async {
+        if let s = try? await client.session(seatId) { seats[chatId] = s }
+    }
+
+    /// Accept or Decline an invite; Accept puts the chat under Shared with you.
+    func answerInvite(_ chatId: String, accept: Bool) async {
+        do {
+            if accept { try await client.acceptChatInvite(chatId) } else { try await client.declineChatInvite(chatId) }
+            invites.removeAll { $0.chatId == chatId }
+            if accept { await loadShared() }
+        } catch {
+            self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// A people change from here (invite, access, remove, leave): every header reads its list again.
+    func peopleChanged(left chatId: String? = nil) async {
+        if let chatId {
+            sessions.removeAll { $0.id == chatId }
+            sharedCards[chatId] = nil
+        }
+        await loadShared()
     }
 
     /// The person, the hub's ui.name and version, for the account row and its menu.
@@ -160,6 +210,8 @@ final class HubModel {
         }
         switch e {
         case .sessionCreated(let s), .sessionUpdated(let s):
+            // a seat is your turn in someone else's chat: kept by the chat's id, out of the list
+            if let chatId = SharedChats.seatChat(s) { seats[chatId] = s; break }
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else if s.parentId == nil || Delegated.isDelegated(s) { sessions.append(s) }
             if s.parentId != nil { childTick += 1 }
         case .sessionDeleted(let id):

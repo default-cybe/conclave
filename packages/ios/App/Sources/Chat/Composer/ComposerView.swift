@@ -27,7 +27,10 @@ struct ComposerView: View {
     private var session: Session? { hub.session(chat.sessionId) }
 
     var body: some View {
-        let busy = chat.busy(session)
+        // your turns in someone else's chat run on your seat
+        let guest = hub.isGuest(chat.sessionId)
+        let busy = chat.busy(guest ? hub.seats[chat.sessionId] : session)
+        let talk = chat.shared && chat.justTalk
         // Stop while it runs and the box is empty, as Android; with words in it, Send queues them
         let stops = busy && !chat.canSend && chat.outgoing == nil
         VStack(alignment: .leading, spacing: 8) {
@@ -57,7 +60,7 @@ struct ComposerView: View {
                 if !chat.files.isEmpty { FileChips(files: $chat.files).padding(.horizontal, 12).padding(.top, 12) }
                 ComposerField(
                     text: $chat.draft,
-                    placeholder: busy ? "Reply, it will be sent when this one finishes" : "Reply",
+                    placeholder: talk ? "Message everyone, no AI reply" : busy ? "Reply, it will be sent when this one finishes" : "Reply",
                     onSend: { Task { await chat.send(busy: busy) } },
                     onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) }
                 )
@@ -67,7 +70,13 @@ struct ComposerView: View {
                 HStack(spacing: 4) {
                     attachMenu(phone)
                     // the web's ChatComposer row: + then the model pick ({talk}), send at the right
-                    if let session {
+                    // "Just talk": your words go to the others and start no AI turn (web ChatComposer)
+                    if chat.shared { justTalk(phone) }
+                    if guest {
+                        // your turns run on your own account and model: said, not picked here
+                        Text("Your turns: " + (hub.seats[chat.sessionId].flatMap { $0.model.isEmpty ? nil : ModelRefs.displayName($0.model) } ?? "your default model"))
+                            .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    } else if let session {
                         ModelMenu(hub: hub, session: session)
                         // how a turn runs: style, permissions, memory, Same model, Security (web OptionsChip)
                         OptionsMenu(hub: hub, session: session)
@@ -140,6 +149,20 @@ struct ComposerView: View {
             CameraPicker { add([$0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "photo.jpg") }].compactMap { $0 }) }
                 .ignoresSafeArea()
         }
+    }
+
+    private func justTalk(_ phone: Bool) -> some View {
+        Button { chat.justTalk.toggle() } label: {
+            Text("Just talk").font(.sans(phone ? 14 : 12, .medium))
+                .foregroundStyle(chat.justTalk ? Tone.fg : Tone.fg3)
+                .padding(.horizontal, 10).frame(height: phone ? 36 : 26)
+                .background(chat.justTalk ? Tone.hover : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chat.justTalk ? .isSelected : [])
+        .accessibilityHint(chat.justTalk ? "On: sends to everyone, no AI reply" : "Send to everyone without an AI reply")
+        .accessibilityIdentifier("just-talk")
     }
 
     /// The web's PlusMenu: a round + that opens photos, camera and files.

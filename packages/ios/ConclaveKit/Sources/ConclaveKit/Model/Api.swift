@@ -154,6 +154,8 @@ public struct SendInput: Sendable, Hashable, Codable {
     public var whenBusy: String?
     public var pendingId: String?
     public var attachmentLoss: String?
+    /// A shared chat's "Just talk": human words to everyone, no AI turn.
+    public var justTalk: Bool?
 
     public init(text: String, attachments: [Attachment]? = nil, mode: SessionMode? = nil, model: String? = nil, whenBusy: String? = nil, pendingId: String? = nil, attachmentLoss: String? = nil) {
         self.attachmentLoss = attachmentLoss
@@ -314,6 +316,8 @@ public struct SessionPatch: Sendable, Hashable {
     public var ultra: Bool?
     /// Sent with a style change: that style's defaults (SessionModes.modePatch).
     public var modeConfig: JSONObject?
+    /// Security mode: the lane picked from the lane chip (the hub logs the change).
+    public var lane: String?
 
     public init(
         title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, model: String? = nil, chat: ChatSettingsPatch? = nil,
@@ -341,6 +345,7 @@ public struct SessionPatch: Sendable, Hashable {
         if let permissionMode { o["permissionMode"] = .string(permissionMode.rawValue) }
         if let ultra { o["ultra"] = .bool(ultra) }
         if let modeConfig { o["modeConfig"] = .object(modeConfig) }
+        if let lane { o["lane"] = .string(lane) }
         return o
     }
 }

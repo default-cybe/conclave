@@ -46,12 +46,14 @@ struct SidebarView: View {
     var body: some View {
         // web lib/sidebar.ts sideGroups: a mode shows its own conversations grouped by the chosen key
         // (Android: Project, Device or Time in every mode), the Assistant its home then History
+        // a chat someone else owns lists under Shared with you, not with your own (web ModeSessions)
+        let own = hub.sharedCards.isEmpty ? hub.sessions : hub.sessions.filter { hub.sharedCards[$0.id] == nil }
         let listed = Drawer.groups(
-            hub.sessions, mode: start, by: GroupBy.from(groupBinding.wrappedValue), waiting: hub.waiting,
+            own, mode: start, by: GroupBy.from(groupBinding.wrappedValue), waiting: hub.waiting,
             projects: hub.projects, devices: hub.devices, query: query
         )
         // Delegated work shows in every mode, after the list (Android SidePanel, web Sidebar)
-        let delegated = Drawer.delegated(hub.sessions, waiting: hub.waiting, devices: hub.devices, query: query)
+        let delegated = Drawer.delegated(own, waiting: hub.waiting, devices: hub.devices, query: query)
         let groups = listed + (delegated.map { [$0] } ?? [])
         VStack(spacing: 0) {
             header
@@ -85,6 +87,8 @@ struct SidebarView: View {
                             }
                         }
                     }
+                    // chats someone else owns, and invites to accept (web SharedChatsGroup, Chat mode)
+                    if start == .chat && !inCanvas && query.isEmpty { sharedGroup }
                     // web Sidebar: the link to every conversation, the archive and five groupings
                     if !inCanvas && hub.loaded {
                         Button { page = .conversations } label: {
@@ -287,6 +291,51 @@ struct SidebarView: View {
         let id = g.key.hasPrefix("p:") ? String(g.key.dropFirst(2)) : nil
         let loc = hub.projects.first { $0.id == id }?.locations.first { $0.device == s.device }
         return (s.device, loc?.path ?? (s.cwd.isEmpty ? nil : s.cwd))
+    }
+
+    /// "Shared with you": a row per chat someone else owns ("Maya's chat, Participant"), then each
+    /// invite with its line and Accept and Decline under it, so a long title never squeezes them.
+    @ViewBuilder private var sharedGroup: some View {
+        let cards = hub.sharedCards.values.filter { hub.session($0.chatId) != nil }.sorted { $0.title < $1.title }
+        if !cards.isEmpty || !hub.invites.isEmpty {
+            Text("Shared with you").font(.sans(m.compact ? 14 : 12.5, .semibold)).foregroundStyle(Tone.fg)
+                .frame(height: m.compact ? 32 : 24, alignment: .bottom)
+                .padding(.leading, 10).padding(.top, 8).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("group-shared")
+            ForEach(cards) { c in
+                let on = page == nil && selection == c.chatId
+                Button { selection = c.chatId; page = nil } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(hub.session(c.chatId).map { $0.title.isEmpty ? c.title : $0.title } ?? c.title).font(.sans(m.compact ? 16 : m.row)).foregroundStyle(on || m.compact ? Tone.fg : Tone.fg2).lineLimit(1)
+                        Text(SharedChats.cardLine(c)).font(.sans(m.compact ? 13 : 12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: m.compact ? 56 : 44).contentShape(Rectangle())
+                }
+                .buttonStyle(QuietPress(fill: Tone.sideHover, radius: m.compact ? 10 : Radius.row, selected: on, selectedFill: m.compact ? Tone.surface2 : Tone.sideActive))
+                .hoverEffect(.highlight)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("side-shared-\(c.chatId)")
+            }
+            ForEach(hub.invites) { c in
+                VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(c.title).font(.sans(m.compact ? 16 : m.row)).foregroundStyle(Tone.fg2).lineLimit(1)
+                        Text(SharedChats.inviteLine(c)).font(.sans(m.compact ? 13 : 12)).foregroundStyle(Tone.fg3)
+                    }
+                    HStack(spacing: 6) {
+                        Button("Accept") { Task { await hub.answerInvite(c.chatId, accept: true) } }
+                            .buttonStyle(CVButton(look: .solid, height: m.compact ? 32 : 26, size: 12.5))
+                        Button("Decline") { Task { await hub.answerInvite(c.chatId, accept: false) } }
+                            .buttonStyle(CVButton(look: .quiet, height: m.compact ? 32 : 26, size: 12.5))
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("side-invite-\(c.chatId)")
+            }
+        }
     }
 
     /// The stored Group by of the open mode.

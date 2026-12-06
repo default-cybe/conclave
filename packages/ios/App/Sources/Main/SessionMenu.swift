@@ -31,6 +31,19 @@ struct SessionMenu: View {
     @Environment(\.showSplit) private var showSplit
 
     var body: some View {
+        // someone else's chat: its settings, rename and delete stay the owner's (web useGuest)
+        if hub.isGuest(session.id) {
+            if UIApplication.shared.supportsMultipleScenes {
+                Button("Open in new window", systemImage: "macwindow.badge.plus") { openWindow(value: session.id) }
+            }
+            Button("People in this chat", systemImage: "person.2") { sheets.people = session }
+            Button("Leave this chat…", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { sheets.askLeave(session, then: opened) }
+        } else {
+            owned
+        }
+    }
+
+    @ViewBuilder private var owned: some View {
         // iPad: the chat in a window of its own, beside this one (ConclaveApp's WindowGroup(for: String.self))
         if UIApplication.shared.supportsMultipleScenes {
             Button("Open in new window", systemImage: "macwindow.badge.plus") { openWindow(value: session.id) }
@@ -75,6 +88,10 @@ struct SessionMenu: View {
                     }
                 }
             } label: { Label("Second opinion…", systemImage: "person.2") }
+        }
+        // a chat with other people in it (web shared.tsx AddPeopleDialog, from the chat menu)
+        if session.isChat, !session.isIncognito {
+            Button("Add people…", systemImage: "person.badge.plus") { sheets.addingPeople = session }
         }
         Button("Add a note", systemImage: "note.text.badge.plus") { sheets.addingNote = true }
         // v0.4.112: Compact, Checkpoints and Share as Markdown, as the web menu and Android's session sheet
@@ -176,6 +193,27 @@ final class SessionSheets {
     var hubCopy: HubCopyAsk?
     /// Send to friend, open for a session.
     var sending: Session?
+    /// A shared chat's people list, Add people, and Leave's confirmation.
+    var people: Session?
+    var addingPeople: Session?
+    var leaving: Session?
+    @ObservationIgnored private var afterLeave: ((String?) -> Void)?
+
+    func askLeave(_ s: Session, then: @escaping (String?) -> Void) {
+        afterLeave = then
+        leaving = s
+    }
+
+    /// Leave: the chat goes from the list and closes; your messages stay with your name.
+    func leave(_ s: Session, hub: HubModel) async {
+        do {
+            try await hub.client.leaveChat(s.id)
+            await hub.peopleChanged(left: s.id)
+            afterLeave?(nil)
+        } catch {
+            self.error = Self.words(error)
+        }
+    }
     @ObservationIgnored private var afterDelete: ((String?) -> Void)?
     @ObservationIgnored var afterMove: ((String?) -> Void)?
 
@@ -434,6 +472,14 @@ private struct SessionActionSheets: ViewModifier {
             .sheet(item: $sheets.meetingFor) { s in NewMeetingSheet(hub: hub, device: s.device, cwd: s.cwd) {} }
             .sheet(item: $sheets.hubCopy) { a in HubCopySheet(hub: hub, session: a.session, back: a.back) }
             .sheet(item: $sheets.sending) { s in SendToFriendSheet(hub: hub, session: s) }
+            .sheet(item: $sheets.people) { s in PeopleSheet(hub: hub, session: s) }
+            .sheet(item: $sheets.addingPeople) { s in AddPeopleSheet(hub: hub, session: s) }
+            .alert("Leave \u{201C}\(sheets.leaving?.title ?? "")\u{201D}?", isPresented: Binding(get: { sheets.leaving != nil }, set: { if !$0 { sheets.leaving = nil } }), presenting: sheets.leaving) { s in
+                Button("Leave", role: .destructive) { Task { await sheets.leave(s, hub: hub) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Your messages stay, with your name. You cannot come back without a new invite.")
+            }
             .alert("That did not work", isPresented: $sheets.errorShown) {
                 Button("OK", role: .cancel) {}
             } message: {

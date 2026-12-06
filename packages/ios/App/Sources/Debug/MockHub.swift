@@ -47,7 +47,7 @@ enum MockHub {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let p = path.split(separator: "/").map(String.init) // ["api", "sessions", id, ...]
         // each page's own routes (MockHub+*.swift) before the shared ones
-        for r in [actionsReply, devicesReply, searchReply, memoryReply, boardReply] {
+        for r in [actionsReply, sharedReply, devicesReply, searchReply, memoryReply, boardReply] {
             if let hit = r(method, url, body) { return hit }
         }
         if p.count >= 3, p[0] == "api", p[1] == "sessions" {
@@ -352,6 +352,7 @@ enum MockHub {
          {"id":"s8","title":"Compare Postgres backup tools: pgBackRest, Barman, WAL-G and plain pg_dump on a 40 GB database","kind":"chat","model":"openai/gpt-5.5","meta":{"doneAt":\(ago(7))},"updatedAt":\(ago(7))},
          {"id":"s12","title":"Why does the Sonarr import keep failing for anime batches with absolute numbering","kind":"chat","meta":{"doneAt":\(ago(8)),"seenAt":\(ago(9))},"updatedAt":\(ago(8))},
          {"id":"s13","title":"FSE paper: rewrite threats to validity","kind":"chat","model":"anthropic/claude-opus-5-5","updatedAt":\(ago(9))},
+         {"id":"sh1","title":"Lisbon flat shortlist","kind":"chat","updatedAt":\(ago(4))},
          {"id":"s4","title":"Trip to Lisbon","kind":"chat","pinned":true,"updatedAt":\(ago(30))},
          {"id":"s5","title":"Weekly plan","kind":"chat","updatedAt":\(ago(50))},
          {"id":"s14","title":"LeetCode 238 product except self in Python","kind":"chat","updatedAt":\(ago(52))},
@@ -365,7 +366,7 @@ enum MockHub {
          {"id":"a1","title":"Assistant","agent":"assistant","device":"local","meta":{"home":true},"updatedAt":\(ago(0.5))},
          {"id":"a2","title":"Plan the week around the FSE deadline","agent":"assistant","device":"local","updatedAt":\(ago(26))},
          {"id":"a3","title":"Evening check-in","agent":"assistant","device":"local","routineId":"r1","updatedAt":\(ago(20))},
-         {"id":"h1","title":"macOS AudioToolbox fuzzing, crash triage of the gmalloc run","agent":"security","cwd":"/Users/kai/fuzz/audiotoolbox","device":"d1","status":"running","updatedAt":\(ago(2))},
+         {"id":"h1","title":"macOS AudioToolbox fuzzing, crash triage of the gmalloc run","agent":"security","cwd":"/Users/kai/fuzz/audiotoolbox","device":"d1","status":"running","chat":{"security":true},"meta":{"lane":{"lane":"re","detected":["re","exploit"]}},"updatedAt":\(ago(2))},
          {"id":"h2","title":"Variant hunt: path traversal in the files route","agent":"security","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(40))},
          {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
          {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},

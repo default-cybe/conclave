@@ -284,6 +284,19 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSidebarDelegatedLight() throws {
         try page("sidebardelegated", "light", ["-sideMode", "chat", "-drawerGroupChat", "device", "-sideFolded", "chat:d:local"]) { $0.buttons["group-delegated"] }
     }
+    /// Shared with you, after Delegated work: Maya's chat, and Jon's invite with Accept and Decline.
+    @MainActor func testSharedChatsLight() throws {
+        try page("sharedchats", "light", ["-sideMode", "chat", "-drawerGroupChat", "device", "-sideFolded", "chat:d:local"]) { $0.buttons["Accept"] }
+    }
+    @MainActor func testSharedChatsDark() throws {
+        try page("sharedchats", "dark", ["-sideMode", "chat", "-drawerGroupChat", "device", "-sideFolded", "chat:d:local"]) { $0.buttons["Accept"] }
+    }
+    /// The people list of s1, the owner's view: Maya with access and earlier messages, Jon invited, Add people.
+    @MainActor func testParticipantsLight() throws { try page("participants", "light", ["-openChat", "s1", "-openPeople"]) { $0.buttons["people-add"] } }
+    @MainActor func testParticipantsDark() throws { try page("participants", "dark", ["-openChat", "s1", "-openPeople"]) { $0.buttons["people-add"] } }
+    /// A Security hunt: "Lane RE · also exploit" and "Live api.target.example 37/500" over the composer.
+    @MainActor func testSecurityLaneLight() throws { try page("securitylane", "light", ["-openChat", "h1"]) { $0.buttons["grant-chip"] } }
+    @MainActor func testSecurityLaneDark() throws { try page("securitylane", "dark", ["-openChat", "h1"]) { $0.buttons["grant-chip"] } }
     /// All conversations, Recent: Waiting on you, Running, Waiting for reset, Pinned, then by time; Imported last.
     @MainActor func testConversationsLight() throws {
         try page("conversations", "light", ["-openPage", "conversations", "-listGroup", "date", "-listArchived", "NO"]) { $0.buttons["conv-s3"] }

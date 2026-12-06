@@ -28,6 +28,12 @@ final class ChatModel {
     var notice: String?
     /// The Markdown /export made, for the share sheet.
     var exported: String?
+    /// The chat's people (GET participants), nil until read or for a session; "Just talk" posts human
+    /// words to them without an AI turn (web shared.tsx).
+    var people: [ChatParticipant]?
+    var justTalk = false
+    /// Anyone in it but its owner: the header's people pill and Just talk show.
+    var shared: Bool { !(people.map(SharedChats.shown) ?? []).isEmpty }
 
     /// Comments on diff lines, waiting in the tray over the composer (web lineComments.ts). Kept on
     /// this device per session, so leaving the chat keeps them.

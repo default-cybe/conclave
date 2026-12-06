@@ -36,7 +36,9 @@ extension ChatModel {
         sendError = nil
         lostFile = nil
         let loss = dropLost ? "drop" : nil
-        if busy {
+        // Just talk starts no turn, so it never waits behind one
+        let talk = shared && justTalk
+        if busy && !talk {
             let id = PendingQueue.newId()
             transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: "queue", at: nowMs()))
             let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: "queue", pendingId: id, attachmentLoss: loss))
@@ -46,7 +48,9 @@ extension ChatModel {
         }
         outgoing = Outgoing(text: text, files: files, known: Set(transcript.messages.map(\.id)))
         do {
-            let r = try await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, attachmentLoss: loss))
+            var input = SendInput(text: text, attachments: files.isEmpty ? nil : files, attachmentLoss: loss)
+            if talk { input.justTalk = true }
+            let r = try await client.send(sessionId, input)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             // the session was busy after all: the queue shows it
             if r.queued { outgoing = nil }

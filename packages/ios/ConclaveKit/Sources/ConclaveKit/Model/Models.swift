@@ -36,6 +36,8 @@ public struct Message: Sendable, Hashable, Codable, Identifiable {
     public var agent: String?
     /// Display label for asides, e.g. "Juror 2".
     public var author: String?
+    /// "account:<id>" of who wrote it, in a chat with more than one person.
+    public var sender: String?
     /// Groups messages of one jury, debate or review run.
     public var group: String?
     public var usage: Usage?
@@ -72,6 +74,7 @@ public struct Message: Sendable, Hashable, Codable, Identifiable {
             model: try c.opt(.model), agent: try c.opt(.agent), author: try c.opt(.author), group: try c.opt(.group),
             usage: try c.opt(.usage), stopReason: try c.opt(.stopReason), createdAt: try c.or(.createdAt, 0), meta: try c.opt(.meta)
         )
+        sender = try c.opt(.sender)
     }
 }
 

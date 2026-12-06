@@ -29,7 +29,9 @@ struct ChatView: View {
         let t = chat.transcript
         let m = Metrics(sizeClass)
         let session = hub.session(chat.sessionId)
-        let busy = chat.busy(session)
+        // in someone else's chat your turns run on your seat: its status is your Send and Stop
+        let busy = chat.busy(hub.isGuest(chat.sessionId) ? hub.seats[chat.sessionId] : session)
+        let owner = hub.sharedCards[chat.sessionId]?.owner
         let ends = SessionActions.turnEnds(t.messages)
         let lastEnd = t.messages.last { ends.contains($0.id) }?.id
         let lastUser = SessionActions.lastUser(t.messages)?.id
@@ -49,6 +51,7 @@ struct ChatView: View {
                 }
                 ForEach(t.messages) { msg in
                     MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
+                                sender: SharedChats.senderName(msg, meId: hub.me?.id, owner: owner),
                                 actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
                 }
                 // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
@@ -100,6 +103,8 @@ struct ChatView: View {
                     LocationBanner(hub: hub, session: session)
                     RepoBar(hub: hub, sessionId: chat.sessionId, title: session.title)
                 }
+                // Security mode: the lane and a live scope grant
+                if let session, session.chat?.security == true { SecurityChips(hub: hub, session: session) }
                 CommentTray(chat: chat, busy: busy)
                 ComposerView(chat: chat, hub: hub)
             }
@@ -155,6 +160,12 @@ struct ChatView: View {
                     }
                 }
             }
+            // the chat's people, opening the list (web PeopleControl); only once someone else is in it
+            if let session, chat.shared {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PeopleControl(chat: chat, hub: hub, session: session) { sheets.askLeave(session, then: opened ?? { _ in dismiss() }) }
+                }
+            }
             if let session {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -178,6 +189,12 @@ struct ChatView: View {
         }
         // opened, or a turn finished while open: it is seen (unread bold in the sidebar)
         .task(id: hub.session(chat.sessionId)?.meta?["doneAt"]?.number) { await hub.markSeen(chat.sessionId) }
+        // a chat's people, and your seat when it is someone else's chat (web useSharedChat)
+        .task(id: "\(chat.sessionId)|\(hub.peopleTick)") {
+            guard session?.isChat == true, let rows = try? await chat.client.chatParticipants(chat.sessionId) else { return }
+            chat.people = rows
+            if let seat = SharedChats.mine(rows, meId: hub.me?.id)?.seatId { await hub.loadSeat(chat.sessionId, seat) }
+        }
         // subagents and runs read again when one starts, works or ends
         .task(id: "\(chat.sessionId)|\(hub.childTick)|\(hub.workflowTick)") {
             if let c = try? await chat.client.children(chat.sessionId) { children = c }
@@ -299,6 +316,8 @@ private struct MessageView: View {
     let transcript: Transcript
     let client: ConclaveClient
     let fan: FanContext
+    /// Another person's name over their message in a shared chat; nil for your own.
+    var sender: String?
     var actions = MessageActions()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -318,6 +337,14 @@ private struct MessageView: View {
             let docs = message.content.compactMap { b -> MediaBlock? in if case .document(let m) = b { m } else { nil } }
             if !text.isEmpty || !images.isEmpty || !docs.isEmpty {
                 VStack(alignment: .trailing, spacing: 8) {
+                    // web PersonLine: who wrote it, over another person's words
+                    if let sender {
+                        HStack(spacing: 6) {
+                            PersonInitial(name: sender, size: 16)
+                            Text(sender).font(.sans(12, .medium)).foregroundStyle(Tone.fg2)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                     ForEach(Array(images.enumerated()), id: \.offset) { PictureView(media: $0.element, client: client) }
                     ForEach(Array(docs.enumerated()), id: \.offset) { DocumentCard(media: $0.element, client: client) }
                     if !text.isEmpty { UserBubble(text: text) }
