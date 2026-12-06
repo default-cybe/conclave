@@ -321,7 +321,7 @@ The owner sets them in Settings > Advanced > Workflows and subagents, or with
 started from a chat does not count against them. When a cap holds calls back,
 the run log says which one, once.
 
-The first start of 0.4.117 clears `concurrency` 16 and `hubMax` 64, the old
+The first start with adaptive limits clears `concurrency` 16 and `hubMax` 64, the old
 maximums, so the new meanings apply; any other value stays. Settings shows
 what it cleared, with Undo.
 

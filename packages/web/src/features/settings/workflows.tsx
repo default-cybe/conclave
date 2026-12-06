@@ -182,7 +182,7 @@ function SpeedGroup({ adaptive, data, error, reload }: { adaptive: boolean; data
   ];
   return (
     <Group title="Speed" help="Each plan pool or key learns how many requests it takes at once: up while it answers, down on a rate limit. Chats always go first.">
-      <SettingRow label="Adaptive limits" help={adaptive ? 'Limits learned per route, with the hub load guard and overflow.' : 'Fixed limits per route, as before 0.4.117.'}>
+      <SettingRow label="Adaptive limits" help={adaptive ? 'Limits learned per route, with the hub load guard and overflow.' : 'Fixed limits, as in 0.4.116: your old caps, else 8 per run, 6 per provider, 16 on the hub.'}>
         <OnOff checked={adaptive} onChange={(v) => void save({ workflows: { adaptive: v } })} label="Adaptive limits" size={mobile ? 'md' : 'sm'} />
       </SettingRow>
       {adaptive && (
