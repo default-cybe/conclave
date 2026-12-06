@@ -28,6 +28,8 @@ final class ChatModel {
     var notice: String?
     /// The Markdown /export made, for the share sheet.
     var exported: String?
+    /// ↑ in the empty box: ChatView asks "Edit this message?" for your last one.
+    @ObservationIgnored var editLast: (() -> Void)?
     /// The chat's people (GET participants), nil until read or for a session; "Just talk" posts human
     /// words to them without an AI turn (web shared.tsx).
     var people: [ChatParticipant]?

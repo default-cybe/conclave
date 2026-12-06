@@ -102,6 +102,12 @@ struct ChatView: View {
         }
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
+        // ↑ in the empty box asks to edit your last message (web ChatComposer editLast)
+        .onAppear { [chat] in
+            let edit = $editing
+            chat.editLast = { [chat] in edit.wrappedValue = SessionActions.lastUser(chat.transcript.messages) }
+        }
+        .background { copyCodeKey }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         // the bottom anchor on size changes kept pulling a scrollTo(id:) back to the end; off for `-scrollTo`
@@ -374,6 +380,20 @@ struct ChatView: View {
             }
         }
         return a
+    }
+
+    /// ⌘⇧C copies the newest reply's last code block (web ChatView keys).
+    private var copyCodeKey: some View {
+        Button("Copy last code block") { [chat] in
+            if let code = SessionActions.lastCode(chat.transcript.messages) {
+                copy(code)
+                chat.notice = "Copied the last code block."
+            } else {
+                chat.notice = "No code block to copy yet."
+            }
+        }
+        .keyboardShortcut("c", modifiers: [.command, .shift])
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func older() async {

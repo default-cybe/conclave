@@ -64,6 +64,17 @@ struct SessionActionsTests {
         #expect(SessionActions.copyText(m("u1", 1, .user, reminder, .text("my words"))) == "my words")
     }
 
+    @Test func lastCodeIsTheNewestReplysLastBlock() {
+        let list = [
+            m("a1", 1, .assistant, .text("```sh\nold\n```")),
+            m("a2", 2, .assistant, .text("one:\n```swift\nlet a = 1\n```\ntwo:\n```\nlet b = 2\n\n```")),
+            m("u1", 3, .user, .text("```\nmine\n```")),
+            m("a3", 4, .assistant, .text("no code here")),
+        ]
+        #expect(SessionActions.lastCode(list) == "let b = 2\n")
+        #expect(SessionActions.lastCode([list[3]]) == nil)
+    }
+
     @Test func forkPostsFromSeq() async throws {
         let hub = MockHub()
         hub.enqueue(#"{"id":"s2","title":"Fork"}"#)

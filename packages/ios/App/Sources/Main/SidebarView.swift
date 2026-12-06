@@ -462,12 +462,14 @@ struct SidebarView: View {
     }
 
     /// New in the open mode, with the person's defaults (HubModel.newSession); the haptic says it started.
-    private func newSession() {
+    /// `mode` and `incognito`: ⌘⇧O and ⌘⇧N start a chat from any mode (web ShortcutsSheet).
+    private func newSession(_ mode: StartMode? = nil, incognito: Bool = false) {
+        let mode = mode ?? start
         guard !creating else { return }
-        if start.inFolders { pickPlace = ("local", nil); picking = true; return }
+        if mode.inFolders { pickPlace = ("local", nil); picking = true; return }
         creating = true
         Task {
-            if let id = await hub.newSession(start) {
+            if let id = await hub.newSession(mode, incognito: incognito) {
                 selection = id
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             } else {
@@ -488,6 +490,8 @@ struct SidebarView: View {
             Button("Next chat ") { step(ids, 1) }.keyboardShortcut(.downArrow, modifiers: .command)
             Button("Settings") { page = .settings }.keyboardShortcut(",", modifiers: .command)
             Button("New session") { openNewChat() }.keyboardShortcut("n", modifiers: [.command, .option])
+            Button("New chat") { newSession(.chat) }.keyboardShortcut("o", modifiers: [.command, .shift])
+            Button("New incognito chat") { newSession(.chat, incognito: true) }.keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Filter") { searching = true; searchFocus = true }.keyboardShortcut("f", modifiers: .command)
             Button("Close") {
                 if searching { query = ""; searching = false } else if page != nil { page = nil }

@@ -9,6 +9,8 @@ struct ComposerField: UIViewRepresentable {
     let placeholder: String
     let onSend: () -> Void
     let onPasteImages: ([UIImage]) -> Void
+    /// ↑ in an empty box: edit your last message (web ChatComposer editLast).
+    var onUpEmpty: () -> Void = {}
     private static let maxHeight: CGFloat = 200
 
     func makeUIView(context: Context) -> Field {
@@ -40,6 +42,7 @@ struct ComposerField: UIViewRepresentable {
         v.placeholder.isHidden = !text.isEmpty
         v.onSend = onSend
         v.onPasteImages = onPasteImages
+        v.onUpEmpty = onUpEmpty
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: Field, context: Context) -> CGSize? {
@@ -64,6 +67,7 @@ struct ComposerField: UIViewRepresentable {
     final class Field: UITextView {
         var onSend: () -> Void = {}
         var onPasteImages: ([UIImage]) -> Void = { _ in }
+        var onUpEmpty: () -> Void = {}
         let placeholder = UILabel()
 
         override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -87,10 +91,15 @@ struct ComposerField: UIViewRepresentable {
             plain.wantsPriorityOverSystemBehavior = true
             cmd.wantsPriorityOverSystemBehavior = true
             // while composing CJK text Return confirms the word, not a send
-            return markedTextRange == nil ? [plain, cmd] : []
+            guard markedTextRange == nil else { return [] }
+            guard text.isEmpty else { return [plain, cmd] }
+            let up = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(upEmpty))
+            up.wantsPriorityOverSystemBehavior = true
+            return [plain, cmd, up]
         }
 
         @objc private func send() { onSend() }
+        @objc private func upEmpty() { onUpEmpty() }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }

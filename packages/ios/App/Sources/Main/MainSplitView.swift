@@ -21,13 +21,17 @@ struct MainSplitView: View {
     @AppStorage("sideMode") private var sideMode = "chat"
     /// Return in All conversations' filter: the Search page starts with those words.
     @State private var searchSeed = ""
+    /// ⌘\ shows or hides the sidebar on iPad.
+    @State private var visibility = NavigationSplitViewVisibility.automatic
+    @AppStorage("theme") private var theme = "system"
+    @Environment(\.colorScheme) private var scheme
 
     /// `chat`: the one a new window opens on.
     init(chat: String? = nil) { _selection = State(initialValue: chat) }
 
     var body: some View {
         if let hub = model.hub {
-            NavigationSplitView(preferredCompactColumn: $column) {
+            NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
                 SidebarView(hub: hub, selection: $selection, page: $page, canvasFile: $canvasFile)
             } detail: {
               HStack(spacing: 0) {
@@ -139,6 +143,7 @@ struct MainSplitView: View {
                 }
             }
             #endif
+            .background { keys }
             // chrome icons in fg-2 as the web's (no accent on the sidebar toggles); content sets signal where it means focus
             .tint(Tone.fg2)
             // the session menu's Side by side opens the page in this window
@@ -162,6 +167,24 @@ struct MainSplitView: View {
     }
 
     private var inspectorShown: Bool { showInspector && page == nil && selection != nil }
+
+    /// Web ShortcutsSheet keys of the frame: ⌘\ sidebar, ⌘⇧\ session panel, ⌘. theme. ⌘. is the
+    /// composer's Stop while a chat is open, so the theme key works on pages and Home only.
+    private var keys: some View {
+        Group {
+            Button("Show or hide the sidebar") {
+                visibility = visibility == .detailOnly ? .all : .detailOnly
+            }
+            .keyboardShortcut("\\", modifiers: .command)
+            Button("Session panel") { if selection != nil, page == nil { showInspector.toggle() } }
+                .keyboardShortcut("\\", modifiers: [.command, .shift])
+            if selection == nil || (page != nil && page != .split) {
+                Button("Toggle theme") { theme = scheme == .dark ? "light" : "dark" }
+                    .keyboardShortcut(".", modifiers: .command)
+            }
+        }
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
 
     private func open(_ id: String) {
         page = nil

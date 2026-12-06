@@ -62,7 +62,8 @@ struct ComposerView: View {
                     text: $chat.draft,
                     placeholder: talk ? "Message everyone, no AI reply" : busy ? "Reply, it will be sent when this one finishes" : "Reply",
                     onSend: { Task { await chat.send(busy: busy) } },
-                    onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) }
+                    onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) },
+                    onUpEmpty: { [chat] in if chat.files.isEmpty { chat.editLast?() } }
                 )
                 .padding(.horizontal, phone ? 16 : 14)
                 .padding(.top, 12)
