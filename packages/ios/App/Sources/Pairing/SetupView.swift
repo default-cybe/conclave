@@ -79,7 +79,7 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             KnotMark(size: 40).padding(.top, 24)
             Text("Welcome").font(.sans(34, .semibold)).tracking(-0.8).foregroundStyle(Tone.fg)
-            Text("Set up \(hubName) in three short steps. Settings changes any of it later.")
+            Text("Set up \(hubName) in a few short steps. Settings changes any of it later.")
                 .font(.sans(16)).foregroundStyle(Tone.fg2)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(Setup.steps.enumerated()), id: \.offset) { i, s in

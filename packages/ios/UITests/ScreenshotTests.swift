@@ -979,13 +979,10 @@ final class ScreenshotTests: XCTestCase {
         try shoot(dir, "\(prefix)-invite-light", "portrait", "light", ["-mockInvite", "-invite", "https://hub.mock.test/invite/k3x9"]) { $0.staticTexts["Join conclave"] }
     }
 
-    /// Inbox under All, scrolled to its end: the import offer card and From friends (Ria's request, Sam's share and notes, Maya's project invite).
+    /// Inbox under All: the import offer card and From friends (Ria's request, Sam's share and notes, Maya's project invite).
+    /// They sit above the approvals, so no scroll: two swipes put them off screen on iPhone (run 47671320187).
     @MainActor func testInboxFriendsLight() throws {
-        try page("inboxfriends", "light", ["-openPage", "inbox"]) { app in
-            let b = app.buttons["friend-accept-request:f1"]
-            if b.waitForExistence(timeout: 12) { app.swipeUp(); app.swipeUp() }
-            return b
-        }
+        try page("inboxfriends", "light", ["-openPage", "inbox"]) { $0.buttons["friend-accept-request:f1"] }
     }
 
     /// First-run setup over the mock hub: the Welcome screen, then the Hub step.
