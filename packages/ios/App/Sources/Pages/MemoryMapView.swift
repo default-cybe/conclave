@@ -5,7 +5,8 @@ import SwiftUI
 /// outline: the brain's areas, each opening to its items (8, then 20 more at a time); an item becomes the
 /// centre, its links grouped by label, and any of them can be the next centre. Rings: every item on one
 /// circle, grouped by kind, links drawn through the middle. Owner only: a member gets the hub's 403 as
-/// a line. The 3D view needs WebGL and stays on the web.
+/// a line. 3D: the web's Clusters view drawn with SceneKit. A time slider under every view steps back
+/// the items written after its handle.
 struct MemoryMapView: View {
     let hub: HubModel
     let back: () -> Void
@@ -18,6 +19,8 @@ struct MemoryMapView: View {
     @State private var center: Int?
     @State private var open: Set<String> = []
     @State private var shown: [String: Int] = [:]
+    /// Time: show memory as it was then (nil: everything).
+    @State private var cut: Int64?
 
     var body: some View {
         Page(title: "Memory map", sub: graph.map { "\($0.nodes.count) items, \($0.links.count) links" }) {
@@ -29,8 +32,13 @@ struct MemoryMapView: View {
                     EmptyLine(text: "No memory yet. Items show here once sessions save what they learn.")
                 } else {
                     // its own width, at the left edge: in a 260 frame it sat centred, indented from the page
-                    Segmented(options: [("tree", "Tree"), ("rings", "Rings")], selection: $mode).fixedSize()
-                    if mode == "rings" {
+                    Segmented(options: [("tree", "Tree"), ("rings", "Rings"), ("3d", "3D")], selection: $mode, id: "mapview").fixedSize()
+                    if let s = g.timeSpan { MemoryTimeScrubber(lo: s.lo, hi: s.hi, cut: $cut, existed: g.existed(cut)) }
+                    if mode == "3d" {
+                        holo(g)
+                        if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
+                        legend(g)
+                    } else if mode == "rings" {
                         rings(g)
                         if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
                         legend(g)
@@ -43,6 +51,16 @@ struct MemoryMapView: View {
             }
         }
         .task { await load() }
+    }
+
+    private func holo(_ g: MemoryGraph) -> some View {
+        MemoryHoloView(graph: g, cut: cut, picked: picked, colors: kindColor) { picked = $0 }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
+            .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+            .accessibilityLabel("Memory in 3D, \(g.existed(cut)) items")
+            .accessibilityIdentifier("memory-holo")
     }
 
     private func rings(_ g: MemoryGraph) -> some View {
@@ -66,6 +84,7 @@ struct MemoryMapView: View {
                 ForEach(g.nodes.indices, id: \.self) { i in
                     let n = g.nodes[i]
                     Circle().fill(kindColor(n.kind)).frame(width: dotSize(n), height: dotSize(n))
+                        .opacity(g.isAfter(i, cut) ? 0.15 : 1)
                         .overlay { if picked == i { Circle().stroke(Tone.fg, lineWidth: 2).frame(width: dotSize(n) + 6, height: dotSize(n) + 6) } }
                         .frame(width: 28, height: 28).contentShape(Rectangle())
                         .position(at(i))
@@ -119,6 +138,7 @@ struct MemoryMapView: View {
 
     /// Up to 8 items, then "N more" adds 20 at a time (MemoryGraphModel CAP_AREA, MORE_STEP).
     @ViewBuilder private func itemRows(_ g: MemoryGraph, _ items: [Int], key: String) -> some View {
+        let items = items.filter { !g.isAfter($0, cut) }
         let cap: Int = shown[key] ?? 8
         ForEach(items.prefix(cap), id: \.self) { i in
             let n = g.nodes[i]

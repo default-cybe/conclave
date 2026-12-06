@@ -146,8 +146,10 @@ public struct MemoryGraphNode: Sendable, Hashable, Decodable, Identifiable {
     public var sessionId: String?
     public var area = ""
     public var degree = 0
+    /// When it was written or last changed, epoch ms; nil for items with no date.
+    public var at: Int64?
 
-    private enum K: String, CodingKey { case id, kind, title, memoryId, sessionId, area, degree }
+    private enum K: String, CodingKey { case id, kind, title, memoryId, sessionId, area, degree, at }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -157,6 +159,7 @@ public struct MemoryGraphNode: Sendable, Hashable, Decodable, Identifiable {
         sessionId = try? c.opt(.sessionId)
         area = try c.or(.area, "")
         degree = try c.or(.degree, 0)
+        at = try? c.opt(.at)
     }
 }
 

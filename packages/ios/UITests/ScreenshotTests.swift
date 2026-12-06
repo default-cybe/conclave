@@ -524,6 +524,9 @@ final class ScreenshotTests: XCTestCase {
         }
     }
     @MainActor func testMemoryRingsLight() throws { try memoryMap("light", name: "memoryrings", view: "rings") }
+    /// The 3D map (SceneKit clusters) with its time slider.
+    @MainActor func testMemory3DLight() throws { try memoryMap("light", name: "memory3d", view: "3d") }
+    @MainActor func testMemory3DDark() throws { try memoryMap("dark", name: "memory3d", view: "3d") }
 
     /// Memory, then its Map button: the tree (or the rings, with `view`).
     @MainActor
