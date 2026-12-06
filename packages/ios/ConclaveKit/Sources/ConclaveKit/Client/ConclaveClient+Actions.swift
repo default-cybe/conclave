@@ -85,6 +85,10 @@ public struct MoveResult: Sendable, Hashable, Decodable {
     public var session: Session?
     /// offline, not-found or mismatch when not resolved.
     public var reason: String?
+    /// Not resolved: the closest folders, a remote to clone, and where Choose folder starts.
+    public var candidates: [FolderCandidate] = []
+    public var cloneUrl: String?
+    public var browseFrom: String?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,7 +96,10 @@ public struct MoveResult: Sendable, Hashable, Decodable {
         line = try c.or(.line, "")
         session = try c.opt(.session)
         reason = try c.opt(.reason)
+        candidates = (try? c.opt(.candidates)) ?? []
+        cloneUrl = try? c.opt(.cloneUrl)
+        browseFrom = try? c.opt(.browseFrom)
     }
 
-    private enum CodingKeys: String, CodingKey { case resolved, line, session, reason }
+    private enum CodingKeys: String, CodingKey { case resolved, line, session, reason, candidates, cloneUrl, browseFrom }
 }

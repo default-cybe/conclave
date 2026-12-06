@@ -629,6 +629,18 @@ final class ScreenshotTests: XCTestCase {
     /// The location banner above the composer: s3's computer is offline.
     @MainActor func testLocationLight() throws { try page("location", "light", ["-openChat", "s3", "-emptyComposer"]) { Self.text($0, "Run on MacBook") } }
     @MainActor func testLocationDark() throws { try page("location", "dark", ["-openChat", "s3", "-emptyComposer"]) { Self.text($0, "Run on MacBook") } }
+    /// Choose folder: the folder is missing, Look again finds none, the sheet lists the closest folders; one with another history offers Use once.
+    @MainActor func testFolderChooserLight() throws { try folderChooser("light") }
+    @MainActor func testFolderChooserDark() throws { try folderChooser("dark") }
+    @MainActor private func folderChooser(_ appearance: String) throws {
+        try page("folderchooser", appearance, ["-openChat", "s3", "-emptyComposer", "-folderMissing"]) { app in
+            let again = app.buttons["Look again"]
+            if again.waitForExistence(timeout: 12) { again.tap() }
+            let old = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "/srv/scripts-old")).firstMatch
+            if old.waitForExistence(timeout: 8) { old.tap() }
+            return app.buttons["Use and remember"]
+        }
+    }
     /// The conversation sheet, a tap on the chat's title.
     @MainActor func testFactsLight() throws { try page("facts", "light", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }
     @MainActor func testFactsDark() throws { try page("facts", "dark", ["-openChat", "s2", "-openFacts"]) { Self.text($0, "This conversation") } }

@@ -185,6 +185,8 @@ final class SessionSheets {
     var exported: ExportedText?
     /// The chat Move to Code is open for.
     var moving: Session?
+    /// Choose folder, after Run on found no folder on that device.
+    var choosing: FolderChoice?
     var addingNote = false
     var noteText = ""
     /// Schedule a meeting here: the session whose device and folder the form starts with.
@@ -339,7 +341,12 @@ final class SessionSheets {
         do {
             let r = try await hub.client.moveSession(id, device: device)
             if let s = r.session { hub.apply(.sessionUpdated(s)) }
-            if !r.resolved { error = r.line.isEmpty ? "It did not move." : r.line }
+            let name = hub.devices.first { $0.id == device }?.name ?? device
+            if let c = FolderChoice.after(r, sessionId: id, device: device, deviceName: name, cwd: hub.session(id)?.cwd ?? "") {
+                choosing = c
+            } else if !r.resolved {
+                error = r.line.isEmpty ? "It did not move." : r.line + (r.reason == "offline" ? " Moving needs the device online, to find the folder there." : "")
+            }
         } catch {
             self.error = Self.words(error)
         }
@@ -461,6 +468,12 @@ private struct SessionActionSheets: ViewModifier {
                 CheckpointsSheet(hub: hub, sessionId: s.text, sheets: sheets)
             }
             .sheet(item: $sheets.exported) { e in ShareSheet(items: [e.text]).presentationDetents([.medium, .large]) }
+            .sheet(item: $sheets.choosing) { c in
+                FolderBrowser(client: hub.client, device: c.device, start: c.browseFrom, choose: { _ in }, choice: c) { r in
+                    if let s = r.session { hub.apply(.sessionUpdated(s)) }
+                    if !r.line.isEmpty { sheets.notice = r.line }
+                }
+            }
             .sheet(item: $sheets.moving) { s in
                 MoveToCodeSheet(hub: hub, chat: s) { id in sheets.afterMove?(id) }
             }

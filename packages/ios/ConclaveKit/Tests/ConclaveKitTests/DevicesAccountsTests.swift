@@ -60,6 +60,20 @@ struct DevicesAccountsTests {
         #expect(Locations.cloneInto("/home/kai/code/", l) == "/home/kai/code/scripts")
     }
 
+    // web FolderChooser: a move that found no folder opens Choose folder with its candidates; offline does not
+    @Test func aMoveWithNoFolderOpensChooseFolder() throws {
+        let json = #"{"resolved":false,"reason":"not-found","line":"No folder.","candidates":[{"device":"d3","path":"/srv/scripts","level":"strong","via":"search","line":"Same history"}],"cloneUrl":"https://x/y.git","browseFrom":"/srv"}"#
+        let r = try JSONDecoder().decode(MoveResult.self, from: Data(json.utf8))
+        let c = try #require(FolderChoice.after(r, sessionId: "s3", device: "d3", deviceName: "NAS", cwd: "/root/scripts"))
+        #expect(c.candidates.map(\.path) == ["/srv/scripts"])
+        #expect(c.browseFrom == "/srv" && c.cloneUrl == "https://x/y.git" && c.line == "No folder.")
+        #expect(c.folderName == "scripts")
+        #expect(FolderChoice.levelWord("mismatch") == "different history")
+        let off = try JSONDecoder().decode(MoveResult.self, from: Data(#"{"resolved":false,"reason":"offline","line":"NAS is offline."}"#.utf8))
+        #expect(FolderChoice.after(off, sessionId: "s3", device: "d3", deviceName: "NAS") == nil)
+        #expect(off.candidates.isEmpty)
+    }
+
     @Test func renameSendsTheNameAndReadsTheDevice() async throws {
         let hub = MockHub()
         hub.enqueue(#"{"id":"mac-1","name":"Studio","online":true,"roots":[],"createdAt":1}"#)

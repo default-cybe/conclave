@@ -124,7 +124,106 @@ public enum Locations {
     }
 }
 
+/// One folder a move found, with how it compares with the old copy (core FolderCandidate).
+public struct FolderCandidate: Sendable, Hashable, Decodable {
+    public var path = ""
+    /// exact, strong, weak, none or mismatch.
+    public var level = "none"
+    /// "Same git history and remote as the arch-desktop copy".
+    public var line = ""
+
+    public init(path: String, level: String, line: String) {
+        self.path = path
+        self.level = level
+        self.line = line
+    }
+
+    private enum K: String, CodingKey { case path, level, line }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        path = try c.or(.path, "")
+        level = try c.or(.level, "none")
+        line = try c.or(.line, "")
+    }
+}
+
+/// POST /api/projects/identify: how one folder compares with the session's old copy.
+public struct FolderMatch: Sendable, Hashable, Decodable {
+    public var level = "none"
+    public var line = ""
+
+    private enum K: String, CodingKey { case level, line }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        level = try c.or(.level, "none")
+        line = try c.or(.line, "")
+    }
+}
+
+/// What Choose folder opens with (web FolderChooser ChooserRequest): from the banner, or from a move that found no folder.
+public struct FolderChoice: Sendable, Hashable, Identifiable {
+    public var sessionId: String
+    public var device: String
+    public var deviceName: String
+    /// Why it opened: the hub's line ("No folder like ~/x on homelab.").
+    public var line: String?
+    public var candidates: [FolderCandidate] = []
+    public var cloneUrl: String?
+    public var browseFrom: String?
+    /// Pick where to clone, not a folder to use.
+    public var clone = false
+    public var projectName: String?
+    public var cwd = ""
+    public var id: String { "\(sessionId):\(device):\(clone)" }
+
+    public init(sessionId: String, device: String, deviceName: String, line: String? = nil, candidates: [FolderCandidate] = [], cloneUrl: String? = nil, browseFrom: String? = nil, clone: Bool = false, projectName: String? = nil, cwd: String = "") {
+        self.sessionId = sessionId
+        self.device = device
+        self.deviceName = deviceName
+        self.line = line
+        self.candidates = candidates
+        self.cloneUrl = cloneUrl
+        self.browseFrom = browseFrom
+        self.clone = clone
+        self.projectName = projectName
+        self.cwd = cwd
+    }
+
+    /// The banner's Choose folder or Clone here.
+    public init(_ l: SessionLocation, clone: Bool) {
+        self.init(sessionId: l.sessionId, device: l.device, deviceName: l.deviceName.isEmpty ? l.device : l.deviceName, line: l.line, cloneUrl: l.cloneUrl, browseFrom: l.browseFrom, clone: clone, projectName: l.projectName, cwd: l.cwd)
+    }
+
+    /// A move that found no folder opens the chooser; offline does not (nothing to browse) and a resolved one is done.
+    public static func after(_ r: MoveResult, sessionId: String, device: String, deviceName: String, cwd: String = "") -> FolderChoice? {
+        guard !r.resolved, r.reason != "offline" else { return nil }
+        return FolderChoice(sessionId: sessionId, device: device, deviceName: deviceName, line: r.line.isEmpty ? nil : r.line, candidates: r.candidates, cloneUrl: r.cloneUrl, browseFrom: r.browseFrom, cwd: cwd)
+    }
+
+    /// The project's folder name: the hub's project name, else the last part of the old folder.
+    public var folderName: String {
+        if let p = projectName, !p.isEmpty { return p }
+        return cwd.split(separator: "/").last.map(String.init) ?? "project"
+    }
+
+    /// The level as a word (web LEVEL_WORD).
+    public static func levelWord(_ level: String) -> String {
+        switch level {
+        case "exact": "exact match"
+        case "strong": "strong match"
+        case "weak": "name only"
+        case "mismatch": "different history"
+        default: "no match"
+        }
+    }
+}
+
 extension ConclaveClient {
+    /// POST /api/projects/identify: the line under the path in Choose folder.
+    public func identifyFolder(device: String, path: String, sessionId: String) async throws -> FolderMatch {
+        try await send("POST", ["api", "projects", "identify"], JSONValue.object(["device": .string(device), "path": .string(path), "sessionId": .string(sessionId)]))
+    }
+
     public func sessionLocation(_ id: String, refresh: Bool = false) async throws -> SessionLocation {
         try await get(["api", "sessions", id, "location"], query: [("refresh", refresh ? "1" : nil)])
     }

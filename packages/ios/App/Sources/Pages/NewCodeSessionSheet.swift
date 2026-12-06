@@ -179,24 +179,35 @@ struct FolderBrowser: View {
     let device: String
     let start: String?
     let choose: (String) -> Void
+    /// Choose folder for a session (web FolderChooser): closest folders, how each compares, and the move itself.
+    var choice: FolderChoice?
+    /// After a move that worked (choice only).
+    var moved: ((MoveResult) -> Void)?
     /// Nil until the start is known: the device does not expand "~", so the hub resolves it first.
     @State private var path: String?
     @State private var entries: [FileEntry]?
     @State private var error: String?
     @State private var hidden = false
     @State private var tick = 0
+    @State private var match: FolderMatch?
+    @State private var checking = false
+    @State private var mismatch: String?
+    @State private var busy: String?
+    @State private var failed: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("Choose a folder").font(.sans(18, .semibold)).foregroundStyle(Tone.fg)
+                    Text(title).font(.sans(18, .semibold)).foregroundStyle(Tone.fg)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button("Cancel") { dismiss() }.buttonStyle(CVButton(look: .quiet))
                 }
+                if let choice { chooserTop(choice) }
                 if let path { crumbBar(path) }
+                if let choice, !choice.clone { matchLine }
                 if let error {
                     ErrorBox(message: error) { tick += 1 }
                 } else if let entries {
@@ -225,13 +236,17 @@ struct FolderBrowser: View {
                 }
                 Button(hidden ? "Hide dot folders" : "Show hidden") { hidden.toggle() }
                     .buttonStyle(CVButton(look: .quiet))
-                Button("Use this folder") {
-                    if let path { choose(path) }
-                    dismiss()
+                if let choice {
+                    chooserButtons(choice)
+                } else {
+                    Button("Use this folder") {
+                        if let path { choose(path) }
+                        dismiss()
+                    }
+                    .buttonStyle(CVButton(look: .solid, height: 40, full: true))
+                    .disabled(path == nil)
+                    .accessibilityIdentifier("folder-use")
                 }
-                .buttonStyle(CVButton(look: .solid, height: 40, full: true))
-                .disabled(path == nil)
-                .accessibilityIdentifier("folder-use")
             }
             .padding(24)
             .frame(maxWidth: 560)
@@ -239,6 +254,126 @@ struct FolderBrowser: View {
         }
         .background(Tone.bg.ignoresSafeArea())
         .task(id: "\(path ?? "")\n\(tick)") { await load() }
+        .task(id: "identify \(path ?? "")") { await identify() }
+    }
+
+    private var title: String {
+        guard let c = choice else { return "Choose a folder" }
+        return c.clone ? "Clone \(c.folderName) on \(c.deviceName)" : "Choose the folder on \(c.deviceName)"
+    }
+
+    @ViewBuilder private func chooserTop(_ c: FolderChoice) -> some View {
+        let into = c.clone ? "Pick the folder to clone into. The copy goes in \(FolderWords.join(path ?? "~", c.folderName))." : nil
+        Text(into ?? c.line ?? "Pick the folder this session should use on \(c.deviceName).")
+            .font(.sans(13.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+        if !c.clone, !c.candidates.isEmpty {
+            CardSection(title: "Closest folders") {
+                ForEach(c.candidates, id: \.path) { cand in candidateRow(cand) }
+            }
+        }
+    }
+
+    private func candidateRow(_ c: FolderCandidate) -> some View {
+        Button { path = c.path } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.path).font(.mono(13)).foregroundStyle(Tone.fg).lineLimit(1).truncationMode(.middle)
+                    Text(c.line).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Text(FolderChoice.levelWord(c.level)).font(.sans(12, .medium)).foregroundStyle(Self.levelTone(c.level))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(path == c.path ? Tone.hover : Color.clear)
+        }
+        .buttonStyle(QuietPress(radius: 0))
+    }
+
+    private var matchLine: some View {
+        let differs = mismatch != nil || match?.level == "mismatch"
+        let words = mismatch ?? match?.line ?? (checking ? "Checking this folder" : "")
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(words).font(.sans(13.5)).foregroundStyle(differs ? Tone.warn : Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let m = match { Text(FolderChoice.levelWord(m.level)).font(.sans(12, .medium)).foregroundStyle(Self.levelTone(m.level)) }
+        }
+        .frame(minHeight: 20)
+        .accessibilityElement(children: .combine)
+    }
+
+    static func levelTone(_ level: String) -> Color {
+        switch level {
+        case "exact", "strong": Tone.ok
+        case "mismatch": Tone.warn
+        default: Tone.fg3
+        }
+    }
+
+    /// Web FolderChooser footer: Use once / Use and remember for another history, Clone here to clone,
+    /// else Use this folder, Clone here (with a remote) and Continue without files.
+    @ViewBuilder private func chooserButtons(_ c: FolderChoice) -> some View {
+        if let failed { Text(failed).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true) }
+        let differs = mismatch != nil || match?.level == "mismatch"
+        VStack(spacing: 8) {
+            if differs {
+                chooserButton("Use and remember", look: .solid, busyWord: "Saving") { await act(c, ["cwd": .string(path ?? ""), "allowMismatch": .bool(true), "remember": .bool(true)]) }
+                chooserButton("Use once", look: .outline, busyWord: "Moving") { await act(c, ["cwd": .string(path ?? ""), "allowMismatch": .bool(true)]) }
+            } else if c.clone {
+                chooserButton("Clone here", look: .solid, busyWord: "Cloning") { await clone(c) }.disabled(c.cloneUrl == nil)
+            } else {
+                chooserButton("Use this folder", look: .solid, busyWord: "Moving") { await act(c, ["cwd": .string(path ?? "")]) }
+                if c.cloneUrl != nil { chooserButton("Clone here", look: .outline, busyWord: "Cloning") { await clone(c) } }
+                chooserButton("Continue without files", look: .quiet, busyWord: "Moving") { await act(c, ["withoutFiles": .bool(true)]) }
+            }
+        }
+        .disabled(path == nil || busy != nil)
+    }
+
+    private func chooserButton(_ label: String, look: CVButton.Look, busyWord: String, _ run: @escaping () async -> Void) -> some View {
+        Button(busy == label ? busyWord : label) {
+            busy = label
+            Task { await run(); busy = nil }
+        }
+        .buttonStyle(CVButton(look: look, height: 40, full: true))
+    }
+
+    private func clone(_ c: FolderChoice) async {
+        guard let url = c.cloneUrl else { return }
+        await act(c, ["clone": .object(["url": .string(url), "into": .string(FolderWords.join(path ?? "~", c.folderName))])])
+    }
+
+    /// POST move with the folder; another history keeps the sheet open with Use once and Use and remember.
+    private func act(_ c: FolderChoice, _ extra: JSONObject) async {
+        failed = nil
+        var input: JSONObject = ["device": .string(c.device)]
+        input.merge(extra) { _, new in new }
+        do {
+            let r = try await client.moveSession(c.sessionId, input)
+            if r.resolved {
+                moved?(r)
+                dismiss()
+            } else if r.reason == "mismatch" {
+                mismatch = r.line.isEmpty ? "This folder has another git history." : r.line
+            } else {
+                failed = r.line.isEmpty ? "It did not move." : r.line
+            }
+        } catch {
+            failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// How the folder compares with the old copy, a moment after the owner stops moving (choice only).
+    private func identify() async {
+        match = nil
+        mismatch = nil
+        guard let c = choice, !c.clone, let path else { return }
+        checking = true
+        defer { checking = false }
+        try? await Task.sleep(for: .milliseconds(250))
+        if Task.isCancelled { return }
+        let m = try? await client.identifyFolder(device: c.device, path: path, sessionId: c.sessionId)
+        if !Task.isCancelled { match = m }
     }
 
     private func crumbBar(_ path: String) -> some View {

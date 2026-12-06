@@ -123,6 +123,14 @@ enum MockHub {
             return (200, #"{"hubVersion":"0.4.116","devices":[{"deviceId":"d1","current":"0.4.101","target":"0.4.116","mode":"self","behind":true}]}"#)
         }
         if path.hasPrefix("/api/devices/"), path.hasSuffix("/update") { return (200, #"{"deviceId":"d1","target":"0.4.116","mode":"self","behind":true,"state":"sent","message":"Updating to 0.4.116."}"#) }
+        // Choose folder: a device's folders, and how one compares with the old copy (-folderMissing)
+        if path.hasPrefix("/api/devices/"), path.hasSuffix("/files") {
+            return (200, #"[{"name":"scripts","path":"/srv/scripts","type":"dir"},{"name":"scripts-old","path":"/srv/scripts-old","type":"dir"},{"name":"media","path":"/srv/media","type":"dir"}]"#)
+        }
+        if path == "/api/projects/identify" {
+            let at = body.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            return (200, at.contains("old") ? #"{"level":"mismatch","line":"Same name, another git history than the MacBook copy"}"# : #"{"level":"strong","line":"Same git history and remote as the MacBook copy"}"#)
+        }
         if path.hasPrefix("/api/devices/"), path.hasSuffix("/folders") {
             return (200, #"{"device":"d1","deviceName":"MacBook Pro","online":true,"locations":[{"projectId":"p1","projectName":"capstone","device":"d1","path":"/Users/kai/code/capstone","via":"same-path","pinned":false},{"projectId":"p2","projectName":"fse-paper","device":"d1","path":"/Users/kai/papers/fse","via":"pinned","pinned":true}],"prefixes":[{"id":"pp1","fromDevice":"local","fromPrefix":"/home/kai/code","toDevice":"d1","toPrefix":"/Users/kai/code","confirmations":3,"createdAt":1}],"suggestions":[{"id":"sg1","projectId":"p3","projectName":"homelab","fromDevice":"local","fromPath":"/root/scripts","toDevice":"d1","toPath":"/Users/kai/homelab","reason":"From an imported Claude Code session"}],"syncthing":{"available":true,"folders":[],"line":"3 folders, all up to date"}}"#)
         }
@@ -362,8 +370,15 @@ enum MockHub {
         if path == "/api/agents" { return (200, agents) }
         // the location banner: s3's computer is offline and the MacBook has the folder; every other session is fine
         if p.count == 4, p[1] == "sessions", p[3] == "location" {
+            if p[2] == "s3", ProcessInfo.processInfo.arguments.contains("-folderMissing") {
+                return (200, #"{"sessionId":"s3","device":"d3","deviceName":"NAS","online":true,"cwd":"/root/scripts","exists":true,"projectName":"scripts","state":"missing","line":"The folder /root/scripts is not on NAS.","history":[],"cloneUrl":"https://github.com/kai/scripts.git","browseFrom":"/srv"}"#)
+            }
             if p[2] == "s3" { return (200, #"{"sessionId":"s3","device":"d3","deviceName":"homelab","online":false,"cwd":"/root/scripts","state":"offline","line":"homelab is offline. The MacBook has /root/scripts too.","history":[],"suggestion":{"device":"d1","deviceName":"MacBook","cwd":"~/scripts","via":"syncthing","level":"exact"}}"#) }
             return (200, #"{"sessionId":"\#(p[2])","device":"local","deviceName":"conclave","online":true,"cwd":"","state":"ok","history":[]}"#)
+        }
+        // a move that finds no folder: Choose folder opens with the closest ones
+        if p.count == 4, p[1] == "sessions", p[3] == "move" {
+            return (200, #"{"resolved":false,"reason":"not-found","line":"No folder like /root/scripts on NAS.","candidates":[{"device":"d3","path":"/srv/scripts","level":"strong","via":"search","line":"Same git history and remote as the MacBook copy"},{"device":"d3","path":"/srv/scripts-old","level":"mismatch","via":"search","line":"Same name, another git history"}],"cloneUrl":"https://github.com/kai/scripts.git","browseFrom":"/srv"}"#)
         }
         // the agent editor: saving answers with the saved file, as the hub does
         if p.count == 3, p[0] == "api", p[1] == "agents" {

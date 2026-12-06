@@ -13,7 +13,7 @@ struct LocationBanner: View {
     @State private var note: String?
     @State private var picking = false
     /// Choose folder: browse the device; clone: the folder picked is where the copy goes.
-    @State private var chooser: (clone: Bool, start: String?)?
+    @State private var choice: FolderChoice?
     /// States set aside (Wait, Continue, Hide), kept while the app runs.
     @AppStorage("location.hidden") private var hiddenRaw = ""
 
@@ -30,18 +30,11 @@ struct LocationBanner: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: { Text("Conclave looks for this session's folder there: the same path, a pinned folder, Syncthing, a learned path pair, then a search.") }
-                .sheet(isPresented: Binding(get: { chooser != nil }, set: { if !$0 { chooser = nil } })) {
-                    if let c = chooser {
-                        FolderBrowser(client: hub.client, device: session.device, start: c.start) { path in
-                            guard let l = location else { return }
-                            Task {
-                                if c.clone, let url = l.cloneUrl {
-                                    await move(["device": .string(session.device), "clone": .object(["url": .string(url), "into": .string(Locations.cloneInto(path, l))])], .cloneHere, label: "Cloning")
-                                } else {
-                                    await move(["device": .string(session.device), "cwd": .string(path), "remember": .bool(true)], .chooseFolder)
-                                }
-                            }
-                        }
+                .sheet(item: $choice) { c in
+                    FolderBrowser(client: hub.client, device: c.device, start: c.browseFrom, choose: { _ in }, choice: c) { r in
+                        if let s = r.session { hub.apply(.sessionUpdated(s)) }
+                        note = r.line.isEmpty ? "Moved." : r.line
+                        Task { await load() }
                     }
                 }
         }
@@ -84,8 +77,8 @@ struct LocationBanner: View {
         case .runOnSuggestion: if let s = l.suggestion { Task { await move(["device": .string(s.device)], a) } }
         case .runOnOther: picking = true
         case .wait, .proceed, .hide: hiddenRaw = (Array(hidden) + [Locations.hiddenKey(l)]).suffix(100).joined(separator: "\n")
-        case .chooseFolder: chooser = (false, l.browseFrom)
-        case .cloneHere: chooser = (true, l.browseFrom)
+        case .chooseFolder: choice = FolderChoice(l, clone: false)
+        case .cloneHere: choice = FolderChoice(l, clone: true)
         case .continueWithoutFiles: Task { await move(["device": .string(session.device), "withoutFiles": .bool(true)], a) }
         case .lookAgain: Task { await move(["device": .string(session.device)], a, label: "Looking") }
         case .checkAgain: Task { busy = "Checking"; await load(refresh: true); busy = nil }
@@ -104,6 +97,10 @@ struct LocationBanner: View {
         do {
             let r = try await hub.client.moveSession(session.id, input)
             if r.resolved, let s = r.session { hub.apply(.sessionUpdated(s)) }
+            // no folder found there: Choose folder opens with what the move found (web moveSessionTo)
+            let device = input["device"]?.string ?? session.device
+            let name = hub.devices.first { $0.id == device }?.name ?? device
+            choice = FolderChoice.after(r, sessionId: session.id, device: device, deviceName: name, cwd: session.cwd)
             note = r.resolved ? (r.line.isEmpty ? "Moved." : r.line)
                 : r.reason == "offline" ? [r.line, "Moving needs the device online, to find the folder there."].filter { !$0.isEmpty }.joined(separator: " ")
                 : r.line.isEmpty ? "No folder found there. Choose one." : r.line
