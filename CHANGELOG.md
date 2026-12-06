@@ -7,6 +7,19 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Changed
+
+- Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
+- Updates from Jash: files open in a viewer made for their type. Markdown is rendered with a Rendered/Source switch, JSON is pretty-printed, CSV and TSV show as a table, and code and text files are highlighted by extension with line numbers, Wrap and Copy. Android renders markdown files with Show source, and opens a PDF shared as bytes in its viewer.
+- Updates from Jash: every code and text block has a Wrap button next to Copy. Prose (plain text, markdown, an email or a letter) wraps by default and code scrolls; the choice is remembered per kind (this browser, or DataStore on Android). Wrapped long strings break anywhere. On Android, tool output boxes have the Wrap button too.
+- Updates from Jash: opening a Canvas file no longer folds the app sidebar. The block library's toggle has its own icon and says "Show blocks" or "Hide blocks", so it no longer looks like the sidebar button.
+
+### Fixed
+
+- Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
+
 ## [0.4.116] - 2026-11-28
 
 ### Fixed

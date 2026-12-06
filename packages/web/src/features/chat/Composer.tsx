@@ -55,6 +55,7 @@ import { FolderChip } from '@/features/home/Where';
 import { CODE_AGENT, customAgent, modeOf } from '@/features/home/start';
 import { useModeOn } from '@/features/home/modes';
 import { COMPOSE_EVENT, downloadExport, type ComposeDetail } from './util';
+import { announceSent } from './window';
 import { compactChat, rewindLast } from '@/features/conversation/actions';
 import { readDesign } from '@conclave/core/session/design-directions';
 import { sessionRepo } from '@/lib/github';
@@ -298,6 +299,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     setText('');
     setFiles([]);
     const input = { text: value, ...(sharedChat && justTalk ? { justTalk: true } : {}), attachments: attachments.length ? attachments : undefined };
+    // the transcript jumps to what you sent and follows the reply, even when you had scrolled up
+    announceSent(session.id);
     // while a turn runs (or waits on you) the message shows at once in the log, Queued, until its turn takes it (Pending.tsx)
     const r = busy && (running || waitingOnYou) ? await sendQueued(session.id, { ...input, whenBusy: busy }) : await attempt(() => api().send(session.id, { ...input, whenBusy: busy }));
     setSending(false);
