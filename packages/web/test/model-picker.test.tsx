@@ -750,3 +750,66 @@ describe('the list, clicked and keyed', () => {
     }
   });
 });
+
+describe('the list edges (Jash #7: no row or heading cut flat at the edge)', () => {
+  test('the fades follow the scroll: none at rest with nothing below, the foot with more below, both in the middle, the top only at the end', async () => {
+    const v = await mount({ value: 'anthropic/claude-sonnet-5-5' });
+    try {
+      const list = v.host.querySelector('[role="listbox"]') as HTMLElement;
+      const classes = () => list.className.split(/\s+/);
+      // linkedom lays nothing out: stand in a 300px box over 1000px of rows
+      let top = 0;
+      let height = 300;
+      Object.defineProperty(list, 'scrollTop', { configurable: true, get: () => top, set: (n: number) => (top = n) });
+      Object.defineProperty(list, 'clientHeight', { configurable: true, get: () => 300 });
+      Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => height });
+      const scrollTo = async (n: number) =>
+        v.act(async () => {
+          top = n;
+          list.dispatchEvent(new win.Event('scroll'));
+        });
+      await scrollTo(0);
+      expect(classes()).not.toContain('fade-t');
+      expect(classes()).not.toContain('fade-b');
+      height = 1000;
+      await scrollTo(0);
+      expect(classes()).toContain('fade-b');
+      expect(classes()).not.toContain('fade-t');
+      await scrollTo(350);
+      expect(classes()).toContain('fade-t');
+      expect(classes()).toContain('fade-b');
+      await scrollTo(700);
+      expect(classes()).toContain('fade-t');
+      expect(classes()).not.toContain('fade-b');
+      // room under the last row, off the corners and the arrow
+      expect(classes()).toContain('pb-3');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('maker headings stick to the top on the surface, the same height as the fade line under them; family ones scroll by', async () => {
+    const v = await mount({});
+    try {
+      const heads = [...v.host.querySelectorAll('[data-head]')] as HTMLElement[];
+      expect(heads.map((h) => h.getAttribute('data-head'))).toContain('Anthropic, key set');
+      for (const h of heads) expect(h.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'top-0', 'bg-raise', 'h-8', 'phone:h-9']));
+      const line = v.host.querySelector('.fade-line') as HTMLElement;
+      expect(line.className.split(/\s+/)).toEqual(expect.arrayContaining(['top-8', 'phone:top-9']));
+      for (const f of v.host.querySelectorAll('[data-family]')) expect(f.className).not.toContain('sticky');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test("CLIProxyAPI's dated Haiku 4.5 and the key's Haiku 4.5 are one row, the plan a route behind it", async () => {
+    const { mergeModelGroups } = await import('@conclave/core/providers/merge');
+    const models = mergeModelGroups(
+      [group('anthropic', [model('anthropic', 'claude-haiku-4-5', 'Claude Haiku 4.5')]), group('cliproxy', [model('cliproxy', 'claude-haiku-4-5-20251001', 'Claude Haiku 4.5')])],
+      (m) => (m.startsWith('claude') ? [{ provider: 'cliproxy', kind: 'subscription' }, { provider: 'anthropic', kind: 'api' }] : undefined),
+    );
+    const rows = allRows(buildPicker(input({ models, sessions: {} }))).filter((r) => rowName(r).includes('Haiku'));
+    expect(rows.map((r) => r.ref)).toEqual(['anthropic/claude-haiku-4-5']);
+    expect(rows[0].routes?.map((x) => x.ref)).toEqual(['anthropic/claude-haiku-4-5', 'cliproxy/claude-haiku-4-5-20251001']);
+  });
+});

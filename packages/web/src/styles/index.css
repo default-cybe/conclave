@@ -563,6 +563,32 @@
   }
 }
 
+/* soft scroll edges (useScrollEdges): a list with more below fades out at its foot instead of cutting a row in half */
+.fade-b {
+  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+}
+
+/* with more above (fade-t), rows fade in under the sticky heading rather than end on a hard line: a zero-height line stuck at the heading's foot */
+.fade-line {
+  position: sticky;
+  z-index: 3;
+  height: 0;
+  pointer-events: none;
+}
+.fade-line::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 14px;
+  background: var(--bg-raise);
+  mask-image: linear-gradient(to bottom, black, transparent);
+  opacity: 0;
+}
+.fade-t .fade-line::after {
+  opacity: 1;
+}
+
 @utility pb-safe {
   padding-bottom: var(--safe-b);
 }

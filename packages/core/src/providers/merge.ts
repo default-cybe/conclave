@@ -13,9 +13,12 @@
  * The same model is the same normalized id (modelKey): an account prefix
  * ("neu/claude-opus-5-5" on CLIProxyAPI) or a gateway's vendor prefix
  * ("anthropic/claude-opus-5-5" on OpenRouter) and case do not count, and
- * "4.5" reads as "4-5". A dated snapshot or a "-latest" id stays its own
- * model. Harnesses are other engines and local models run on the owner's
- * machines: both are left alone.
+ * "4.5" reads as "4-5". A "-latest" id stays its own model. A dated
+ * snapshot stays its own too, unless it is the only snapshot listed of a
+ * model also listed undated (CLIProxyAPI's claude-haiku-4-5-20251001 next
+ * to the key's claude-haiku-4-5): then it is that model. Harnesses are
+ * other engines and local models run on the owner's machines: both are
+ * left alone.
  */
 import type { ModelEntry, ModelGroup } from '../client';
 import { bareModel } from '../accounts/policy';
@@ -46,6 +49,9 @@ export function routeWords(steps: RouteStep[], vendor: string, opts: { member?: 
 const LOCAL = new Set(['ollama', 'lmstudio']);
 /** A vendor's own provider: it serves a bare id before a gateway does (registry searchBare). */
 const HOME: Record<string, string> = { anthropic: 'anthropic', openai: 'openai', gemini: 'google', zai: 'zai' };
+
+/** A dated snapshot's suffix ("-20251001"). */
+const DATED = /-\d{8}$/;
 
 /** What makes two entries the same model: the id without account or vendor prefix, lower case, "4.5" as "4-5". */
 export function modelKey(id: string): string {
@@ -92,17 +98,26 @@ export function mergeModelGroups(groups: ModelGroup[], routeOf: (model: string) 
       clusters.set(key, list);
     }
   }
+  // a lone dated snapshot joins its undated model; two snapshots of one model are two models and stay apart
+  const dated = [...clusters.keys()].filter((k) => DATED.test(k));
+  for (const k of dated) {
+    const base = k.replace(DATED, '');
+    const host = clusters.get(base);
+    if (!host || dated.filter((d) => d.replace(DATED, '') === base).length > 1) continue;
+    host.push(...clusters.get(k)!);
+    clusters.delete(k);
+  }
   const marks = new Map<string, Partial<ModelEntry>>();
   for (const spots of clusters.values()) {
     // the bare id the order and the registry know: an entry's own id without a slash, else the first one's without its prefix
-    const id = spots.find((s) => !s.m.id.includes('/'))?.m.id ?? bareModel(spots[0].m.id);
+    const id = spots.find((s) => !s.m.id.includes('/') && !DATED.test(s.m.id))?.m.id ?? spots.find((s) => !s.m.id.includes('/'))?.m.id ?? bareModel(spots[0].m.id);
     const vendor = vendorOfModel(id);
     const listedVendor = vendor ? undefined : opts.vendorOf?.(id);
     // a provider that does not list the bare id never gets the call (the registry's serves())
     const bareOn = (p: string) => spots.find((s) => s.provider === p && s.m.id === id);
     const all = vendor ? routeOf(id) : undefined;
     const steps = (all ?? []).filter((s) => usable.has(s.provider) && bareOn(s.provider));
-    const rank = (s: Spot) => [usable.has(s.provider) ? 0 : 1, vendor && HOME[vendor] === s.provider ? 0 : 1, s.m.id.includes('/') ? 1 : 0, s.at];
+    const rank = (s: Spot) => [usable.has(s.provider) ? 0 : 1, vendor && HOME[vendor] === s.provider ? 0 : 1, s.m.id.includes('/') || DATED.test(s.m.id) ? 1 : 0, s.at];
     const byRank = (a: Spot, b: Spot) => {
       const x = rank(a);
       const y = rank(b);
@@ -114,7 +129,7 @@ export function mergeModelGroups(groups: ModelGroup[], routeOf: (model: string) 
     // a ref that names a route of its own: one plan's prefix, or a provider outside the order (a ref on a provider in it
     // still follows the order, registry routed()). Only usable ones: a choice that cannot answer is no choice
     const inOrder = new Set((all ?? []).map((s) => s.provider));
-    const choices = others.filter((s) => usable.has(s.provider) && !s.m.unavailable && (s.m.id.includes('/') || !inOrder.has(s.provider))).map((s) => s.m.ref);
+    const choices = others.filter((s) => usable.has(s.provider) && !s.m.unavailable && (s.m.id.includes('/') || !inOrder.has(s.provider) || !bareOn(s.provider))).map((s) => s.m.ref);
     const mark: Partial<ModelEntry> = {
       ...(steps.length && vendor ? { via: routeWords(steps, vendor, opts) } : {}),
       ...(others.length ? { refs: [keep.m.ref, ...others.map((s) => s.m.ref)] } : {}),

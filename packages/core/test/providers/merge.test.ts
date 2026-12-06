@@ -131,6 +131,15 @@ describe('mergeModelGroups', () => {
     expect(shownRef(out, 'cliproxy/claude-opus-5-5')).toBe('cliproxy/claude-opus-5-5');
     expect(shownRef(out, 'claude-code/opus')).toBe('claude-code/opus');
   });
+
+  test("CLIProxyAPI's lone dated Haiku 4.5 is the key's Haiku 4.5: one row, the plan a choice behind it; two snapshots stay two", () => {
+    const out = mergeModelGroups([group('anthropic', ['claude-haiku-4-5', 'claude-opus-4-5']), group('cliproxy', ['claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101', 'claude-opus-4-5-20250101'], { type: 'openai' })], order([plan, key]));
+    expect(entry(out, 'cliproxy/claude-haiku-4-5-20251001')).toMatchObject({ sameAs: 'anthropic/claude-haiku-4-5' });
+    // the plan does not list the bare id, so the key answers it; the dated copy is the way to pick the plan
+    expect(entry(out, 'anthropic/claude-haiku-4-5')).toMatchObject({ via: 'API key', choices: ['cliproxy/claude-haiku-4-5-20251001'] });
+    expect(shown(out).filter((r) => r.includes('haiku'))).toEqual(['anthropic/claude-haiku-4-5']);
+    expect(shown(out).filter((r) => r.includes('opus'))).toEqual(['anthropic/claude-opus-4-5', 'cliproxy/claude-opus-4-5-20251101', 'cliproxy/claude-opus-4-5-20250101']);
+  });
 });
 
 describe('the hub as the owner has it', () => {
