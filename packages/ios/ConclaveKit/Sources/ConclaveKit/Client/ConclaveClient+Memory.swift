@@ -27,6 +27,11 @@ extension ConclaveClient {
         try await get(["api", "usage"], query: [("from", from.map { String($0) }), ("to", to.map { String($0) }), ("tzOffset", tzOffset.map(String.init))])
     }
 
+    /// The newest calls, newest first (the hub caps `limit` at 1000).
+    public func usageRecent(limit: Int = 1000) async throws -> [UsageRecord] {
+        try await get(["api", "usage", "recent"], query: [("limit", String(limit))])
+    }
+
     /// The stored plan and key limits.
     public func limits() async throws -> [LimitState] { try await get(["api", "limits"]) }
 

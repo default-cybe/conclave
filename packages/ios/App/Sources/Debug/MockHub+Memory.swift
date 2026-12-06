@@ -21,6 +21,7 @@ extension MockHub {
             for (k, v) in input { n[k] = v }
             return (200, memoryJSON(n))
         case ("GET", "/api/usage"): return (200, memoryUsage)
+        case ("GET", "/api/usage/recent"): return (200, memoryRecent)
         case ("GET", "/api/limits"), ("POST", "/api/limits/refresh"): return (200, memoryLimits)
         default: break
         }
@@ -98,9 +99,35 @@ extension MockHub {
                 ["key": "chatgpt-pro", "costUsd": 0, "apiValueUsd": 121.0, "calls": 402],
                 ["key": "zai-key", "costUsd": 12.4, "apiValueUsd": 12.4, "calls": 228],
             ],
+            "bySource": [
+                ["key": "api", "costUsd": 9.1, "apiValueUsd": 301.5, "calls": 702, "inputTokens": 21_000_000, "outputTokens": 1_200_000],
+                ["key": "chat", "costUsd": 3.3, "apiValueUsd": 118.0, "calls": 380, "inputTokens": 9_600_000, "outputTokens": 610_000],
+                ["key": "claude-code", "costUsd": 0, "apiValueUsd": 64.2, "calls": 140, "inputTokens": 7_600_000, "outputTokens": 330_000],
+                ["key": "starter", "costUsd": 0, "apiValueUsd": 2.5, "calls": 18, "inputTokens": 200_000, "outputTokens": 10_000],
+            ],
+            "byPurpose": [
+                ["key": "turn", "costUsd": 10.2, "apiValueUsd": 420.0, "calls": 980, "inputTokens": 33_000_000, "outputTokens": 1_900_000],
+                ["key": "jury", "costUsd": 1.4, "apiValueUsd": 38.0, "calls": 90, "inputTokens": 3_100_000, "outputTokens": 160_000],
+                ["key": "debate", "costUsd": 0.5, "apiValueUsd": 14.0, "calls": 30, "inputTokens": 1_100_000, "outputTokens": 50_000],
+                ["key": "title", "costUsd": 0.1, "apiValueUsd": 3.2, "calls": 120, "inputTokens": 150_000, "outputTokens": 9_000],
+                ["key": "compaction", "costUsd": 0.2, "apiValueUsd": 11.0, "calls": 20, "inputTokens": 1_050_000, "outputTokens": 31_000],
+            ],
             "cacheHitRate": 0.82, "cacheSavingsUsd": 96.4,
         ]
         return memoryJSON(summary)
+    }
+
+    /// 14 days of calls from three providers, newest first, for the Recap.
+    private static var memoryRecent: String {
+        var rows: [[String: Any]] = []
+        for h in stride(from: 0.0, to: 14 * 24, by: 1.5) {
+            let i = Int(h)
+            let provider = ["anthropic", "anthropic", "openai", "zai"][i % 4]
+            let worth = provider == "zai" ? 0.05 : 0.2 + Double(i % 9) * 0.11
+            rows.append(["id": "u\(i)", "ts": memoryAgo(h), "source": "api", "provider": provider, "model": "m",
+                         "costUsd": provider == "zai" ? worth : 0, "apiValueUsd": worth])
+        }
+        return memoryJSON(rows)
     }
 }
 #endif

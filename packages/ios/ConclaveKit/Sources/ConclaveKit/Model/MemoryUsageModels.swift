@@ -199,6 +199,9 @@ public struct UsageSummary: Sendable, Hashable, Codable {
     public var byModel: [UsageBucket] = []
     /// By account (models.accounts id); "" for calls no account served.
     public var byAccount: [UsageBucket] = []
+    /// By source (api, chat, gateway, starter, claude-code...) and by purpose (turn, jury, title...).
+    public var bySource: [UsageBucket] = []
+    public var byPurpose: [UsageBucket] = []
     /// Fraction of input tokens served from cache.
     public var cacheHitRate: Double = 0
     public var cacheSavingsUsd: Double = 0
@@ -222,6 +225,8 @@ public struct UsageSummary: Sendable, Hashable, Codable {
         byDay = (try? c.or(.byDay, [UsageBucket]())) ?? []
         byModel = (try? c.or(.byModel, [UsageBucket]())) ?? []
         byAccount = (try? c.or(.byAccount, [UsageBucket]())) ?? []
+        bySource = (try? c.or(.bySource, [UsageBucket]())) ?? []
+        byPurpose = (try? c.or(.byPurpose, [UsageBucket]())) ?? []
         cacheHitRate = (try? c.or(.cacheHitRate, 0.0)) ?? 0
         cacheSavingsUsd = (try? c.or(.cacheSavingsUsd, 0.0)) ?? 0
         savedUsd = try? c.opt(.savedUsd)

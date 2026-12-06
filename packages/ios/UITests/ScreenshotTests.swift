@@ -170,6 +170,11 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMemoryDark() throws { try page("memory", "dark", ["-openPage", "memory"]) { Self.text($0, "The owner prefers pnpm") } }
     @MainActor func testUsageLight() throws { try page("usage", "light", ["-openPage", "usage"]) { Self.text($0, "Claude Max 20x") } }
     @MainActor func testUsageDark() throws { try page("usage", "dark", ["-openPage", "usage"]) { Self.text($0, "Claude Max 20x") } }
+    /// The 14-day recap: spend and requests stacked per provider.
+    @MainActor func testUsageRecapLight() throws { try usageAt("usagerecap", "light", "Last 14 days") }
+    @MainActor func testUsageRecapDark() throws { try usageAt("usagerecap", "dark", "Last 14 days") }
+    /// By source, By purpose and Automatic switches at the page's end.
+    @MainActor func testUsageBreakdownLight() throws { try usageAt("usagebreakdown", "light", "Automatic switches") }
     @MainActor func testBoardLight() throws { try page("board", "light", ["-openPage", "tasks"]) { Self.text($0, "Ship iPad search") } }
     @MainActor func testBoardDark() throws { try page("board", "dark", ["-openPage", "tasks"]) { Self.text($0, "Ship iPad search") } }
     /// A task open: title, status, description, fields, its session, Start and Review with a model.
@@ -582,6 +587,17 @@ final class ScreenshotTests: XCTestCase {
             let next = app.buttons["Next"]
             if next.waitForExistence(timeout: 4) { next.tap() }
             return Self.text(app, "A private path") // the "Taken out" header label is uppercased
+        }
+    }
+
+    /// Usage scrolled until `text` is on screen.
+    @MainActor
+    private func usageAt(_ name: String, _ appearance: String, _ text: String) throws {
+        try page(name, appearance, ["-openPage", "usage"]) { app in
+            let row = Self.text(app, text)
+            _ = Self.text(app, "Claude Max 20x").waitForExistence(timeout: 12)
+            for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp() }
+            return row
         }
     }
 
