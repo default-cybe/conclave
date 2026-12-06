@@ -131,7 +131,8 @@ export function windowPace(w: LimitWindow, now: number): { elapsed?: number; ful
   const kind = w.kind ?? windowKind(w.name);
   if (elapsed < 0.1 || used < 20 || used >= 100 || kind === 'rate' || kind === 'budget' || kind === 'extra') return { elapsed };
   const fullAt = start + ((now - start) * 100) / used;
-  return fullAt < w.resetsAt ? { elapsed, fullAt } : { elapsed };
+  // an even pace drifts a few seconds either way: a run-out within 2% of the window before the reset says nothing new
+  return fullAt < w.resetsAt - w.windowMs * 0.02 ? { elapsed, fullAt } : { elapsed };
 }
 
 /** The fullest window that limits this model on an account, from the windows a row shows. */

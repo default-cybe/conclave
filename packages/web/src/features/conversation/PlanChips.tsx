@@ -40,7 +40,7 @@ export function useChatFamilies(session: Session | undefined, model: string | un
   const running = session?.model ?? model;
   return useMemo(() => {
     if (!running) return [];
-    const kids = session ? Object.values(sessions).filter((s) => s.parentId === session.id && ACTIVE.has(s.status)).map((s) => ({ model: s.model, role: 'agent' as const })) : [];
+    const kids = session ? Object.values(sessions).filter((s) => s.parentId === session.id && ACTIVE.has(s.status)).map((s) => ({ model: s.model, role: 'agent' as const, meta: s.meta })) : [];
     const list = [{ model: running, role: 'chat' as const }, ...kids];
     const fams = chatFamilies(list, session?.meta, agentModel ?? hubDefault, status, now);
     const chat = fams.flatMap((f) => f.uses).find((u) => u.role === 'chat');

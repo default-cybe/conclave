@@ -37,6 +37,18 @@ describe('chat limits per family (#418)', () => {
     expect(chipWords(f, T, NOW)).toMatchObject({ text: 'neu · 5h 42%', short: '5h 42%', tone: 'neutral', pct: 42 });
   });
 
+  test('the plan the hub keeps the session on wins over the order, while it can take the call', () => {
+    const s = status([plan('a', 'anthropic', 'neu', [w('5h', 42, NOW + 2 * H)]), plan('b', 'anthropic', 'neu-2', [w('5h', 81, NOW + 2 * H)])]);
+    const bound = { boundAccount: { model: 'cliproxy/claude-opus-5-5', account: 'b' } };
+    const fam = (meta?: Record<string, unknown>) => chatFamilies([{ model: 'cliproxy/claude-opus-5-5', role: 'chat' }], meta, undefined, s, NOW)[0];
+    expect(fam().tight?.a.id).toBe('a');
+    expect(fam(bound).tight?.a.id).toBe('b');
+    // bound for another model, or the bound plan is out: the order decides
+    expect(fam({ boundAccount: { model: 'cliproxy/claude-sonnet-5-5', account: 'b' } }).tight?.a.id).toBe('a');
+    s.accounts[1].state = 'limited';
+    expect(fam(bound).tight?.a.id).toBe('a');
+  });
+
   test('a job on another family adds its own chip; families not used do not show', () => {
     const s = status([plan('a', 'anthropic', 'neu', [w('5h', 42, NOW + 2 * H)]), plan('g', 'openai', 'gpt', [w('5h', 10, NOW + 2 * H)]), plan('z', 'zai', 'glm', [w('5h', 99, NOW + 2 * H)], { models: [{ id: 'glm-5', name: 'GLM-5', vendor: 'zai' }] })]);
     expect(chat(s, [{ model: 'cliproxy/gpt-6.1-sol', role: 'agent' }]).map((f) => f.vendor)).toEqual(['anthropic', 'openai']);

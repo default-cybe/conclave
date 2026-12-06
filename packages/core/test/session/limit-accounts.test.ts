@@ -16,6 +16,7 @@ import type { CliproxyCredentialFacts } from '../../src/accounts/service';
 import { handleLimit, limitFallback, nextAccount, resumeAfterReset, switchBack, switchBackModel } from '../../src/session/limits';
 import { completeText } from '../../src/session/stream';
 import { runSubagent } from '../../src/engine/subagent';
+import { sharedSessionView } from '../../src/people/shared-chats';
 import { ProviderError } from '../../src/providers/types';
 import type { Message, TextBlock } from '../../src/types';
 import type { MemberPlanEntry, MemberPlans } from '../../src/people/plans';
@@ -132,6 +133,11 @@ describe('a pinned plan at its limit moves to the next plan, same model', () => 
     await runner.enqueue({ text: 'again' });
     await Promise.race([runner.waitIdle(), Bun.sleep(15_000)]);
     expect(calls).toEqual(['backup-gpt/gpt-6-sol']);
+    // the plan it ran on is kept on the session, so the chat's limits show that plan; a member sees no owner's plan
+    const bound = { model: 'cliproxy/backup-gpt/gpt-6-sol', account: accountsOf(engine)!.accountFor('cliproxy', 'backup-gpt/gpt-6-sol') };
+    expect(bound.account).toBeTruthy();
+    expect(engine.getSession(s.id)!.meta?.boundAccount).toEqual(bound);
+    expect(sharedSessionView(engine.getSession(s.id)!, 'acc_alice').meta?.boundAccount).toBeUndefined();
   }, 30_000);
 
   test('a paused or limited next plan is skipped', async () => {

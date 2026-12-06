@@ -195,7 +195,11 @@ const globTest = (glob: string, s: string) => new RegExp(`^${glob.trim().split('
 export function sessionPlan(model: string | undefined, meta: Record<string, unknown> | undefined, defaultModel: string | undefined, status: Pick<AccountsStatus, 'accounts' | 'routes'> | undefined, now = Date.now()): SessionPlan | undefined {
   const here = model && status ? routeOf(model, status, now) : undefined;
   if (!model || !status || !here) return undefined;
-  const { current, pinned, ordered, ready } = here;
+  const { pinned, ordered, ready } = here;
+  // the plan the hub keeps the session on (meta.boundAccount, its sticky pick) while it can still take the call; else the order's first ready
+  const bound = meta?.boundAccount as { model?: string; account?: string } | undefined;
+  const held = !pinned && bound?.model === model ? ordered.find((a) => a.id === bound.account && ready(a)) : undefined;
+  const current = held ?? here.current;
   const lf = meta?.limitFallback as { from?: string; to?: string } | undefined;
   const ls = meta?.limitSwitch as { from?: string; to?: string } | undefined;
   // the plan it left: the one a prefix or key names, else (a bare ref, the owner's usual pick) the first plan in the order not ready for it, else the first
@@ -241,7 +245,7 @@ export interface ChatFamily {
  * the chat's model, the models of the agents it started, and each one's next
  * ready plan, in that order. A model no plan or key stands behind adds nothing.
  */
-export function chatFamilies(models: Array<{ model: string; role: 'chat' | 'agent' | 'next' }>, meta: Record<string, unknown> | undefined, defaultModel: string | undefined, status: Pick<AccountsStatus, 'accounts' | 'routes'> | undefined, now = Date.now()): ChatFamily[] {
+export function chatFamilies(models: Array<{ model: string; role: 'chat' | 'agent' | 'next'; /** An agent's own session meta (its bound plan). */ meta?: Record<string, unknown> }>, meta: Record<string, unknown> | undefined, defaultModel: string | undefined, status: Pick<AccountsStatus, 'accounts' | 'routes'> | undefined, now = Date.now()): ChatFamily[] {
   const fams = new Map<string, ChatFamily>();
   const add = (u: PlanUse) => {
     const f = fams.get(u.a.vendor) ?? { vendor: u.a.vendor, vendorName: u.a.vendorName, uses: [] };
@@ -252,7 +256,7 @@ export function chatFamilies(models: Array<{ model: string; role: 'chat' | 'agen
     else if ((u.window?.usedPercent ?? -1) > (same.window?.usedPercent ?? -1)) Object.assign(same, { model: u.model, window: u.window, ready: u.ready, next: u.next });
   };
   for (const m of models) {
-    const plan = sessionPlan(m.model, m.role === 'chat' ? meta : undefined, defaultModel, status, now);
+    const plan = sessionPlan(m.model, m.role === 'chat' ? meta : m.meta, defaultModel, status, now);
     if (!plan?.current) continue;
     const bare = bareId(m.model);
     const tight = (a: AccountDto) => tightestWindow(rowWindows(a), bare);

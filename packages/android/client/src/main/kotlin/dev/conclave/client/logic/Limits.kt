@@ -80,7 +80,8 @@ object Limits {
         val kind = kindOf(w)
         if (elapsed < 0.1 || used < 20 || used >= 100 || kind == "rate" || kind == "budget" || kind == "extra") return Pace(elapsed)
         val fullAt = start + (now - start).toDouble() * 100 / used
-        return if (fullAt < resets) Pace(elapsed, fullAt.toLong()) else Pace(elapsed)
+        // an even pace drifts a few seconds either way: a run-out within 2% of the window before the reset says nothing new
+        return if (fullAt < resets - ms * 0.02) Pace(elapsed, fullAt.toLong()) else Pace(elapsed)
     }
 
     /** The fullest window that limits this model, from the windows a row shows. */

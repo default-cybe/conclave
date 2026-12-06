@@ -41,6 +41,22 @@ export function forgetFallbackNotice(sessionId: string): void {
   fallbackNoted.delete(sessionId);
 }
 
+/**
+ * The plan or key the session's own model last ran on (meta.boundAccount), so
+ * the chat's limits show the plan the hub keeps it on (accounts accountFor's
+ * sticky pick), not only the order's first. Written when it changes; the
+ * owner's sessions only, a member never sees an owner's account id.
+ */
+function keepBound(engine: Engine, sessionId: string, modelRef: string, account: string): void {
+  const s = engine.repos.sessions.get(sessionId);
+  if (!s || s.model !== modelRef) return;
+  const was = s.meta?.boundAccount as { model?: string; account?: string } | undefined;
+  if (was?.model === modelRef && was.account === account) return;
+  engine.patchMeta(sessionId, { boundAccount: { model: modelRef, account } });
+  const next = engine.repos.sessions.get(sessionId);
+  if (next) engine.bus.emit({ type: 'session.updated', session: next });
+}
+
 /** Post a fallback notice unless one already named this destination for the session. */
 function fallbackNotice(engine: Engine, sessionId: string | undefined, dest: string, text: string): void {
   if (!sessionId) return;
@@ -402,6 +418,7 @@ async function streamCall(
       final.usage.costUsd = costUsd;
       settleBudget?.(costUsd);
       const account = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+      if (account && session && !member) keepBound(engine, session.id, modelRef, account);
       // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
       const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
       const row = engine.usage.record({

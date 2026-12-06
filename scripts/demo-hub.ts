@@ -1085,6 +1085,22 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // (j) a calendar, and two focus blocks the assistant proposed for tomorrow, waiting on Today
   const calendar = await seedCalendar(api, sessionState);
 
+  // (k) limits for Usage and the chat's chips (#417, #418): a $50 budget on the Anthropic key the chats run on,
+  // and two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour limit and ChatGPT at its weekly one
+  await api.updateAccount('api-anthropic', { budget: { usd: 50, period: 'month' } }).catch((err) => console.error(`demo: no budget (${(err as Error).message})`));
+  const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
+  const at = Date.now();
+  const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: at + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: at - 60_000 });
+  accountsOf(engine)?.setCliproxy({
+    provider: 'cliproxy',
+    management: true,
+    refreshedAt: at,
+    credentials: [
+      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: at - 60_000 },
+      { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: at + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: at - 60_000 },
+    ],
+  });
+
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));
   await api.addMcpServer('github', { command: 'github-mcp-server', args: ['stdio'], enabled: false }).catch((err) => console.error(`demo: no github MCP server (${(err as Error).message})`));
