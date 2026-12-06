@@ -56,6 +56,134 @@ public enum Providers {
 
     public static func addable(_ rows: [String]) -> [KeyProvider] { keyed.filter { !rows.contains($0.id) } }
 
+    // MARK: the whole Providers page (web settings/providers.tsx)
+
+    /// Providers that need no key, on the owner's machines (web PROVIDERS signIn "none").
+    public static let keyless: [KeyProvider] = [
+        KeyProvider(id: "ollama", name: "Ollama", description: "Local models on your machines", keyPrefix: nil),
+        KeyProvider(id: "lmstudio", name: "LM Studio", description: "Local models through LM Studio", keyPrefix: nil),
+    ]
+    public static var catalog: [KeyProvider] { keyed + keyless }
+
+    /// The API host, for the Base URL placeholder (web PROVIDERS host).
+    public static let hosts: [String: String] = [
+        "anthropic": "api.anthropic.com", "openai": "api.openai.com", "zai": "api.z.ai", "google": "generativelanguage.googleapis.com",
+        "openrouter": "openrouter.ai", "deepseek": "api.deepseek.com", "moonshot": "api.moonshot.ai", "ollama": "localhost:11434",
+        "mistral": "api.mistral.ai", "groq": "api.groq.com", "xai": "api.x.ai", "lmstudio": "localhost:1234", "qwen": "dashscope-intl.aliyuncs.com",
+    ]
+
+    /// A coding agent used as the engine of a session, with its own login (web HARNESS_LOGINS).
+    public struct Harness: Sendable, Hashable, Identifiable {
+        public let id: String
+        public let name: String
+        public let plan: String
+        public let cli: String
+    }
+    public static let harness: [Harness] = [
+        Harness(id: "claude-code", name: "Claude Code", plan: "Claude Max", cli: "claude"),
+        Harness(id: "codex", name: "Codex", plan: "ChatGPT Pro", cli: "codex"),
+        Harness(id: "gemini-cli", name: "Gemini CLI", plan: "Google account", cli: "gemini"),
+        Harness(id: "opencode", name: "OpenCode", plan: "Z.ai GLM Coding plan", cli: "opencode"),
+    ]
+
+    /// One providers.<id> entry of the hub config.
+    public struct Cfg: Sendable, Hashable {
+        public var type: String?
+        public var name: String?
+        public var baseUrl: String?
+        public var apiKeyEnv: String?
+        public var models: [String] = []
+        public var enabled = true
+        public var subscription: String?
+
+        public init(_ v: JSONValue?) {
+            type = v?["type"]?.string
+            name = v?["name"]?.string
+            baseUrl = v?["baseUrl"]?.string
+            apiKeyEnv = v?["apiKeyEnv"]?.string
+            if case .array(let a)? = v?["models"] { models = a.compactMap(\.string) }
+            enabled = v?["enabled"]?.bool ?? true
+            subscription = v?["subscription"]?.string
+        }
+    }
+
+    /// config.providers as entries; a null entry (removed) is left out.
+    public static func configs(_ config: JSONValue?) -> [String: Cfg] {
+        guard case .object(let o)? = config?["providers"] else { return [:] }
+        var out: [String: Cfg] = [:]
+        for (k, v) in o { if case .object = v { out[k] = Cfg(v) } }
+        return out
+    }
+
+    /// The engines section: each harness not configured, or configured as acp.
+    public static func harnessRows(_ cfg: [String: Cfg]) -> [Harness] {
+        harness.filter { cfg[$0.id] == nil || cfg[$0.id]?.type == "acp" }
+    }
+
+    /// The API key rows (web ProvidersSection keyed): catalog providers in config, with a key, or just
+    /// added, in catalog order; then custom entries (not catalog, not a harness, not acp), sorted.
+    public static func rows(_ cfg: [String: Cfg], keys: Set<String>, added: [String] = []) -> [String] {
+        let ids = catalog.map(\.id).filter { id in (cfg[id] != nil && cfg[id]?.type != "acp") || keys.contains(id) || added.contains(id) }
+        let known = Set(catalog.map(\.id) + harness.map(\.id))
+        let extra = cfg.filter { $0.value.type != "acp" && !known.contains($0.key) }.map(\.key).sorted()
+        return ids + extra
+    }
+
+    /// The row's name: the catalog's, else the config's, else the id.
+    public static func label(_ id: String, _ cfg: Cfg?) -> String { catalog.first { $0.id == id }?.name ?? cfg?.name ?? id }
+
+    /// A custom provider's config id from its name (web customProviderId).
+    public static func customId(_ name: String, taken: [String]) -> String {
+        var stem = name.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+        stem = String(stem.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(40))
+        while stem.hasSuffix("-") { stem.removeLast() }
+        if stem.isEmpty { stem = "custom" }
+        let used = Set(taken + catalog.map(\.id) + harness.map(\.id) + ["cliproxy"])
+        if !used.contains(stem) { return stem }
+        var i = 2
+        while used.contains("\(stem)-\(i)") { i += 1 }
+        return "\(stem)-\(i)"
+    }
+
+    /// Why the custom provider form cannot look for models yet (web customProviderProblem).
+    public static func customProblem(name: String, baseUrl: String) -> String? {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a name." }
+        guard let u = URL(string: baseUrl.trimmingCharacters(in: .whitespaces)), let s = u.scheme, u.host?.isEmpty == false else {
+            return "Enter the base URL, like https://api.example.com/v1."
+        }
+        if s != "http" && s != "https" { return "The base URL must start with http:// or https://." }
+        return nil
+    }
+
+    public static func probeBody(type: String, baseUrl: String, apiKey: String?, model: String? = nil) -> JSONValue {
+        var b: [String: JSONValue] = ["type": .string(type), "baseUrl": .string(baseUrl.trimmingCharacters(in: .whitespaces))]
+        if let k = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty { b["apiKey"] = .string(k) }
+        if let model { b["model"] = .string(model) }
+        return .object(b)
+    }
+
+    /// The models list to save for a provider: every model on means all of them, so [] (new ones show on their own).
+    public static func modelsToSave(_ next: [String], of ids: [String]) -> [String] {
+        next.count == ids.count && ids.allSatisfy(next.contains) ? [] : next
+    }
+}
+
+/// POST /api/providers/probe.
+public struct ProviderProbe: Sendable, Hashable, Decodable {
+    public var ok = false
+    public var models: [String] = []
+    public var detail: String?
+    private enum K: String, CodingKey { case ok, models, detail }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        ok = try c.or(.ok, false)
+        models = (try? c.or(.models, [String]())) ?? []
+        detail = try c.opt(.detail)
+    }
+}
+
+extension Providers {
+
     /// "Works, 7 models, 212 ms", "Rejected, 401" or "Not set" (web ProviderResultWords), and whether it worked.
     public static func testWords(_ r: ProviderTestResult) -> (String, Bool) {
         if r.ok {

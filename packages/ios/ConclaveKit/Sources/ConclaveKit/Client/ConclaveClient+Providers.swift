@@ -18,7 +18,32 @@ extension ConclaveClient {
         return r["secrets"] ?? .null
     }
 
+    /// POST /api/providers/probe: the models a custom endpoint lists (no paid request).
+    public func probeProvider(type: String, baseUrl: String, apiKey: String?) async throws -> ProviderProbe {
+        try await send("POST", ["api", "providers", "probe"], Providers.probeBody(type: type, baseUrl: baseUrl, apiKey: apiKey))
+    }
+
+    /// POST /api/providers/probe-model: one tiny real request to one model on that endpoint.
+    public func probeProviderModel(type: String, baseUrl: String, apiKey: String?, model: String) async throws -> ProviderTestResult {
+        try await send("POST", ["api", "providers", "probe-model"], Providers.probeBody(type: type, baseUrl: baseUrl, apiKey: apiKey, model: model))
+    }
+
+    /// POST /api/models/refresh: every source asked again; `failed` names the ones that did not answer.
+    public func refreshModels() async throws -> JSONValue { try await call("POST", ["api", "models", "refresh"]) }
+
     public func subscriptions() async throws -> SubscriptionsStatus { try await get(["api", "subscriptions"]) }
+
+    /// PUT /api/subscriptions: mode, and for external the address and keys (empty keeps a saved key).
+    public func setSubscriptions(mode: String, url: String? = nil, key: String? = nil, managementKey: String? = nil) async throws -> SubscriptionsStatus {
+        var b: [String: JSONValue] = ["mode": .string(mode)]
+        if let url { b["url"] = .string(url) }
+        if let key, !key.isEmpty { b["key"] = .string(key) }
+        if let managementKey, !managementKey.isEmpty { b["managementKey"] = .string(managementKey) }
+        return try await send("PUT", ["api", "subscriptions"], JSONValue.object(b))
+    }
+
+    /// POST /api/subscriptions/update: install the pinned CLIProxyAPI.
+    public func updateSubscriptions() async throws -> SubscriptionsStatus { try await call("POST", ["api", "subscriptions", "update"]) }
 
     public func startBuiltinSubscriptions() async throws -> SubscriptionsStatus {
         try await send("PUT", ["api", "subscriptions"], JSONValue.object(["mode": .string("builtin")]))

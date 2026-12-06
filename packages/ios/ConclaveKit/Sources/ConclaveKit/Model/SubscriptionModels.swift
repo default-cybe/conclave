@@ -85,6 +85,47 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
     public var managementNote: String?
     public var providers: [SubscriptionProvider] = []
     public var accounts: [SubscriptionAccount] = []
+    /// Models per account: account "" is the main set, "neu" a second account whose ids start with neu/.
+    public var models: [ModelGroup] = []
+    /// builtin: the program in use; managed means the hub downloaded it, verified that its SHA-256 matched.
+    public var binary: Binary?
+    /// The version this hub build installs, and its repo.
+    public var pinned: Pinned?
+    /// builtin with an older managed program: Update installs this version.
+    public var updateVersion: String?
+    /// external: where it is, and whether a client key and a management key are saved.
+    public var external: External?
+    /// An existing providers.cliproxy entry on another computer: the external form starts from it.
+    public var suggested: External?
+
+    public struct ModelGroup: Sendable, Hashable, Decodable {
+        public struct Model: Sendable, Hashable, Decodable { public var id: String; public var ref: String; public var name: String }
+        public var account = ""
+        public var label = ""
+        public var models: [Model] = []
+        private enum K: String, CodingKey { case account, label, models }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            account = try c.or(.account, "")
+            label = try c.or(.label, "")
+            models = (try? c.or(.models, [Model]())) ?? []
+        }
+    }
+    public struct Binary: Sendable, Hashable, Decodable { public var path: String; public var managed: Bool?; public var verified: Bool? }
+    public struct Pinned: Sendable, Hashable, Decodable { public var version: String; public var repo: String }
+    public struct External: Sendable, Hashable, Decodable {
+        public var url = ""
+        public var key = false
+        public var managementKey = false
+        private enum K: String, CodingKey { case url, key, managementKey }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            url = try c.or(.url, "")
+            key = try c.or(.key, false)
+            managementKey = try c.or(.managementKey, false)
+        }
+    }
+    private struct Update: Decodable { var version: String }
 
     public init(mode: String = "off", state: String = "off", management: Bool = false, providers: [SubscriptionProvider] = [], accounts: [SubscriptionAccount] = []) {
         self.mode = mode
@@ -94,7 +135,7 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
         self.accounts = accounts
     }
 
-    private enum K: String, CodingKey { case mode, state, detail, error, version, management, managementNote, providers, accounts }
+    private enum K: String, CodingKey { case mode, state, detail, error, version, management, managementNote, providers, accounts, models, binary, pinned, update, external, suggested }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         mode = try c.or(.mode, "off")
@@ -106,6 +147,13 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
         managementNote = try c.opt(.managementNote)
         providers = try c.or(.providers, [])
         accounts = try c.or(.accounts, [])
+        models = (try? c.or(.models, [ModelGroup]())) ?? []
+        binary = try? c.opt(.binary)
+        pinned = try? c.opt(.pinned)
+        let update: Update? = (try? c.opt(.update)) ?? nil
+        updateVersion = update?.version
+        external = try? c.opt(.external)
+        suggested = try? c.opt(.suggested)
     }
 }
 

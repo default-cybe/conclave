@@ -100,6 +100,43 @@ struct ProvidersTests {
         #expect(hub.take()?.json == .object(["name": .string("jo"), "invite": .bool(true)]))
     }
 
+    @Test func providersPageRowsAndCustom() async throws {
+        let config = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"providers":{"claude-code":{"type":"acp","enabled":false},"codex":{"type":"openai"},"labs":{"type":"openai","name":"Labs","baseUrl":"https://api.labs.dev/v1","models":["l1"]},"zai":{"enabled":false},"gone":null}}"#.utf8))
+        let cfg = Providers.configs(config)
+        #expect(cfg["gone"] == nil)
+        let labs = try #require(cfg["labs"])
+        #expect(labs.models == ["l1"] && labs.enabled)
+        let zai = try #require(cfg["zai"])
+        #expect(!zai.enabled)
+        // codex configured as a plain provider leaves the engines; a harness is never an API key row
+        #expect(Providers.harnessRows(cfg).map(\.id) == ["claude-code", "gemini-cli", "opencode"])
+        #expect(Providers.rows(cfg, keys: ["anthropic"], added: ["groq"]) == ["anthropic", "zai", "groq", "labs"])
+        #expect(Providers.label("labs", cfg["labs"]) == "Labs" && Providers.label("zai", nil) == "Z.ai")
+        #expect(Providers.customId("Experiential Labs!", taken: []) == "experiential-labs")
+        #expect(Providers.customId("OpenAI", taken: []) == "openai-2")
+        #expect(Providers.customId("labs", taken: ["labs", "labs-2"]) == "labs-3")
+        #expect(Providers.customId("!!!", taken: []) == "custom")
+        #expect(Providers.customProblem(name: "", baseUrl: "https://x") == "Give it a name.")
+        #expect(Providers.customProblem(name: "a", baseUrl: "api.x") == "Enter the base URL, like https://api.example.com/v1.")
+        #expect(Providers.customProblem(name: "a", baseUrl: "ftp://x.y") == "The base URL must start with http:// or https://.")
+        #expect(Providers.customProblem(name: "a", baseUrl: " https://api.x/v1 ") == nil)
+        #expect(Providers.modelsToSave(["a", "b"], of: ["b", "a"]).isEmpty)
+        #expect(Providers.modelsToSave(["a"], of: ["a", "b"]) == ["a"])
+        let hub = MockHub()
+        let c = hub.client()
+        hub.enqueue(#"{"ok":true,"models":["m1","m2"]}"#)
+        let found = try await c.probeProvider(type: "openai", baseUrl: "https://api.x/v1 ", apiKey: " ")
+        #expect(found.models == ["m1", "m2"])
+        let req = try #require(hub.take())
+        #expect(req.path == "/api/providers/probe" && req.json == .object(["type": .string("openai"), "baseUrl": .string("https://api.x/v1")]))
+        hub.enqueue(#"{"mode":"external","state":"on","management":false,"pinned":{"version":"6.9.3","repo":"github.com/router-for-me/CLIProxyAPI"},"update":{"version":"6.9.4"},"external":{"url":"http://10.0.0.2:8317","key":true},"models":[{"account":"","label":"Main accounts","models":[{"id":"claude-opus-5-5","ref":"cliproxy/claude-opus-5-5","name":"Claude Opus 5.5"}]}]}"#)
+        let s = try await c.setSubscriptions(mode: "external", url: "http://10.0.0.2:8317", key: "", managementKey: "mk")
+        #expect(s.updateVersion == "6.9.4" && s.models.first?.models.count == 1)
+        let ext = try #require(s.external)
+        #expect(ext.key && !ext.managementKey)
+        #expect(hub.take()?.json == .object(["mode": .string("external"), "url": .string("http://10.0.0.2:8317"), "managementKey": .string("mk")]))
+    }
+
     @Test func routes() async throws {
         let hub = MockHub()
         let c = hub.client()
