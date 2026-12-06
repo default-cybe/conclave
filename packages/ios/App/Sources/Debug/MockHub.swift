@@ -683,8 +683,10 @@ enum MockHub {
      {"id":"jy4","sessionId":"j1","seq":5,"role":"assistant","kind":"aside","group":"g1","author":"Juror 3","model":"google/gemini-3-pro","content":[{"type":"text","text":"**nginx.** You already know it, and it is faster under heavy load."}]},
      {"id":"jy5","sessionId":"j1","seq":6,"role":"assistant","group":"g1","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"**Use Caddy.** Two of three jurors pick it for automatic certificates and WebSockets with no extra setup.\n\nnginx only wins at loads this hub never sees."}]},
      {"id":"jy6","sessionId":"j1","seq":7,"role":"user","content":[{"type":"text","text":"Does Caddy need anything for Cloudflare in front?"}]},
-     {"id":"jy7","sessionId":"j1","seq":8,"role":"assistant","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"Set `trusted_proxies cloudflare` so the hub sees real client addresses."}]},
-     {"id":"jy8","sessionId":"j1","seq":9,"role":"assistant","kind":"aside","model":"openai/gpt-5.5","meta":{"reviewer":"openai/gpt-5.5"},"content":[{"type":"text","text":"Right, and also turn off Caddy's own TLS on that site if Cloudflare ends TLS, or use a Cloudflare origin certificate."}]}]
+     {"id":"jy6a","sessionId":"j1","seq":8,"role":"assistant","model":"anthropic/claude-opus-5-5","content":[{"type":"tool_use","id":"ws1","name":"WebSearch","input":{"query":"caddy cloudflare trusted proxies"}}]},
+     {"id":"jy6b","sessionId":"j1","seq":9,"role":"user","content":[{"type":"tool_result","toolUseId":"ws1","content":"3 results","meta":{"results":[{"title":"Global options","url":"https://caddyserver.com/docs/caddyfile/options"},{"title":"IP ranges","url":"https://www.cloudflare.com/ips/"},{"title":"caddy-cloudflare-ip","url":"https://github.com/WeidiDeng/caddy-cloudflare-ip"}]}}]},
+     {"id":"jy7","sessionId":"j1","seq":10,"role":"assistant","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"Set `trusted_proxies cloudflare` ([global options](https://caddyserver.com/docs/caddyfile/options)) with the [caddy-cloudflare-ip](https://github.com/WeidiDeng/caddy-cloudflare-ip) module, so the hub sees real client addresses."}]},
+     {"id":"jy8","sessionId":"j1","seq":11,"role":"assistant","kind":"aside","model":"openai/gpt-5.5","meta":{"reviewer":"openai/gpt-5.5"},"content":[{"type":"text","text":"Right, and also turn off Caddy's own TLS on that site if Cloudflare ends TLS, or use a Cloudflare origin certificate."}]}]
     """#
 
     /// The live meeting mt0's answers (messages ma1, ma2 in session smt).

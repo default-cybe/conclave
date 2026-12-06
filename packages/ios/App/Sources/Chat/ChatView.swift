@@ -447,7 +447,10 @@ private struct MessageView: View {
                     case .fanout(let calls): FanOutCard(calls: calls, transcript: transcript, fan: fan)
                     }
                 }
-                if actions.row { turnRow }
+                if actions.row {
+                    sources
+                    turnRow
+                }
             }
             .contextMenu {
                 let text = SessionActions.copyText(message)
@@ -532,6 +535,31 @@ private struct MessageView: View {
             fold
             pictures(calls)
         }
+    }
+
+    /// "Sources 1 caddyserver.com 2 github.com" under a finished turn that searched the web (web Reply Sources).
+    @ViewBuilder private var sources: some View {
+        let list = ReplySources.forTurn(transcript.messages, end: message, results: transcript.toolResults)
+        if !list.isEmpty {
+            let size: CGFloat = Metrics(sizeClass).compact ? 13.5 : 12.5
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("Sources").foregroundStyle(Tone.fg3)
+                ForEach(list, id: \.url) { s in sourceLink(s) }
+            }
+            .font(.sans(size))
+            .lineLimit(1)
+            .accessibilityIdentifier("reply-sources")
+        }
+    }
+
+    private func sourceLink(_ s: ReplySources.Source) -> some View {
+        Link(destination: URL(string: s.url) ?? URL(string: "about:blank")!) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(s.n)").foregroundStyle(Tone.fg3)
+                Text(s.host).foregroundStyle(Tone.fg2).underline(color: Tone.rule2)
+            }
+        }
+        .accessibilityLabel("Source \(s.n), \(s.title ?? s.host)")
     }
 
     /// Under a finished turn, as Android's icon row: Copy the turn's words, Retry the last one.
