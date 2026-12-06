@@ -115,6 +115,9 @@ struct ChatView: View {
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
+            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil {
+                // a new chat opens on the greeting, as Android's ChatStart and the web's Home
+                Greeting(hub: hub).allowsHitTesting(false)
             }
         }
         .navigationTitle(title)
@@ -139,6 +142,12 @@ struct ChatView: View {
                         Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
                     }
                     .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
+                    // web IncognitoMark: for as long as the conversation lasts
+                    if session?.isIncognito == true {
+                        Label("Incognito", systemImage: "eyeglasses").font(.sans(11.5, .medium)).foregroundStyle(Tone.fg2)
+                            .accessibilityLabel("Incognito: this conversation is not kept")
+                            .accessibilityIdentifier("chat-incognito")
+                    }
                     // delegated work names its caller, "from Capstone chat", a tap opens it (web delegated.tsx FromLink)
                     if let session, Delegated.underParent(session), let pid = session.parentId, let words = Delegated.from(hub.session(pid)), let opened {
                         Button(words) { opened(pid) }.buttonStyle(.plain).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)

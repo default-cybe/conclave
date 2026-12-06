@@ -470,6 +470,24 @@ final class ScreenshotTests: XCTestCase {
     /// Move to hub from s2's menu: what it copies, where, and the size line.
     @MainActor func testHubCopyLight() throws { try page("hubcopy", "light", ["-openChat", "s2", "-openHubCopy"]) { $0.buttons["Copy and move"] } }
 
+    /// New session: the style, agent and model, where it runs, memory and the first message.
+    @MainActor func testNewChatLight() throws { try page("newchat", "light", ["-openNewChat", "agent"]) { Self.text($0, "First message") } }
+    @MainActor func testNewChatDark() throws { try page("newchat", "dark", ["-openNewChat", "agent"]) { Self.text($0, "First message") } }
+    /// New session in the Jury style: the jurors and the judge.
+    @MainActor func testNewChatJuryLight() throws { try page("newchatjury", "light", ["-openNewChat", "jury"]) { Self.text($0, "jurors:") } }
+    /// Incognito on in a new chat: what is not kept, memory at Use only.
+    @MainActor func testIncognitoLight() throws { try page("incognito", "light", ["-openNewChat", "chat", "-incognito"]) { Self.text($0, "Not kept") } }
+    /// iPad with nothing open: the knot, "Good evening, Kai.", "2 need you" and the box.
+    @MainActor func testGreetingLight() throws { try greeting("light") }
+    @MainActor func testGreetingDark() throws { try greeting("dark") }
+
+    @MainActor
+    private func greeting(_ appearance: String) throws {
+        let dir = try folder()
+        guard prefix == "ipad", list("SHOT_APPEARANCES", "light,dark").contains(appearance) else { throw XCTSkip("not asked for") }
+        try shoot(dir, "\(prefix)-greeting-\(appearance)", "landscape", appearance, ["-mockHub", "-sideMode", "chat"]) { Self.text($0, "Good ") }
+    }
+
     /// Send to friend: Sam picked, then the review with what was taken out.
     @MainActor
     private func sendFriend(_ appearance: String) throws {

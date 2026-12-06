@@ -257,6 +257,8 @@ public struct CreateSessionInput: Sendable, Hashable, Encodable {
     public var chat: ChatSettingsPatch?
     /// Not listed or searched, deleted when closed.
     public var incognito: Bool?
+    /// Jury, Debate or Loop settings (web NewChatSheet).
+    public var modeConfig: JSONObject?
 
     public init(
         agent: String? = nil, model: String? = nil, mode: SessionMode? = nil, permissionMode: PermissionMode? = nil,
@@ -278,7 +280,7 @@ public struct CreateSessionInput: Sendable, Hashable, Encodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agent, model, mode, permissionMode, cwd, device, title, parentId, prompt, kind, chat, incognito
+        case agent, model, mode, permissionMode, cwd, device, title, parentId, prompt, kind, chat, incognito, modeConfig
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -295,6 +297,7 @@ public struct CreateSessionInput: Sendable, Hashable, Encodable {
         try c.encodeIfPresent(kind, forKey: .kind)
         try c.encodeIfPresent(chat.map { JSONValue.object($0.json) }, forKey: .chat)
         try c.encodeIfPresent(incognito, forKey: .incognito)
+        try c.encodeIfPresent(modeConfig.map { JSONValue.object($0) }, forKey: .modeConfig)
     }
 }
 

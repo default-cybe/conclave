@@ -294,8 +294,9 @@ final class HubModel {
     /// Chat: a plain chat. Assistant: the assistant agent on the hub. Code and Security: the coder or
     /// security agent where the newest session of that mode ran, as the web's project group + and
     /// sessionSetup on a phone (the last computer used, its folder unless it was a repo's worktree).
-    func newSession(_ mode: StartMode) async -> String? {
-        let input: CreateSessionInput
+    /// `prompt`, `incognito` and `memory`: the start box's first message and privacy (web Greeting + IncognitoToggle).
+    func newSession(_ mode: StartMode, prompt: String? = nil, incognito: Bool = false, memory: SessionModes.Memory = .save) async -> String? {
+        var input: CreateSessionInput
         switch mode {
         case .chat: input = CreateSessionInput(mode: .chat, kind: .chat)
         case .assistant: input = CreateSessionInput(agent: StartMode.assistantAgent, device: "local")
@@ -308,6 +309,14 @@ final class HubModel {
             input = CreateSessionInput(agent: mode == .security ? StartMode.securityAgent : StartMode.codeAgent,
                                        cwd: cwd?.isEmpty == false ? cwd : nil, device: online ? last?.device : "local")
         }
+        input.prompt = prompt
+        input.incognito = incognito ? true : nil
+        if memory != .save { input.chat = SessionModes.memoryPatch(memory) }
+        return await create(input)
+    }
+
+    /// POST /api/sessions; the new id, or nil with the hub's words in `error`.
+    func create(_ input: CreateSessionInput) async -> String? {
         do {
             let s = try await client.createSession(input)
             if !sessions.contains(where: { $0.id == s.id }) { sessions.append(s) }

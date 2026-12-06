@@ -76,12 +76,8 @@ struct MainSplitView: View {
                     } else if sideMode == "canvas", hub.me?.modeOn("canvas") != false {
                         CanvasView(hub: hub, open: $canvasFile)
                     } else {
-                        // the web's empty page: the knot and one quiet line, no system placeholder
-                        VStack(spacing: 14) {
-                            KnotMark(size: 40)
-                            Text("Pick a chat, or start a new one.").font(.sans(15)).foregroundStyle(Tone.fg3)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // web Home: the greeting and a box in the sidebar's mode
+                        HomeStart(hub: hub, open: { open($0) }) { page = .inbox }
                     }
                 }
                 .frame(maxWidth: .infinity)

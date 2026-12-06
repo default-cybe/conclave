@@ -29,6 +29,8 @@ struct SidebarView: View {
     /// Folded groups as "mode:key" lines, kept per mode (web Sidebar.tsx collapsed groups).
     @AppStorage("sideFolded") private var foldedWire = ""
     @State private var sheets = SessionSheets()
+    /// The New session sheet (web NewChatSheet): style, jurors, debaters, Loop, place, incognito.
+    @State private var newChat: NewChat.Form?
     @FocusState private var searchFocus: Bool
 
     private var m: Metrics { Metrics(sizeClass) }
@@ -117,6 +119,25 @@ struct SidebarView: View {
             if sizeClass != .compact, page == nil, selection == nil { page = .canvas }
             canvasFiles = (try? await CanvasView.files(hub)) ?? canvasFiles ?? []
         }
+        .sheet(isPresented: Binding(get: { newChat != nil }, set: { if !$0 { newChat = nil } })) {
+            if let f = newChat {
+                NewChatSheet(hub: hub, form: f) { id in
+                    selection = id
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+        }
+        #if DEBUG
+        // CI screenshots: `-openNewChat <style>` opens the sheet in that style, `-incognito` with it on
+        .task {
+            guard let s = UserDefaults.standard.string(forKey: "openNewChat") else { return }
+            try? await Task.sleep(for: .seconds(1))
+            var f = NewChat.Form()
+            f.mode = SessionMode(rawValue: s) ?? .agent
+            if ProcessInfo.processInfo.arguments.contains("-incognito") { f.toggleIncognito() }
+            newChat = f
+        }
+        #endif
         .sheet(isPresented: $picking) {
             NewCodeSessionSheet(hub: hub, mode: start, device: pickPlace.device, cwd: pickPlace.cwd) { id in
                 picking = false
@@ -180,6 +201,7 @@ struct SidebarView: View {
             }
             // web: More holds the pages; Devices is one of them, Group by sits by the list (Code and Security)
             Menu {
+                Button("New session…", systemImage: "square.and.pencil") { openNewChat() }
                 Button("Filter this list", systemImage: "line.3.horizontal.decrease") { searching = true; searchFocus = true }
                 Button("All conversations", systemImage: "list.bullet") { page = .conversations }
                 Button("Tasks", systemImage: "checklist") { page = .tasks }
@@ -331,6 +353,13 @@ struct SidebarView: View {
         }
     }
 
+    /// The New session sheet; a chat in Chat mode, else the Agent style.
+    private func openNewChat() {
+        var f = NewChat.Form()
+        if start == .chat { f.mode = .chat }
+        newChat = f
+    }
+
     /// New in the open mode, with the person's defaults (HubModel.newSession); the haptic says it started.
     private func newSession() {
         guard !creating else { return }
@@ -354,6 +383,7 @@ struct SidebarView: View {
             Button("Previous chat") { step(ids, -1) }.keyboardShortcut("[", modifiers: .command)
             Button("Next chat") { step(ids, 1) }.keyboardShortcut("]", modifiers: .command)
             Button("Settings") { page = .settings }.keyboardShortcut(",", modifiers: .command)
+            Button("New session") { openNewChat() }.keyboardShortcut("n", modifiers: [.command, .option])
             Button("Filter") { searching = true; searchFocus = true }.keyboardShortcut("f", modifiers: .command)
             Button("Close") {
                 if searching { query = ""; searching = false } else if page != nil { page = nil }
