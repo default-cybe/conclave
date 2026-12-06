@@ -39,6 +39,8 @@ import { Rim, SendStopButton, type RimState } from '@/components/motion';
 import { downloadExport, isReminder } from '@/features/chat/util';
 import { useDraft } from '@/features/chat/useDraft';
 import { canDictate, DictateButton } from './Dictate';
+import { PlanChips } from './PlanChips';
+import { LimitHeadsUp } from '@/features/chat/Notices';
 import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, type EffortFollow } from './ComposerParts';
 import { AddButton, fitField, PHONE_FIELD, PhoneBox, PhoneSend, sizeField } from './PhoneBox';
 import { branchChat, compactChat, patchChat, rewindLast, sendTo, startChat, stopChat, type Outgoing } from './actions';
@@ -588,6 +590,7 @@ export function ChatComposer({
     seatModel
   ) : (
     <>
+      <PlanChips session={session} model={target ? target.model : sw.model} />
       {modelEffort}
       {chips}
       <ContextRing session={session} model={target ? target.model : sw.model} />
@@ -597,6 +600,7 @@ export function ChatComposer({
   if (mobile)
     return (
       <div className="w-full px-3 pt-1 pb-2">
+        <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
         <div className="relative">
           {commandList}
           {session && <BtwCards sessionId={session.id} />}
@@ -618,6 +622,7 @@ export function ChatComposer({
 
   return (
     <div className="mx-auto w-full max-w-[784px] px-8 pb-3 phone:px-4 phone:pb-3">
+      <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
       <div className="relative">
         {commandList}
         {session && <BtwCards sessionId={session.id} />}

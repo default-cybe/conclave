@@ -354,6 +354,8 @@ fun ChatScreen(
                         onSecurity = if (s != null && (Start.modeOn(me?.preferences, "security") || s.chat?.security == true)) vm::setSecurity else null,
                         context = ContextUse.of(live.messages, s, info),
                         onUsage = onOpenUsage,
+                        // child sessions (subagents, Delegate jobs, workflow agents): their families join the limits chip
+                        planModels = s?.let { p -> sessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
                         left = {
                             if (s != null) {
                                 // Bypass is never hidden, not even in the Chat style (design review #6)

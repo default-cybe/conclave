@@ -44,15 +44,23 @@ function budgetSpan(now: number): { start: number; end: number } {
 }
 
 const CLAUDE = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', vendor: 'anthropic' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', vendor: 'anthropic' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', vendor: 'anthropic' },
 ];
 const GPT = [
-  { id: 'gpt-6-astra', name: 'GPT-6 Astra' },
-  { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna' },
+  { id: 'gpt-6-astra', name: 'GPT-6 Astra', vendor: 'openai' },
+  { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', vendor: 'openai' },
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna', vendor: 'openai' },
 ];
+
+/**
+ * ?limits= for screenshots of Usage and the chat's limits (#417, #418):
+ * warn (neu at 78%), near (neu at 92%, full before its reset), blocked (no
+ * Claude plan or key can take a call), stale (read 42 min ago), two (the
+ * ChatGPT plan has room, for a chat on two families). Also in chat.ts and data.ts.
+ */
+export const LIMITS = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('limits') : null;
 
 const w = (name: string, usedPercent: number, resetsAt: number | undefined, extra: Partial<LimitWindow> = {}): LimitWindow => ({
   name,
@@ -84,6 +92,31 @@ function seed(now: number): AccountDto[] {
   const stopped = mode === 'stopped';
   const unnamed = typeof location !== 'undefined' && new URLSearchParams(location.search).get('prefix') === 'none';
   const on = <T extends StarterDto>(s: T): StarterDto => (mode === 'new' ? starterOff(s.autoModel ?? '') : s);
+  const list = seedList(now, span, tue, spent, stopped, unnamed, on);
+  const neu = list[1];
+  const codex = list[3];
+  if (LIMITS === 'warn') neu.windows[0] = w('5h', 78, now + 2 * H + 5 * MIN);
+  if (LIMITS === 'near') neu.windows[0] = w('5h', 92, now + 40 * MIN);
+  if (LIMITS === 'blocked') {
+    Object.assign(neu, { state: 'limited', detail: '5 hour limit reached', until: now + 2 * H + 10 * MIN });
+    neu.windows[0] = w('5h', 100, now + 2 * H + 10 * MIN);
+    Object.assign(list[2], { state: 'budget', detail: 'Budget spent', until: span.end });
+    list[2].budget!.spentUsd = 100;
+    list[2].windows[0] = w('budget', 100, span.end, { limit: 100, remaining: 0, windowMs: span.end - span.start });
+  }
+  if (LIMITS === 'two' || LIMITS === 'near') {
+    Object.assign(codex, { state: 'ready', detail: undefined, until: undefined, starter: starterOff('gpt-6-luna') });
+    codex.windows = [w('5h', 41, now + 3 * H + 12 * MIN), w('7d', 63, now + 2 * D + 9 * H)];
+  }
+  if (LIMITS === 'stale')
+    for (const a of list) {
+      if (a.observedAt) a.observedAt = now - 42 * MIN;
+      a.windows = a.windows.map((x) => ({ ...x, observedAt: now - 42 * MIN }));
+    }
+  return list;
+}
+
+function seedList(now: number, span: { start: number; end: number }, tue: number, spent: number, stopped: boolean, unnamed: boolean, on: (s: StarterDto) => StarterDto): AccountDto[] {
   return [
     {
       id: 'claude-kai@kaivalya.dev',

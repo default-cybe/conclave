@@ -38,6 +38,7 @@ import shotInline from './images/shot-dashboard.png?inline';
 import shotLogin from './images/shot-login.png';
 import shotDashboard from './images/shot-dashboard.png';
 import { receiptsFor } from './uploads';
+import { LIMITS } from './accounts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -215,7 +216,8 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
     ...imported(now),
     // handed two jobs on with Delegate (docs/DESIGN.md 43): their sessions are s_dlg_names and s_dlg_mail in mock/data.ts
     {
-      session: chatSession({ id: 'c_capstone', title: 'Capstone', model: SONNET, createdAt: at(26 * MIN), updatedAt: at(5 * MIN), chat: DEFAULTS }, 8),
+      // ?limits=: on a plan, so the chat shows its limits (mock/accounts.ts LIMITS)
+      session: chatSession({ id: 'c_capstone', title: 'Capstone', model: LIMITS ? 'cliproxy/claude-opus-5-5' : SONNET, createdAt: at(26 * MIN), updatedAt: at(5 * MIN), chat: DEFAULTS }, 8),
       turns: [
         { role: 'user', at: at(26 * MIN), content: [t('look for names in the pdfs in my capstone folder, ask code on the arch box')] },
         {

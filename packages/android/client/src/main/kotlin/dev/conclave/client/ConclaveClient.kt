@@ -1,5 +1,6 @@
 package dev.conclave.client
 
+import dev.conclave.client.model.AccountsStatus
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.AppDto
 import dev.conclave.client.model.ApprovalRequest
@@ -771,6 +772,9 @@ class ConclaveClient(
     suspend fun limits(): List<LimitState> = get(p("api", "limits"), ListSerializer(LimitState.serializer()))
 
     suspend fun refreshLimits(): List<LimitState> = sendJson("POST", p("api", "limits", "refresh"), null, ListSerializer(LimitState.serializer()))
+
+    /** Plans and keys, their route order and which one takes each vendor's next call. */
+    suspend fun accounts(): AccountsStatus = get(p("api", "accounts"), AccountsStatus.serializer())
 
     // ---------------------------------------------------------------- devices
 

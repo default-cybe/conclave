@@ -289,6 +289,9 @@ for t in light dark; do
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
+  # Usage: limits first, then spend below the fold (#417)
+  open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
+  adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
   if [ -n "$run" ]; then open_link "conclave://workflow-run/$run" && shot "workflow-$t.png"; fi
   # Canvas: the files, then the demo's run as block cards. A fresh start, so the top bar has Menu, not Back
   adb shell am force-stop "$pkg"

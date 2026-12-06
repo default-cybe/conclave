@@ -117,6 +117,31 @@ export function mergeWindows(old: LimitWindow[], fresh: LimitWindow[]): LimitWin
   return [...by.values()];
 }
 
+/**
+ * How far through its window a limit is, and when it fills at the pace since
+ * the window started (Usage page, chat limits, Android). `elapsed` places the
+ * pace tick; `fullAt` is a linear estimate, shown only when there is enough
+ * of the window behind it to mean something.
+ */
+export function windowPace(w: LimitWindow, now: number): { elapsed?: number; fullAt?: number } {
+  if (!w.windowMs || !w.resetsAt) return {};
+  const start = w.resetsAt - w.windowMs;
+  const elapsed = Math.min(1, Math.max(0, (now - start) / w.windowMs));
+  const used = w.usedPercent ?? 0;
+  const kind = w.kind ?? windowKind(w.name);
+  if (elapsed < 0.1 || used < 20 || used >= 100 || kind === 'rate' || kind === 'budget' || kind === 'extra') return { elapsed };
+  const fullAt = start + ((now - start) * 100) / used;
+  // an even pace drifts a few seconds either way: a run-out within 2% of the window before the reset says nothing new
+  return fullAt < w.resetsAt - w.windowMs * 0.02 ? { elapsed, fullAt } : { elapsed };
+}
+
+/** The fullest window that limits this model on an account, from the windows a row shows. */
+export function tightestWindow(windows: LimitWindow[], model?: string): LimitWindow | undefined {
+  let best: LimitWindow | undefined;
+  for (const w of windows) if (windowApplies(w, model) && w.usedPercent !== undefined && (!best || w.usedPercent > (best.usedPercent ?? 0))) best = w;
+  return best;
+}
+
 /** Display order: 5h, 7d, then model weeks, budget, the rest, rates last. */
 export function windowOrder(w: LimitWindow): number {
   const kind = w.kind ?? windowKind(w.name);

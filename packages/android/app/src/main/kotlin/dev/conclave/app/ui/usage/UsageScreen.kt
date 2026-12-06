@@ -4,8 +4,8 @@ package dev.conclave.app.ui.usage
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,11 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,7 +49,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.data.HubRepository
-import dev.conclave.app.ui.common.CompanyName
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.MessagesEffect
@@ -70,10 +65,8 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.logic.ApiValue
 import dev.conclave.client.logic.Format
-import dev.conclave.client.logic.Home
-import dev.conclave.client.logic.StarterWords
+import dev.conclave.client.logic.Limits
 import dev.conclave.client.model.LimitState
-import dev.conclave.client.model.LimitWindow
 import dev.conclave.client.model.UsageBucket
 import dev.conclave.client.model.UsageSummary
 import java.time.LocalDate
@@ -89,13 +82,16 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
-enum class UsageRange(val label: String, val days: Int) { WEEK("7 days", 7), MONTH("30 days", 30), QUARTER("90 days", 90) }
+/** [days] 0 is Today: from local midnight, drawn per hour. */
+enum class UsageRange(val label: String, val days: Int) { TODAY("Today", 0), WEEK("7d", 7), MONTH("30d", 30), QUARTER("90d", 90) }
+
+/** The breakdown's switch (spec A.5). */
+enum class UsageBy(val label: String) { MODEL("Model"), ACCOUNT("Account"), SOURCE("Source"), PURPOSE("Purpose"), DEVICE("Device") }
 
 class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
     val range = MutableStateFlow(UsageRange.MONTH)
+    val by = MutableStateFlow(UsageBy.MODEL)
     val summary = MutableStateFlow<UsageSummary?>(null)
-    /** This calendar month, for "Your plans saved you about $Z this month" whatever the range. */
-    val month = MutableStateFlow<UsageSummary?>(null)
     val refreshing = MutableStateFlow(false)
 
     init {
@@ -129,12 +125,13 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
         val now = System.currentTimeMillis()
         // Same sign as JavaScript's Date.getTimezoneOffset().
         val tzOffset = -TimeZone.getDefault().getOffset(now) / 60_000
-        val monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val r = range.value
+        val from = if (r == UsageRange.TODAY) LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else now - r.days * 86_400_000L
         coroutineScope {
             listOf(
-                async { part<UsageSummary>({ summary.value = it }) { hub.api { it.usage(from = now - range.value.days * 86_400_000L, to = now, tzOffset = tzOffset) } } },
-                async { part<UsageSummary>({ month.value = it }) { hub.api { it.usage(from = monthStart, to = now, tzOffset = tzOffset) } } },
+                async { part<UsageSummary>({ summary.value = it }) { hub.api { it.usage(from = from, to = now, tzOffset = tzOffset) } } },
                 async { part<List<LimitState>>({ hub.limits.value = it }) { hub.api { it.limits() } } },
+                async { hub.loadAccounts() },
             ).awaitAll()
         }
     }
@@ -161,18 +158,24 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
         }
     }
 
-    fun refreshLimits() = action("Limits refreshed") { hub.limits.value = hub.api { it.refreshLimits() } }
+    fun refreshLimits() = action("Limits refreshed") {
+        hub.limits.value = hub.api { it.refreshLimits() }
+        hub.loadAccounts()
+    }
 }
 
+/** Limits first, then Spend for the range, its chart and one breakdown (spec #417 A, same order as the web). */
 @Composable
 fun UsageScreen(onBack: (() -> Unit)? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: UsageViewModel = viewModel { UsageViewModel(hub) }
     val summary by vm.summary.collectAsStateWithLifecycle()
-    val month by vm.month.collectAsStateWithLifecycle()
     val range by vm.range.collectAsStateWithLifecycle()
+    val breakdown by vm.by.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val limits by hub.limits.collectAsStateWithLifecycle()
+    val accounts by hub.accounts.collectAsStateWithLifecycle()
+    val devices by hub.devices.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     // first open and every return to the app: read the latest numbers
@@ -180,6 +183,8 @@ fun UsageScreen(onBack: (() -> Unit)? = null) {
         vm.refresh()
         onPauseOrDispose { }
     }
+    val c = Conclave.colors
+    val now by rememberNow(30_000)
 
     Scaffold(
         topBar = {
@@ -191,102 +196,110 @@ fun UsageScreen(onBack: (() -> Unit)? = null) {
     ) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh(force = true) }, modifier = Modifier.padding(padding).fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (limits.isNotEmpty()) {
+                    val newest = limits.maxOfOrNull { it.updatedAt } ?: 0L
+                    val updated: (@Composable () -> Unit)? = if (newest > 0) ({ Text("Updated ${Format.relative(newest, now)}", style = ConclaveType.meta, color = c.fg3) }) else null
+                    SectionHeader("Limits", trailing = updated)
+                    val status = accounts
+                    // a vendor with no account that can take a call: one line above the cards (spec A.2)
+                    status?.now?.filter { it.account == null }?.forEach { n ->
+                        val until = n.until?.let { " until ${Limits.resetWords(it, now)}" }.orEmpty()
+                        Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
+                    Limits.inRouteOrder(Limits.shownLimits(limits, status?.accounts.orEmpty()), status).forEach { l ->
+                        val a = status?.accounts?.firstOrNull { it.id == l.account }
+                        val route = a?.let { acc -> status?.now?.firstOrNull { it.vendor == acc.vendor } }
+                        LimitCard(l, a, next = a != null && route?.account == a.id, skipped = route?.skipped?.firstOrNull { it.account == l.account }?.reason)
+                    }
+                }
+                SectionHeader("Spend")
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     UsageRange.entries.forEach { r ->
                         FilterChip(selected = r == range, onClick = { vm.setRange(r) }, label = { Text(r.label) })
                     }
                 }
-                month?.totals?.let { PlanSavings(it) }
-                if (limits.isNotEmpty()) {
-                    SectionHeader("Limits")
-                    limits.sortedBy { it.label.ifBlank { it.key } }.forEach { LimitCard(it) }
-                }
                 val s = summary
                 if (s != null) {
-                    SectionHeader("Totals")
-                    KpiGrid(s)
-                    SectionHeader("Cost per day")
-                    CostChart(s.byDay)
-                    if (s.byModel.isNotEmpty()) {
-                        SectionHeader("By model")
-                        ModelBreakdown(s.byModel)
-                    }
-                    // plan accounts bill $0: each one's bill beside what its calls are worth at API prices
-                    val accounts = s.byAccount.filter { it.key.isNotBlank() && (it.calls > 0 || it.costUsd > 0) }
-                    if (accounts.isNotEmpty()) {
-                        SectionHeader("By account")
-                        AccountBreakdown(accounts)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** "Your plans saved you about $212 this month", only when a signed in plan served calls this month. */
-@Composable
-private fun PlanSavings(totals: UsageBucket) {
-    val sentence = ApiValue.savedSentence(totals) ?: return
-    val c = Conclave.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(sentence, style = ConclaveType.rowTitle, color = c.fg)
-        Spacer(Modifier.height(2.dp))
-        Text(ApiValue.savedDetail(totals), style = ConclaveType.meta, color = c.fg3)
-    }
-}
-
-@Composable
-private fun KpiGrid(s: UsageSummary) {
-    val plans = ApiValue.planServed(s.totals)
-    val tiles = listOfNotNull(
-        (if (plans) "Billed" else "Cost") to Format.usd(s.totals.costUsd),
-        if (plans) "At API prices" to Format.usd(ApiValue.worth(s.totals.costUsd, s.totals.apiValueUsd)) else null,
-        "Calls" to s.totals.calls.toString(),
-        "Input tokens" to Format.tokens(s.totals.inputTokens),
-        "Output tokens" to Format.tokens(s.totals.outputTokens),
-        "Cache hit rate" to Format.percent(s.cacheHitRate),
-        "Saved by cache" to Format.usd(s.cacheSavingsUsd),
-    )
-    Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { (label, value) ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(4.dp))
-                            // numbers roll when they change (Roll): only the changed digits move
-                            RollText(value, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold), MaterialTheme.colorScheme.onSurface)
+                    SpendCards(s)
+                    CostChart(if (range == UsageRange.TODAY && s.byHour.isNotEmpty()) s.byHour else s.byDay)
+                    SectionHeader("Breakdown")
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UsageBy.entries.forEach { b ->
+                            FilterChip(selected = b == breakdown, onClick = { vm.by.value = b }, label = { Text(b.label) })
                         }
                     }
+                    val rows = when (breakdown) {
+                        UsageBy.MODEL -> s.byModel
+                        UsageBy.ACCOUNT -> s.byAccount
+                        UsageBy.SOURCE -> s.bySource
+                        UsageBy.PURPOSE -> s.byPurpose
+                        UsageBy.DEVICE -> s.byDevice
+                    }
+                    val name: (String) -> String = { key ->
+                        when (breakdown) {
+                            UsageBy.ACCOUNT -> accounts?.accounts?.firstOrNull { it.id == key }?.label?.ifBlank { null } ?: key
+                            UsageBy.DEVICE -> devices.firstOrNull { it.id == key }?.name?.ifBlank { null } ?: key
+                            else -> key
+                        }.ifBlank { "Other" }
+                    }
+                    Breakdown(rows, asModel = breakdown == UsageBy.MODEL, name = name)
                 }
             }
         }
     }
 }
 
-/** Single series bar chart. Tap a bar to read its value; the table view lists every day. */
+/** What a bucket's calls were worth at API prices (its bill when no value is kept). */
+private fun value(b: UsageBucket): Double = ApiValue.worth(b.costUsd, b.apiValueUsd)
+
+/** Three cards (spec A.3): Plan value with what plans saved, Billed, Requests with the cache hit rate. */
+@Composable
+private fun SpendCards(s: UsageSummary) {
+    val t = s.totals
+    val saved = s.savedUsd ?: ApiValue.saved(t.costUsd, t.apiValueUsd)
+    val tiles = listOf(
+        Triple("Plan value", Format.usd(value(t)), if (saved >= 0.005) "saved ${Format.usd(saved)} vs API" else null),
+        Triple("Billed", (if ((t.estimatedUsd ?: 0.0) > 0) "≈" else "") + Format.usd(t.costUsd), if ((t.estimatedUsd ?: 0.0) > 0) "includes estimates" else null),
+        Triple("Requests", t.calls.toString(), "cache hits ${Format.percent(s.cacheHitRate)}"),
+    )
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tiles.forEach { (label, big, sub) ->
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.weight(1f)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                    // numbers roll when they change (Roll): only the changed digits move
+                    RollText(big, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold), MaterialTheme.colorScheme.onSurface)
+                    if (sub != null) Text(sub, style = ConclaveType.meta, color = Conclave.colors.fg3, maxLines = 2)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Stacked columns (spec A.4): Paid (billed, meter ink) under Plan (what
+ * plans covered: value less billed, never negative). Tap a column to read
+ * it; the table lists every one.
+ */
 @Composable
 private fun CostChart(days: List<UsageBucket>) {
     var selected by remember(days) { mutableIntStateOf(-1) }
     var showTable by remember { mutableStateOf(false) }
-    // Neutral bars (spec 11.8): meter ink, the selected day in full ink.
-    val barColor = Conclave.colors.meterOn
+    val paidColor = Conclave.colors.meterOn
+    val planColor = Conclave.colors.meterOff
     val selectedColor = Conclave.colors.fg
     val axisColor = Conclave.colors.rule
-    val max = days.maxOfOrNull { it.costUsd }?.takeIf { it > 0 } ?: 1.0
+    val max = days.maxOfOrNull { value(it) }?.takeIf { it > 0 } ?: 1.0
+    fun words(d: UsageBucket) = "${shortKey(d.key)} · paid ${Format.usd(d.costUsd)} · plan ${Format.usd(value(d) - d.costUsd)} · ${d.calls} requests"
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
-            val label = days.getOrNull(selected)?.let { "${shortDay(it.key)}: ${Format.usd(it.costUsd)}${ApiValue.worthLine(it.costUsd, it.apiValueUsd)?.let { w -> ", $w" } ?: ""}, ${it.calls} calls" }
-                ?: "Max ${Format.usd(max)}, average ${Format.usd(if (days.isEmpty()) 0.0 else days.sumOf { it.costUsd } / days.size)}"
+            val label = days.getOrNull(selected)?.let(::words)
+                ?: "Max ${Format.usd(max)}, average ${Format.usd(if (days.isEmpty()) 0.0 else days.sumOf { value(it) } / days.size)}"
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             if (days.isEmpty()) {
@@ -307,46 +320,36 @@ private fun CostChart(days: List<UsageBucket>) {
                     val gap = 2.dp.toPx()
                     val slot = size.width / days.size
                     val barWidth = (slot - gap).coerceAtLeast(1f)
-                    val radius = minOf(4.dp.toPx(), barWidth / 2)
+                    val radius = CornerRadius(minOf(2.dp.toPx(), barWidth / 2))
                     days.forEachIndexed { i, d ->
-                        val h = (d.costUsd / max).toFloat() * size.height
-                        if (h <= 0f) return@forEachIndexed
                         val left = i * slot + gap / 2
-                        val top = size.height - h
-                        val path = Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    left = left,
-                                    top = top,
-                                    right = left + barWidth,
-                                    bottom = size.height,
-                                    topLeftCornerRadius = CornerRadius(radius, radius),
-                                    topRightCornerRadius = CornerRadius(radius, radius),
-                                    bottomRightCornerRadius = CornerRadius.Zero,
-                                    bottomLeftCornerRadius = CornerRadius.Zero,
-                                ),
-                            )
-                        }
-                        drawPath(path, color = if (i == selected) selectedColor else barColor)
+                        val paid = (d.costUsd / max).toFloat() * size.height
+                        val all = (value(d) / max).toFloat() * size.height
+                        if (all <= 0f) return@forEachIndexed
+                        // Plan from the top of the column down, Paid over its lower part
+                        drawRoundRect(if (i == selected) selectedColor else planColor, topLeft = Offset(left, size.height - all), size = Size(barWidth, all), cornerRadius = radius)
+                        if (paid > 0f) drawRoundRect(if (i == selected) selectedColor else paidColor, topLeft = Offset(left, size.height - paid), size = Size(barWidth, paid), cornerRadius = radius)
                     }
                     drawLine(axisColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
                 }
                 Spacer(Modifier.height(6.dp))
                 Row {
-                    Text(shortDay(days.first().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(shortKey(days.first().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text(shortDay(days.last().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Paid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(paidColor) }
+                    Spacer(Modifier.width(10.dp))
+                    Text("Plan", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(planColor) }
+                    Spacer(Modifier.weight(1f))
+                    Text(shortKey(days.last().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { showTable = !showTable }) { Text(if (showTable) "Hide table" else "Show table") }
                 if (showTable) {
                     days.asReversed().forEach { d ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Text(shortDay(d.key), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            Text("${d.calls} calls", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(80.dp))
-                            // a day a plan served: what it was worth at API prices, then the bill
-                            if (ApiValue.planServed(d)) Text("worth ${Format.usd(ApiValue.worth(d.costUsd, d.apiValueUsd))}, ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(Format.usd(d.costUsd), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        }
+                        Text(words(d), style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
                     }
                 }
             }
@@ -354,179 +357,56 @@ private fun CostChart(days: List<UsageBucket>) {
     }
 }
 
-private fun shortDay(key: String): String =
-    if (key.length >= 10 && key[4] == '-') key.substring(5, 10) else key
-
-/** By model: the model mark and name, cost, a 3dp neutral share meter and the token counts. */
-@Composable
-private fun ModelBreakdown(models: List<UsageBucket>) {
-    val c = Conclave.colors
-    val sorted = models.sortedByDescending { it.costUsd }
-    val max = sorted.firstOrNull()?.costUsd?.takeIf { it > 0 } ?: 1.0
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            sorted.take(12).forEach { m ->
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ModelName(
-                            m.key,
-                            Modifier.weight(1f),
-                            size = 14.dp,
-                            style = ConclaveType.rowTitle,
-                            color = c.fg,
-                            asModel = true,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(Format.usd(m.costUsd), style = ConclaveType.rowTitle.copy(fontFeatureSettings = "tnum"), color = c.fg)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Canvas(Modifier.fillMaxWidth().height(3.dp)) {
-                        val w = (m.costUsd / max).toFloat() * size.width
-                        val r = CornerRadius(size.height / 2, size.height / 2)
-                        drawRoundRect(color = c.meterOff, size = size, cornerRadius = r)
-                        if (w > 0f) drawRoundRect(color = c.meterOn, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = r)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${m.calls} calls, ${Format.tokens(m.inputTokens)} in, ${Format.tokens(m.outputTokens)} out" + (ApiValue.worthLine(m.costUsd, m.apiValueUsd)?.let { ", $it" } ?: ""),
-                        style = ConclaveType.metaNum,
-                        color = c.fg3,
-                    )
-                }
-            }
-        }
-    }
+/** "2026-12-04" to "12-04"; an hour "2026-12-06 14:00" to "14:00". */
+private fun shortKey(key: String): String = when {
+    key.length >= 16 && key[10] == ' ' -> key.substring(11, 16)
+    key.length >= 10 && key[4] == '-' -> key.substring(5, 10)
+    else -> key
 }
 
-/** By account: each plan or key with "Billed $0, worth $95.60 at API prices", most worth first. */
+/** One table for the switch (spec A.5): name, a share meter against the range's value, requests, value and billed. Top 8, then Other (n). */
 @Composable
-private fun AccountBreakdown(accounts: List<UsageBucket>) {
+private fun Breakdown(rows: List<UsageBucket>, asModel: Boolean, name: (String) -> String) {
     val c = Conclave.colors
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            accounts.sortedByDescending { ApiValue.worth(it.costUsd, it.apiValueUsd) }.forEach { a ->
-                Column {
-                    Text(a.key, style = ConclaveType.rowTitle, color = c.fg)
-                    Spacer(Modifier.height(2.dp))
-                    Text("${ApiValue.billedLine(a.costUsd, a.apiValueUsd)}, ${a.calls} calls", style = ConclaveType.metaNum, color = c.fg3)
-                }
-            }
-        }
+    val sorted = rows.filter { it.calls > 0 || it.costUsd > 0 }.sortedByDescending { value(it) }
+    if (sorted.isEmpty()) {
+        Text("Nothing in this range", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(16.dp))
+        return
     }
-}
-
-@Composable
-private fun LimitCard(limit: LimitState) {
-    val c = Conclave.colors
-    val now by rememberNow()
+    val total = sorted.sumOf { value(it) }.takeIf { it > 0 } ?: 1.0
+    val top = sorted.take(8)
+    val rest = sorted.drop(8)
+    val shown = if (rest.isEmpty()) top else top + UsageBucket(
+        key = "Other (${rest.size})",
+        costUsd = rest.sumOf { it.costUsd },
+        apiValueUsd = rest.sumOf { value(it) },
+        calls = rest.sumOf { it.calls },
+    )
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
-            // Company mark and plan name (spec 11.8), then where the numbers come from.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CompanyName(
-                    limit.provider,
-                    Modifier.weight(1f),
-                    // the hub's label names the account already ("Claude Max 20x · Account 2"); else add its id
-                    name = limit.account?.takeIf { it.isNotBlank() && !limit.label.contains(it) }?.let { a -> if (limit.label.isBlank()) a else "${limit.label} · $a" } ?: limit.label,
-                    size = 16.dp,
-                    style = ConclaveType.rowTitle,
-                    color = c.fg,
-                )
-                Spacer(Modifier.width(8.dp))
-                val age = Format.relative(limit.updatedAt, now).takeIf { it.isNotEmpty() }?.let { ", updated $it" }.orEmpty()
-                when {
-                    limit.blocked == true -> Text("blocked$age", style = ConclaveType.meta, color = c.fault)
-                    limit.source == "error" -> Text("not read", style = ConclaveType.meta, color = c.fault)
-                    else -> Text("read from ${sourceName(limit.source)}$age", style = ConclaveType.meta, color = c.fg3)
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            shown.forEachIndexed { i, m ->
+                Column {
+                    if (asModel && i < top.size && m.key.isNotBlank()) {
+                        ModelName(m.key, size = 14.dp, style = ConclaveType.rowTitle, color = c.fg, asModel = true)
+                    } else {
+                        Text(if (i < top.size) name(m.key) else m.key, style = ConclaveType.rowTitle, color = c.fg)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+                        val w = (value(m) / total).toFloat() * size.width
+                        val r = CornerRadius(size.height / 2, size.height / 2)
+                        drawRoundRect(color = c.meterOff, size = size, cornerRadius = r)
+                        if (w > 0f) drawRoundRect(color = c.meterOn, size = Size(w.coerceAtLeast(size.height), size.height), cornerRadius = r)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    val est = if ((m.estimatedUsd ?: 0.0) > 0) " (est.)" else ""
+                    Text("${m.calls} requests · value ${Format.usd(value(m))}$est · billed ${Format.usd(m.costUsd)}", style = ConclaveType.metaNum, color = c.fg3)
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            if (limit.windows.isEmpty()) {
-                Text(limit.note ?: "No limit windows reported", style = MaterialTheme.typography.bodySmall)
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    limit.windows.take(3).forEach { w -> Gauge(w, Modifier.weight(1f)) }
-                }
-            }
-            // the window starter of a plan, read only: it is turned on in the web app's Settings
-            limit.starter?.let { st -> StarterWords.line(st, now) }?.let { line ->
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Window starter. $line",
-                    style = ConclaveType.meta,
-                    color = when (limit.starter?.state) {
-                        "stopped" -> c.fault
-                        "paused", "setup" -> c.warn
-                        else -> c.fg3
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** Where limit numbers come from, in words: headers, OAuth, logs or the API. */
-private fun sourceName(source: String): String = when (source) {
-    "oauth" -> "OAuth"
-    "api" -> "the API"
-    "ledger" -> "the ledger"
-    else -> source
-}
-
-@Composable
-private fun Gauge(window: LimitWindow, modifier: Modifier = Modifier) {
-    val now by rememberNow()
-    val c = Conclave.colors
-    val used = Home.percent(window, blocked = false)
-    if (used == null && window.remaining != null && window.limit == null) {
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${window.remaining} balance", style = ConclaveType.metaNum, color = c.fg)
-            Text(window.name, style = MaterialTheme.typography.labelMedium)
-        }
-        return
-    }
-    // Neutral below 70%, amber from 70%, red from 90% (spec 10.9).
-    val color = when {
-        used == null -> c.edge
-        used >= 90 -> c.fault
-        used >= 70 -> c.warn
-        else -> c.meterOn
-    }
-    val track = c.meterOff
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(84.dp)) {
-                val stroke = 8.dp.toPx()
-                val inset = stroke / 2
-                val arcSize = Size(size.width - stroke, size.height - stroke)
-                val topLeft = Offset(inset, inset)
-                drawArc(track, startAngle = 150f, sweepAngle = 240f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                if (used != null && used > 0) {
-                    val sweep = (240f * (used / 100.0).toFloat()).coerceIn(0f, 240f)
-                    drawArc(color, startAngle = 150f, sweepAngle = sweep, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-                }
-            }
-            Text(used?.let { "$it%" } ?: "n/a", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-        Text(window.name, style = MaterialTheme.typography.labelMedium)
-        window.resetsAt?.let { at ->
-            Text(
-                if (at > now) "resets in ${Format.countdown(at - now)}" else "reset",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

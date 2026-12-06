@@ -26,6 +26,7 @@ import dev.conclave.client.me
 import dev.conclave.client.updateMe
 import dev.conclave.client.model.MePatch
 import dev.conclave.client.model.Me
+import dev.conclave.client.model.AccountsStatus
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.AlertAction
 import dev.conclave.client.model.AlertItem
@@ -186,6 +187,8 @@ class HubRepository(
     val receivedShares = MutableStateFlow<List<ReceivedShareDto>>(emptyList())
     val sentShares = MutableStateFlow<List<SentShareDto>>(emptyList())
     val limits = MutableStateFlow<List<LimitState>>(emptyList())
+    /** GET /api/accounts: route order, state and next call per vendor (Usage, the chat's limits). Null: not read, or a hub or role without it. */
+    val accounts = MutableStateFlow<AccountsStatus?>(null)
     /** Counts usage_recorded events, so the Usage page reloads after new calls. */
     val usageRecorded = MutableStateFlow(0)
     val devices = MutableStateFlow<List<Device>>(emptyList())
@@ -409,6 +412,7 @@ class HubRepository(
         receivedShares.value = emptyList()
         sentShares.value = emptyList()
         limits.value = emptyList()
+        accounts.value = null
         devices.value = emptyList()
         projects.value = emptyList()
         agents.value = emptyList()
@@ -495,6 +499,17 @@ class HubRepository(
 
     /** The address this phone uses now. */
     val currentUrl: String? get() = _client.value?.baseUrl
+
+    /** Quiet: an older hub (404) or a member (403) has no accounts list, and limits still show without it. */
+    suspend fun loadAccounts(c: ConclaveClient? = _client.value) {
+        if (c == null) return
+        try {
+            accounts.value = c.accounts()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
 
     private suspend fun loadRemote(c: ConclaveClient) {
         try {
@@ -658,6 +673,7 @@ class HubRepository(
         launch { optional { receivedShares.value = c.receivedShares() } }
         launch { optional { sentShares.value = c.sentShares() } }
         launch { load { limits.value = c.limits() } }
+        launch { loadAccounts(c) }
         launch { load { devices.value = c.devices() } }
         launch { optional { projects.value = c.projects() } }
         launch { load { tasks.value = c.tasks() } }

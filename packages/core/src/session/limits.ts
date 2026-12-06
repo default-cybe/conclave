@@ -272,6 +272,25 @@ function atLimitFor(bare: string, prefix: string | undefined, current: string | 
   return (a) => (prefix ? a.id === current : a.kind === 'subscription' && ownModel((a.models ?? []).map((m) => m.id), bare, true) !== undefined);
 }
 
+/** The waiting notice's meta: the provider and the plan or key it waits on, so a client finds the limit by provider:account (limitKey). */
+function limitMeta(engine: Engine, sessionId: string, ref: string, resetsAt: number): Record<string, unknown> {
+  const meta: Record<string, unknown> = { type: 'limit', resetsAt };
+  try {
+    const session = engine.getSession(sessionId)!;
+    const r = engine.registryFor(session).resolve(ref);
+    meta.provider = r.provider;
+    // the owner's accounts only: a member's session never names one of them. Not accountFor: the limit has just
+    // blocked the plan, so it would pick (and stick) another; the prefix names it, else the plan the session ran on
+    const prefix = r.model.lastIndexOf('/') > 0 ? r.model.slice(0, r.model.lastIndexOf('/')) : undefined;
+    const bound = session.meta?.boundAccount as { model?: string; account?: string } | undefined;
+    const account = isMember(session.accountId) ? undefined : prefix ? accountsOf(engine)?.status().accounts.find((a) => a.prefix === prefix)?.id : bound?.model === ref ? bound.account : undefined;
+    if (account) meta.account = account;
+  } catch {
+    // a ref the registry no longer resolves: the client falls back to the notice text
+  }
+  return meta;
+}
+
 /** A ref's model id without provider or account prefix, in the account's registry (the owner's when left out); '' when it does not resolve. */
 function bareOf(engine: Engine, ref: string, accountId?: string): string {
   try {
@@ -402,7 +421,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   engine.parkForReset(sessionId, resetAt);
   engine.scheduler.enqueue('session.resume', resetAt + 2000, { sessionId, modelRef }, `resume:${sessionId}`);
   const why = fallback ? ` It waits instead of switching to ${fallback}, which would read the whole chat again.` : '';
-  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning');
+  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning', undefined, limitMeta(engine, sessionId, modelRef, resetAt));
   engine.notifyEvent('limitReset', {
     title: 'Usage limit reached',
     body: `${providerWords(engine, sessionId, modelRef)} is rate limited. Conclave will resume this session when it resets.`,

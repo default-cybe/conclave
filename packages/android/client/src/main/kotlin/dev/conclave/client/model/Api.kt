@@ -174,6 +174,10 @@ data class UsageSummary(
     val byPurpose: List<UsageBucket> = emptyList(),
     /** By account (models.accounts id); "" for calls no account served. */
     val byAccount: List<UsageBucket> = emptyList(),
+    /** Per local hour ("2026-12-06 14:00"), only for ranges of two days or less; empty from older hubs. */
+    val byHour: List<UsageBucket> = emptyList(),
+    /** By device id; "" for rows with no device. Empty from older hubs. */
+    val byDevice: List<UsageBucket> = emptyList(),
     /** Fraction of input tokens served from cache. */
     val cacheHitRate: Double = 0.0,
     /** USD saved by cache reads vs full price. */

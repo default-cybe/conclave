@@ -50,6 +50,8 @@ import { moveSessionTo } from './FolderChooser';
 import { MODES } from './modes';
 import { UltraSwitch } from '../workflows/UltraSwitch';
 import { GrantChip } from './GrantChip';
+import { PlanChips } from '@/features/conversation/PlanChips';
+import { LimitHeadsUp } from './Notices';
 import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, useAgentFollow, type StripFile } from '@/features/conversation/ComposerParts';
 import { FolderChip } from '@/features/home/Where';
 import { CODE_AGENT, customAgent, modeOf } from '@/features/home/start';
@@ -528,6 +530,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const permission = (className: string) => (session.mode !== 'chat' || session.permissionMode === 'bypass') && <PermissionPicker look="text" value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} className={className} />;
   const right = !mineRow && (
     <>
+      <PlanChips session={session} />
       <ModelEffort session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
       {options}
       <ContextRing session={session} />
@@ -553,6 +556,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         }}
       >
         {menuBox}
+        <LimitHeadsUp session={session} />
         <BtwCards sessionId={session.id} />
         <CommentTray session={session} />
         <PhoneBox
@@ -658,6 +662,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     >
       {menuBox}
       {sheets}
+      <LimitHeadsUp session={session} />
       <BtwCards sessionId={session.id} />
       <CommentTray session={session} />
 

@@ -554,6 +554,10 @@ export interface UsageSummary {
   byPurpose: UsageBucketDto[];
   /** By account id (Settings > Models > Accounts); "" for calls no account served and rows from before accounts. */
   byAccount?: UsageBucketDto[];
+  /** Per local hour ("2026-12-06 14:00"), only for ranges of two days or less. Hubs before it leave it out. */
+  byHour?: UsageBucketDto[];
+  /** By device id; "" for rows with no device. Hubs before it leave it out. */
+  byDevice?: UsageBucketDto[];
   /** Fraction of input tokens served from cache. */
   cacheHitRate: number;
   /** USD saved by cache reads vs full price. */

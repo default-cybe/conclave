@@ -46,7 +46,9 @@ import { Popover } from '../ui/Overlay';
 import { PickerButton } from '../ui/Select';
 import { Button } from '../ui/Button';
 import { Segmented } from '../ui/Field';
-import { planParts } from '../ui/Meter';
+import { limitTone, planParts, useLimitThresholds } from '../ui/Meter';
+import { tightestWindow } from '@conclave/core/accounts/windows';
+import { rowWindows, usedOf } from '@/lib/accounts';
 import { CompanyMark, HarnessMark, ModelMark, ModelName } from '../logo';
 
 const HARNESS_CLI: Record<string, string> = {
@@ -230,6 +232,20 @@ function price(m: ModelEntry | undefined, provider: string): string {
   if (!m.inputPrice && !m.outputPrice) return 'plan';
   const f = (n: number) => `$${n >= 10 ? Math.round(n) : +n.toFixed(2)}`;
   return `${f(m.inputPrice ?? 0)} / ${f(m.outputPrice ?? 0)}`;
+}
+
+const PCT_TONE = { neutral: 'text-fg-3', warn: 'text-warn', fault: 'text-fault' };
+
+/** " · 42%" after a plan's route: its fullest window for that model, in its tone, so the headroom shows before a switch. */
+function RoutePct({ route }: { route: string }) {
+  const t = useLimitThresholds();
+  const label = routeLabel(route);
+  const a = useHub((s) => (onPlan(route) ? s.accounts?.accounts?.find((x) => x.prefix === label) : undefined));
+  // a plan read only for its name (no windows yet) shows no percent
+  const w = a?.windows && tightestWindow(rowWindows(a), route.slice(route.lastIndexOf('/') + 1));
+  const pct = w && usedOf(w);
+  if (pct === undefined) return null;
+  return <span className={cn('num', PCT_TONE[limitTone(pct, t, a!.state === 'limited')])}> · {pct}%</span>;
 }
 
 /** Account state word for a provider group. */
@@ -851,6 +867,7 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
                 >
                   <span className="min-w-0 flex-1 truncate">
                     {rt.first ? 'Default' : `via ${rt.label}`}
+                    {!rt.first && <RoutePct route={rt.ref} />}
                     <span className="ml-2 text-fg-3">{rt.first ? (r.model?.via ?? rt.label) : ''}</span>
                   </span>
                   <Check className={cn('size-3.5 shrink-0', !here && 'invisible')} strokeWidth={1.75} aria-hidden />
