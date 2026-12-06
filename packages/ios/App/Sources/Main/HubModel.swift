@@ -172,6 +172,12 @@ final class HubModel {
 
     func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
 
+    /// POST /api/sessions/:id/seen when an unread chat is open: its row loses the bold.
+    func markSeen(_ id: String) async {
+        guard let old = session(id), Panel.unread(old), let s = try? await client.markSeen(id) else { return }
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i] = s }
+    }
+
     /// An answer from the Inbox; the list is read again once the hub took it.
     func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
         do { try await client.resolveApproval(a.id, r) } catch { self.error = error.localizedDescription }

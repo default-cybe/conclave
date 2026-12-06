@@ -24,6 +24,10 @@ struct SidebarView: View {
     @State private var creating = false
     /// Code and Security: the folder, computer and agent sheet before a new session (web NewSession).
     @State private var picking = false
+    /// Where that sheet starts: the hub with no folder, or a project group's computer and folder.
+    @State private var pickPlace: (device: String, cwd: String?) = ("local", nil)
+    /// Folded groups as "mode:key" lines, kept per mode (web Sidebar.tsx collapsed groups).
+    @AppStorage("sideFolded") private var foldedWire = ""
     @State private var sheets = SessionSheets()
     @FocusState private var searchFocus: Bool
 
@@ -61,14 +65,9 @@ struct SidebarView: View {
                         SkeletonRows(m: m)
                     }
                     ForEach(inCanvas ? [] : groups) { g in
-                        // sidebar.ts: by project, the folderless group is "No folder"
-                        Text(g.key == Drawer.chats && start.inFolders ? "No folder" : g.title)
-                            .font(.sans(m.compact ? 14 : 12.5, .semibold))
-                            .foregroundStyle(Tone.fg)
-                            .frame(height: m.compact ? 32 : 24, alignment: .bottom)
-                            .padding(.leading, 10).padding(.top, g.id == groups.first?.id ? 0 : 8).padding(.bottom, 2)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(g.items) { item in
+                        groupHeader(g, first: g.id == groups.first?.id)
+                        // a search opens folded groups, so a match is never hidden
+                        ForEach(folded(g.key) && query.isEmpty ? [] : g.items) { item in
                             SideRow(item: item, on: page == nil && selection == item.id, m: m) {
                                 withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { selection = item.id }
                             }
@@ -105,7 +104,7 @@ struct SidebarView: View {
             canvasFiles = (try? await CanvasView.files(hub)) ?? canvasFiles ?? []
         }
         .sheet(isPresented: $picking) {
-            NewCodeSessionSheet(hub: hub, mode: start) { id in
+            NewCodeSessionSheet(hub: hub, mode: start, device: pickPlace.device, cwd: pickPlace.cwd) { id in
                 picking = false
                 selection = id
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -194,6 +193,63 @@ struct SidebarView: View {
         .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: searching)
     }
 
+    private func folded(_ key: String) -> Bool { foldedWire.split(separator: "\n").contains { $0 == "\(mode):\(key)" } }
+
+    private func toggleFold(_ key: String) {
+        let k = "\(mode):\(key)"
+        var keys = foldedWire.split(separator: "\n").map(String.init)
+        if let i = keys.firstIndex(of: k) { keys.remove(at: i) } else { keys.append(k) }
+        withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { foldedWire = keys.joined(separator: "\n") }
+    }
+
+    /// A group's heading: a tap folds it (a chevron says so), and a project or folder group in Code
+    /// and Security has "+", a new session in that folder on that computer (web New session here).
+    private func groupHeader(_ g: DrawerGroup, first: Bool) -> some View {
+        let shut = folded(g.key)
+        // sidebar.ts: by project, the folderless group is "No folder"
+        let title = g.key == Drawer.chats && start.inFolders ? "No folder" : g.title
+        let here = start.inFolders && (g.key.hasPrefix("p:") || g.key.hasPrefix("f:")) ? place(of: g) : nil
+        return HStack(spacing: 4) {
+            Button { toggleFold(g.key) } label: {
+                HStack(spacing: 5) {
+                    Text(title).font(.sans(m.compact ? 14 : 12.5, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Tone.fg4)
+                        .rotationEffect(.degrees(shut ? -90 : 0))
+                    if shut { Text("\(g.items.count)").font(.sans(11.5)).monospacedDigit().foregroundStyle(Tone.fg4) }
+                    Spacer(minLength: 0)
+                }
+                .frame(height: m.compact ? 32 : 24, alignment: .bottom).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel("\(title), \(shut ? "folded, \(g.items.count)" : "open")")
+            .accessibilityHint(shut ? "Shows the group" : "Folds the group")
+            if let here {
+                Button {
+                    pickPlace = here
+                    picking = true
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tone.fg3)
+                        .frame(width: m.compact ? 32 : 24, height: m.compact ? 32 : 24).contentShape(Rectangle())
+                }
+                .buttonStyle(QuietPress(fill: Tone.sideHover))
+                .hoverEffect(.highlight)
+                .accessibilityLabel("New session in \(title)")
+                .accessibilityIdentifier("group-new-\(g.key)")
+            }
+        }
+        .padding(.leading, 10).padding(.top, first ? 0 : 8).padding(.bottom, 2)
+    }
+
+    /// A project group's computer and folder: its newest session's computer, and the project's folder
+    /// there when the project list has one, else that session's folder.
+    private func place(of g: DrawerGroup) -> (device: String, cwd: String?)? {
+        guard let s = g.items.first.flatMap({ hub.session($0.id) }) else { return nil }
+        let id = g.key.hasPrefix("p:") ? String(g.key.dropFirst(2)) : nil
+        let loc = hub.projects.first { $0.id == id }?.locations.first { $0.device == s.device }
+        return (s.device, loc?.path ?? (s.cwd.isEmpty ? nil : s.cwd))
+    }
+
     /// The stored Group by of the open mode.
     private var groupBinding: Binding<String> { start == .chat ? $chatGroupWire : $groupWire }
 
@@ -262,7 +318,7 @@ struct SidebarView: View {
     /// New in the open mode, with the person's defaults (HubModel.newSession); the haptic says it started.
     private func newSession() {
         guard !creating else { return }
-        if start.inFolders { picking = true; return }
+        if start.inFolders { pickPlace = ("local", nil); picking = true; return }
         creating = true
         Task {
             if let id = await hub.newSession(start) {
@@ -498,15 +554,14 @@ private struct SideRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
+                // unread (finished since last opened) is bold in ink, as the web's and Android's lists
                 Text(item.title)
-                    .font(.sans(m.compact ? 16 : m.row))
-                    .foregroundStyle(on || m.compact ? Tone.fg : Tone.fg2)
+                    .font(.sans(m.compact ? 16 : m.row, item.unread ? .semibold : .regular))
+                    .foregroundStyle(on || m.compact || item.unread ? Tone.fg : Tone.fg2)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                switch item.dot {
-                case .waiting: Text("waiting").font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.warn).accessibilityLabel("waiting on you")
-                case .running: Text("running").font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.signal)
-                case .none: EmptyView()
+                if let s = state {
+                    Text(s.0).font(.sans(m.compact ? 13 : 11.5)).monospacedDigit().foregroundStyle(s.1)
                 }
             }
             .padding(.horizontal, 10)
@@ -516,6 +571,20 @@ private struct SideRow: View {
         .buttonStyle(QuietPress(fill: Tone.sideHover, radius: m.compact ? 10 : Radius.row, selected: on, selectedFill: m.compact ? Tone.surface2 : Tone.sideActive))
         .hoverEffect(.highlight)
         .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityValue(item.unread ? "unread" : "")
+    }
+
+    /// The web SessionRow's state word and its tone.
+    private var state: (String, Color)? {
+        switch item.dot {
+        case .approve: ("approve", Tone.warn)
+        case .answer: ("answer", Tone.warn)
+        case .waiting: ("waiting", Tone.warn)
+        case .failed: ("failed", Tone.fault)
+        case .running: ("running", Tone.signal)
+        case .resumes(let at): (at.map { "resumes " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "waiting for reset", Tone.fg3)
+        case .none: nil
+        }
     }
 }
 

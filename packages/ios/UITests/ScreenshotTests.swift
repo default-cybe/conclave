@@ -204,6 +204,14 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSidebarDeviceLight() throws {
         try page("sidebardevice", "light", ["-sideMode", "code", "-drawerGroup", "device"]) { Self.text($0, "NAS") }
     }
+    /// The conclave project folded (its count shown) with its "+ New session here" button.
+    @MainActor func testSidebarFoldLight() throws {
+        try page("sidebarfold", "light", ["-sideMode", "code", "-drawerGroup", "project", "-sideFolded", "code:p:p1"]) { $0.buttons["group-new-p:p1"] }
+    }
+    /// Chat mode: a chat that finished since it was last opened has a bold title.
+    @MainActor func testSidebarUnreadLight() throws {
+        try page("sidebarunread", "light", []) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }
+    }
     /// The composer's button row takes touches: the voice button next to the ring counts its taps in
     /// the mock hub (it does not start dictation there), and the shot waits for the count.
     @MainActor func testComposerTapsLight() throws {

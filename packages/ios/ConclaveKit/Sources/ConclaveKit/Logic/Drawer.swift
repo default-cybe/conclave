@@ -55,7 +55,9 @@ public enum GroupBy: String, Sendable, CaseIterable {
     public static func from(_ wire: String?) -> GroupBy { wire.flatMap(GroupBy.init(rawValue:)) ?? .project }
 }
 
-public enum RecentDot: Sendable, Hashable { case none, running, waiting }
+/// A row's state word (web SessionList SessionRow): approve and answer in amber, failed in red,
+/// resumes HH:MM after a limit, running in signal; waiting when the hub holds an ask for it.
+public enum RecentDot: Sendable, Hashable { case none, running, waiting, approve, answer, failed, resumes(Int64?) }
 
 /// One row of the sidebar.
 public struct Recent: Sendable, Hashable, Identifiable {
@@ -63,6 +65,8 @@ public struct Recent: Sendable, Hashable, Identifiable {
     public var title: String
     public var isChat: Bool
     public var dot: RecentDot
+    /// Finished after it was last opened: the title is bold (hub core session/unread.ts).
+    public var unread = false
 }
 
 public struct DrawerGroup: Sendable, Hashable, Identifiable {
@@ -82,8 +86,23 @@ public enum Panel {
 
     /// Waiting on you wins over running.
     public static func dot(_ s: Session, asked: Bool = false) -> RecentDot {
-        if asked || s.status == .waitingApproval || s.status == .waitingInput { return .waiting }
-        return s.status == .running ? .running : .none
+        switch s.status {
+        case .waitingApproval: return .approve
+        case .waitingInput: return .answer
+        case _ where asked: return .waiting
+        case .error: return .failed
+        case .waitingReset: return .resumes(s.resumeAt)
+        case .running: return .running
+        default: return .none
+        }
+    }
+
+    /// The hub stamps meta.doneAt when a turn stops and meta.seenAt when it is opened; unread is done
+    /// after seen. Sessions from before have no doneAt and read as seen (Android Unread.kt).
+    public static func unread(_ s: Session) -> Bool {
+        guard let done = s.meta?["doneAt"]?.number else { return false }
+        guard let seen = s.meta?["seenAt"]?.number else { return true }
+        return done > seen
     }
 
     /// The session's own title, or "New chat" and "New session" until it has one.
@@ -122,7 +141,7 @@ public enum Drawer {
             // a project's or a device's name finds its sessions; Today, Pinned or No project does not
             let named = key.hasPrefix("p:") || key.hasPrefix("d:")
             if !needle.isEmpty && !matches(s, needle, named ? title : "") { continue }
-            let row = Recent(id: s.id, title: Panel.title(s), isChat: s.isChat, dot: Panel.dot(s, asked: waiting.contains(s.id)))
+            let row = Recent(id: s.id, title: Panel.title(s), isChat: s.isChat, dot: Panel.dot(s, asked: waiting.contains(s.id)), unread: Panel.unread(s))
             if let i = out.firstIndex(where: { $0.key == key }) { out[i].items.append(row) } else { out.append(DrawerGroup(key: key, title: title, items: [row])) }
         }
         let tail = [noProject, chats]

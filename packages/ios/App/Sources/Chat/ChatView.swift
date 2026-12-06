@@ -143,6 +143,8 @@ struct ChatView: View {
         } message: { _ in
             Text("It and everything after it leave the chat. Its words come back to the box.")
         }
+        // opened, or a turn finished while open: it is seen (unread bold in the sidebar)
+        .task(id: hub.session(chat.sessionId)?.meta?["doneAt"]?.number) { await hub.markSeen(chat.sessionId) }
         .task {
             await chat.loadIfNeeded()
             // a search hit: page back to its message, then bring it into view

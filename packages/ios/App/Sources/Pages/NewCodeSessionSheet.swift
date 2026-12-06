@@ -21,6 +21,15 @@ struct NewCodeSessionSheet: View {
     @State private var startError: String?
     @Environment(\.dismiss) private var dismiss
 
+    /// `device` and `cwd` preset the place: a project group's "+" in the sidebar (web New session here).
+    init(hub: HubModel, mode: StartMode, device: String = "local", cwd: String? = nil, created: @escaping (String) -> Void) {
+        self.hub = hub
+        self.mode = mode
+        self.created = created
+        _device = State(initialValue: device)
+        _cwd = State(initialValue: cwd)
+    }
+
     private var picked: String { agent ?? (mode == .security ? StartMode.securityAgent : StartMode.codeAgent) }
 
     var body: some View {

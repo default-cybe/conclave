@@ -152,6 +152,33 @@ struct DrawerTests {
         #expect(items[2].title == "New session")
     }
 
+    @Test func stateWordsFollowTheStatusAndAnAskBeatsRunning() {
+        let of = { (st: SessionStatus, asked: Bool) -> RecentDot in
+            var s = code("x", at(22, 9), status: st)
+            s.resumeAt = 42
+            return Panel.dot(s, asked: asked)
+        }
+        #expect(of(.waitingApproval, false) == .approve)
+        #expect(of(.waitingInput, true) == .answer)
+        #expect(of(.running, true) == .waiting)
+        #expect(of(.running, false) == .running)
+        #expect(of(.error, false) == .failed)
+        #expect(of(.waitingReset, false) == .resumes(42))
+        #expect(of(.idle, false) == RecentDot.none)
+    }
+
+    @Test func unreadIsDoneAfterSeenAndOldSessionsReadAsSeen() {
+        var s = chat("c", at(22, 9))
+        #expect(!Panel.unread(s))
+        s.meta = ["doneAt": .number(200)]
+        #expect(Panel.unread(s))
+        s.meta = ["doneAt": .number(200), "seenAt": .number(100)]
+        #expect(Panel.unread(s))
+        s.meta = ["doneAt": .number(200), "seenAt": .number(300)]
+        #expect(!Panel.unread(s))
+        #expect(Drawer.groups([s], by: .time, now: now, zone: utc)[0].items[0].unread == false)
+    }
+
     @Test func byDeviceEachDeviceIsAGroupAndTheHubIsNamed() {
         // a chat runs on the hub ("local") unless told otherwise
         let sessions = [chat("c", at(22, 11)), code("a", at(22, 10)), code("b", at(22, 9))]
