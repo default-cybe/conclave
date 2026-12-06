@@ -253,7 +253,7 @@ struct MicrosoftSetupForm: View {
 }
 
 /// A value to copy, in mono, with its label.
-private struct CopyLine: View {
+struct CopyLine: View {
     let label: String
     let value: String
 

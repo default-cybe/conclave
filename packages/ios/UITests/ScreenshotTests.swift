@@ -327,6 +327,37 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "The tool runs as asked")
         }
     }
+    /// Hooks > Recipes: the starter set and a recipe's sheet (where it goes, tunables, what it adds, tests).
+    @MainActor func testHookRecipesLight() throws {
+        try page("hookrecipes", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let seg = app.buttons["Recipes"]
+            if seg.waitForExistence(timeout: 12) { seg.tap() }
+            let row = app.buttons["recipe-secrets-firewall"]
+            if row.waitForExistence(timeout: 8) { row.tap() }
+            return Self.text(app, "SECRETS_EXTRA")
+        }
+    }
+    /// Hooks > Built in: memory recall, compaction, file recall with on/off and cost.
+    @MainActor func testHookBuiltinLight() throws {
+        try page("hookbuiltin", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let seg = app.buttons["Built in"]
+            if seg.waitForExistence(timeout: 12) { seg.tap() }
+            return Self.text(app, "Memory recall")
+        }
+    }
+    /// Discover: an item missing a program on the hub, Install on the hub run once, with its output.
+    @MainActor func testHubSetupLight() throws {
+        try page("hubsetup", "light", ["-openPage", "extensions", "-extTab", "discover"]) { app in
+            let row = app.buttons["discover-skill:pdf"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let b = app.buttons["hub-setup"]
+            for _ in 0..<4 where !(b.exists && b.isHittable) { app.swipeUp() }
+            if b.waitForExistence(timeout: 6) { b.tap() }
+            let run = app.buttons["hub-setup-run"]
+            if run.waitForExistence(timeout: 6) { run.tap() }
+            return Self.text(app, "Installed. Ready to add.")
+        }
+    }
     /// Sources: Sync to other CLIs, previewed.
     @MainActor func testExtSyncLight() throws {
         try page("extsync", "light", ["-openPage", "extensions", "-extTab", "sources"]) { app in

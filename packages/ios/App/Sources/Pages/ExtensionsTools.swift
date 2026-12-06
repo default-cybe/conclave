@@ -250,10 +250,19 @@ struct HookTestSheet: View {
     let hub: HubModel
     let events: [HookEvent]
     @Environment(\.dismiss) private var dismiss
-    @State private var event = "PreToolUse"
-    @State private var value = "Bash"
-    @State private var input = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#
+    @State private var event: String
+    @State private var value: String
+    @State private var input: String
     @State private var result: HookTestResult?
+
+    /// A recipe's "Try it" opens this with its first test's event, sample input and matcher value.
+    init(hub: HubModel, events: [HookEvent], event: String = "PreToolUse", value: String = "Bash", input: String = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#) {
+        self.hub = hub
+        self.events = events
+        _event = State(initialValue: event)
+        _value = State(initialValue: value)
+        _input = State(initialValue: input)
+    }
     @State private var busy = false
     @State private var err: String?
 

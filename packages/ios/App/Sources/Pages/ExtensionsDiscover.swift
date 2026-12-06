@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Extensions > Discover (web Discover.tsx, discover/Preview.tsx): the catalog of tools, skills, plugins,
 /// MCP servers and hooks, a search across GitHub, the MCP registry and marketplaces, and for each one a
-/// preview of what it would run and write before Install. Installing a missing program on the hub, and
-/// syncing to other CLIs, stay on the web; the preview says so when an item needs them.
+/// preview of what it would run and write before Install. A missing program on the hub has Install on the
+/// hub (ExtensionsRecipes.swift HubFixLine), under its step or the Needs block.
 struct ExtensionsDiscoverTab: View {
     let hub: HubModel
     @Binding var line: String?
@@ -114,7 +114,8 @@ private struct DiscoverSheet: View {
                 ForEach(Array(p.steps.enumerated()), id: \.offset) { _, s in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(s.say).font(.sans(13))
-                        if let r = s.run { Text(r).font(.mono(11.5)).foregroundStyle(Tone.fg3) }
+                        if let r = s.run { Text(r).font(.mono(11.5)).foregroundStyle(Tone.fg3).textSelection(.enabled) }
+                        if let f = HubFix.step(run: s.run, on: s.on, offer: s.hub, hub: "the hub") { fixLine(f) }
                     }
                 }
             }
@@ -128,9 +129,10 @@ private struct DiscoverSheet: View {
                         Text(n.found == true ? "Found" : n.found == false ? "Missing" : "Not checked").font(.sans(12)).foregroundStyle(n.found == false ? Tone.warn : Tone.fg3)
                     }
                 }
-            } header: { Text("Needs") } footer: {
-                if p.needs.contains(where: { $0.found == false }) { Text("Install the missing programs on the hub first, or from Discover on the web.") }
-            }
+                // web Preview: the Needs block gets the button only when no step has one
+                let stepRuns = p.steps.contains { HubFix.step(run: $0.run, on: $0.on, offer: $0.hub, hub: "")?.isRun == true }
+                if !stepRuns, let f = p.hubFix { fixLine(f) }
+            } header: { Text("Needs") }
         }
         if !p.inputs.isEmpty {
             Section("Settings") {
@@ -151,6 +153,10 @@ private struct DiscoverSheet: View {
         }
         if let eq = p.equivalent { Section("Same as") { Text(eq).font(.mono(11.5)).textSelection(.enabled) } }
         if let l = p.license { Section { Text("License: \(l)").font(.sans(12)).foregroundStyle(Tone.fg3) } }
+    }
+
+    private func fixLine(_ f: HubFix) -> some View {
+        HubFixLine(hub: hub, fix: f, itemId: item.id, itemName: item.name) { Task { await load() } }
     }
 
     private func input(_ i: DiscoverPreview.Input) -> some View {

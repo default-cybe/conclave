@@ -12,9 +12,42 @@ struct ExtensionsHooksTab: View {
     @State private var removing: HookRef?
     @State private var importing = false
     @State private var testing = false
+    @State private var view = "events"
+    @State private var trial: HookRecipe.Test?
 
     var body: some View {
-        Group {
+        // a VStack, not a Group: a Group would copy .task and .sheet onto every child
+        VStack(alignment: .leading, spacing: 20) {
+            Picker("Hooks view", selection: $view) {
+                Text("Events").tag("events")
+                Text("Recipes").tag("recipes")
+                Text("Built in").tag("builtin")
+            }
+            .pickerStyle(.segmented).accessibilityIdentifier("hooks-view")
+            if view == "recipes" {
+                HookRecipesView(hub: hub, line: $line) { t in trial = t }
+            } else if view == "builtin" {
+                BuiltinHooksView(hub: hub, line: $line)
+            } else {
+                events
+            }
+        }
+        .task { await load() }
+        .sheet(isPresented: Binding(get: { trial != nil }, set: { if !$0 { trial = nil } })) {
+            if let t = trial {
+                HookTestSheet(hub: hub, events: ov?.events ?? [], event: t.event, value: t.matcherValue ?? "", input: Self.json(t.input ?? [:]))
+            }
+        }
+    }
+
+    static func json(_ o: JSONObject) -> String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? enc.encode(o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    private var events: some View {
+        VStack(alignment: .leading, spacing: 20) {
             Text("Hooks are your scripts that run at fixed points in a session. They can block an action, change its input, or add context for the model.")
                 .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -31,7 +64,6 @@ struct ExtensionsHooksTab: View {
                 LoadingLine(text: "Reading the hooks")
             }
         }
-        .task { await load() }
         .sheet(item: $form) { d in
             HookFormSheet(draft: d, events: ov?.events ?? []) { draft in await save(draft) }
         }

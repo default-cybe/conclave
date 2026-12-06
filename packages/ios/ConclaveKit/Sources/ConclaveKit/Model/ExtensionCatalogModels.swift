@@ -93,7 +93,8 @@ public struct DiscoverPage: Sendable, Hashable, Decodable {
 
 /// POST /api/catalog/preview: what installing would do, before it does it.
 public struct DiscoverPreview: Sendable, Hashable, Decodable {
-    public struct Step: Sendable, Hashable, Decodable { public var say: String; public var run: String? }
+    /// on: hub or device; hub: what Install on the hub would run for this step, or why not.
+    public struct Step: Sendable, Hashable, Decodable { public var say: String; public var run: String?; public var on: String?; public var hub: HubSetupOffer? }
     public struct Input: Sendable, Hashable, Decodable, Identifiable {
         public var name: String
         public var label = ""
@@ -129,8 +130,11 @@ public struct DiscoverPreview: Sendable, Hashable, Decodable {
     public var equivalent: String?
     public var license: String?
     public var handoff: Handoff?
+    /// item.ready: the Needs block's Install on the hub (web cardFix).
+    public var hubFix: HubFix?
 
-    private enum K: String, CodingKey { case planId, steps, inputs, files, warnings, needs, equivalent, license, handoff }
+    private struct Item: Decodable { var installed: JSONValue?; var ready: CatalogSetupResult.Ready? }
+    private enum K: String, CodingKey { case planId, steps, inputs, files, warnings, needs, equivalent, license, handoff, item }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         planId = (try? c.or(.planId, "")) ?? ""
@@ -142,6 +146,11 @@ public struct DiscoverPreview: Sendable, Hashable, Decodable {
         equivalent = try? c.opt(.equivalent)
         license = try? c.opt(.license)
         handoff = try? c.opt(.handoff)
+        if let i: Item = try? c.opt(.item) {
+            let added = i.installed != nil && i.installed != .null && i.installed != .bool(false)
+            let onHub = (i.ready?.missing ?? []).contains { $0.`where` == "hub" }
+            hubFix = HubFix.card(installed: added, missingOnHub: onHub, offer: i.ready?.hubSetup)
+        }
     }
 
     /// Install is allowed once every required input has a value.
