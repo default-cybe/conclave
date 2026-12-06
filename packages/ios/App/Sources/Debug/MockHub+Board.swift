@@ -104,6 +104,15 @@ extension MockHub {
         }
         guard p.count >= 4, var run = runs.first(where: { $0["id"] as? String == p[3] }) else { return (404, #"{"error":"unknown run"}"#) }
         if p.count == 4, method == "GET" { return (200, boardJSON(boardDetail(run))) }
+        // Keep winner and a branch's Diff, Merge, Cherry-pick, Discard
+        if p.count == 5, method == "POST", p[4] == "keep" { return (200, #"{"ok":true,"output":"","discarded":1}"#) }
+        if p.count == 7, method == "POST", p[6] == "worktree" {
+            let action = input["action"] as? String ?? "diff"
+            if action == "diff" {
+                return (200, boardJSON(["ok": true, "state": "kept", "output": "--- a/src/parse.ts\n+++ b/src/parse.ts\n@@ -12,3 +12,4 @@\n const tokens = lex(src);\n-if (!tokens.length) return null;\n+if (!tokens.length) return { ok: false, error: 'empty' };\n+// keep the position for the message\n return tree(tokens);\n"]))
+            }
+            return (200, boardJSON(["ok": true, "state": action == "discard" ? "discarded" : "merged", "output": ""]))
+        }
         if p.count == 5, method == "POST" {
             switch p[4] {
             case "pause": run["status"] = "paused"
@@ -163,6 +172,10 @@ extension MockHub {
              "phases": [["title": "Search"], ["title": "Write"]], "phaseIndex": 0,
              "inputTokens": 58_000, "outputTokens": 3_100, "costUsd": 0.42, "error": "every search agent hit the usage limit",
              "counts": ["agents": 3, "done": 1, "failed": 2], "createdAt": boardAgo(1500), "startedAt": boardAgo(1500), "finishedAt": boardAgo(1492)],
+            ["id": "wfr_race", "name": "race", "source": "builtin", "status": "done", "device": "local", "cwd": "/home/conclave/work/parser",
+             "phases": [["title": "Race"], ["title": "Judge"]], "phaseIndex": 1,
+             "inputTokens": 240_000, "outputTokens": 18_000, "costUsd": 2.2,
+             "counts": ["agents": 3, "done": 3], "createdAt": boardAgo(300), "startedAt": boardAgo(299), "finishedAt": boardAgo(280)],
         ]
     }
 
@@ -227,6 +240,21 @@ extension MockHub {
                    ["id": "f3", "runId": "wfr_review", "workflow": "review-changes", "findingKey": "k3", "title": "Unused import in TasksView", "priority": "P3",
                     "file": "App/Sources/Pages/TasksView.swift", "line": 3, "proven": false, "verdict": "dismissed", "reason": "SwiftUI needs it for previews.", "createdAt": boardAgo(178)],
                ]]
+        case "wfr_race":
+            func arm(_ seq: Int, _ label: String, _ model: String, _ branch: String, _ files: Int, _ commit: String) -> [String: Any] {
+                var c = call(seq, label, "Race", "done", model: model, tokens: 80_000, cost: 0.7)
+                c["worktree"] = ["branch": branch, "state": "kept", "files": files, "commit": commit]
+                return c
+            }
+            return ["run": run, "calls": [
+                arm(1, "opus", "anthropic/claude-opus-5-5", "race/opus", 2, "a41f9c2e7b10"),
+                arm(2, "gpt", "openai/gpt-5.5", "race/gpt", 4, "9be03d51c2aa"),
+                call(3, "sonnet", "Race", "done", tokens: 60_000, cost: 0.4),
+            ], "logs": [["n": 1, "ts": boardAgo(281), "text": "opus passed the check with the smallest change."]],
+               "result": ["race": ["winner": 1, "reasons": ["Passed bun test on the first try.", "Smallest change: 2 files, 9 lines."],
+                                   "arms": [["arm": "opus", "ran": true, "passed": true, "seq": 1, "model": "anthropic/claude-opus-5-5", "files": 2, "score": 0.92],
+                                            ["arm": "gpt", "ran": true, "passed": true, "seq": 2, "model": "openai/gpt-5.5", "files": 4, "score": 0.81],
+                                            ["arm": "sonnet", "ran": true, "passed": false, "seq": 3]]]]]
         default:
             return ["run": run, "calls": [
                 call(1, "search 1", "Search", "done", tokens: 30_000, cost: 0.2),

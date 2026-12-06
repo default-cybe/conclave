@@ -159,6 +159,8 @@ struct WorkflowRunView: View {
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                // a race's winner and the branches the run kept, with their git actions
+                RunBranchesSection(hub: hub, detail: detail) { await load() }
                 if !detail.findings.isEmpty {
                     FindingsSection(hub: hub, runId: runId, findings: detail.findings, refutedRate: detail.refutedRate) { f in
                         self.detail?.findings = (self.detail?.findings ?? []).map { $0.id == f.id ? f : $0 }

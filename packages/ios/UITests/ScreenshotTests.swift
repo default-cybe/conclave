@@ -333,6 +333,16 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testLibraryDark() throws { try page("library", "dark", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLaunchLight() throws { try page("launch", "light", ["-openPage", "workflows", "-openWorkflow", "review-changes"]) { Self.text($0, "ios branch") } }
     @MainActor func testLaunchDark() throws { try page("launch", "dark", ["-openPage", "workflows", "-openWorkflow", "review-changes"]) { Self.text($0, "ios branch") } }
+    /// A race run: the winner with Keep winner, the other racers, and the kept branches with their git actions.
+    @MainActor func testRaceLight() throws { try page("race", "light", ["-openPage", "workflows", "-openRun", "wfr_race"]) { $0.buttons["keep-winner"] } }
+    @MainActor func testRaceDark() throws { try page("race", "dark", ["-openPage", "workflows", "-openRun", "wfr_race"]) { $0.buttons["keep-winner"] } }
+    @MainActor func testWorktreesLight() throws {
+        try page("worktrees", "light", ["-openPage", "workflows", "-openRun", "wfr_race"]) { app in
+            let b = app.descendants(matching: .any)["run-branches"]
+            if b.waitForExistence(timeout: 12) { app.swipeUp(); sleep(1) }
+            return b
+        }
+    }
     @MainActor func testFindingsLight() throws { try page("findings", "light", ["-openPage", "workflows", "-openRun", "wfr_review"]) { Self.text($0, "Refuters dropped") } }
     @MainActor func testFindingsDark() throws { try page("findings", "dark", ["-openPage", "workflows", "-openRun", "wfr_review"]) { Self.text($0, "Refuters dropped") } }
     @MainActor func testProvidersLight() throws { try page("providers", "light", ["-openPage", "providers"]) { Self.text($0, "Rejected, 401") } }

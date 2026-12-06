@@ -299,6 +299,8 @@ public struct WorkflowCall: Sendable, Hashable, Codable, Identifiable {
     public var at: [Int]?
     /// The start of its answer, for a block's short value.
     public var resultPreview: String?
+    /// The git branch it worked on, when the run kept one (Branches, a race's winner).
+    public var worktree: CallWorktree?
 
     public var id: Int { seq }
     public var tokens: Int64 { inputTokens + outputTokens }
@@ -342,6 +344,7 @@ public struct WorkflowCall: Sendable, Hashable, Codable, Identifiable {
         finishedAt = try c.opt(.finishedAt)
         at = try? c.opt(.at)
         resultPreview = try? c.opt(.resultPreview)
+        worktree = try? c.opt(.worktree)
     }
 }
 
