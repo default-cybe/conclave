@@ -11,6 +11,7 @@ struct ConversationsView: View {
     /// Return in the filter: the Search page with these words.
     let search: (String) -> Void
     @AppStorage("listGroup") private var byWire = Conversations.By.recent.rawValue
+    @AppStorage("listSort") private var sortWire = SortBy.activity.rawValue
     @AppStorage("listPinnedOnly") private var pinnedOnly = false
     @AppStorage("listArchived") private var archived = false
     @State private var query = ""
@@ -22,6 +23,7 @@ struct ConversationsView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var by: Conversations.By { Conversations.By.from(byWire) }
+    private var sort: SortBy { SortBy.from(sortWire) }
 
     var body: some View {
         let m = Metrics(sizeClass)
@@ -29,14 +31,14 @@ struct ConversationsView: View {
         // what the hub list holds, and the archive once read; the hub's copy wins (an unarchive)
         let held = Set(hub.sessions.map(\.id))
         let all = hub.sessions + (archive ?? []).filter { !held.contains($0.id) }
-        let groups = Conversations.groups(all, by: by, archived: archived, pinnedOnly: pinnedOnly, query: q,
+        let groups = Conversations.groups(all, by: by, sort: sort, archived: archived, pinnedOnly: pinnedOnly, query: q,
                                           projects: hub.projects, devices: hub.devices, tasks: tasks)
         let archivedHits = q.isEmpty || archived ? 0 : (archive ?? []).filter { Conversations.shown($0, archived: true, pinnedOnly: false, query: q) && Conversations.matches($0, q) }.count
         Page(title: "All conversations") {
             optionsMenu
         } content: {
             field(m)
-            if by != .recent || pinnedOnly || archived { note }
+            if by != .recent || sort != .activity || pinnedOnly || archived { note }
             if groups.isEmpty {
                 EmptyLine(text: q.isEmpty ? (archived ? "Nothing is archived." : "No conversations yet.") : "No \(archivedHits > 0 ? "open " : "")title matches \"\(q)\". Press Return to search inside messages.")
             }
@@ -70,6 +72,11 @@ struct ConversationsView: View {
             Picker("Group by", selection: $byWire) {
                 ForEach(Conversations.By.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
             }
+            .pickerStyle(.menu)
+            Picker("Sort by", selection: $sortWire) {
+                ForEach(SortBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.menu)
             Section {
                 Toggle("Pinned only", isOn: $pinnedOnly)
                 Toggle("Archived", isOn: $archived)
@@ -84,10 +91,11 @@ struct ConversationsView: View {
     }
 
     private var note: some View {
-        let words = (archived ? "Archived sessions" : "All sessions") + (by != .recent ? ", by \(by.words)" : "") + (pinnedOnly ? ", pinned only" : "") + "."
+        let order = sort != .activity ? ", \(sort.label.lowercased())" : ""
+        let words = (archived ? "Archived sessions" : "All sessions") + (by != .recent ? ", by \(by.words)" : "") + order + (pinnedOnly ? ", pinned only" : "") + "."
         return HStack(spacing: 6) {
             Text(words).font(.sans(13)).foregroundStyle(Tone.fg3)
-            Button("Reset") { byWire = Conversations.By.recent.rawValue; pinnedOnly = false; archived = false }
+            Button("Reset") { byWire = Conversations.By.recent.rawValue; sortWire = SortBy.activity.rawValue; pinnedOnly = false; archived = false }
                 .font(.sans(13)).foregroundStyle(Tone.signal)
         }
     }

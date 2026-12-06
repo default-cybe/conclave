@@ -59,7 +59,8 @@ extension MockHub {
        {"projectId":"p1","device":"local","path":"/home/conclave/work/conclave","pinned":true},
        {"projectId":"p1","device":"d1","path":"/Users/kai/code/conclave"}]},
      {"id":"p2","name":"kener-theme","locations":[{"projectId":"p2","device":"local","path":"/home/conclave/work/kener-theme"}]},
-     {"id":"p3","name":"portfolio","locations":[{"projectId":"p3","device":"d1","path":"/Users/kai/code/portfolio"}]}]
+     {"id":"p3","name":"portfolio","locations":[{"projectId":"p3","device":"d1","path":"/Users/kai/code/portfolio"}]},
+     {"id":"p4","name":"fse-paper","locations":[]}]
     """
 
     /// Message hits shaped as engine.search: matches in [brackets], the session's title beside each.

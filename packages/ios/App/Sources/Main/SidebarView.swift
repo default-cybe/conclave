@@ -18,6 +18,13 @@ struct SidebarView: View {
     @AppStorage("drawerGroup") private var groupWire = GroupBy.project.rawValue
     /// Chat mode keeps its own choice, Time until changed (the web's chat list is by time).
     @AppStorage("drawerGroupChat") private var chatGroupWire = GroupBy.time.rawValue
+    /// Sort order and Show filter, kept per mode the same way (Chat apart from the rest).
+    @AppStorage("drawerSort") private var sortWire = SortBy.activity.rawValue
+    @AppStorage("drawerSortChat") private var chatSortWire = SortBy.activity.rawValue
+    @AppStorage("drawerShow") private var showWire = ShowFilter.all.rawValue
+    @AppStorage("drawerShowChat") private var chatShowWire = ShowFilter.all.rawValue
+    /// All conversations' Archived switch: the Archived row at the list's end turns it on.
+    @AppStorage("listArchived") private var listArchived = false
     @AppStorage("sideMode") private var mode = "chat"
     @State private var query = ""
     @State private var searching = false
@@ -50,12 +57,13 @@ struct SidebarView: View {
         // (Android: Project, Device or Time in every mode), the Assistant its home then History
         // a chat someone else owns lists under Shared with you, not with your own (web ModeSessions)
         let own = hub.sharedCards.isEmpty ? hub.sessions : hub.sessions.filter { hub.sharedCards[$0.id] == nil }
+        let show = ShowFilter.from(showBinding.wrappedValue)
         let listed = Drawer.groups(
-            own, mode: start, by: GroupBy.from(groupBinding.wrappedValue), waiting: hub.waiting,
-            projects: hub.projects, devices: hub.devices, query: query
+            own, mode: start, by: GroupBy.from(groupBinding.wrappedValue), sort: SortBy.from(sortBinding.wrappedValue),
+            show: show, waiting: hub.waiting, projects: hub.projects, devices: hub.devices, query: query
         )
         // Delegated work shows in every mode, after the list (Android SidePanel, web Sidebar)
-        let delegated = Drawer.delegated(own, waiting: hub.waiting, devices: hub.devices, query: query)
+        let delegated = Drawer.delegated(own, waiting: hub.waiting, devices: hub.devices, query: query, show: show)
         let groups = listed + (delegated.map { [$0] } ?? [])
         VStack(spacing: 0) {
             header
@@ -66,7 +74,7 @@ struct SidebarView: View {
                     if inCanvas {
                         canvasList
                     } else if hub.loaded && groups.isEmpty {
-                        Text(query.isEmpty ? start.emptyWords : "Nothing matches \"\(query)\".")
+                        Text(!query.isEmpty ? "Nothing matches \"\(query)\"." : show != .all ? show.emptyWords : start.emptyWords)
                             .font(.sans(m.compact ? 14 : 12.5))
                             .foregroundStyle(Tone.fg3)
                             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -95,7 +103,7 @@ struct SidebarView: View {
                     if start == .chat && !inCanvas && query.isEmpty { sharedGroup }
                     // web Sidebar: the link to every conversation, the archive and five groupings
                     if !inCanvas && hub.loaded {
-                        Button { page = .conversations } label: {
+                        Button { listArchived = false; page = .conversations } label: {
                             Text("All conversations").font(.sans(m.compact ? 14 : 12.5)).foregroundStyle(Tone.fg3)
                                 .padding(.horizontal, 10).frame(height: m.compact ? 40 : 28).contentShape(Rectangle())
                         }
@@ -103,6 +111,14 @@ struct SidebarView: View {
                         .hoverEffect(.highlight)
                         .padding(.top, 8)
                         .accessibilityIdentifier("all-conversations")
+                        // Android SessionsScreen: the archive ends the list
+                        Button { listArchived = true; page = .conversations } label: {
+                            Label("Archived", systemImage: "archivebox").font(.sans(m.compact ? 14 : 12.5)).foregroundStyle(Tone.fg3)
+                                .padding(.horizontal, 10).frame(height: m.compact ? 40 : 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(QuietPress(fill: Tone.sideHover))
+                        .hoverEffect(.highlight)
+                        .accessibilityIdentifier("side-archived")
                     }
                 }
                 .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 20)
@@ -353,33 +369,53 @@ struct SidebarView: View {
         }
     }
 
-    /// The stored Group by of the open mode.
+    /// The stored Group by, Sort and Show of the open mode.
     private var groupBinding: Binding<String> { start == .chat ? $chatGroupWire : $groupWire }
+    private var sortBinding: Binding<String> { start == .chat ? $chatSortWire : $sortWire }
+    private var showBinding: Binding<String> { start == .chat ? $chatShowWire : $showWire }
 
-    /// "Group by Time" by the list heading, as the web's list heading menu (Sidebar.tsx GroupByMenu)
-    /// and Android's GroupByRow: Project, Device or Time, never hidden in More.
+    /// "Sort and group" by the list heading (web Sidebar.tsx GroupByMenu, Android GroupByRow, plus the
+    /// owner's sort and filter): Group by, Sort by and Show in one menu, never hidden in More. The
+    /// right side says what is in force ("Time, newest"), and a filter other than All reads in signal.
     private var groupByRow: some View {
         let by = GroupBy.from(groupBinding.wrappedValue)
-        return HStack {
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Group by", selection: groupBinding) {
-                    ForEach(GroupBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Group by \(by.label)").font(.sans(m.compact ? 13 : 12))
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                }
-                .foregroundStyle(Tone.fg3)
-                .padding(.horizontal, 8).frame(height: m.compact ? 32 : 24).contentShape(Rectangle())
+        let sort = SortBy.from(sortBinding.wrappedValue)
+        let show = ShowFilter.from(showBinding.wrappedValue)
+        let size: CGFloat = m.compact ? 13 : 12
+        return Menu {
+            Picker("Group by", selection: groupBinding) {
+                ForEach(GroupBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
             }
-            .buttonStyle(QuietPress(fill: Tone.sideHover))
-            .hoverEffect(.highlight)
-            .accessibilityLabel("Group by, \(by.label)")
-            .accessibilityIdentifier("group-by")
+            .pickerStyle(.menu)
+            Picker("Sort by", selection: sortBinding) {
+                ForEach(SortBy.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.menu)
+            Picker("Show", selection: showBinding) {
+                ForEach(ShowFilter.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.menu)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: size - 1, weight: .medium))
+                Text("Sort and group").font(.sans(size, .medium))
+                Spacer(minLength: 4)
+                // the sidebar is 240-340 pt wide: a filter in force takes the summary's place
+                if show != .all {
+                    Text(show.label).font(.sans(size, .medium)).foregroundStyle(Tone.signal).lineLimit(1)
+                } else {
+                    Text("\(by.label), \(sort.short)").font(.sans(size)).foregroundStyle(Tone.fg4).lineLimit(1)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
+            }
+            .foregroundStyle(Tone.fg3)
+            .padding(.horizontal, 10).frame(height: m.compact ? 36 : 28).contentShape(Rectangle())
         }
-        .padding(.bottom, 2)
+        .buttonStyle(QuietPress(fill: Tone.sideHover))
+        .hoverEffect(.highlight)
+        .accessibilityLabel("Sort and group, by \(by.label), \(sort.label)\(show == .all ? "" : ", showing \(show.label)")")
+        .accessibilityIdentifier("group-by")
+        .padding(.bottom, 4)
     }
 
     /// Canvas mode's list (web features/canvas/files.tsx): programs by folder, workflows, recent runs;

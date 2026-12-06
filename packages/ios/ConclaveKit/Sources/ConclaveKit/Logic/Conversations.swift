@@ -52,14 +52,14 @@ public enum Conversations {
     }
 
     public static func groups(
-        _ sessions: [Session], by: By, archived: Bool = false, pinnedOnly: Bool = false, query: String = "",
+        _ sessions: [Session], by: By, sort: SortBy = .activity, archived: Bool = false, pinnedOnly: Bool = false, query: String = "",
         projects: [Project] = [], devices: [Device] = [], tasks: [String: String] = [:],
         now: Int64 = nowMs(), zone: TimeZone = .current
     ) -> [Group] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let byDevice = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let list = sessions.filter { shown($0, archived: archived, pinnedOnly: pinnedOnly, query: q) && (q.isEmpty || matches($0, q, devices: byDevice)) }
-            .sorted { $0.updatedAt > $1.updatedAt }
+            .enumerated().sorted { sort.before($0.element, $1.element) || (!sort.before($1.element, $0.element) && $0.offset < $1.offset) }.map(\.element)
         let imported = list.filter(Imported.inImported).sorted { Imported.date($0) > Imported.date($1) }
         let tail = imported.isEmpty ? [] : [Group(key: Imported.key, title: Imported.words, items: imported)]
         var out: [Group] = []
@@ -88,8 +88,8 @@ public enum Conversations {
                 else if st == "running" { push("running", "Running", s) }
                 else if st == "reset" { push("reset", "Waiting for reset", s) }
                 else if s.pinned && !archived { push("pinned", "Pinned", s) }
-                else if s.updatedAt >= today { push("today", "Today", s) }
-                else if s.updatedAt >= today - 6 * day { push("week", "This week", s) }
+                else if sort.stamp(s) >= today { push("today", "Today", s) }
+                else if sort.stamp(s) >= today - 6 * day { push("week", "This week", s) }
                 else { push("earlier", "Earlier", s) }
             }
         }
@@ -97,6 +97,7 @@ public enum Conversations {
             let order = ["waiting", "running", "reset", "pinned", "today", "week", "earlier"]
             out.sort { (order.firstIndex(of: $0.key) ?? 9) < (order.firstIndex(of: $1.key) ?? 9) }
         } else if by == .project {
+            if sort == .name { out.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending } }
             out = out.filter { $0.key != Drawer.chats } + out.filter { $0.key == Drawer.chats }
         }
         return out + tail

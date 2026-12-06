@@ -487,13 +487,13 @@ enum MockHub {
     static var sessions: String {
         """
         [
-         {"id":"s1","title":"Native iPad client plan","kind":"chat","model":"anthropic/claude-opus-5-5","chat":{"thinking":"high","sameModel":true},"updatedAt":\(ago(0.2))},
+         {"id":"s1","title":"Native iPad client plan","kind":"chat","model":"anthropic/claude-opus-5-5","chat":{"thinking":"high","sameModel":true},"createdAt":\(ago(300)),"updatedAt":\(ago(0.2))},
          {"id":"s2","title":"Fix login redirect after the passkey prompt is dismissed on Safari and the hub restarts","agent":"coder","model":"anthropic/claude-sonnet-5-5","cwd":"/home/conclave/work/conclave","device":"local","status":"running","updatedAt":\(ago(1))},
          {"id":"s3","title":"Backup script for PBS","agent":"coder","model":"openai/gpt-5.5","cwd":"/root/scripts","device":"d3","status":"waiting_approval","updatedAt":\(ago(3))},
          {"id":"s7","title":"Move auth middleware to jose","agent":"coder","cwd":"/home/conclave/work/conclave","taskId":"t1","updatedAt":\(ago(5))},
          {"id":"s8","title":"Compare Postgres backup tools: pgBackRest, Barman, WAL-G and plain pg_dump on a 40 GB database","kind":"chat","model":"openai/gpt-5.5","meta":{"doneAt":\(ago(7)),"autoSwitches":[{"at":\(ago(7.5)),"from":"anthropic/claude-opus-5-5","to":"openai/gpt-5.5","estimateUsd":0.04,"paid":true},{"at":\(ago(30)),"from":"openai/gpt-5.5","to":"claude-code/default"}]},"updatedAt":\(ago(7))},
          {"id":"s12","title":"Why does the Sonarr import keep failing for anime batches with absolute numbering","kind":"chat","meta":{"doneAt":\(ago(8)),"seenAt":\(ago(9))},"updatedAt":\(ago(8))},
-         {"id":"s13","title":"FSE paper: rewrite threats to validity","kind":"chat","model":"anthropic/claude-opus-5-5","updatedAt":\(ago(9))},
+         {"id":"s13","title":"FSE paper: rewrite threats to validity","kind":"chat","model":"anthropic/claude-opus-5-5","projectId":"p4","createdAt":\(ago(9.5)),"updatedAt":\(ago(9))},
          {"id":"sh1","title":"Lisbon flat shortlist","kind":"chat","updatedAt":\(ago(4))},
          {"id":"s4","title":"Trip to Lisbon","kind":"chat","pinned":true,"updatedAt":\(ago(30))},
          {"id":"s18","title":"Used road bikes under $1,500","kind":"chat","updatedAt":\(ago(48))},
@@ -503,7 +503,7 @@ enum MockHub {
          {"id":"s15","title":"Kener status page theme","agent":"coder","cwd":"/home/conclave/work/kener-theme","status":"waiting_reset","resumeAt":\(ago(-90)),"updatedAt":\(ago(70))},
          {"id":"s10","title":"Grocery list for the week","kind":"chat","updatedAt":\(ago(120))},
          {"id":"s6","title":"Sonarr episodes","agent":"coder","cwd":"/srv/media","status":"error","updatedAt":\(ago(200))},
-         {"id":"s11","title":"Paper section 4 edits","kind":"chat","updatedAt":\(ago(260))},
+         {"id":"s11","title":"Paper section 4 edits","kind":"chat","projectId":"p4","updatedAt":\(ago(260))},
          {"id":"s16","title":"Secure Coding homework 5 write-up","kind":"chat","updatedAt":\(ago(400))},
          {"id":"s17","title":"Proxmox random reboot triage","agent":"coder","cwd":"/root","device":"d3","updatedAt":\(ago(500))},
          {"id":"a1","title":"Assistant","agent":"assistant","device":"local","meta":{"home":true},"updatedAt":\(ago(0.5))},

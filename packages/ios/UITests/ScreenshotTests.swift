@@ -487,6 +487,22 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSidebarUnreadLight() throws {
         try page("sidebarunread", "light", []) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }
     }
+    /// Chat mode sorted by Date created, the Sort and group menu open: Group by, Sort by, Show.
+    @MainActor func testSidebarSortLight() throws {
+        try page("sidebarsort", "light", ["-sideMode", "chat", "-drawerSortChat", "created"]) { app in
+            let b = app.buttons["group-by"]
+            if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
+            return app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sort by'")).firstMatch
+        }
+    }
+    /// Chats grouped by project, A to Z: fse-paper's two chats, the rest under Chats.
+    @MainActor func testSidebarChatProjectLight() throws {
+        try page("sidebarchatproject", "light", ["-sideMode", "chat", "-drawerGroupChat", "project", "-drawerSortChat", "name"]) { Self.text($0, "fse-paper") }
+    }
+    /// Show: Unread only (the summary reads Unread in signal), and the Archived row at the list's end.
+    @MainActor func testSidebarFilterLight() throws {
+        try page("sidebarfilter", "light", ["-sideMode", "chat", "-drawerGroupChat", "time", "-drawerShowChat", "unread"]) { $0.buttons["side-archived"] }
+    }
     /// The composer's button row takes touches: the voice button next to the ring counts its taps in
     /// the mock hub (it does not start dictation there), and the shot waits for the count.
     @MainActor func testComposerTapsLight() throws {

@@ -55,6 +55,78 @@ public enum GroupBy: String, Sendable, CaseIterable {
     public static func from(_ wire: String?) -> GroupBy { wire.flatMap(GroupBy.init(rawValue:)) ?? .project }
 }
 
+/// The order inside each group: newest activity (every app's only order before), newest created, or
+/// by name. Pinned stays first. The owner asked for it; web and Android have no sort order yet.
+public enum SortBy: String, Sendable, CaseIterable {
+    case activity, created, name
+
+    public var label: String {
+        switch self {
+        case .activity: "Last activity"
+        case .created: "Date created"
+        case .name: "Name"
+        }
+    }
+
+    /// Few words for the list heading: "newest", "created", "A to Z".
+    public var short: String {
+        switch self {
+        case .activity: "newest"
+        case .created: "created"
+        case .name: "A to Z"
+        }
+    }
+
+    public static func from(_ wire: String?) -> SortBy { wire.flatMap(SortBy.init(rawValue:)) ?? .activity }
+
+    /// The time this order goes by; a session from before createdAt was sent counts its last activity.
+    public func stamp(_ s: Session) -> Int64 { self == .created && s.createdAt > 0 ? s.createdAt : s.updatedAt }
+
+    /// True when `a` comes before `b`; ties keep the list's order.
+    public func before(_ a: Session, _ b: Session) -> Bool {
+        if self == .name {
+            let r = Panel.title(a).localizedCaseInsensitiveCompare(Panel.title(b))
+            if r != .orderedSame { return r == .orderedAscending }
+        }
+        return stamp(a) > stamp(b)
+    }
+}
+
+/// Which conversations the list shows: all, unread, running or waiting on you, or pinned only.
+public enum ShowFilter: String, Sendable, CaseIterable {
+    case all, unread, active, pinned
+
+    public var label: String {
+        switch self {
+        case .all: "All"
+        case .unread: "Unread"
+        case .active: "Running or waiting"
+        case .pinned: "Pinned only"
+        }
+    }
+
+    /// The empty list's words under this filter.
+    public var emptyWords: String {
+        switch self {
+        case .all: "Nothing here."
+        case .unread: "Nothing unread."
+        case .active: "Nothing is running or waiting on you."
+        case .pinned: "Nothing is pinned."
+        }
+    }
+
+    public static func from(_ wire: String?) -> ShowFilter { wire.flatMap(ShowFilter.init(rawValue:)) ?? .all }
+
+    public func keeps(_ s: Session, waiting: Set<String> = []) -> Bool {
+        switch self {
+        case .all: true
+        case .unread: Panel.unread(s)
+        case .active: waiting.contains(s.id) || [.running, .waitingApproval, .waitingInput, .waitingReset].contains(s.status)
+        case .pinned: s.pinned
+        }
+    }
+}
+
 /// A row's state word (web SessionList SessionRow): approve and answer in amber, failed in red,
 /// resumes HH:MM after a limit, running in signal; waiting when the hub holds an ask for it.
 public enum RecentDot: Sendable, Hashable { case none, running, waiting, approve, answer, failed, resumes(Int64?) }
@@ -122,16 +194,17 @@ public enum Drawer {
     public static let noProject = "none"
 
     /// The conversations of `mode` (all when nil) grouped by `by`: Pinned first, then the groups
-    /// newest first, each newest first; by project, sessions without a folder and then chats go last.
+    /// newest first (by name: A to Z), each in `sort` order; by project, sessions without a folder and
+    /// then chats go last; by time, Today to Older on the `sort` stamp. `show` filters the rows.
     /// `query` keeps titles that have it, or for a session its agent, folder or project name.
     public static func groups(
-        _ sessions: [Session], mode: StartMode? = nil, by: GroupBy, waiting: Set<String> = [],
-        projects: [Project] = [], devices: [Device] = [],
+        _ sessions: [Session], mode: StartMode? = nil, by: GroupBy, sort: SortBy = .activity, show: ShowFilter = .all,
+        waiting: Set<String> = [], projects: [Project] = [], devices: [Device] = [],
         query: String = "", now: Int64 = nowMs(), zone: TimeZone = .current
     ) -> [DrawerGroup] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let list = sessions.filter { Panel.shown($0) && (mode == nil || StartMode.of($0) == mode) }
-            .enumerated().sorted { ($0.element.updatedAt, -$0.offset) > ($1.element.updatedAt, -$1.offset) }.map(\.element)
+        let list = sessions.filter { Panel.shown($0) && (mode == nil || StartMode.of($0) == mode) && show.keeps($0, waiting: waiting) }
+            .enumerated().sorted { sort.before($0.element, $1.element) || (!sort.before($1.element, $0.element) && $0.offset < $1.offset) }.map(\.element)
         let byDevice = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [DrawerGroup] = []
         for s in list {
@@ -141,7 +214,7 @@ public enum Drawer {
                 : s.pinned ? (pinned, "Pinned")
                 : by == .project ? projectGroup(s, projects: projects)
                 : by == .device ? deviceGroup(s, byDevice)
-                : timeGroup(s.updatedAt, now: now, zone: zone)
+                : timeGroup(sort.stamp(s), now: now, zone: zone)
             // a project's or a device's name finds its sessions; Today, Pinned or No project does not
             let named = key.hasPrefix("p:") || key.hasPrefix("d:")
             if !needle.isEmpty && !matches(s, needle, named ? title : "") { continue }
@@ -150,26 +223,29 @@ public enum Drawer {
         }
         // imported chats not continued yet: a group of their own, last, by their original date (Android Drawer.kt)
         let imported = sessions
-            .filter { Imported.inImported($0) && !Delegated.underParent($0) && (mode == nil || StartMode.of($0) == mode) && (needle.isEmpty || matches($0, needle, "")) }
+            .filter { show == .all && Imported.inImported($0) && !Delegated.underParent($0) && (mode == nil || StartMode.of($0) == mode) && (needle.isEmpty || matches($0, needle, "")) }
             .sorted { Imported.date($0) > Imported.date($1) }
             .prefix(Imported.limit)
             .map { Recent(id: $0.id, title: Panel.title($0), isChat: $0.isChat, dot: Panel.dot($0, asked: waiting.contains($0.id)), note: Imported.label($0, now: now, zone: zone)) }
         let last = imported.isEmpty ? [] : [DrawerGroup(key: Imported.key, title: Imported.words, items: Array(imported))]
         let tail = [noProject, chats]
         if mode == .assistant { return out.filter { $0.key == "home" } + out.filter { $0.key == "history" } + last }
-        return out.filter { $0.key == pinned } + out.filter { $0.key != pinned && !tail.contains($0.key) }
-            + tail.flatMap { k in out.filter { $0.key == k } } + last
+        var middle = out.filter { $0.key != pinned && !tail.contains($0.key) }
+        let days = ["today", "yesterday", "week", "older"]
+        if by == .time { middle.sort { (days.firstIndex(of: $0.key) ?? 9) < (days.firstIndex(of: $1.key) ?? 9) } }
+        else if sort == .name { middle.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending } }
+        return out.filter { $0.key == pinned } + middle + tail.flatMap { k in out.filter { $0.key == k } } + last
     }
 
     /// Delegated work, in every mode: Delegate calls' sessions not archived and not moved to the main
     /// list, newest first, at most `limit`. `query` keeps rows whose title, who and where, or origin has it.
     public static func delegated(
-        _ sessions: [Session], waiting: Set<String> = [], devices: [Device] = [], query: String = "", limit: Int = Delegated.limit
+        _ sessions: [Session], waiting: Set<String> = [], devices: [Device] = [], query: String = "", show: ShowFilter = .all, limit: Int = Delegated.limit
     ) -> DrawerGroup? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let byId = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let byDevice = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let rows = sessions.filter { !$0.archived && Delegated.isDelegated($0) }
+        let rows = sessions.filter { !$0.archived && Delegated.isDelegated($0) && show.keeps($0, waiting: waiting) }
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { s in
                 Recent(id: s.id, title: Panel.title(s), isChat: false, dot: Panel.dot(s, asked: waiting.contains(s.id)), unread: Panel.unread(s),
@@ -194,15 +270,16 @@ public enum Drawer {
         }
     }
 
-    /// Chats under Chats; a session under its project, else the project with a location on its device
-    /// that holds its folder (the deepest), else its folder; no folder under No project (Android projectGroup).
+    /// A chat under its project, else Chats; a session under its project, else the project with a
+    /// location on its device that holds its folder (the deepest), else its folder; no folder under No
+    /// project (Android projectGroup; web and Android put every chat under Chats).
     public static func projectGroup(_ s: Session, projects: [Project] = []) -> (String, String) {
-        if s.isChat { return (chats, "Chats") }
         let cwd = trim(s.cwd)
         let none = cwd.isEmpty || cwd == "~" || cwd == "/" || cwd == "."
         let folder = lastSegment(cwd)
         let named = { (p: Project) in p.name.trimmingCharacters(in: .whitespaces).isEmpty ? (folder.isEmpty ? "Project" : folder) : p.name.trimmingCharacters(in: .whitespaces) }
         if let id = s.projectId, let p = projects.first(where: { $0.id == id }) { return ("p:\(p.id)", named(p)) }
+        if s.isChat { return (chats, "Chats") }
         if !none {
             var best: (Project, Int)?
             for p in projects {

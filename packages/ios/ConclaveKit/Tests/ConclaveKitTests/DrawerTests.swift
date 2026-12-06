@@ -261,4 +261,50 @@ struct DrawerTests {
         #expect(Drawer.delegated(sessions, query: "homelab")?.items.map(\.id) == ["gone"])
         #expect(Drawer.delegated([chat("c", 1)]) == nil)
     }
+
+    @Test func sortOrdersEachGroupByActivityCreatedOrNameWithPinnedFirst() {
+        var a = chat("a", at(22, 9), title: "beta")
+        a.createdAt = at(1, 9)
+        var b = chat("b", at(22, 8), title: "Alpha")
+        b.createdAt = at(22, 7)
+        var c = chat("c", at(22, 7), title: "gamma")
+        c.createdAt = 0 // from before createdAt: counts its last activity
+        var p = chat("p", at(10, 1), title: "zulu")
+        p.pinned = true
+        let list = [a, b, c, p]
+        let of = { (s: SortBy) in ids(Drawer.groups(list, mode: .chat, by: .project, sort: s, now: now, zone: utc)) }
+        #expect(of(.activity) == ["p", "a", "b", "c"])
+        #expect(of(.created) == ["p", "b", "c", "a"])
+        #expect(of(.name) == ["p", "b", "a", "c"])
+        // by time on created, a lands in Older; Today stays above Older whatever the sort
+        let byTime = Drawer.groups(list, mode: .chat, by: .time, sort: .created, now: now, zone: utc)
+        #expect(byTime.map(\.title) == ["Pinned", "Today", "Older"])
+        #expect(byTime[2].items.map(\.id) == ["a"])
+        #expect(Drawer.groups(list, mode: .chat, by: .time, sort: .name, now: now, zone: utc).map(\.title) == ["Pinned", "Today"])
+        #expect(SortBy.from(nil) == .activity && SortBy.from("name") == .name)
+    }
+
+    @Test func chatsGoUnderTheirProjectAndTheRestUnderChats() {
+        var inP = chat("in", at(22, 9))
+        inP.projectId = "p1"
+        let loose = chat("loose", at(22, 10))
+        let g = Drawer.groups([inP, loose], mode: .chat, by: .project, projects: [Project(id: "p1", name: "Thesis")], now: now, zone: utc)
+        #expect(g.map(\.title) == ["Thesis", "Chats"])
+        #expect(g[0].items.map(\.id) == ["in"])
+    }
+
+    @Test func showKeepsUnreadActiveOrPinned() {
+        var unread = chat("u", at(22, 9))
+        unread.meta = ["doneAt": .number(2), "seenAt": .number(1)]
+        let running = Session(id: "r", title: "r", status: .running, kind: .chat, updatedAt: at(22, 8))
+        let asked = chat("w", at(22, 7))
+        let pinned = Session(id: "p", title: "p", kind: .chat, pinned: true, updatedAt: at(22, 6))
+        let list = [unread, running, asked, pinned, chat("plain", at(22, 5))]
+        let of = { (f: ShowFilter) in Set(ids(Drawer.groups(list, mode: .chat, by: .time, show: f, waiting: ["w"], now: now, zone: utc))) }
+        #expect(of(.all).count == 5)
+        #expect(of(.unread) == ["u"])
+        #expect(of(.active) == ["r", "w"])
+        #expect(of(.pinned) == ["p"])
+        #expect(ShowFilter.from("bogus") == .all)
+    }
 }
