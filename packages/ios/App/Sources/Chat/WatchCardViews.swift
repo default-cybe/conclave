@@ -78,6 +78,7 @@ private struct WatchItemsCard: View {
         .frame(maxWidth: 640, alignment: .leading)
         .background(Tone.raise, in: RoundedRectangle(cornerRadius: Radius.r2))
         .overlay(RoundedRectangle(cornerRadius: Radius.r2).stroke(Tone.rule2, lineWidth: 1))
+        .accessibilityElement(children: .contain) // else this id replaces Watch this daily's own (run 47656476355)
         .accessibilityIdentifier("watch-card-items")
     }
 

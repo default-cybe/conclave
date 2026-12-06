@@ -14,7 +14,8 @@ struct SuggestedRoutines: View {
     @State private var more = false
 
     var body: some View {
-        Group {
+        // a VStack, not a Group: an empty Group has no view to run .task on, so nothing ever loaded
+        VStack(alignment: .leading, spacing: 0) {
             if let data, !data.suggestions.isEmpty { list(data) }
         }
         .task { data = try? await hub.client.routineSuggestions() }
