@@ -34,7 +34,7 @@ struct MainSplitView: View {
                 Group {
                     if let page {
                         switch page {
-                        case .inbox: InboxView(hub: hub) { open($0) }
+                        case .inbox: InboxView(hub: hub, page: { self.page = $0 }) { open($0) }
                         case .devices: DevicesView(hub: hub) { open($0) }
                         case .settings: SettingsView(hub: hub) { self.page = $0 }
                         case .providers: ProvidersView(hub: hub) { self.page = .settings }

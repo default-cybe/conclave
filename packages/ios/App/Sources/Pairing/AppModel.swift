@@ -31,6 +31,9 @@ final class AppModel {
     var newSignIn: String?
     /// The address in use did not prove the pinned key: nothing with the token went there.
     var notYourHub: String?
+    /// An invite link, opened or pasted: Connect shows the Join sheet with it.
+    var inviteLink = ""
+    var inviting = false
 
     private let store: PairingStore
     private let session: URLSession
@@ -51,6 +54,11 @@ final class AppModel {
 
     /// A conclave://pair link (tapped, or read by the scanner) fills the form.
     func open(_ url: URL) {
+        if InviteLink.parse(url.absoluteString) != nil, pairing == nil || adding {
+            inviteLink = url.absoluteString
+            inviting = true
+            return
+        }
         guard case .pair(let u, let c, let a, let fp) = DeepLink.parse(url.absoluteString) else { return }
         address = u
         code = c
@@ -115,6 +123,27 @@ final class AppModel {
             error = e.message.isEmpty ? "Wrong name or password." : e.message
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// GET /api/invite/<secret> on the link's hub: whose account it is; nil when the link is used up.
+    func inviteInfo(_ base: String, _ secret: String) async -> InviteInfo? {
+        try? await ConclaveClient(baseURL: base, session: session).invite(secret: secret)
+    }
+
+    /// Join from an invite: set the password and sign in, as a pairing does. The error words, or nil.
+    func joinInvite(_ base: String, _ secret: String, password: String) async -> String? {
+        do {
+            let res = try await ConclaveClient(baseURL: base, session: session)
+                .acceptInvite(secret: secret, password: password, name: UIDevice.current.name)
+            signedIn(base, res)
+            inviting = false
+            inviteLink = ""
+            return nil
+        } catch let e as ConclaveAPIError {
+            return e.message.isEmpty ? "That did not work. Try again." : e.message
+        } catch {
+            return error.localizedDescription
         }
     }
 

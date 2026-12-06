@@ -36,6 +36,10 @@ struct ConnectView: View {
                     .buttonStyle(CVButton(look: .solid, height: 56, radius: 14, size: 17, full: true))
                 Button("Use address and password") { typing = true }
                     .buttonStyle(CVButton(look: .quiet, height: 56, radius: 14, size: 17, full: true))
+                // a member's way in: the owner's link (web /invite/<secret>)
+                Button("I have an invite link") { model.inviting = true }
+                    .buttonStyle(CVButton(look: .quiet, height: 44, radius: 14, size: 15, full: true))
+                    .accessibilityIdentifier("invite-open")
             }
             .frame(maxWidth: 440)
             .padding(.horizontal, 24)
@@ -45,6 +49,13 @@ struct ConnectView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Tone.bg.ignoresSafeArea())
         .sheet(isPresented: $typing) { form.presentationDetents([.large]) }
+        .sheet(isPresented: $model.inviting) { InviteSheet().presentationDetents([.large]) }
+        #if DEBUG
+        // CI screenshots: `-invite <link>` opens the Join sheet on that link
+        .onAppear {
+            if let link = UserDefaults.standard.string(forKey: "invite") { model.inviteLink = link; model.inviting = true }
+        }
+        #endif
         .fullScreenCover(isPresented: $model.scanning) {
             QRScanner { model.scanned($0) }
                 .ignoresSafeArea()

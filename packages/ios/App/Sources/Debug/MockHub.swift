@@ -13,6 +13,14 @@ enum MockHub {
         return AppModel(store: Store(), session: URLSession(configuration: c), transport: Socket(), checksIdentity: false)
     }
 
+    /// `-mockInvite`: nothing paired yet, the same scripted hub behind an invite link.
+    @MainActor
+    static func inviteModel() -> AppModel {
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [MockProtocol.self]
+        return AppModel(store: PreviewStore(), session: URLSession(configuration: c), transport: Socket(), checksIdentity: false)
+    }
+
     struct Store: PairingStore {
         func load() -> SavedPairing? { SavedPairing(addresses: ["https://conclave.tail4e2c.ts.net"], token: "mock", hubName: "conclave", publicKey: nil, clientId: "cli_mock") }
         func save(_ p: SavedPairing?) {}
@@ -98,6 +106,10 @@ enum MockHub {
             let tag = query.first { $0.name == "tag" }?.value
             return (200, json(sessionList().filter { tag == nil || ($0["tags"] as? [String])?.contains(tag!) == true }))
         }
+        // an invite link for Maya (Connect's Join sheet)
+        if p.count == 3, p[0] == "api", p[1] == "invite" {
+            return method == "GET" ? (200, #"{"name":"maya","displayName":"Maya","hub":"conclave","expiresAt":\#(now + 518_400_000)}"#) : (410, #"{"error":"This invite was used."}"#)
+        }
         if path.hasPrefix("/api/maps/image/") { return (200, mapSVG) }
         if path == "/api/devices" { return (200, devices) }
         if path == "/api/devices/updates" {
@@ -118,7 +130,7 @@ enum MockHub {
         if path == "/api/info" { return (200, #"{"name":"conclave","version":"0.4.107","defaultModel":"anthropic/claude-sonnet-5-5"}"#) }
         if path == "/api/config" {
             if method == "PATCH" { return (200, #"{"ok":true}"#) }
-            return (200, #"{"config":{"ui":{"name":"Kai"},"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"],"env":{"GITHUB_TOKEN":"${secret:github}"}},"notion":{"type":"http","url":"https://mcp.notion.com/mcp","headers":{"Authorization":"Bearer ${secret:notion}"}}},"smallModel":"anthropic/claude-haiku-5","models":{"tiers":{"deep":"anthropic/claude-opus-5-5"},"sameModel":true,"limitFallback":{"enabled":true,"models":["openai/gpt-5.5","zai/glm-5"]},"refusalFallback":{"enabled":true,"entries":[{"model":"openai/gpt-5.5"},{"model":"cliproxy/claude-opus-5-5","account":"sub:claude-kai"}]}},"limits":{"autoResume":true,"maxSteps":250,"subagentMaxSteps":100,"stuck":{"minutes":5},"routine":{"tokens":1000000,"minutes":120},"session":{"costUsd":2.5}},"cache":{"ttl":"auto"},"permissions":{"onFileConflict":"warn"},"memory":{"enabled":true},"notifications":{"idleSeconds":300,"on":{"sessionDone":false}},"security":{"roles":{"sec-hunter":{"model":"anthropic/claude-opus-5-5","fallback":["anthropic/claude-sonnet-5-5"]}}}},"user":{},"secrets":{"providers":["anthropic","zai"],"keyed":["openrouter"]}}"#)
+            return (200, #"{"config":{"ui":{"name":"Kai","onboarded":true},"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"],"env":{"GITHUB_TOKEN":"${secret:github}"}},"notion":{"type":"http","url":"https://mcp.notion.com/mcp","headers":{"Authorization":"Bearer ${secret:notion}"}}},"smallModel":"anthropic/claude-haiku-5","models":{"tiers":{"deep":"anthropic/claude-opus-5-5"},"sameModel":true,"limitFallback":{"enabled":true,"models":["openai/gpt-5.5","zai/glm-5"]},"refusalFallback":{"enabled":true,"entries":[{"model":"openai/gpt-5.5"},{"model":"cliproxy/claude-opus-5-5","account":"sub:claude-kai"}]}},"limits":{"autoResume":true,"maxSteps":250,"subagentMaxSteps":100,"stuck":{"minutes":5},"routine":{"tokens":1000000,"minutes":120},"session":{"costUsd":2.5}},"cache":{"ttl":"auto"},"permissions":{"onFileConflict":"warn"},"memory":{"enabled":true},"notifications":{"idleSeconds":300,"on":{"sessionDone":false}},"security":{"roles":{"sec-hunter":{"model":"anthropic/claude-opus-5-5","fallback":["anthropic/claude-sonnet-5-5"]}}}},"user":{},"secrets":{"providers":["anthropic","zai"],"keyed":["openrouter"]}}"#)
         }
         if path.hasPrefix("/api/providers/"), path.hasSuffix("/test") {
             if path.contains("zai") { return (200, #"{"ok":false,"detail":"HTTP 401 Unauthorized"}"#) }

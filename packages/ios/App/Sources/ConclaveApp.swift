@@ -41,6 +41,7 @@ struct ConclaveApp: App {
         #if DEBUG
         // CI screenshots: a scripted hub with fixtures, no network (MockHub.swift)
         if ProcessInfo.processInfo.arguments.contains("-mockHub") { return MockHub.appModel() }
+        if ProcessInfo.processInfo.arguments.contains("-mockInvite") { return MockHub.inviteModel() }
         #endif
         return AppModel(store: KeychainStore())
     }
@@ -61,6 +62,8 @@ struct RootView: View {
             } else {
                 // a switched account starts with a fresh selection and pages, not the last hub's
                 MainSplitView(chat: chat).id(model.pairing?.token)
+                    // first run: an owner whose hub is not set up gets the four steps (web /welcome)
+                    .modifier(SetupGate(hub: chat == nil ? model.hub : nil))
             }
         }
         .sheet(isPresented: Binding(get: { model.newSignIn != nil }, set: { if !$0 { model.newSignIn = nil } })) {

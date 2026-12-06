@@ -7,7 +7,14 @@ import SwiftUI
 /// "Open chat" link. Under All, Earlier today lists what finished or failed today, until Clear.
 struct InboxView: View {
     let hub: HubModel
+    /// Friends and Shares, from a friend row.
+    var page: (SidePage) -> Void = { _ in }
     let open: (String) -> Void
+    @State private var friendRows: [FriendInboxRow] = []
+    @State private var offers: [ImportOffer] = []
+    /// The device an import offer named: the import sheet opens on it.
+    @State private var importing: String?
+    @State private var failed: String?
     // -inboxFilter results opens on a filter (screenshots)
     @State private var filter = UserDefaults.standard.string(forKey: "inboxFilter").flatMap(InboxFilter.init(rawValue:)) ?? .all
     /// Clear on Earlier: when it was pressed, on this device (web conclave.inbox.cleared).
@@ -29,8 +36,13 @@ struct InboxView: View {
             } else if filter == .results {
                 if results.isEmpty { EmptyLine(text: InboxFilter.results.empty) }
                 ForEach(results) { s in resultRow(s) }
-            } else if shown == 0 {
+            } else if shown == 0, filter != .all || (friendRows.isEmpty && offers.isEmpty) {
                 EmptyLine(text: filter == .all ? InboxWords.empty : filter.empty)
+            }
+            if filter == .all {
+                ForEach(offers) { o in offerCard(o) }
+                if !friendRows.isEmpty { friendsSection }
+                if let failed { Text(failed).font(.sans(12.5)).foregroundStyle(Tone.fault) }
             }
             ForEach(alerts) { a in alertItem(a, now: now) }
             ForEach(questions) { q in
@@ -46,7 +58,113 @@ struct InboxView: View {
             }
             if filter == .all, hub.loaded, !results.isEmpty { earlier(results) }
         }
-        .refreshable { await hub.loadAsks() }
+        .refreshable { await hub.loadAsks(); await loadExtras() }
+        .task { await loadExtras() }
+        .sheet(item: Binding(get: { importing.map(OfferDevice.init) }, set: { importing = $0?.id })) { d in
+            NavigationStack { MemoryImportView(hub: hub, startDevice: d.id) { importing = nil } }
+        }
+    }
+
+    private struct OfferDevice: Identifiable { let id: String }
+
+    /// Friends' requests, notes, shares and project invites, and import offers (owner only; a member gets none).
+    private func loadExtras() async {
+        guard hub.me?.isMember != true else { return }
+        async let f = try? hub.client.friends()
+        async let s = try? hub.client.receivedShares()
+        async let p = try? hub.client.sharedProjects()
+        async let o = try? hub.client.importOffers()
+        let (fs, ss, ps, os) = await (f, s, p, o)
+        friendRows = FriendInboxWords.rows(friends: fs ?? [], shares: ss ?? [], projects: ps ?? [])
+        offers = os ?? []
+    }
+
+    /// "Found 12 chats on MacBook Pro": Import opens the import sheet on that device; Not now hides it.
+    private func offerCard(_ o: ImportOffer) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(o.text).font(.sans(14, .semibold)).foregroundStyle(Tone.fg)
+            Text("Nothing is imported until you pick the chats. You see the cost first.").font(.sans(12)).foregroundStyle(Tone.fg3)
+            HStack(spacing: 8) {
+                Button("Import") { importing = o.device }.buttonStyle(CVButton(look: .outline, height: 32))
+                Button("Not now") {
+                    Task { await act { try await hub.client.dismissImportOffer(o.device) } }
+                }
+                .buttonStyle(CVButton(look: .quiet, height: 32))
+            }
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(Tone.raise, radius: Radius.r2, border: Tone.rule2)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-offer-\(o.device)")
+    }
+
+    /// From friends: a row each, the time at the right; requests, share offers and project invites answer in place.
+    private var friendsSection: some View {
+        let count = friendRows.reduce(0) { $0 + $1.count }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("From friends").font(.sans(12.5, .medium)).foregroundStyle(Tone.fg3)
+                Text("\(count)").font(.sans(12.5, .medium)).foregroundStyle(Tone.warn)
+            }
+            VStack(spacing: 0) {
+                ForEach(friendRows) { r in friendRow(r) }
+            }
+            .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+        }
+        .padding(.top, 12)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-friends")
+    }
+
+    private func friendRow(_ r: FriendInboxRow) -> some View {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let tag = r.kind == .note ? "\(r.count) new" : r.kind == .request ? "Request" : r.kind == .key ? "New key" : ""
+        return HStack(spacing: 10) {
+            Button { page(r.kind == .share ? .shares : .friends) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.name).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(1)
+                    Text(r.line).font(.sans(12)).foregroundStyle(r.kind == .key ? Tone.fault : Tone.fg2).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(QuietPress(radius: 0))
+            if r.answers {
+                Button("Decline") { Task { await answer(r, accept: false) } }.buttonStyle(CVButton(look: .quiet, height: 30, size: 12.5))
+                Button("Accept") { Task { await answer(r, accept: true) } }.buttonStyle(CVButton(look: .solid, height: 30, size: 12.5))
+                    .accessibilityIdentifier("friend-accept-\(r.id)")
+            } else {
+                VStack(alignment: .trailing, spacing: 2) {
+                    if r.at > 0 { Text(Ago.short(r.at, now: now)).font(.sans(12)).foregroundStyle(Tone.fg3) }
+                    if !tag.isEmpty { Text(tag).font(.sans(12)).foregroundStyle(Tone.warn) }
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+    }
+
+    private func answer(_ r: FriendInboxRow, accept: Bool) async {
+        await act {
+            switch (r.kind, accept) {
+            case (.request, true): _ = try await hub.client.acceptFriend(r.target)
+            case (.request, false): try await hub.client.declineFriend(r.target)
+            case (.share, true): _ = try await hub.client.acceptShare(r.target)
+            case (.share, false): _ = try await hub.client.declineShare(r.target)
+            case (.project, true): _ = try await hub.client.acceptSharedProject(r.target)
+            default: _ = try await hub.client.declineSharedProject(r.target)
+            }
+        }
+    }
+
+    /// One answer, then the friend rows and offers again.
+    private func act(_ work: () async throws -> Void) async {
+        do {
+            try await work()
+            failed = nil
+        } catch {
+            failed = "Could not do that. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+        await loadExtras()
     }
 
     private var filters: some View {

@@ -957,6 +957,33 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testConnectLight() throws { try connect("light") }
     @MainActor func testConnectDark() throws { try connect("dark") }
 
+    /// Connect's Join sheet on an invite link for Maya (nothing paired, the mock hub behind the link).
+    @MainActor func testInviteLight() throws {
+        let dir = try folder()
+        guard list("SHOT_APPEARANCES", "light,dark").contains("light") else { throw XCTSkip("not asked for") }
+        try shoot(dir, "\(prefix)-invite-light", "portrait", "light", ["-mockInvite", "-invite", "https://hub.mock.test/invite/k3x9"]) { $0.staticTexts["Join conclave"] }
+    }
+
+    /// Inbox under All, scrolled to its end: the import offer card and From friends (Ria's request, Sam's share and notes, Maya's project invite).
+    @MainActor func testInboxFriendsLight() throws {
+        try page("inboxfriends", "light", ["-openPage", "inbox"]) { app in
+            let b = app.buttons["friend-accept-request:f1"]
+            if b.waitForExistence(timeout: 12) { app.swipeUp(); app.swipeUp() }
+            return b
+        }
+    }
+
+    /// First-run setup over the mock hub: the Welcome screen, then the Hub step.
+    @MainActor func testSetupLight() throws { try page("setup", "light", ["-setup"]) { $0.buttons["setup-start"] } }
+    @MainActor func testSetupDark() throws { try page("setup", "dark", ["-setup"]) { $0.buttons["setup-start"] } }
+    @MainActor func testSetupHubLight() throws {
+        try page("setuphub", "light", ["-setup"]) { app in
+            let b = app.buttons["setup-start"]
+            if b.waitForExistence(timeout: 12) { b.tap() }
+            return app.textFields["setup-name"]
+        }
+    }
+
     @MainActor
     private func chat(_ orientation: String, _ appearance: String) throws {
         let dir = try folder()

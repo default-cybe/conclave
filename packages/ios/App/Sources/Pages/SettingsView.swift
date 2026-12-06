@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var notifyDenied = false
     @State private var error: String?
     @State private var confirmForget = false
+    @State private var setupAgain = false
 
     static let sourceURL = "https://github.com/default-cybe/conclave/releases/download/ios-preview/sidestore-source.json"
     static let releaseURL = URL(string: "https://github.com/default-cybe/conclave/releases/tag/ios-preview")!
@@ -50,6 +51,12 @@ struct SettingsView: View {
                     link("Remote access", "How phones and computers reach the hub from anywhere", .remote)
                     link("People", "Members, invites, passwords and which hub keys each may use", .people)
                     link("Audit log", "Approvals, sign-ins, pairings and changes, by device and session", .audit)
+                    Button { setupAgain = true } label: {
+                        CardRow(label: "Run setup again", detail: "Hub, Connect a model, Make it yours") { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tone.fg3) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(radius: 0))
+                    .accessibilityIdentifier("settings-setup")
                 }
             }
             CardSection(title: "Models and plans") {
@@ -141,6 +148,7 @@ struct SettingsView: View {
             await hub.loadAccount()
         }
         .refreshable { await hub.loadAccount() }
+        .fullScreenCover(isPresented: $setupAgain) { SetupView(hub: hub) { setupAgain = false } }
         .confirmationDialog("Sign out of this hub?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await model.signOut() } }
         } message: {
