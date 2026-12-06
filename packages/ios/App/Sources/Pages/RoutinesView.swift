@@ -14,12 +14,19 @@ struct RoutinesView: View {
     /// The routines that watch a site's listings, with what they keep (web Routines watch rows).
     @State private var watches: [WatchSummary] = []
     @State private var watching: WatchSummary?
+    @State private var templates = false
+    @State private var adding: SuggestionPick?
 
     var body: some View {
         Page(title: "Routines", sub: routines.map { $0.count == 1 ? "1 routine" : "\($0.count) routines" }) {
-            Button("New routine") { editing = RoutineEdit(routine: nil) }
-                .buttonStyle(CVButton(look: .solid))
-                .accessibilityIdentifier("routine-new")
+            HStack(spacing: 8) {
+                Button("Templates") { templates = true }
+                    .buttonStyle(CVButton(look: .outline))
+                    .accessibilityIdentifier("routine-templates-open")
+                Button("New routine") { editing = RoutineEdit(routine: nil) }
+                    .buttonStyle(CVButton(look: .solid))
+                    .accessibilityIdentifier("routine-new")
+            }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let routines {
@@ -37,6 +44,10 @@ struct RoutinesView: View {
             } else if error == nil {
                 LoadingLine(text: "Reading your routines")
             }
+            // suggestions install agents and MCP servers on the hub: the owner's
+            if let routines, hub.me?.isMember != true {
+                SuggestedRoutines(hub: hub, routines: routines, add: { adding = SuggestionPick(s: $0, data: $1) }, openRoutine: { shown = $0 })
+            }
         }
         .refreshable { await load() }
         .task { await load() }
@@ -49,9 +60,17 @@ struct RoutinesView: View {
         }
         .sheet(item: $watching) { w in WatchView(client: hub.client, routineId: w.routineId, name: routines?.first { $0.id == w.routineId }?.name ?? "Watch") }
         .sheet(item: $editing) { e in
-            RoutineEditor(hub: hub, routine: e.routine) { saved in
+            RoutineEditor(hub: hub, routine: e.routine, template: e.template) { saved in
                 routines = [saved] + (routines ?? []).filter { $0.id != saved.id }
             }
+        }
+        .sheet(isPresented: $templates) {
+            RoutineTemplatesSheet(hub: hub) { t in editing = RoutineEdit(routine: nil, template: t) }
+        }
+        .sheet(item: $adding) { p in
+            AddSuggestionSheet(hub: hub, s: p.s, data: p.data, added: { made in
+                routines = made + (routines ?? []).filter { r in !made.contains { $0.id == r.id } }
+            }, openRoutine: { r in adding = nil; shown = r })
         }
     }
 
@@ -101,6 +120,13 @@ struct RoutinesView: View {
 struct RoutineEdit: Identifiable {
     let id = UUID()
     let routine: Routine?
+    var template: RoutineTemplate? = nil
+}
+
+private struct SuggestionPick: Identifiable {
+    let s: RoutineSuggestion
+    let data: RoutineSuggestions
+    var id: String { s.id }
 }
 
 /// When a time reads as "in 3 hours" or "2 days ago".
@@ -235,8 +261,13 @@ private struct RunRow: View {
 private struct RoutineEditor: View {
     let hub: HubModel
     let routine: Routine?
+    var template: RoutineTemplate? = nil
     let saved: (Routine) -> Void
     @State private var name = ""
+    /// Where its sessions run (web RoutineEditor's device and FolderPicker); empty folder: the device's home.
+    @State private var device = "local"
+    @State private var cwd = ""
+    @State private var browsing = false
     @State private var prompt = ""
     @State private var agent = StartMode.assistantAgent
     @State private var kind = Schedules.Kind.daily
@@ -275,6 +306,7 @@ private struct RoutineEditor: View {
                         Segmented(options: AgentPicks.switchable(hub.agents).map { ($0.name, AgentPicks.label($0.name)) }, selection: $agent)
                     }.scrollIndicators(.hidden)
                 }
+                whereFields
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Schedule").font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3)
                     ScrollView(.horizontal) {
@@ -304,6 +336,26 @@ private struct RoutineEditor: View {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, !expr.isEmpty else { return }
             preview = try? await hub.client.previewSchedule(expr)
+        }
+        .sheet(isPresented: $browsing) {
+            FolderBrowser(client: hub.client, device: device, start: cwd.isEmpty ? nil : cwd) { cwd = $0 }
+        }
+    }
+
+    private var whereFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Runs on").font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3)
+            ScrollView(.horizontal) {
+                Segmented(options: FolderWords.computers(hub.devices).map { ($0.id, FolderWords.placeName($0)) }, selection: $device, id: "routine-device")
+            }.scrollIndicators(.hidden)
+            HStack(spacing: 8) {
+                TextField("Folder (the device's home when empty)", text: $cwd).font(.mono(13)).foregroundStyle(Tone.fg)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .padding(.horizontal, 12).frame(height: 38)
+                    .panel(Tone.raise, radius: Radius.r3, border: Tone.rule2)
+                Button("Browse…", systemImage: "folder") { browsing = true }.buttonStyle(CVButton(look: .outline))
+                    .accessibilityIdentifier("routine-browse")
+            }
         }
     }
 
@@ -337,25 +389,51 @@ private struct RoutineEditor: View {
     }
 
     private func fill() {
-        guard let r = routine else { return }
-        name = r.name
-        prompt = r.prompt
-        if !r.agent.isEmpty { agent = r.agent }
-        let p = Schedules.parse(r.schedule)
+        let schedule: String
+        if let r = routine {
+            name = r.name
+            prompt = r.prompt
+            if !r.agent.isEmpty { agent = r.agent }
+            device = r.device ?? "local"
+            cwd = r.cwd ?? ""
+            schedule = r.schedule
+        } else if let t = template {
+            name = t.name
+            prompt = t.prompt
+            if let a = t.agent, !a.isEmpty { agent = a }
+            device = t.raw["device"]?.string ?? "local"
+            cwd = t.raw["cwd"]?.string ?? ""
+            schedule = t.schedule
+        } else {
+            return
+        }
+        let p = Schedules.parse(schedule)
         kind = p.kind
         time = Calendar.current.date(bySettingHour: p.hour, minute: p.minute, second: 0, of: Date()) ?? time
         weekday = p.weekday
         every = p.every
         if let d = try? Date(p.date + "T12:00:00Z", strategy: .iso8601) { day = d }
-        if p.kind == .custom { custom = r.schedule }
+        if p.kind == .custom { custom = schedule }
     }
 
     private func save() async {
         saving = true
-        let input = RoutineInput(name: name.trimmingCharacters(in: .whitespaces), schedule: expr, prompt: prompt, agent: agent)
+        let folder = cwd.trimmingCharacters(in: .whitespaces)
+        let input = RoutineInput(name: name.trimmingCharacters(in: .whitespaces), schedule: expr, prompt: prompt, agent: agent,
+                                 device: device, cwd: folder.isEmpty ? nil : folder)
         do {
             let r: Routine
-            if let routine { r = try await hub.client.updateRoutine(routine.id, input) } else { r = try await hub.client.createRoutine(input) }
+            if let routine {
+                r = try await hub.client.updateRoutine(routine.id, input)
+            } else if let template {
+                // the template's own fields (mode, notify, allow, template id) go along, the edits on top
+                var edits: JSONObject = ["name": .string(input.name ?? ""), "schedule": .string(expr), "prompt": .string(prompt),
+                                         "agent": .string(agent), "device": .string(device)]
+                if !folder.isEmpty { edits["cwd"] = .string(folder) }
+                r = try await hub.client.createRoutine(template.input(edits))
+            } else {
+                r = try await hub.client.createRoutine(input)
+            }
             saved(r)
             dismiss()
         } catch {

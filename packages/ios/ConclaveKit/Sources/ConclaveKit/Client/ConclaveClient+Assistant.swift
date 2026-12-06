@@ -24,6 +24,17 @@ extension ConclaveClient {
 
     public func createRoutine(_ input: RoutineInput) async throws -> Routine { try await send("POST", ["api", "routines"], input) }
 
+    /// A routine from a template: the template's fields with the editor's on top.
+    public func createRoutine(_ input: JSONObject) async throws -> Routine { try await send("POST", ["api", "routines"], JSONValue.object(input)) }
+
+    public func routineTemplates() async throws -> [RoutineTemplate] { try await get(["api", "routines", "templates"]) }
+
+    public func routineSuggestions() async throws -> RoutineSuggestions { try await get(["api", "routines", "suggestions"]) }
+
+    public func addRoutineSuggestion(_ id: String, _ input: AddSuggestionInput) async throws -> AddSuggestionResult {
+        try await send("POST", ["api", "routines", "suggestions", id, "add"], input)
+    }
+
     public func updateRoutine(_ id: String, _ input: RoutineInput) async throws -> Routine { try await send("PATCH", ["api", "routines", id], input) }
 
     public func deleteRoutine(_ id: String) async throws { try await sendUnit("DELETE", ["api", "routines", id]) }

@@ -246,8 +246,13 @@ public struct Routine: Sendable, Hashable, Decodable, Identifiable {
     public var enabled = true
     public var lastRunAt: Int64?
     public var nextRunAt: Int64?
+    /// Where its sessions run: a device id and a folder on it.
+    public var device: String?
+    public var cwd: String?
+    /// The suggested routine it was added from (GET /api/routines/suggestions).
+    public var suggestion: String?
 
-    private enum CodingKeys: String, CodingKey { case id, name, schedule, timezone, agent, prompt, enabled, lastRunAt, nextRunAt }
+    private enum CodingKeys: String, CodingKey { case id, name, schedule, timezone, agent, prompt, enabled, lastRunAt, nextRunAt, device, cwd, suggestion }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -259,6 +264,9 @@ public struct Routine: Sendable, Hashable, Decodable, Identifiable {
         enabled = try c.or(.enabled, true)
         lastRunAt = try c.opt(.lastRunAt)
         nextRunAt = try c.opt(.nextRunAt)
+        device = try c.opt(.device)
+        cwd = try c.opt(.cwd)
+        suggestion = try c.opt(.suggestion)
     }
 }
 
@@ -294,13 +302,18 @@ public struct RoutineInput: Sendable, Hashable, Encodable {
     public var prompt: String?
     public var agent: String?
     public var enabled: Bool?
+    public var device: String?
+    public var cwd: String?
 
-    public init(name: String? = nil, schedule: String? = nil, prompt: String? = nil, agent: String? = nil, enabled: Bool? = nil) {
+    public init(name: String? = nil, schedule: String? = nil, prompt: String? = nil, agent: String? = nil, enabled: Bool? = nil,
+                device: String? = nil, cwd: String? = nil) {
         self.name = name
         self.schedule = schedule
         self.prompt = prompt
         self.agent = agent
         self.enabled = enabled
+        self.device = device
+        self.cwd = cwd
     }
 }
 

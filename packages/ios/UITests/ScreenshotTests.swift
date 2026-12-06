@@ -266,6 +266,30 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "2018 Toyota Tacoma SR5")
         }
     }
+    /// Suggested routines under the list: Homelab and Dev groups, a missing MCP server, Add.
+    @MainActor func testRoutineSuggestedLight() throws {
+        try page("routinesuggested", "light", ["-openPage", "routines"]) { app in
+            let add = app.buttons["suggest-add-backup-check"]
+            if add.waitForExistence(timeout: 12) { app.swipeUp(); sleep(1) }
+            return add
+        }
+    }
+    /// The Add sheet for a suggestion: device, schedule, the rules it runs without asking, prompt.
+    @MainActor func testRoutineAddLight() throws {
+        try page("routineadd", "light", ["-openPage", "routines"]) { app in
+            let add = app.buttons["suggest-add-backup-check"]
+            if add.waitForExistence(timeout: 12) { if !add.isHittable { app.swipeUp() }; add.tap() }
+            return app.buttons["suggest-confirm"]
+        }
+    }
+    /// Templates: the hub's starter routines, each with Use.
+    @MainActor func testRoutineTemplatesLight() throws {
+        try page("routinetemplates", "light", ["-openPage", "routines"]) { app in
+            let b = app.buttons["routine-templates-open"]
+            if b.waitForExistence(timeout: 12) { b.tap() }
+            return Self.text(app, "Weekly review")
+        }
+    }
     @MainActor func testGoalsLight() throws { try page("goals", "light", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
     @MainActor func testGoalsDark() throws { try page("goals", "dark", ["-openPage", "goals"]) { Self.text($0, "Ship the FSE paper") } }
     /// Extensions: MCP servers (a failed one, a plugin's one), skills agents wrote, plugins, hooks.
