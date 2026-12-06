@@ -167,6 +167,8 @@ public struct MePreferences: Sendable, Hashable, Codable {
     public var reviewer: String?
     public var hiddenModels: [String]?
     public var memory: MemberMemory?
+    /// Side by side's sessions, left to right (web split.ts).
+    public var splitView: [String]?
 
     public init(defaultModel: String? = nil, smallModel: String? = nil, defaultAgent: String? = nil) {
         self.defaultModel = defaultModel

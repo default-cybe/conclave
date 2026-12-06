@@ -105,6 +105,21 @@ final class HubModel {
     /// Settings > Defaults changed the person's own defaults.
     func setMe(_ m: Me) { me = m }
 
+    /// Side by side's sessions on screen now, then on the account; a refusal puts the old list back.
+    func saveSplit(_ ids: [String]) async {
+        let before = me?.preferences.splitView
+        me?.preferences.splitView = ids.isEmpty ? nil : ids
+        do {
+            try await client.updateMe(["splitView": ids.isEmpty ? .null : .array(ids.map { .string($0) })])
+        } catch {
+            me?.preferences.splitView = before
+            self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// The sessions Side by side shows (Split.shown).
+    var split: [String] { Split.shown(me?.preferences.splitView, sessions) }
+
     func loadAsks() async {
         approvals = (try? await client.approvals()) ?? []
         questions = (try? await client.questions()) ?? []

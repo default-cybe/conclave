@@ -481,6 +481,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testGreetingLight() throws { try greeting("light") }
     @MainActor func testGreetingDark() throws { try greeting("dark") }
 
+    /// Side by side: s2 and s3 as columns on iPad, each with its own bar and composer; rows on a phone.
+    @MainActor func testSideBySideLight() throws { try page("sidebyside", "light", ["-openPage", "split"]) { Self.text($0, "Backup script for PBS") } }
+    @MainActor func testSideBySideDark() throws { try page("sidebyside", "dark", ["-openPage", "split"]) { Self.text($0, "Backup script for PBS") } }
+
     @MainActor
     private func greeting(_ appearance: String) throws {
         let dir = try folder()

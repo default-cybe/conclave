@@ -9,14 +9,18 @@ struct ConclaveApp: App {
     @AppStorage("reduceMotion") private var reduceMotion = false
 
     var body: some Scene {
-        WindowGroup {
-            RootView()
-                .environment(model)
-                .onOpenURL { model.open($0) }
-                .preferredColorScheme(scheme)
-                .transaction { t in if reduceMotion, t.animation != nil { t.animation = .linear(duration: Motion.dur1) } }
-                .modifier(PrivacyCover())
-        }
+        WindowGroup { root(nil) }
+        // "Open in new window": a window that starts on that chat, then keeps its own selection
+        WindowGroup(for: String.self) { $id in root(id) }
+    }
+
+    private func root(_ chat: String?) -> some View {
+        RootView(chat: chat)
+            .environment(model)
+            .onOpenURL { model.open($0) }
+            .preferredColorScheme(scheme)
+            .transaction { t in if reduceMotion, t.animation != nil { t.animation = .linear(duration: Motion.dur1) } }
+            .modifier(PrivacyCover())
     }
 
     private var scheme: ColorScheme? {
@@ -39,6 +43,8 @@ struct ConclaveApp: App {
 }
 
 struct RootView: View {
+    /// The chat a new window opens on.
+    var chat: String?
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
 
@@ -50,7 +56,7 @@ struct RootView: View {
                 ConnectView()
             } else {
                 // a switched account starts with a fresh selection and pages, not the last hub's
-                MainSplitView().id(model.pairing?.token)
+                MainSplitView(chat: chat).id(model.pairing?.token)
             }
         }
         .sheet(isPresented: Binding(get: { model.newSignIn != nil }, set: { if !$0 { model.newSignIn = nil } })) {

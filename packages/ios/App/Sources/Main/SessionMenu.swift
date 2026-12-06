@@ -27,8 +27,21 @@ struct SessionMenu: View {
     let session: Session
     let sheets: SessionSheets
     let opened: (String?) -> Void
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.showSplit) private var showSplit
 
     var body: some View {
+        // iPad: the chat in a window of its own, beside this one (ConclaveApp's WindowGroup(for: String.self))
+        if UIApplication.shared.supportsMultipleScenes {
+            Button("Open in new window", systemImage: "macwindow.badge.plus") { openWindow(value: session.id) }
+        }
+        // web Side by side: watch it next to others (sessions only, not chats)
+        if !session.isChat {
+            Button("Side by side", systemImage: "rectangle.split.3x1") {
+                Task { await hub.saveSplit(Split.add(hub.split, session.id)) }
+                showSplit()
+            }
+        }
         // delegated work: a normal session of its kind from now on (web delegated.tsx)
         if Delegated.isDelegated(session) {
             Button("Move to main list", systemImage: "arrow.up.to.line") { Task { await sheets.run(hub) { try await hub.client.moveToMainList(session.id) } } }

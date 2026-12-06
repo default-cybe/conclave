@@ -2,7 +2,7 @@ import ConclaveKit
 import SwiftUI
 
 /// The pages the sidebar opens besides chats.
-enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations }
+enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations, split }
 
 /// The iPad layout: sidebar, transcript and an inspector. On iPhone and in a narrow window it
 /// collapses to a stack. Each window keeps its own selection.
@@ -21,6 +21,9 @@ struct MainSplitView: View {
     @AppStorage("sideMode") private var sideMode = "chat"
     /// Return in All conversations' filter: the Search page starts with those words.
     @State private var searchSeed = ""
+
+    /// `chat`: the one a new window opens on.
+    init(chat: String? = nil) { _selection = State(initialValue: chat) }
 
     var body: some View {
         if let hub = model.hub {
@@ -69,6 +72,7 @@ struct MainSplitView: View {
                         case .routines: RoutinesView(hub: hub) { open($0) }
                         case .goals: GoalsView(hub: hub)
                         case .extensions: ExtensionsView(hub: hub)
+                        case .split: SplitPage(hub: hub) { open($0) }
                         }
                     } else if let id = selection {
                         ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "") { selection = $0 }
@@ -133,6 +137,8 @@ struct MainSplitView: View {
             #endif
             // chrome icons in fg-2 as the web's (no accent on the sidebar toggles); content sets signal where it means focus
             .tint(Tone.fg2)
+            // the session menu's Side by side opens the page in this window
+            .environment(\.showSplit) { page = .split }
             .onChange(of: selection, initial: true) { _, s in
                 if s != nil { page = nil; column = .detail }
                 DeviceNotices.shared.visible = page == nil ? s : nil

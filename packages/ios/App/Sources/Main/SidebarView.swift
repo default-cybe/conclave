@@ -204,6 +204,7 @@ struct SidebarView: View {
                 Button("New session…", systemImage: "square.and.pencil") { openNewChat() }
                 Button("Filter this list", systemImage: "line.3.horizontal.decrease") { searching = true; searchFocus = true }
                 Button("All conversations", systemImage: "list.bullet") { page = .conversations }
+                Button("Side by side", systemImage: "rectangle.split.3x1") { page = .split }
                 Button("Tasks", systemImage: "checklist") { page = .tasks }
                 Button("Workflows", systemImage: "point.3.connected.trianglepath.dotted") { page = .workflows }
                 Button("Agents", systemImage: "person.2") { page = .agents }
@@ -382,6 +383,9 @@ struct SidebarView: View {
         Group {
             Button("Previous chat") { step(ids, -1) }.keyboardShortcut("[", modifiers: .command)
             Button("Next chat") { step(ids, 1) }.keyboardShortcut("]", modifiers: .command)
+            // IOS-NATIVE.md's keys: ⌘↑ and ⌘↓ step too
+            Button("Previous chat ") { step(ids, -1) }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("Next chat ") { step(ids, 1) }.keyboardShortcut(.downArrow, modifiers: .command)
             Button("Settings") { page = .settings }.keyboardShortcut(",", modifiers: .command)
             Button("New session") { openNewChat() }.keyboardShortcut("n", modifiers: [.command, .option])
             Button("Filter") { searching = true; searchFocus = true }.keyboardShortcut("f", modifiers: .command)
