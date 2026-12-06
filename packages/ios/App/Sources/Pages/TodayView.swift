@@ -13,6 +13,8 @@ struct TodayView: View {
     @State private var answering: String?
     @State private var proposals: [Proposal] = []
     @State private var answerLine: String?
+    /// When to leave home for today's events with a place (web maps/LeaveBy.tsx).
+    @State private var leave: LeaveBy?
 
     var body: some View {
         Page(title: "Today", sub: today.map { dateWords($0.date) }) {
@@ -51,6 +53,7 @@ struct TodayView: View {
                         }
                     }
                 }
+                if let l = leave, !(l.items.isEmpty && l.reason == nil) { travel(l) }
                 if let err = t.calendarError { Text("Could not read a calendar: \(err)").font(.sans(12.5)).foregroundStyle(Tone.fg3) }
             } else if error == nil {
                 LoadingLine(text: "Reading your day")
@@ -89,6 +92,24 @@ struct TodayView: View {
         } else {
             EmptyLine(text: "No plan for today yet. Ask the assistant to plan your day.")
         }
+    }
+
+    /// Travel: "17:36  Leave for Dentist at 18:00, 24 min by transit", the place under it.
+    private func travel(_ l: LeaveBy) -> some View {
+        CardSection(title: "Travel", note: l.items.isEmpty ? l.reason : nil) {
+            ForEach(l.items, id: \.self) { i in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(i.leaveByText ?? "").font(.sans(12.5, .medium)).monospacedDigit().foregroundStyle(Tone.fg).frame(width: 48, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(LeaveBy.words(i)).font(.sans(14)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
+                        Text(i.location).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+        }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("today-travel")
     }
 
     /// The plan's one question (web home/today.tsx): tap an option, the assistant takes it from there.
@@ -135,6 +156,8 @@ struct TodayView: View {
             goals = list ?? []
             // no calendar or mail account: the hub answers with none, and an older hub with 404
             proposals = (try? await hub.client.proposals()) ?? []
+            // no maps, home or calendar: none; an older hub answers 404
+            leave = try? await hub.client.leaveBy()
             error = nil
         } catch {
             if (error as? URLError)?.code == .cancelled { return }

@@ -749,6 +749,23 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
+    /// Friends: the line that friends cannot reach this hub (Tailscale), and Lee's new key with Confirm and Remove.
+    @MainActor func testFriendKeyLight() throws {
+        try page("friendkey", "light", ["-openPage", "friends"]) { app in
+            let b = app.buttons["friend-confirm-key:f4"]
+            for _ in 0..<4 where b.waitForExistence(timeout: 6) && !b.isHittable { app.swipeUp() }
+            return b
+        }
+    }
+    @MainActor func testFriendKeyDark() throws { try page("friendkey", "dark", ["-openPage", "friends"]) { $0.buttons["friend-confirm-key:f4"] } }
+    /// Today scrolled to Travel: when to leave for the dentist, and a place the maps did not find.
+    @MainActor func testLeaveByLight() throws {
+        try page("leaveby", "light", ["-openPage", "today"]) { app in
+            let row = Self.text(app, "Leave for Dentist at 18:00, 24 min by transit")
+            for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
+            return row
+        }
+    }
     /// The Map three hours ago: the replay line with Back to live.
     @MainActor func testMapReplayLight() throws { try page("mapreplay", "light", ["-openPage", "map", "-mapReplay"]) { $0.buttons["map-live"] } }
     /// A shared project's page: notes, a memory, a chat, members, the repo's pull requests, settings.

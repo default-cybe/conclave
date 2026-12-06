@@ -244,6 +244,30 @@ struct MeetingFriendTests {
         #expect(FriendWords.linkOK("conclave://friend?fp=ab&url=x") && !FriendWords.linkOK("https://x"))
     }
 
+    // web friends parts.tsx KeyChange, ReachLine (lib/friends.ts reachWords, shortFingerprint)
+    @Test func friendKeyAndReach() throws {
+        let list = try JSONDecoder().decode([Friend].self, from: Data(#"""
+        [{"id":"1","name":"Zed","status":"active"},
+         {"id":"2","name":"Lee","status":"blocked","fingerprint":"AB12CD34EF567890aa","pendingFingerprint":"99ff00ee11dd22cc33"}]
+        """#.utf8))
+        #expect(FriendWords.ordered(list).map(\.id) == ["2", "1"])
+        #expect(FriendWords.state(list[1]).0 == "New key")
+        #expect(FriendWords.shortKey(list[1].fingerprint) == "ab12 cd34 ef56 7890")
+        #expect(FriendWords.shortKey("abc") == "abc")
+        let off = try JSONDecoder().decode(FriendReachability.self, from: Data(#"{"ok":false,"mode":"off"}"#.utf8))
+        #expect(FriendWords.reach(off).why == "Remote access is off.")
+        let ok = try JSONDecoder().decode(FriendReachability.self, from: Data(#"{"ok":true,"mode":"tunnel","best":{"url":"https://a.trycloudflare.com/x","kind":"quick"}}"#.utf8))
+        let w = FriendWords.reach(ok)
+        #expect(w.ok && w.title == "Friends reach this hub at a.trycloudflare.com." && w.detail != nil)
+    }
+
+    // web maps/LeaveBy.tsx leaveWords
+    @Test func leaveBy() throws {
+        let d = try JSONDecoder().decode(LeaveBy.self, from: Data(#"{"date":"d","zone":"z","items":[{"title":"Dentist","start":1,"startText":"18:00","location":"12 Main St","mode":"transit","durationSec":1440,"leaveBy":1,"leaveByText":"17:36"},{"title":"Gym","start":2,"startText":"19:00","location":"x","mode":"walk","error":"Place not found."}]}"#.utf8))
+        #expect(LeaveBy.words(d.items[0]) == "Leave for Dentist at 18:00, 24 min by transit")
+        #expect(LeaveBy.words(d.items[1]) == "Gym at 19:00: no travel time. Place not found.")
+    }
+
     @Test func extensions() throws {
         let mcp = try JSONDecoder().decode([McpServer].self, from: Data(#"""
         [{"name":"github","status":"connected","tools":49},

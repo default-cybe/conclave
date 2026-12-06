@@ -68,6 +68,34 @@ extension ConclaveClient {
         let (data, res) = try await request("GET", ["api", "maps", "image", id])
         return (data, res.value(forHTTPHeaderField: "Content-Type"))
     }
+
+    /// Today's calendar events with a place and when to leave home for them (GET /api/maps/leave-by).
+    public func leaveBy() async throws -> LeaveBy { try await get(["api", "maps", "leave-by"]) }
+}
+
+/// GET /api/maps/leave-by (core maps/types.ts LeaveByDto). No items without a calendar, a home or such events.
+public struct LeaveBy: Sendable, Hashable, Decodable {
+    public struct Item: Sendable, Hashable, Decodable {
+        public var title = ""
+        public var start: Int64 = 0
+        public var startText = ""
+        public var location = ""
+        public var mode = "transit"
+        public var durationSec: Double?
+        /// "17:40".
+        public var leaveByText: String?
+        /// Why there is no time: the place was not found, the cap, no route.
+        public var error: String?
+    }
+    public var items: [Item] = []
+    /// Why there are no items when events with places exist.
+    public var reason: String?
+
+    /// "Leave for Dentist at 18:00, 24 min by transit" (web maps/LeaveBy.tsx leaveWords).
+    public static func words(_ i: Item) -> String {
+        guard i.leaveByText != nil else { return "\(i.title) at \(i.startText): no travel time. \(i.error ?? "")".trimmingCharacters(in: .whitespaces) }
+        return "Leave for \(i.title) at \(i.startText), \(Maps.duration(i.durationSec ?? 0)) \(Maps.modeBy[i.mode] ?? i.mode)"
+    }
 }
 
 public enum Maps {

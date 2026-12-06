@@ -10,6 +10,8 @@ struct FriendsView: View {
     let hub: HubModel
     /// Opens the Shares page.
     let shares: () -> Void
+    /// Opens Settings > Remote access, from the line that says friends cannot reach this hub.
+    var remote: () -> Void = {}
     /// Opens a session.
     let open: (String) -> Void
     @State private var list: [Friend]?
@@ -22,6 +24,10 @@ struct FriendsView: View {
     @State private var shown: Friend?
     @State private var adding = false
     @State private var line: String?
+    @State private var reach: FriendReachability?
+    /// The blocked friend whose new key the owner is about to confirm, or remove.
+    @State private var confirming: Friend?
+    @State private var removingFriend: Friend?
 
     var body: some View {
         if let id = project {
@@ -40,6 +46,7 @@ struct FriendsView: View {
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+            if let reach { reachLine(reach) }
             if let list {
                 let ordered = FriendWords.ordered(list)
                 CardSection(title: "Friends", note: "Notes are signed by each hub and sealed for the other. Compare the safety code once, by voice or in person.") {
@@ -56,9 +63,88 @@ struct FriendsView: View {
         .sheet(isPresented: $sharing) { ShareProjectSheet(hub: hub) { project = $0 } }
         .sheet(item: $shown) { f in FriendSheet(hub: hub, friend: f) { Task { await load() } } }
         .sheet(isPresented: $adding) { AddFriendSheet(hub: hub) { Task { await load() } } }
+        .alert("Take \(confirming?.name ?? "their")'s new key?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { f in
+            Button("Confirm new key") { Task { await act("Took \(f.name)'s new key. Compare the new safety code with them.") { _ = try await hub.client.confirmFriendKey(f.id) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { f in
+            Text("Only if \(f.name) told you they set their hub up again. What waits for them is sealed for the new key, and the safety code changes: compare the new one with \(f.name).")
+        }
+        .alert("Remove \(removingFriend?.name ?? "this friend")?", isPresented: Binding(get: { removingFriend != nil }, set: { if !$0 { removingFriend = nil } }), presenting: removingFriend) { f in
+            Button("Remove", role: .destructive) { Task { await act("Removed \(f.name).") { try await hub.client.removeFriend(f.id) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { f in
+            Text("\(f.name)'s hub is asked to stop too, and what waits to go to them is cancelled. Nothing more goes either way. Notes you have stay here.")
+        }
     }
 
-    private func row(_ f: Friend) -> some View {
+    /// Can friends reach this hub (web friends parts.tsx ReachLine): one quiet line when they can,
+    /// a warning with Open Remote access when they cannot.
+    @ViewBuilder private func reachLine(_ r: FriendReachability) -> some View {
+        let w = FriendWords.reach(r)
+        if w.ok {
+            Text([w.title, w.detail].compactMap { $0 }.joined(separator: " ")).font(.sans(13)).foregroundStyle(Tone.fg2)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                reachTitle(w.title, w.why)
+                if let d = w.detail { Text(d).font(.sans(13)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
+                Button("Open Remote access") { remote() }.font(.sans(13.5, .medium)).foregroundStyle(Tone.signal)
+                    .padding(.top, 2).accessibilityIdentifier("friends-open-remote")
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("friends-reach")
+        }
+    }
+
+    private func reachTitle(_ title: String, _ why: String?) -> some View {
+        let t = Text(title).foregroundColor(Tone.warn)
+        let w = Text(why.map { " " + $0 } ?? "").foregroundColor(Tone.fg)
+        return (t + w).font(.sans(15)).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A friend's hub answered with a key its old key did not sign (web parts.tsx KeyChange): nothing
+    /// moves until the owner confirms the new key, after asking the friend, or removes the friend.
+    private func keyChange(_ f: Friend) -> some View {
+        let name = f.name.isEmpty ? "This friend" : f.name
+        let why = f.blockedReason ?? "\(name)'s hub answers with a new key its old key did not sign. Nothing is sent or taken until you confirm it."
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("\(name)'s hub has a new key").font(.sans(14, .semibold)).foregroundStyle(Tone.fault)
+            Text("\(why) Ask \(name) if they set their hub up again. If they did not, someone else may hold the address.")
+                .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            keys(f)
+            HStack(spacing: 8) {
+                Button("Confirm new key") { confirming = f }.buttonStyle(CVButton(look: .outline, height: 32))
+                    .accessibilityIdentifier("friend-confirm-key:\(f.id)")
+                Button("Remove \(name)") { removingFriend = f }.buttonStyle(CVButton(look: .quietFault, height: 32))
+            }
+            .padding(.top, 4)
+        }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) { Rectangle().fill(Tone.fault).frame(width: 2) }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("friend-key:\(f.id)")
+    }
+
+    private func keys(_ f: Friend) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
+            GridRow {
+                Text("Old key").foregroundStyle(Tone.fg3)
+                Text(FriendWords.shortKey(f.fingerprint)).font(.mono(12)).foregroundStyle(Tone.fg2)
+            }
+            if let p = f.pendingFingerprint {
+                GridRow {
+                    Text("New key").foregroundStyle(Tone.fg3)
+                    Text(FriendWords.shortKey(p)).font(.mono(12)).foregroundStyle(Tone.fg)
+                }
+            }
+        }
+        .font(.sans(12))
+    }
+
+    @ViewBuilder private func row(_ f: Friend) -> some View {
+        if f.status == "blocked" { keyChange(f) } else { plainRow(f) }
+    }
+
+    private func plainRow(_ f: Friend) -> some View {
         let st = FriendWords.state(f)
         return HStack(spacing: 10) {
             Button { if f.status == "active" { shown = f } } label: {
@@ -89,6 +175,7 @@ struct FriendsView: View {
             list = try await hub.client.friends()
             // a hub from before shared projects answers 404: none
             projects = (try? await hub.client.sharedProjects()) ?? []
+            reach = try? await hub.client.friendReachability()
             error = nil
             if let p = hub.openSharedProject { project = p; hub.openSharedProject = nil }
             #if DEBUG

@@ -27,6 +27,8 @@ public struct Friend: Sendable, Hashable, Decodable, Identifiable {
     public var lastSeen: Int64?
     public var lastError: String?
     public var blockedReason: String?
+    /// blocked: the new key the friend's hub answers with, waiting for the owner.
+    public var pendingFingerprint: String?
     public var queued = 0
     public var unread: Int?
 
@@ -39,7 +41,7 @@ public struct Friend: Sendable, Hashable, Decodable, Identifiable {
         self.direction = direction
     }
 
-    private enum K: String, CodingKey { case id, name, fingerprint, status, direction, verified, safetyCode, grants, lastSeen, lastError, blockedReason, queued, unread }
+    private enum K: String, CodingKey { case id, name, fingerprint, status, direction, verified, safetyCode, grants, lastSeen, lastError, blockedReason, pendingFingerprint, queued, unread }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -53,6 +55,7 @@ public struct Friend: Sendable, Hashable, Decodable, Identifiable {
         lastSeen = try? c.opt(.lastSeen)
         lastError = try? c.opt(.lastError)
         blockedReason = try? c.opt(.blockedReason)
+        pendingFingerprint = try? c.opt(.pendingFingerprint)
         queued = try c.or(.queued, 0)
         unread = try? c.opt(.unread)
     }
@@ -124,7 +127,7 @@ public enum FriendWords {
     public static func state(_ f: Friend) -> (String, String) {
         switch f.status {
         case "pending": return f.asked ? ("Asks to be friends", "warn") : ("Waiting for them", "dim")
-        case "blocked": return ("Blocked", "fault")
+        case "blocked": return ("New key", "fault")
         case "removed": return ("Removed", "dim")
         default:
             if f.lastError != nil { return ("Not reached", "warn") }
@@ -132,10 +135,11 @@ public enum FriendWords {
         }
     }
 
-    /// Requests that need the owner first, then friends by name.
+    /// Requests and key changes that need the owner first, then friends by name.
     public static func ordered(_ list: [Friend]) -> [Friend] {
         list.filter { $0.status != "removed" }.sorted { a, b in
             if a.asked != b.asked { return a.asked }
+            if (a.status == "blocked") != (b.status == "blocked") { return a.status == "blocked" }
             return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
         }
     }
@@ -144,6 +148,49 @@ public enum FriendWords {
     public static func linkOK(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.hasPrefix("conclave://friend?") && t.contains("fp=")
+    }
+
+    /// "3f9a 12c0 8e41 07b2": the first four groups of a key's fingerprint (web shortFingerprint).
+    public static func shortKey(_ fp: String) -> String {
+        let clean = Array(fp.lowercased().filter { $0.isHexDigit }.prefix(16))
+        return stride(from: 0, to: clean.count, by: 4).map { String(clean[$0..<min($0 + 4, clean.count)]) }.joined(separator: " ")
+    }
+
+    /// Can friends reach this hub, in words (web lib/friends.ts reachWords): title, why, detail.
+    public static func reach(_ r: FriendReachability) -> (ok: Bool, title: String, why: String?, detail: String?) {
+        let pulls = "Until then your hub still fetches what friends hold for it."
+        if r.ok {
+            let at = r.best.map { " at " + (URL(string: $0.url)?.host ?? $0.url) } ?? ""
+            let quick = r.best?.kind == "quick" ? "A quick tunnel gets a new address when it restarts. Your hub sends friends the new one." : nil
+            return (true, "Friends reach this hub\(at).", nil, quick)
+        }
+        let fix = "Turn on a tunnel or use your own URL in Remote access."
+        let title = "Friends cannot reach this hub."
+        if r.mode == "off" { return (false, title, "Remote access is off.", "\(fix) \(pulls)") }
+        if r.mode == "tailscale" { return (false, title, "Tailscale serves only your tailnet.", "\(fix) \(pulls)") }
+        return (false, "Friends cannot reach this hub yet.", nil, r.reason ?? "The hub has no outside address yet. \(pulls)")
+    }
+}
+
+/// GET /api/friends/reachability: can a friend's hub reach this one?
+public struct FriendReachability: Sendable, Hashable, Decodable {
+    public struct Best: Sendable, Hashable, Decodable {
+        public var url: String
+        public var kind: String?
+    }
+    public var ok = false
+    /// off, tailscale, tunnel, url...
+    public var mode = "off"
+    public var best: Best?
+    public var reason: String?
+
+    private enum K: String, CodingKey { case ok, mode, best, reason }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        ok = try c.or(.ok, false)
+        mode = try c.or(.mode, "off")
+        best = try? c.opt(.best)
+        reason = try? c.opt(.reason)
     }
 }
 
@@ -168,6 +215,11 @@ extension ConclaveClient {
     }
 
     public func removeFriend(_ id: String) async throws { try await sendUnit("DELETE", ["api", "friends", id]) }
+
+    /// Take a blocked friend's new key (after asking them): what waits is sealed for it.
+    public func confirmFriendKey(_ id: String) async throws -> Friend { try await call("POST", ["api", "friends", id, "confirm-key"]) }
+
+    public func friendReachability() async throws -> FriendReachability { try await get(["api", "friends", "reachability"]) }
 
     public func sendFriendNote(_ id: String, text: String) async throws -> FriendOutboxItem {
         try await send("POST", ["api", "friends", id, "notes"], JSONValue.object(["text": .string(text)]))
