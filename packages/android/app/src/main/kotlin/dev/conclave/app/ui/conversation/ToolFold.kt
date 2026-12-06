@@ -494,7 +494,7 @@ private fun ToolSheet(
                 Diffs.isEditTool(use.name) -> {
                     val diff = remember(use, result) { Diffs.forTool(use, result) }
                     if (diff != null) DiffView(diff) else Text("No changes to show.", style = ConclaveType.meta, color = c.fg3)
-                    if (result?.isError == true) CodeBox(result.text, maxLines = 40)
+                    if (result?.isError == true) CodeBox(result.text, maxLines = 40, wrapToggle = true)
                 }
                 use.name == "Bash" -> {
                     CodeBox(use.input.string("command").orEmpty(), maxLines = 12)
@@ -562,6 +562,6 @@ private fun Output(result: ToolResultBlock) {
     val text = remember(result) { result.text }
     val lines = remember(text) { text.lines() }
     if (text.isBlank()) return
-    CodeBox(if (all || lines.size <= 60) text else lines.take(60).joinToString("\n"))
+    CodeBox(if (all || lines.size <= 60) text else lines.take(60).joinToString("\n"), wrapToggle = true)
     if (!all && lines.size > 60) TextButton(onClick = { all = true }) { Text("Show all ${lines.size} lines") }
 }
