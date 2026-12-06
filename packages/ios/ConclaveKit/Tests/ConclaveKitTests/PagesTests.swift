@@ -187,4 +187,30 @@ struct PagesTests {
         #expect(req.query("image") == "1")
         #expect(req.query("inline") == "1")
     }
+
+    // Android InboxTest alertLine / alertActions / results (web chat/Earlier.tsx)
+    @Test func inboxAlertsAndEarlierToday() throws {
+        let d = Wire.decoder()
+        let loop = try d.decode(AlertItem.self, from: Data(#"{"id":"a","kind":"stuck","reason":"loop","sessionId":"s2","tool":"Bash","count":4}"#.utf8))
+        #expect(InboxWords.alertLine(loop, now: 0) == "Bash failed the same way 4 times")
+        #expect(InboxWords.alertActions(loop) == [.stop, .wait])
+        let idle = try d.decode(AlertItem.self, from: Data(#"{"id":"b","kind":"stuck","reason":"idle","since":0}"#.utf8))
+        #expect(InboxWords.alertLine(idle, now: 0) == "No progress")
+        var quiet = idle
+        quiet.since = 1_000
+        #expect(InboxWords.alertLine(quiet, now: 1_000 + 6 * 60_000) == "No progress for 6 min")
+        let both = try d.decode(AlertItem.self, from: Data(#"{"id":"c","kind":"fileConflict","sessionId":"s7","path":"/w/src/auth.ts","sessions":[{"id":"s9","title":"Sidecar"},{"id":"s7"}]}"#.utf8))
+        #expect(InboxWords.alertLine(both, now: 0) == "'Sidecar' is editing auth.ts too")
+        #expect(InboxWords.alertActions(both) == [.dismiss])
+        func s(_ id: String, _ st: SessionStatus, at: Int64, kind: SessionKind? = nil, parent: String? = nil) -> Session {
+            var x = Session(id: id, status: st, kind: kind, parentId: parent, updatedAt: at)
+            x.updatedAt = at
+            return x
+        }
+        let list = [s("old", .idle, at: 50), s("ok", .idle, at: 200), s("bad", .error, at: 300), s("run", .running, at: 300),
+                    s("chat", .idle, at: 300, kind: .chat), s("sub", .idle, at: 300, parent: "ok")]
+        #expect(InboxWords.results(list, dayStart: 100, clearedAt: 0).map(\.id) == ["bad", "ok"])
+        #expect(InboxWords.results(list, dayStart: 100, clearedAt: 250).map(\.id) == ["bad"])
+        #expect(InboxWords.resultWord(list[2]) == "Failed")
+    }
 }

@@ -80,6 +80,11 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testTasksDark() throws { try page("tasks", "dark", ["-openChat", "s1", "-inspectorTab", "tasks"]) { $0.staticTexts["4 tasks, 2 running, 1 failed"] } }
     @MainActor func testInboxLight() throws { try page("inbox", "light", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
     @MainActor func testInboxDark() throws { try page("inbox", "dark", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
+    /// The Inbox on Alerts: a stuck turn with Stop and Keep waiting, a file conflict with Dismiss.
+    @MainActor func testInboxAlertsLight() throws { try page("inboxalerts", "light", ["-openPage", "inbox", "-inboxFilter", "alerts"]) { $0.buttons["Keep waiting"].firstMatch } }
+    /// The Inbox on Results: what finished or failed today (the mock's sessions are hours old, so which
+    /// rows are "today" depends on the clock; the wait is on the filter).
+    @MainActor func testInboxEarlierLight() throws { try page("inboxearlier", "light", ["-openPage", "inbox", "-inboxFilter", "results"]) { $0.buttons["Results"].firstMatch } }
     @MainActor func testDevicesLight() throws { try page("devices", "light", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
     @MainActor func testDevicesDark() throws { try page("devices", "dark", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
     @MainActor func testPairLight() throws { try pair("light") }

@@ -16,6 +16,8 @@ final class HubModel {
     /// What waits on you across sessions, for the Inbox.
     private(set) var approvals: [ApprovalRequest] = []
     private(set) var questions: [QuestionRequest] = []
+    /// A stuck turn, two chats on one file (GET /api/alerts).
+    private(set) var alerts: [AlertItem] = []
     /// Bumps when a session under another changes (a subagent starts, runs, ends): the Tasks pane reads again.
     private(set) var childTick = 0
     /// Bumps on device.updated and device.deleted: the Devices page reads again.
@@ -104,6 +106,7 @@ final class HubModel {
     func loadAsks() async {
         approvals = (try? await client.approvals()) ?? []
         questions = (try? await client.questions()) ?? []
+        alerts = (try? await client.alerts()) ?? []
         waiting = Set(approvals.map { Asks.home($0) } + questions.map { Asks.home($0) })
     }
 
@@ -161,6 +164,8 @@ final class HubModel {
             taskTick += 1
         case .taskDeleted:
             taskTick += 1
+        case .other(let type) where type == "alert.raised" || type == "alert.cleared":
+            Task { alerts = (try? await client.alerts()) ?? alerts }
         case .approvalResolved, .questionAnswered:
             // the event names the one that asked, not where it showed: read the list again
             Task { await loadAsks() }
@@ -168,6 +173,16 @@ final class HubModel {
             break
         }
         for c in chats.values { c.apply(e) }
+    }
+
+    /// Stop, Keep waiting or Dismiss; the alert leaves the Inbox.
+    func act(_ a: AlertItem, _ action: AlertAction) async {
+        do {
+            try await client.actOnAlert(a.id, action)
+            alerts.removeAll { $0.id == a.id }
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     func chat(_ id: String) -> ChatModel {

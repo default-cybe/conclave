@@ -223,6 +223,9 @@ enum MockHub {
         if path == "/api/logs/client" { return (200, #"{"accepted":1}"#) }
         if path == "/api/approvals" { return (200, approvals) }
         if path == "/api/questions" { return (200, questions) }
+        if path == "/api/alerts", method == "GET" {
+            return (200, #"[{"id":"al1","kind":"stuck","reason":"loop","sessionId":"s2","text":"bun test failed the same way 3 times in a row.","createdAt":\#(ago(0.3)),"tool":"Bash","count":3,"sessions":[{"id":"s2","title":"Fix login redirect"}]},{"id":"al2","kind":"fileConflict","sessionId":"s7","text":"Two chats are editing src/auth/session.ts.","createdAt":\#(ago(0.5)),"file":"src/auth/session.ts","sessions":[{"id":"s9","title":"Rust daemon sidecar review"},{"id":"s7","title":"Move auth middleware to jose"}]}]"#)
+        }
         if path == "/api/models" { return (200, models) }
         if path == "/api/agents" { return (200, agents) }
         // the location banner: s3's computer is offline and the MacBook has the folder; every other session is fine
