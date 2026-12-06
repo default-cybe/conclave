@@ -209,7 +209,7 @@ enum MockHub {
         }
         if path == "/api/meetings" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
-            return (200, #"{"meetings":[{"id":"mt0","sessionId":"smt","title":"Standup with Maya","status":"live","createdAt":1,"startedAt":\#(n - 600_000),"audioClientId":"cli_desktop","prepState":"done"},{"id":"mt1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","steering":"What changed, what is blocked, what I need.","steeringPreset":"status"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
+            return (200, #"{"meetings":[{"id":"mt0","sessionId":"smt","title":"Standup with Maya","status":"live","createdAt":1,"startedAt":\#(n - 600_000),"audioClientId":"cli_desktop","prepState":"done"},{"id":"mt1","calendarEventId":"ev1","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"ready","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","steering":"What changed, what is blocked, what I need.","steeringPreset":"status"},{"id":"mt2","title":"Advisor 1:1","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 100_800_000),"durationMin":45,"cwd":"/home/kai/fse-paper","prepState":"running","prepProgress":{"phase":"map","done":34,"total":120}},{"id":"mt3","sessionId":"smt","notesPath":".conclave/meetings/lab-meeting.md","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done"}]}"#)
         }
         if path == "/api/meetings/presets" {
             return (200, #"{"presets":[{"id":"defence","label":"Defence / viva","text":"Lead with the claim, then the proof."},{"id":"status","label":"Status update","text":"What changed, what is blocked, what I need."},{"id":"interview","label":"Interview","text":"Situation, what I did, the result."},{"id":"demo","label":"Demo","text":"Say what they see, then why it matters."}]}"#)
@@ -231,8 +231,23 @@ enum MockHub {
             return (200, #"{"id":"mt0","sessionId":"smt","title":"Standup with Maya","status":"live","createdAt":1,"startedAt":\#(n - 600_000),"audioClientId":"cli_desktop","prepState":"done","segments":[],"files":[],"liveModel":{"ref":"groq/llama-4-scout"},"answers":[{"id":"a1","meetingId":"mt0","messageId":"ma1","trigger":"question","question":"Where does the verifier stand?","state":"done","createdAt":\#(n - 240_000),"model":"groq/llama-4-scout"},{"id":"a2","meetingId":"mt0","messageId":"ma2","trigger":"question","question":"Is the demo ready for Friday?","state":"streaming","createdAt":\#(n - 20_000)}]}"#)
         }
         if path.hasPrefix("/api/meetings/mt0/") { return (202, #"{"answerId":"a3","messageId":"ma3"}"#) }
-        // ### delimiters: the Markdown heading puts "## inside the string
-        if path == "/api/meetings/mt3/notes" { return (200, ###"{"summary":"","markdown":"## Decisions\n\n- Ship the verifier demo Friday.\n- Kai writes the threats section."}"###) }
+        // mt3 ended: what was said, one answer with its timings, a file
+        if path == "/api/meetings/mt3" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"{"id":"mt3","sessionId":"smt","notesPath":".conclave/meetings/lab-meeting.md","title":"Lab meeting","status":"ended","createdAt":1,"startedAt":\#(n - 90_000_000),"endedAt":\#(n - 87_000_000),"scheduledAt":\#(n - 90_000_000),"durationMin":60,"prepState":"done","segments":[{"seq":0,"channel":"them","text":"Where does the verifier stand?"},{"seq":1,"channel":"me","text":"41 of 50 proven, the rest need a target build."},{"seq":2,"channel":"them","text":"Can we demo Friday?"}],"files":[{"id":"f1","name":"verifier-results.pdf","size":248000}],"liveModel":{"ref":"groq/llama-4-scout"},"answers":[{"id":"a1","meetingId":"mt3","messageId":"ma1","trigger":"question","question":"Where does the verifier stand?","state":"done","createdAt":\#(n - 89_000_000),"segmentEndAt":\#(n - 89_000_000),"firstTokenAt":\#(n - 88_999_200),"doneAt":\#(n - 88_997_600),"model":"groq/llama-4-scout"}]}"#)
+        }
+        if path == "/api/meetings/mt1" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"{"id":"mt1","calendarEventId":"ev1","device":"d3","title":"Capstone sync","agenda":"Where the verifier stands, what is left for the demo.","status":"scheduled","createdAt":1,"scheduledAt":\#(n + 2_700_000),"durationMin":30,"cwd":"/home/kai/capstone","prepState":"done","segments":[],"files":[],"answers":[],"liveModel":{"ref":"groq/llama-4-scout"}}"#)
+        }
+        // mt1's calendar event moved an hour later
+        if path == "/api/meetings/calendar" {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            return (200, #"{"events":[{"id":"ev1","calendarId":"c1","title":"Capstone sync","start":\#(n + 6_300_000),"end":\#(n + 8_100_000)}],"errors":[]}"#)
+        }
+        if path == "/api/meetings/mt3/notes" {
+            return (200, #"{"summary":"The verifier proves 41 of 50 findings. The demo is on for Friday on staging.","decisions":["Ship the verifier demo Friday.","Kai writes the threats section."],"actionItems":[{"who":"me","what":"Write the threats to validity section","due":"Thu","taskId":"t1"},{"who":"Maya","what":"Book the demo room","due":"Wed"}],"openQuestions":["Do the 9 unproven findings need a new target build?"],"markdown":""}"#)
+        }
         if path == "/api/maps" || path == "/api/maps/key" {
             return (200, #"{"provider":"google","google":{"keySet":true,"keyFrom":"hub"},"osm":{"nominatimUrl":"https://nominatim.openstreetmap.org","osrmUrl":"https://router.project-osrm.org","tileUrl":"https://tile.openstreetmap.org/{z}/{x}/{y}.png","publicServers":true},"home":{"address":"5000 Forbes Ave, Pittsburgh","lat":40.4433,"lng":-79.9436,"zone":"America/New_York"},"mode":"transit","links":"apple","dailyCap":300,"today":{"date":"2026-11-28","calls":12,"byApi":{"places":4,"routes":6,"staticmap":2}}}"#)
         }

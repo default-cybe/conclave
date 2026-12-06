@@ -60,7 +60,7 @@ public enum SessionActions {
 
     /// ⌘⇧C: the last fenced code block of the newest reply that has one (web chat/util.ts lastCodeBlock).
     public static func lastCode(_ messages: [Message]) -> String? {
-        let fence = /```[^\n]*\n([\s\S]*?)```/
+        let fence = #/```[^\n]*\n([\s\S]*?)```/#
         for m in messages.reversed() where m.role == .assistant {
             if let last = m.content.visibleText.matches(of: fence).last {
                 let code = String(last.1)

@@ -835,6 +835,36 @@ final class ScreenshotTests: XCTestCase {
             return app.buttons["steering-save"]
         }
     }
+    /// An ended meeting's page: the notes as sections, the answer with its timings, the transcript, the file.
+    @MainActor func testMeetingDetailLight() throws { try meetingDetail("light") }
+    @MainActor func testMeetingDetailDark() throws { try meetingDetail("dark") }
+    private func meetingDetail(_ appearance: String) throws {
+        try page("meetingdetail", appearance, ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Lab meeting")
+            for _ in 0..<4 where row.waitForExistence(timeout: 8) && !row.isHittable { app.swipeUp() }
+            if row.exists { row.tap() }
+            return Self.text(app, "My action items (1)")
+        }
+    }
+    /// A scheduled meeting whose calendar event moved, on an offline device, then its Edit meeting form.
+    @MainActor func testMeetingEditLight() throws {
+        try page("meetingedit", "light", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Capstone sync")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            _ = app.otherElements["meeting-moved"].waitForExistence(timeout: 10)
+            let edit = app.buttons["meeting-edit"]
+            if edit.waitForExistence(timeout: 6) { edit.tap() }
+            return app.buttons["meeting-form-save"]
+        }
+    }
+    /// The same meeting's page before the form: the moved event's Move / Keep and the offline line.
+    @MainActor func testMeetingMovedLight() throws {
+        try page("meetingmoved", "light", ["-openPage", "meetings"]) { app in
+            let row = Self.text(app, "Capstone sync")
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "Move")
+        }
+    }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     /// Friends: the line that friends cannot reach this hub (Tailscale), and Lee's new key with Confirm and Remove.

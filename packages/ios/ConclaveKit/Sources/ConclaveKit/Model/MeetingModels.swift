@@ -58,6 +58,12 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
     public var answerLength = "short"
     /// Empty: the hub default.
     public var answerModel: String?
+    /// Where the wrap-up wrote the notes file.
+    public var notesPath: String?
+    /// The prep brief's message in the meeting session.
+    public var briefMessageId: String?
+    /// The calendar event it came from: "The calendar event moved" reads it.
+    public var calendarEventId: String?
 
     public init(id: String, title: String = "", status: String = "scheduled", createdAt: Int64 = 0, scheduledAt: Int64? = nil, durationMin: Int? = nil) {
         self.id = id
@@ -69,7 +75,7 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum K: String, CodingKey {
-        case id, sessionId, device, cwd, title, agenda, status, createdAt, startedAt, endedAt, error, scheduledAt, durationMin, tz, prepState, prepProgress, prepEditedAt, memoryId, steering, steeringPreset, answerLength, answerModel
+        case id, sessionId, device, cwd, title, agenda, status, createdAt, startedAt, endedAt, error, scheduledAt, durationMin, tz, prepState, prepProgress, prepEditedAt, memoryId, steering, steeringPreset, answerLength, answerModel, notesPath, briefMessageId, calendarEventId
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -95,11 +101,58 @@ public struct Meeting: Sendable, Hashable, Decodable, Identifiable {
         steeringPreset = try? c.opt(.steeringPreset)
         answerLength = try c.or(.answerLength, "short")
         answerModel = try? c.opt(.answerModel)
+        notesPath = try? c.opt(.notesPath)
+        briefMessageId = try? c.opt(.briefMessageId)
+        calendarEventId = try? c.opt(.calendarEventId)
     }
 }
 
 private struct MeetingList: Decodable { var meetings: [Meeting] = [] }
-private struct MeetingNotes: Decodable { var markdown: String = "" }
+
+/// GET /api/meetings/:id/notes (core meeting/wire.ts MeetingNotes): the wrap-up as sections (web NotesPage).
+public struct MeetingNotesDoc: Sendable, Hashable, Decodable {
+    public struct Item: Sendable, Hashable, Decodable {
+        /// "me", or the other person's name
+        public var who = ""
+        public var what = ""
+        public var due: String?
+        public var taskId: String?
+        public init(who: String, what: String, due: String? = nil, taskId: String? = nil) {
+            self.who = who
+            self.what = what
+            self.due = due
+            self.taskId = taskId
+        }
+        private enum K: String, CodingKey { case who, what, due, taskId }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            who = try c.or(.who, "")
+            what = try c.or(.what, "")
+            due = try? c.opt(.due)
+            taskId = try? c.opt(.taskId)
+        }
+    }
+
+    public var summary = ""
+    public var decisions: [String] = []
+    public var actionItems: [Item] = []
+    public var openQuestions: [String] = []
+    public var markdown = ""
+    public var mine: [Item] { actionItems.filter { $0.who == "me" } }
+    public var theirs: [Item] { actionItems.filter { $0.who != "me" } }
+    /// An older hub sends only the Markdown: show that instead of empty sections.
+    public var hasSections: Bool { !summary.isEmpty || !decisions.isEmpty || !actionItems.isEmpty || !openQuestions.isEmpty }
+
+    private enum K: String, CodingKey { case summary, decisions, actionItems, openQuestions, markdown }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        summary = try c.or(.summary, "")
+        decisions = try c.or(.decisions, [])
+        actionItems = try c.or(.actionItems, [])
+        openQuestions = try c.or(.openQuestions, [])
+        markdown = try c.or(.markdown, "")
+    }
+}
 
 /// The Meetings page's rules (Android logic/Meetings.kt, web features/meeting/time.ts).
 public enum MeetingWords {
@@ -247,10 +300,10 @@ extension ConclaveClient {
     public func deleteMeeting(_ id: String) async throws { try await sendUnit("DELETE", ["api", "meetings", id]) }
 
     /// An ended meeting's notes as Markdown; 404 before the wrap-up.
-    public func meetingNotes(_ id: String) async throws -> String {
-        let r: MeetingNotes = try await get(["api", "meetings", id, "notes"])
-        return r.markdown
-    }
+    public func meetingNotes(_ id: String) async throws -> String { try await meetingNotesDoc(id).markdown }
+
+    /// The notes as sections: summary, action items, decisions, open questions.
+    public func meetingNotesDoc(_ id: String) async throws -> MeetingNotesDoc { try await get(["api", "meetings", id, "notes"]) }
 
     public func saveMeetingToMemory(_ id: String) async throws -> Meeting { try await call("POST", ["api", "meetings", id, "memory"]) }
 

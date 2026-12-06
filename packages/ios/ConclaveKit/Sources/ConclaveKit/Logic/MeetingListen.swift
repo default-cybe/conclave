@@ -221,6 +221,12 @@ public struct MeetingAnswer: Sendable, Hashable, Decodable, Identifiable {
     public var createdAt: Int64 = 0
     public var error: String?
     public var model: String?
+    /// Hub-clock times for "First word 0.8 s after they stopped, done in 2.4 s" (web answerTimings).
+    public var firstTokenAt: Int64?
+    public var segmentEndAt: Int64?
+    public var speechEndAt: Int64?
+    public var paintedAt: Int64?
+    public var doneAt: Int64?
 
     public init(id: String, messageId: String, question: String = "", state: String = "done", createdAt: Int64 = 0) {
         self.id = id
@@ -230,7 +236,7 @@ public struct MeetingAnswer: Sendable, Hashable, Decodable, Identifiable {
         self.createdAt = createdAt
     }
 
-    private enum K: String, CodingKey { case id, messageId, trigger, question, state, createdAt, error, model }
+    private enum K: String, CodingKey { case id, messageId, trigger, question, state, createdAt, error, model, firstTokenAt, segmentEndAt, speechEndAt, paintedAt, doneAt }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -241,6 +247,11 @@ public struct MeetingAnswer: Sendable, Hashable, Decodable, Identifiable {
         createdAt = try c.or(.createdAt, 0)
         error = try? c.opt(.error)
         model = try? c.opt(.model)
+        firstTokenAt = try? c.opt(.firstTokenAt)
+        segmentEndAt = try? c.opt(.segmentEndAt)
+        speechEndAt = try? c.opt(.speechEndAt)
+        paintedAt = try? c.opt(.paintedAt)
+        doneAt = try? c.opt(.doneAt)
     }
 }
 
@@ -249,12 +260,50 @@ public struct MeetingLive: Sendable, Decodable {
     public var meeting: Meeting
     public var answers: [MeetingAnswer] = []
     public var audioClientId: String?
-    private enum K: String, CodingKey { case answers, audioClientId }
+    /// The final words heard, oldest first: the page's Transcript (Me/Them).
+    public var segments: [Heard] = []
+    public var files: [MeetingFile] = []
+    /// Why the live answers' model is not a fast one, when it is not.
+    public var liveNote: String?
+
+    public struct Heard: Sendable, Hashable, Decodable {
+        public var seq = 0
+        /// me or them
+        public var channel = "them"
+        public var text = ""
+        public init(seq: Int, channel: String, text: String) { self.seq = seq; self.channel = channel; self.text = text }
+        private enum K: String, CodingKey { case seq, channel, text }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            seq = try c.or(.seq, 0)
+            channel = try c.or(.channel, "them")
+            text = try c.or(.text, "")
+        }
+    }
+
+    public struct MeetingFile: Sendable, Hashable, Decodable, Identifiable {
+        public var id = ""
+        public var name = ""
+        public var size = 0
+        private enum K: String, CodingKey { case id, name, size }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            id = try c.or(.id, "")
+            name = try c.or(.name, "")
+            size = try c.or(.size, 0)
+        }
+    }
+
+    private struct LiveModel: Decodable { var note: String? }
+    private enum K: String, CodingKey { case answers, audioClientId, segments, files, liveModel }
     public init(from decoder: Decoder) throws {
         meeting = try Meeting(from: decoder)
         let c = try decoder.container(keyedBy: K.self)
         answers = (try? c.decode([MeetingAnswer].self, forKey: .answers)) ?? []
         audioClientId = try? c.opt(.audioClientId)
+        segments = (try? c.decode([Heard].self, forKey: .segments)) ?? []
+        files = (try? c.decode([MeetingFile].self, forKey: .files)) ?? []
+        liveNote = (try? c.decode(LiveModel.self, forKey: .liveModel))?.note
     }
 }
 
