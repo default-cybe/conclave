@@ -2,11 +2,25 @@
  * Words for workflow state (spec 1.2: state is a word in a fixed place) and
  * the status sentence a run opens with.
  */
-import type { WorkflowCall, WorkflowCallState, WorkflowRun, WorkflowRunStatus, WorkflowSource } from '@conclave/core/client';
+import type { CallOverflow, WorkflowCall, WorkflowCallState, WorkflowRun, WorkflowRunStatus, WorkflowSource } from '@conclave/core/client';
 import type { StateTone } from '@/components/ui/List';
 import type { MarkState } from '@/components/motion';
 import { busiestKind, petState, type PetState } from '@/components/motion/agentGlyphs';
 import { compact, durationShort, usd } from '@/lib/format';
+
+/**
+ * The overflow chip (#419, spec 7.2) for a call or a Task child that started
+ * on another family: "deep · ran on GPT-6.1 · Claude full (14 waiting)", and
+ * its tooltip with the reason and, for cooling, the reset time.
+ */
+export function overflowWords(o: CallOverflow, asked: string | undefined, name: (ref: string) => string): { chip: string; tip: string } {
+  const from = o.fromLabel ?? name(o.from);
+  const why = o.reason === 'cooling' ? 'cooling' : o.reason === 'quota' ? 'at its limit' : `full${o.queued ? ` (${o.queued} waiting)` : ''}`;
+  const until = o.reason === 'cooling' && o.until ? ` until ${new Date(o.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  const chip = [asked && !asked.includes('/') ? asked : '', `ran on ${name(o.to)}`, `${from} ${why}`].filter(Boolean).join(' · ');
+  const tip = `${from} was ${why}${until}, so this agent started on ${name(o.to)}, the same tier. It goes back after the reset.`;
+  return { chip, tip };
+}
 
 export const RUN_WORD: Record<WorkflowRunStatus, string> = {
   queued: 'queued',

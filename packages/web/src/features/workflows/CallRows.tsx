@@ -17,7 +17,7 @@ import { compact } from '@/lib/format';
 import { cn } from '@/lib/text';
 import { useIsMobile } from '@/lib/hooks';
 import { callCostWord } from '@/features/chat/panel';
-import { CALL_TONE, CALL_WORD, isLive } from './words';
+import { CALL_TONE, CALL_WORD, isLive, overflowWords } from './words';
 
 export interface CallActions {
   open(call: WorkflowCall): void;
@@ -120,7 +120,9 @@ function CallRow({ run, call, lastTool, actions, selected, tools, still }: { run
     ...(!live ? [{ label: 'Rerun from here', detail: 'Earlier calls replay from the journal', onSelect: () => actions.rerun(call) }] : []),
   ];
   const label = call.label ?? (call.kind === 'workflow' ? 'workflow' : `call ${call.seq}`);
-  const model = call.model ? modelName(call.model) : call.kind === 'agent' ? '' : call.kind;
+  // #419: a call that started on another family shows where and why, in place of the model name
+  const moved = call.overflow ? overflowWords(call.overflow, call.askedModel, modelName) : undefined;
+  const model = moved ? moved.chip : call.model ? modelName(call.model) : call.kind === 'agent' ? '' : call.kind;
   const tokens = call.inputTokens + call.outputTokens;
   const cost = callCostWord(call.costUsd, tokens, call.model);
 
@@ -158,7 +160,7 @@ function CallRow({ run, call, lastTool, actions, selected, tools, still }: { run
         {label}
         {call.attempt > 1 && <span className="text-fg-3">, attempt {call.attempt}</span>}
       </button>
-      <span className="min-w-0 truncate text-[12px] text-fg-2" title={call.model}>
+      <span className={cn('min-w-0 truncate text-[12px]', moved ? 'text-warn' : 'text-fg-2')} title={moved?.tip ?? call.model}>
         {model || <Missing />}
         {call.effort ? <span className="text-fg-3">, {call.effort}</span> : null}
       </span>

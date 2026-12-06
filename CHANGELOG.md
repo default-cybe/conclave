@@ -31,8 +31,16 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [0.4.117] - 2026-12-06
 
+### Added
+
+- Adaptive agent limits (#419). Workflows, Task and Delegate no longer have a fixed number of agents at once. Each route (a vendor's plans, an API key, a member's own plan) learns how many model requests it takes: up while it answers, halved on a rate limit, cooling only when every plan is at its usage limit. Your own chat turns always go first, and workflows leave a quarter of a route free while you chat. Learned limits survive a restart.
+- Overflow across model families (#419). An agent that asked for fast, smart or deep starts on the same tier in another family when its own plans are full or out, and goes back after the reset. A model you named, Same model for all work and a Delegate's model never move. The run view and the Task card say where it ran and why.
+- Hub load guard (#419): new agents wait while the hub's CPU or memory is busy, and `server.agentCommands` (default cores x 2) caps the commands agents run on the hub at once. Your own turn never waits.
+- Settings > Workflows and subagents: a live Routes table with Reset, overflow settings (family order, never use, pay-per-token keys, wait before switching), hub load, and the old caps as runaway guards.
+
 ### Changed
 
+- Workflow caps mean runaway guards now: no per-run cap unless set, `perProvider` 8 per plan or key (up to 256), `hubMax` 128 live agents (up to 1,024). The first start clears `concurrency` 16 and `hubMax` 64 (the old maximums) and offers Undo; other values stay. `workflows.adaptive: false` brings back the fixed caps of 0.4.116 exactly.
 - Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
 - Updates from Jash: files open in a viewer made for their type. Markdown is rendered with a Rendered/Source switch, JSON is pretty-printed, CSV and TSV show as a table, and code and text files are highlighted by extension with line numbers, Wrap and Copy. Android renders markdown files with Show source, and opens a PDF shared as bytes in its viewer.
 - Updates from Jash: every code and text block has a Wrap button next to Copy. Prose (plain text, markdown, an email or a letter) wraps by default and code scrolls; the choice is remembered per kind (this browser, or DataStore on Android). Wrapped long strings break anywhere. On Android, tool output boxes have the Wrap button too.
@@ -40,6 +48,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419).
 - Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
 - Updates from Jash: the model picker no longer cuts rows and headings flat at its edges. The list fades out toward a side that has more, the maker's heading stays on top while its models scroll under it, and the last row has room above the popover's corners. Android's model sheet gets the same soft edges and sticky headings.
 - Updates from Jash: Claude Haiku 4.5 shows once in the model picker. CLIProxyAPI lists it only as the dated claude-haiku-4-5-20251001, so it stood as a second "Haiku 4.5" row next to the API key's. A lone dated snapshot now counts as its model, and the plan is a route behind the row.

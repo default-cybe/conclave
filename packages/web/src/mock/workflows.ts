@@ -12,7 +12,9 @@
  */
 import type {
   FindingVerdict,
+  RouteDto,
   StartWorkflowInput,
+  WorkflowRoutesDto,
   WorkflowCall,
   WorkflowCallState,
   WorkflowDetail,
@@ -88,6 +90,25 @@ const LIBRARY: LibEntry[] = [
 ];
 
 type CallSeed = Partial<WorkflowCall> & { label: string; phase: string; state: WorkflowCallState };
+
+/** GET /api/workflows/routes in the mock: a busy Claude pool, a cooling Gemini pool, a Z.ai key learning, a 2-core hub under load. */
+function ROUTES_MOCK(): WorkflowRoutesDto {
+  const now = Date.now();
+  const r = (key: string, label: string, o: Partial<RouteDto>): RouteDto => ({ key, label, limit: 4, ceiling: 32, ready: 1, inFlight: 0, queued: 0, p50Ms: 18_000, p95Ms: 41_000, waitMs: 0, state: 'ok', rateLimitsHour: 0, overflowsHour: 0, retries: 0, retryBudget: 3, ...o });
+  return {
+    adaptive: true,
+    routes: [
+      r('cliproxy:anthropic', 'Claude plans (5)', { limit: 22, ceiling: 160, ready: 5, inFlight: 22, queued: 14, waitMs: 11_000, state: 'full', rateLimitsHour: 3, overflowsHour: 2 }),
+      r('cliproxy:gemini', 'Gemini plans (0)', { limit: 8, ceiling: 32, ready: 0, state: 'cooling', until: now + 52 * 60_000, reason: 'quota' }),
+      r('cliproxy:openai', 'GPT plans (2)', { limit: 9, ceiling: 64, ready: 2, inFlight: 4, p50Ms: 23_000 }),
+      r('zai', 'Z.ai key', { limit: 6, inFlight: 1, state: 'backing_off', until: now + 40_000, rateLimitsHour: 1 }),
+    ],
+    host: { load1: 3.4, cores: 2, memAvailable: 2.3 * 1024 ** 3, memTotal: 8 * 1024 ** 3, rss: 900 * 1024 ** 2, at: now, commands: { running: 3, waiting: 1, cap: 4 }, admission: { waiting: 0, busy: false } },
+    liveAgents: 27,
+    hubMax: 128,
+    migration: { done: true, prev: { concurrency: 16, hubMax: 64 } },
+  };
+}
 
 interface MockRun {
   run: WorkflowRun;
@@ -198,7 +219,11 @@ export function registerWorkflows(ctx: MockCtx): void {
       for (const order of ['forward', 'reversed']) seeds.push({ label: `find ${lens} ${order}`, phase: 'Find', state: 'done', agentType: 'reviewer', model: lens === 'correctness' ? 'anthropic/claude-opus-5-5' : 'anthropic/claude-sonnet-5-5', lastTool: 'Read src/server/auth.ts', resultPreview: '{"findings":[{"file":"packages/server/src/auth.ts","line":88,...}]}' });
     const targets = ['packages/server/src/auth.ts:88', 'packages/server/src/auth.ts:131', 'packages/core/src/client/index.ts:412', 'packages/server/src/guard.ts:40', 'packages/server/src/auth.ts:57'];
     targets.forEach((t, ti) => {
-      for (let v = 1; v <= 3; v++) seeds.push({ label: `verify ${t} #${v}`, phase: 'Verify', state: ti === 4 && v === 3 ? 'failed' : 'done', agentType: 'verifier', model: 'anthropic/claude-opus-5-5', effort: 'xhigh', lastTool: `Read ${t.split(':')[0]}`, ...(ti === 4 && v === 3 ? { error: 'provider overloaded after 3 retries' } : {}) });
+      for (let v = 1; v <= 3; v++) {
+        // #419: two verifiers started on GPT while the Claude plans were full
+        const moved = ti === 1 && v < 3;
+        seeds.push({ label: `verify ${t} #${v}`, phase: 'Verify', state: ti === 4 && v === 3 ? 'failed' : 'done', agentType: 'verifier', model: moved ? 'openai/gpt-5.5' : 'anthropic/claude-opus-5-5', effort: 'xhigh', lastTool: `Read ${t.split(':')[0]}`, askedModel: 'deep', modelSource: 'tier', ...(moved ? { overflow: { from: 'anthropic/claude-opus-5-5', to: 'openai/gpt-5.5', reason: 'full' as const, waitMs: 48_000, at: t0, fromLabel: 'Claude plans', queued: 14 } } : {}), ...(ti === 4 && v === 3 ? { error: 'provider overloaded after 3 retries' } : {}) });
+      }
     });
     seeds.push({ label: 'prove packages/server/src/auth.ts:88', phase: 'Prove', state: 'done', agentType: 'tester', model: 'anthropic/claude-sonnet-5-5', lastTool: 'Bash bun test packages/server/test/auth-expiry.test.ts', worktree: { branch: `conclave/wf/${id}/26`, commit: '9f3c2a1e4b', state: 'kept', files: 1 } });
     seeds.push({ label: 'prove packages/server/src/auth.ts:131', phase: 'Prove', state: 'done', agentType: 'tester', model: 'anthropic/claude-sonnet-5-5', lastTool: 'Bash bun test packages/server/test/auth-refresh.test.ts', worktree: { branch: `conclave/wf/${id}/27`, state: 'removed', files: 0 } });
@@ -517,6 +542,11 @@ export function registerWorkflows(ctx: MockCtx): void {
     emitRun(r);
   };
 
+  // #419: the live routes table and hub load (Settings > Workflows)
+  ctx.on('GET', '/api/workflows/routes', () => ROUTES_MOCK());
+  ctx.on('POST', '/api/workflows/routes/:key/reset', () => ({ routes: ROUTES_MOCK().routes }));
+  ctx.on('POST', '/api/workflows/limits-migration/undo', () => ({ done: true }));
+  ctx.on('POST', '/api/workflows/limits-migration/dismiss', () => ({ done: true }));
   ctx.on('GET', '/api/workflows', () => LIBRARY.map(summary));
   // Canvas's New workflow (core workflows/service.ts createBlank): untitled-N, yours, no steps
   ctx.on('POST', '/api/workflows', () => {

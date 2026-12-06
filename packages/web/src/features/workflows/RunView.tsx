@@ -74,6 +74,8 @@ export function RunView({ id }: { id: string }) {
   // a running call whose agent waits on an approval counts as waiting, not running
   const waitingApproval = detail.calls.filter((c) => c.kind === 'agent' && c.state === 'running' && c.waiting).length;
   const runningNow = Math.max(0, run.counts.running - waitingApproval);
+  // #419: calls that started on another family because their own route was busy
+  const moved = detail.calls.filter((c) => c.overflow).length;
   const actions = {
     open: (c: WorkflowCall) => setOpenCall(c),
     skip: (c: WorkflowCall) => void attempt(() => api().skipWorkflowCall(run.id, c.seq), `Skipped ${c.label ?? `call ${c.seq}`}`),
@@ -154,6 +156,7 @@ export function RunView({ id }: { id: string }) {
                 </span>
               )}
               . <Roll value={compact(run.inputTokens + run.outputTokens)} /> tokens, <Roll value={usd(run.costUsd)} />.
+              {moved > 0 && <span className="text-fg-2"> {moved === 1 ? '1 call ran' : `${moved} calls ran`} on another family.</span>}
             </p>
           </div>
           {live && activity && (
