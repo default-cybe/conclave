@@ -144,7 +144,7 @@ struct SendToFriendSheet: View {
     @State private var picked: Set<String> = []
     @State private var reviewing = false
     @State private var choices: ShareChoices
-    @State private var preview: SharePreview?
+    @State private var preview: FriendSharePreview?
     @State private var title = ""
     @State private var note = ""
     @State private var error: String?
@@ -264,7 +264,7 @@ struct SendToFriendSheet: View {
         }
     }
 
-    private func previewLine(_ p: SharePreview) -> String {
+    private func previewLine(_ p: FriendSharePreview) -> String {
         let msgs = p.messages ?? 0
         var s = msgs == p.total || p.total == nil ? "\(msgs) messages" : "\(msgs) of \(p.total ?? msgs) messages"
         if let n = p.sessions, n > 1 { s += ", \(n - 1) subagent\(n == 2 ? "" : "s")" }

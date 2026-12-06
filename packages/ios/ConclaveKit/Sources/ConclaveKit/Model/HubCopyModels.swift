@@ -1,7 +1,7 @@
 import Foundation
 
 // Move to hub and Move back (core client/projects.ts HubCopyPreview, HubBackPreview; web chat/HubCopy.tsx),
-// and Send to friend (core client/friends.ts SharePreview; web friends/SendDialog.tsx). Optional fields:
+// and Send to friend (core client/friends.ts FriendSharePreview; web friends/SendDialog.tsx). Optional fields:
 // the hub leaves out what does not apply, and an app never fails a sheet on a missing one.
 
 /// meta.hubCopy of a session copied to the hub: where it came from, for Move back.
@@ -89,7 +89,7 @@ public struct RedactionItem: Sendable, Hashable, Decodable, Identifiable {
 }
 
 /// POST /api/shares/preview: what a share would carry.
-public struct SharePreview: Sendable, Hashable, Decodable {
+public struct FriendSharePreview: Sendable, Hashable, Decodable {
     public var title: String?
     public var messages: Int?
     public var total: Int?
@@ -158,7 +158,7 @@ extension ConclaveClient {
         try await sendUnit("POST", ["api", "sessions", id, "hub-copy", "back"], JSONValue.object(["skipConflicts": .bool(skipConflicts), "deleteRemoved": .bool(deleteRemoved)]))
     }
 
-    public func previewShare(_ sessionId: String, _ c: ShareChoices) async throws -> SharePreview {
+    public func previewShare(_ sessionId: String, _ c: ShareChoices) async throws -> FriendSharePreview {
         try await send("POST", ["api", "shares", "preview"], JSONValue.object(c.body(sessionId)))
     }
 
