@@ -65,6 +65,8 @@ struct SetupView: View {
         .background(Tone.bg.ignoresSafeArea())
         .task {
             config = try? await hub.client.hubConfig()
+            // resume where this or another client left off (setup.progress.step)
+            if step == 0 { step = Setup.resumeStep(config) }
             await hub.loadModels()
             if let me = hub.me { picks = Dictionary(uniqueKeysWithValues: AppearanceWords.modes.map { ($0.key, me.modeOn($0.key)) }) }
         }
@@ -198,7 +200,7 @@ struct SetupView: View {
             Button("Back") { step -= 1 }.buttonStyle(CVButton(look: .quiet, height: 44, radius: 12, size: 15))
             Spacer()
             if Setup.steps[step].skippable {
-                Button("Skip for now") { step += 1 }.buttonStyle(CVButton(look: .quiet, height: 44, radius: 12, size: 15))
+                Button("Skip for now") { Task { await advance(skipped: true) } }.buttonStyle(CVButton(look: .quiet, height: 44, radius: 12, size: 15))
             }
             Button(last ? "Open Chat" : "Continue") { Task { await next() } }
                 .buttonStyle(CVButton(look: .solid, height: 44, radius: 12, size: 15))
@@ -251,7 +253,7 @@ struct SetupView: View {
                     return
                 }
             }
-            step = 2
+            await advance(skipped: false)
         case Setup.steps.count - 1:
             busy = true
             defer { busy = false }
@@ -263,8 +265,18 @@ struct SetupView: View {
             await hub.loadAccount()
             await finish(Setup.finishPatch())
         default:
-            step += 1
+            await advance(skipped: false)
         }
+    }
+
+    /// Next step, saving on the hub which step was finished or skipped and where to resume (web recordStep).
+    /// A failed save never blocks the flow.
+    private func advance(skipped: Bool) async {
+        let from = Setup.steps[step].id
+        let to = min(step + 1, Setup.steps.count - 1)
+        step = to
+        let patch = Setup.progressPatch(config, step: from, skipped: skipped, resumeAt: Setup.steps[to].id)
+        if (try? await hub.client.patchConfig(patch)) != nil { config = try? await hub.client.hubConfig() }
     }
 
     private func setConfig(_ path: String, _ on: Bool) async {

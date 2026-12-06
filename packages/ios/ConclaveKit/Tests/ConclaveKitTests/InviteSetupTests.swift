@@ -59,4 +59,18 @@ struct InviteSetupTests {
         #expect(Setup.modelLine(accounts: 1, providers: 2) == "One account signed in, 2 providers ready.")
         #expect(Setup.modelLine(accounts: 0, providers: 0) == "No model connected yet.")
     }
+
+    @Test func setupProgressResume() {
+        #expect(Setup.resumeStep(nil) == 0)
+        let at: (String) -> JSONValue = { .object(["setup": .object(["progress": .object(["step": .string($0)])])]) }
+        #expect(Setup.resumeStep(at("model")) == 2)
+        #expect(Setup.resumeStep(at("routines")) == 3)
+        let cfg: JSONValue = .object(["ui": .object(["onboardingSteps": .array([.string("hub")])]), "setup": .object(["progress": .object(["skipped": .array([.string("model")])])])])
+        let p = Setup.progressPatch(cfg, step: "model", skipped: false, resumeAt: "yours", now: Date(timeIntervalSince1970: 1))
+        #expect(ConfigPath.value(p, "ui.onboardingSteps") == .array([.string("hub"), .string("model")]))
+        #expect(ConfigPath.value(p, "setup.progress.skipped") == .array([]))
+        #expect(ConfigPath.value(p, "setup.progress.step")?.string == "yours")
+        let s = Setup.progressPatch(.object([:]), step: "model", skipped: true, resumeAt: "yours")
+        #expect(ConfigPath.value(s, "setup.progress.skipped") == .array([.string("model")]))
+    }
 }

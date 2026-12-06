@@ -36,6 +36,28 @@ public enum Setup {
         .object(["ui": .object(["onboarded": .bool(true)]), "setup": .object(["completedAt": .number((now.timeIntervalSince1970 * 1000).rounded())])])
     }
 
+    /// Where to resume (web readProgress): the step saved in setup.progress.step, else Welcome.
+    /// Ids saved by the old thirteen step setup that are not one of these steps resume at the last one.
+    public static func resumeStep(_ config: JSONValue?) -> Int {
+        guard let id = config.flatMap({ ConfigPath.value($0, "setup.progress.step")?.string }), !id.isEmpty else { return 0 }
+        return steps.firstIndex { $0.id == id } ?? steps.count - 1
+    }
+
+    /// Save that a step was finished or skipped and where to resume (web recordStep), so another client
+    /// or a relaunch opens at the same step.
+    public static func progressPatch(_ config: JSONValue?, step id: String, skipped: Bool, resumeAt: String, now: Date = Date()) -> JSONValue {
+        var done = (config.flatMap { ConfigPath.value($0, "ui.onboardingSteps")?.array } ?? []).compactMap(\.string)
+        var skips = (config.flatMap { ConfigPath.value($0, "setup.progress.skipped")?.array } ?? []).compactMap(\.string)
+        if !skipped {
+            if !done.contains(id) { done.append(id) }
+            skips.removeAll { $0 == id }
+        } else if !done.contains(id), !skips.contains(id) {
+            skips.append(id)
+        }
+        let progress: JSONObject = ["step": .string(resumeAt), "skipped": .array(skips.map(JSONValue.string)), "updatedAt": .number((now.timeIntervalSince1970 * 1000).rounded())]
+        return .object(["ui": .object(["onboardingSteps": .array(done.map(JSONValue.string))]), "setup": .object(["progress": .object(progress)])])
+    }
+
     /// Connect a model's line: "One account signed in, 2 providers ready", or what is missing.
     public static func modelLine(accounts: Int, providers: Int) -> String {
         var parts: [String] = []
