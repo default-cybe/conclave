@@ -240,8 +240,9 @@ const PCT_TONE = { neutral: 'text-fg-3', warn: 'text-warn', fault: 'text-fault' 
 function RoutePct({ route }: { route: string }) {
   const t = useLimitThresholds();
   const label = routeLabel(route);
-  const a = useHub((s) => (onPlan(route) ? s.accounts?.accounts.find((x) => x.prefix === label) : undefined));
-  const w = a && tightestWindow(rowWindows(a), route.slice(route.lastIndexOf('/') + 1));
+  const a = useHub((s) => (onPlan(route) ? s.accounts?.accounts?.find((x) => x.prefix === label) : undefined));
+  // a plan read only for its name (no windows yet) shows no percent
+  const w = a?.windows && tightestWindow(rowWindows(a), route.slice(route.lastIndexOf('/') + 1));
   const pct = w && usedOf(w);
   if (pct === undefined) return null;
   return <span className={cn('num', PCT_TONE[limitTone(pct, t, a!.state === 'limited')])}> · {pct}%</span>;
