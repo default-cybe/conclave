@@ -73,7 +73,11 @@ enum MockHub {
             for k in ["kind", "agent", "cwd", "device"] { if let v = input[k] { s[k] = v } }
             return (200, json(s))
         }
-        if path == "/api/sessions" { return (200, json(sessionList())) }
+        if path == "/api/sessions" {
+            // ?tag=imported and ?tag=delegated read their groups, as the hub filters by tag
+            let tag = query.first { $0.name == "tag" }?.value
+            return (200, json(sessionList().filter { tag == nil || ($0["tags"] as? [String])?.contains(tag!) == true }))
+        }
         if path == "/api/devices" { return (200, devices) }
         if path == "/api/pairing" {
             return (200, #"{"code":"K7QM-4XPD","url":"https://hub.mock.test","deepLink":"conclave://pair?url=https%3A%2F%2Fhub.mock.test&code=K7QM-4XPD","expiresAt":\#(Int64(Date().timeIntervalSince1970 * 1000) + 582_000),"fingerprint":"9f3ac1e07b52d4e8"}"#)
@@ -342,7 +346,10 @@ enum MockHub {
          {"id":"a2","title":"Plan the week around the FSE deadline","agent":"assistant","device":"local","updatedAt":\(ago(26))},
          {"id":"a3","title":"Evening check-in","agent":"assistant","device":"local","routineId":"r1","updatedAt":\(ago(20))},
          {"id":"h1","title":"macOS AudioToolbox fuzzing, crash triage of the gmalloc run","agent":"security","cwd":"/Users/kai/fuzz/audiotoolbox","device":"d1","status":"running","updatedAt":\(ago(2))},
-         {"id":"h2","title":"Variant hunt: path traversal in the files route","agent":"security","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(40))}
+         {"id":"h2","title":"Variant hunt: path traversal in the files route","agent":"security","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(40))},
+         {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
+         {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},
+         {"id":"im2","title":"Apartment hunting checklist","kind":"chat","archived":true,"tags":["imported","chatgpt"],"meta":{"import":{"source":"chatgpt","createdAt":\(ago(24 * 420))}},"updatedAt":\(ago(1))}
         ]
         """
     }

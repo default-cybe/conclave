@@ -63,7 +63,14 @@ final class HubModel {
 
     func load() async {
         do {
-            sessions = try await client.topLevelSessions(archived: false)
+            // imported chats not continued yet sit archived in a group of their own; delegated work has
+            // its own group too; other children load with their parent (Android HubRepository.refreshAll)
+            async let imported = try? client.listSessions(archived: true, limit: 1000, tag: "imported")
+            async let delegated = try? client.listSessions(archived: false, limit: 200, tag: "delegated")
+            let top = try await client.topLevelSessions(archived: false)
+            let extra = ((await imported) ?? []).filter(Imported.inImported) + ((await delegated) ?? [])
+            var seen = Set<String>()
+            sessions = (top + extra).filter { seen.insert($0.id).inserted }
             error = nil
         } catch {
             AppLogs.error("sessions.load", error)
@@ -133,7 +140,7 @@ final class HubModel {
         }
         switch e {
         case .sessionCreated(let s), .sessionUpdated(let s):
-            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else if s.parentId == nil { sessions.append(s) }
+            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else if s.parentId == nil || Delegated.isDelegated(s) { sessions.append(s) }
             if s.parentId != nil { childTick += 1 }
         case .sessionDeleted(let id):
             sessions.removeAll { $0.id == id }

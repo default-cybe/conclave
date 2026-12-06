@@ -208,6 +208,11 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSidebarFoldLight() throws {
         try page("sidebarfold", "light", ["-sideMode", "code", "-drawerGroup", "project", "-sideFolded", "code:p:p1"]) { $0.buttons["group-new-p:p1"] }
     }
+    /// Chat mode by device with the hub's group folded: Pinned, Imported (source and date) and
+    /// Delegated work (who and where, from which chat) all on one screen.
+    @MainActor func testSidebarDelegatedLight() throws {
+        try page("sidebardelegated", "light", ["-sideMode", "chat", "-drawerGroupChat", "device", "-sideFolded", "chat:d:local"]) { $0.buttons["group-delegated"] }
+    }
     /// Chat mode: a chat that finished since it was last opened has a bold title.
     @MainActor func testSidebarUnreadLight() throws {
         try page("sidebarunread", "light", []) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }

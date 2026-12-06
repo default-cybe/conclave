@@ -1,7 +1,7 @@
 import Foundation
 
 // The sidebar's grouping and search (Android logic/Drawer.kt and Panel.kt).
-// shortcut: Delegated work and Imported are not ported yet (GAPS.md item 2). The device's home
+// Delegated work and Imported follow Android (logic/Imported.swift). shortcut: the device's home
 // folder is not known here (MachineInfo has no home), so "~/x" is not matched to a project location.
 
 /// Chat, Assistant, Code or Security (web lib/sidebar.ts sideModeOf, Android Start.modeOf).
@@ -67,6 +67,10 @@ public struct Recent: Sendable, Hashable, Identifiable {
     public var dot: RecentDot
     /// Finished after it was last opened: the title is bold (hub core session/unread.ts).
     public var unread = false
+    /// Quiet words at the row's end: an imported chat's source and date, a delegated job's who and where.
+    public var note: String?
+    /// A quiet second line: where delegated work came from ("from Capstone chat").
+    public var sub: String?
 }
 
 public struct DrawerGroup: Sendable, Hashable, Identifiable {
@@ -144,10 +148,36 @@ public enum Drawer {
             let row = Recent(id: s.id, title: Panel.title(s), isChat: s.isChat, dot: Panel.dot(s, asked: waiting.contains(s.id)), unread: Panel.unread(s))
             if let i = out.firstIndex(where: { $0.key == key }) { out[i].items.append(row) } else { out.append(DrawerGroup(key: key, title: title, items: [row])) }
         }
+        // imported chats not continued yet: a group of their own, last, by their original date (Android Drawer.kt)
+        let imported = sessions
+            .filter { Imported.inImported($0) && !Delegated.underParent($0) && (mode == nil || StartMode.of($0) == mode) && (needle.isEmpty || matches($0, needle, "")) }
+            .sorted { Imported.date($0) > Imported.date($1) }
+            .prefix(Imported.limit)
+            .map { Recent(id: $0.id, title: Panel.title($0), isChat: $0.isChat, dot: Panel.dot($0, asked: waiting.contains($0.id)), note: Imported.label($0, now: now, zone: zone)) }
+        let last = imported.isEmpty ? [] : [DrawerGroup(key: Imported.key, title: Imported.words, items: Array(imported))]
         let tail = [noProject, chats]
-        if mode == .assistant { return out.filter { $0.key == "home" } + out.filter { $0.key == "history" } }
+        if mode == .assistant { return out.filter { $0.key == "home" } + out.filter { $0.key == "history" } + last }
         return out.filter { $0.key == pinned } + out.filter { $0.key != pinned && !tail.contains($0.key) }
-            + tail.flatMap { k in out.filter { $0.key == k } }
+            + tail.flatMap { k in out.filter { $0.key == k } } + last
+    }
+
+    /// Delegated work, in every mode: Delegate calls' sessions not archived and not moved to the main
+    /// list, newest first, at most `limit`. `query` keeps rows whose title, who and where, or origin has it.
+    public static func delegated(
+        _ sessions: [Session], waiting: Set<String> = [], devices: [Device] = [], query: String = "", limit: Int = Delegated.limit
+    ) -> DrawerGroup? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let byId = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byDevice = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let rows = sessions.filter { !$0.archived && Delegated.isDelegated($0) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .map { s in
+                Recent(id: s.id, title: Panel.title(s), isChat: false, dot: Panel.dot(s, asked: waiting.contains(s.id)), unread: Panel.unread(s),
+                       note: Delegated.who(s, devices: byDevice), sub: Delegated.from(s.parentId.flatMap { byId[$0] }))
+            }
+            .filter { r in needle.isEmpty || [r.title, r.note, r.sub].compactMap { $0 }.contains { $0.lowercased().contains(needle) } }
+            .prefix(limit)
+        return rows.isEmpty ? nil : DrawerGroup(key: Delegated.key, title: Delegated.words, items: Array(rows))
     }
 
     /// Today, Yesterday, This week (the 7 days before), Older.

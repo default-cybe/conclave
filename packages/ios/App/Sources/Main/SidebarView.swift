@@ -44,10 +44,13 @@ struct SidebarView: View {
     var body: some View {
         // web lib/sidebar.ts sideGroups: a mode shows its own conversations grouped by the chosen key
         // (Android: Project, Device or Time in every mode), the Assistant its home then History
-        let groups = Drawer.groups(
+        let listed = Drawer.groups(
             hub.sessions, mode: start, by: GroupBy.from(groupBinding.wrappedValue), waiting: hub.waiting,
             projects: hub.projects, devices: hub.devices, query: query
         )
+        // Delegated work shows in every mode, after the list (Android SidePanel, web Sidebar)
+        let delegated = Drawer.delegated(hub.sessions, waiting: hub.waiting, devices: hub.devices, query: query)
+        let groups = listed + (delegated.map { [$0] } ?? [])
         VStack(spacing: 0) {
             header
             nav.padding(.horizontal, 8).padding(.top, 4)
@@ -224,6 +227,7 @@ struct SidebarView: View {
             .accessibilityAddTraits(.isHeader)
             .accessibilityLabel("\(title), \(shut ? "folded, \(g.items.count)" : "open")")
             .accessibilityHint(shut ? "Shows the group" : "Folds the group")
+            .accessibilityIdentifier("group-\(g.key)")
             if let here {
                 Button {
                     pickPlace = here
@@ -545,6 +549,7 @@ private struct NavRow: View {
 }
 
 /// A chat's row: its title, and "running" in signal or "waiting" in amber as words (SPEC 0.4 rule 2).
+/// An imported chat adds its source and date; delegated work adds who and where, and its origin below.
 private struct SideRow: View {
     let item: Recent
     let on: Bool
@@ -553,19 +558,28 @@ private struct SideRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                // unread (finished since last opened) is bold in ink, as the web's and Android's lists
-                Text(item.title)
-                    .font(.sans(m.compact ? 16 : m.row, item.unread ? .semibold : .regular))
-                    .foregroundStyle(on || m.compact || item.unread ? Tone.fg : Tone.fg2)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let s = state {
-                    Text(s.0).font(.sans(m.compact ? 13 : 11.5)).monospacedDigit().foregroundStyle(s.1)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    // unread (finished since last opened) is bold in ink, as the web's and Android's lists
+                    Text(item.title)
+                        .font(.sans(m.compact ? 16 : m.row, item.unread ? .semibold : .regular))
+                        .foregroundStyle(on || m.compact || item.unread ? Tone.fg : Tone.fg2)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let note = item.note {
+                        Text(note).font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.fg3).lineLimit(1).layoutPriority(-1)
+                    }
+                    if let s = state {
+                        Text(s.0).font(.sans(m.compact ? 13 : 11.5)).monospacedDigit().foregroundStyle(s.1)
+                    }
+                }
+                if let sub = item.sub {
+                    Text(sub).font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.fg4).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: m.compact ? 44 : 32)
+            .frame(minHeight: m.compact ? 44 : 32)
+            .padding(.vertical, item.sub == nil ? 0 : 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(QuietPress(fill: Tone.sideHover, radius: m.compact ? 10 : Radius.row, selected: on, selectedFill: m.compact ? Tone.surface2 : Tone.sideActive))

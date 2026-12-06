@@ -210,4 +210,55 @@ struct DrawerTests {
         #expect(g[0].items.map(\.id) == ["byId", "shallow"])
         #expect(g[1].items.map(\.id) == ["deep"])
     }
+
+    @Test func importedChatsSitLastByTheirOriginalDateUntilContinued() {
+        func imp(_ id: String, _ created: Double, source: String = "claude-ai", continued: Bool = false) -> Session {
+            var s = chat(id, at(22, 1))
+            s.archived = true
+            s.tags = ["imported"]
+            var m: JSONObject = ["source": .string(source), "createdAt": .number(created)]
+            if continued { m["continuedAt"] = .number(5) }
+            s.meta = ["import": .object(m)]
+            return s
+        }
+        let old = imp("old", Double(at(2, 10)))
+        var lastYear = imp("ly", Double(at(2, 10) - 400 * 86_400_000), source: "chatgpt")
+        lastYear.title = "Year old"
+        let sessions = [chat("c", at(22, 11)), old, lastYear, imp("done", Double(at(20, 10)), continued: true), imp("new", Double(at(12, 9)))]
+        let g = Drawer.groups(sessions, mode: .chat, by: .time, now: now, zone: utc)
+        #expect(g.map(\.key) == ["today", Imported.key])
+        #expect(g[1].items.map(\.id) == ["new", "old", "ly"])
+        #expect(g[1].items[1].note == "claude.ai, 2 Oct")
+        #expect(g[1].items[2].note == "ChatGPT, Aug 2025")
+        // search reaches them too; code mode does not list chats
+        #expect(ids(Drawer.groups(sessions, mode: .chat, by: .time, query: "year", now: now, zone: utc)) == ["ly"])
+        #expect(Drawer.groups(sessions, mode: .code, by: .time, now: now, zone: utc).isEmpty)
+    }
+
+    @Test func delegatedWorkSaysWhoWhereAndFromWhichConversation() {
+        var job = code("job", at(22, 10))
+        job.parentId = "c"
+        job.tags = ["delegated"]
+        job.meta = ["delegate": ["to": "code", "deviceName": "Old name"]]
+        var moved = code("moved", at(22, 11))
+        moved.parentId = "c"
+        moved.meta = ["movedFrom": ["to": "code"]]
+        var gone = code("gone", at(22, 9))
+        gone.parentId = "missing"
+        gone.device = "nowhere"
+        gone.tags = ["delegated"]
+        gone.meta = ["delegate": ["to": "assistant", "deviceName": "homelab"]]
+        let sessions = [chat("c", at(22, 12), title: "Capstone"), job, moved, gone]
+        let g = Drawer.delegated(sessions, devices: [Device(id: "mac", name: "MacBook")])
+        #expect(g?.title == "Delegated work")
+        #expect(g?.items.map(\.id) == ["job", "gone"])
+        #expect(g?.items[0].note == "Code on MacBook")
+        #expect(g?.items[0].sub == "from Capstone chat")
+        #expect(g?.items[1].note == "Assistant on homelab")
+        #expect(g?.items[1].sub == nil)
+        // the moved one is a normal session, under its group; delegated rows stay out of the groups
+        #expect(ids(Drawer.groups(sessions, mode: .code, by: .time, now: now, zone: utc)) == ["moved"])
+        #expect(Drawer.delegated(sessions, query: "homelab")?.items.map(\.id) == ["gone"])
+        #expect(Drawer.delegated([chat("c", 1)]) == nil)
+    }
 }
