@@ -556,10 +556,11 @@ struct NumberRow: View {
     let save: (Double) async -> Void
 
     var body: some View {
-        CardRow(label: label, detail: help) {
+        // on a phone the box goes under the words, so the unit is not squeezed to "toke ns"
+        CardRow(label: label, detail: help, below: true) {
             HStack(spacing: 6) {
                 NumberBox(label: label, short: nil, fraction: false, saved: saved, save: save).frame(width: 104)
-                Text(unit).font(.sans(12.5)).foregroundStyle(Tone.fg3)
+                Text(unit).font(.sans(12.5)).foregroundStyle(Tone.fg3).fixedSize()
             }
         }
     }
