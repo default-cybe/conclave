@@ -40,7 +40,7 @@ struct MainSplitView: View {
                         case .providers: ProvidersView(hub: hub) { self.page = .settings }
                         case .subscriptions: SubscriptionsView(hub: hub) { self.page = .settings }
                         case .meetings: MeetingsView(hub: hub) { open($0) }
-                        case .friends: FriendsView(hub: hub) { self.page = .shares }
+                        case .friends: FriendsView(hub: hub, shares: { self.page = .shares }) { open($0) }
                         case .shares: SharesView(hub: hub) { open($0) }
                         case .map: MapView(hub: hub) { open($0) }
                         case .maps: MapsSettingsView(hub: hub)

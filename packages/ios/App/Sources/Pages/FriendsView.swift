@@ -4,18 +4,34 @@ import SwiftUI
 /// Friends (Android FriendsScreen and FriendScreen, web features/friends): other people's Conclave
 /// hubs this one trades signed, sealed notes with. Requests to answer first, then friends with their
 /// state. A friend opens their notes, a note box, the safety code to compare, and Remove. Add makes a
-/// one-time link to send, or uses a link a friend sent.
+/// one-time link to send, or uses a link a friend sent, or asks a hub by its address. Under them the
+/// shared projects, each opening its page here.
 struct FriendsView: View {
     let hub: HubModel
     /// Opens the Shares page.
     let shares: () -> Void
+    /// Opens a session.
+    let open: (String) -> Void
     @State private var list: [Friend]?
+    @State private var projects: [SharedProject] = []
+    /// The shared project whose page shows.
+    @State private var project: String?
+    @State private var sharing = false
+    @State private var seeded = false
     @State private var error: String?
     @State private var shown: Friend?
     @State private var adding = false
     @State private var line: String?
 
     var body: some View {
+        if let id = project {
+            SharedProjectPage(hub: hub, id: id, back: { project = nil }, open: open, shares: shares)
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         Page(title: "Friends", sub: "Other people's hubs you trade notes and shares with") {
             HStack(spacing: 8) {
                 Button("Shares") { shares() }.buttonStyle(CVButton(look: .outline, height: 32)).accessibilityIdentifier("open-shares")
@@ -30,12 +46,14 @@ struct FriendsView: View {
                     if ordered.isEmpty { EmptyLine(text: "No friends yet. Add makes a link to send to a friend.") }
                     ForEach(ordered) { f in row(f) }
                 }
+                SharedProjectsSection(list: projects, openProject: { project = $0 }) { sharing = true }
             } else if error == nil {
                 LoadingLine()
             }
         }
         .refreshable { await load() }
-        .task { await load() }
+        .task(id: hub.openSharedProject) { await load() }
+        .sheet(isPresented: $sharing) { ShareProjectSheet(hub: hub) { project = $0 } }
         .sheet(item: $shown) { f in FriendSheet(hub: hub, friend: f) { Task { await load() } } }
         .sheet(isPresented: $adding) { AddFriendSheet(hub: hub) { Task { await load() } } }
     }
@@ -69,7 +87,15 @@ struct FriendsView: View {
     private func load() async {
         do {
             list = try await hub.client.friends()
+            // a hub from before shared projects answers 404: none
+            projects = (try? await hub.client.sharedProjects()) ?? []
             error = nil
+            if let p = hub.openSharedProject { project = p; hub.openSharedProject = nil }
+            #if DEBUG
+            // CI shots open a project's page with `-openProject <id>`
+            if !seeded, let p = UserDefaults.standard.string(forKey: "openProject") { project = p }
+            seeded = true
+            #endif
         } catch {
             if error is CancellationError { return }
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
@@ -153,18 +179,36 @@ private struct FriendSheet: View {
     }
 }
 
-/// Add a friend: make a one-time link to send them, or paste the link they sent.
+/// Add a friend: by their hub's address (web AddByAddress), a one-time link to send them, or the link
+/// they sent. Then your own address for friends, and whether hubs that know only it may ask.
 private struct AddFriendSheet: View {
     let hub: HubModel
     let added: () -> Void
     @State private var invite: FriendInvite?
     @State private var link = ""
     @State private var line: String?
+    @State private var address = ""
+    @State private var email = ""
+    @State private var name = ""
+    @State private var checking = false
+    @State private var result: AddFriendResult?
+    @State private var settings: FriendSettings?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("https://hub.example.com", text: $address).font(.mono(13)).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("friend-address")
+                    TextField("Their email (optional)", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Their name (optional)", text: $name)
+                    Button(checking ? "Checking" : "Send request") { Task { await byAddress() } }
+                        .disabled(checking || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if let result { resultView(result) }
+                } header: { Text("Add by address") } footer: {
+                    Text("Their hub's address and, if you like, their email. The request lands in their Inbox, and they accept or decline it. Only your hub's name and address go with it. The email stays on your hub.")
+                }
                 Section {
                     if let invite {
                         Text(invite.link).font(.mono(12)).textSelection(.enabled)
@@ -178,11 +222,63 @@ private struct AddFriendSheet: View {
                     TextField("conclave://friend?...", text: $link).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Ask to be friends") { Task { await accept() } }.disabled(!FriendWords.linkOK(link))
                 } header: { Text("A link a friend sent") }
+                if let settings {
+                    Section {
+                        Toggle("Requests by address", isOn: Binding(get: { settings.requestsByAddress }, set: { v in Task { await setByAddress(v) } })).tint(Tone.signal)
+                        if let a = settings.address {
+                            HStack {
+                                Text(a).font(.mono(12.5)).textSelection(.enabled).lineLimit(1)
+                                Spacer()
+                                Button("Copy") { UIPasteboard.general.string = a }
+                            }
+                        }
+                    } header: { Text("Your hub") } footer: {
+                        Text(settings.requestsByAddress ? "Hubs that know your address can ask to be friends. Each request waits for you; a few an hour at most." : "Off: friends need an invite from you.")
+                    }
+                }
                 if let line { Text(line).foregroundStyle(Tone.fg2) }
             }
+            .task { settings = try? await hub.client.friendSettings() }
             .navigationTitle("Add a friend").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    @ViewBuilder private func resultView(_ r: AddFriendResult) -> some View {
+        if r.sent, let f = r.friend {
+            let active = f.status == "active"
+            Text(active ? "You are friends. They had asked you too." : "Request sent. It waits in their Inbox until they accept.").foregroundStyle(Tone.ok)
+            if !f.safetyCode.isEmpty {
+                LabeledContent("Safety code to compare") { Text(f.safetyCode).font(.mono(12.5)) }
+            }
+        } else {
+            Text("Not sent. " + (r.reason ?? "")).foregroundStyle(Tone.warn)
+            if let m = r.mailto, m.lowercased().hasPrefix("mailto:"), let url = URL(string: m), let link = r.inviteLink {
+                Link("Email them an invite", destination: url)
+                Button("Copy the invite") { UIPasteboard.general.string = link }
+            } else {
+                Text("Add their email to get an invite you can mail them, or make a link below.").font(.sans(12)).foregroundStyle(Tone.fg3)
+            }
+        }
+    }
+
+    private func byAddress() async {
+        checking = true
+        result = nil
+        do {
+            let r = try await hub.client.addFriendByAddress(address: address.trimmingCharacters(in: .whitespaces), email: email.trimmingCharacters(in: .whitespaces), name: name.trimmingCharacters(in: .whitespaces))
+            result = r
+            if r.sent {
+                address = ""
+                name = ""
+                added()
+            }
+        } catch { line = "That did not work. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+        checking = false
+    }
+
+    private func setByAddress(_ on: Bool) async {
+        do { settings = try await hub.client.setFriendSettings(requestsByAddress: on) } catch { line = "Not saved. " + error.localizedDescription }
     }
 
     private func make() async {

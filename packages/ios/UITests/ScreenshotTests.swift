@@ -594,6 +594,17 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testFriendsLight() throws { try page("friends", "light", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
     @MainActor func testFriendsDark() throws { try page("friends", "dark", ["-openPage", "friends"]) { Self.text($0, "Sam's hub") } }
+    /// A shared project's page: notes, a memory, a chat, members, the repo's pull requests, settings.
+    @MainActor func testSharedProjectLight() throws { try page("sharedproject", "light", ["-openPage", "friends", "-openProject", "sp1"]) { Self.text($0, "Demo plan") } }
+    @MainActor func testSharedProjectDark() throws { try page("sharedproject", "dark", ["-openPage", "friends", "-openProject", "sp1"]) { Self.text($0, "Demo plan") } }
+    /// Add a friend: by address, a link, and your hub's address setting.
+    @MainActor func testAddFriendLight() throws {
+        try page("addfriend", "light", ["-openPage", "friends"]) { app in
+            let b = app.buttons["add-friend"]
+            if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
+            return app.textFields["friend-address"]
+        }
+    }
     @MainActor func testAssistantSettingsLight() throws { try page("assistantsettings", "light", ["-openPage", "assistant"]) { Self.text($0, "Never tell me about") } }
     @MainActor func testAssistantSettingsDark() throws { try page("assistantsettings", "dark", ["-openPage", "assistant"]) { Self.text($0, "Never tell me about") } }
     @MainActor func testCalMailLight() throws { try page("calmail", "light", ["-openPage", "calmail"]) { Self.text($0, "US Holidays") } }

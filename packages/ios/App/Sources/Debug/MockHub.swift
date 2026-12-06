@@ -252,6 +252,26 @@ enum MockHub {
         if path == "/api/friends" {
             return (200, #"[{"id":"f1","name":"Ria's hub","status":"pending","direction":"in","safetyCode":"","createdAt":1},{"id":"f2","name":"Sam's hub","status":"active","verified":true,"safetyCode":"40219 88310 11742 90563","unread":2,"createdAt":1},{"id":"f3","name":"Lab server","status":"active","verified":false,"lastError":"Their hub did not answer","createdAt":1}]"#)
         }
+        // Shared projects: Capstone (yours, with Sam, a repo, notes, a memory and a chat) and Maya's invite
+        if path == "/api/friends/settings" { return (200, #"{"requestsByAddress":true,"address":"https://conclave.dymnitguys.com"}"#) }
+        if path == "/api/shared-projects/sp1/code" {
+            return (200, #"{"connected":true,"defaultBranch":"main","members":[{"fingerprint":"me","name":"Kai","you":true,"github":"default-cybe","pulls":[{"number":412,"title":"Verifier: prove auth bypass findings","url":"https://github.com/default-cybe/capstone/pull/412","author":"default-cybe","branch":"verifier-auth","draft":false}]},{"fingerprint":"fp-sam","name":"Sam","github":"samlee","pulls":[]}],"others":[],"branches":["demo-flow","threats-section"]}"#)
+        }
+        if path.hasPrefix("/api/shared-projects") {
+            let n = Int64(Date().timeIntervalSince1970 * 1000)
+            let members = #"[{"fingerprint":"me","name":"Kai","role":"owner","state":"active","you":true,"github":"default-cybe"},{"fingerprint":"fp-sam","name":"Sam","role":"member","state":"active","friendId":"f2","github":"samlee"},{"fingerprint":"fp-ria","name":"Ria","role":"member","state":"invited","friendId":"f1"}]"#
+            let sp1 = #""id":"sp1","name":"Capstone","description":"LLM findings you can verify, not pattern-match.","repo":"default-cybe/capstone","role":"owner","state":"active","owner":{"name":"Kai","you":true},"members":\#(members),"unread":1,"line":"With Sam, 1 invite waiting","localProjectId":"p1","shareNewSessions":false,"updatedAt":\#(n - 1_800_000),"createdAt":1"#
+            if path == "/api/shared-projects" {
+                return (200, #"[{"id":"sp2","name":"Lisbon trip","role":"member","state":"invited","owner":{"name":"Maya","you":false},"members":[],"unread":0,"line":"Maya invited you","updatedAt":\#(n - 600_000),"createdAt":1,"shareNewSessions":false},{\#(sp1)}]"#)
+            }
+            if path == "/api/shared-projects/sp1", method == "GET" {
+                let items = #"[{"id":"i1","kind":"note","authorFingerprint":"fp-sam","authorName":"Sam","mine":false,"version":2,"title":"Demo plan","text":"I run the verifier on the staging hub Friday. Kai narrates the threats slide.","deleted":false,"createdAt":1,"updatedAt":\#(n - 1_800_000),"unread":true},{"id":"i2","kind":"note","authorFingerprint":"me","authorName":"Kai","mine":true,"version":1,"title":"How we work","text":"Branch per finding. Every PR links its proof run.","deleted":false,"createdAt":1,"updatedAt":\#(n - 86_400_000)},{"id":"i3","kind":"memory","authorFingerprint":"me","authorName":"Kai","mine":true,"version":1,"text":"The verifier needs a target build to prove memory bugs.","deleted":false,"createdAt":1,"updatedAt":\#(n - 172_800_000)},{"id":"i4","kind":"chat","authorFingerprint":"fp-sam","authorName":"Sam","mine":false,"version":1,"title":"Fix flaky auth test","text":"","chat":{"shareId":"x1","kind":"session","summary":{"messages":42},"receivedId":"rs1"},"deleted":false,"createdAt":1,"updatedAt":\#(n - 7_200_000)}]"#
+                return (200, "{\(sp1),\"items\":\(items)}")
+            }
+            if path.hasSuffix("/memory-candidates") { return (200, #"[{"id":"mem1","content":"The verifier needs a target build to prove memory bugs.","kind":"fact","shared":true},{"id":"mem2","content":"Staging is staging.dymnitguys.com.","kind":"fact","shared":false}]"#) }
+            if path.hasSuffix("/history") { return (200, #"[{"version":2,"text":"I run the verifier on the staging hub Friday. Kai narrates the threats slide.","deleted":false,"updatedAt":\#(n - 1_800_000)},{"version":1,"text":"I run the verifier Friday.","deleted":false,"updatedAt":\#(n - 86_400_000)}]"#) }
+            return (200, #"{"ok":true,"redacted":0,\#(sp1)}"#)
+        }
         if path == "/api/assistant/reflect" { return (200, #"{"enabled":true,"time":"02:40"}"#) }
         if path == "/api/assistant" || path == "/api/assistant/prefs" || path == "/api/assistant/heartbeat" || path == "/api/assistant/reflection" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)

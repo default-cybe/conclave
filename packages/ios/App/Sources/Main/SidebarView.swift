@@ -31,6 +31,8 @@ struct SidebarView: View {
     @State private var sheets = SessionSheets()
     /// The New session sheet (web NewChatSheet): style, jurors, debaters, Loop, place, incognito.
     @State private var newChat: NewChat.Form?
+    /// A project group's Share with friends (web ShareProject): the project's id and name.
+    @State private var shareProject: SideProject?
     @FocusState private var searchFocus: Bool
 
     private var m: Metrics { Metrics(sizeClass) }
@@ -142,6 +144,12 @@ struct SidebarView: View {
             newChat = f
         }
         #endif
+        .sheet(item: $shareProject) { sp in
+            ShareProjectSheet(hub: hub, localProjectId: sp.id, startName: sp.name) { id in
+                hub.openSharedProject = id
+                page = .friends
+            }
+        }
         .sheet(isPresented: $picking) {
             NewCodeSessionSheet(hub: hub, mode: start, device: pickPlace.device, cwd: pickPlace.cwd) { id in
                 picking = false
@@ -264,6 +272,11 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
+            .contextMenu {
+                if g.key.hasPrefix("p:"), hub.me?.isMember != true {
+                    Button { shareProject = SideProject(id: String(g.key.dropFirst(2)), name: title) } label: { Label("Share with friends", systemImage: "person.2") }
+                }
+            }
             .accessibilityLabel("\(title), \(shut ? "folded, \(g.items.count)" : "open")")
             .accessibilityHint(shut ? "Shows the group" : "Folds the group")
             .accessibilityIdentifier("group-\(g.key)")
@@ -724,4 +737,10 @@ private struct ConnectionLine: View {
             .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 6)
         }
     }
+}
+
+/// A project group the Share with friends sheet starts from.
+struct SideProject: Identifiable {
+    let id: String
+    let name: String
 }

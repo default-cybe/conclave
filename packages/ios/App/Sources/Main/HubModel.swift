@@ -30,6 +30,8 @@ final class HubModel {
     private(set) var taskTick = 0
     /// Bumps on meeting.* events: a meeting's prep reads its state again.
     private(set) var meetingTick = 0
+    /// A shared project the Friends page opens next (from a project group's Share with friends).
+    var openSharedProject: String?
     /// The latest hubcopy.progress per session: the Move to hub and Move back sheets show it.
     private(set) var hubCopy: [String: HubCopyProgress] = [:]
     /// The hub's model list, read when a picker first opens.
