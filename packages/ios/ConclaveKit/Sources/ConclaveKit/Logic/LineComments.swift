@@ -11,14 +11,17 @@ public struct LineComment: Sendable, Hashable, Codable, Identifiable {
     /// The line as the diff shows it, with its sign ("+", "-" or " ").
     public var quote: String
     public var text: String
+    /// An element picked in a Code session's Preview: quote is the hub's text, already fenced as untrusted page data.
+    public var pick: Bool?
 
-    public init(id: String = "c" + UUID().uuidString.prefix(8).lowercased(), path: String, line: Int? = nil, removed: Bool? = nil, quote: String, text: String) {
+    public init(id: String = "c" + UUID().uuidString.prefix(8).lowercased(), path: String, line: Int? = nil, removed: Bool? = nil, quote: String, text: String, pick: Bool? = nil) {
         self.id = id
         self.path = path
         self.line = line
         self.removed = removed
         self.quote = quote
         self.text = text
+        self.pick = pick
     }
 }
 
@@ -70,14 +73,22 @@ public enum LineComments {
         c.path + (c.line.map { ":\($0)" } ?? "") + (c.removed == true ? " (removed)" : "")
     }
 
+    /// "on the diff", "on the Preview", or both (web formatComments).
+    public static func whereWords(_ list: [LineComment]) -> String {
+        let picks = list.filter { $0.pick == true }.count
+        return picks == 0 ? "on the diff" : picks == list.count ? "on the Preview" : "on the diff and the Preview"
+    }
+
     /// The one message the agent gets: each place, the quoted line in a diff block, then the comment.
+    /// A pick goes as the comment and then the hub's fenced page text, as it came.
     public static func format(_ list: [LineComment]) -> String {
         let parts = list.map { c -> String in
+            if c.pick == true { return "\(c.text)\n\(c.quote)" }
             var fence = "```"
             while c.quote.contains(fence) { fence += "`" }
             return "\(place(c))\n\(fence)diff\n\(c.quote)\n\(fence)\n\(c.text)"
         }
         let head = list.count == 1 ? "A comment" : "\(list.count) comments"
-        return head + " on the diff:\n\n" + parts.joined(separator: "\n\n")
+        return head + " " + whereWords(list) + ":\n\n" + parts.joined(separator: "\n\n")
     }
 }

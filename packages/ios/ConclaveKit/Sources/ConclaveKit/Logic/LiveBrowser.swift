@@ -69,8 +69,7 @@ public enum LiveBrowser {
 
     /// A tap on the picture: a point in the picture's box, mapped to the page's pixels (move, down, up).
     public static func click(x: Double, y: Double, box: (w: Double, h: Double), frame: BrowserFrame) -> [JSONValue] {
-        let px = Double(Int((x / max(box.w, 1) * frame.width).rounded()))
-        let py = Double(Int((y / max(box.h, 1) * frame.height).rounded()))
+        let (px, py) = pagePoint(x: x, y: y, box: box, frame: frame)
         func mouse(_ action: String, button: Bool) -> JSONValue {
             var o: JSONObject = ["type": .string("mouse"), "action": .string(action), "x": .number(px), "y": .number(py)]
             if button { o["button"] = .string("left") }

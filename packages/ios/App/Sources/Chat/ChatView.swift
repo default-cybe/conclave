@@ -112,7 +112,16 @@ struct ChatView: View {
                 // the plan and the tasks running under this session, just above the box
                 TodoStrip(todos: t.todos)
                 RunningTasksLine(items: RunningTasks.items(children: children, runs: runs), hub: hub, open: fan.open)
-                BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
+                // a Code or Security session's Preview sits on the live line's row
+                if let session, StartMode.of(session).inFolders {
+                    HStack(spacing: 4) {
+                        AppPreviewButton(chat: chat)
+                        BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
+                }
                 // a repo session's push, pull request and clean up; nothing for any other session
                 if let session, !session.isChat {
                     LocationBanner(hub: hub, session: session)

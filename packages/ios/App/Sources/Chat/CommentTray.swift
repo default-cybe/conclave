@@ -22,7 +22,7 @@ struct CommentTray: View {
                     Button { open.toggle() } label: {
                         HStack(spacing: 6) {
                             Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
-                            Text("\(n) \(n == 1 ? "comment" : "comments") on the diff").font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg2).lineLimit(1)
+                            Text("\(n) \(n == 1 ? "comment" : "comments") \(LineComments.whereWords(chat.comments))").font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg2).lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .frame(minHeight: phone ? 44 : 30).contentShape(Rectangle())
@@ -74,7 +74,8 @@ struct CommentTray: View {
                     .buttonStyle(CVButton(look: .quiet, height: 26))
                     .accessibilityLabel("Remove the comment on \(place)")
             }
-            Text(c.quote).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(2)
+            // a pick's quote is the hub's fenced page text: the place says enough
+            if c.pick != true { Text(c.quote).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(2) }
             if editing == c.id {
                 TextField("Comment", text: $text, axis: .vertical)
                     .font(.sans(phone ? 15 : 13)).lineLimit(2...8)

@@ -951,6 +951,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testBrowserLiveLight() throws { try page("browserlive", "light", ["-openChat", "s10", "-openBrowser"]) { Self.text($0, "Watching") } }
     @MainActor func testBrowserLiveDark() throws { try page("browserlive", "dark", ["-openChat", "s10", "-openBrowser"]) { Self.text($0, "Watching") } }
 
+    /// s2's Preview: the login page live, the passkey button picked with a note, the console open.
+    @MainActor func testCodePreviewLight() throws { try page("codepreview", "light", ["-openChat", "s2", "-emptyComposer", "-openPreview", "-previewPick"]) { $0.descendants(matching: .any)["pick-card"].firstMatch } }
+    @MainActor func testCodePreviewDark() throws { try page("codepreview", "dark", ["-openChat", "s2", "-emptyComposer", "-openPreview", "-previewPick"]) { $0.descendants(matching: .any)["pick-card"].firstMatch } }
+
     /// s8: the SVG code block opened in the sandboxed preview.
     @MainActor func testPreviewLight() throws { try preview("light") }
     @MainActor func testPreviewDark() throws { try preview("dark") }
