@@ -63,7 +63,7 @@ struct MainSplitView: View {
                         case .people: PeopleView(hub: hub) { self.page = .settings }
                         case .accounts: AccountsView(hub: hub) { self.page = .settings }
                         case .secrets: SecretsView(hub: hub, member: hub.me?.isMember ?? false) { self.page = .settings }
-                        case .search: SearchView(hub: hub, seed: searchSeed) { open($0) }
+                        case .search: SearchView(hub: hub, seed: searchSeed, page: { self.page = $0 }) { open($0) }
                         case .conversations: ConversationsView(hub: hub, open: { open($0) }) { searchSeed = $0; self.page = .search }
                         case .memory: MemoryView(hub: hub) { open($0) }
                         case .usage: UsageView(hub: hub) { open($0) }

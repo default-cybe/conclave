@@ -216,6 +216,16 @@ final class ScreenshotTests: XCTestCase {
     // parity batch 1: iPad landscape light and dark, iPhone portrait light
     @MainActor func testSearchLight() throws { try search("light") }
     @MainActor func testSearchDark() throws { try search("dark") }
+    /// Search as the palette: "se" lists Pages (Settings) and actions, best group first.
+    @MainActor func testPaletteLight() throws { try palette("light") }
+    @MainActor func testPaletteDark() throws { try palette("dark") }
+    @MainActor private func palette(_ appearance: String) throws {
+        try page("palette", appearance, ["-openPage", "search"]) { app in
+            let field = app.textFields["search-field"]
+            if field.waitForExistence(timeout: 12) { field.tap(); field.typeText("se") }
+            return app.buttons["search-go:settings"]
+        }
+    }
     @MainActor func testNewSessionLight() throws { try newSession("light") }
     @MainActor func testNewSessionDark() throws { try newSession("dark") }
     @MainActor func testMemoryLight() throws { try page("memory", "light", ["-openPage", "memory"]) { Self.text($0, "The owner prefers pnpm") } }
