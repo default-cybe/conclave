@@ -161,6 +161,11 @@ describe('a pinned plan at its limit moves to the next plan, same model', () => 
     expect(await limit(s.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ parked: true });
     expect(engine.getSession(s.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
     expect(notices(engine.getMessages(s.id)).at(-1)).toContain('Usage limit reached.');
+    // the plan it waits on, so the chat finds its limit by provider:account
+    const meta = engine.getMessages(s.id).filter((m) => m.kind === 'notice').at(-1)!.meta!;
+    const account = accountsOf(engine)!.accountFor('cliproxy', 'personal-gpt/gpt-6-sol');
+    expect(account).toBeTruthy();
+    expect(meta).toMatchObject({ type: 'limit', provider: 'cliproxy', account });
   });
 
   test("a member's session never moves to the owner's plans", async () => {

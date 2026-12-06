@@ -6,7 +6,8 @@
  */
 import { memo, useRef, useState } from 'react';
 import { Pet } from '@/components/motion';
-import type { Message, Notice, Session } from '@conclave/core/types';
+import type { LimitState, Message, Notice, Session } from '@conclave/core/types';
+import { limitKey } from '@conclave/core/accounts/windows';
 import { api } from '@/lib/api';
 import { attempt, upsertSession, useHub } from '@/store/store';
 import { hhmm } from '@/lib/format';
@@ -29,6 +30,8 @@ interface NoticeMeta {
   type?: string;
   resetsAt?: number;
   provider?: string;
+  /** The plan or key the session waits on: limits are kept by provider:account (limitKey). */
+  account?: string;
   level?: Notice['level'];
   model?: string;
   summaryTokens?: number;
@@ -93,6 +96,12 @@ function limitHeadline(text: string, meta: NoticeMeta): string {
   return `${providerName(meta.provider) || 'The provider'} limit reached.`;
 }
 
+/** The limit a limit notice names: the plan's own (provider:account), else any of its provider's. */
+export function noticeLimit(limits: Record<string, LimitState>, meta: Pick<NoticeMeta, 'provider' | 'account'>): LimitState | undefined {
+  if (!meta.provider) return undefined;
+  return limits[limitKey({ provider: meta.provider, account: meta.account })] ?? Object.values(limits).find((l) => l.provider === meta.provider);
+}
+
 /**
  * The limit notice while the session waits for the reset (spec 11.2.6). Not
  * boxed. The live line under the log says when it resumes and counts down.
@@ -101,7 +110,7 @@ function LimitNotice({ message, session, enter }: { message: Message; session: S
   const meta = (message.meta ?? {}) as NoticeMeta;
   const models = useHub((s) => s.models);
   const config = useHub((s) => s.config);
-  const limit = useHub((s) => (meta.provider ? s.limits[meta.provider] : undefined));
+  const limit = useHub((s) => noticeLimit(s.limits, meta));
   const fallback = fallbackModel(session, models, config);
   const pickRef = useRef<HTMLButtonElement>(null);
   const [picking, setPicking] = useState(false);

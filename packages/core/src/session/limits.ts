@@ -272,6 +272,22 @@ function atLimitFor(bare: string, prefix: string | undefined, current: string | 
   return (a) => (prefix ? a.id === current : a.kind === 'subscription' && ownModel((a.models ?? []).map((m) => m.id), bare, true) !== undefined);
 }
 
+/** The waiting notice's meta: the provider and the plan or key it waits on, so a client finds the limit by provider:account (limitKey). */
+function limitMeta(engine: Engine, sessionId: string, ref: string, resetsAt: number): Record<string, unknown> {
+  const meta: Record<string, unknown> = { type: 'limit', resetsAt };
+  try {
+    const session = engine.getSession(sessionId)!;
+    const r = engine.registryFor(session).resolve(ref);
+    meta.provider = r.provider;
+    // the owner's accounts only: a member's session never names one of them
+    const account = isMember(session.accountId) ? undefined : accountsOf(engine)?.accountFor(r.provider, r.model, sessionId);
+    if (account) meta.account = account;
+  } catch {
+    // a ref the registry no longer resolves: the client falls back to the notice text
+  }
+  return meta;
+}
+
 /** A ref's model id without provider or account prefix, in the account's registry (the owner's when left out); '' when it does not resolve. */
 function bareOf(engine: Engine, ref: string, accountId?: string): string {
   try {
@@ -402,7 +418,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   engine.parkForReset(sessionId, resetAt);
   engine.scheduler.enqueue('session.resume', resetAt + 2000, { sessionId, modelRef }, `resume:${sessionId}`);
   const why = fallback ? ` It waits instead of switching to ${fallback}, which would read the whole chat again.` : '';
-  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning');
+  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning', undefined, limitMeta(engine, sessionId, modelRef, resetAt));
   engine.notifyEvent('limitReset', {
     title: 'Usage limit reached',
     body: `${providerWords(engine, sessionId, modelRef)} is rate limited. Conclave will resume this session when it resets.`,
