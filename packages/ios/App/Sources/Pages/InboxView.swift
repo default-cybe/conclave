@@ -19,8 +19,61 @@ struct InboxView: View {
     @State private var filter = UserDefaults.standard.string(forKey: "inboxFilter").flatMap(InboxFilter.init(rawValue:)) ?? .all
     /// Clear on Earlier: when it was pressed, on this device (web conclave.inbox.cleared).
     @AppStorage("inbox.clearedAt") private var clearedAt = 0.0
+    /// The page's width: at 1000 pt and up (a 13" iPad in landscape) the list and the item sit side by side.
+    @State private var width: CGFloat = 0
 
     var body: some View {
+        column
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// Approvals, questions and alerts, newest first (the wide list).
+    private var entries: [InboxEntry] {
+        let a = filter.shows(.approvals) ? hub.approvals.map(InboxEntry.approval) : []
+        let q = filter.shows(.questions) ? hub.questions.map(InboxEntry.question) : []
+        let al = filter.shows(.alerts) ? hub.alerts.map(InboxEntry.alert) : []
+        return (a + q + al).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    @ViewBuilder private var column: some View {
+        let list = entries
+        if width >= 1000, hub.loaded, filter != .results, !list.isEmpty {
+            wide(list)
+        } else {
+            narrow
+        }
+    }
+
+    private func wide(_ list: [InboxEntry]) -> some View {
+        let total = hub.questions.count + hub.approvals.count + hub.alerts.count
+        let dayStart = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+        let results = InboxWords.results(hub.sessions, dayStart: dayStart, clearedAt: Int64(clearedAt))
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Inbox").font(.sans(20, .semibold)).foregroundStyle(Tone.fg).accessibilityAddTraits(.isHeader)
+                if total > 0 { Text("\(total) waiting on you").font(.sans(13)).foregroundStyle(Tone.fg3) }
+            }
+            filters
+            Rectangle().fill(Tone.rule).frame(height: 1)
+            InboxWide(hub: hub, entries: list, open: open) {
+                if filter == .all {
+                    ForEach(offers) { o in offerCard(o) }
+                    if !friendRows.isEmpty { friendsSection }
+                    if let failed { Text(failed).font(.sans(12.5)).foregroundStyle(Tone.fault) }
+                    if !results.isEmpty { earlier(results) }
+                }
+            }
+        }
+        .padding(.horizontal, 28).padding(.top, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Tone.bg.ignoresSafeArea())
+        .task { await loadExtras() }
+        .sheet(item: Binding(get: { importing.map(OfferDevice.init) }, set: { importing = $0?.id })) { d in
+            NavigationStack { MemoryImportView(hub: hub, startDevice: d.id) { importing = nil } }
+        }
+    }
+
+    @ViewBuilder private var narrow: some View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let questions = filter.shows(.questions) ? hub.questions.sorted { $0.createdAt > $1.createdAt } : []
         let approvals = filter.shows(.approvals) ? hub.approvals.sorted { $0.createdAt > $1.createdAt } : []

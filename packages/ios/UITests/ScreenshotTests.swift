@@ -97,6 +97,20 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testTasksDark() throws { try page("tasks", "dark", ["-openChat", "s1", "-inspectorTab", "tasks"]) { $0.staticTexts["4 tasks, 2 running, 1 failed"] } }
     @MainActor func testInboxLight() throws { try page("inbox", "light", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
     @MainActor func testInboxDark() throws { try page("inbox", "dark", ["-openPage", "inbox"]) { $0.buttons["Open chat"].firstMatch } }
+    /// iPad landscape: the list beside the selected item with the session's last words and tool calls;
+    /// one approval checked shows Deny selected. A phone keeps one column (skipped there).
+    @MainActor func testInboxWideLight() throws {
+        guard prefix == "ipad" else { throw XCTSkip("one column on a phone") }
+        try page("inboxwide", "light", ["-openPage", "inbox"]) { app in
+            let box = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'inbox-check:'")).firstMatch
+            if box.waitForExistence(timeout: 12) { sleep(1); box.tap() }
+            return app.buttons["inbox-deny-selected"]
+        }
+    }
+    @MainActor func testInboxWideDark() throws {
+        guard prefix == "ipad" else { throw XCTSkip("one column on a phone") }
+        try page("inboxwide", "dark", ["-openPage", "inbox"]) { $0.descendants(matching: .any)["inbox-context"] }
+    }
     /// The Inbox on Alerts: a stuck turn with Stop and Keep waiting, a file conflict with Dismiss.
     @MainActor func testInboxAlertsLight() throws { try page("inboxalerts", "light", ["-openPage", "inbox", "-inboxFilter", "alerts"]) { $0.buttons["Keep waiting"].firstMatch } }
     /// The Inbox on Results: what finished or failed today (the mock's sessions are hours old, so which
