@@ -12,7 +12,7 @@ struct MeetingDetailTests {
         {"summary":"Demo Friday.","decisions":["Ship it"],"actionItems":[{"who":"me","what":"Write threats","due":"Fri","taskId":"t1"},{"who":"Maya","what":"Book the room"}],"openQuestions":["Which build?"],"markdown":"x"}
         """#.utf8))
         #expect(n.hasSections && n.mine.map(\.taskId) == ["t1"] && n.theirs.map(\.who) == ["Maya"])
-        let old = try JSONDecoder().decode(MeetingNotesDoc.self, from: Data(##"{"markdown":"## Notes"}"##.utf8))
+        let old = try JSONDecoder().decode(MeetingNotesDoc.self, from: Data(###"{"markdown":"## Notes"}"###.utf8))
         #expect(!old.hasSections && old.markdown == "## Notes")
     }
 
