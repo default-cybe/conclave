@@ -44,7 +44,8 @@ jobs:
     name: App on iPad simulator
     runs-on: macos-15
     # a full pass (every shot) takes about 90 minutes of shots; a push with a few shots about 15
-    timeout-minutes: 160
+    # 255 shot tests by 2026-12-06 (133 took 41 + 23 minutes), so the full pass needs more room
+    timeout-minutes: 240
     defaults:
       run:
         working-directory: packages/ios
@@ -131,7 +132,7 @@ jobs:
         # library, launch, findings, slash, checkpoints and hub settings added 14 more; the Settings
         # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more; about 130 by
         # 2026-11-29, and the full pass 46219346659 ran out at 45 minutes
-        timeout-minutes: 90
+        timeout-minutes: 135
         if: env.SHOT_ONLY != 'none'
         run: |
           set -o pipefail
@@ -150,7 +151,7 @@ jobs:
         # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
         # at launch, a simulator flake, not the app. Runs after a failed iPad step too (the job still
         # fails), so one failing iPad shot does not hide every iPhone shot
-        timeout-minutes: 50
+        timeout-minutes: 80
         # only when the iPad step ran (passed or failed): a failed build or unit test still stops here
         if: ${{ !cancelled() && env.SHOT_ONLY != 'none' && (steps.ipadshots.outcome == 'success' || steps.ipadshots.outcome == 'failure') }}
         run: |
