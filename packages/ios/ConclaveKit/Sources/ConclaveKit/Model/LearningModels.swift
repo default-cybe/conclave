@@ -58,13 +58,18 @@ public struct LearningsList: Sendable, Hashable, Decodable {
     public var items: [Learning] = []
     public var pending = 0
     public var queued = 0
+    /// Skill and routine ideas from requests you repeat; ideasAt is when the hub last looked.
+    public var ideas: [SkillIdea] = []
+    public var ideasAt: Int64?
 
-    private enum K: String, CodingKey { case items, pending, queued }
+    private enum K: String, CodingKey { case items, pending, queued, ideas, ideasAt }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         items = (try? c.or(.items, [Learning]())) ?? []
         pending = try c.or(.pending, 0)
         queued = try c.or(.queued, 0)
+        ideas = (try? c.or(.ideas, [SkillIdea]())) ?? []
+        ideasAt = try? c.opt(.ideasAt)
     }
 }
 

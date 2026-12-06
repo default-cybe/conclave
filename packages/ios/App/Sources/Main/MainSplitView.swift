@@ -57,7 +57,7 @@ struct MainSplitView: View {
                         case .memberdefaults: MemberDefaultsView(hub: hub)
                         case .files: FilesView(hub: hub)
                         case .canvas: CanvasView(hub: hub, open: $canvasFile)
-                        case .reflect: ReflectView(hub: hub) { self.page = .settings }
+                        case .reflect: ReflectView(hub: hub, back: { self.page = .settings }, open: { open($0) })
                         case .assistant: AssistantSettingsView(hub: hub) { self.page = .reflect }
                         case .remote: RemoteView(hub: hub) { self.page = .settings }
                         case .people: PeopleView(hub: hub) { self.page = .settings }

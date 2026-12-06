@@ -460,6 +460,25 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPeopleLight() throws { try page("people", "light", ["-openPage", "people"]) { Self.text($0, "Sam Lee") } }
     @MainActor func testAccountsLight() throws { try page("accounts", "light", ["-openPage", "accounts"]) { Self.text($0, "At its limit") } }
     @MainActor func testAccountsDark() throws { try page("accounts", "dark", ["-openPage", "accounts"]) { Self.text($0, "Window starter") } }
+    /// Plan order scrolled to Per model and Add an order for a model; the key's budget line above.
+    @MainActor func testBudgetsLight() throws {
+        try page("budgets", "light", ["-openPage", "accounts"]) { app in
+            let add = app.buttons["accounts-add-model"]
+            if add.waitForExistence(timeout: 12) { app.swipeUp() }
+            return Self.text(app, "Budget $100 a month")
+        }
+    }
+    /// Sam's sheet: the hub's keys with a cap, and the Computers section with Unpair.
+    @MainActor func testPersonCapsLight() throws {
+        try page("personcaps", "light", ["-openPage", "people"]) { app in
+            let row = app.buttons["person-m1"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "sam-laptop")
+        }
+    }
+    /// Reflect's report for the week: headline, numbers, heatmap.
+    @MainActor func testReflectReportLight() throws { try page("reflectreport", "light", ["-openPage", "reflect"]) { Self.text($0, "A heavy iOS week") } }
+    @MainActor func testReflectReportDark() throws { try page("reflectreport", "dark", ["-openPage", "reflect"]) { Self.text($0, "A heavy iOS week") } }
     @MainActor func testSecretsLight() throws { try page("secrets", "light", ["-openPage", "secrets"]) { Self.text($0, "github-token") } }
     @MainActor func testHubSettingsLight() throws { try hubSettings("light") }
     @MainActor func testHubSettingsDark() throws { try hubSettings("dark") }

@@ -158,4 +158,9 @@ extension ConclaveClient {
     public func newInvite(_ id: String) async throws -> Invite { try await call("POST", ["api", "people", id, "invite"]) }
 
     public func workspaceCode(_ id: String) async throws -> WorkspaceCode { try await call("POST", ["api", "people", id, "workspace"]) }
+
+    /// A member's paired computers (web people.tsx DeviceRowsFor), with Unpair.
+    public func personDevices(_ id: String) async throws -> [Device] { try await get(["api", "people", id, "devices"]) }
+
+    public func removePersonDevice(_ id: String, _ device: String) async throws { try await sendUnit("DELETE", ["api", "people", id, "devices", device]) }
 }

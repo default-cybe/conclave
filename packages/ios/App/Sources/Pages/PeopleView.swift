@@ -33,7 +33,7 @@ struct PeopleView: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(QuietPress(radius: 0)).disabled(p.isOwner)
+                        .buttonStyle(QuietPress(radius: 0)).disabled(p.isOwner).accessibilityIdentifier("person-\(p.id)")
                     }
                 }
             } else if error == nil {
@@ -167,6 +167,11 @@ private struct PersonSheet: View {
     @State private var confirmOff = false
     @State private var confirmRemove = false
     @State private var line: String?
+    /// The key whose monthly cap is being typed, and the text.
+    @State private var capFor: KeyProvider?
+    @State private var capText = ""
+    @State private var computers: [Device]?
+    @State private var unpairing: Device?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -176,6 +181,7 @@ private struct PersonSheet: View {
                     if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
                     signInSection
                     keysSection
+                    computersSection
                     accessSection
                 }
                 .padding(20)
@@ -184,6 +190,16 @@ private struct PersonSheet: View {
             .navigationTitle(person.shownName).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .task { await loadComputers() }
+        .alert("Monthly cap", isPresented: Binding(get: { capFor != nil }, set: { if !$0 { capFor = nil } }), presenting: capFor) { k in
+            TextField("No cap", text: $capText).keyboardType(.decimalPad)
+            Button("Save") { Task { await grant(k.id, true, cap: Double(capText.replacingOccurrences(of: ",", with: "."))) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { k in Text("US dollars a month \(person.shownName) may spend on the hub's \(k.name) key. Empty: no cap.") }
+        .alert("Unpair \(unpairing?.name ?? "")?", isPresented: Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } }), presenting: unpairing) { d in
+            Button("Unpair", role: .destructive) { Task { await unpair(d) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("It disconnects now and needs a new pairing code to come back.") }
         .alert("New password for \(person.shownName)", isPresented: $resetting) {
             SecureField("12 characters or more", text: $newPassword)
             Button("Set") { Task { await setPassword() } }
@@ -234,7 +250,45 @@ private struct PersonSheet: View {
 
     private func keyRow(_ k: KeyProvider) -> some View {
         let on = Binding(get: { person.providers.keys.contains(k.id) }, set: { (v: Bool) in Task { await grant(k.id, v) } })
-        return CardRow(label: k.name, detail: spentWords(k.id)) { Toggle(k.name, isOn: on).labelsHidden().tint(Tone.signal) }
+        let cap = person.providers[k.id] ?? nil
+        let detail = [spentWords(k.id), cap.map { String(format: "cap $%g a month", $0) }].compactMap { $0 }.joined(separator: ", ")
+        return CardRow(label: k.name, detail: detail.isEmpty ? nil : detail) {
+            HStack(spacing: 10) {
+                if on.wrappedValue {
+                    Button(cap == nil ? "Set cap" : "Cap") { capText = cap.map { String(format: "%g", $0) } ?? ""; capFor = k }
+                        .buttonStyle(CVButton(look: .quiet, height: 28)).accessibilityLabel("Monthly cap for \(k.name)")
+                }
+                Toggle(k.name, isOn: on).labelsHidden().tint(Tone.signal)
+            }
+        }
+    }
+
+    /// Their paired computers, with Unpair (web people.tsx DeviceRowsFor).
+    @ViewBuilder private var computersSection: some View {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if let list = computers, !list.isEmpty {
+            CardSection(title: "Computers") {
+                ForEach(list) { d in
+                    let seen = d.online ? "online" : d.lastSeenAt.map { "last seen \(Ago.short($0, now: now)) ago" } ?? "not seen yet"
+                    CardRow(label: d.name, detail: seen) {
+                        Button("Unpair") { unpairing = d }.buttonStyle(CVButton(look: .outline, height: 30))
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadComputers() async {
+        computers = ((try? await hub.client.personDevices(person.id)) ?? []).filter { $0.id != "local" }
+    }
+
+    private func unpair(_ d: Device) async {
+        await act {
+            try await hub.client.removePersonDevice(person.id, d.id)
+            line = "\(d.name) is unpaired."
+            changed()
+        }
+        await loadComputers()
     }
 
     private var keysSection: some View {
@@ -304,11 +358,11 @@ private struct PersonSheet: View {
         await act { person = try await hub.client.updatePerson(person.id, p); changed() }
     }
 
-    /// Allow a hub key with no cap, or take it away; the others keep their caps.
-    private func grant(_ id: String, _ on: Bool) async {
+    /// Allow a hub key (with a monthly cap, or none), or take it away; the others keep their caps.
+    private func grant(_ id: String, _ on: Bool, cap: Double? = nil) async {
         var g: JSONObject = [:]
         for (k, cap) in person.providers where k != id { g[k] = .object(cap.map { ["monthlyUsd": .number($0)] } ?? [:]) }
-        if on { g[id] = .object([:]) }
+        if on { g[id] = .object(cap.map { ["monthlyUsd": .number($0)] } ?? [:]) }
         await patch(["providers": .object(g)])
     }
 

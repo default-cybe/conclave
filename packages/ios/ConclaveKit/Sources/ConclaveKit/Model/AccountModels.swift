@@ -31,6 +31,10 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
     public var provider: String?
     /// A plan paid with an API key (the Z.ai Coding Plan): the subscription it bills against, "zai-coding".
     public var subscription: String?
+    /// An API key's money budget and its spend this period.
+    public var budget: AccountBudget?
+    /// subscription: the CLIProxyAPI credential name.
+    public var credential: String?
 
     /// A plan with a 5-hour window: signed in, or paid with a key (web settings/starter.tsx).
     public var hasWindow: Bool { kind == "subscription" || !(subscription ?? "").isEmpty }
@@ -48,7 +52,7 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         gone = false
     }
 
-    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models, provider, subscription }
+    private enum K: String, CodingKey { case id, label, vendor, vendorName, kind, plan, email, enabled, state, detail, until, windows, refusal, gone, prefix, starter, models, provider, subscription, budget, credential }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -70,17 +74,46 @@ public struct PlanAccount: Sendable, Hashable, Decodable, Identifiable {
         models = (try? c.or(.models, [PlanModel]())) ?? []
         provider = try? c.opt(.provider)
         subscription = try? c.opt(.subscription)
+        budget = try? c.opt(.budget)
+        credential = try? c.opt(.credential)
     }
 }
 
 public struct PlanModel: Sendable, Hashable, Decodable, Identifiable {
     public var id: String
     public var name: String
-    private enum K: String, CodingKey { case id, name }
+    /// The vendor a per model order files it under; nil for an id the hub cannot place.
+    public var vendor: String?
+    public init(id: String, name: String = "", vendor: String? = nil) {
+        self.id = id
+        self.name = name
+        self.vendor = vendor
+    }
+    private enum K: String, CodingKey { case id, name, vendor }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         name = try c.or(.name, id)
+        vendor = try? c.opt(.vendor)
+    }
+}
+
+/// An API key's budget (core config AccountBudget), with the spend the hub adds.
+public struct AccountBudget: Sendable, Hashable, Decodable {
+    public var usd: Double
+    /// month, week or day
+    public var period: String?
+    public var resetDay: Int?
+    public var resetHour: Int?
+    public var tz: String?
+    public var warnAt: Int?
+    public var hardStop: Bool?
+    public var spentUsd: Double?
+
+    public init(usd: Double, period: String? = nil, spentUsd: Double? = nil) {
+        self.usd = usd
+        self.period = period
+        self.spentUsd = spentUsd
     }
 }
 
@@ -270,6 +303,42 @@ public enum AccountWords {
         }
     }
 
+    /// The per model orders, each with its accounts in order (accounts gone from the list drop out).
+    public static func modelOrders(_ s: AccountsStatus) -> [(AccountRoute, [PlanAccount])] {
+        let byId = Dictionary(s.accounts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return s.routes.filter { $0.match != nil }.map { ($0, $0.order.compactMap { byId[$0] }) }
+    }
+
+    /// web lib/accounts.ts sharedModels: models a plan serves that can get their own order and have none yet.
+    public static func sharedModels(_ s: AccountsStatus) -> [PlanModel] {
+        let taken = Set(s.routes.compactMap { $0.match?.lowercased() })
+        var seen: [String: PlanModel] = [:]
+        for a in s.accounts where a.kind == "subscription" || !(a.subscription ?? "").isEmpty {
+            for m in a.models where m.vendor != nil {
+                let own = m.id.split(separator: "/").last.map(String.init) ?? m.id
+                let id = base(own)
+                let name = id == own ? m.name : m.name.replacingOccurrences(of: #"\s*\([^)]*\)$"#, with: "", options: .regularExpression)
+                var e = seen[id.lowercased()] ?? PlanModel(id: id, name: name.isEmpty ? id : name)
+                if id == own, !m.name.isEmpty { e.name = m.name }
+                seen[id.lowercased()] = e
+            }
+        }
+        return seen.filter { !taken.contains($0.key) }.map(\.value).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// core providers/model-id.ts modelBase: the effort variant dropped, a dotted Claude version dashed.
+    static func base(_ id: String) -> String {
+        let b = id.replacingOccurrences(of: #"-(minimal|low|medium|high|xhigh|thinking)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+        return b.lowercased().hasPrefix("claude-") ? b.replacingOccurrences(of: ".", with: "-") : b
+    }
+
+    /// A key's detail line: "Budget $100 a month, $12.40 spent" or "No budget".
+    public static func budgetLine(_ b: AccountBudget?) -> String {
+        guard let b else { return "No budget" }
+        let money = { (v: Double) in v == v.rounded() ? "$\(Int(v))" : String(format: "$%.2f", v) }
+        return "Budget \(money(b.usd)) a \(b.period ?? "month")" + (b.spentUsd.map { ", \(money($0)) spent" } ?? "")
+    }
+
     /// The order after moving `id` by `by` (-1 up, 1 down); unchanged at either end.
     public static func moved(_ order: [String], _ id: String, by: Int) -> [String] {
         guard let i = order.firstIndex(of: id) else { return order }
@@ -286,8 +355,11 @@ extension ConclaveClient {
 
     public func refreshAccounts() async throws -> AccountsStatus { try await call("POST", ["api", "accounts", "refresh"]) }
 
-    public func setAccountOrder(vendor: String, order: [String]) async throws -> AccountsStatus {
-        try await send("PUT", ["api", "accounts", "order"], JSONValue.object(["vendor": .string(vendor), "order": .array(order.map(JSONValue.string))]))
+    /// PUT /api/accounts/order. `match` is a model's own order; an empty vendor lets the hub file it under the model's maker.
+    public func setAccountOrder(vendor: String, match: String? = nil, order: [String]) async throws -> AccountsStatus {
+        var body: JSONObject = ["vendor": .string(vendor), "order": .array(order.map(JSONValue.string))]
+        if let match { body["match"] = .string(match) }
+        return try await send("PUT", ["api", "accounts", "order"], JSONValue.object(body))
     }
 
     /// PATCH /api/accounts/:id with `enabled` or `refusal`.

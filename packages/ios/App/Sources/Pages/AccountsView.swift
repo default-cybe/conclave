@@ -5,7 +5,8 @@ import SwiftUI
 /// calls take them, the first first; the next takes over when one is at a limit, resting or paused.
 /// Move up or down, Pause or Resume, Try now, "Use when a model refuses", Remove a gone sign-in.
 /// A plan row also has its short name and, on a plan with a 5-hour window, the window starter.
-/// Owner only. Budgets and per-model orders stay on the web for now.
+/// An API key has a money budget; any row can be renamed. Per model orders sit under the vendors'.
+/// Owner only.
 struct AccountsView: View {
     let hub: HubModel
     let back: () -> Void
@@ -20,6 +21,9 @@ struct AccountsView: View {
     @State private var noting: PlanAccount?
     @State private var changing: PlanAccount?
     @AppStorage("starter.noted") private var noted = false
+    @State private var budgetFor: PlanAccount?
+    @State private var renameFor: PlanAccount?
+    @State private var renameText = ""
 
     var body: some View {
         Page(title: "Plan order and limits", sub: "Which plan or key takes a call") {
@@ -40,6 +44,7 @@ struct AccountsView: View {
                         ForEach(Array(g.1.enumerated()), id: \.element.id) { n, a in row(a, rank: n + 1, order: g.1.map(\.id), vendor: g.0.vendor) }
                     }
                 }
+                perModel(s)
             } else if error == nil {
                 LoadingLine()
             }
@@ -50,6 +55,40 @@ struct AccountsView: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text(AccountWords.starterNote) }
         .sheet(item: $changing) { a in StarterSheet(account: a) { patch in await starter(a, patch, nil) } }
+        .sheet(item: $budgetFor) { a in BudgetSheet(account: a) { patch in await run(a.id, nil) { try await hub.client.updateAccount(a.id, ["budget": patch]) } } }
+        .alert("Rename", isPresented: Binding(get: { renameFor != nil }, set: { if !$0 { renameFor = nil } }), presenting: renameFor) { a in
+            TextField("Name", text: $renameText)
+            Button("Save") { Task { await run(a.id, nil) { try await hub.client.updateAccount(a.id, ["label": .string(String(renameText.prefix(60)))]) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Empty goes back to the email or the provider's name.") }
+    }
+
+    /// Per model orders (web accounts.tsx "Per model"): one model's own order across vendors, and Add.
+    @ViewBuilder private func perModel(_ s: AccountsStatus) -> some View {
+        let orders = AccountWords.modelOrders(s)
+        let shared = AccountWords.sharedModels(s)
+        if !orders.isEmpty || !shared.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Per model").font(.sans(15, .medium)).foregroundStyle(Tone.fg)
+                Text("An order for one model. It can hold any plan that offers the model, from any vendor. Calls for that model use it instead of the vendor's order.")
+                    .font(.sans(13)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(orders, id: \.0.match) { g in
+                CardSection(title: g.0.match ?? "") {
+                    ForEach(Array(g.1.enumerated()), id: \.element.id) { n, a in row(a, rank: n + 1, order: g.1.map(\.id), vendor: g.0.vendor, match: g.0.match) }
+                }
+            }
+            if !shared.isEmpty {
+                Menu {
+                    ForEach(shared) { m in
+                        Button(m.name) { Task { await run("add", nil) { try await hub.client.setAccountOrder(vendor: "", match: m.id, order: []) } } }
+                    }
+                } label: {
+                    Label("Add an order for a model", systemImage: "plus").font(.sans(13.5)).foregroundStyle(Tone.fg)
+                }
+                .accessibilityIdentifier("accounts-add-model").disabled(busy != nil)
+            }
+        }
     }
 
     private func starter(_ a: PlanAccount, _ patch: JSONObject, _ done: String?) async {
@@ -110,22 +149,24 @@ struct AccountsView: View {
         names[a.id] = nil
     }
 
-    private func row(_ a: PlanAccount, rank: Int, order: [String], vendor: String) -> some View {
+    private func row(_ a: PlanAccount, rank: Int, order: [String], vendor: String, match: String? = nil) -> some View {
         let w = AccountWords.state(a.enabled ? a.state : "paused")
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let window = a.windows.compactMap { win in UsageWords.used(win).map { (win, $0) } }.max { $0.1 < $1.1 }
-        let sub = [a.plan ?? (a.kind == "api" ? "API key" : nil), a.email, a.detail, window.map { "\($0.0.name) \($0.1)% used" + (UsageWords.reset($0.0, now: now).map { ", " + $0 } ?? "") }]
+        let money = a.kind == "api" && (a.subscription ?? "").isEmpty ? AccountWords.budgetLine(a.budget) : nil
+        let sub = [a.plan ?? (a.kind == "api" ? "API key" : nil), money, a.email, a.detail, window.map { "\($0.0.name) \($0.1)% used" + (UsageWords.reset($0.0, now: now).map { ", " + $0 } ?? "") }]
             .compactMap { $0 }.joined(separator: ". ")
         // the starter and short name sit under the whole row: beside the reorder buttons an iPhone
         // left them a column a word wide
         return VStack(alignment: .leading, spacing: 8) {
-            head(a, rank: rank, order: order, vendor: vendor, w: w, sub: sub)
-            extras(a).padding(.leading, 26)
+            head(a, rank: rank, order: order, vendor: vendor, match: match, w: w, sub: sub)
+            // a per model order repeats the plan: its starter and short name stay in the vendor's list
+            if match == nil { extras(a).padding(.leading, 26) }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
-    private func head(_ a: PlanAccount, rank: Int, order: [String], vendor: String, w: (String, Providers.Tone), sub: String) -> some View {
+    private func head(_ a: PlanAccount, rank: Int, order: [String], vendor: String, match: String?, w: (String, Providers.Tone), sub: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text("\(rank)").font(.mono(12.5)).foregroundStyle(Tone.fg3).frame(width: 16, alignment: .trailing).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
@@ -137,9 +178,9 @@ struct AccountsView: View {
             }
             Spacer(minLength: 8)
             if busy == a.id { ProgressView().controlSize(.small) }
-            Button { Task { await move(a, -1, order, vendor) } } label: { Image(systemName: "chevron.up").frame(width: 32, height: 32) }
+            Button { Task { await move(a, -1, order, vendor, match) } } label: { Image(systemName: "chevron.up").frame(width: 32, height: 32) }
                 .buttonStyle(QuietPress()).disabled(rank == 1 || busy != nil).opacity(rank == 1 ? 0.3 : 1).accessibilityLabel("Move \(a.label) up")
-            Button { Task { await move(a, 1, order, vendor) } } label: { Image(systemName: "chevron.down").frame(width: 32, height: 32) }
+            Button { Task { await move(a, 1, order, vendor, match) } } label: { Image(systemName: "chevron.down").frame(width: 32, height: 32) }
                 .buttonStyle(QuietPress()).disabled(rank == order.count || busy != nil).opacity(rank == order.count ? 0.3 : 1).accessibilityLabel("Move \(a.label) down")
             Menu {
                 Button(a.enabled ? "Pause" : "Resume", systemImage: a.enabled ? "pause" : "play") {
@@ -149,6 +190,10 @@ struct AccountsView: View {
                 Button(a.refusal ? "Stop using when a model refuses" : "Use when a model refuses", systemImage: "arrow.uturn.right") {
                     Task { await run(a.id, nil) { try await hub.client.updateAccount(a.id, ["refusal": .bool(!a.refusal)]) } }
                 }
+                if a.kind == "api", (a.subscription ?? "").isEmpty {
+                    Button(a.budget == nil ? "Set a budget" : "Change budget", systemImage: "dollarsign.circle") { budgetFor = a }
+                }
+                Button("Rename", systemImage: "pencil") { renameText = a.label; renameFor = a }
                 if a.gone { Button("Remove", systemImage: "trash", role: .destructive) { Task { await run(a.id, "\(a.label) removed.") { try await hub.client.removeAccount(a.id) } } } }
             } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
                 .accessibilityLabel("\(a.label) actions")
@@ -165,10 +210,10 @@ struct AccountsView: View {
         }
     }
 
-    private func move(_ a: PlanAccount, _ by: Int, _ order: [String], _ vendor: String) async {
+    private func move(_ a: PlanAccount, _ by: Int, _ order: [String], _ vendor: String, _ match: String?) async {
         let o = AccountWords.moved(order, a.id, by: by)
         guard o != order else { return }
-        await run(a.id, nil) { try await hub.client.setAccountOrder(vendor: vendor, order: o) }
+        await run(a.id, nil) { try await hub.client.setAccountOrder(vendor: vendor, match: match, order: o) }
     }
 
     private func run(_ id: String, _ done: String?, _ op: () async throws -> AccountsStatus) async {
@@ -257,5 +302,111 @@ private struct StarterSheet: View {
         }
         .background(Tone.bg.ignoresSafeArea())
         .onAppear { model = s.model ?? ""; start = s.start; end = s.end; tz = s.tz ?? "" }
+    }
+}
+
+/// An API key's budget (web accounts.tsx BudgetDialog): amount, period, reset day and hour, zone,
+/// warning percent and hard stop. Remove budget sends null.
+private struct BudgetSheet: View {
+    let account: PlanAccount
+    let save: (JSONValue) async -> Void
+    @State private var usd = ""
+    @State private var period = "month"
+    @State private var day = 1
+    @State private var hour = 0
+    @State private var tz = ""
+    @State private var warn = "80"
+    @State private var stop = true
+    @State private var error: String?
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Budget for \(account.label)").font(.sans(18, .semibold)).foregroundStyle(Tone.fg)
+                    Spacer()
+                    Button("Cancel") { dismiss() }.buttonStyle(CVButton(look: .quiet))
+                }
+                Text("Spend comes from Conclave's own cost records for this key. You hear once at the warning, and once when it is spent.")
+                    .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+                form
+                if let error { Text(error).font(.sans(13)).foregroundStyle(Tone.fault) }
+                HStack(spacing: 10) {
+                    if account.budget != nil {
+                        Button("Remove budget") { Task { await finish(.null) } }.buttonStyle(CVButton(look: .quietFault, height: 40)).disabled(saving)
+                    }
+                    Spacer()
+                    Button(saving ? "Saving…" : "Save") { submit() }.buttonStyle(CVButton(look: .solid, height: 40)).disabled(saving)
+                }
+            }
+            .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .background(Tone.bg.ignoresSafeArea())
+        .onAppear(perform: fill)
+    }
+
+    private var form: some View {
+        CardSection(title: "Budget") {
+            CardRow(label: "Amount in US dollars") {
+                TextField("100", text: $usd).font(.mono(13)).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 120).accessibilityIdentifier("budget-usd")
+            }
+            CardRow(label: "Resets every") {
+                Picker("Resets every", selection: $period) { Text("Month").tag("month"); Text("Week").tag("week"); Text("Day").tag("day") }.tint(Tone.fg)
+            }
+            if period == "month" {
+                CardRow(label: "On day", detail: "Past a short month's end it resets on its last day.") {
+                    Picker("On day", selection: $day) { ForEach(1...31, id: \.self) { Text("\($0)").tag($0) } }.tint(Tone.fg)
+                }
+            } else if period == "week" {
+                CardRow(label: "On") {
+                    Picker("On", selection: $day) { ForEach(0..<7, id: \.self) { Text(Self.weekdays[$0]).tag($0) } }.tint(Tone.fg)
+                }
+            }
+            CardRow(label: "At") {
+                Picker("At", selection: $hour) { ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) } }.tint(Tone.fg)
+            }
+            CardRow(label: "Time zone", detail: "A name like \(TimeZone.current.identifier). Empty uses the hub's.") {
+                TextField(TimeZone.current.identifier, text: $tz).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing).frame(maxWidth: 180)
+            }
+            CardRow(label: "Tell me at", detail: "Percent of the budget.") {
+                TextField("80", text: $warn).font(.mono(13)).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(maxWidth: 60)
+            }
+            CardRow(label: "Stop calls on this key when it is spent", detail: "Off: you are told, and calls go on.") {
+                Toggle("Stop calls when spent", isOn: $stop).labelsHidden().tint(Tone.signal)
+            }
+        }
+    }
+
+    private func fill() {
+        guard let b = account.budget else { return }
+        usd = b.usd == b.usd.rounded() ? String(Int(b.usd)) : String(b.usd)
+        period = b.period ?? "month"
+        day = b.resetDay ?? 1
+        hour = b.resetHour ?? 0
+        tz = b.tz ?? ""
+        warn = String(b.warnAt ?? 80)
+        stop = b.hardStop ?? true
+    }
+
+    private func submit() {
+        guard let amount = Double(usd.replacingOccurrences(of: ",", with: ".")), amount > 0 else { error = "Type an amount above 0."; return }
+        guard let w = Int(warn), (1...100).contains(w) else { error = "Tell me at takes a percent from 1 to 100."; return }
+        var b: JSONObject = ["usd": .number(amount), "period": .string(period), "resetHour": .number(Double(hour)), "warnAt": .number(Double(w)), "hardStop": .bool(stop)]
+        if period != "day" { b["resetDay"] = .number(Double(day)) }
+        let zone = tz.trimmingCharacters(in: .whitespaces)
+        if !zone.isEmpty { b["tz"] = .string(zone) }
+        Task { await finish(.object(b)) }
+    }
+
+    private func finish(_ v: JSONValue) async {
+        saving = true
+        await save(v)
+        saving = false
+        dismiss()
     }
 }

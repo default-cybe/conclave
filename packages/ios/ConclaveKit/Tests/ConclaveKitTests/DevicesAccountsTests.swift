@@ -115,4 +115,17 @@ struct DevicesAccountsTests {
         #expect(Accounts.same(old, owner))
         #expect(!Accounts.same(old, SignInKey(addresses: ["https://hub.example.com"], publicKey: nil, account: "owner", token: "t9")))
     }
+
+    // web lib/accounts.ts sharedModels, the per model orders and the key's budget line
+    @Test func perModelOrdersAndBudgets() throws {
+        let json = #"{"management":true,"accounts":[{"id":"p1","kind":"subscription","vendor":"anthropic","models":[{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"kiro/claude-sonnet-5.1-high","name":"Claude Sonnet 5.1 (High)","vendor":"anthropic"},{"id":"odd","name":"Odd"}]},{"id":"k1","kind":"api","vendor":"anthropic","budget":{"usd":100,"period":"week","spentUsd":12.4}}],"routes":[{"vendor":"anthropic","order":["p1","k1"]},{"vendor":"anthropic","match":"claude-opus-5-5","order":["p1","gone"]}]}"#
+        let s = try JSONDecoder().decode(AccountsStatus.self, from: Data(json.utf8))
+        let orders = AccountWords.modelOrders(s)
+        #expect(orders.count == 1 && orders[0].0.match == "claude-opus-5-5" && orders[0].1.map(\.id) == ["p1"])
+        // the taken model and the one the hub cannot place drop out; the variant names its base
+        #expect(AccountWords.sharedModels(s).map(\.id) == ["claude-sonnet-5-1"])
+        #expect(AccountWords.sharedModels(s).map(\.name) == ["Claude Sonnet 5.1"])
+        #expect(AccountWords.budgetLine(s.accounts[1].budget) == "Budget $100 a week, $12.40 spent")
+        #expect(AccountWords.budgetLine(nil) == "No budget")
+    }
 }

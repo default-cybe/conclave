@@ -146,6 +146,8 @@ struct TasksView: View {
                         }
                     }
                     .frame(width: 210, alignment: .topLeading)
+                    // keeps each card's own task-<id> instead of the column's id
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("column-\(col.status.rawValue)")
                 }
             }
