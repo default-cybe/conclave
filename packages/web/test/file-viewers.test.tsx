@@ -73,6 +73,11 @@ describe('a viewer per file type', () => {
     expect(code).toContain('>2</span>');
   });
 
+  test('file text is never HTML, highlighted or not', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    for (const name of ['a.ts', 'a.unknownext']) expect(renderToStaticMarkup(<FileView text={evil} name={name} mediaType="text/plain" />)).not.toContain('<img');
+  });
+
   test('a span over several lines is closed and reopened per line', () => {
     expect(htmlLines('<span class="c">/* a\nb */</span> x')).toEqual(['<span class="c">/* a</span>', '<span class="c">b */</span> x']);
   });

@@ -147,17 +147,18 @@ export function CodeBlock({
 
 /** Lines in rows beside their numbers (fg-4, not selected with the code); a wrapped line keeps one number. */
 function Numbered({ html, text }: { html: string | null; text: string }) {
-  const rows = html !== null ? htmlLines(html) : text.split('\n');
-  const w = `${String(rows.length).length + 1}ch`;
+  // highlighted lines are hljs output (escaped) only; plain lines are text nodes, never HTML
+  const lines: ReactNode[] = html !== null ? htmlLines(html).map((h, i) => <span key={i} className="min-w-0 flex-1" dangerouslySetInnerHTML={{ __html: h || ' ' }} />) : text.split('\n').map((t, i) => <span key={i} className="min-w-0 flex-1">{t || ' '}</span>);
+  const w = `${String(lines.length).length + 1}ch`;
   return (
     <code className={html !== null ? 'hljs block' : 'block'}>
-      {rows.map((r, i) => (
+      {lines.map((line, i) => (
         <span key={i} className="flex">
           {/* box-content: the width is the digits, the padding comes on top; nowrap: Wrap never breaks a number */}
           <span aria-hidden className="box-content shrink-0 pr-3 text-right whitespace-nowrap text-fg-4 select-none [overflow-wrap:normal]" style={{ width: w }}>
             {i + 1}
           </span>
-          {html !== null ? <span className="min-w-0 flex-1" dangerouslySetInnerHTML={{ __html: r || ' ' }} /> : <span className="min-w-0 flex-1">{r || ' '}</span>}
+          {line}
         </span>
       ))}
     </code>
