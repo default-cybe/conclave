@@ -48,7 +48,7 @@ struct StopCardView: View {
                 }
             }
             if card.kind != "stalled" {
-                models("Switch model") { ref in Task { await hub.update(session.id, SessionPatch(model: ref)) } }
+                models("Switch model") { ref in Task { await hub.pickModel(session.id, ref) } }
             }
         }
         .disabled(busy)

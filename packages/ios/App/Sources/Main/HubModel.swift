@@ -233,6 +233,49 @@ final class HubModel {
         }
     }
 
+    /// A switch waiting on the owner's choice: the price step (SwitchChoiceSheet, docs/DESIGN.md 44).
+    struct SwitchStep: Identifiable {
+        let sessionId: String
+        let model: String
+        let estimate: SwitchEstimate
+        var id: String { sessionId + " " + model }
+    }
+
+    var switchStep: SwitchStep?
+
+    /// A model picked for a session: a big chat shows the price first (estimate.confirm); anything
+    /// else switches at once with the full history, as the web's SwitchModelList and Android pickModel.
+    func pickModel(_ id: String, _ model: String) async {
+        guard session(id)?.model != model else { return }
+        // an older hub has no estimate: switch as before
+        if let e = try? await client.switchEstimate(id, model: model), e.confirm {
+            switchStep = SwitchStep(sessionId: id, model: model, estimate: e)
+            return
+        }
+        await switchModel(id, model, brief: false)
+    }
+
+    /// Switch the model; `brief` is the short handover the owner picked.
+    func switchModel(_ id: String, _ model: String, brief: Bool) async {
+        switchStep = nil
+        do {
+            apply(.sessionUpdated(try await client.handoff(id, model: model, brief: brief)))
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// One second opinion from `model` instead of a switch: the current model and its cache stay.
+    func askOnce(_ id: String, _ model: String) async {
+        switchStep = nil
+        do {
+            try await client.secondOpinion(id, reviewer: model)
+            chat(id).notice = "Asked \(ModelRefs.displayName(model)) once."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// A model or effort pick is the chat's default from now on (PATCH, as Android).
     func update(_ id: String, _ patch: SessionPatch) async {
         do {

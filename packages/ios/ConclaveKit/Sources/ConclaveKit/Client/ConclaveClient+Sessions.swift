@@ -92,6 +92,23 @@ extension ConclaveClient {
         try await send("POST", ["api", "sessions", id, "retry-provider"], JSONValue.object(["messageId": .string(messageId), "model": .string(model)]))
     }
 
+    /// What switching to `model` costs; `confirm` says to show the price step first.
+    public func switchEstimate(_ id: String, model: String) async throws -> SwitchEstimate {
+        try await get(["api", "sessions", id, "switch-estimate"], query: [("model", model)])
+    }
+
+    /// Switch the session's model; `brief` asks for a short handover (the default keeps the full history).
+    public func handoff(_ id: String, model: String, brief: Bool = false) async throws -> Session {
+        var body: [String: JSONValue] = ["model": .string(model)]
+        if brief { body["brief"] = .bool(true) }
+        return try await send("POST", ["api", "sessions", id, "handoff"], JSONValue.object(body))
+    }
+
+    /// One answer from `reviewer` on the conversation, without switching (Ask once).
+    public func secondOpinion(_ id: String, reviewer: String) async throws {
+        try await sendUnit("POST", ["api", "sessions", id, "second-opinion"], JSONValue.object(["reviewer": .string(reviewer), "includeTranscript": .bool(true)]))
+    }
+
     public func approvals() async throws -> [ApprovalRequest] { try await get(["api", "approvals"]) }
 
     public func resolveApproval(_ id: String, _ response: ApprovalResponse) async throws {

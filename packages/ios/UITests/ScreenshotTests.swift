@@ -120,6 +120,13 @@ final class ScreenshotTests: XCTestCase {
             return app.staticTexts["Subagent coder: Run the Safari repro on the Mac"]
         }
     }
+    /// A model switch in a big chat: its price, Full history or Short handover, and Ask once.
+    @MainActor func testSwitchChoiceLight() throws {
+        try page("switchchoice", "light", ["-openChat", "s1", "-switchTo", "openai/gpt-5.5"]) { $0.buttons["Ask once"] }
+    }
+    @MainActor func testSwitchChoiceDark() throws {
+        try page("switchchoice", "dark", ["-openChat", "s1", "-switchTo", "openai/gpt-5.5"]) { $0.buttons["Ask once"] }
+    }
     /// A subagent's report row open at the chat's end: the report and Open session.
     @MainActor func testAgentResultLight() throws {
         try page("agentresult", "light", ["-openChat", "s1"]) { app in

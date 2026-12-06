@@ -56,7 +56,7 @@ struct SessionMenu: View {
                 ForEach(groups, id: \.key) { g in
                     Section(g.name) {
                         ForEach(g.rows, id: \.ref) { r in
-                            Button { Task { await hub.update(session.id, SessionPatch(model: r.ref)) } } label: {
+                            Button { Task { await hub.pickModel(session.id, r.ref) } } label: {
                                 if r.ref == session.model { Label(r.label, systemImage: "checkmark") } else { Text(r.label) }
                             }
                             .disabled(r.model.unavailable != nil)

@@ -59,6 +59,13 @@ enum MockHub {
             if p.count == 4, p[3] == "files" { return (200, files) }
             // PATCH and seen answer with the session, as GET does
             if p.count == 3 || (p.count == 4 && p[3] == "seen") { return session(id, patch: method == "PATCH" ? body : nil) }
+            // a model switch answers with the session on its new model
+            if p.count == 4, p[3] == "handoff" { return session(id, patch: body) }
+            // every mock chat is big enough to show the switch's price first
+            if p.count == 4, p[3] == "switch-estimate" {
+                return (200, #"{"tokens":182000,"threshold":100000,"full":{"tokens":182000,"onceUsd":0.91,"paybackReplies":null},"brief":{"tokens":24000,"onceUsd":0.12,"paybackReplies":2},"askUsd":0.3,"confirm":true,"suggestBrief":true,"priced":true}"#)
+            }
+            if p.count == 4, p[3] == "second-opinion" { return (200, #"{"ok":true}"#) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }

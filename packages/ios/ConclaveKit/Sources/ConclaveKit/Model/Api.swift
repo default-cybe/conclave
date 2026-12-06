@@ -502,3 +502,60 @@ public struct ModelGroup: Sendable, Hashable, Codable {
         error = try c.opt(.error)
     }
 }
+
+// MARK: - Model switch
+
+/// One way to switch (GET switch-estimate): what the first reply costs and when it pays back.
+public struct SwitchMath: Sendable, Hashable, Codable {
+    public var tokens: Int64 = 0
+    public var onceUsd = 0.0
+    /// Replies until the switch has paid for itself: 0 at once, nil never.
+    public var paybackReplies: Int?
+
+    public init(tokens: Int64 = 0, onceUsd: Double = 0, paybackReplies: Int? = nil) {
+        self.tokens = tokens
+        self.onceUsd = onceUsd
+        self.paybackReplies = paybackReplies
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try c.or(.tokens, 0)
+        onceUsd = try c.or(.onceUsd, 0)
+        paybackReplies = try c.opt(.paybackReplies)
+    }
+}
+
+/// GET /api/sessions/:id/switch-estimate?model=: what a switch costs before it happens.
+public struct SwitchEstimate: Sendable, Hashable, Codable {
+    /// Tokens of active context the new model would read.
+    public var tokens: Int64 = 0
+    public var full = SwitchMath()
+    /// With a short handover, when the hub offers one.
+    public var brief: SwitchMath?
+    /// One second opinion from the target instead.
+    public var askUsd = 0.0
+    /// Show the price and the choices before switching.
+    public var confirm = false
+    /// The short handover saves enough to suggest it in a quiet line.
+    public var suggestBrief = false
+
+    public init(tokens: Int64 = 0, full: SwitchMath = SwitchMath(), brief: SwitchMath? = nil, askUsd: Double = 0, confirm: Bool = false, suggestBrief: Bool = false) {
+        self.tokens = tokens
+        self.full = full
+        self.brief = brief
+        self.askUsd = askUsd
+        self.confirm = confirm
+        self.suggestBrief = suggestBrief
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tokens = try c.or(.tokens, 0)
+        full = try c.or(.full, SwitchMath())
+        brief = try c.opt(.brief)
+        askUsd = try c.or(.askUsd, 0)
+        confirm = try c.or(.confirm, false)
+        suggestBrief = try c.or(.suggestBrief, false)
+    }
+}

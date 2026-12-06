@@ -108,6 +108,10 @@ struct MainSplitView: View {
                 .sheet(isPresented: Binding(get: { sizeClass == .compact && inspectorShown }, set: { showInspector = $0 })) {
                     if let id = selection { InspectorView(sessionId: id, hub: hub).presentationDetents([.medium, .large]) }
                 }
+                // a model switch in a big chat: its price, Full history or Short handover, Ask once
+                .sheet(item: Binding(get: { hub.switchStep }, set: { hub.switchStep = $0 })) { step in
+                    SwitchChoiceSheet(hub: hub, step: step).presentationDetents([.medium, .large])
+                }
             }
             #if DEBUG
             // CI screenshots open a chat with `-openChat <id>`, a page with `-openPage inbox|devices|settings`,
@@ -120,6 +124,10 @@ struct MainSplitView: View {
                 // `-emptyComposer`: shots that type into the box start it empty
                 let args = ProcessInfo.processInfo.arguments
                 if args.contains("-mockHub"), !args.contains("-emptyComposer"), let id = selection { MockHub.fillComposer(hub.chat(id)) }
+                // `-switchTo <ref>`: pick that model for the open chat, as the picker does (the price step)
+                if let ref = d.string(forKey: "switchTo"), let id = selection {
+                    Task { try? await Task.sleep(for: .seconds(2)); await hub.pickModel(id, ref) }
+                }
             }
             #endif
             // chrome icons in fg-2 as the web's (no accent on the sidebar toggles); content sets signal where it means focus

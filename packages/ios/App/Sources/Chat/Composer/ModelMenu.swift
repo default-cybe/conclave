@@ -139,7 +139,7 @@ private struct ModelPicker: View {
     private func row(_ r: ModelPicks.Row, _ m: Metrics, maker: String) -> some View {
         let on = r.ref == current
         return Button {
-            Task { await hub.update(session.id, SessionPatch(model: r.ref)) }
+            Task { await hub.pickModel(session.id, r.ref) }
             done()
         } label: {
             HStack(spacing: 8) {
