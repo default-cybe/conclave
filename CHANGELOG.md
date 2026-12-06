@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [0.4.119] - 2026-12-06
+## [Unreleased]
 
 ### Added
 
@@ -20,6 +20,15 @@ like `## [0.4.16] - 2026-10-24`.
 ### Changed
 
 - Workflow caps mean runaway guards now: no per-run cap unless set, `perProvider` 8 per plan or key (up to 256), `hubMax` 128 live agents (up to 1,024). The first start clears `concurrency` 16 and `hubMax` 64 (the old maximums) and offers Undo; other values stay. `workflows.adaptive: false` brings back the fixed caps of 0.4.116 exactly.
+
+### Fixed
+
+- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419).
+
+## [0.4.119] - 2026-12-06
+
+### Changed
+
 - Usage puts limits first: one card per plan or key in your route order, each window with a pace tick, "62% used", its reset, and "at this pace, full around 15:10 (est.)" when it would run out early. A card says Next call, Ready, Limited until, Cooldown, Paused or Signed out, and old numbers dim with "last known, 42 min ago". Spend follows as three cards (plan value with what plans saved against API prices, billed, requests with cache hits), then a chart that stacks paid and plan value (hourly for Today) and a breakdown by model, account, source, purpose or device. Recap is gone (web and Android).
 - The chat shows the limits of every model family it uses: its own model, the subagents, Delegate jobs and workflow agents still at work, and the plan calls move to next. One small meter per family left of the model picker (on phones the most urgent one and "+N"); a tap lists each plan with its windows, why the chat runs there and where it goes when one runs out. The plan shown is the one the hub keeps the session on. Families the chat does not use do not show (web and Android).
 - A line above the composer warns when a plan the chat uses is at the fault threshold or would fill within 30 minutes, with Switch model; it can be dismissed until that window resets. The model picker's plan routes show each plan's fullest window.
@@ -27,7 +36,6 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The limit notice in a chat found the wrong plan, or none, when several plans share a provider: the hub now names the plan it waits on.
-- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419).
 
 ## [0.4.118] - 2026-12-06
 
