@@ -52,6 +52,19 @@ class AttachTest {
     }
 
     @Test
+    fun aPastedItemWithNoTypeFallsBackOnTheClipDescription() {
+        // Chrome "Copy image": the provider names the type
+        assertTrue(Attach.isPastedImage("image/png", listOf("text/uri-list")))
+        // a clipboard or keyboard provider that names none: the clip says image/png
+        assertTrue(Attach.isPastedImage(null, listOf("image/png")))
+        assertTrue(Attach.isPastedImage("application/octet-stream", listOf("text/plain", "image/webp")))
+        // a named type wins over the description: a PDF stays out of the picture path
+        assertFalse(Attach.isPastedImage("application/pdf", listOf("image/png")))
+        assertFalse(Attach.isPastedImage(null, listOf("text/plain")))
+        assertFalse(Attach.isPastedImage(null, emptyList()))
+    }
+
+    @Test
     fun theCountOnceTheRowScrolls() {
         assertEquals("1 file", Attach.filesWord(1))
         assertEquals("7 files", Attach.filesWord(7))

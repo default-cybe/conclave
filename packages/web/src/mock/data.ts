@@ -862,6 +862,11 @@ if (LONG) {
   sessions.unshift(l.session);
   transcripts[l.session.id] = l.messages;
 }
+// ?longcmd=1: s_os (running, no mock script) runs a Bash call with a long command, for the live line's ellipsis
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('longcmd')) {
+  const cmd = "cd /Users/kai/code/conclave/packages/desktop && xcodebuild build -project Conclave.xcodeproj -configuration Debug -destination 'platform=macOS' -derivedDataPath /tmp/conclave-derived CODE_SIGNING_ALLOWED=NO | xcpretty";
+  transcripts.s_os?.push(msg('s_os', 'assistant', [{ type: 'tool_use', id: 'tu_longcmd', name: 'Bash', input: { command: cmd, description: 'Build the macOS app' } }], { model: 'codex/gpt-5.5', agent: 'tutor' }, ago(5_000)));
+}
 
 export const todos: Record<string, Todo[]> = {
   s_auth: [

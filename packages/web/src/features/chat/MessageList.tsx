@@ -644,6 +644,8 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
     return () => clearTimeout(t);
   }, [phaseId]);
   const wordReady = readyId === phaseId;
+  // a tap on a cut step shows it whole; the next step comes back on one line
+  const [openStep, setOpenStep] = useState('');
 
   const done = live ? null : endRef.current.done;
   if (!failed && ((!live && !done) || status === 'error')) return null;
@@ -698,7 +700,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
             {!failed &&
               words &&
               (step ? (
-                <Steps step={step} className="min-w-0" />
+                <StepButton step={step} open={openStep === phase} onToggle={(o) => setOpenStep(o ? phase : '')} />
               ) : state === 'resuming' && resumeAt ? (
                 <LiveStatus state="resuming" resumeAt={resumeAt} countdown mark={false} />
               ) : (
@@ -708,6 +710,17 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
         </div>
       </div>
     </LogRow>
+  );
+}
+
+/** The live step on one line, cut with an ellipsis inside the column; the whole text in its tooltip and on tap. */
+function StepButton({ step, open, onToggle }: { step: { verb: string; target?: string; id?: string }; open: boolean; onToggle: (open: boolean) => void }) {
+  const full = [step.verb, step.target].filter(Boolean).join(' ');
+  if (!step.target) return <Steps step={step} className="min-w-0" />;
+  return (
+    <button type="button" title={full} aria-expanded={open} onClick={() => onToggle(!open)} className="flex min-w-0 cursor-default text-left">
+      <Steps step={step} className={cn('min-w-0', open && 'cv-steps-open')} />
+    </button>
   );
 }
 

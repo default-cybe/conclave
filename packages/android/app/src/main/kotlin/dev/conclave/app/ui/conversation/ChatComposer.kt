@@ -178,13 +178,13 @@ fun ChatComposer(
     // what is attached now, for files read after the pick (the list grows as each one lands)
     val attached = rememberUpdatedState(m.attachments)
     /** Any number: each that fits under what the hub reads in one message (Attach.refusal) is read. */
-    fun add(uris: List<Uri>) {
+    fun add(uris: List<Uri>, typeHint: String? = null) {
         if (uris.isEmpty()) return
         scope.launch {
             var have = attached.value
             for (i in uris.indices) {
                 try {
-                    val a = Attachments.fromUri(context, uris[i])
+                    val a = Attachments.fromUri(context, uris[i], typeHint)
                     val why = Attach.refusal(have, a)
                     if (why != null) {
                         onError(why)
@@ -280,16 +280,19 @@ fun ChatComposer(
                     // a picture pasted or sent by the keyboard joins like one from Photos; text pastes as text
                     .contentReceiver { content ->
                         val pictures = mutableListOf<Uri>()
+                        val desc = content.clipMetadata.clipDescription
+                        val clipTypes = (0 until desc.mimeTypeCount).map { desc.getMimeType(it) }
                         val rest = content.consume { item ->
                             val uri: Uri? = item.uri
-                            if (uri != null && Attach.isPastedImage(context.contentResolver.getType(uri))) {
+                            if (uri != null && Attach.isPastedImage(context.contentResolver.getType(uri), clipTypes)) {
                                 pictures += uri
                                 true
                             } else {
                                 false
                             }
                         }
-                        add(pictures)
+                        // a provider with no type for its picture: the clip's picture type reads it as one
+                        add(pictures, clipTypes.firstOrNull { Attach.isPastedImage(it) })
                         rest
                     },
                 decorator = TextFieldDecorator { inner ->

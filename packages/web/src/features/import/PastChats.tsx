@@ -382,8 +382,9 @@ export function PastChats({ device: initial, compact, onStarted, noUpload }: Pas
             )}
           </div>
 
+          {/* pr-4: an overlay scrollbar (macOS, GTK) draws over the content's right edge, where Show sits; a classic one butts against it */}
           {groups.length > 0 && (
-            <div className={cn('scroll-y border-y border-rule', compact ? 'max-h-[380px]' : 'max-h-[520px]', mobile && 'max-h-none')} role="group" aria-label="Past chats by project">
+            <div className={cn('scroll-y border-y border-rule', compact ? 'max-h-[380px]' : 'max-h-[520px]', mobile ? 'max-h-none' : 'pr-4')} role="group" aria-label="Past chats by project">
               <div className="rows">
                 {groups.map((g) => (
                   <GroupRow

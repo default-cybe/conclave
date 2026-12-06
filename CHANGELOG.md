@@ -7,6 +7,16 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- The live "Running …" line under a running turn stays on one line and ends in "…" inside the transcript column, instead of running past it to the page edge with a long command. Hover shows the whole command; a tap opens it in full.
+- Settings > Import & export: the past chats list keeps room for its scrollbar, so an overlay scrollbar (macOS, Linux) no longer covers the start of the Show buttons ("how").
+- Pasting a picture copied from a web page that left only HTML on the clipboard (Google's "Copy image" at times, Firefox, Safari): a data: picture is attached, and an http(s) one is fetched by the page without cookies when its site allows it. Before, nothing was attached.
+- Android: a picture pasted from the clipboard or sent by a keyboard whose provider names no type is attached as a picture, using the clip's own type.
+- The Windows screenshots job pastes a "PNG"-only clipboard picture into the composer and saves the shot.
+
 ## [0.4.116] - 2026-11-28
 
 ### Fixed

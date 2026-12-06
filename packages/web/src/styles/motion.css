@@ -321,7 +321,18 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
+  /* justify-items: start sizes the line to fit-content, which never goes below its nowrap min-content */
+  max-width: 100%;
   white-space: nowrap;
+}
+/* tapped open: the cut step wraps in full */
+.cv-steps-open .cv-steps-line {
+  align-items: baseline;
+  white-space: normal;
+}
+.cv-steps-open .cv-steps-target {
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 .cv-steps-line [data-part] {
   display: inline-block;

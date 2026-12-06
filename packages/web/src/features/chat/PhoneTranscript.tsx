@@ -587,7 +587,7 @@ function Working({ session, failure }: { session: Session; failure?: ReactNode }
   return (
     <div role="status" className="flex min-h-6 items-center gap-2.5 tx-15">
       <Knot state={waiting ? 'waiting' : call || writing ? 'tool' : 'thinking'} via={waiting ? 'tool' : undefined} size={16} />
-      <span className={cn('min-w-0 truncate', waiting ? 'text-warn' : 'text-fg-2')}>{words}</span>
+      <span title={words} className={cn('min-w-0 truncate', waiting ? 'text-warn' : 'text-fg-2')}>{words}</span>
     </div>
   );
 }
