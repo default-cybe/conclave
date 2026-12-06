@@ -9,14 +9,25 @@ struct MemoryConnectionsSection: View {
     @State private var list: [MemoryConnection]?
     @State private var error: String?
     @State private var open: String?
+    @State private var adding = false
 
     var body: some View {
         Text("Connections are other memory stores. Every session searches them along with Conclave's own notes, and new notes go where each mode says.")
             .font(.sans(13.5)).foregroundStyle(Tone.fg2)
+        Button("Add a connection") { adding = true }
+            .buttonStyle(CVButton(look: .outline, height: 32))
+            .accessibilityIdentifier("connection-add")
+            .sheet(isPresented: $adding) {
+                ConnectionAddSheet(hub: hub) { c in
+                    list = (list ?? []) + [c]
+                    open = c.id
+                    Task { await load() }
+                }
+            }
         if let error { ErrorBox(message: error) { Task { await load() } } }
         if let list {
             if list.isEmpty {
-                EmptyLine(text: "No connections yet. Notes stay in Conclave's own store. Add Basic Memory, mem0, Cognee or an MCP memory server from the web app's Memory page.")
+                EmptyLine(text: "No connections yet. Notes stay in Conclave's own store. Add Basic Memory, mem0, Cognee or an MCP memory server with Add a connection.")
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, c in

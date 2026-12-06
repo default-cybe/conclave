@@ -188,6 +188,20 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "Sync now")
         }
     }
+    /// Memory > Connections > Add a connection: mem0 self-hosted picked and tested.
+    @MainActor func testConnectionAddLight() throws {
+        try page("connectionadd", "light", ["-openPage", "memory"]) { app in
+            let tab = app.buttons["memorytab-Connections"]
+            if tab.waitForExistence(timeout: 12) { tab.tap() }
+            let add = app.buttons["connection-add"]
+            if add.waitForExistence(timeout: 8) { add.tap() }
+            let pick = app.buttons["connpreset-mem0-self-hosted"]
+            if pick.waitForExistence(timeout: 8) { pick.tap() }
+            let test = app.buttons["connection-add-test"]
+            if test.waitForExistence(timeout: 8) { test.tap() }
+            return Self.text(app, "Works, 148 ms")
+        }
+    }
     /// Memory > Share: the hub's MCP endpoint, its tools and the per-CLI setup.
     @MainActor func testMemoryShareLight() throws {
         try page("memoryshare", "light", ["-openPage", "memory"]) { app in

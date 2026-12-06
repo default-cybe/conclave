@@ -27,6 +27,12 @@ extension MockHub {
             return (200, #"{"ok":true,"latencyMs":212,"steps":[{"step":"start","ok":true},{"step":"search","ok":true,"detail":"3 hits"}]}"#)
         case ("POST", "/api/memory/connections/bm/sync"):
             return (200, #"{"added":2,"updated":1,"removed":0,"unchanged":41,"total":44,"skipped":0}"#)
+        case ("GET", "/api/memory/connections/presets"):
+            return (200, #"[{"key":"basic-memory-local","type":"basic-memory","label":"Basic Memory on the hub","description":"Markdown notes on the hub disk, started with uvx. Needs uv installed on the hub.","template":{"type":"basic-memory","name":"Basic Memory","mode":"mirror","options":{"project":""}},"fields":["project?","folder?"]},{"key":"mem0-self-hosted","type":"mem0","label":"mem0 self-hosted","description":"Your own mem0 server.","template":{"type":"mem0","name":"mem0","mode":"mirror","options":{"variant":"self-hosted","url":"http://mem0:8888","apiKey":"","userId":"conclave"}},"fields":["url","apiKey?","userId?"]},{"key":"http","type":"http","label":"Plain HTTP","description":"Any server with search and add routes.","template":{"type":"http","name":"HTTP memory","mode":"mirror","options":{"url":""}},"fields":["url","headers?","listPath?"]}]"#)
+        case ("POST", "/api/memory/connections/test"):
+            return (200, #"{"ok":true,"latencyMs":148,"steps":[{"step":"connect","ok":true},{"step":"search","ok":true,"detail":"0 hits"}]}"#)
+        case ("POST", "/api/memory/connections"):
+            return (200, #"{"id":"mem0","name":"mem0","type":"mem0","enabled":true,"mode":"mirror","search":true,"options":{"url":"http://mem0:8888"},"status":{"state":"unknown","imported":0},"capabilities":{"search":true,"write":true}}"#)
         case ("GET", "/api/mcp-server/snippets"): return (200, memorySnippets)
         case ("POST", "/api/memory/import"):
             if input["dryRun"] as? Bool == false {

@@ -15,6 +15,9 @@ struct DeviceDetailView: View {
     @State private var line: String?
     @State private var editingRoots = false
     @State private var importing = false
+    /// config projects.hubRoot as saved (empty: the default), and the field's text.
+    @State private var hubRoot: String?
+    @State private var hubRootText = ""
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var isHub: Bool { device.id == "local" }
@@ -83,6 +86,7 @@ struct DeviceDetailView: View {
                 }
             }
             if !f.syncthing.line.isEmpty { Text("Syncthing " + f.syncthing.line).font(.sans(13)).foregroundStyle(Tone.fg2) }
+            if isHub, owner, let shown = f.hubRoot { projectsDrive(shown) }
         } else {
             LoadingLine()
         }
@@ -138,6 +142,33 @@ struct DeviceDetailView: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The hub only (web Folders.tsx HubRoot): where Move to hub puts copied folders.
+    private func projectsDrive(_ shown: String) -> some View {
+        CardSection(title: "Projects drive", note: "Move to hub copies a session's whole folder to \(shown)/<device>/<folder>. Leave empty for /srv/conclave-projects when it is mounted, else ~/conclave-projects.") {
+            HStack(spacing: 8) {
+                TextField(shown, text: $hubRootText)
+                    .font(.mono(13.5)).foregroundStyle(Tone.fg)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit { Task { await saveHubRoot() } }
+                    .accessibilityIdentifier("hub-root")
+                if hubRoot != nil, hubRootText.trimmingCharacters(in: .whitespaces) != hubRoot {
+                    Button(busy == "hubroot" ? "Saving" : "Save") { Task { await saveHubRoot() } }
+                        .buttonStyle(CVButton(look: .outline, height: 30)).disabled(busy != nil)
+                }
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+        }
+    }
+
+    private func saveHubRoot() async {
+        let v = hubRootText.trimmingCharacters(in: .whitespaces)
+        guard v != hubRoot else { return }
+        await act("hubroot") {
+            try await hub.client.patchConfig(.object(["projects": .object(["hubRoot": .string(v)])]))
+            hubRoot = v
         }
     }
 
@@ -223,6 +254,10 @@ struct DeviceDetailView: View {
         folders = await f
         if owner { update = (await u)?.first { $0.deviceId == device.id } }
         offer = (await o)?.first { $0.device == device.id }
+        if isHub, owner, hubRoot == nil, let c = try? await hub.client.hubConfig() {
+            hubRoot = c["projects"]?["hubRoot"]?.string ?? ""
+            hubRootText = hubRoot ?? ""
+        }
     }
 
     private func act(_ key: String, _ f: () async throws -> Void) async {
