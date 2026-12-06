@@ -85,7 +85,13 @@ private struct DiscoverSheet: View {
     @State private var busy = false
     /// A routine item hands off to Suggested routines: its Add sheet opens here.
     @State private var suggestion: SuggestionPick?
+    /// An installed item with a newer commit: what the update changes (web Preview update mode).
+    @State private var update: DiscoverUpdate?
+    /// idle, checking, updating, done or rolled-back
+    @State private var updateState = "idle"
     @Environment(\.dismiss) private var dismiss
+
+    private var updating: Bool { item.updateAvailable && item.installedId != nil }
 
     var body: some View {
         NavigationStack {
@@ -94,21 +100,120 @@ private struct DiscoverSheet: View {
                     Text(item.description).font(.sans(13.5))
                     Text(DiscoverWords.line(item)).font(.sans(12)).foregroundStyle(Tone.fg3)
                 }
-                if let p = preview { previewSections(p) } else if err == nil { Section { LoadingLine(text: "Reading what it would do") } }
+                if updating {
+                    updateSections
+                } else if let p = preview {
+                    previewSections(p)
+                } else if err == nil {
+                    Section { LoadingLine(text: "Reading what it would do") }
+                }
                 if let err { Section { Text(err).foregroundStyle(Tone.fault) } }
             }
             .navigationTitle(item.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "Adding" : (item.installed ? "Add again" : "Add")) { Task { await install() } }
-                        .disabled(busy || preview?.handoff != nil || !(preview?.ready(values) ?? false))
+                    if updating { updateButton } else {
+                        Button(busy ? "Adding" : (item.installed ? "Add again" : "Add")) { Task { await install() } }
+                            .disabled(busy || preview?.handoff != nil || !(preview?.ready(values) ?? false))
+                    }
                 }
             }
-            .task { await load() }
+            .task { if updating { await checkUpdate() } else { await load() } }
             .sheet(item: $suggestion) { p in
                 AddSuggestionSheet(hub: hub, s: p.s, data: p.data, added: { _ in done("Added \(p.s.name).") }, openRoutine: { _ in suggestion = nil })
             }
+        }
+    }
+
+    @ViewBuilder private var updateButton: some View {
+        if updateState == "done" || updateState == "rolled-back" {
+            Button("Done") { dismiss() }
+        } else {
+            let word = updateState == "updating" ? "Updating" : updateState == "checking" ? "Checking" : update?.needsReview == true ? "Update anyway" : "Update"
+            Button(word) { Task { await doUpdate() } }
+                .disabled(update == nil || updateState != "idle").accessibilityIdentifier("discover-update")
+        }
+    }
+
+    /// Changes file by file, with diffs and warnings; after Update, the new commit and Roll back.
+    @ViewBuilder private var updateSections: some View {
+        if updateState == "done" || updateState == "rolled-back" {
+            Section {
+                Text(updateState == "done" ? "Updated to \(DiscoverWords.shortSha(update?.to))." : "Rolled back to \(DiscoverWords.shortSha(update?.from)).")
+                    .font(.sans(13.5)).foregroundStyle(Tone.ok)
+                if updateState == "done" {
+                    Button("Roll back") { Task { await rollback() } }.accessibilityIdentifier("discover-rollback")
+                }
+            }
+        }
+        if let u = update {
+            if u.needsReview && updateState == "idle" {
+                Section { Text("Hooks, MCP servers or scripts changed. Read the changes first.").font(.sans(13)).foregroundStyle(Tone.warn) }
+            }
+            Section {
+                if u.changes.isEmpty { Text("No file it installs changed.").font(.sans(13)).foregroundStyle(Tone.fg3) }
+                ForEach(u.changes, id: \.path) { c in changeRow(c) }
+                ForEach(Array(u.warnings.enumerated()), id: \.offset) { _, w in
+                    Text(w.text).font(.sans(12.5)).foregroundStyle(w.level == "risk" ? Tone.fault : w.level == "warn" ? Tone.warn : Tone.fg2)
+                }
+            } header: {
+                Text(u.title)
+            } footer: {
+                Text("\(u.changes.count) file\(u.changes.count == 1 ? "" : "s")")
+            }
+        } else if err == nil {
+            Section { LoadingLine(text: "Checking what changed") }
+        }
+    }
+
+    private func changeRow(_ c: DiscoverUpdate.Change) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(c.path).font(.mono(12)).foregroundStyle(Tone.fg).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(DiscoverUpdate.changeWord(c)).font(.sans(12)).foregroundStyle(c.executable ? Tone.warn : Tone.fg3)
+            }
+            if let d = c.diff, !d.isEmpty {
+                ScrollView(.horizontal) {
+                    Text(d.split(separator: "\n", omittingEmptySubsequences: false).prefix(12).joined(separator: "\n"))
+                        .font(.mono(11)).foregroundStyle(Tone.fg2).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private func checkUpdate() async {
+        guard let id = item.installedId else { return }
+        updateState = "checking"
+        do { update = try await hub.client.discoverUpdatePreview(id) } catch {
+            err = "Could not check for changes. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+        updateState = "idle"
+    }
+
+    private func doUpdate() async {
+        guard let id = item.installedId, let u = update else { return }
+        updateState = "updating"
+        err = nil
+        do {
+            try await hub.client.discoverUpdate(id, planId: u.planId)
+            updateState = "done"
+            done("Updated \(item.name) to \(DiscoverWords.shortSha(u.to)).")
+        } catch {
+            updateState = "idle"
+            err = "Could not update it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func rollback() async {
+        guard let id = item.installedId else { return }
+        do {
+            try await hub.client.discoverRollback(id)
+            updateState = "rolled-back"
+            done("Rolled \(item.name) back to \(DiscoverWords.shortSha(update?.from)).")
+        } catch {
+            err = "Could not roll it back. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 

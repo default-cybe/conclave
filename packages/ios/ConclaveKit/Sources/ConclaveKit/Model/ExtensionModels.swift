@@ -375,4 +375,32 @@ extension ConclaveClient {
         try await sendUnit("PATCH", ["api", "mcp", name], JSONValue.object(["config": .object(config)]))
     }
     public func extensionSources(cwd: String? = nil) async throws -> [ExtensionSource] { try await get(["api", "extensions", "sources"], query: [("cwd", cwd)]) }
+    /// POST /api/hooks/lint: the hub's warnings for a hooks list (web HandlerForm lints the draft as you type).
+    public func lintHooks(_ hooks: JSONObject) async throws -> [HookLintIssue] {
+        try await send("POST", ["api", "hooks", "lint"], JSONValue.object(["hooks": .object(hooks)]))
+    }
+}
+
+/// One warning from POST /api/hooks/lint (core HookLintIssue).
+public struct HookLintIssue: Decodable, Sendable, Hashable {
+    public var level: String
+    public var event: String
+    public var text: String
+    /// The whole list with this issue fixed, when a fix is known.
+    public var fix: JSONObject?
+
+    public init(level: String, event: String, text: String, fix: JSONObject? = nil) {
+        self.level = level; self.event = event; self.text = text; self.fix = fix
+    }
+
+    /// False for the errors the form already shows by keeping Save off (no command, prompt or tool), as web does.
+    public var shown: Bool {
+        !(level == "error" && ["has no command", "has no prompt", "needs \"server\" and \"tool\""].contains { text.contains($0) })
+    }
+
+    /// The matcher the fix puts on this event's first group, when it differs from what is typed.
+    public func fixedMatcher(_ typed: String) -> String? {
+        guard let m = fix?[event]?.array?.first?["matcher"]?.string, m != typed.trimmingCharacters(in: .whitespaces) else { return nil }
+        return m
+    }
 }

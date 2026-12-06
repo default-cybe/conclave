@@ -51,6 +51,8 @@ public struct DiscoverItem: Sendable, Hashable, Decodable, Identifiable {
     public var description = ""
     public var installed = false
     public var updateAvailable = false
+    /// installed.id: the install record that Update and Roll back act on.
+    public var installedId: String?
     public var ready = true
     /// Missing needs, as "uvx (on the hub)".
     public var missing: [String] = []
@@ -69,6 +71,7 @@ public struct DiscoverItem: Sendable, Hashable, Decodable, Identifiable {
         description = (try? c.or(.description, "")) ?? ""
         let inst: JSONValue? = try? c.opt(.installed)
         installed = inst != nil && inst != .null && inst != .bool(false)
+        installedId = inst?["id"]?.string
         updateAvailable = (try? c.or(.updateAvailable, false)) ?? false
         let r: Ready? = try? c.opt(.ready)
         ready = r?.ok ?? true
@@ -159,6 +162,41 @@ public struct DiscoverPreview: Sendable, Hashable, Decodable {
     }
 }
 
+/// POST /api/catalog/installed/:id/update-preview (core catalog UpdatePreview): what an update changes.
+public struct DiscoverUpdate: Sendable, Hashable, Decodable {
+    public struct Change: Sendable, Hashable, Decodable {
+        public var path: String
+        /// added, removed or modified
+        public var change: String
+        public var executable = false
+        public var diff: String?
+    }
+    public var planId = ""
+    public var from = ""
+    public var to = ""
+    public var changes: [Change] = []
+    /// Hooks, MCP servers or scripts changed: Update asks again ("Update anyway").
+    public var needsReview = false
+    public var warnings: [DiscoverPreview.Warning] = []
+
+    private enum K: String, CodingKey { case planId, from, to, changes, needsReview, warnings }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        planId = (try? c.or(.planId, "")) ?? ""
+        from = (try? c.or(.from, "")) ?? ""
+        to = (try? c.or(.to, "")) ?? ""
+        changes = (try? c.or(.changes, [Change]())) ?? []
+        needsReview = (try? c.or(.needsReview, false)) ?? false
+        warnings = (try? c.or(.warnings, [DiscoverPreview.Warning]())) ?? []
+    }
+
+    /// "Changes from 1a2b3c4 to 5d6e7f8"
+    public var title: String { "Changes from \(DiscoverWords.shortSha(from)) to \(DiscoverWords.shortSha(to))" }
+
+    /// "modified, runs code"
+    public static func changeWord(_ c: Change) -> String { c.change + (c.executable ? ", runs code" : "") }
+}
+
 public struct DiscoverResult: Sendable, Hashable, Decodable {
     public var ok = false
     public var warnings: [String] = []
@@ -172,6 +210,9 @@ public struct DiscoverResult: Sendable, Hashable, Decodable {
 
 public enum DiscoverWords {
     public static let kinds: [(String, String)] = [("", "All"), ("mcp", "MCP servers"), ("skill", "Skills"), ("plugin", "Plugins"), ("subagent", "Agents"), ("command", "Commands"), ("hook", "Hooks")]
+
+    /// The first 7 characters of a commit, as web words.ts shortSha.
+    public static func shortSha(_ s: String?) -> String { String((s ?? "").prefix(7)) }
 
     public static func kindWord(_ k: String) -> String {
         if k == "mcp" { return "MCP server" }
@@ -197,6 +238,17 @@ extension ConclaveClient {
     }
     public func discoverPreview(_ id: String) async throws -> DiscoverPreview {
         try await send("POST", ["api", "catalog", "preview"], JSONValue.object(["id": .string(id)]))
+    }
+    public func discoverUpdatePreview(_ installedId: String) async throws -> DiscoverUpdate {
+        try await send("POST", ["api", "catalog", "installed", installedId, "update-preview"], JSONValue.object([:]))
+    }
+    /// POST update with the preview's plan; answers the record with its new sha.
+    public func discoverUpdate(_ installedId: String, planId: String) async throws {
+        try await sendUnit("POST", ["api", "catalog", "installed", installedId, "update"], JSONValue.object(["planId": .string(planId)]))
+    }
+    /// POST rollback: back to the commit before the last update.
+    public func discoverRollback(_ installedId: String) async throws {
+        try await sendUnit("POST", ["api", "catalog", "installed", installedId, "rollback"], JSONValue.object([:]))
     }
     public func discoverInstall(planId: String, values: [String: String]) async throws -> DiscoverResult {
         try await send("POST", ["api", "catalog", "install"], JSONValue.object(["planId": .string(planId), "values": .object(values.mapValues(JSONValue.string))]))

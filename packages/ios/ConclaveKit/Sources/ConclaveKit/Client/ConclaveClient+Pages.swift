@@ -18,6 +18,11 @@ extension ConclaveClient {
         try await request("GET", ["api", "sessions", sessionId, "files", toolUseId], query: [("image", image.map(String.init)), ("inline", "1")]).0
     }
 
+    /// GET /api/avatars/:id?v=: someone's profile picture (yours, a contact's; 404 otherwise).
+    public func avatar(_ accountId: String, version: Int) async throws -> Data {
+        try await request("GET", ["api", "avatars", accountId], query: [("v", String(version))]).0
+    }
+
     /// The sessions a session started (subagents, delegated jobs), newest first as the hub lists them.
     public func children(_ sessionId: String) async throws -> [Session] { try await listSessions(parentId: sessionId) }
 

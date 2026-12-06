@@ -69,7 +69,7 @@ struct ExtensionsHooksTab: View {
             }
         }
         .sheet(item: $form) { d in
-            HookFormSheet(draft: d, events: ov?.events ?? [], cwd: cwd) { draft in await save(draft) }
+            HookFormSheet(draft: d, events: ov?.events ?? [], cwd: cwd, lint: { cfg in (try? await hub.client.lintHooks(cfg)) ?? [] }) { draft in await save(draft) }
         }
         .sheet(isPresented: $importing) {
             HookImportSheet(hub: hub, cwd: cwd, base: { p in ov.map { HookEdit.scope($0, project: p) } ?? [:] }) { cfg, ok, p in await write(cfg, ok, project: p) }
@@ -176,12 +176,15 @@ struct HookDraft: Identifiable {
 }
 
 /// Add or edit one hook: when (event), on what (matcher), what it runs (a command or a prompt), timeout.
+/// The hub lints the draft as you type (web HandlerForm); its warnings show above Save, some with a fix.
 private struct HookFormSheet: View {
     @State var draft: HookDraft
     let events: [HookEvent]
     let cwd: String?
+    let lint: (JSONObject) async -> [HookLintIssue]
     let save: (HookDraft) async -> String?
     @State private var err: String?
+    @State private var issues: [HookLintIssue] = []
     @State private var busy = false
     @Environment(\.dismiss) private var dismiss
 
@@ -205,6 +208,7 @@ private struct HookFormSheet: View {
                 if let mv = event?.matcherValue {
                     Section {
                         TextField(event.map(HookEdit.anyWords) ?? "", text: $draft.matcher).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityIdentifier("hook-matcher")
                     } header: { Text("Matches") } footer: { Text("Compared with the \(mv). Empty matches every one; Bash|Edit matches either.") }
                 }
                 Section {
@@ -213,8 +217,10 @@ private struct HookFormSheet: View {
                         .font(.mono(13)).lineLimit(2...6).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Timeout in seconds (optional)", text: $draft.timeout).keyboardType(.numberPad)
                 } footer: { Text("A command gets the event as JSON on stdin. Exit 2 blocks, with stderr as the reason.") }
+                if !issues.isEmpty { warnings }
                 if let err { Section { Text(err).foregroundStyle(Tone.fault) } }
             }
+            .task(id: lintKey) { await relint() }
             .navigationTitle(draft.from == nil ? "Add a hook" : "Edit hook").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -224,6 +230,33 @@ private struct HookFormSheet: View {
                 }
             }
         }
+    }
+
+    private var lintKey: String { [draft.event, draft.matcher, draft.type, draft.text, draft.timeout].joined(separator: "\u{1}") }
+
+    private var warnings: some View {
+        Section("Warnings") {
+            ForEach(issues, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(i.text).font(.sans(13)).foregroundStyle(i.level == "error" ? Tone.fault : Tone.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if event?.matcherValue != nil, let m = i.fixedMatcher(draft.matcher) {
+                        Button("Use the fix") { draft.matcher = m }.font(.sans(13, .medium)).accessibilityIdentifier("hook-lint-fix")
+                    }
+                }
+            }
+        }
+    }
+
+    /// After a short pause, so each key press does not ask the hub; a newer draft cancels this task.
+    private func relint() async {
+        try? await Task.sleep(for: .milliseconds(400))
+        if Task.isCancelled { return }
+        let t = Double(draft.timeout.trimmingCharacters(in: .whitespaces))
+        let h = HookEdit.handler(type: draft.type, text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), timeout: t, keep: draft.keep)
+        let m = event?.matcherValue == nil ? "" : draft.matcher
+        let found = await lint(HookEdit.place([:], event: draft.event, matcher: m, handler: h)).filter(\.shown)
+        if !Task.isCancelled { issues = found }
     }
 
     private func go() async {

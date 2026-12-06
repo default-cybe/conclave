@@ -90,8 +90,10 @@ public struct ImportScan: Sendable, Hashable, Decodable {
     public var groups: [ImportGroup]?
     public var items: [ImportChat] = []
     public var next: String?
+    /// CLIs on this device whose settings delete old chats (core ImportRetention).
+    public var retention: [ImportRetention] = []
 
-    private enum K: String, CodingKey { case total, offline, scannedAt, failed, counts, groups, items, next }
+    private enum K: String, CodingKey { case total, offline, scannedAt, failed, counts, groups, items, next, retention }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         total = try c.or(.total, 0)
@@ -102,6 +104,23 @@ public struct ImportScan: Sendable, Hashable, Decodable {
         groups = try? c.opt(.groups)
         items = (try? c.or(.items, [ImportChat]())) ?? []
         next = try? c.opt(.next)
+        retention = (try? c.or(.retention, [ImportRetention]())) ?? []
+    }
+}
+
+/// A CLI setting that deletes old chats before they can be imported (core import ImportRetention).
+public struct ImportRetention: Sendable, Hashable, Decodable {
+    public var device = ""
+    /// claude-code or gemini.
+    public var tool = ""
+    /// high: chats older than about a month are deleted.
+    public var risk = "none"
+    /// One plain sentence for the warning.
+    public var text = ""
+    public var fixable = false
+
+    public init(device: String, tool: String, risk: String, text: String, fixable: Bool) {
+        self.device = device; self.tool = tool; self.risk = risk; self.text = text; self.fixable = fixable
     }
 }
 
@@ -266,6 +285,10 @@ public enum ImportWords {
 extension ConclaveClient {
     public func importScan(device: String) async throws -> ImportScan {
         try await get(["api", "import", "scan"], query: [("device", device), ("limit", "1")])
+    }
+    /// POST /api/import/retention: sets the CLI to keep chats for 10 years; answers the device's list again.
+    public func fixImportRetention(device: String, tool: String) async throws -> [ImportRetention] {
+        try await send("POST", ["api", "import", "retention"], ["device": device, "tool": tool])
     }
     /// The chat keys a whole project brings (Android ImportSelection.toRequest): every chat that is not
     /// skipped by default and not a subagent's, page by page.

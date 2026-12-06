@@ -48,6 +48,7 @@ struct MemoryImportView: View {
                 .pickerStyle(.menu).padding(.horizontal, 14).padding(.vertical, 6)
                 uploadLine
             }
+            ForEach((scan?.retention ?? []).filter { $0.risk == "high" }, id: \.self) { r in retentionRow(r) }
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let s = scan { projects(s) } else if error == nil { LoadingLine(text: "Reading the chats on this computer") }
             if !picked.isEmpty || !chatPicked.isEmpty { start }
@@ -75,6 +76,37 @@ struct MemoryImportView: View {
         .confirmationDialog("Undo this import?", isPresented: Binding(get: { undoing != nil }, set: { if !$0 { undoing = nil } }), titleVisibility: .visible, presenting: undoing) { b in
             Button("Undo", role: .destructive) { Task { await act(b, "undo") } }
         } message: { _ in Text("The chats it copied and the memories it added go. Chats you kept going in, and memories you edited, stay.") }
+    }
+
+    /// A CLI that deletes old chats (web PastChats risky notice): Keep 10 years sets it on the device.
+    private func retentionRow(_ r: ImportRetention) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 14)).foregroundStyle(Tone.warn)
+            Text(r.text).font(.sans(13)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if r.fixable {
+                Button(busy == "keep:" + r.tool ? "Saving" : "Keep 10 years") { Task { await keep(r) } }
+                    .buttonStyle(CVButton(look: .outline, height: 30)).disabled(busy != nil)
+                    .accessibilityIdentifier("import-keep-\(r.tool)")
+            }
+        }
+        .padding(12)
+        .background(Tone.warn.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Tone.warn.opacity(0.35), lineWidth: 1))
+    }
+
+    private func keep(_ r: ImportRetention) async {
+        busy = "keep:" + r.tool
+        defer { busy = nil }
+        do {
+            let after = try await hub.client.fixImportRetention(device: r.device, tool: r.tool)
+            scan?.retention = after
+            // retention says "gemini" where the scan says "gemini-cli"
+            let name = ImportWords.sourceNames[r.tool] ?? ImportWords.sourceNames[r.tool + "-cli"] ?? r.tool
+            line = "\(name) keeps chats for 10 years now."
+        } catch {
+            line = "Could not change it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
     }
 
     private var uploadLine: some View {

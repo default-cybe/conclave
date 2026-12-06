@@ -375,6 +375,14 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "Notes folder")
         }
     }
+    /// Discover: an installed plugin with a newer commit: changes file by file, diffs, Update anyway.
+    @MainActor func testExtUpdateLight() throws {
+        try page("extupdate", "light", ["-openPage", "extensions", "-extTab", "discover"]) { app in
+            let row = app.buttons["discover-plugin:hookify"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return Self.text(app, "scripts/check.sh")
+        }
+    }
     /// Hooks: Test with the sample input, run once: what each handler did.
     @MainActor func testHookTestLight() throws {
         try page("hooktest", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
@@ -438,6 +446,16 @@ final class ScreenshotTests: XCTestCase {
             let add = app.buttons["hook-add"]
             if add.waitForExistence(timeout: 12) { add.tap() }
             return Self.text(app, "Exit 2 blocks")
+        }
+    }
+    /// Hooks: the hub's lint warns about an exact MCP tool name in the matcher and offers the fix.
+    @MainActor func testExtHookLintLight() throws {
+        try page("exthooklint", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let add = app.buttons["hook-add"]
+            if add.waitForExistence(timeout: 12) { add.tap() }
+            let field = app.textFields["hook-matcher"]
+            if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("mcp__github") }
+            return app.buttons["hook-lint-fix"]
         }
     }
     /// MCP servers: editing github shows its command and environment from the config.

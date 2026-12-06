@@ -188,8 +188,9 @@ enum MockHub {
         }
         if path == "/api/import/scan" {
             if query.contains(where: { $0.name == "project" }) { return (200, #"{"items":[{"key":"k1","title":"Rebuttal draft for reviewer 2","source":"claude-code","updatedAt":1764200000000,"humanPrompts":14},{"key":"k2","title":"Related work table","source":"claude-code","updatedAt":1763900000000,"humanPrompts":6,"imported":{"sessionId":"s9","state":"current","batchId":"ib0","learned":true}},{"key":"k3","title":"hi","source":"claude-code","updatedAt":1763000000000,"humanPrompts":1,"skip":"too-short"}],"total":3,"failed":[],"retention":[],"counts":{"new":2,"imported":0,"behind":0,"diverged":0,"skipped":1}}"#) }
-            return (200, #"{"items":[],"total":61,"failed":[],"retention":[],"counts":{"new":44,"imported":12,"behind":2,"diverged":0,"skipped":3},"groups":[{"key":"conclave","name":"conclave","repo":"default-cybe/conclave","sources":["claude-code","codex"],"sessions":38,"imported":12,"skipped":2,"first":1760000000000,"last":1764300000000},{"key":"fse-paper","name":"fse-paper","sources":["claude-code"],"sessions":17,"imported":0,"skipped":1,"first":1761000000000,"last":1764200000000},{"key":"homelab","name":"homelab","cwd":"/root/scripts","sources":["gemini-cli"],"sessions":6,"imported":0,"skipped":0,"first":1762000000000,"last":1764100000000}]}"#)
+            return (200, #"{"items":[],"total":61,"failed":[],"retention":[{"device":"local","tool":"claude-code","file":"~/.claude/settings.json","setting":"cleanupPeriodDays","risk":"high","text":"Claude Code deletes chats older than 30 days on this computer (cleanupPeriodDays is not set). Import soon, or keep them longer.","fixable":true}],"counts":{"new":44,"imported":12,"behind":2,"diverged":0,"skipped":3},"groups":[{"key":"conclave","name":"conclave","repo":"default-cybe/conclave","sources":["claude-code","codex"],"sessions":38,"imported":12,"skipped":2,"first":1760000000000,"last":1764300000000},{"key":"fse-paper","name":"fse-paper","sources":["claude-code"],"sessions":17,"imported":0,"skipped":1,"first":1761000000000,"last":1764200000000},{"key":"homelab","name":"homelab","cwd":"/root/scripts","sources":["gemini-cli"],"sessions":6,"imported":0,"skipped":0,"first":1762000000000,"last":1764100000000}]}"#)
         }
+        if path == "/api/import/retention" { return (200, "[]") }
         if path == "/api/import/estimate" { return (200, #"{"sessions":36,"skipped":{},"alreadyImported":0,"windows":40,"tokensIn":1200000,"tokensOut":30000,"consolidationCalls":2,"options":[{"model":"anthropic/claude-haiku-5","costUsd":0.42,"configured":true,"usable":true}],"model":"anthropic/claude-haiku-5"}"#) }
         if path.hasPrefix("/api/import/batches") {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -403,9 +404,13 @@ enum MockHub {
         if path.hasPrefix("/api/mcp/"), path.hasSuffix("/test") { return (200, #"{"ok":true,"ms":312,"tools":49}"#) }
         if path.hasPrefix("/api/mcp/"), path.hasSuffix("/oauth/start") { return (200, #"{"authorizeUrl":"https://linear.app/oauth/authorize?client_id=x"}"#) }
         if path == "/api/extensions/sources" { return (200, #"[{"id":"conclave-user","label":"Your Conclave folder","on":true,"toggle":null,"paths":["~/.conclave"],"counts":{"agents":3,"skills":12,"commands":4}},{"id":"claude-user","label":"Claude Code (~/.claude)","on":true,"toggle":"claudeCode","paths":["~/.claude"],"counts":{"agents":1,"skills":5,"commands":2}},{"id":"codex-user","label":"Codex (~/.codex)","on":false,"toggle":"codex","paths":["~/.codex"],"counts":{"agents":0,"skills":0,"commands":0}}]"#) }
-        if path == "/api/catalog" || path == "/api/catalog/search" { return (200, #"{"items":[{"id":"mcp:basic-memory","kind":"mcp","name":"Basic Memory","repo":"basicmachines-co/basic-memory","stars":2400,"description":"Notes in Markdown your agents read and write.","ready":{"ok":true,"missing":[]}},{"id":"plugin:hookify","kind":"plugin","name":"hookify","repo":"anthropics/claude-plugins-official","stars":900,"description":"Write hooks from plain words.","installed":{"at":1},"ready":{"ok":true,"missing":[]}},{"id":"skill:pdf","kind":"skill","name":"pdf","repo":"anthropics/skills","stars":15000,"description":"Read, fill and make PDFs.","ready":{"ok":false,"missing":[{"bin":"qpdf","where":"hub","why":"merges pages"}]}}],"total":3,"status":{}}"#) }
+        if path == "/api/catalog" || path == "/api/catalog/search" { return (200, #"{"items":[{"id":"mcp:basic-memory","kind":"mcp","name":"Basic Memory","repo":"basicmachines-co/basic-memory","stars":2400,"description":"Notes in Markdown your agents read and write.","ready":{"ok":true,"missing":[]}},{"id":"plugin:hookify","kind":"plugin","name":"hookify","repo":"anthropics/claude-plugins-official","stars":900,"description":"Write hooks from plain words.","installed":{"id":"ci_hookify","at":1,"sha":"1a2b3c4d5e"},"updateAvailable":true,"ready":{"ok":true,"missing":[]}},{"id":"skill:pdf","kind":"skill","name":"pdf","repo":"anthropics/skills","stars":15000,"description":"Read, fill and make PDFs.","ready":{"ok":false,"missing":[{"bin":"qpdf","where":"hub","why":"merges pages"}]}}],"total":3,"status":{}}"#) }
         if path == "/api/catalog/preview", String(decoding: body ?? Data(), as: UTF8.self).contains("skill:pdf") { return (200, Self.pdfPreview) }
         if path == "/api/catalog/preview" { return (200, #"{"planId":"p1","steps":[{"say":"Save the server basic-memory in your config.","run":"uvx basic-memory mcp"},{"say":"Connect to it once to list its tools."}],"inputs":[{"name":"PROJECT","label":"Notes folder","description":"Where the notes live on the hub.","required":true,"secret":false}],"files":[],"warnings":[{"level":"info","text":"Runs a program on the hub with your user's rights."}],"needs":[{"bin":"uvx","found":true}],"equivalent":"claude mcp add basic-memory -- uvx basic-memory mcp","license":"AGPL-3.0","hooks":[],"mcpServers":[],"scripts":[],"touches":[]}"#) }
+        if path.hasPrefix("/api/catalog/installed/"), path.hasSuffix("/update-preview") {
+            return (200, #"{"planId":"up1","from":"1a2b3c4d5e","to":"9f8e7d6c5b","changes":[{"path":"hooks/hooks.json","change":"modified","executable":false,"diff":"@@ -3,1 +3,1 @@\n-      \"matcher\": \"Bash\"\n+      \"matcher\": \"Bash|Edit\""},{"path":"scripts/check.sh","change":"added","executable":true},{"path":"README.md","change":"modified","executable":false}],"hooksChanged":true,"mcpChanged":false,"scriptsChanged":true,"needsReview":true,"warnings":[{"level":"warn","text":"A new script runs on every Bash call."}]}"#)
+        }
+        if path.hasPrefix("/api/catalog/installed/") { return (200, #"{"id":"ci_hookify","kind":"plugin","ref":"hookify","href":"/extensions/plugins","sha":"9f8e7d6c5b","matchedBy":"record","name":"hookify","source":"github","updateAvailable":false}"#) }
         if path == "/api/catalog/install" { return (200, #"{"ok":true,"installed":{},"warnings":[],"next":[]}"#) }
         if path == "/api/trust" {
             let dir = query.first { $0.name == "cwd" }?.value ?? "/home/kai/code/capstone"
@@ -413,6 +418,11 @@ enum MockHub {
             return (200, #"{"cwd":"\#(dir)","trusted":\#(trusted),"hooks":1,"allow":2,"mcpServers":1,"files":["\#(dir)/.conclave/settings.json","\#(dir)/.claude/settings.json"]}"#)
         }
         if path == "/api/hooks", method == "PUT" { return (200, #"{"ok":true}"#) }
+        if path == "/api/hooks/lint" {
+            // core hook-lint's exact-name MCP matcher warning, with its fix
+            guard String(decoding: body ?? Data(), as: UTF8.self).contains(#""mcp__github""#) else { return (200, "[]") }
+            return (200, #"[{"level":"warn","event":"PreToolUse","group":0,"text":"Matcher \"mcp__github\" is an exact tool name, so it matches no MCP tool. Use \"mcp__github__.*\" for all of that server's tools.","fix":{"PreToolUse":[{"matcher":"mcp__github__.*","hooks":[]}]}}]"#)
+        }
         if path == "/api/hooks", query.contains(where: { $0.name == "cwd" }) {
             return (200, #"{"events":[{"event":"PreToolUse","gloss":"Before a tool runs; it can block it.","matcherValue":"tool name","fires":true,"groups":[{"matcher":"Bash","source":"config","index":0,"active":true,"editable":true,"hooks":[{"type":"command","command":"~/.conclave/hooks/guard.sh"}]},{"matcher":"Edit|Write","source":"project","index":0,"active":false,"editable":true,"hooks":[{"type":"command","command":".conclave/hooks/lint-staged.sh"}]}],"last":[]},{"event":"Stop","gloss":"When the agent finishes its turn.","matcherValue":null,"fires":true,"groups":[],"last":[]}]}"#)
         }
@@ -451,6 +461,8 @@ enum MockHub {
     /// the purple picture for the rest. Nil for every other route.
     static func bytes(_ url: URL) -> (String, Data)? {
         let p = url.path.split(separator: "/").map(String.init)
+        // a profile picture (GET /api/avatars/:id)
+        if p.count == 3, p[1] == "avatars" { return ("image/png", Data(base64Encoded: png) ?? Data()) }
         // a watch card item's photo (GET /api/watches/sessions/:id/items/:item/image)
         if p.count >= 6, p[1] == "watches", p.last == "image" { return ("image/png", Data(base64Encoded: png) ?? Data()) }
         guard p.count == 5, p[1] == "sessions", p[3] == "files" else { return nil }

@@ -32,7 +32,7 @@ extension MockHub {
     static func sharedReply(_ method: String, _ url: URL, _ body: Data?) -> (Int, String)? {
         let p = url.path.split(separator: "/").map(String.init)
         let card = #"{"chatId":"sh1","title":"Lisbon flat shortlist","owner":"Maya","access":"participant","history":"all","invitedAt":1}"#
-        let row = #"{"accountId":"maya","name":"Maya","access":"participant","state":"active","history":"all","addedAt":1}"#
+        let row = #"{"accountId":"maya","name":"Maya","avatarVersion":1,"access":"participant","state":"active","history":"all","addedAt":1}"#
         switch url.path {
         case "/api/chats/invites": return (200, #"[{"chatId":"inv1","title":"Capstone team standup notes","owner":"Jon","access":"viewer","history":"joined","invitedAt":1}]"#)
         case "/api/chats/shared": return (200, "[\(card)]")

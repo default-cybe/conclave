@@ -4,7 +4,6 @@ import SwiftUI
 /// Chats with more than one person (web features/chat/shared.tsx). The header's pill shows the
 /// people's initials and count and opens the list: the owner sets each person's access (Viewer or
 /// Participant) and "Sees earlier messages", and removes them; anyone but the owner can leave.
-/// shortcut: initials only, no profile pictures (GET /api/avatars); add them with an authed image loader.
 struct PeopleControl: View {
     let chat: ChatModel
     let hub: HubModel
@@ -20,7 +19,7 @@ struct PeopleControl: View {
             Button { open = true } label: {
                 HStack(spacing: 6) {
                     HStack(spacing: -6) {
-                        ForEach(shown.prefix(3)) { r in PersonInitial(name: r.name, size: 20) }
+                        ForEach(shown.prefix(3)) { r in PersonInitial(name: r.name, size: 20, picture: Self.picture(hub, r.accountId, r.avatarVersion)) }
                     }
                     Text("\(shown.count + 1)").font(.sans(12)).monospacedDigit().foregroundStyle(Tone.fg3)
                 }
@@ -64,17 +63,52 @@ struct PeopleSheet: View {
 }
 
 /// A person's initial in a ringed circle (web Avatar's fallback).
+extension PeopleControl {
+    /// The picture to load, when the account has one (web useAvatar: nothing without a version).
+    static func picture(_ hub: HubModel, _ accountId: String, _ version: Int?) -> PersonInitial.Picture? {
+        version.map { PersonInitial.Picture(client: hub.client, accountId: accountId, version: $0) }
+    }
+}
+
+/// A person's profile picture (GET /api/avatars), or their initial until it loads or when they have none.
 struct PersonInitial: View {
+    struct Picture {
+        let client: ConclaveClient
+        let accountId: String
+        let version: Int
+        var key: String { "\(accountId):\(version)" }
+    }
+
     let name: String
     var size: CGFloat = 24
+    var picture: Picture? = nil
+    @State private var image: UIImage?
+    /// One fetch per account and version for the app's life, as web keeps them.
+    @MainActor private static var cache: [String: UIImage] = [:]
 
     var body: some View {
-        Text(name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased())
-            .font(.sans(size * 0.45, .medium)).foregroundStyle(Tone.fg2)
-            .frame(width: size, height: size)
-            .background(Tone.sunk, in: Circle())
-            .overlay(Circle().strokeBorder(Tone.rule2))
-            .accessibilityHidden(true)
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Text(name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased())
+                    .font(.sans(size * 0.45, .medium)).foregroundStyle(Tone.fg2)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Tone.sunk)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Tone.rule2))
+        .accessibilityHidden(true)
+        .task(id: picture?.key) { await load() }
+    }
+
+    @MainActor private func load() async {
+        guard let p = picture else { image = nil; return }
+        if let hit = Self.cache[p.key] { image = hit; return }
+        guard let data = try? await p.client.avatar(p.accountId, version: p.version), let ui = UIImage(data: data) else { return }
+        Self.cache[p.key] = ui
+        image = ui
     }
 }
 
@@ -98,7 +132,7 @@ private struct PeopleList: View {
                 personRow(owner, "Owner")
                 ForEach(shown) { r in
                     VStack(alignment: .leading, spacing: 6) {
-                        personRow(r.name + (r.accountId == hub.me?.id ? " (you)" : ""), SharedChats.line(r))
+                        personRow(r.name + (r.accountId == hub.me?.id ? " (you)" : ""), SharedChats.line(r), picture: PeopleControl.picture(hub, r.accountId, r.avatarVersion))
                         if ownerView { controls(r) }
                     }
                 }
@@ -127,9 +161,9 @@ private struct PeopleList: View {
         return r.state == "invited" ? "Cancel \(r.name)'s invite?" : "Remove \(r.name) from this chat?"
     }
 
-    private func personRow(_ name: String, _ line: String) -> some View {
+    private func personRow(_ name: String, _ line: String, picture: PersonInitial.Picture? = nil) -> some View {
         HStack(spacing: 10) {
-            PersonInitial(name: name)
+            PersonInitial(name: name, picture: picture)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(1)
                 Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg3)
@@ -237,7 +271,7 @@ struct AddPeopleSheet: View {
         let row = taken.first { "account:\($0.accountId)" == c.party }
         return Button { pick = c.party } label: {
             HStack(spacing: 10) {
-                PersonInitial(name: c.name)
+                PersonInitial(name: c.name, picture: c.party.hasPrefix("account:") ? PeopleControl.picture(hub, String(c.party.dropFirst(8)), c.avatarVersion) : nil)
                 Text(c.name).font(.sans(15)).foregroundStyle(row == nil ? Tone.fg : Tone.fg3)
                 Spacer()
                 if let row {
