@@ -590,7 +590,7 @@ async function streamCall(
         e.resetAt ??= Date.now() + e.retryAfterMs;
       }
       // AIMD (spec 2.3): a rate limit halves the route, an overload takes a quarter off; quota is noted below
-      if (route && (e.kind === 'rate_limit' || e.kind === 'overloaded') && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS) route.note(e.kind === 'rate_limit' ? 'rate' : 'overload', { retryAfterMs: e.retryAfterMs });
+      if (route && (e.kind === 'rate_limit' || e.kind === 'overloaded') && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS) route.note(e.kind === 'rate_limit' ? 'rate' : 'overload', { retryAfterMs: shortWait ?? e.retryAfterMs ?? (e.retryable && attempt < maxRetries ? Math.min(30_000, 1000 * 2 ** attempt) : undefined) }); // a backoff this call already chose is the route's pause too, not stacked on it
       const retrying = shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS);
       // one retry layer: a route's rate retries stay within 10 % of its recent requests; the owner's own turn is never cut off by it
       if (retrying && route && gate && gate.cls > 0 && (e.kind === 'rate_limit' || e.kind === 'overloaded') && !route.allowRetry()) {
