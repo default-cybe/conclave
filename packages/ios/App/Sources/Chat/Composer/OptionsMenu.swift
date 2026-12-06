@@ -168,6 +168,12 @@ private struct OptionsPanel: View {
     @ViewBuilder private var turnSection: some View {
         let refused = SessionModes.sameModelRefusal(member: hub.me?.role == "member", unavailable: model?.unavailable, on: session.chat?.sameModel == true, name: ModelRefs.displayName(session.model))
         heading("This conversation")
+        // web ChatComposer's "+": a chat's own web search switch (session.chat.webSearch)
+        if session.mode == .chat {
+            toggleRow("Search the web", "Look things up and cite sources", on: session.chat?.webSearch != false, disabled: false, id: "options-web-search") {
+                patch(SessionPatch(chat: ChatSettingsPatch(webSearch: $0)))
+            }
+        }
         toggleRow("Same model for all work", refused ?? SessionModes.sameModelLine, on: session.chat?.sameModel == true, disabled: refused != nil, id: "options-same-model") {
             patch(SessionPatch(chat: ChatSettingsPatch(sameModel: $0)))
         }
