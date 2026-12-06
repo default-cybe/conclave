@@ -31,6 +31,7 @@ struct WatchLine: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain) // else the id below replaces the buttons' own ids
         .accessibilityIdentifier("watch-line")
     }
 }

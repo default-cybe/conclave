@@ -92,6 +92,7 @@ struct RunBranchesSection: View {
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+            .accessibilityElement(children: .contain) // else the id below replaces the buttons' own ids
             .accessibilityIdentifier("race-winner")
         }
     }

@@ -222,7 +222,7 @@ final class ScreenshotTests: XCTestCase {
         try page("taskdetail", "light", ["-openPage", "tasks"]) { app in
             let t = app.buttons["task-t1"]
             if t.waitForExistence(timeout: 12) { t.tap() }
-            return Self.text(app, "Move auth middleware to jose")
+            return app.textFields["task-title"]
         }
     }
     /// The board filtered by the "widget" label: one task left.
