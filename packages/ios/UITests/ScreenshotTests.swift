@@ -188,6 +188,28 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "memory_search")
         }
     }
+    /// Memory > Import & export after Preview: files found, new notes, a change, and Import.
+    @MainActor func testMemoryExportLight() throws {
+        try page("memoryexport", "light", ["-openPage", "memory"]) { app in
+            let tab = app.buttons["memorytab-Import & export"]
+            if tab.waitForExistence(timeout: 12) { tab.tap() }
+            let preview = app.buttons["memfiles-preview"]
+            if preview.waitForExistence(timeout: 8) { preview.tap() }
+            return app.buttons["memfiles-import"]
+        }
+    }
+    /// Import past chats with a project open to its chats, one picked on its own.
+    @MainActor func testImportChatsLight() throws {
+        try page("importchats", "light", ["-openPage", "memory"]) { app in
+            let open = app.buttons["memory-import"]
+            if open.waitForExistence(timeout: 12) { open.tap() }
+            let show = app.buttons["import-show-fse-paper"]
+            if show.waitForExistence(timeout: 8) { show.tap() }
+            let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Rebuttal draft")).firstMatch
+            if chat.waitForExistence(timeout: 8) { chat.tap() }
+            return Self.text(app, "What to do with 1 chat")
+        }
+    }
     /// The 14-day recap: spend and requests stacked per provider.
     @MainActor func testUsageRecapLight() throws { try usageAt("usagerecap", "light", "Last 14 days") }
     @MainActor func testUsageRecapDark() throws { try usageAt("usagerecap", "dark", "Last 14 days") }

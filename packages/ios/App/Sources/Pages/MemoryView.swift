@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What the agents remember across chats (Android MemoryScreen): search, a kind filter, each note
 /// with its kind, scope and tags; tap one to edit or delete it, Add to write a new one. Tabs as on the
-/// web: Notes (profile first, a scope filter, where a note came from), Connections and Share.
+/// web: Notes (profile first, a scope filter, where a note came from), Connections, Share, and Import & export.
 struct MemoryView: View {
     let hub: HubModel
     var open: (String) -> Void = { _ in }
@@ -31,11 +31,14 @@ struct MemoryView: View {
                 .buttonStyle(CVButton(look: .solid))
                 .accessibilityIdentifier("memory-add")
         } content: {
-            Segmented(options: MemoryTab.allCases.map { ($0, $0.rawValue) }, selection: $tab, id: "memorytab")
+            ScrollView(.horizontal, showsIndicators: false) {
+                Segmented(options: MemoryTab.allCases.map { ($0, $0.rawValue) }, selection: $tab, id: "memorytab")
+            }
             switch tab {
             case .notes: notes
             case .connections: MemoryConnectionsSection(hub: hub)
             case .share: MemoryShareSection(hub: hub)
+            case .files: MemoryFilesSection(hub: hub) { importShown = true }
             }
         }
         .refreshable { await load() }
@@ -164,7 +167,7 @@ private struct MemoryEdit: Identifiable {
     var id: String { entry?.id ?? "new" }
 }
 
-enum MemoryTab: String, CaseIterable, Hashable { case notes = "Notes", connections = "Connections", share = "Share" }
+enum MemoryTab: String, CaseIterable, Hashable { case notes = "Notes", connections = "Connections", share = "Share", files = "Import & export" }
 
 private struct MemoryRow: View {
     let entry: MemoryEntry

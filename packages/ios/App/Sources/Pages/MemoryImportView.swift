@@ -1,10 +1,12 @@
 import ConclaveKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Memory > Import past chats (Android memory/ImportScreen.kt, web features/import/PastChats.tsx): pick a
 /// computer, tick projects, choose what to do (Chats only, Chats and learn memory, Learn memory only), read
 /// the cost line, Start. Recent imports below with Pause, Resume, Cancel and Undo (30 days).
-/// Single chats and uploads of claude.ai or ChatGPT exports stay on the web.
+/// A project opens to its chats for picking single ones. A claude.ai or ChatGPT export (the zip or its
+/// conversations.json) uploads from Files and is then picked like a computer.
 struct MemoryImportView: View {
     let hub: HubModel
     let back: () -> Void
@@ -18,6 +20,13 @@ struct MemoryImportView: View {
     @State private var line: String?
     @State private var error: String?
     @State private var undoing: ImportBatch?
+    @State private var chatPicked: Set<String> = []
+    @State private var openGroup: String?
+    @State private var chats: [String: [ImportChat]] = [:]
+    /// Exports uploaded this visit: device "upload:<id>" and its words.
+    @State private var uploads: [(String, String)] = []
+    @State private var uploadSource: String?
+    @State private var uploading = false
 
     var body: some View {
         Page(title: "Import past chats", sub: "From Claude Code, Codex and Gemini CLI on your computers") {
@@ -27,17 +36,28 @@ struct MemoryImportView: View {
             CardSection(title: "Computer") {
                 Picker("Computer", selection: $device) {
                     ForEach(hub.devices.filter { $0.id == "local" || $0.online }) { d in Text(d.id == "local" ? "The hub" : d.name).tag(d.id) }
+                    ForEach(uploads, id: \.0) { u in Text(u.1).tag(u.0) }
                 }
                 .pickerStyle(.menu).padding(.horizontal, 14).padding(.vertical, 6)
+                uploadLine
             }
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let s = scan { projects(s) } else if error == nil { LoadingLine(text: "Reading the chats on this computer") }
-            if !picked.isEmpty { start }
+            if !picked.isEmpty || !chatPicked.isEmpty { start }
             if !batches.batches.isEmpty { recent }
         }
         .refreshable { await load() }
-        .task(id: device) { await load() }
-        .task(id: "\(picked.sorted())|\(mode)") { await estimateNow() }
+        .task(id: device) {
+            chatPicked = []
+            chats = [:]
+            openGroup = nil
+            await load()
+        }
+        .task(id: "\(picked.sorted())|\(chatPicked.sorted())|\(mode)") { await estimateNow() }
+        .fileImporter(isPresented: Binding(get: { uploadSource != nil }, set: { if !$0 { uploadSource = nil } }), allowedContentTypes: [.zip, .json]) { result in
+            let source = uploadSource ?? "claude-ai"
+            if case .success(let url) = result { Task { await upload(url, source) } }
+        }
         .task(id: batches.batches.contains(where: ImportWords.running)) {
             // a running batch: read the list again every 3 s while the page is open
             while batches.batches.contains(where: ImportWords.running), !Task.isCancelled {
@@ -50,25 +70,32 @@ struct MemoryImportView: View {
         } message: { _ in Text("The chats it copied and the memories it added go. Chats you kept going in, and memories you edited, stay.") }
     }
 
+    private var uploadLine: some View {
+        HStack(spacing: 6) {
+            if uploading {
+                ProgressView().controlSize(.small)
+                Text("Reading the export").font(.sans(12.5)).foregroundStyle(Tone.fg3)
+            } else {
+                Text("Web chats:").font(.sans(12.5)).foregroundStyle(Tone.fg3)
+                Button("Upload a claude.ai export") { uploadSource = "claude-ai" }.accessibilityIdentifier("import-upload-claude")
+                Text("or").font(.sans(12.5)).foregroundStyle(Tone.fg3)
+                Button("a ChatGPT export") { uploadSource = "chatgpt" }
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.sans(12.5)).foregroundStyle(Tone.signal).buttonStyle(.plain)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
     @ViewBuilder private func projects(_ s: ImportScan) -> some View {
         let groups = s.groups ?? []
         let note: String? = s.offline == true ? "This computer is offline: the list is from its last scan." : groups.isEmpty ? "No chats found on this computer." : nil
         CardSection(title: "\(s.total) chats, \(s.counts.new) new", note: note) {
             ForEach(groups) { g in
-                Button { if picked.contains(g.key) { picked.remove(g.key) } else { picked.insert(g.key) } } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: picked.contains(g.key) ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 18)).foregroundStyle(picked.contains(g.key) ? Tone.signal : Tone.fg4)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(g.name.isEmpty ? (g.cwd ?? g.key) : g.name).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
-                            Text(ImportWords.group(g)).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(2)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                VStack(spacing: 0) {
+                    groupRow(g)
+                    if openGroup == g.key { chatRows(g) }
                 }
-                .buttonStyle(QuietPress(radius: 0))
-                .accessibilityAddTraits(picked.contains(g.key) ? .isSelected : [])
             }
         }
         ForEach(s.failed, id: \.source) { f in
@@ -76,8 +103,96 @@ struct MemoryImportView: View {
         }
     }
 
+    private func groupRow(_ g: ImportGroup) -> some View {
+        let on = picked.contains(g.key)
+        return HStack(spacing: 0) {
+            Button { if on { picked.remove(g.key) } else { picked.insert(g.key) } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18)).foregroundStyle(on ? Tone.signal : Tone.fg4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(g.name.isEmpty ? (g.cwd ?? g.key) : g.name).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
+                        Text(ImportWords.group(g)).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 14).padding(.vertical, 10).contentShape(Rectangle())
+            }
+            .buttonStyle(QuietPress(radius: 0))
+            .accessibilityAddTraits(on ? .isSelected : [])
+            Button(openGroup == g.key ? "Hide" : "Show") { Task { await toggleGroup(g.key) } }
+                .font(.sans(13)).foregroundStyle(Tone.signal).buttonStyle(.plain)
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .accessibilityIdentifier("import-show-\(g.key)")
+        }
+    }
+
+    @ViewBuilder private func chatRows(_ g: ImportGroup) -> some View {
+        if let list = chats[g.key] {
+            if list.isEmpty { Text("No chats in this project.").font(.sans(12.5)).foregroundStyle(Tone.fg3).padding(.vertical, 8) }
+            ForEach(list, id: \.key) { x in chatRow(x, inPicked: picked.contains(g.key)) }
+        } else {
+            LoadingLine(text: "Loading the chats")
+        }
+    }
+
+    private func chatRow(_ x: ImportChat, inPicked: Bool) -> some View {
+        let st = ImportWords.chatState(x)
+        // a ticked project brings its chats already; its rows show ticked and stay put
+        let on = st.pickable && (inPicked || chatPicked.contains(x.key))
+        return Button { if chatPicked.contains(x.key) { chatPicked.remove(x.key) } else { chatPicked.insert(x.key) } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15)).foregroundStyle(on ? Tone.signal : Tone.fg4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(x.title.isEmpty ? x.key : x.title).font(.sans(13.5)).foregroundStyle(st.pickable ? Tone.fg : Tone.fg2).lineLimit(1)
+                    Text(ImportWords.chatLine(x) + ", " + st.word).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, x.parentKey == nil ? 44 : 62).padding(.trailing, 14).padding(.vertical, 7).contentShape(Rectangle())
+        }
+        .buttonStyle(QuietPress(radius: 0))
+        .disabled(!st.pickable || inPicked)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func toggleGroup(_ key: String) async {
+        if openGroup == key { openGroup = nil; return }
+        openGroup = key
+        guard chats[key] == nil else { return }
+        do { chats[key] = try await hub.client.importProjectChats(device: device, project: key) } catch {
+            line = "Could not list the chats. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+            openGroup = nil
+        }
+    }
+
+    private func upload(_ url: URL, _ source: String) async {
+        uploading = true
+        defer { uploading = false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            // shortcut: reads the whole export into memory; fine for exports up to a few hundred MB
+            let data = try Data(contentsOf: url)
+            let r = try await hub.client.uploadImport(source: source, data: data, name: url.lastPathComponent)
+            let from = ImportWords.sourceNames[r.source] ?? r.source
+            uploads.append(("upload:\(r.uploadId)", "\(from) export, \(r.items) chats"))
+            device = "upload:\(r.uploadId)"
+            line = "Found \(r.items) \(from) conversations. Pick the ones to import below."
+        } catch {
+            line = "Could not read the export. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private var startTitle: String {
+        let p = picked.count == 0 ? nil : "\(picked.count) \(picked.count == 1 ? "project" : "projects")"
+        let c = chatPicked.isEmpty ? nil : "\(chatPicked.count) \(chatPicked.count == 1 ? "chat" : "chats")"
+        return "What to do with " + [p, c].compactMap { $0 }.joined(separator: " and ")
+    }
+
     private var start: some View {
-        CardSection(title: "What to do with \(picked.count) \(picked.count == 1 ? "project" : "projects")") {
+        CardSection(title: startTitle) {
             ForEach(ImportWords.modes, id: \.0) { m in
                 Button { mode = m.0 } label: {
                     HStack(alignment: .top, spacing: 12) {
@@ -143,12 +258,12 @@ struct MemoryImportView: View {
     private func keys() async throws -> [String] {
         var out: [String] = []
         for p in picked.sorted() { out += try await hub.client.importProjectKeys(device: device, project: p) }
-        return out
+        return out + chatPicked.sorted().filter { !out.contains($0) }
     }
 
     private func estimateNow() async {
         estimate = nil
-        guard !picked.isEmpty else { return }
+        guard !picked.isEmpty || !chatPicked.isEmpty else { return }
         do { estimate = try await hub.client.importEstimate(device: device, keys: try await keys(), mode: mode) } catch {
             if error is CancellationError { return }
             line = "Could not count it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
@@ -161,6 +276,7 @@ struct MemoryImportView: View {
         do {
             _ = try await hub.client.startImport(device: device, keys: try await keys(), mode: mode)
             picked = []
+            chatPicked = []
             line = "Started. It goes on with the app closed."
             batches = try await hub.client.importBatches()
         } catch {

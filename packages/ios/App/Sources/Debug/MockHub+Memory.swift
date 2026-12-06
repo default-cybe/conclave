@@ -28,6 +28,18 @@ extension MockHub {
         case ("POST", "/api/memory/connections/bm/sync"):
             return (200, #"{"added":2,"updated":1,"removed":0,"unchanged":41,"total":44,"skipped":0}"#)
         case ("GET", "/api/mcp-server/snippets"): return (200, memorySnippets)
+        case ("POST", "/api/memory/import"):
+            if input["dryRun"] as? Bool == false {
+                return (200, #"{"files":[],"added":[{},{}],"updated":[{}],"proposed":[],"proposedUpdates":[],"dropped":1}"#)
+            }
+            return (200, #"{"files":[{"path":"/home/kai/.claude/CLAUDE.md","source":"claude-code","scope":"global","status":"preview","added":2,"updated":1},{"path":"/home/kai/.codex/AGENTS.md","source":"codex","scope":"global","status":"unchanged","added":0,"updated":0},{"path":"/home/kai/.gemini/GEMINI.md","source":"gemini","scope":"global","status":"missing","added":0,"updated":0}],"added":[],"updated":[],"proposed":[{"content":"The owner reviews every diff before a commit.","kind":"fact","tags":[],"scope":"global","file":"/home/kai/.claude/CLAUDE.md"},{"content":"Run bun run test before pushing.","kind":"procedure","tags":[],"scope":"global","file":"/home/kai/.claude/CLAUDE.md"}],"proposedUpdates":[{"id":"m1","content":"The owner prefers pnpm over npm in every repo.","file":"/home/kai/.claude/CLAUDE.md"}],"dropped":1}"#)
+        case ("GET", "/api/memory/export"):
+            // ## delimiters: the markdown has "# inside
+            return (200, ##"{"layout":"single","files":[{"path":"conclave-memory.md","content":"# Conclave memory\n\n## Profile\n\n- The owner prefers pnpm.\n\n## Facts\n\n- Staging is staging.dymnitguys.com.\n"}],"count":2,"generatedAt":"2026-12-06T12:00:00Z"}"##)
+        case ("POST", "/api/memory/export"):
+            return (200, #"{"dir":"/home/kai/notes/conclave-export","files":["conclave-memory.md"],"count":2}"#)
+        case ("POST", "/api/import/upload"):
+            return (200, #"{"uploadId":"up1","source":"claude-ai","items":812,"unknownContentTypes":{}}"#)
         case ("GET", "/api/limits"), ("POST", "/api/limits/refresh"): return (200, memoryLimits)
         default: break
         }

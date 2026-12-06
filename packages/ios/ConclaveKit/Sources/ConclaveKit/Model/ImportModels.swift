@@ -38,13 +38,24 @@ public struct ImportChat: Sendable, Hashable, Decodable {
     public var key = ""
     public var skip: String?
     public var parentKey: String?
+    public var title = ""
+    public var source = ""
+    public var updatedAt: Int64 = 0
+    public var humanPrompts = 0
+    /// The ledger's entry when it was imported or learned before: state, sessionId, learned, newThere.
+    public var imported: JSONObject?
 
-    private enum K: String, CodingKey { case key, skip, parentKey }
+    private enum K: String, CodingKey { case key, skip, parentKey, title, source, updatedAt, humanPrompts, imported }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         key = try c.or(.key, "")
         skip = try? c.opt(.skip)
         parentKey = try? c.opt(.parentKey)
+        title = (try? c.or(.title, "")) ?? ""
+        source = (try? c.or(.source, "")) ?? ""
+        updatedAt = (try? c.or(.updatedAt, Int64(0))) ?? 0
+        humanPrompts = (try? c.or(.humanPrompts, 0)) ?? 0
+        imported = try? c.opt(.imported)
     }
 }
 
@@ -219,6 +230,28 @@ public enum ImportWords {
         }
     }
 
+    /// The state word at the end of a chat row (web import/words.ts rowState); `pickable` false for one a
+    /// batch would not bring (imported and current, or skipped).
+    public static func chatState(_ x: ImportChat) -> (word: String, pickable: Bool) {
+        if let imp = x.imported {
+            let state = imp["state"]?.string
+            let learned = imp["learned"]?.bool == true
+            if state == "diverged" { return ("continued in both places", true) }
+            if state == "behind" { return (imp["newThere"]?.number.map { "\(Int($0)) new there" } ?? "has new messages", true) }
+            if imp["sessionId"]?.string == nil { return (learned ? "learned, not imported" : "new", true) }
+            return (learned ? "imported, learned" : "imported", false)
+        }
+        let skips = ["automation": "skipped, automation", "subagent": "skipped, subagent", "internal": "skipped, internal", "too-short": "skipped, too short"]
+        if let s = x.skip { return (skips[s] ?? "skipped", false) }
+        return ("new", true)
+    }
+
+    /// "Claude Code, 2 Oct, 5 prompts".
+    public static func chatLine(_ x: ImportChat) -> String {
+        let date = x.updatedAt > 0 ? Date(timeIntervalSince1970: Double(x.updatedAt) / 1000).formatted(.dateTime.day().month(.abbreviated)) : nil
+        return [sourceNames[x.source] ?? (x.source.isEmpty ? nil : x.source), date, "\(x.humanPrompts) \(x.humanPrompts == 1 ? "prompt" : "prompts")"].compactMap { $0 }.joined(separator: ", ")
+    }
+
     public static func running(_ b: ImportBatch) -> Bool { ["scanning", "importing", "learning", "consolidating", "waiting_reset"].contains(b.status) }
 
     /// The estimate's cost line for the chosen model: "About $0.42 with Claude Haiku 5." or "Free on your plan."
@@ -251,6 +284,11 @@ extension ConclaveClient {
     }
     public func startImport(device: String, keys: [String], mode: String) async throws -> ImportBatch {
         try await send("POST", ["api", "import", "batches"], JSONValue.object(selection(device, keys, mode)))
+    }
+    /// The chats of one project (first page, 200), for picking single chats.
+    public func importProjectChats(device: String, project: String) async throws -> [ImportChat] {
+        let page: ImportScan = try await get(["api", "import", "scan"], query: [("device", device), ("project", project), ("limit", "200")])
+        return page.items
     }
     public func importBatches() async throws -> ImportBatches { try await get(["api", "import", "batches"]) }
     /// pause, resume, cancel
