@@ -23,6 +23,9 @@ struct MapNodeDetail: View {
                     if let e = node.error, node.state == "failed" {
                         Text(e).font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fault).padding(.top, 8)
                     }
+                    ForEach(MapWords.conflicts(snap, node.id), id: \.self) { w in
+                        Text(w).font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fault).padding(.top, 8)
+                    }
                     block("Now") { nowRows }
                     block("About") { aboutRows }
                     if !node.tools.isEmpty { block("Recent tools") { ForEach(Array(node.tools.enumerated()), id: \.offset) { _, t in toolRow(t) } } }

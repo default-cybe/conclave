@@ -6,6 +6,8 @@ import SwiftUI
 /// pinch to zoom, Fit shows it all; a tap on a mark picks it.
 struct MapCanvasView: View {
     let places: [MapPlace]
+    /// Files two agents change at once: a dashed fault link with the file's name.
+    var conflicts: [MapConflict] = []
     let selected: String?
     let select: (String) -> Void
     @State private var offset: CGSize = .zero
@@ -22,6 +24,7 @@ struct MapCanvasView: View {
                 Color.clear.contentShape(Rectangle())
                 links(c, k)
                 ForEach(places) { p in mark(p, at: point(p, c, k), k: k) }
+                conflictLabels(c, k)
             }
             .gesture(pan.simultaneously(with: zoom))
             .overlay(alignment: .bottomTrailing) {
@@ -51,8 +54,40 @@ struct MapCanvasView: View {
                 let live = p.state == "running" || p.state == "waiting"
                 ctx.stroke(path, with: .color(live ? mapTone(p.state).opacity(0.55) : Tone.rule2), lineWidth: live ? 1.5 : 1)
             }
+            for x in conflicts {
+                guard let ends = conflictEnds(x, byId, c, k) else { continue }
+                var path = Path()
+                path.move(to: ends.a)
+                path.addQuadCurve(to: ends.b, control: ends.top)
+                ctx.stroke(path, with: .color(Tone.fault), style: StrokeStyle(lineWidth: 1.25, dash: [4, 3]))
+            }
         }
         .allowsHitTesting(false)
+    }
+
+    /// The two marks and the curve's control point, raised as the web's (MapCanvas conflicts).
+    private func conflictEnds(_ x: MapConflict, _ byId: [String: MapPlace], _ c: CGPoint, _ k: CGFloat) -> (a: CGPoint, b: CGPoint, top: CGPoint)? {
+        guard let p = byId[x.a], let q = byId[x.b] else { return nil }
+        let a = point(p, c, k), b = point(q, c, k)
+        let lift = min(60, abs(a.x - b.x) * 0.2 + 18)
+        return (a, b, CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - lift))
+    }
+
+    private func conflictLabels(_ c: CGPoint, _ k: CGFloat) -> some View {
+        let byId = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return ForEach(conflicts, id: \.self) { x in
+            if let ends = conflictEnds(x, byId, c, k) {
+                // a quadratic curve's middle is halfway between the chord and the control point
+                let mid = CGPoint(x: ends.top.x, y: ((ends.a.y + ends.b.y) / 2 + ends.top.y) / 2)
+                Text(x.file).font(.mono(11)).foregroundStyle(Tone.fault).lineLimit(1)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Tone.bg, in: RoundedRectangle(cornerRadius: 3))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Tone.fault.opacity(0.6), lineWidth: 1))
+                    .fixedSize()
+                    .position(mid)
+                    .accessibilityLabel("Both change \(x.file)")
+            }
+        }
     }
 
     private func mark(_ p: MapPlace, at pt: CGPoint, k: CGFloat) -> some View {

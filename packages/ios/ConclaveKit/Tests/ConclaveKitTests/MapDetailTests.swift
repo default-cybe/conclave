@@ -45,4 +45,15 @@ struct MapDetailTests {
         #expect(a.title == "Fix login redirect after" && p.first { $0.id == "g:p" }?.meta == "1 agent, 1 running")
         #expect(p.first { $0.id == "d:d1" }?.parent == "hub")
     }
+
+    @Test func conflictsDecodeAndNameTheOther() throws {
+        let s = try Wire.decoder().decode(MapSnapshot.self, from: Data(#"""
+        {"at":1,"nodes":[{"id":"a","kind":"session","title":"Fix login","state":"running","device":"local","startedAt":1},
+         {"id":"b","kind":"session","title":"Review auth","state":"running","device":"local","startedAt":1}],
+         "conflicts":[{"a":"a","b":"b","file":"src/auth.ts","since":1}]}
+        """#.utf8))
+        #expect(s.conflicts == [MapConflict(a: "a", b: "b", file: "src/auth.ts")])
+        #expect(MapWords.conflicts(s, "b") == ["Both change src/auth.ts with Fix login"])
+        #expect(MapWords.conflicts(s, "x").isEmpty)
+    }
 }

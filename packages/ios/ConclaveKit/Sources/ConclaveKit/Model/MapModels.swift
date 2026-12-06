@@ -204,6 +204,13 @@ public struct MapDevice: Sendable, Hashable, Decodable, Identifiable {
     }
 }
 
+/// A file two agents change at once (core MapConflict).
+public struct MapConflict: Sendable, Hashable, Decodable {
+    public var a: String
+    public var b: String
+    public var file: String
+}
+
 public struct MapSnapshot: Sendable, Hashable, Decodable {
     /// The time it shows.
     public var at: Int64 = 0
@@ -211,6 +218,7 @@ public struct MapSnapshot: Sendable, Hashable, Decodable {
     public var devices: [MapDevice] = []
     public var groups: [MapGroup] = []
     public var nodes: [MapNode] = []
+    public var conflicts: [MapConflict] = []
 
     public init(nodes: [MapNode], groups: [MapGroup] = [], devices: [MapDevice] = []) {
         self.nodes = nodes
@@ -219,7 +227,7 @@ public struct MapSnapshot: Sendable, Hashable, Decodable {
     }
 
     private struct Hub: Decodable { var name: String? }
-    private enum K: String, CodingKey { case at, hub, devices, groups, nodes }
+    private enum K: String, CodingKey { case at, hub, devices, groups, nodes, conflicts }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         at = try c.or(.at, 0)
@@ -227,10 +235,20 @@ public struct MapSnapshot: Sendable, Hashable, Decodable {
         devices = try c.or(.devices, [])
         groups = try c.or(.groups, [])
         nodes = try c.or(.nodes, [])
+        conflicts = (try? c.decode([MapConflict].self, forKey: .conflicts)) ?? []
     }
 }
 
 public enum MapWords {
+    /// "Both change src/auth.ts with Explore auth flow": each file this node shares with another (web map-conflict title).
+    public static func conflicts(_ s: MapSnapshot, _ id: String) -> [String] {
+        s.conflicts.compactMap { x in
+            guard x.a == id || x.b == id else { return nil }
+            let other = s.nodes.first { $0.id == (x.a == id ? x.b : x.a) }?.title ?? "another agent"
+            return "Both change \(x.file) with \(other)"
+        }
+    }
+
     /// What runs, by computer: the hub first, then devices by name; each row's work, live first.
     public static func byDevice(_ s: MapSnapshot) -> [(MapDevice?, String, [MapNode])] {
         let top = s.nodes.filter { $0.parentId == nil }
