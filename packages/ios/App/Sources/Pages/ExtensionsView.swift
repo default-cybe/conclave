@@ -20,6 +20,9 @@ struct ExtensionsView: View {
     @State private var installing = false
     @State private var source = ""
     @State private var removing: (kind: String, name: String)?
+    @State private var disconnecting: String?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     struct McpFormTarget: Identifiable { var name: String?; var id: String { name ?? "+" } }
 
@@ -42,6 +45,11 @@ struct ExtensionsView: View {
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r.kind, r.name) } } }
         }
+        .confirmationDialog("Disconnect \(disconnecting ?? "")?", isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible, presenting: disconnecting) { n in
+            Button("Disconnect", role: .destructive) { Task { await run("oauth-\(n)") { try await hub.client.disconnectMcpOAuth(n) } } }
+        } message: { _ in Text("The hub forgets the sign-in and the tools leave new sessions. The server stays in your list; press Connect to sign in again. To cut access at the source too, remove Conclave in the app's own connection settings.") }
+        // the sign-in happens in Safari and comes back to the hub; read again when the app is back
+        .onChange(of: phase) { if phase == .active { Task { await load() } } }
     }
 
     /// The tabs in a row when they fit (iPad), else a menu (iPhone), as the web's phone index.
@@ -93,6 +101,7 @@ struct ExtensionsView: View {
                     .labelsHidden().tint(Tone.signal).disabled(busy != nil || s.origin == "plugin")
             }
             HStack(spacing: 8) {
+                if s.auth != nil && s.enabled { oauthButtons(s) }
                 Button("Restart") { Task { await run("restart-\(s.name)") { try await hub.client.restartMcp(s.name) } } }
                     .buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil || !s.enabled)
                 if own {
@@ -102,6 +111,31 @@ struct ExtensionsView: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// An OAuth server (web McpServers signIn): Connect or Reconnect opens its sign-in page, Disconnect asks first.
+    @ViewBuilder private func oauthButtons(_ s: McpServer) -> some View {
+        let needs = s.auth == "needs-auth"
+        Button(busy == "signin-\(s.name)" ? "Opening sign-in" : needs && s.error == nil ? "Connect" : "Reconnect") { Task { await signIn(s.name) } }
+            .buttonStyle(CVButton(look: needs ? .solid : .outline, height: 28)).disabled(busy != nil)
+            .accessibilityIdentifier("mcp-connect-\(s.name)")
+        if !needs { Button("Disconnect") { disconnecting = s.name }.buttonStyle(CVButton(look: .quietFault, height: 28)) }
+    }
+
+    private func signIn(_ name: String) async {
+        busy = "signin-\(name)"
+        defer { busy = nil }
+        do {
+            let s = try await hub.client.startMcpOAuth(name)
+            guard s.lowercased().hasPrefix("https://"), let u = URL(string: s) else {
+                line = "\(name) gave a sign-in page that is not https. Conclave did not open it."
+                return
+            }
+            line = "Sign in to \(name) in Safari, then come back here."
+            openURL(u)
+        } catch {
+            line = "Could not start the sign-in. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
     }
 
     @ViewBuilder private var skillsTab: some View {

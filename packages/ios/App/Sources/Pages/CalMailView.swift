@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Settings > Calendar and mail (web settings/calmail.tsx): the accounts the assistant reads, with Test
 /// and Remove, which calendars it may read and write, drafts, sending, saving drafts without asking and the
-/// signature per mail account; then adding a CalDAV calendar, Outlook mail by Microsoft's device code, or
-/// mail over IMAP. Sign in with Google needs a browser redirect back to the hub and stays on the web.
+/// signature per mail account; then adding a CalDAV calendar, Sign in with Google (CalMailSignIn.swift),
+/// Outlook mail by Microsoft's device code, or mail over IMAP; the owner sets up the hub's own apps.
 struct CalMailView: View {
     let hub: HubModel
     @State private var s: PimSettings?
@@ -24,10 +24,9 @@ struct CalMailView: View {
                     ForEach(s.accounts) { a in account(a) }
                 }
                 AddCaldav(presets: s.presets.caldav) { body in await add("Finding calendars") { try await hub.client.addCaldav(body) } }
-                MicrosoftSignIn(hub: hub, ready: s.oauth.microsoft.ready) { await load() }
+                GoogleSignInCard(hub: hub, status: s.oauth.google ?? .init()) { await load() }
+                MicrosoftSignIn(hub: hub, status: s.oauth.microsoft) { await load() }
                 AddImap(presets: s.presets.mail) { body in await add("Logging in") { try await hub.client.addImap(body) } }
-                Text("Sign in with Google needs the browser to come back to the hub; use the web app's Settings, Calendar and mail for it.")
-                    .font(.sans(12.5)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
             } else if error == nil {
                 LoadingLine(text: "Reading calendar and mail")
             }
@@ -183,7 +182,7 @@ private struct AddCaldav: View {
 
     var body: some View {
         let info = presets.first { $0.id == preset } ?? presets.first
-        CardSection(title: "Add a calendar", note: "CalDAV with an app password. Google Calendar no longer takes app passwords: use Sign in with Google on the web.") {
+        CardSection(title: "Add a calendar", note: "CalDAV with an app password. Google Calendar no longer takes app passwords: use Sign in with Google below.") {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Server", selection: $preset) { ForEach(presets) { p in Text(p.id == "other" ? "Other" : p.label).tag(p.id) } }
                     .pickerStyle(.segmented)
@@ -214,8 +213,9 @@ private struct AddCaldav: View {
 /// Outlook mail: Microsoft's device code, typed at microsoft.com/devicelogin on any device.
 private struct MicrosoftSignIn: View {
     let hub: HubModel
-    let ready: Bool
+    let status: PimSettings.Microsoft
     let done: () async -> Void
+    @State private var setup: Bool?
     @State private var drafts = false
     @State private var sending = false
     @State private var flow: PimSignInFlow?
@@ -225,8 +225,8 @@ private struct MicrosoftSignIn: View {
     var body: some View {
         CardSection(title: "Sign in with Microsoft", note: "Outlook.com, Hotmail and Microsoft 365 mail. It works from any device: you type a code at Microsoft.") {
             VStack(alignment: .leading, spacing: 10) {
-                if !ready {
-                    Text("The hub has no Microsoft app yet. Add one on the web: Settings, Calendar and mail, Use your own Microsoft app.").font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+                if !status.ready {
+                    Text(hub.me?.isMember == true ? "The owner of this hub sets up its Microsoft app first." : "The hub has no Microsoft app yet. Follow the steps below once.").font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Toggle("Save drafts (adds Mail.ReadWrite)", isOn: Binding(get: { drafts || sending }, set: { drafts = $0 })).font(.sans(13.5)).disabled(sending)
                     Toggle("Send (adds Mail.Send)", isOn: $sending).font(.sans(13.5))
@@ -249,6 +249,12 @@ private struct MicrosoftSignIn: View {
                     Text(f.state == "done" ? "Signed in." : (f.error ?? "The sign-in failed.")).font(.sans(13)).foregroundStyle(f.state == "done" ? Tone.ok : Tone.fault)
                 }
                 if let err { Text(err).font(.sans(12.5)).foregroundStyle(Tone.fault) }
+                if hub.me?.isMember != true {
+                    let open = setup ?? !status.ready
+                    Button(open ? "Hide the setup steps" : "Use your own Microsoft app instead") { setup = !open }
+                        .font(.sans(12.5)).foregroundStyle(Tone.fg3).buttonStyle(.plain)
+                    if open { MicrosoftSetupForm(hub: hub, current: status.hubClientId, done: done) }
+                }
             }
             .padding(14)
         }

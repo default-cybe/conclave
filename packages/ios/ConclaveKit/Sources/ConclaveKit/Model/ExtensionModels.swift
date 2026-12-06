@@ -304,7 +304,7 @@ public enum ExtensionWords {
         case "disabled": parts.append("Off")
         default: parts.append("Failed" + (s.error.map { ": \($0)" } ?? ""))
         }
-        if s.auth == "needs-auth" { parts.append("needs signing in on the web") }
+        if s.status != "disabled", s.auth == "needs-auth" { parts = ["Not connected"] } else if s.auth == "connected" { parts.append("signed in with OAuth") }
         if let p = s.plugin { parts.append("from \(p)") } else if s.origin == "project" { parts.append("from the project's .mcp.json") }
         return parts.joined(separator: ", ")
     }
@@ -329,6 +329,13 @@ extension ConclaveClient {
     }
     public func setMcpEnabled(_ name: String, _ on: Bool) async throws { try await sendUnit("PATCH", ["api", "mcp", name], JSONValue.object(["enabled": .bool(on)])) }
     public func removeMcpServer(_ name: String) async throws { try await sendUnit("DELETE", ["api", "mcp", name]) }
+    /// An OAuth server's sign-in page; the hub finishes it at its callback.
+    public func startMcpOAuth(_ name: String) async throws -> String {
+        struct R: Decodable { var authorizeUrl: String }
+        let r: R = try await send("POST", ["api", "mcp", name, "oauth", "start"], JSONValue.object([:]))
+        return r.authorizeUrl
+    }
+    public func disconnectMcpOAuth(_ name: String) async throws { try await sendUnit("DELETE", ["api", "mcp", name, "oauth"]) }
 
     public func skillList() async throws -> [SkillInfo] { try await get(["api", "skills"]) }
     public func learnedSkills() async throws -> [LearnedSkill] { try await get(["api", "skills", "learned"]) }

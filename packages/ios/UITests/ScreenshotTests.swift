@@ -630,6 +630,17 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testAssistantSettingsDark() throws { try page("assistantsettings", "dark", ["-openPage", "assistant"]) { Self.text($0, "Never tell me about") } }
     @MainActor func testCalMailLight() throws { try page("calmail", "light", ["-openPage", "calmail"]) { Self.text($0, "US Holidays") } }
     @MainActor func testCalMailDark() throws { try page("calmail", "dark", ["-openPage", "calmail"]) { Self.text($0, "US Holidays") } }
+    /// Calendar and mail scrolled to Sign in with Google: the four switches and the button.
+    @MainActor func testGoogleSignInLight() throws {
+        try page("googlesignin", "light", ["-openPage", "calmail"]) { app in
+            let b = app.buttons["google-signin"]
+            _ = Self.text(app, "US Holidays").waitForExistence(timeout: 12)
+            for _ in 0..<8 where !(b.exists && b.isHittable) { app.swipeUp() }
+            return b
+        }
+    }
+    /// MCP servers: an OAuth server that is not signed in has Connect.
+    @MainActor func testMcpConnectLight() throws { try page("mcpconnect", "light", ["-openPage", "extensions"]) { $0.buttons["mcp-connect-linear"] } }
     @MainActor func testSiteLoginsLight() throws { try page("sitelogins", "light", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
     @MainActor func testSiteLoginsDark() throws { try page("sitelogins", "dark", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
     @MainActor func testGatewayLight() throws { try page("gateway", "light", ["-openPage", "gateway"]) { Self.text($0, "MacBook Claude Code") } }
