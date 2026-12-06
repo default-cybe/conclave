@@ -9,6 +9,16 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The live "Running …" line under a running turn stays on one line and ends in "…" inside the transcript column, instead of running past it to the page edge with a long command. Hover shows the whole command; a tap opens it in full.
+- Settings > Import & export: the past chats list keeps room for its scrollbar, so an overlay scrollbar (macOS, Linux) no longer covers the start of the Show buttons ("how").
+- Pasting a picture copied from a web page that left only HTML on the clipboard (Google's "Copy image" at times, Firefox, Safari): a data: picture is attached, and an http(s) one is fetched by the page without cookies when its site allows it. Before, nothing was attached.
+- Android: a picture pasted from the clipboard or sent by a keyboard whose provider names no type is attached as a picture, using the clip's own type.
+- The Windows screenshots job pastes a "PNG"-only clipboard picture into the composer and saves the shot.
+
+## [0.4.117] - 2026-12-06
+
 ### Changed
 
 - Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
@@ -19,11 +29,8 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
-- The live "Running …" line under a running turn stays on one line and ends in "…" inside the transcript column, instead of running past it to the page edge with a long command. Hover shows the whole command; a tap opens it in full.
-- Settings > Import & export: the past chats list keeps room for its scrollbar, so an overlay scrollbar (macOS, Linux) no longer covers the start of the Show buttons ("how").
-- Pasting a picture copied from a web page that left only HTML on the clipboard (Google's "Copy image" at times, Firefox, Safari): a data: picture is attached, and an http(s) one is fetched by the page without cookies when its site allows it. Before, nothing was attached.
-- Android: a picture pasted from the clipboard or sent by a keyboard whose provider names no type is attached as a picture, using the clip's own type.
-- The Windows screenshots job pastes a "PNG"-only clipboard picture into the composer and saves the shot.
+- Updates from Jash: the model picker no longer cuts rows and headings flat at its edges. The list fades out toward a side that has more, the maker's heading stays on top while its models scroll under it, and the last row has room above the popover's corners. Android's model sheet gets the same soft edges and sticky headings.
+- Updates from Jash: Claude Haiku 4.5 shows once in the model picker. CLIProxyAPI lists it only as the dated claude-haiku-4-5-20251001, so it stood as a second "Haiku 4.5" row next to the API key's. A lone dated snapshot now counts as its model, and the plan is a route behind the row.
 
 ## [0.4.116] - 2026-11-28
 
