@@ -86,6 +86,15 @@ describe('AIMD', () => {
     expect(r.limit).toBe(1);
   });
 
+  test('a rate error that fails over to the next plan shrinks the route but never pauses it', () => {
+    const { g, clock } = gates();
+    const r = g.route('cliproxy:anthropic', 2);
+    r.note('rate', { pause: false });
+    expect(r.limit).toBe(4);
+    expect(r.pauseUntil).toBeLessThanOrEqual(clock.t);
+    expect(r.state()).not.toBe('backing_off');
+  });
+
   test('quota leaves the limit alone; the route cools only with no plan left', () => {
     const { g, clock } = gates();
     const r = g.route('cliproxy:anthropic', 2);

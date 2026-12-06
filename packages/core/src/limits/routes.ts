@@ -397,7 +397,8 @@ export class RouteLimiter {
   }
 
   /** A request ended with a rate limit, an overload or a quota error. */
-  note(outcome: RouteOutcome, info: { retryAfterMs?: number; resetAt?: number } = {}): void {
+  /** `pause: false`: shrink without pausing (the request fails over to another plan instead of trying again). */
+  note(outcome: RouteOutcome, info: { retryAfterMs?: number; resetAt?: number; pause?: boolean } = {}): void {
     const now = this.gates.now();
     if (outcome === 'quota') {
       // the accounts block the plan; only with none left is the whole route cooling
@@ -416,7 +417,7 @@ export class RouteLimiter {
       this.limit = Math.max(1, Math.floor(this.limit * (outcome === 'rate' ? ROUTE_TUNING.rateFactor : ROUTE_TUNING.overloadFactor)));
       this.lastShrink = now;
     }
-    this.pause(now, info.retryAfterMs);
+    if (info.pause !== false) this.pause(now, info.retryAfterMs);
     this.gates.dirty();
   }
 
