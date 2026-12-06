@@ -6,12 +6,18 @@ import SwiftUI
 /// pinch to zoom, Fit shows it all; a tap on a mark picks it.
 struct MapCanvasView: View {
     let places: [MapPlace]
+    /// The same marks all on the right, for a canvas narrower than both sides need.
+    var narrow: [MapPlace] = []
     /// Files two agents change at once: a dashed fault link with the file's name.
     var conflicts: [MapConflict] = []
     let selected: String?
     let select: (String) -> Void
     @State private var offset: CGSize = .zero
     @State private var scale: CGFloat = 1
+    /// Rows spread further than columns when the canvas is taller than the tree.
+    @State private var stretch: CGFloat = 1
+    /// Set by layout(for:) from the canvas width.
+    @State private var shown: [MapPlace] = []
     @GestureState private var drag: CGSize = .zero
     @GestureState private var pinch: CGFloat = 1
     @State private var fitted = false
@@ -21,12 +27,12 @@ struct MapCanvasView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let k = min(max(scale * pinch, 0.4), 2.5)
+            let k = min(max(scale * pinch, 0.3), 2.5)
             let c = CGPoint(x: geo.size.width / 2 + offset.width + drag.width, y: geo.size.height / 2 + offset.height + drag.height)
             ZStack(alignment: .topLeading) {
                 Color.clear.contentShape(Rectangle())
                 links(c, k)
-                ForEach(places) { p in mark(p, at: point(p, c, k), k: k) }
+                ForEach(shown) { p in mark(p, at: point(p, c, k), k: k) }
                 conflictLabels(c, k)
             }
             .gesture(pan.simultaneously(with: zoom))
@@ -34,6 +40,9 @@ struct MapCanvasView: View {
                 Button("Fit") { fit(geo.size) }.buttonStyle(CVButton(look: .outline)).padding(16).accessibilityIdentifier("map-fit")
             }
             .onAppear { if !fitted { fit(geo.size); fitted = true } }
+            // the node column opening or a rotation changes the room: lay out and fit again
+            .onChange(of: geo.size) { _, size in fit(size) }
+            .onChange(of: places) { _, _ in shown = layout(for: geo.size.width) }
         }
         .clipped()
         .accessibilityElement(children: .contain)
@@ -41,11 +50,15 @@ struct MapCanvasView: View {
     }
 
     private func point(_ p: MapPlace, _ c: CGPoint, _ k: CGFloat) -> CGPoint {
-        CGPoint(x: c.x + p.x * k, y: c.y + p.y * k)
+        CGPoint(x: c.x + p.x * k, y: c.y + p.y * k * stretch)
+    }
+
+    private func layout(for width: CGFloat) -> [MapPlace] {
+        width < 720 && !narrow.isEmpty ? narrow : places
     }
 
     private func links(_ c: CGPoint, _ k: CGFloat) -> some View {
-        let byId = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byId = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let paused = reduce || Self.still
         return TimelineView(.animation(minimumInterval: 1 / 30, paused: paused)) { tl in
             let t = paused ? 0.35 : tl.date.timeIntervalSinceReferenceDate
@@ -57,7 +70,7 @@ struct MapCanvasView: View {
     /// Links, the streams on live ones (web map/streams.ts: dots flow from an agent up to its
     /// project and on to the hub, more of them with more tokens a second), and the conflicts.
     private func drawLinks(_ ctx: GraphicsContext, _ byId: [String: MapPlace], _ c: CGPoint, _ k: CGFloat, t: Double) {
-            for p in places {
+            for p in shown {
                 guard let parentId = p.parent, let q = byId[parentId] else { continue }
                 let a = point(p, c, k), b = point(q, c, k)
                 let mx = (a.x + b.x) / 2
@@ -104,7 +117,7 @@ struct MapCanvasView: View {
     }
 
     private func conflictLabels(_ c: CGPoint, _ k: CGFloat) -> some View {
-        let byId = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byId = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return ForEach(conflicts, id: \.self) { x in
             if let ends = conflictEnds(x, byId, c, k) {
                 // a quadratic curve's middle is halfway between the chord and the control point
@@ -125,7 +138,8 @@ struct MapCanvasView: View {
         let r: CGFloat = p.kind == .hub ? 9 : p.kind == .node ? 5 : 7
         // a leaf's label sits beside it on the outer side; a parent's above it
         let beside = p.leaf && p.side != 0
-        let w: CGFloat = 180
+        // a label never runs into the next column's marks
+        let w: CGFloat = min(180, max(96, MapLayout.column * k - 24))
         let lx = beside ? pt.x + CGFloat(p.side) * (r + 10 + w / 2) : pt.x
         let ly = beside ? pt.y : pt.y - r - 20
         let align: HorizontalAlignment = beside ? (p.side > 0 ? .leading : .trailing) : .center
@@ -145,7 +159,7 @@ struct MapCanvasView: View {
             Button { select(p.id) } label: {
                 VStack(alignment: align, spacing: 1) {
                     Text(p.title).font(.sans(13, weight)).foregroundStyle(Tone.fg).lineLimit(1)
-                    if k >= 0.8, !p.meta.isEmpty {
+                    if MapLayout.row * k * stretch >= 36, !p.meta.isEmpty {
                         Text(p.meta).font(.sans(11)).foregroundStyle(metaTint).lineLimit(1)
                     }
                 }
@@ -169,16 +183,25 @@ struct MapCanvasView: View {
     private var zoom: some Gesture {
         MagnifyGesture()
             .updating($pinch) { v, s, _ in s = v.magnification }
-            .onEnded { v in scale = min(max(scale * v.magnification, 0.4), 2.5) }
+            .onEnded { v in scale = min(max(scale * v.magnification, 0.3), 2.5) }
     }
 
-    /// Everything in sight, labels included, at most a little larger than life.
+    /// Everything in sight, labels included (they keep their size, so their room is in points),
+    /// at most a little larger than life; rows spread out to use a tall canvas.
     private func fit(_ size: CGSize) {
-        guard !places.isEmpty else { return }
-        let xs = places.map(\.x), ys = places.map(\.y)
-        let w = (xs.max()! - xs.min()!) + 2 * 220, h = (ys.max()! - ys.min()!) + 120
-        let k = min(1.2, max(0.4, min(size.width / w, size.height / h)))
-        scale = k
-        offset = CGSize(width: -(xs.max()! + xs.min()!) / 2 * k, height: -(ys.max()! + ys.min()!) / 2 * k)
+        let ps = layout(for: size.width)
+        shown = ps
+        guard !ps.isEmpty, size.width > 0, size.height > 0 else { return }
+        let xs = ps.map(\.x), ys = ps.map(\.y)
+        let x0 = xs.min()!, x1 = xs.max()!, y0 = ys.min()!, y1 = ys.max()!
+        // a leaf's label sits outside its mark; the hub's is centred over it
+        let padL: CGFloat = ps.contains { $0.side < 0 } ? 200 : 100
+        let padR: CGFloat = 200
+        let kx = min(1.2, max(0.3, (size.width - padL - padR) / max(x1 - x0, 1)))
+        let ky = min(1.8, max(kx, (size.height - 100) / max(y1 - y0, 1)))
+        scale = kx
+        stretch = ky / kx
+        let left = x0 * kx - padL, right = x1 * kx + padR
+        offset = CGSize(width: -(left + right) / 2, height: -(y0 + y1) / 2 * ky)
     }
 }

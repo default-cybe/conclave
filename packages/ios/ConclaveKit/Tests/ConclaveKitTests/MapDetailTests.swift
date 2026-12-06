@@ -44,6 +44,10 @@ struct MapDetailTests {
         #expect(a.y == (a1.y + a2.y) / 2 && a1.x == a.x + Double(a.side) * MapLayout.column)
         #expect(a.title == "Fix login redirect after" && p.first { $0.id == "g:p" }?.meta == "1 agent, 1 running")
         #expect(p.first { $0.id == "d:d1" }?.parent == "hub")
+        let narrow = MapLayout.places(s, oneSide: true)
+        #expect(narrow.count == 9 && narrow.allSatisfy { $0.x >= 0 && $0.side >= 0 })
+        let ys = narrow.filter(\.leaf).map(\.y)
+        #expect(Set(ys).count == ys.count)
     }
 
     @Test func streamsFollowTheFlow() {

@@ -94,7 +94,7 @@ struct MapView: View {
 
     @ViewBuilder private var canvas: some View {
         if let s = snapshot, !s.nodes.isEmpty {
-            MapCanvasView(places: MapLayout.places(s), conflicts: s.conflicts, selected: selected) { id in
+            MapCanvasView(places: MapLayout.places(s), narrow: MapLayout.places(s, oneSide: true), conflicts: s.conflicts, selected: selected) { id in
                 if s.nodes.contains(where: { $0.id == id }) { selected = id }
             }
         } else if snapshot != nil {

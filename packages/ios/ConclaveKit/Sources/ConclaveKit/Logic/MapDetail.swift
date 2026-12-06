@@ -228,8 +228,9 @@ public enum MapLayout {
 
     /// Where everything sits: the hub at (0, 0); its devices and projects split into a right and a
     /// left side by size; each subtree grows outward one column per level; every leaf has its own
-    /// row and a parent sits at the middle of its children, so nothing overlaps.
-    public static func places(_ s: MapSnapshot) -> [MapPlace] {
+    /// row and a parent sits at the middle of its children, so nothing overlaps. `oneSide` puts every
+    /// subtree to the right, for a canvas too narrow for both sides (an iPad map beside node details).
+    public static func places(_ s: MapSnapshot, oneSide: Bool = false) -> [MapPlace] {
         let ids = Set(s.nodes.map(\.id))
         func node(_ n: MapNode) -> Item {
             let group = s.groups.first { $0.id == n.group }?.name ?? n.group.split(separator: ":").last.map(String.init)
@@ -272,7 +273,7 @@ public enum MapLayout {
         // split by size: each next subtree goes to the lighter side, right first
         var right: [Item] = [], left: [Item] = []
         for k in hub.kids {
-            if right.reduce(0, { $0 + $1.leaves }) <= left.reduce(0, { $0 + $1.leaves }) { right.append(k) } else { left.append(k) }
+            if oneSide || right.reduce(0, { $0 + $1.leaves }) <= left.reduce(0, { $0 + $1.leaves }) { right.append(k) } else { left.append(k) }
         }
         var out = [MapPlace(id: hub.id, kind: .hub, x: 0, y: 0, side: 0, parent: nil, leaf: hub.kids.isEmpty, title: hub.title, meta: hub.meta, state: hub.state, flow: hub.flow)]
         for (side, items) in [(1, right), (-1, left)] {
