@@ -323,6 +323,14 @@ final class ScreenshotTests: XCTestCase {
     /// The agent editor: a user agent (editable), a built-in one (read only, Duplicate), a new one.
     @MainActor func testAgentEditLight() throws { try page("agentedit", "light", ["-openPage", "agents", "-openAgent", "researcher"]) { Self.text($0, "System prompt") } }
     @MainActor func testAgentEditDark() throws { try page("agentedit", "dark", ["-openPage", "agents", "-openAgent", "researcher"]) { Self.text($0, "System prompt") } }
+    /// Preview with memory: the prompt, the owner's profile notes and the skill it loads.
+    @MainActor func testAgentPromptLight() throws {
+        try page("agentprompt", "light", ["-openPage", "agents", "-openAgent", "researcher"]) { app in
+            let b = app.buttons["agent-preview"]
+            if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
+            return app.staticTexts["agent-prompt-text"]
+        }
+    }
     @MainActor func testAgentBuiltinLight() throws { try page("agentbuiltin", "light", ["-openPage", "agents", "-openAgent", "coder"]) { Self.text($0, "Built in agents are read only") } }
     @MainActor func testAgentNewLight() throws { try page("agentnew", "light", ["-openPage", "agents", "-openAgent", "new"]) { Self.text($0, "New agent") } }
     @MainActor func testTodayLight() throws { try page("today", "light", ["-openPage", "today"]) { Self.text($0, "Recruiter call") } }

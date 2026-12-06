@@ -29,6 +29,7 @@ struct AgentEditor: View {
     @State private var resettable = false
     @State private var confirmDelete = false
     @State private var filled = false
+    @State private var previewing = false
     @Environment(\.dismiss) private var dismiss
 
     private var readOnly: Bool { !isNew && AgentEdit.readOnly(d) }
@@ -93,6 +94,7 @@ struct AgentEditor: View {
         .background(Tone.bg.ignoresSafeArea())
         .onAppear(perform: fill)
         .task { await loadLists() }
+        .sheet(isPresented: $previewing) { PromptPreviewSheet(hub: hub, agent: d, skills: skills) }
         .confirmationDialog(resettable ? "Reset \(d.name) to the shipped agent?" : "Delete \(d.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(resettable ? "Reset to default" : "Delete agent", role: .destructive) { Task { await delete() } }
         } message: {
@@ -165,6 +167,10 @@ struct AgentEditor: View {
 
     private var instructions: some View {
         CardSection(title: "Instructions") {
+            Button("Preview with memory") { previewing = true }
+                .buttonStyle(CVButton(look: .quiet)).frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 14).padding(.top, 8)
+                .accessibilityIdentifier("agent-preview")
             textBox("System prompt", "Markdown is fine. Profile notes from memory are added after it.", "You administer an Arch Linux desktop and a Proxmox cluster. Explain every destructive command before you run it.",
                     Binding(get: { d.prompt }, set: { d.prompt = $0 }), lines: 6...24)
             toggle("Platform awareness", "A short card about Conclave in its prompt: the modes, where things are in the app, and what the session can do now. Subagents get two lines.",
@@ -474,5 +480,44 @@ struct AgentEditor: View {
             hub.apply(.sessionCreated(s))
             created(s.id)
         } catch { self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+    }
+}
+
+/// "Preview with memory" (web PromptPreview): the prompt, the profile notes and the skills it starts with.
+private struct PromptPreviewSheet: View {
+    let hub: HubModel
+    let agent: AgentDef
+    let skills: [NamedItem]
+    @State private var notes: [MemoryEntry] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let text = AgentEdit.promptPreview(agent, notes: notes, skills: skills)
+        let note = agent.memory == "none"
+            ? "Memory is off for this agent, so no notes are added."
+            : "Profile notes are always added. Other notes are added per message when they are relevant, so they are not shown here."
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(note).font(.sans(13)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Text("\(text.count.formatted()) characters").font(.sans(12)).foregroundStyle(Tone.fg3)
+                        Spacer()
+                        Button("Copy") { UIPasteboard.general.string = text }.buttonStyle(CVButton(look: .quiet))
+                    }
+                    // wrapped like the web's CodeBlock wrap, so long notes read without side scrolling
+                    Text(text).font(.mono(13)).lineSpacing(4).foregroundStyle(Tone.fg).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .panel(Tone.sunk, radius: Radius.r3, border: Tone.rule)
+                        .accessibilityIdentifier("agent-prompt-text")
+                }
+                .padding(20).frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
+            }
+            .background(Tone.bg.ignoresSafeArea())
+            .navigationTitle("The prompt it starts with").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task { notes = (try? await hub.client.memories(kind: .profile)) ?? [] }
     }
 }

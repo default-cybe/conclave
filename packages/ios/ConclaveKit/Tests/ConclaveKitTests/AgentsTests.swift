@@ -58,6 +58,28 @@ struct AgentsTests {
         #expect(AgentEdit.toggle("Read", in: [], all: all) == ["Read"])
     }
 
+    // web AgentEditor.tsx PromptPreview
+    @Test func thePromptPreviewAddsProfileNotesAndSkills() throws {
+        var d = AgentDef("homelab")
+        d.prompt = "  You run the lab.\n"
+        d.skills = ["pbs-restore"]
+        var low = MemoryEntry(id: "m1", kind: .profile, content: "Uses pnpm")
+        low.importance = 0.2
+        var high = MemoryEntry(id: "m2", kind: .profile, content: "Wants short answers")
+        high.importance = 0.9
+        let other = MemoryEntry(id: "m3", scope: .agent, scopeKey: "coder", kind: .profile, content: "Not mine")
+        let fact = MemoryEntry(id: "m4", kind: .fact, content: "A fact")
+        let skills = try JSONDecoder().decode([NamedItem].self, from: Data("""
+        [{"name":"pbs-restore","description":"Restore a backup"},{"name":"other","description":"x"}]
+        """.utf8))
+        let text = AgentEdit.promptPreview(d, notes: [low, high, other, fact], skills: skills)
+        #expect(text == "You run the lab.\n\n## About the owner\n- Wants short answers\n- Uses pnpm\n\n## Skills\n- pbs-restore: Restore a backup")
+        d.memory = "none"
+        d.prompt = ""
+        d.skills = nil
+        #expect(AgentEdit.promptPreview(d, notes: [high], skills: skills) == "(no system prompt yet)")
+    }
+
     @Test func theSaveBodyClearsWithNull() {
         var d = AgentDef("homelab", description: "Proxmox admin")
         d.prompt = "You run the lab."

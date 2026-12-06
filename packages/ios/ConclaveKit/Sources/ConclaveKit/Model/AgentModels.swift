@@ -152,6 +152,20 @@ public enum AgentEdit {
         ]
     }
 
+    /// The prompt an agent starts with, as the web's PromptPreview: its prompt, the profile notes it may
+    /// read (best first, none when memory is off) and the skills it loads.
+    public static func promptPreview(_ d: AgentDef, notes: [MemoryEntry], skills: [NamedItem]) -> String {
+        let profile = d.memory == "none" ? [] : notes
+            .filter { $0.kind == .profile && ($0.scope == .global || ($0.scope == .agent && $0.scopeKey == d.name)) }
+            .sorted { $0.importance > $1.importance }
+        let used = skills.filter { d.skills?.contains($0.name) == true }
+        let prompt = d.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts = [prompt.isEmpty ? "(no system prompt yet)" : prompt]
+        if !profile.isEmpty { parts.append("## About the owner\n" + profile.map { "- \($0.content)" }.joined(separator: "\n")) }
+        if !used.isEmpty { parts.append("## Skills\n" + used.map { "- \($0.name): \($0.description)" }.joined(separator: "\n")) }
+        return parts.joined(separator: "\n\n")
+    }
+
     /// Ticking a tool or server off a nil list ("every one") starts from all of them; ticking every one back is nil again.
     public static func toggle(_ name: String, in current: [String]?, all: [String]) -> [String]? {
         let cur = current ?? all
