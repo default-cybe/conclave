@@ -228,7 +228,7 @@ struct SidebarView: View {
                 Button("Files", systemImage: "folder") { page = .files }
                 // also here for someone who turned Canvas mode off, as the web's More
                 Button("Canvas", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { canvasFile = nil; page = .canvas }
-                Button("Meetings", systemImage: "person.3") { page = .meetings }
+                if hub.me?.modeOn("meetings") != false { Button("Meetings", systemImage: "person.3") { page = .meetings } }
                 Button("Friends", systemImage: "person.2.wave.2") { page = .friends }
                 Button("Usage", systemImage: "chart.bar") { page = .usage }
                 Button("Devices", systemImage: "desktopcomputer") { page = .devices }

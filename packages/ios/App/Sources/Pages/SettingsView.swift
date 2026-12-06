@@ -11,6 +11,10 @@ struct SettingsView: View {
     @AppStorage("theme") private var theme = "system"
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
+    @AppStorage("textSize") private var textSize = "default"
+    @AppStorage("density") private var density = "comfortable"
+    @AppStorage("logos") private var logos = "brand"
+    @State private var name: String?
     @AppStorage("privacy.lock") private var lock = false
     @AppStorage("privacy.hide") private var hide = false
     @AppStorage(DeviceNotices.key) private var notify = false
@@ -45,6 +49,7 @@ struct SettingsView: View {
                 CardSection(title: "This hub") {
                     link("Remote access", "How phones and computers reach the hub from anywhere", .remote)
                     link("People", "Members, invites, passwords and which hub keys each may use", .people)
+                    link("Audit log", "Approvals, sign-ins, pairings and changes, by device and session", .audit)
                 }
             }
             CardSection(title: "Models and plans") {
@@ -57,6 +62,7 @@ struct SettingsView: View {
                     // a member's own plans (web member-plans.tsx): the same page, on their own CLIProxyAPI
                     link("Your plans", "Sign in to your own Claude, ChatGPT or Gemini plan", .subscriptions)
                 }
+                link("Usage fallback", "Which model takes over when one is at its limit on every account", .limitfallback)
                 link("Secrets", "Tokens MCP servers use by name", .secrets)
             }
             CardSection(title: "Assistant") {
@@ -80,6 +86,17 @@ struct SettingsView: View {
                 }
                 CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
                     Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
+                }
+                AppearanceRows(textSize: $textSize, density: $density, logos: $logos)
+            }
+            CardSection(title: "Every device") { nameRow }
+            CardSection(title: "Modes", note: "Chat, Assistant and Code are always on. Off hides a mode from the sidebar and menus on every device; what you made in it still opens.") {
+                ForEach(AppearanceWords.modes, id: \.key) { m in
+                    CardRow(label: m.label, detail: m.line) {
+                        Toggle(m.label, isOn: Binding(get: { me?.modeOn(m.key) ?? true }, set: { v in Task { await setMode(m.key, v) } }))
+                            .labelsHidden().tint(Tone.signal)
+                            .accessibilityIdentifier("mode-\(m.key)")
+                    }
                 }
             }
             CardSection(title: "This device", note: notifyDenied ? "iOS has notifications off for Conclave. Turn them on in the Settings app, Notifications, Conclave." : nil) {
@@ -167,6 +184,60 @@ struct SettingsView: View {
         }
         .buttonStyle(QuietPress(radius: 0))
         .accessibilityIdentifier("settings-\(to.rawValue)")
+    }
+
+    /// The owner's name is the hub's ui.name (web NameRow); a member's greeting is their display name.
+    @ViewBuilder private var nameRow: some View {
+        if me?.isMember == true {
+            CardRow("Your name", me?.personName ?? "Not set")
+        } else {
+            let saved = hub.uiName ?? ""
+            let text = Binding(get: { name ?? saved }, set: { name = $0 })
+            CardRow(label: "Your name", detail: "The Chat page greets you by it. Leave it empty for no name.") {
+                HStack(spacing: 8) {
+                    TextField("Kai", text: text)
+                        .font(.sans(14)).multilineTextAlignment(.trailing).textContentType(.name)
+                        .frame(maxWidth: 180).onSubmit { Task { await saveName() } }
+                        .accessibilityIdentifier("ui-name")
+                    if let name, name.trimmingCharacters(in: .whitespaces) != saved.trimmingCharacters(in: .whitespaces) {
+                        Button("Save") { Task { await saveName() } }.buttonStyle(CVButton(look: .solid, height: 28))
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveName() async {
+        guard let name else { return }
+        let trimmed = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
+        do {
+            try await hub.client.patchConfig(.object(["ui": .object(["name": .string(trimmed)])]))
+            await hub.loadAccount()
+            self.name = nil
+            error = nil
+        } catch {
+            self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// On screen at once, then on the hub; the account is read back after (web saveModes).
+    private func setMode(_ key: String, _ on: Bool) async {
+        guard var m = me else { return }
+        var modes = ModesPreference(security: m.modeOn("security"), canvas: m.modeOn("canvas"), meetings: m.modeOn("meetings"))
+        switch key {
+        case "security": modes.security = on
+        case "canvas": modes.canvas = on
+        default: modes.meetings = on
+        }
+        m.preferences.modes = modes
+        hub.setMe(m)
+        do {
+            try await hub.client.updateMe(["modes": .object([key: .bool(on)])])
+            error = nil
+        } catch {
+            self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+        if let fresh = try? await hub.client.me() { hub.setMe(fresh) }
     }
 
     private func set(_ ref: String?) async {

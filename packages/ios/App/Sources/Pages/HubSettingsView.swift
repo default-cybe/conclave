@@ -177,15 +177,21 @@ struct HubSettingsSections: View {
         }
         refusalOrder(c)
         // which notices the hub sends (notifications.on; web NOTIFY_EVENTS, every one on by default)
-        CardSection(title: "Notifications", note: "The hub sends them to your devices. While you use Conclave on another device, the hub holds the rest.") {
-            ForEach([("approvalNeeded", "Approvals and questions"), ("errors", "Failures"), ("stuck", "Stuck sessions"), ("fileConflict", "File conflicts"),
-                     ("limitReset", "Limit resets"), ("routineDone", "Routine finished"), ("updates", "Updates"), ("sessionDone", "Session finished"), ("friendMessage", "Friends")], id: \.0) { key, label in
-                CardRow(label: label) {
-                    Toggle(label, isOn: Binding(get: { ConfigPath.value(c, "notifications.on.\(key)")?.bool ?? true }, set: { v in Task { await set("notifications.on.\(key)", .bool(v)) } }))
+        CardSection(title: "Notify me about", note: "These apply to every device. Approvals and questions also wait in the Inbox.") {
+            ForEach(NotifyWords.events, id: \.key) { e in
+                CardRow(label: e.label, detail: e.help) {
+                    Toggle(e.label, isOn: Binding(get: { ConfigPath.value(c, "notifications.on.\(e.key)")?.bool ?? true }, set: { v in Task { await set("notifications.on.\(e.key)", .bool(v)) } }))
                         .labelsHidden().tint(Tone.signal)
                 }
             }
         }
+        CardSection(title: "While you are here") {
+            CardRow(label: "Hold notifications", detail: "While you are using Conclave on any device, only approvals, questions and failures go out. A window left alone for longer than this stops counting.", below: true) {
+                let held = ConfigPath.value(c, "notifications.idleSeconds")?.number.map { String(Int($0)) } ?? "60"
+                Segmented(options: NotifyWords.holds, selection: Binding(get: { held }, set: { v in Task { await set("notifications.idleSeconds", .number(Double(v) ?? 60)) } }))
+            }
+        }
+        NotifyDevicesSection(hub: hub)
         CardSection(title: "Memory") {
             toggle(c, "Use memory", "memory.enabled", def: true, help: "Off means sessions neither read nor write notes.")
             toggle(c, "Give relevant notes", "memory.autoInject", def: true, help: "Before each turn, the notes that match the message ride along.")
@@ -305,25 +311,7 @@ struct HubSettingsSections: View {
 
     /// A model menu that hands back the pick (nil: the empty choice).
     private func modelMenu(_ current: String?, empty: String, label: String, pick: @escaping (String?) -> Void) -> some View {
-        Menu {
-            Button(empty) { pick(nil) }
-            ForEach(hub.models.filter { $0.enabled && $0.configured }, id: \.provider) { g in
-                Section(g.name.isEmpty ? g.provider : g.name) {
-                    ForEach(g.models) { m in
-                        Button { pick(m.ref) } label: { if m.ref == current { Label(m.name, systemImage: "checkmark") } else { Text(m.name) } }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(current.map { ref in hub.models.flatMap(\.models).first { $0.ref == ref }?.name ?? ModelRefs.displayName(ref) } ?? empty)
-                    .font(.sans(13, .medium)).foregroundStyle(current == nil ? Tone.fg3 : Tone.fg).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tone.fg3)
-            }
-            .padding(.horizontal, 10).frame(height: 28)
-            .panel(.clear, radius: Radius.r2, border: Tone.rule2)
-        }
-        .accessibilityLabel(label)
+        ConfigModelMenu(hub: hub, current: current, empty: empty, label: label, pick: pick)
     }
 
     private func model(_ c: JSONValue, _ label: String, _ path: String, help: String, empty: String, clears: Bool = false) -> some View {
@@ -397,6 +385,37 @@ struct HubSettingsSections: View {
             self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
         await load()
+    }
+}
+
+/// The browsers the hub sends Web Push to (web notifications.tsx OtherDevice), each with Remove. This
+/// app cannot get push with a free Apple ID; Settings > This device covers it while it is open.
+private struct NotifyDevicesSection: View {
+    let hub: HubModel
+    @State private var devices: [NotifyDevice] = []
+    @State private var line: String?
+
+    var body: some View {
+        CardSection(title: "Browsers that get notifications", note: line ?? (devices.isEmpty ? "None. A browser turns it on in its own Settings, Notifications." : nil)) {
+            ForEach(devices) { d in
+                let added: String = d.createdAt.map { " Added " + Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .omitted) + "." } ?? ""
+                CardRow(label: d.name ?? "A browser", detail: "Gets notifications." + added) {
+                    Button("Remove") { Task { await remove(d) } }.buttonStyle(CVButton(look: .quietFault))
+                }
+            }
+            CardRow(label: "Android app", detail: "It keeps its own connection to the hub and notifies you there, with Approve and Deny on approvals.") { EmptyView() }
+        }
+        .task { devices = (try? await hub.client.notifyDevices()) ?? [] }
+    }
+
+    private func remove(_ d: NotifyDevice) async {
+        do {
+            try await hub.client.removeNotifyDevice(d.id)
+            devices.removeAll { $0.id == d.id }
+            line = nil
+        } catch {
+            line = "Not removed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
     }
 }
 

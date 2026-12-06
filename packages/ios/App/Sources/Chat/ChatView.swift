@@ -28,6 +28,8 @@ struct ChatView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.dismiss) private var dismiss
+    /// Settings > Appearance > Text size: the conversation's text only.
+    @AppStorage("textSize") private var textSize = "default"
 
     var body: some View {
         let t = chat.transcript
@@ -83,6 +85,7 @@ struct ChatView: View {
               .frame(maxWidth: .infinity)
             }
             .scrollTargetLayout()
+            .modifier(TypeSteps(steps: AppearanceWords.textSteps(textSize)))
             .padding(.vertical, 20)
             .animation(Motion.of(Motion.ease, reduce: reduce), value: chat.outgoing != nil)
         }

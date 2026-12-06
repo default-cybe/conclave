@@ -633,6 +633,11 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testRefusalOrderLight() throws { try settingsAt("refusalorder", "light", "Tried first: Z.ai on GLM.") }
     @MainActor func testPrivacyLight() throws { try settingsAt("privacy", "light", "Lock with Face ID") }
     @MainActor func testPrivacyDark() throws { try settingsAt("privacy", "dark", "Lock with Face ID") }
+    @MainActor func testAppearanceLight() throws { try settingsAt("appearance", "light", "Live transcripts, answers") }
+    @MainActor func testAppearanceDark() throws { try settingsAt("appearance", "dark", "Live transcripts, answers") }
+    @MainActor func testNotifyDevicesLight() throws { try settingsAt("notifications", "light", "Chrome on macOS") }
+    @MainActor func testAuditLight() throws { try page("audit", "light", ["-openPage", "audit"]) { Self.text($0, "Paired MacBook") } }
+    @MainActor func testLimitFallbackLight() throws { try page("limitfallback", "light", ["-openPage", "limitfallback"]) { Self.text($0, "Use this list") } }
     @MainActor func testMoveToCodeLight() throws { try moveToCode("light") }
     @MainActor func testMoveToCodeDark() throws { try moveToCode("dark") }
     @MainActor func testSendFriendLight() throws { try sendFriend("light") }

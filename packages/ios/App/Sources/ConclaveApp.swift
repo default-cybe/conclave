@@ -1,3 +1,4 @@
+import ConclaveKit
 import SwiftUI
 
 @main
@@ -7,6 +8,8 @@ struct ConclaveApp: App {
     @AppStorage("theme") private var theme = "system"
     /// Settings > Appearance > Reduce motion: every animation becomes a short linear one (Motion.of's).
     @AppStorage("reduceMotion") private var reduceMotion = false
+    /// Settings > Appearance > Density: compact is a step smaller everywhere.
+    @AppStorage("density") private var density = "comfortable"
 
     var body: some Scene {
         WindowGroup { root(nil) }
@@ -19,6 +22,7 @@ struct ConclaveApp: App {
             .environment(model)
             .onOpenURL { model.open($0) }
             .preferredColorScheme(scheme)
+            .modifier(TypeSteps(steps: AppearanceWords.densitySteps(density)))
             .transaction { t in if reduceMotion, t.animation != nil { t.animation = .linear(duration: Motion.dur1) } }
             .modifier(PrivacyCover())
     }

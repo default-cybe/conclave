@@ -169,9 +169,13 @@ struct MakerLogo: View {
         "xai": "logo-grok", "meta": "logo-meta", "ollama": "logo-ollama", "openrouter": "logo-openrouter",
     ]
 
+    /// Settings > Appearance > Logos: brand colors where the maker has one, or the text's color.
+    @AppStorage("logos") private var logos = "brand"
+
     var body: some View {
         if let name = Self.assets[key] {
-            Image(name).renderingMode(.template).resizable().scaledToFit()
+            let image = Image(name).renderingMode(.template).resizable().scaledToFit()
+            if logos == "brand", let c = AppearanceWords.brandColors[key] { image.foregroundStyle(Color(Tone.rgb(c))) } else { image }
         } else {
             Image(systemName: key == ModelPicks.agents ? "terminal" : "cube").resizable().scaledToFit()
         }
