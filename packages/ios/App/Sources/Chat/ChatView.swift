@@ -331,7 +331,7 @@ struct ChatView: View {
         } else {
             MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
                         sender: SharedChats.senderName(msg, meId: hub.me?.id, owner: owner),
-                        actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
+                        actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy), cwd: session?.cwd)
         }
     }
 
@@ -430,6 +430,8 @@ private struct MessageView: View {
     /// Another person's name over their message in a shared chat; nil for your own.
     var sender: String?
     var actions = MessageActions()
+    /// The session's folder: file tools read relative to it.
+    var cwd: String?
     /// Settings > Appearance: the tools' pictures in the transcript (shared pictures always show).
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -508,7 +510,7 @@ private struct MessageView: View {
         case .toolUse(let u) where WatchCards.isTool(u.name):
             WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
         case .toolUse(let u):
-            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client)
+            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client, cwd: cwd)
             if thumbs { pictures([u]) }
             // a file the tool handed over shows as its card, outside the fold (Android FileCards); a picture is a thumbnail
             if let f = SharedFile(transcript.toolResults[u.id]), !ToolPictures.sharedPicture(transcript.toolResults[u.id]) {
@@ -810,10 +812,11 @@ private struct ToolFold: View {
     /// The running tool's latest line (tool.progress).
     let progress: String?
     let client: ConclaveClient
+    var cwd: String?
 
     var body: some View {
         let failed = result?.isError == true
-        Fold(title: ToolSummary.of(use.name, use.input) + (failed ? ", failed" : running ? ", running" : ""), note: running ? progress : nil, tone: failed ? Tone.fault : Tone.fg3) {
+        Fold(title: ToolSummary.of(use.name, use.input, cwd: cwd) + (failed ? ", failed" : running ? ", running" : ""), note: running ? progress : nil, tone: failed ? Tone.fault : Tone.fg3) {
             VStack(alignment: .leading, spacing: 8) {
                 // the web's ToolFold: a command, a path or a pattern as itself; other tools as JSON
                 if let cmd = use.input["command"]?.string {

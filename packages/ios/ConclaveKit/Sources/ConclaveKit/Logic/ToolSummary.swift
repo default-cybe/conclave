@@ -1,17 +1,49 @@
 import Foundation
 
 /// One readable line for a tool call's fold (Android logic/Tools.kt ToolSummary).
-/// shortcut: paths show whole, not relative to the session's folder (Android Paths.pathIn); port Paths with the Code mode.
+/// A file reads relative to the session's folder when it is inside it (Android Paths.pathIn, web format.ts).
 public enum ToolSummary {
-    public static func of(_ name: String, _ input: JSONObject) -> String {
+    private static let drive = #"^[A-Za-z]:[\\/]"#
+
+    /// "C:\Users\sam\x" as "C:/Users/sam/x", so one set of rules reads both.
+    static func slashes(_ p: String) -> String {
+        p.range(of: drive, options: .regularExpression) != nil || (p.contains("\\") && !p.contains("/")) ? p.replacingOccurrences(of: "\\", with: "/") : p
+    }
+
+    /// /home/sam, /Users/sam and C:/Users/sam as ~, no trailing slash.
+    static func homeRel(_ p: String) -> String {
+        var s = slashes(p).replacingOccurrences(of: #"^(/(home|Users)|[A-Za-z]:/Users)/[^/]+"#, with: "~", options: .regularExpression)
+        while s.count > 1, s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// Last path segments with ~ for home: "…/data/conf/site.yaml".
+    public static func shortPath(_ p: String, segments: Int = 2) -> String {
+        let h = slashes(p).replacingOccurrences(of: #"^(/(home|Users)|[A-Za-z]:/Users)/[^/]+"#, with: "~", options: .regularExpression)
+        let parts = h.split(separator: "/")
+        return parts.count <= segments + 1 ? h : "…/" + parts.suffix(segments).joined(separator: "/")
+    }
+
+    /// A file as a session talks about it: relative to cwd when inside it, else shortPath with 3 segments.
+    public static func pathIn(_ p: String, cwd: String?) -> String {
+        guard !p.isEmpty else { return "" }
+        let base = (cwd ?? "").isEmpty ? "" : homeRel(cwd!)
+        let full = homeRel(p)
+        let win = cwd?.range(of: drive, options: .regularExpression) != nil
+        let fold = { (s: String) in win ? s.lowercased() : s }
+        if !base.isEmpty, base != "~", fold(full).hasPrefix(fold(base) + "/") { return String(full.dropFirst(base.count + 1)) }
+        return shortPath(p, segments: 3)
+    }
+
+    public static func of(_ name: String, _ input: JSONObject, cwd: String? = nil) -> String {
         func s(_ key: String) -> String? {
             input[key]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init)
         }
         let detail: String? = switch name {
-        case "Read": s("file_path").map { "Read \($0)" }
-        case "Write": s("file_path").map { "Write \($0)" }
-        case "Edit", "MultiEdit": s("file_path").map { "Edit \($0)" }
-        case "NotebookEdit": s("notebook_path").map { "Edit \($0)" }
+        case "Read": s("file_path").map { "Read \(pathIn($0, cwd: cwd))" }
+        case "Write": s("file_path").map { "Write \(pathIn($0, cwd: cwd))" }
+        case "Edit", "MultiEdit": s("file_path").map { "Edit \(pathIn($0, cwd: cwd))" }
+        case "NotebookEdit": s("notebook_path").map { "Edit \(pathIn($0, cwd: cwd))" }
         case "Bash": s("command").map { "Run: \($0)" }
         case "Glob": s("pattern").map { "Find \($0)" }
         case "Grep": s("pattern").map { "Search \"\($0)\"" }

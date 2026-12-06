@@ -10,4 +10,14 @@ struct ToolSummaryTests {
         #expect(ToolSummary.of("Thing", [:]) == "Thing")
         #expect(ToolSummary.of("Delegate", ["to": "assistant", "prompt": "plan"]) == "Assistant: plan")
     }
+
+    // Android PathsTest / web format.ts pathIn
+    @Test func filesReadRelativeToTheSessionFolder() {
+        #expect(ToolSummary.of("Read", ["file_path": "/home/sam/app/src/a.ts"], cwd: "~/app") == "Read src/a.ts")
+        #expect(ToolSummary.of("Edit", ["file_path": "/home/sam/app/src/a.ts"], cwd: "/home/sam/app/") == "Edit src/a.ts")
+        #expect(ToolSummary.pathIn("/home/sam/other/x/y/notes.md", cwd: "/home/sam/app") == "…/x/y/notes.md")
+        #expect(ToolSummary.pathIn("/home/sam/app2/a.ts", cwd: "/home/sam/app") == "~/app2/a.ts")
+        #expect(ToolSummary.pathIn(#"C:\Users\Sam\App\src\a.ts"#, cwd: "C:/Users/sam/app") == "src/a.ts")
+        #expect(ToolSummary.pathIn("/home/sam/a.ts", cwd: "~") == "~/a.ts")
+    }
 }
