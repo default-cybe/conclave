@@ -75,6 +75,7 @@ enum MockHub {
                 return (200, messages.replacingOccurrences(of: #""sessionId":"s1""#, with: #""sessionId":"s3""#))
             }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s4" { return (200, mapsMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -304,6 +305,8 @@ enum MockHub {
     /// the purple picture for the rest. Nil for every other route.
     static func bytes(_ url: URL) -> (String, Data)? {
         let p = url.path.split(separator: "/").map(String.init)
+        // a watch card item's photo (GET /api/watches/sessions/:id/items/:item/image)
+        if p.count >= 6, p[1] == "watches", p.last == "image" { return ("image/png", Data(base64Encoded: png) ?? Data()) }
         guard p.count == 5, p[1] == "sessions", p[3] == "files" else { return nil }
         switch p[4] {
         case "t9": return ("application/pdf", Data(pdf.utf8))
@@ -360,6 +363,7 @@ enum MockHub {
          {"id":"s13","title":"FSE paper: rewrite threats to validity","kind":"chat","model":"anthropic/claude-opus-5-5","updatedAt":\(ago(9))},
          {"id":"sh1","title":"Lisbon flat shortlist","kind":"chat","updatedAt":\(ago(4))},
          {"id":"s4","title":"Trip to Lisbon","kind":"chat","pinned":true,"updatedAt":\(ago(30))},
+         {"id":"s18","title":"Used road bikes under $1,500","kind":"chat","updatedAt":\(ago(48))},
          {"id":"s5","title":"Weekly plan","kind":"chat","updatedAt":\(ago(50))},
          {"id":"s14","title":"LeetCode 238 product except self in Python","kind":"chat","updatedAt":\(ago(52))},
          {"id":"s9","title":"Rust daemon sidecar review","agent":"coder","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(60))},
@@ -484,6 +488,29 @@ enum MockHub {
         [{"id":"c-a","parentId":"s2","title":"Trace the passkey redirect","agent":"explore","model":"anthropic/claude-haiku-5","status":"idle","createdAt":\(ago(0.3)),"updatedAt":\(ago(0.25))},
          {"id":"c-b","parentId":"s2","title":"Review the session cookie code","agent":"reviewer","status":"error","createdAt":\(ago(0.3)),"updatedAt":\(ago(0.2))},
          {"id":"c-c","parentId":"s2","title":"Run the Safari repro on the Mac","agent":"coder","model":"anthropic/claude-sonnet-5-5","status":"running","meta":{"delegate":{"to":"code","deviceName":"MacBook"}},"createdAt":\(ago(0.3)),"updatedAt":\(ago(0.01))}]
+        """
+    }
+
+    /// s18's transcript: a browser screenshot (a tool picture under its call) and a WatchReport card
+    /// of 7 bikes with "Watch this daily" and "Show all 7".
+    static var watchMessages: String {
+        let bikes = [("Canyon Endurace CF 7", 1450, "Shadyside"), ("Trek Domane AL 5", 980, "Squirrel Hill"), ("Specialized Allez Sport", 720, "Lawrenceville"),
+                     ("Cannondale CAAD13", 1300, "Bloomfield"), ("Giant Contend AR 1", 850, "Oakland"), ("Cervelo Caledonia", 1500, "Mt. Lebanon"),
+                     ("Felt FR 30", 640, "Millvale")]
+        let items = bikes.enumerated().map { i, b in
+            #"{"id":"b\#(i)","title":"\#(b.0)","price":\#(b.1),"location":"\#(b.2)","url":"https://example.org/b\#(i)","image":true,"status":"available","fields":{"size":"56 cm"}}"#
+        }.joined(separator: ",")
+        return """
+        [
+         {"id":"w1","sessionId":"s18","seq":1,"role":"user","content":[{"type":"text","text":"Find used road bikes under $1,500 near Pittsburgh, 54 to 56 cm."}]},
+         {"id":"w2","sessionId":"s18","seq":2,"role":"assistant","content":[
+           {"type":"tool_use","id":"wb1","name":"browser_screenshot","input":{"url":"https://example.org/bikes?max=1500"}},
+           {"type":"tool_use","id":"wr1","name":"WatchReport","input":{}}]},
+         {"id":"w3","sessionId":"s18","seq":3,"role":"user","content":[
+           {"type":"tool_result","toolUseId":"wb1","content":[{"type":"image","mediaType":"image/png","data":"\(png)"}]},
+           {"type":"tool_result","toolUseId":"wr1","content":"7 items","meta":{"watch":{"kind":"items","source":"https://example.org/bikes?max=1500","currency":"USD","offer":true,"items":[\(items)]}}}]},
+         {"id":"w4","sessionId":"s18","seq":4,"role":"assistant","content":[{"type":"text","text":"Seven bikes fit. The Canyon is the best value. Want me to watch this search daily?"}]}
+        ]
         """
     }
 

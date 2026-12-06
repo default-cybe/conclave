@@ -6,7 +6,7 @@ import SwiftUI
 /// photo (through the hub), price (the old one struck when it moved), state word, title, place and
 /// fields, when it was first seen, and a link to the listing.
 struct WatchView: View {
-    let hub: HubModel
+    let client: ConclaveClient
     let routineId: String
     let name: String
     @State private var d: WatchDetail?
@@ -51,7 +51,7 @@ struct WatchView: View {
         let was: String? = WatchWords.was(i).flatMap { WatchWords.price($0, text: nil, currency: currency) }
         let fields: String = i.fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         return HStack(alignment: .top, spacing: 12) {
-            WatchPhoto(hub: hub, routineId: routineId, item: i)
+            WatchPhoto(client: client, routineId: routineId, item: i)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if let price { Text(price).font(.sans(15, .semibold)).foregroundStyle(i.present ? Tone.fg : Tone.fg3) }
@@ -71,7 +71,7 @@ struct WatchView: View {
 
     private func load() async {
         do {
-            d = try await hub.client.watch(routineId)
+            d = try await client.watch(routineId)
             error = nil
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -82,7 +82,7 @@ struct WatchView: View {
 
 /// An item's photo, read through the hub once; a grey square while it loads or when there is none.
 private struct WatchPhoto: View {
-    let hub: HubModel
+    let client: ConclaveClient
     let routineId: String
     let item: WatchItem
     @State private var image: UIImage?
@@ -94,7 +94,7 @@ private struct WatchPhoto: View {
         }
         .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: Radius.r2))
         .task(id: item.id) {
-            guard item.image != nil, image == nil, let data = try? await hub.client.watchImage(routineId, itemId: item.id) else { return }
+            guard item.image != nil, image == nil, let data = try? await client.watchImage(routineId, itemId: item.id) else { return }
             image = UIImage(data: data)
         }
         .accessibilityHidden(true)

@@ -353,6 +353,8 @@ private struct MessageView: View {
     /// Another person's name over their message in a shared chat; nil for your own.
     var sender: String?
     var actions = MessageActions()
+    /// Settings > Appearance: the tools' pictures in the transcript (shared pictures always show).
+    @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -411,7 +413,8 @@ private struct MessageView: View {
         }
     }
 
-    @ViewBuilder private func block(_ b: ContentBlock) -> some View {
+    /// `thumbs` false inside a work group: the group draws one picture row for all its calls.
+    @ViewBuilder private func block(_ b: ContentBlock, thumbs: Bool = true) -> some View {
         switch b {
         case .text(let s) where !b.isReminder: MarkdownView(s, scrollId: message.id)
         case .thinking(let th): thought(th)
@@ -419,10 +422,14 @@ private struct MessageView: View {
         // a maps call is its line and card, not a fold (web MapsLine)
         case .toolUse(let u) where Maps.isTool(u.name):
             MapsLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), client: client)
+        // a watch call is its line and card (web WatchLine)
+        case .toolUse(let u) where WatchCards.isTool(u.name):
+            WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
         case .toolUse(let u):
             ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client)
-            // a file the tool handed over shows as its card, outside the fold (Android FileCards)
-            if let f = SharedFile(transcript.toolResults[u.id]) {
+            if thumbs { pictures([u]) }
+            // a file the tool handed over shows as its card, outside the fold (Android FileCards); a picture is a thumbnail
+            if let f = SharedFile(transcript.toolResults[u.id]), !ToolPictures.sharedPicture(transcript.toolResults[u.id]) {
                 FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
                          media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
             }
@@ -430,6 +437,15 @@ private struct MessageView: View {
         case .document(let m): DocumentCard(media: m, client: client)
         default: EmptyView()
         }
+    }
+
+    /// The calls' pictures as one row of thumbnails, outside the fold (web ToolImages).
+    private func pictures(_ calls: [ToolUseBlock]) -> some View {
+        let session = message.sessionId
+        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures) {
+            MediaBytes.fileURL(session: session, toolUseId: $0, image: nil)
+        }
+        return ToolThumbRow(thumbs: row, client: client)
     }
 
     private func updated(_ n: FanOut.Notice) -> some View {
@@ -454,11 +470,12 @@ private struct MessageView: View {
         let running = calls.last { transcript.runningTools.contains($0.id) }
         let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count
         let state = running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (failed > 0 ? ", \(failed) failed" : "")
-        return Fold(title: Work.summary(steps) + state, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
+        let title = Work.summary(steps) + state
+        let fold = Fold(title: title, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
                     switch s {
-                    case .call(let u): block(.toolUse(u))
+                    case .call(let u): block(.toolUse(u), thumbs: false)
                     case .thought(let th?): thought(th)
                     case .thought(nil): block(.redactedThinking(""))
                     }
@@ -466,6 +483,10 @@ private struct MessageView: View {
             }
         }
         .accessibilityIdentifier("work-group")
+        return VStack(alignment: .leading, spacing: 8) {
+            fold
+            pictures(calls)
+        }
     }
 
     /// Under a finished turn, as Android's icon row: Copy the turn's words, Retry the last one.
@@ -706,11 +727,6 @@ private struct ToolFold: View {
                 }
                 if let result, !result.text.isEmpty {
                     CodeBlockView(language: "result", text: String(result.text.prefix(20_000)))
-                }
-                if let parts = result?.content.array {
-                    ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                        if let m = Gallery.picture(p) { PictureView(media: m, client: client) }
-                    }
                 }
             }
         }

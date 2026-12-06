@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("theme") private var theme = "system"
     @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @AppStorage("privacy.lock") private var lock = false
     @AppStorage("privacy.hide") private var hide = false
     @AppStorage(DeviceNotices.key) private var notify = false
@@ -76,6 +77,9 @@ struct SettingsView: View {
                 }
                 CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. The system setting also turns it on.") {
                     Toggle("", isOn: $reduceMotion).labelsHidden().tint(Tone.signal)
+                }
+                CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
+                    Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
                 }
             }
             CardSection(title: "This device", note: notifyDenied ? "iOS has notifications off for Conclave. Turn them on in the Settings app, Notifications, Conclave." : nil) {

@@ -47,7 +47,7 @@ struct RoutinesView: View {
                 shown = nil
             })
         }
-        .sheet(item: $watching) { w in WatchView(hub: hub, routineId: w.routineId, name: routines?.first { $0.id == w.routineId }?.name ?? "Watch") }
+        .sheet(item: $watching) { w in WatchView(client: hub.client, routineId: w.routineId, name: routines?.first { $0.id == w.routineId }?.name ?? "Watch") }
         .sheet(item: $editing) { e in
             RoutineEditor(hub: hub, routine: e.routine) { saved in
                 routines = [saved] + (routines ?? []).filter { $0.id != saved.id }

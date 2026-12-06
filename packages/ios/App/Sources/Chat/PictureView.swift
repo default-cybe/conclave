@@ -10,6 +10,8 @@ struct PictureView: View {
     let client: ConclaveClient
     /// A square tile, cropped to fill (the Files grid); nil draws the whole picture, 240 pt at most.
     var square: CGFloat? = nil
+    /// A tile of this size, cropped to fill from the top (a tool picture's thumbnail).
+    var box: CGSize? = nil
     private static let side: CGFloat = 240
     @Environment(\.displayScale) private var scale
     @Environment(\.media) private var presenter
@@ -17,13 +19,14 @@ struct PictureView: View {
     @State private var failed = false
 
     var body: some View {
-        let side = square ?? Self.side
+        let tile = box ?? square.map { CGSize(width: $0, height: $0) }
+        let side = tile.map { max($0.width, $0.height) } ?? Self.side
         Group {
             if let image {
                 Button { presenter?.open(media) } label: {
-                    if square != nil {
-                        Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
-                            .frame(width: side, height: side)
+                    if let tile {
+                        Color.clear.overlay(alignment: .top) { Image(uiImage: image).resizable().scaledToFill() }
+                            .frame(width: tile.width, height: tile.height)
                     } else {
                         Image(uiImage: image).resizable().scaledToFit()
                     }
@@ -34,12 +37,12 @@ struct PictureView: View {
             } else {
                 RoundedRectangle(cornerRadius: 12).fill(Tone.sunk)
                     .overlay { failed ? AnyView(Image(systemName: "photo").foregroundStyle(Tone.fg3)) : AnyView(ProgressView()) }
-                    .frame(width: side, height: square == nil ? side * 0.66 : side)
+                    .frame(width: tile?.width ?? side, height: tile?.height ?? side * 0.66)
             }
         }
         .frame(maxWidth: side, maxHeight: side)
-        .clipShape(RoundedRectangle(cornerRadius: square == nil ? 12 : Radius.r2))
-        .overlay { if square != nil { RoundedRectangle(cornerRadius: Radius.r2).strokeBorder(Tone.rule) } }
+        .clipShape(RoundedRectangle(cornerRadius: tile == nil ? 12 : Radius.r2))
+        .overlay { if tile != nil { RoundedRectangle(cornerRadius: Radius.r2).strokeBorder(Tone.rule) } }
         .task(id: media) { await load(side) }
     }
 

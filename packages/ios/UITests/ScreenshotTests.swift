@@ -502,6 +502,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testMapsCardLight() throws { try page("mapscard", "light", ["-openChat", "s4"]) { Self.text($0, "Leave by 17:36") } }
     @MainActor func testMapsCardDark() throws { try page("mapscard", "dark", ["-openChat", "s4"]) { Self.text($0, "Leave by 17:36") } }
 
+    /// s18: a browser screenshot as a thumbnail under its call, and the watch card of 7 bikes with Watch this daily.
+    @MainActor func testWatchCardLight() throws { try page("watchcard", "light", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
+    @MainActor func testWatchCardDark() throws { try page("watchcard", "dark", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
+
     @MainActor
     private func greeting(_ appearance: String) throws {
         let dir = try folder()
