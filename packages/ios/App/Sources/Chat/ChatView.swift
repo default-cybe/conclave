@@ -129,7 +129,8 @@ struct ChatView: View {
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
-            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil {
+            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil, !busy {
+                // not while a first turn runs: its live line shows instead
                 // a new chat opens on the greeting, as Android's ChatStart and the web's Home
                 Greeting(hub: hub).allowsHitTesting(false)
             }
