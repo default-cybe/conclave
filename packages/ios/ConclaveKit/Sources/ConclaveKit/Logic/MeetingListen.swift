@@ -62,7 +62,10 @@ public struct SttTurn: Sendable, Hashable {
     }
 }
 
-public struct SttError: Error, Sendable, Equatable { public var message: String }
+public struct SttError: Error, Sendable, Equatable {
+    public var message: String
+    public init(message: String) { self.message = message }
+}
 
 /// Provider messages to turns (desktop cloud.rs Mapper). AssemblyAI sends whole turns; Deepgram
 /// finalizes pieces (is_final) and ends the utterance (speech_final or UtteranceEnd).
