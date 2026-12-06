@@ -300,7 +300,7 @@ const ALL_SECTIONS: SectionDef[] = [
   {
     id: 'workflows',
     label: 'Workflows and subagents',
-    desc: 'How many workflow agents run at once, per run, per provider and on the hub, and how many one run may start.',
+    desc: 'How fast each plan and key takes requests, which model families take over when one is busy, the hub\u2019s load, and the runaway guards.',
     C: WorkflowsSection,
     // hub-wide caps (PATCH /api/config is the owner's)
     owner: true,

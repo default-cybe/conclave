@@ -27,7 +27,8 @@ export interface CallActions {
 
 const GRID = 'grid w-full items-baseline gap-x-4';
 /** With the Last tool column, and without it (a run where no call used a tool yet). */
-const COLS = { tool: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_112px_minmax(0,1fr)_64px_64px_28px]', none: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_112px_64px_64px_28px]' };
+// State is 168px: "waiting for Claude plans (4 ahead)" (#419) fits on a computer
+const COLS = { tool: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_168px_minmax(0,1fr)_64px_64px_28px]', none: 'grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_168px_64px_64px_28px]' };
 
 /** A call with something for the Last tool column: a tool it used, or why it failed. */
 export function hasToolCell(call: WorkflowCall, progress: Record<number, string>): boolean {

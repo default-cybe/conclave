@@ -167,7 +167,7 @@ function SpeedGroup({ adaptive, data, error, reload }: { adaptive: boolean; data
     { key: 'limit', header: 'Limit', numeric: true, render: (r) => `${r.limit} / ${r.ceiling}` },
     { key: 'inFlight', header: 'In flight', numeric: true },
     { key: 'queued', header: 'Waiting', numeric: true },
-    { key: 'p50', header: 'Wait p50', numeric: true, phoneHide: true, render: (r) => secs(r.p50Ms) },
+    { key: 'p50', header: 'Time p50', numeric: true, phoneHide: true, render: (r) => secs(r.p50Ms) },
     { key: 'state', header: 'State', dim: true, render: (r) => routeState(r) },
     { key: 'hour', header: '429s / overflows, 1 h', numeric: true, phoneHide: true, render: (r) => `${r.rateLimitsHour} / ${r.overflowsHour}` },
     {
@@ -332,7 +332,8 @@ function HubLoadGroup({ data }: { data?: WorkflowRoutesDto }) {
 function MigrationBanner({ data, reload }: { data?: WorkflowRoutesDto; reload: () => void }) {
   const prev = data?.migration.prev;
   if (!prev) return null;
-  const what = [prev.concurrency !== undefined && `At once in one run (${prev.concurrency})`, prev.hubMax !== undefined && `At once on this hub (${prev.hubMax})`].filter(Boolean).join(' and ');
+  const what = [prev.concurrency !== undefined && `${prev.concurrency} agents at once per run`, prev.hubMax !== undefined && `${prev.hubMax} on the hub`].filter(Boolean).join(' and ');
+  const now = [prev.concurrency !== undefined && 'no per-run cap', prev.hubMax !== undefined && 'up to 128 live agents'].filter(Boolean).join(' and ');
   const act = async (undo: boolean) => {
     try {
       await (undo ? api().undoLimitsMigration() : api().dismissLimitsMigration());
@@ -344,7 +345,7 @@ function MigrationBanner({ data, reload }: { data?: WorkflowRoutesDto; reload: (
   return (
     <div role="status" className="rounded-md border border-rule px-4 py-3 text-[13px] phone:text-[14px]">
       <p>
-        Limits are adaptive now. {what} {prev.concurrency !== undefined && prev.hubMax !== undefined ? 'were' : 'was'} at the old maximum, so {prev.concurrency !== undefined && prev.hubMax !== undefined ? 'they were' : 'it was'} cleared: no per-run cap, and 128 live agents.
+        Limits are adaptive now. Your old caps of {what} were the old maximums, so they were cleared: {now}. Undo puts them back.
       </p>
       <div className="mt-2 flex gap-2">
         <Button variant="quiet" size="sm" onClick={() => void act(true)}>
