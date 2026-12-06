@@ -28,7 +28,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PushPin
@@ -91,7 +100,7 @@ import java.util.Locale
 /** Opens Settings, Providers: the empty model picker's Add a model (null outside the app's pages). */
 val LocalAddModel = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ModelPickerSheet(
     title: String,
@@ -143,7 +152,16 @@ fun ModelPickerSheet(
             }
             val list = remember(entries, q, tab, pinned, recent, unavailable) { PickerTabs.items(entries, q, if (tab in tabs) tab else PickerTabs.Tab.ALL, pinned, recent, unavailable) }
             val extras = extra.filter { (ref, label) -> q.isEmpty() || ref.lowercase().contains(q) || label.lowercase().contains(q) }.distinctBy { it.first }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).nestedScroll(KeepEnd)) {
+            // soft edges and sticky maker headings, as the web picker (Jash #7): no row or heading ends cut flat at an edge
+            val listState = rememberLazyListState()
+            val surface = BottomSheetDefaults.ContainerColor
+            val extraItems = if (extras.isNotEmpty()) extras.size + 2 else 0
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).nestedScroll(KeepEnd).softEdges(listState, surface, after = extraItems),
+                state = listState,
+                // room under the last row
+                contentPadding = PaddingValues(bottom = 12.dp),
+            ) {
                 if (extras.isNotEmpty()) {
                     item { SectionHeader("Agents") }
                     items(extras, key = { "x:" + it.first }) { (ref, label) ->
@@ -152,15 +170,20 @@ fun ModelPickerSheet(
                     item { HorizontalDivider(thickness = 1.dp, color = Conclave.colors.rule, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
                 }
                 // a family heading such as "Other" can repeat under two makers: headings key by place
-                itemsIndexed(list, key = { n, i ->
-                    when (i) {
+                list.forEachIndexed { n, i ->
+                    val itemKey = when (i) {
                         is PickerTabs.Item.Head -> "h:$n:" + i.label
                         is PickerTabs.Item.Fold -> "fold"
                         is PickerTabs.Item.Model -> i.section.name + ":" + i.entry.makerKey + ":" + i.entry.row.ref
                     }
-                }) { _, i ->
+                    // a maker's (or Pinned, Recent, Matches) heading sticks on top while its rows scroll under it
+                    if (i is PickerTabs.Item.Head && !i.family) {
+                        stickyHeader(key = itemKey) { MakerHeader(i.label, i.maker, surface) }
+                        return@forEachIndexed
+                    }
+                    item(key = itemKey) {
                     when (i) {
-                        is PickerTabs.Item.Head -> if (i.family) FamilyHeader(i.label) else MakerHeader(i.label, i.maker)
+                        is PickerTabs.Item.Head -> FamilyHeader(i.label)
                         is PickerTabs.Item.Fold -> FoldHeader(i) { unavailable = !unavailable }
                         is PickerTabs.Item.Model -> {
                             val r = i.entry.row
@@ -178,6 +201,7 @@ fun ModelPickerSheet(
                                 onPeek = { peek = if (peek == key) null else key },
                             ) { onPick(r.ref) }
                         }
+                    }
                     }
                 }
                 if (list.isEmpty() && extras.isEmpty()) {
@@ -235,11 +259,14 @@ private fun TabChip(tab: PickerTabs.Tab, selected: Boolean, onClick: () -> Unit)
     }
 }
 
-/** A maker's heading in the list, with its logo (none for Coding agents). */
+/** A sticky heading's height: the top fade starts under it (softEdges). */
+private val HEAD = 36.dp
+
+/** A maker's heading in the list, with its logo (none for Coding agents), on the sheet's surface so rows scroll under it. */
 @Composable
-private fun MakerHeader(label: String, maker: String?) {
+private fun MakerHeader(label: String, maker: String?, surface: Color) {
     val c = Conclave.colors
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(HEAD).background(surface).padding(start = 20.dp, end = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
         if (maker != null) {
             CompanyMark(maker, size = 14.dp, tint = c.fg3)
             Spacer(Modifier.width(6.dp))
@@ -268,6 +295,25 @@ private fun FoldHeader(fold: PickerTabs.Item.Fold, onToggle: () -> Unit) {
 @Composable
 private fun FamilyHeader(label: String) {
     Text(label, style = ConclaveType.meta, color = Conclave.colors.fg4, maxLines = 1, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 2.dp))
+}
+
+/**
+ * The list fades toward a side with more instead of cutting a row flat:
+ * at the foot, and at the top under the sticky heading (HEAD tall) once
+ * the list is past its first [after] items (the agents on top have none).
+ */
+private fun Modifier.softEdges(state: LazyListState, surface: Color, after: Int, head: Dp = HEAD): Modifier = drawWithContent {
+    drawContent()
+    if (state.canScrollBackward && state.firstVisibleItemIndex >= after) {
+        val top = head.toPx()
+        val fade = 14.dp.toPx()
+        drawRect(Brush.verticalGradient(listOf(surface, Color.Transparent), startY = top, endY = top + fade), topLeft = Offset(0f, top), size = Size(size.width, fade))
+    }
+    if (state.canScrollForward) {
+        val foot = 28.dp.toPx()
+        val y = size.height - foot
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, surface), startY = y, endY = size.height), topLeft = Offset(0f, y), size = Size(size.width, foot))
+    }
 }
 
 /**

@@ -7,6 +7,13 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Updates from Jash: the model picker no longer cuts rows and headings flat at its edges. The list fades out toward a side that has more, the maker's heading stays on top while its models scroll under it, and the last row has room above the popover's corners. Android's model sheet gets the same soft edges and sticky headings.
+- Updates from Jash: Claude Haiku 4.5 shows once in the model picker. CLIProxyAPI lists it only as the dated claude-haiku-4-5-20251001, so it stood as a second "Haiku 4.5" row next to the API key's. A lone dated snapshot now counts as its model, and the plan is a route behind the row.
+
 ## [0.4.116] - 2026-11-28
 
 ### Fixed
