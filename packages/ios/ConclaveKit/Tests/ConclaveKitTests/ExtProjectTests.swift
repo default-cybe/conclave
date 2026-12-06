@@ -4,7 +4,7 @@ import Testing
 
 // web extensions/shared/ProjectPicker.tsx, TrustBanner.tsx, hooks/model.ts scopes
 struct ExtProjectTests {
-    private static func s(_ id: String, _ cwd: String, device: String = "local", at: Int64) -> Session {
+    private func s(_ id: String, _ cwd: String, device: String = "local", at: Int64) -> Session {
         var x = Session(id: id, updatedAt: at)
         x.cwd = cwd
         x.device = device
