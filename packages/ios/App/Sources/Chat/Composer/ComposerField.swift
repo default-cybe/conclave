@@ -11,6 +11,8 @@ struct ComposerField: UIViewRepresentable {
     let onPasteImages: ([UIImage]) -> Void
     /// ↑ in an empty box: edit your last message (web ChatComposer editLast).
     var onUpEmpty: () -> Void = {}
+    /// A change puts the cursor in the box (ChatModel.focusBox).
+    var focusTick = 0
     private static let maxHeight: CGFloat = 200
 
     func makeUIView(context: Context) -> Field {
@@ -26,6 +28,7 @@ struct ComposerField: UIViewRepresentable {
         v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         v.accessibilityIdentifier = "composer"
         v.placeholder.text = placeholder
+        v.focusTick = focusTick
         return v
     }
 
@@ -43,6 +46,10 @@ struct ComposerField: UIViewRepresentable {
         v.onSend = onSend
         v.onPasteImages = onPasteImages
         v.onUpEmpty = onUpEmpty
+        if v.focusTick != focusTick {
+            v.focusTick = focusTick
+            DispatchQueue.main.async { v.becomeFirstResponder() }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: Field, context: Context) -> CGSize? {
@@ -68,6 +75,7 @@ struct ComposerField: UIViewRepresentable {
         var onSend: () -> Void = {}
         var onPasteImages: ([UIImage]) -> Void = { _ in }
         var onUpEmpty: () -> Void = {}
+        var focusTick = 0
         let placeholder = UILabel()
 
         override init(frame: CGRect, textContainer: NSTextContainer?) {

@@ -8,10 +8,11 @@ struct JuryGroupView: View {
     let group: JuryGroup
     let session: Session?
     let running: Bool
-    let client: ConclaveClient
+    let chat: ChatModel
     @State private var open: Set<String> = []
     @State private var saved = false
     @State private var saving = false
+    @State private var rerunning = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -109,7 +110,7 @@ struct JuryGroupView: View {
                 tallyRow(tally, winner: winner)
                 if !parts.rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { MarkdownView(parts.rest) }
                 if let d = dissent.first { dissentQuote(d, all: dissent) }
-                saveButton(parts)
+                actions(parts, rows: rows, compact: compact)
             }
             .padding(.top, 14)
             .overlay(alignment: .top) { Rectangle().fill(Tone.fg).frame(height: 2) }
@@ -154,13 +155,30 @@ struct JuryGroupView: View {
         .overlay(alignment: .leading) { Rectangle().fill(Tone.rule2).frame(width: 2) }
     }
 
-    private func saveButton(_ parts: (sentence: String, rest: String)) -> some View {
-        Button(saved ? "Saved as a note" : saving ? "Saving" : "Save as a note") {
-            Task { await save(parts) }
+    /// Save as a note, Ask all N a follow-up (puts the cursor in the box), Rerun (sends the question again).
+    private func actions(_ parts: (sentence: String, rest: String), rows: [JuryGroup.Row], compact: Bool) -> some View {
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Button(saved ? "Saved as a note" : saving ? "Saving" : "Save as a note") {
+                Task { await save(parts) }
+            }
+            .buttonStyle(CVButton(look: .outline))
+            .disabled(saved || saving)
+            Button("Ask \(JuryWords.followWord(rows)) a follow-up") { chat.focusBox += 1 }
+                .buttonStyle(CVButton(look: .quiet))
+            if let q = group.question {
+                Button(rerunning ? "Starting" : "Rerun") { Task { await rerun(q) } }
+                    .buttonStyle(CVButton(look: .quiet))
+                    .disabled(running || rerunning)
+            }
         }
-        .buttonStyle(CVButton(look: .outline))
-        .disabled(saved || saving)
         .padding(.top, 4)
+    }
+
+    private func rerun(_ q: Message) async {
+        rerunning = true
+        defer { rerunning = false }
+        _ = try? await chat.client.send(chat.sessionId, SendInput(text: JuryWords.text(q)))
     }
 
     /// The web's Save as a note: the title, the verdict and its first paragraph as one fact.
@@ -172,7 +190,7 @@ struct JuryGroupView: View {
             .trimmingCharacters(in: .whitespaces) ?? ""
         let extra = para.isEmpty || para.hasPrefix("|") ? "" : " " + para
         let title = session?.title ?? "Jury"
-        if (try? await client.saveMemory(MemoryInput(content: "\(title): \(parts.sentence)\(extra)", kind: .fact))) != nil { saved = true }
+        if (try? await chat.client.saveMemory(MemoryInput(content: "\(title): \(parts.sentence)\(extra)", kind: .fact))) != nil { saved = true }
     }
 
     /// "Read GPT-5.5's answer" for each juror that answered; open ones show below.

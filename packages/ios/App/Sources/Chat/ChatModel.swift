@@ -102,6 +102,8 @@ final class ChatModel {
 
     /// A search hit's message to bring into view once the chat opens (SearchView), then cleared.
     var focus: String?
+    /// Bumped to put the cursor in the composer (a jury's Ask all a follow-up).
+    var focusBox = 0
 
     /// Older pages until `id` is held, at most `pages` of them; whether it is held now.
     func loadUntil(_ id: String, pages: Int = 10) async -> Bool {

@@ -16,6 +16,8 @@ public struct JuryGroup: Sendable, Hashable, Identifiable {
     public var debate: Bool
     public var members: [Message] = []
     public var verdict: Message?
+    /// The owner's message the run answers (web unit.question), for Rerun.
+    public var question: Message?
     public var id: String { "g:" + group }
 
     /// Ballot rows: each juror's pick and main reason, or why it failed.
@@ -64,12 +66,14 @@ public struct JuryGroup: Sendable, Hashable, Identifiable {
     public static func units(_ messages: [Message], debateSession: Bool) -> [Unit] {
         var out: [Unit] = []
         var at: [String: Int] = [:]
+        var lastUser: Message?
         for m in messages {
+            if m.role == .user { lastUser = m }
             guard let g = m.group, m.kind != .notice, m.kind != .summary else { out.append(Unit(message: m)); continue }
             if at[g] == nil {
                 let mode = m.meta?["mode"]?.string ?? (debateSession ? "debate" : "jury")
                 at[g] = out.count
-                out.append(Unit(message: m, group: JuryGroup(group: g, debate: mode == "debate")))
+                out.append(Unit(message: m, group: JuryGroup(group: g, debate: mode == "debate", question: lastUser)))
             }
             let i = at[g]!
             if m.kind == .aside { out[i].group?.members.append(m) } else { out[i].group?.verdict = m }
@@ -80,6 +84,13 @@ public struct JuryGroup: Sendable, Hashable, Identifiable {
 
 /// Words for juries and second opinions (web chat/util.ts).
 public enum JuryWords {
+    /// "Ask both a follow-up", "Ask all three a follow-up": the jurors that did not fail (web followWord).
+    public static func followWord(_ rows: [JuryGroup.Row]) -> String {
+        let n = rows.filter { !$0.failed }.count
+        let words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+        return n == 2 ? "both" : "all " + (n < words.count ? words[n] : String(n))
+    }
+
     public static func text(_ m: Message) -> String {
         m.content.compactMap { b -> String? in if case .text(let s) = b { return s } else { return nil } }.joined(separator: "\n\n")
     }

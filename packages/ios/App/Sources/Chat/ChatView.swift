@@ -320,7 +320,7 @@ struct ChatView: View {
             if g.debate {
                 DebateGroupView(group: g, session: session, running: busy)
             } else {
-                JuryGroupView(group: g, session: session, running: busy, client: chat.client)
+                JuryGroupView(group: g, session: session, running: busy, chat: chat)
             }
         } else if msg.kind == .aside {
             // Continue with and Dismiss only while it is the chat's last word (web `pending`)

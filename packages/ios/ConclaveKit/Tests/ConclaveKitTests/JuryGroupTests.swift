@@ -19,6 +19,7 @@ struct JuryGroupTests {
         let g = try #require(units[1].group)
         #expect(g.members.map(\.id) == ["j1", "j2", "j3", "j4"] && g.verdict?.id == "v" && !g.debate)
         let rows = g.rows(running: false)
+        #expect(g.question?.id == "u" && JuryWords.followWord(rows) == "all three" && JuryWords.followWord(Array(rows.prefix(2))) == "both")
         #expect(rows[0].pick == "Caddy" && rows[0].reason == "Simplest config. Auto TLS.")
         #expect(rows[1].pick == "Traefik" && rows[1].reason == "Traefik if you run Docker labels.")
         #expect(rows[2].failed && rows[2].reason == "timeout" && rows[2].pick == nil)
