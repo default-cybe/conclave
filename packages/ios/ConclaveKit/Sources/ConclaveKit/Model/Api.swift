@@ -305,13 +305,26 @@ public struct SessionPatch: Sendable, Hashable {
     public var archived: Bool?
     public var model: String?
     public var chat: ChatSettingsPatch?
+    /// The composer's Options: working style, permissions and Ultra (refused on chats).
+    public var mode: SessionMode?
+    public var permissionMode: PermissionMode?
+    public var ultra: Bool?
+    /// Sent with a style change: that style's defaults (SessionModes.modePatch).
+    public var modeConfig: JSONObject?
 
-    public init(title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, model: String? = nil, chat: ChatSettingsPatch? = nil) {
+    public init(
+        title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, model: String? = nil, chat: ChatSettingsPatch? = nil,
+        mode: SessionMode? = nil, permissionMode: PermissionMode? = nil, ultra: Bool? = nil, modeConfig: JSONObject? = nil
+    ) {
         self.title = title
         self.pinned = pinned
         self.archived = archived
         self.model = model
         self.chat = chat
+        self.mode = mode
+        self.permissionMode = permissionMode
+        self.ultra = ultra
+        self.modeConfig = modeConfig
     }
 
     var json: JSONObject {
@@ -321,6 +334,10 @@ public struct SessionPatch: Sendable, Hashable {
         if let archived { o["archived"] = .bool(archived) }
         if let model { o["model"] = .string(model) }
         if let chat { o["chat"] = .object(chat.json) }
+        if let mode { o["mode"] = .string(mode.rawValue) }
+        if let permissionMode { o["permissionMode"] = .string(permissionMode.rawValue) }
+        if let ultra { o["ultra"] = .bool(ultra) }
+        if let modeConfig { o["modeConfig"] = .object(modeConfig) }
         return o
     }
 }

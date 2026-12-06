@@ -67,7 +67,11 @@ struct ComposerView: View {
                 HStack(spacing: 4) {
                     attachMenu(phone)
                     // the web's ChatComposer row: + then the model pick ({talk}), send at the right
-                    if let session { ModelMenu(hub: hub, session: session) }
+                    if let session {
+                        ModelMenu(hub: hub, session: session)
+                        // how a turn runs: style, permissions, memory, Same model, Security (web OptionsChip)
+                        OptionsMenu(hub: hub, session: session)
+                    }
                     Spacer()
                     // how full the window is, with Compact (web ComposerParts ContextRing)
                     ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)

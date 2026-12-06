@@ -174,11 +174,11 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testGoalLight() throws { try page("goal", "light", ["-openPage", "goals", "-openGoal", "g1"]) { Self.text($0, "Ten mock interviews") } }
     /// The composer's context ring, opened: what fills the window, tokens, cost, Compact now.
     @MainActor func testContextLight() throws {
-        try page("context", "light", ["-openChat", "s1", "-emptyComposer"]) { app in
+        // iPad: taps and presses at the ring's spot in landscape are lost in the simulator (runs 46257589992,
+        // 46260413116, 47630741842), so iPad opens the panel with -openContext; the phone still taps
+        try page("context", "light", ["-openChat", "s1", "-emptyComposer"] + (prefix == "ipad" ? ["-openContext"] : [])) { app in
             let ring = app.buttons["context-ring"]
-            // a 0.05 s press: XCUITest's tap() at the ring's spot in iPad landscape is lost now and then
-            // (runs 46257589992, 46260413116), the press always lands
-            if ring.waitForExistence(timeout: 12) { sleep(1); ring.press(forDuration: 0.05) }
+            if prefix != "ipad", ring.waitForExistence(timeout: 12) { sleep(1); ring.press(forDuration: 0.05) }
             // the panel's first row: "Compact now" sits under the fold of a half-height sheet on a phone
             return Self.text(app, "345K of 1M")
         }
@@ -186,15 +186,19 @@ final class ScreenshotTests: XCTestCase {
     /// The same on s2, a running turn: its updatedAt moves on every refresh, which used to cancel the
     /// ring's read (empty ring) and keep the panel from opening. The ring must say its share first.
     @MainActor func testContextRunningLight() throws {
-        try page("contextrunning", "light", ["-openChat", "s2", "-emptyComposer"]) { app in
+        try page("contextrunning", "light", ["-openChat", "s2", "-emptyComposer"] + (prefix == "ipad" ? ["-openContext"] : [])) { app in
             let ring = app.buttons.matching(NSPredicate(format: "identifier == 'context-ring' AND label CONTAINS '% used'")).firstMatch
-            if ring.waitForExistence(timeout: 12) { sleep(1); ring.press(forDuration: 0.05) }
+            if prefix != "ipad", ring.waitForExistence(timeout: 12) { sleep(1); ring.press(forDuration: 0.05) }
             return Self.text(app, "345K of 1M")
         }
     }
     /// The context panel itself, opened by `-openContext` (no tap): its picture on iPad and iPhone.
     @MainActor func testContextPanelLight() throws {
         try page("contextpanel", "light", ["-openChat", "s1", "-emptyComposer", "-openContext"]) { Self.text($0, "345K of 1M") }
+    }
+    /// The composer's Options on a coding session: working style, permissions, memory, Same model, Security.
+    @MainActor func testComposerOptionsLight() throws {
+        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Ask before edits") }
     }
     /// The sidebar grouped by project from the project list, with "Group by" by the list heading.
     @MainActor func testSidebarGroupLight() throws {
