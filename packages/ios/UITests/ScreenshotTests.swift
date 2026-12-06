@@ -107,6 +107,12 @@ final class ScreenshotTests: XCTestCase {
             return app.buttons["inbox-deny-selected"]
         }
     }
+    /// A jury run as one block from the chat's top: the ballot, the verdict with its tally, the dissent.
+    @MainActor func testJuryVerdictLight() throws { try page("juryverdict", "light", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Verdict"] } }
+    @MainActor func testJuryVerdictDark() throws { try page("juryverdict", "dark", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Verdict"] } }
+    /// The chat's end: a second opinion as its last word, with Continue with and Dismiss.
+    @MainActor func testSecondOpinionLight() throws { try page("secondopinion", "light", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
+    @MainActor func testSecondOpinionDark() throws { try page("secondopinion", "dark", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
     @MainActor func testInboxWideDark() throws {
         guard prefix == "ipad" else { throw XCTSkip("one column on a phone") }
         try page("inboxwide", "dark", ["-openPage", "inbox"]) { $0.descendants(matching: .any)["inbox-context"] }
@@ -1031,8 +1037,8 @@ final class ScreenshotTests: XCTestCase {
         guard prefix == "ipad" else { throw XCTSkip("iPad only") }
         // the mode as a launch argument, not a tap: a tap would be saved and every later shot would open in it
         try page(name.lowercased(), appearance, ["-openChat", name == "Code" ? "s2" : "a1", "-sideMode", name.lowercased()]) { app in
-            // a session row is a Button with its title as the label, not a StaticText
-            name == "Code" ? app.buttons["Kener status page theme"] : app.staticTexts["History"]
+            // the row's Button label now carries its state too ("…, resumes Thu"), so wait on the title text
+            name == "Code" ? app.staticTexts["Kener status page theme"] : app.staticTexts["History"]
         }
     }
 

@@ -86,6 +86,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -671,6 +672,20 @@ enum MockHub {
         ]
         """
     }
+
+    /// j1's transcript: the compaction line, a jury of three (one dissent) with its verdict, then a
+    /// follow-up whose reply got a second opinion, the chat's last word (Continue with, Dismiss).
+    static let juryMessages = #"""
+    [{"id":"jy0","sessionId":"j1","seq":1,"role":"assistant","kind":"summary","content":[{"type":"text","text":"The owner runs the hub on a Proxmox LXC."}]},
+     {"id":"jy1","sessionId":"j1","seq":2,"role":"user","content":[{"type":"text","text":"Caddy or nginx in front of the hub?"}]},
+     {"id":"jy2","sessionId":"j1","seq":3,"role":"assistant","kind":"aside","group":"g1","author":"Juror 1","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"**Caddy.** It gets and renews certificates by itself, and the whole config is four lines."}]},
+     {"id":"jy3","sessionId":"j1","seq":4,"role":"assistant","kind":"aside","group":"g1","author":"Juror 2","model":"openai/gpt-5.5","content":[{"type":"text","text":"**Caddy.** WebSockets work with no extra headers, which the hub's live updates need."}]},
+     {"id":"jy4","sessionId":"j1","seq":5,"role":"assistant","kind":"aside","group":"g1","author":"Juror 3","model":"google/gemini-3-pro","content":[{"type":"text","text":"**nginx.** You already know it, and it is faster under heavy load."}]},
+     {"id":"jy5","sessionId":"j1","seq":6,"role":"assistant","group":"g1","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"**Use Caddy.** Two of three jurors pick it for automatic certificates and WebSockets with no extra setup.\n\nnginx only wins at loads this hub never sees."}]},
+     {"id":"jy6","sessionId":"j1","seq":7,"role":"user","content":[{"type":"text","text":"Does Caddy need anything for Cloudflare in front?"}]},
+     {"id":"jy7","sessionId":"j1","seq":8,"role":"assistant","model":"anthropic/claude-opus-5-5","content":[{"type":"text","text":"Set `trusted_proxies cloudflare` so the hub sees real client addresses."}]},
+     {"id":"jy8","sessionId":"j1","seq":9,"role":"assistant","kind":"aside","model":"openai/gpt-5.5","meta":{"reviewer":"openai/gpt-5.5"},"content":[{"type":"text","text":"Right, and also turn off Caddy's own TLS on that site if Cloudflare ends TLS, or use a Cloudflare origin certificate."}]}]
+    """#
 
     /// The live meeting mt0's answers (messages ma1, ma2 in session smt).
     static let meetingMessages = #"""

@@ -13,6 +13,7 @@ struct ChatView: View {
     /// A Side by side column: its own bar with this Remove, in place of the navigation bar's items.
     var remove: (() -> Void)? = nil
     @State private var position = ScrollPosition(edge: .bottom)
+    private static let endId = "transcript-end"
     /// Rename and Delete of the session menu, and why an action failed.
     @State private var sheets = SessionSheets()
     @State private var facts = false
@@ -56,10 +57,10 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity)
                         .onAppear { Task { await older() } }
                 }
-                ForEach(t.messages) { msg in
-                    MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
-                                sender: SharedChats.senderName(msg, meId: hub.me?.id, owner: owner),
-                                actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
+                // a jury or debate run gathers at its first message (web MessageList units)
+                ForEach(JuryGroup.units(t.messages, debateSession: session?.mode == .debate)) { u in
+                    unitRow(u, t: t, session: session, busy: busy, work: work, fan: fan, owner: owner,
+                            ends: ends, lastEnd: lastEnd, lastUser: lastUser)
                 }
                 // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
                 if let o = chat.outgoing { OutgoingBubble(outgoing: o).transition(reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity)) }
@@ -75,6 +76,8 @@ struct ChatView: View {
                 }
                 // what the session does now (Android SessionLiveLine); a chat has no tools, so it is for sessions
                 if session.map({ !$0.isChat }) ?? false { LiveLine(session: session, transcript: t).id("live-line") }
+                // the end, a row to scroll to: the stack's spacing above it is the bottom margin
+                Color.clear.frame(height: 0).id(Self.endId)
               }
               // a fixed column: a wide code line or table must not widen it past the margins.
               // Plain frames, not containerRelativeFrame: that collapsed the ScrollView to 0 pt
@@ -86,7 +89,7 @@ struct ChatView: View {
             }
             .scrollTargetLayout()
             .modifier(TypeSteps(steps: AppearanceWords.textSteps(textSize)))
-            .padding(.vertical, 20)
+            .padding(.top, 20)
             .animation(Motion.of(Motion.ease, reduce: reduce), value: chat.outgoing != nil)
         }
         // a diff's lines take comments into this chat's tray
@@ -177,6 +180,13 @@ struct ChatView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     position.scrollTo(id: id, anchor: .center)
                 }
+            } else if Self.pinned {
+                // the first bottom offset uses the lazy rows' estimates, and the strips over the box
+                // (tasks, comments) arrive later: it ran past the end and left blank space above the
+                // box (a blank screen on iPhone). Settle once on the real end.
+                // an id, not the bottom edge: the position already equals .bottom, so that is not applied
+                try? await Task.sleep(for: .milliseconds(700))
+                position.scrollTo(id: Self.endId, anchor: .bottom)
             }
             #if DEBUG
             // CI screenshots: `-openFacts` opens the conversation sheet
@@ -281,6 +291,30 @@ struct ChatView: View {
         }
         .accessibilityLabel("Session actions")
         .accessibilityIdentifier("session-menu")
+    }
+
+    /// One transcript unit: a jury or debate run, a second opinion, the compaction line, or a message.
+    @ViewBuilder
+    private func unitRow(_ u: JuryGroup.Unit, t: Transcript, session: Session?, busy: Bool, work: [String: [Work.Piece]], fan: FanContext,
+                         owner: String?, ends: Set<String>, lastEnd: String?, lastUser: String?) -> some View {
+        let msg = u.message
+        if let g = u.group {
+            if g.debate {
+                DebateGroupView(group: g, session: session, running: busy)
+            } else {
+                JuryGroupView(group: g, session: session, running: busy, client: chat.client)
+            }
+        } else if msg.kind == .aside {
+            // Continue with and Dismiss only while it is the chat's last word (web `pending`)
+            AsideView(message: msg, session: session, pending: !busy && t.messages.last?.id == msg.id, hub: hub)
+        } else if msg.kind == .summary {
+            Text("Earlier messages were compacted into a summary.")
+                .font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
+        } else {
+            MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
+                        sender: SharedChats.senderName(msg, meId: hub.me?.id, owner: owner),
+                        actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy))
+        }
     }
 
     private func fanContext(_ t: Transcript, busy: Bool) -> FanContext {
