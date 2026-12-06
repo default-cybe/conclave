@@ -84,6 +84,11 @@ extension ConclaveClient {
         return try await send("POST", ["api", "sessions", id, "next-model"], JSONValue.object(body))
     }
 
+    /// "Retry with another model" after a provider error: no rewind and no replay of finished calls.
+    public func retryProvider(_ id: String, messageId: String, model: String) async throws -> NextModelResult {
+        try await send("POST", ["api", "sessions", id, "retry-provider"], JSONValue.object(["messageId": .string(messageId), "model": .string(model)]))
+    }
+
     public func approvals() async throws -> [ApprovalRequest] { try await get(["api", "approvals"]) }
 
     public func resolveApproval(_ id: String, _ response: ApprovalResponse) async throws {

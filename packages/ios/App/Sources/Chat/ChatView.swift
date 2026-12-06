@@ -54,6 +54,10 @@ struct ChatView: View {
                 ForEach(t.questions) { q in
                     QuestionCard(request: q, viewing: chat.sessionId) { await chat.answer(q, $0) }.rise(delay: 0.04)
                 }
+                // why the turn stopped, with its next step (web StopCardView)
+                if let session, !busy, chat.loaded, let card = StopCard.of(session, t.messages, clock: Self.clock) {
+                    StopCardView(card: card, hub: hub, chat: chat, session: session)
+                }
                 // what the session does now (Android SessionLiveLine); a chat has no tools, so it is for sessions
                 if session.map({ !$0.isChat }) ?? false { LiveLine(session: session, transcript: t).id("live-line") }
               }
@@ -180,6 +184,10 @@ struct ChatView: View {
         }
     }
 
+    private static func clock(_ ms: Int64) -> String {
+        Date(timeIntervalSince1970: TimeInterval(ms) / 1000).formatted(date: .omitted, time: .shortened)
+    }
+
     #if DEBUG
     private static var scrollTarget: String? {
         let args = ProcessInfo.processInfo.arguments
@@ -200,6 +208,8 @@ struct ChatView: View {
         if SessionActions.isOwn(msg) {
             a.edit = { editing = msg }
             if !busy, msg.id == lastUser { a.retry = retry(msg) }
+        } else if msg.kind == .notice, let opened {
+            a.open = { opened($0) }
         } else if msg.role == .assistant, msg.kind == .normal {
             a.row = ends.contains(msg.id) && !(busy && msg.id == lastEnd)
             a.turnText = { [chat] in SessionActions.turnText(chat.transcript.messages, end: msg) }
@@ -226,6 +236,8 @@ struct MessageActions {
     var retry: (() -> Void)?
     var edit: (() -> Void)?
     var fork: (() -> Void)?
+    /// A background task's session, from its report row.
+    var open: ((String) -> Void)?
 }
 
 @MainActor private func copy(_ text: String) {
@@ -244,7 +256,11 @@ private struct MessageView: View {
 
     var body: some View {
         if message.kind == .notice {
-            Text(message.content.plainText).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
+            if let r = AgentResults.forNotice(transcript.messages, message) {
+                AgentResultRow(result: r, open: actions.open)
+            } else {
+                Text(message.content.plainText).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
+            }
         } else if message.role == .user {
             let text = message.content.compactMap { b -> String? in if case .text(let s) = b, !b.isReminder { s } else { nil } }.joined(separator: "\n")
             let images = message.content.compactMap { b -> MediaBlock? in if case .image(let m) = b { m } else { nil } }
@@ -458,6 +474,50 @@ struct Fold<Content: View>: View {
     }
 }
 
+/// An edit as a unified diff (Android DiffView): added and removed lines on a tinted row, only the
+/// sign in green or red. 200 lines, then "Show all".
+struct DiffView: View {
+    let lines: [DiffLine]
+    @State private var all = false
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let shown = all ? lines : Array(lines.prefix(200))
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal) {
+                // the tint spans the box: every row as wide as the widest, and at least the box
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, l in row(l) }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+            .accessibilityIdentifier("diff")
+            if !all && lines.count > 200 {
+                Button("Show all \(lines.count) lines") { all = true }.font(.sans(13)).foregroundStyle(Tone.signal)
+            }
+        }
+    }
+
+    private func row(_ l: DiffLine) -> some View {
+        let sign: Color? = l.kind == .add ? Tone.ok : l.kind == .del ? Tone.fault : nil
+        let fg = l.kind == .hunk || l.kind == .meta ? Tone.fg3 : Tone.fg
+        var text = AttributedString(l.text.isEmpty ? " " : l.text)
+        if let sign, let first = text.characters.indices.first {
+            text[first..<text.characters.index(after: first)].foregroundColor = sign
+        }
+        return Text(text)
+            .font(.mono(12.5))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 10)
+            .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
+            .background(sign?.opacity(0.11) ?? Color.clear)
+    }
+}
+
 private struct ToolFold: View {
     let use: ToolUseBlock
     let result: ToolResultBlock?
@@ -476,6 +536,9 @@ private struct ToolFold: View {
                         Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
                     }
                     CodeBlockView(language: "bash", text: cmd)
+                } else if Diffs.isEditTool(use.name), let lines = Diffs.forTool(use, result) {
+                    if let path = use.input["file_path"]?.string { Text(path).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1).truncationMode(.head) }
+                    DiffView(lines: lines)
                 } else if let path = use.input["file_path"]?.string ?? use.input["path"]?.string, use.name == "Read" || use.name == "Write" || use.name == "Edit" {
                     CodeBlockView(language: use.name, text: path)
                 } else if let pattern = use.input["pattern"]?.string {

@@ -479,11 +479,15 @@ enum MockHub {
            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls packages/ios"}},
            {"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"packages/android/app/src/main/kotlin/dev/conclave/app/ui/panel/SidePanel.kt"}},
            {"type":"tool_use","id":"t3","name":"Grep","input":{"pattern":"TranscriptReducer","path":"packages/ios"}},
+           {"type":"tool_use","id":"t4","name":"Edit","input":{"file_path":"packages/ios/App/Sources/Chat/ChatView.swift","old_string":"ForEach(blocks) { ToolFold($0) }","new_string":"ForEach(pieces) { piece in\\n    row(piece)\\n}"}},
            {"type":"tool_use","id":"t9","name":"ShareFile","input":{"path":"ipad-plan.pdf"}},
            {"type":"text","text":"\(answer)"}]},
          {"id":"m3","sessionId":"s1","seq":3,"role":"user","content":[{"type":"tool_result","toolUseId":"t1","content":"\(longListing)"},{"type":"tool_result","toolUseId":"t2","content":"620 lines"},{"type":"tool_result","toolUseId":"t3","content":"4 files"},
+           {"type":"tool_result","toolUseId":"t4","content":"The file was updated.","meta":{"diff":"@@ -266,4 +266,6 @@ struct MessageView\\n         VStack(alignment: .leading, spacing: 10) {\\n-            ForEach(blocks) { ToolFold($0) }\\n+            ForEach(pieces) { piece in\\n+                row(piece)\\n+            }\\n             if actions.row { turnRow }\\n"}},
            {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}}]},
-         {"id":"m4","sessionId":"s1","seq":4,"role":"user","content":[{"type":"text","text":"Here is the icon colour."},{"type":"image","mediaType":"image/png","data":"\(png)"}]}
+         {"id":"m4","sessionId":"s1","seq":4,"role":"user","content":[{"type":"text","text":"Here is the icon colour."},{"type":"image","mediaType":"image/png","data":"\(png)"}]},
+         {"id":"m5","sessionId":"s1","seq":5,"role":"assistant","kind":"notice","content":[{"type":"text","text":"Background task finished: check the icon contrast."}],"meta":{"kind":"agent-result","agentResult":{"type":"subagent","id":"s2","label":"check the icon contrast","agent":"coder","state":"completed"}}},
+         {"id":"m6","sessionId":"s1","seq":6,"role":"user","content":[{"type":"text","text":"<system-reminder>\\n<subagent_result session=\\"s2\\" agent=\\"coder\\" state=\\"completed\\" description=\\"check the icon contrast\\">\\nThe purple on dark is **7.1:1**, fine for text. On light it is 4.8:1, so keep it for marks only.\\n</subagent_result>\\n</system-reminder>"}]}
         ]
         """
     }

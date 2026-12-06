@@ -37,8 +37,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPickerLight() throws { try picker("light") }
     @MainActor func testPickerDark() throws { try picker("dark") }
 
-    /// The chat from its first message: your bubble, the thought, the tool folds (the second one
-    /// open), the code block and the table (iPad landscape).
+    /// The chat from its first message: your bubble, the work row open to its steps, the code block
+    /// and the table (iPad landscape).
     @MainActor func testTopLight() throws { try top("light") }
     @MainActor func testTopDark() throws { try top("dark") }
 
@@ -47,9 +47,26 @@ final class ScreenshotTests: XCTestCase {
         let dir = try folder()
         guard prefix == "ipad", list("SHOT_APPEARANCES", "light,dark").contains(appearance) else { throw XCTSkip("not asked for") }
         try shoot(dir, "\(prefix)-top-\(appearance)", "landscape", appearance, ["-mockHub", "-openChat", "s1", "-scrollTop"]) { app in
-            // folds: the thought, then the tools; open the first tool
-            let fold = app.buttons.matching(identifier: "fold").element(boundBy: 1)
+            // the thought and the calls are one work row; open it
+            let fold = app.buttons.matching(identifier: "fold").element(boundBy: 0)
             if fold.waitForExistence(timeout: 12) { sleep(1); fold.tap() }
+            return app.staticTexts["The plan"]
+        }
+    }
+
+    /// An Edit call open inside the work row: the path and the red and green lines (iPad landscape).
+    @MainActor func testDiffLight() throws { try diff("light") }
+    @MainActor func testDiffDark() throws { try diff("dark") }
+
+    @MainActor
+    private func diff(_ appearance: String) throws {
+        let dir = try folder()
+        guard prefix == "ipad", list("SHOT_APPEARANCES", "light,dark").contains(appearance) else { throw XCTSkip("not asked for") }
+        try shoot(dir, "\(prefix)-diff-\(appearance)", "landscape", appearance, ["-mockHub", "-openChat", "s1", "-scrollTop"]) { app in
+            let group = app.buttons.matching(identifier: "fold").element(boundBy: 0)
+            if group.waitForExistence(timeout: 12) { sleep(1); group.tap() }
+            let edit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit '")).firstMatch
+            if edit.waitForExistence(timeout: 5) { edit.tap(); sleep(1) }
             return app.staticTexts["The plan"]
         }
     }
@@ -85,6 +102,17 @@ final class ScreenshotTests: XCTestCase {
     /// The Inbox on Results: what finished or failed today (the mock's sessions are hours old, so which
     /// rows are "today" depends on the clock; the wait is on the filter).
     @MainActor func testInboxEarlierLight() throws { try page("inboxearlier", "light", ["-openPage", "inbox", "-inboxFilter", "results"]) { $0.buttons["Results"].firstMatch } }
+    /// A session at its usage limit: the stop card with its resume time and Switch model.
+    @MainActor func testStopCardLight() throws { try page("stopcard", "light", ["-openChat", "s15"]) { $0.staticTexts["Usage limit"] } }
+    @MainActor func testStopCardDark() throws { try page("stopcard", "dark", ["-openChat", "s15"]) { $0.staticTexts["Usage limit"] } }
+    /// A subagent's report row open at the chat's end: the report and Open session.
+    @MainActor func testAgentResultLight() throws {
+        try page("agentresult", "light", ["-openChat", "s1"]) { app in
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Message from subagent'")).firstMatch
+            if row.waitForExistence(timeout: 12) { sleep(1); row.tap(); sleep(1) }
+            return app.buttons["Open session"]
+        }
+    }
     @MainActor func testDevicesLight() throws { try page("devices", "light", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
     @MainActor func testDevicesDark() throws { try page("devices", "dark", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
     @MainActor func testPairLight() throws { try pair("light") }
