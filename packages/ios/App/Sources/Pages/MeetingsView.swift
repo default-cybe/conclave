@@ -160,8 +160,11 @@ private struct MeetingSheet: View {
 }
 
 /// New meeting: a title, what it is for, and when; without a time the hub prepares it now.
-private struct NewMeetingSheet: View {
+/// The session menu's Schedule a meeting here fills in the session's device and folder.
+struct NewMeetingSheet: View {
     let hub: HubModel
+    var device: String? = nil
+    var cwd: String? = nil
     let created: () -> Void
     @State private var title = ""
     @State private var agenda = ""
@@ -181,6 +184,9 @@ private struct NewMeetingSheet: View {
                     DatePicker("Starts", selection: $at, in: Date()...)
                     Stepper("\(minutes) minutes", value: $minutes, in: 15...240, step: 15)
                 }
+                if let cwd, !cwd.isEmpty {
+                    LabeledContent("Folder", value: MeetingWords.folderName(cwd))
+                }
                 if let error { Text(error).foregroundStyle(Tone.fault) }
             }
             .navigationTitle("New meeting").navigationBarTitleDisplayMode(.inline)
@@ -196,7 +202,7 @@ private struct NewMeetingSheet: View {
 
     private func create() async {
         do {
-            _ = try await hub.client.createMeeting(title: title.trimmingCharacters(in: .whitespaces), agenda: agenda, device: nil, cwd: nil,
+            _ = try await hub.client.createMeeting(title: title.trimmingCharacters(in: .whitespaces), agenda: agenda, device: device, cwd: cwd,
                                                    scheduledAt: scheduled ? Int64(at.timeIntervalSince1970 * 1000) : nil, durationMin: scheduled ? minutes : nil)
             created()
             dismiss()

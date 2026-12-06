@@ -66,6 +66,10 @@ enum MockHub {
                 return (200, #"{"tokens":182000,"threshold":100000,"full":{"tokens":182000,"onceUsd":0.91,"paybackReplies":null},"brief":{"tokens":24000,"onceUsd":0.12,"paybackReplies":2},"askUsd":0.3,"confirm":true,"suggestBrief":true,"priced":true}"#)
             }
             if p.count == 4, p[3] == "second-opinion" { return (200, #"{"ok":true}"#) }
+            // Move to hub: what it would copy
+            if p.count == 4, p[3] == "hub-copy", method == "GET" {
+                return (200, #"{"device":"d1","deviceName":"MacBook","path":"~/work/conclave","target":"/srv/conclave-projects/macbook/conclave","bytes":1288490188,"files":48113,"freeBytes":90000000000,"fits":true,"line":"1.2 GB, 48,113 files to /srv/conclave-projects/macbook/conclave"}"#)
+            }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -187,6 +191,10 @@ enum MockHub {
             return (200, #"{"chosen":"auto","active":"brave","providers":[{"id":"tavily","name":"Tavily","free":"1,000 API credits a month, about 1,000 searches. No card.","card":false,"needs":"key","steps":[{"text":"Sign up at tavily.com","url":"https://tavily.com"},{"text":"Copy the API key from the dashboard"}],"keySet":false,"keys":[]},{"id":"brave","name":"Brave Search","free":"About 1,000 searches a month on the free credit. A card is needed.","card":true,"needs":"key","steps":[{"text":"Sign up at api-dashboard.search.brave.com","url":"https://api-dashboard.search.brave.com"},{"text":"Subscribe to the Free plan, then create a key"}],"keySet":true,"keyFrom":"hub","keys":[{"label":"personal","last4":"a1b2","status":"working"},{"label":"lab","last4":"9f0c","status":"credit","until":1767225600000}]},{"id":"searxng","name":"SearXNG","free":"Free, on your own server.","card":null,"needs":"url","steps":[{"text":"Run SearXNG with JSON output on"}],"keySet":false,"keys":[]}]}"#)
         }
         if path == "/api/maps/test" { return (200, #"{"provider":"google","ok":false,"steps":[{"api":"places","name":"Places API (New)","ok":true,"message":"Works. Found 3 cafes."},{"api":"timezone","name":"Time Zone API","ok":false,"message":"Not enabled for this key. Enable it in the console."}]}"#) }
+        // Send to friend's review: two values taken out, one kept back
+        if path == "/api/shares/preview" {
+            return (200, #"{"sessionId":"s1","kind":"chat","title":"Native iPad client plan","messages":24,"total":24,"sessions":1,"report":{},"items":[{"id":"r1","rule":"path","original":"/home/kai/work/conclave"},{"id":"r2","rule":"email","original":"kai@dymnitguys.com"}],"bytes":48000,"warnings":[]}"#)
+        }
         if path == "/api/shares/received" {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             return (200, #"[{"id":"rs1","shareId":"x1","friendId":"f1","friendName":"Sam","kind":"session","title":"Fix flaky auth test","note":"The retry is the bit I am unsure about.","revision":1,"updateWaiting":false,"summary":{"messages":42,"sessions":1,"code":{"kind":"diff","files":12},"bytes":120000},"line":"","state":"offered","receivedAt":\#(now - 3_600_000),"expiresAt":\#(now + 2_505_600_000)},{"id":"rs2","shareId":"x2","friendId":"f1","friendName":"Sam","kind":"chat","title":"Lisbon food list","revision":1,"updateWaiting":false,"summary":{"messages":8,"sessions":1,"bytes":9000},"line":"","state":"accepted","receivedAt":\#(now - 432_000_000)}]"#)

@@ -22,6 +22,8 @@ public enum EngineEvent: Sendable, Hashable {
     case sessionQueue(sessionId: String, queue: [QueuedMessage])
     case notice(Notice)
     case taskDeleted(taskId: String)
+    /// Move to hub or Move back, as it copies.
+    case hubCopyProgress(HubCopyProgress)
     case other(type: String)
 
     /// The session an event belongs to, for routing; nil for hub-wide events.
@@ -37,6 +39,7 @@ public enum EngineEvent: Sendable, Hashable {
         case .questionAsked(let q): q.sessionId
         case .approvalResolved(_, let id), .questionAnswered(_, let id): id.isEmpty ? nil : id
         case .notice(let n): n.sessionId
+        case .hubCopyProgress(let p): p.sessionId
         case .taskDeleted, .other: nil
         }
     }
@@ -169,6 +172,7 @@ public enum Frame: Sendable, Hashable {
         case "session.queue": return .sessionQueue(sessionId: try need(f.sessionId), queue: f.queue ?? [])
         case "notice": return .notice(try need(f.notice))
         case "task.deleted": return .taskDeleted(taskId: try need(f.taskId))
+        case "hubcopy.progress": return .hubCopyProgress(try d.decode(HubCopyProgress.self, from: data))
         default: return .other(type: type)
         }
     }

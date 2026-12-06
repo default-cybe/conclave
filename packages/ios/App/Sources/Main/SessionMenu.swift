@@ -48,6 +48,22 @@ struct SessionMenu: View {
         Button("Fork", systemImage: "arrow.triangle.branch") {
             Task { if let id = await sheets.fork(session.id, hub: hub) { opened(id) } }
         }
+        let groups = ModelPicks.groups(hub.models)
+        if !groups.isEmpty {
+            // another model reviews the last reply and the changes, in this chat (web Second opinion…)
+            Menu {
+                Section("Ask for a second opinion on the last reply from") {
+                    ForEach(groups, id: \.key) { g in
+                        Menu(g.name) {
+                            ForEach(g.rows, id: \.ref) { r in
+                                Button(r.label) { Task { await sheets.secondOpinion(session.id, r.ref, hub: hub) } }.disabled(r.model.unavailable != nil)
+                            }
+                        }
+                    }
+                }
+            } label: { Label("Second opinion…", systemImage: "person.2") }
+        }
+        Button("Add a note", systemImage: "note.text.badge.plus") { sheets.addingNote = true }
         // v0.4.112: Compact, Checkpoints and Share as Markdown, as the web menu and Android's session sheet
         if session.status == .idle || session.status == .error {
             Button("Compact", systemImage: "arrow.down.right.and.arrow.up.left") { Task { await sheets.compact(session.id, hub: hub) } }
@@ -57,9 +73,24 @@ struct SessionMenu: View {
         } else {
             Button("Move to Code", systemImage: "chevron.left.forwardslash.chevron.right") { sheets.moveToCode(session, then: opened) }
         }
+        // meetings start from the Meetings page; this fills in the device and folder (web scheduleHere)
+        if hub.me?.modeOn("meetings") != false, SessionMenuRules.canScheduleHere(session) {
+            Button("Schedule a meeting here…", systemImage: "calendar.badge.plus") { sheets.meetingFor = session }
+        }
+        // a hub copy is the owner's (route policy admin): a member never sees it
+        if !session.isChat, hub.me?.role != "member" {
+            Section {
+                Button("Move to hub (copy folder)", systemImage: "externaldrive.badge.plus") { sheets.hubCopy = HubCopyAsk(session: session, back: false) }
+                if session.device == "local", let rec = HubCopyRecord.of(session) {
+                    Button("Move back to \(rec.deviceName ?? "the device")", systemImage: "arrow.uturn.backward") { sheets.hubCopy = HubCopyAsk(session: session, back: true) }
+                }
+            }
+        }
         Button("Share as Markdown", systemImage: "square.and.arrow.up") { Task { await sheets.export(session.id, hub: hub) } }
         Button("Share as JSON", systemImage: "curlybraces") { Task { await sheets.export(session.id, hub: hub, format: "json") } }
-        let groups = ModelPicks.groups(hub.models)
+        if SessionMenuRules.canSend(session) {
+            Button("Send to friend…", systemImage: "paperplane") { sheets.sending = session }
+        }
         if !groups.isEmpty {
             // the composer's ModelMenu reads the list; a pick is the chat's default from now on, as there
             Menu {
@@ -124,6 +155,14 @@ final class SessionSheets {
     var exported: ExportedText?
     /// The chat Move to Code is open for.
     var moving: Session?
+    var addingNote = false
+    var noteText = ""
+    /// Schedule a meeting here: the session whose device and folder the form starts with.
+    var meetingFor: Session?
+    /// Move to hub or Move back, open for a session.
+    var hubCopy: HubCopyAsk?
+    /// Send to friend, open for a session.
+    var sending: Session?
     @ObservationIgnored private var afterDelete: ((String?) -> Void)?
     @ObservationIgnored var afterMove: ((String?) -> Void)?
 
@@ -255,6 +294,23 @@ final class SessionSheets {
         }
     }
 
+    func secondOpinion(_ id: String, _ model: String, hub: HubModel) async {
+        do {
+            try await hub.client.secondOpinion(id, reviewer: model, includeDiff: true)
+            notice = "Asked \(ModelRefs.displayName(model)) for a second opinion."
+        } catch {
+            self.error = Self.words(error)
+        }
+    }
+
+    /// A note in the notes strip of every chat: a task with the note label (web addNote).
+    func addNote(hub: HubModel) async {
+        let title = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        noteText = ""
+        guard !title.isEmpty else { return }
+        do { _ = try await hub.client.createTask(TaskInput(title: title, status: .todo, labels: [Notes.label])) } catch { self.error = Self.words(error) }
+    }
+
     func stop(_ id: String, hub: HubModel) async {
         do { try await hub.client.abort(id) } catch { self.error = Self.words(error) }
     }
@@ -357,6 +413,14 @@ private struct SessionActionSheets: ViewModifier {
             .sheet(item: $sheets.moving) { s in
                 MoveToCodeSheet(hub: hub, chat: s) { id in sheets.afterMove?(id) }
             }
+            .alert("Add a note", isPresented: $sheets.addingNote) {
+                TextField("Call the bank", text: $sheets.noteText)
+                Button("Add") { Task { await sheets.addNote(hub: hub) } }
+                Button("Cancel", role: .cancel) { sheets.noteText = "" }
+            } message: { Text("Shown at the top of every chat.") }
+            .sheet(item: $sheets.meetingFor) { s in NewMeetingSheet(hub: hub, device: s.device, cwd: s.cwd) {} }
+            .sheet(item: $sheets.hubCopy) { a in HubCopySheet(hub: hub, session: a.session, back: a.back) }
+            .sheet(item: $sheets.sending) { s in SendToFriendSheet(hub: hub, session: s) }
             .alert("That did not work", isPresented: $sheets.errorShown) {
                 Button("OK", role: .cancel) {}
             } message: {

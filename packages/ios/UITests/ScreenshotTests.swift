@@ -465,6 +465,22 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPrivacyDark() throws { try settingsAt("privacy", "dark", "Lock with Face ID") }
     @MainActor func testMoveToCodeLight() throws { try moveToCode("light") }
     @MainActor func testMoveToCodeDark() throws { try moveToCode("dark") }
+    @MainActor func testSendFriendLight() throws { try sendFriend("light") }
+    @MainActor func testSendFriendDark() throws { try sendFriend("dark") }
+    /// Move to hub from s2's menu: what it copies, where, and the size line.
+    @MainActor func testHubCopyLight() throws { try page("hubcopy", "light", ["-openChat", "s2", "-openHubCopy"]) { $0.buttons["Copy and move"] } }
+
+    /// Send to friend: Sam picked, then the review with what was taken out.
+    @MainActor
+    private func sendFriend(_ appearance: String) throws {
+        try page("sendfriend", appearance, ["-openChat", "s1", "-openSend"]) { app in
+            let sam = Self.text(app, "Sam's hub")
+            if sam.waitForExistence(timeout: 12) { sleep(1); sam.tap() }
+            let next = app.buttons["Next"]
+            if next.waitForExistence(timeout: 4) { next.tap() }
+            return Self.text(app, "Taken out")
+        }
+    }
 
     /// Settings scrolled until `text` is on screen.
     @MainActor

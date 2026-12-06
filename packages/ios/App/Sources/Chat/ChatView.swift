@@ -134,10 +134,17 @@ struct ChatView: View {
             }
             ToolbarItem(placement: .principal) {
                 // a tap on the title opens the conversation's facts (Android ConversationSheet)
-                Button { facts = session != nil } label: {
-                    Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                VStack(spacing: 0) {
+                    Button { facts = session != nil } label: {
+                        Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                    }
+                    .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
+                    // delegated work names its caller, "from Capstone chat", a tap opens it (web delegated.tsx FromLink)
+                    if let session, Delegated.underParent(session), let pid = session.parentId, let words = Delegated.from(hub.session(pid)), let opened {
+                        Button(words) { opened(pid) }.buttonStyle(.plain).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                            .accessibilityIdentifier("chat-from")
+                    }
                 }
-                .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
             }
             if let session {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -180,6 +187,11 @@ struct ChatView: View {
             #if DEBUG
             // CI screenshots: `-openFacts` opens the conversation sheet
             if ProcessInfo.processInfo.arguments.contains("-openFacts") { facts = true }
+            // CI screenshots: the session menu's Send to friend and Move to hub sheets (a long menu scrolls them out of reach)
+            if let s = hub.session(chat.sessionId) {
+                if ProcessInfo.processInfo.arguments.contains("-openSend") { sheets.sending = s }
+                if ProcessInfo.processInfo.arguments.contains("-openHubCopy") { sheets.hubCopy = HubCopyAsk(session: s, back: false) }
+            }
             // CI screenshots: `-scrollTop` reads the chat from its first message
             if ProcessInfo.processInfo.arguments.contains("-scrollTop") {
                 try? await Task.sleep(for: .milliseconds(400))

@@ -112,8 +112,11 @@ extension ConclaveClient {
     }
 
     /// One answer from `reviewer` on the conversation, without switching (Ask once).
-    public func secondOpinion(_ id: String, reviewer: String) async throws {
-        try await sendUnit("POST", ["api", "sessions", id, "second-opinion"], JSONValue.object(["reviewer": .string(reviewer), "includeTranscript": .bool(true)]))
+    /// `includeDiff`: the menu's Second opinion also sends the session's changes (web ChatView SessionMenu).
+    public func secondOpinion(_ id: String, reviewer: String, includeDiff: Bool = false) async throws {
+        var body: JSONObject = ["reviewer": .string(reviewer), "includeTranscript": .bool(true)]
+        if includeDiff { body["includeDiff"] = .bool(true) }
+        try await sendUnit("POST", ["api", "sessions", id, "second-opinion"], JSONValue.object(body))
     }
 
     public func approvals() async throws -> [ApprovalRequest] { try await get(["api", "approvals"]) }

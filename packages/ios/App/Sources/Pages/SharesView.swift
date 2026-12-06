@@ -29,7 +29,7 @@ struct SharesView: View {
                     ForEach(inbox) { s in receivedRow(s, now) }
                 }
                 let out = ShareWords.sentOrder(sent)
-                CardSection(title: "Sent", note: out.isEmpty ? "You have not sent a share. Send one from the web, a chat's menu, Send to friend." : nil) {
+                CardSection(title: "Sent", note: out.isEmpty ? "You have not sent a share. Send one from a chat's menu, Send to friend." : nil) {
                     ForEach(out) { s in sentRow(s) }
                 }
             } else if error == nil {

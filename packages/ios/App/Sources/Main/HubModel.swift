@@ -28,6 +28,8 @@ final class HubModel {
     private(set) var memoryTick = 0
     /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
     private(set) var taskTick = 0
+    /// The latest hubcopy.progress per session: the Move to hub and Move back sheets show it.
+    private(set) var hubCopy: [String: HubCopyProgress] = [:]
     /// The hub's model list, read when a picker first opens.
     private(set) var models: [ModelGroup] = []
     /// GET /api/agents, read when a picker or the Agents page first needs it.
@@ -164,6 +166,8 @@ final class HubModel {
             taskTick += 1
         case .taskDeleted:
             taskTick += 1
+        case .hubCopyProgress(let p):
+            hubCopy[p.sessionId] = p
         case .other(let type) where type == "alert.raised" || type == "alert.cleared":
             Task { alerts = (try? await client.alerts()) ?? alerts }
         case .approvalResolved, .questionAnswered:
