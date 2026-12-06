@@ -183,6 +183,21 @@ export function sticks(s: Scroll, prev: number, near = 120): boolean {
   return s.top >= prev - 0.5 && gap < near;
 }
 
+/** Sends of this tab, by session: a transcript re-pins to the bottom on each (followSends). */
+const sends = new EventTarget();
+
+/** You sent in `sessionId` (a message, a queued one, an edit): its transcript jumps to the reply and follows it. */
+export function announceSent(sessionId: string): void {
+  sends.dispatchEvent(new CustomEvent('sent', { detail: sessionId }));
+}
+
+/** Calls `pin` on each send in `sessionId`. Returns the unsubscribe. */
+export function followSends(sessionId: string, pin: () => void): () => void {
+  const on = (e: Event) => (e as CustomEvent<string>).detail === sessionId && pin();
+  sends.addEventListener('sent', on);
+  return () => sends.removeEventListener('sent', on);
+}
+
 /**
  * While a session opens, before the first paint: grow until the latest
  * pieces fill two screens, or until a linked piece has a screen above and

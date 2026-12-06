@@ -9,8 +9,8 @@
  * A computer gets the spec's layout: a top bar, the node library (read
  * only, foldable from the top bar) at the left, the canvas with a faint dot grid and a minimap, the
  * inspector in its own column at the right (it never covers the canvas)
- * and Output, Logs and Queue under it. The app sidebar folds to its strip
- * while a file is open. A phone gets the canvas full screen under its bar,
+ * and Output, Logs and Queue under it. The app sidebar stays as the owner
+ * left it (only its own toggle folds it). A phone gets the canvas full screen under its bar,
  * with Nodes and Output as floating buttons that open sheets, and opens on
  * the running or failed block.
  *
@@ -26,7 +26,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearch } from 'wouter';
-import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Blocks, ChevronDown, ChevronRight } from 'lucide-react';
 import { nodeRuns, type CanvasQueuedRun, type CanvasQueueInput, type WorkflowArgFieldDto, type FlowBlockSpec, type FlowOp, type FlowRunView, type FlowView, type GraphEditField, type GraphNode, type WorkflowGraphView, type WorkflowRunDetail } from '@conclave/core/client';
 import { wireRefusal } from '@conclave/core/flows/ports';
 import { Button } from '@/components/ui/Button';
@@ -48,7 +48,6 @@ import { AGENT_POLL_MS, agentBusy, agentMessage, agentSessionOf, phoneRunButtons
 import { Tabs } from '@/components/ui/Tags';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { PhoneBar } from '@/components/PhoneFrame';
-import { useChatUi } from '@/features/conversation/state';
 import { setStartMode } from '@/features/home/start';
 import { api } from '@/lib/api';
 import { hhmm } from '@/lib/format';
@@ -668,17 +667,6 @@ interface ShellProps {
   logs: ReadonlyArray<readonly [string, string]>;
 }
 
-/** Full screen on a computer: the sidebar folds to its strip while a file is open, and comes back after. */
-function useFullScreen(phone: boolean) {
-  useEffect(() => {
-    if (phone) return;
-    const was = useChatUi.getState().railOpen;
-    // not saved (setRailOpen saves): a reload here must not fold the sidebar for good
-    useChatUi.setState({ railOpen: false });
-    return () => useChatUi.setState({ railOpen: was });
-  }, [phone]);
-}
-
 function Shell(p: ShellProps) {
   const phone = useIsMobile();
   // a computer opens with the running or failed node in the inspector; a phone with nothing over the canvas
@@ -696,7 +684,6 @@ function Shell(p: ShellProps) {
   const [building, setBuilding] = useState(false);
   const [sheet, setSheet] = useState<'library' | 'output' | 'agent'>();
   const [side, setSide] = useState<'inspector' | 'agent'>('inspector');
-  useFullScreen(phone);
   // Go to failed or running block: the canvas reports whether the target is off screen; each press asks it to pan there
   const [offScreen, setOffScreen] = useState(false);
   const [goAsk, setGoAsk] = useState(0);
@@ -869,9 +856,11 @@ function Shell(p: ShellProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-rule px-4">
-        <Tooltip content={lib ? 'Hide the nodes' : 'Show the nodes'} side="bottom">
-          <button type="button" aria-expanded={lib} aria-label={lib ? 'Hide the node library' : 'Show the node library'} onClick={() => (setLib(!lib), saveLibraryOpen(!lib))} className="-ml-1.5 grid size-7 shrink-0 place-items-center rounded-[var(--r-1)] text-fg-3 hov:bg-hover hov:text-fg">
-            {lib ? <PanelLeftClose className="size-4" strokeWidth={1.75} aria-hidden /> : <PanelLeftOpen className="size-4" strokeWidth={1.75} aria-hidden />}
+        {/* the block library's own toggle, with its own icon and word: the app sidebar's toggle stays in the sidebar */}
+        <Tooltip content={lib ? 'Hide the block library' : 'Show the block library'} side="bottom">
+          <button type="button" data-blocks-toggle="" aria-expanded={lib} aria-pressed={lib} onClick={() => (setLib(!lib), saveLibraryOpen(!lib))} className={cn('-ml-1.5 flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--r-1)] px-2 text-[13px] hov:bg-hover hov:text-fg', lib ? 'text-fg' : 'text-fg-3')}>
+            <Blocks className="size-4" strokeWidth={1.75} aria-hidden />
+            {lib ? 'Hide blocks' : 'Show blocks'}
           </button>
         </Tooltip>
         <FileMenu title={p.title} onRename={renaming.ask} />

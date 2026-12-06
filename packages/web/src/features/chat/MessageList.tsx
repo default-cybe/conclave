@@ -36,7 +36,7 @@ import { DebateGroup, JuryGroup, type GroupUnit } from './Group';
 import { revealOnMount, toolInfo } from './ToolRows';
 import { COMPOSE_EVENT, isContextOnly, isToolResultOnly, msgText, turnStartedAt, type ComposeDetail } from './util';
 import { api } from '@/lib/api';
-import { fillDirection, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
+import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
 
 export type Unit =
   | { kind: 'user'; key: string; message: Message }
@@ -152,6 +152,7 @@ export function MessageList({ session }: { session: Session }) {
   // the newest pieces are mounted: the live line and what waits on you follow them, and the log may stick to the bottom
   const tail = to === units.length;
   const view = useRef({ mine, count: units.length, tail });
+  const lastTop = useRef(0);
   useLayoutEffect(() => {
     view.current = { mine, count: units.length, tail };
   });
@@ -167,6 +168,22 @@ export function MessageList({ session }: { session: Session }) {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+  // a send pins the log again, wherever you had scrolled: the reply comes into view and is followed
+  const tailRef = useRef(tail);
+  tailRef.current = tail;
+  useEffect(
+    () =>
+      followSends(session.id, () => {
+        stick.current = true;
+        setAtBottom(true);
+        lastTop.current = 0;
+        // after a link to an early message the newest pieces may not be mounted: open at the end again
+        if (!tailRef.current) setWin(openWin(session.id, units, list, ''));
+        else if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session.id, units, list],
+  );
   // and while the log itself gets shorter, as the composer under it grows a line
   useEffect(() => {
     const el = scroller.current;
@@ -250,7 +267,6 @@ export function MessageList({ session }: { session: Session }) {
     }
   };
 
-  const lastTop = useRef(0);
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;

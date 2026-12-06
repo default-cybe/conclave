@@ -8,6 +8,7 @@ import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { attempt, loadMessages, sendQueued, toast, upsertSession, useHub } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
+import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
 import { timeGroup } from './units';
 
@@ -59,6 +60,7 @@ export async function sendToAssistant(out: Outgoing | { text: string }, opts: { 
   }
   const thread = home;
   keepSession(thread);
+  announceSent(thread.id);
   const sent = await attempt(() => api().send(thread.id, out));
   return sent ? thread : undefined;
 }
@@ -149,6 +151,8 @@ export async function sendTo(session: Session, out: Outgoing): Promise<boolean> 
   const running = session.status === 'running' || session.status === 'waiting_approval' || session.status === 'waiting_input';
   const known = (useHub.getState().messages[session.id] ?? []).map((m) => m.id);
   const attachments = out.attachments.length ? out.attachments : undefined;
+  // what you sent and the reply it starts come into view, even when you had scrolled up
+  announceSent(session.id);
   // while a reply runs it shows at once at the end, Queued, until its turn takes it (CHAT-AND-MOTION 2.11)
   // Just talk starts no turn, so it never waits behind one
   if (running && !out.justTalk) return !!(await sendQueued(session.id, { text: out.text, attachments, whenBusy: 'queue' }));
@@ -183,6 +187,7 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   if (session.status === 'running') await attempt(() => api().abort(session.id));
   // the message shows its new text at once, in place; the replies after it fade out together
   setPending(session.id, { ...pendingFor(out, list.map((m) => m.id)), key: from.id });
+  announceSent(session.id);
   setLeaving(after, true);
   await sleep(FADE_MS);
   patchPending(session.id, { hide: new Set(gone) });

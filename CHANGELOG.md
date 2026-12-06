@@ -9,8 +9,16 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Changed
+
+- Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
+- Updates from Jash: files open in a viewer made for their type. Markdown is rendered with a Rendered/Source switch, JSON is pretty-printed, CSV and TSV show as a table, and code and text files are highlighted by extension with line numbers, Wrap and Copy. Android renders markdown files with Show source, and opens a PDF shared as bytes in its viewer.
+- Updates from Jash: every code and text block has a Wrap button next to Copy. Prose (plain text, markdown, an email or a letter) wraps by default and code scrolls; the choice is remembered per kind (this browser, or DataStore on Android). Wrapped long strings break anywhere. On Android, tool output boxes have the Wrap button too.
+- Updates from Jash: opening a Canvas file no longer folds the app sidebar. The block library's toggle has its own icon and says "Show blocks" or "Hide blocks", so it no longer looks like the sidebar button.
+
 ### Fixed
 
+- Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
 - Updates from Jash: the model picker no longer cuts rows and headings flat at its edges. The list fades out toward a side that has more, the maker's heading stays on top while its models scroll under it, and the last row has room above the popover's corners. Android's model sheet gets the same soft edges and sticky headings.
 - Updates from Jash: Claude Haiku 4.5 shows once in the model picker. CLIProxyAPI lists it only as the dated claude-haiku-4-5-20251001, so it stood as a second "Haiku 4.5" row next to the API key's. A lone dated snapshot now counts as its model, and the plan is a route behind the row.
 

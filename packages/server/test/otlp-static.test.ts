@@ -105,6 +105,8 @@ describe('static web app', () => {
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe('no-cache');
     expect(res.headers.get('content-security-policy')).toContain("connect-src 'self' ws: wss:");
+    // the media viewer's PDF iframe loads from a blob: URL
+    expect(res.headers.get('content-security-policy')).toContain("frame-src 'self' blob:");
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
   });

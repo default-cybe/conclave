@@ -330,7 +330,11 @@ fun ChatScreen(
                                     vm.draft.value = ""
                                     vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
                                 }
-                                null -> vm.send()
+                                null -> {
+                                    vm.send()
+                                    // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
+                                    scope.launch { listState.animateScrollToItem(0) }
+                                }
                                 else -> vm.runCommand(draft)
                             }
                         },

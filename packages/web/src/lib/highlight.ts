@@ -45,6 +45,26 @@ export function highlight(code: string, lang?: string): string | null {
   return null;
 }
 
+/**
+ * Highlighted HTML cut into lines, each one whole: a span open at a line end
+ * (a comment or string over several lines) closes there and opens again on
+ * the next, so each line can sit in a row of its own next to its number.
+ */
+export function htmlLines(html: string): string[] {
+  const out: string[] = [];
+  const open: string[] = [];
+  for (const line of html.split('\n')) {
+    let s = open.join('') + line;
+    for (const m of line.matchAll(/<span[^>]*>|<\/span>/g)) {
+      if (m[0] === '</span>') open.pop();
+      else open.push(m[0]);
+    }
+    s += '</span>'.repeat(open.length);
+    out.push(s);
+  }
+  return out;
+}
+
 /** Language id from a file path: "src/auth.ts" -> "typescript". */
 export function langFromPath(path: string | undefined): string | undefined {
   const ext = path?.split('.').pop()?.toLowerCase();
