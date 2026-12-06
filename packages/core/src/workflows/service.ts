@@ -42,7 +42,9 @@ import { logger } from '../util/log';
 import { WorkflowStore, runDto, callDto, sha256, type CallRow, type RunRow } from './store';
 import { WorkflowRegistry, loadMeta, readScriptFile, summaryOf, type RegistryDeps } from './registry';
 import { LiveRun, SKIPPED_BY_OWNER } from './run';
-import { DEFAULTS, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
+import { DEFAULTS, LEGACY, LIMITS_MIGRATION_PREV, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
+import { adaptiveOn, routesOf } from '../limits/attached';
+import { priorityWeight } from '../limits/routes';
 import { resolveProfile, type StepState } from './agents';
 import { repoInfo, worktreeAction as runWorktreeAction, pruneWorktrees } from './worktrees';
 import { setWorkflows } from './attached';
@@ -182,13 +184,39 @@ export class WorkflowService {
     this.store = new WorkflowStore(engine.repos.db);
     const home = deps.home ?? engine.config.paths.home;
     this.registry = new WorkflowRegistry({ ...deps, home, claudeCodeCompat: () => !!engine.config.get().compat?.claudeCode });
-    const cfg = () => engine.config.get().workflows ?? {};
-    this.hubSemaphore = new Semaphore(cfg().hubMax ?? DEFAULTS.hubMax);
+    this.hubSemaphore = new Semaphore(this.hubLimit());
     // a new hubMax applies at once: a higher one starts calls that wait, a lower one holds new calls
-    this.offConfig = engine.config.onChange(() => this.hubSemaphore.setLimit(cfg().hubMax ?? DEFAULTS.hubMax));
-    this.providerSemaphores = new SemaphoreMap(() => cfg().perProvider ?? DEFAULTS.perProvider);
+    this.offConfig = engine.config.onChange(() => {
+      this.hubSemaphore.setLimit(this.hubLimit());
+      for (const run of this.live.values()) run.resizeRun();
+    });
+    this.providerSemaphores = new SemaphoreMap(() => this.legacyLimit('perProvider'));
     this.worktreeSemaphores = new SemaphoreMap(() => DEFAULTS.worktreesPerDevice);
+    // a run's priority (low, normal, high) weighs its share of a route (limits/routes.ts)
+    const routes = routesOf(engine);
+    if (routes) routes.weightOf = (key) => priorityWeight(this.live.get(key)?.row.meta?.priority);
     setWorkflows(engine, this);
+  }
+
+  /** workflows.adaptive is not false (#419). */
+  adaptive(): boolean {
+    return adaptiveOn(this.engine.config.get());
+  }
+
+  /**
+   * A fixed cap of 0.4.116 for the kill switch path: the owner's value within the
+   * old maximum, else the value the #419 migration cleared, else the old default.
+   */
+  legacyLimit(key: 'perProvider' | 'hubMax' | 'concurrency'): number {
+    const v = this.engine.config.get().workflows?.[key];
+    const prev = this.engine.repos.kv.get<Record<string, number | undefined>>(LIMITS_MIGRATION_PREV, {})?.[key];
+    const max = key === 'perProvider' ? LEGACY.perProviderMax : key === 'hubMax' ? LEGACY.hubMaxMax : LEGACY.maxConcurrency;
+    return Math.min(v ?? prev ?? LEGACY[key], max);
+  }
+
+  /** Live workflow agents across the hub: a guard with adaptive limits, the fixed hub cap without. */
+  hubLimit(): number {
+    return this.adaptive() ? (this.engine.config.get().workflows?.hubMax ?? DEFAULTS.hubMax) : this.legacyLimit('hubMax');
   }
 
   // ----- lifecycle -----

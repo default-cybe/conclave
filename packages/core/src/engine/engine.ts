@@ -103,6 +103,7 @@ import { noFolderLine, type FolderCheckDto } from '../machine/folder-check';
 import { checkMcpOff, mcpOff, sessionAllowsServerTool } from '../session/connectors';
 import { projectsOf } from '../projects/attached';
 import { workflowsOf } from '../workflows/attached';
+import { detachRoutes } from '../limits/attached';
 import { askOrigin } from './ask-origin';
 import { alertsOf } from '../alerts/attached';
 import { buildSystemPrompt, isClaudeModel, type PromptParts } from '../session/prompt';
@@ -2131,6 +2132,8 @@ export class Engine implements EngineApi {
     await this.deps.memoryConnections?.close().catch(() => {});
     await this.deps.mcp?.shutdown().catch(() => {});
     this.providers.dispose?.();
+    // learned route limits are written before the hub stops
+    detachRoutes(this);
   }
 
   // -------------------------------------------------------------------------

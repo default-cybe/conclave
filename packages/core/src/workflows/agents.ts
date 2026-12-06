@@ -31,6 +31,7 @@ import { assertOutputSchema, formatProblems, validateSchema, type Schema } from 
 import { extractJsonObject, STRUCTURED_OUTPUT_ATTEMPTS, structuredOutputNudge, structuredOutputTool, type StructuredOutputState } from '../tools/structured-output';
 import type { Tool } from '../tools/types';
 import { OWNER_ID } from '../people/context';
+import { overflowAtStart, sourceOf, tierCandidates, type ModelSource, type OverflowRecord } from '../limits/overflow';
 
 /**
  * The models a lib.panel or lib.judgePanel spreads its voters over, round
@@ -43,6 +44,7 @@ import { OWNER_ID } from '../people/context';
  * run as before, on the tier word.
  */
 export async function panelModels(engine: Engine, parentSessionId: string | undefined, tier: unknown, pinned?: unknown): Promise<string[]> {
+  if (!(Array.isArray(pinned) && pinned.length)) return tierCandidates(engine, parentSessionId, tier);
   const parent = parentSessionId ? engine.getSession(parentSessionId) : undefined;
   if (!parent || modelPin(engine, parent)) return [];
   const acct = engine.accountOf(parent);
@@ -53,22 +55,7 @@ export async function panelModels(engine: Engine, parentSessionId: string | unde
   };
   const seen = new Set<string>();
   const fresh = (ref: string) => !seen.has(base(ref)) && !!seen.add(base(ref));
-  if (Array.isArray(pinned) && pinned.length) return pinned.filter((r): r is string => typeof r === 'string' && r.includes('/') && can(r) && fresh(r));
-  const t = tierOf(typeof tier === 'string' ? tier : undefined) ?? 'deep';
-  const out: string[] = [];
-  const pick = agentModelRef(engine, t, parent.model);
-  // a note means the tier found no model of its own and fell back to the session model, which is not of the tier
-  if (!pick.note && can(pick.model) && fresh(pick.model)) out.push(pick.model);
-  const groups = await engine.listModels(acct).catch(() => []);
-  const rest = groups
-    .filter((g) => g.configured && g.enabled && g.type !== 'acp')
-    .flatMap((g) => g.models)
-    .filter((m) => !m.sameAs && (m.tier ?? findCatalogEntry(variantBase(bareModel(m.id)))?.tier) === t && can(m.ref) && fresh(m.ref));
-  const maker = (ref: string) => findCatalogEntry(variantBase(bareModel(ref)))?.family ?? ref.split('/')[0];
-  // a maker not in the list yet first: different makers miss different things
-  const makers = new Set(out.map(maker));
-  const newMaker = rest.filter((m) => !makers.has(maker(m.ref)) && !!makers.add(maker(m.ref)));
-  return [...out, ...newMaker.map((m) => m.ref), ...rest.filter((m) => !newMaker.includes(m)).map((m) => m.ref)];
+  return pinned.filter((r): r is string => typeof r === 'string' && r.includes('/') && can(r) && fresh(r));
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -197,6 +184,10 @@ export interface StepOutcome {
   paused?: boolean;
   /** Notes for the run log. */
   notes: string[];
+  /** What the call asked for, where it came from, and the model it started on when overflow moved it (#419). */
+  askedModel?: string;
+  modelSource?: ModelSource;
+  overflow?: OverflowRecord;
 }
 
 export interface StepRunOptions {
@@ -221,6 +212,8 @@ export interface StepRunOptions {
   rules?: { allow?: string[]; deny?: string[] };
   /** Harness models that did not start earlier in this run; a tier word skips them. */
   failedHarnesses?: Set<string>;
+  /** The run's "Other families when busy" toggle (#419); undefined follows the global setting. */
+  overflow?: boolean;
 }
 
 function untilAborted(signal: AbortSignal): boolean {
@@ -232,6 +225,12 @@ function untilAborted(signal: AbortSignal): boolean {
  * null with an error. A rate limit returns parkedUntil instead.
  */
 export async function runStep(o: StepRunOptions): Promise<StepOutcome> {
+  const meta: Pick<StepOutcome, 'askedModel' | 'modelSource' | 'overflow'> = {};
+  const out = await runStepInner(o, meta);
+  return { ...meta, ...out };
+}
+
+async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedModel' | 'modelSource' | 'overflow'>): Promise<StepOutcome> {
   const { engine, spec } = o;
   const notes: string[] = [];
   const parent = engine.getSession(o.parentSessionId);
@@ -245,7 +244,13 @@ export async function runStep(o: StepRunOptions): Promise<StepOutcome> {
   let tierGuess = false;
   // the call's model, else the phase's, else the profile's own (verifier: deep), resolved here so a failed harness can fall back
   // Same model for all work (session/model-pin.ts): only a provider/model the call names beats the pin
-  const ask = pinnedAsk(modelPin(engine, parent), spec.model) ?? o.phaseModel ?? profileModel(engine, profile.name, o.cwd, acct, parent.model);
+  const pin = modelPin(engine, parent);
+  const ask = pinnedAsk(pin, spec.model) ?? o.phaseModel ?? profileModel(engine, profile.name, o.cwd, acct, parent.model);
+  // where the model came from (#419): only a tier word may move to another family
+  const word = spec.model ?? o.phaseModel ?? profileWord(engine, profile.name, o.cwd, acct);
+  const modelSource: ModelSource = pin && !spec.model?.includes('/') ? 'pin' : spec.model || o.phaseModel ? sourceOf(word, false) : word ? (sourceOf(word, false) === 'tier' ? 'tier' : 'profile') : 'inherited';
+  if (word) meta.askedModel = word;
+  meta.modelSource = modelSource;
   if (ask) {
     // agentModelRef checks that an ACP harness is installed before a tier lands on it
     const r = agentModelRef(engine, ask, parent.model);
@@ -256,6 +261,15 @@ export async function runStep(o: StepRunOptions): Promise<StepOutcome> {
     if (tierGuess && o.failedHarnesses?.has(model)) {
       model = parent.model;
       tierGuess = false;
+    }
+  }
+  // a new call whose own route is cooling or badly queued starts on the same tier in another family; it stays there
+  if (model && !o.continueChild) {
+    const moved = await overflowAtStart(engine, { parentSessionId: o.parentSessionId, model, tier: word, source: modelSource, runToggle: o.overflow });
+    if (moved.overflow) {
+      model = moved.model;
+      tierGuess = false;
+      meta.overflow = moved.overflow;
     }
   }
 
@@ -306,6 +320,8 @@ export async function runStep(o: StepRunOptions): Promise<StepOutcome> {
           meta: {
             workflow: { runId: o.runId, seq: o.seq, label, ...(spec.phase ? { phase: spec.phase } : {}), ...(spec.effort ? { effort: spec.effort } : {}) },
             ...(o.rules ? { workflowRules: o.rules } : {}),
+            modelSource,
+            ...(meta.overflow ? { overflow: meta.overflow } : {}),
           },
           onCreated: (id) => o.register(id, stepState),
         },
@@ -363,6 +379,16 @@ export async function runStep(o: StepRunOptions): Promise<StepOutcome> {
     const again = harnessError(engine, child, turnAt);
     if (again) return { value: null, childSessionId: child, error: again, notes };
     text = next.text;
+  }
+}
+
+/** The model word a profile names (deep, a provider/model), before any resolving. */
+function profileWord(engine: Engine, name: string, cwd: string, accountId: string): string | undefined {
+  try {
+    const def = engine.agentNamed(name, cwd, accountId);
+    return def ? accountRole(engine, def, accountId).model : undefined;
+  } catch {
+    return undefined;
   }
 }
 

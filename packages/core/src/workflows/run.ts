@@ -29,7 +29,8 @@ import { Sandbox, SandboxError } from './sandbox';
 import { preludeSource } from './prelude';
 import { callDto, callKey, runDto, sha256, type CallRow, type RunRow } from './store';
 import { keyParts, panelModels, readAgentSpec, runStep, type AgentSpec, type StepState } from './agents';
-import { DEFAULTS, Semaphore, count } from './limits';
+import { DEFAULTS, LEGACY, Semaphore, count } from './limits';
+import { hostOf } from '../limits/attached';
 import { branchCommit, codeFingerprint, createWorktree, finishWorktree, repoInfo, shq, syncthingMarkerAbove, withDetached, worktreePath, type Worktree } from './worktrees';
 import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
@@ -137,8 +138,7 @@ export class LiveRun {
     opts: RunStartOptions = {},
   ) {
     this.cache = opts.cache ?? new Map();
-    const cfg = svc.engine.config.get().workflows ?? {};
-    this.semaphore = new Semaphore(Math.min(DEFAULTS.maxConcurrency, Math.max(1, cfg.concurrency ?? DEFAULTS.concurrency)));
+    this.semaphore = new Semaphore(this.runLimit());
     this.done = new Promise((r) => (this.resolveDone = r));
     this.logN = svc.store.logCount(row.id);
   }
@@ -149,6 +149,23 @@ export class LiveRun {
 
   get id(): string {
     return this.row.id;
+  }
+
+  /**
+   * Live agents at once in this run (#419): the run's own "At once", else
+   * workflows.concurrency, else no cap. With workflows.adaptive false the
+   * fixed cap of 0.4.116 (default 8, at most 16).
+   */
+  runLimit(): number {
+    if (!this.svc.adaptive()) return Math.max(1, this.svc.legacyLimit('concurrency'));
+    const own = (this.row.meta as { concurrency?: unknown } | undefined)?.concurrency;
+    const v = typeof own === 'number' && own >= 1 ? own : this.svc.engine.config.get().workflows?.concurrency;
+    return v && v >= 1 ? Math.min(v, DEFAULTS.maxConcurrency) : Number.MAX_SAFE_INTEGER;
+  }
+
+  /** Config or the run's own setting changed: the run cap follows at once. */
+  resizeRun(): void {
+    this.semaphore.setLimit(this.runLimit());
   }
 
   private get maxAgents(): number {
@@ -603,16 +620,32 @@ export class LiveRun {
     let wtRelease: (() => void) | undefined;
     try {
       await this.gate(callController.signal);
-      // caps: per run, across the hub, per provider; each logs once when it makes a call wait
-      if (this.semaphore.full) this.logCap('run', `concurrency cap: ${this.semaphore.inUse} calls in flight, more wait (workflows.concurrency)`);
-      releases.push(await this.semaphore.acquire(callController.signal));
+      // caps: per run (only when set), live agents across the hub; each logs once when it makes a call wait
+      const adaptive = this.svc.adaptive();
       const hub = this.svc.hubSemaphore;
-      if (hub.full) this.logCap('hub', `hub cap: ${this.engine.config.get().workflows?.hubMax ?? DEFAULTS.hubMax} workflow calls in flight across the hub, more wait (workflows.hubMax)`);
-      releases.push(await hub.acquire(callController.signal));
-      const provider = this.providerOf(spec);
-      const ps = this.svc.providerSemaphores.get(provider);
-      if (ps.full) this.logCap(`provider:${provider}`, `provider cap: ${provider} has the most calls in flight it may have, more wait (workflows.perProvider)`);
-      releases.push(await ps.acquire(callController.signal));
+      const takeSlots = async () => {
+        if (this.semaphore.full) this.logCap('run', `concurrency cap: ${this.semaphore.inUse} calls in flight, more wait (workflows.concurrency)`);
+        const run = await this.semaphore.acquire(callController.signal);
+        if (hub.full) this.logCap('hub', `hub cap: ${this.svc.hubLimit()} workflow calls in flight across the hub, more wait (workflows.hubMax)`);
+        try {
+          return [run, await hub.acquire(callController.signal)];
+        } catch (err) {
+          run();
+          throw err;
+        }
+      };
+      let slots = await takeSlots();
+      releases.push(() => slots.forEach((r) => r()));
+      if (adaptive) {
+        // the hub's CPU and memory (limits/host.ts): a new agent waits while the hub is busy; requests are gated per route in stream.ts
+        await hostOf(this.engine)?.admit(this.unattended() ? 3 : 2, callController.signal, (words) => this.logCap('host', words));
+      } else {
+        // workflows.adaptive false: the fixed per-provider cap of 0.4.116
+        const provider = this.providerOf(spec);
+        const ps = this.svc.providerSemaphores.get(provider);
+        if (ps.full) this.logCap(`provider:${provider}`, `provider cap: ${provider} has the most calls in flight it may have, more wait (workflows.perProvider)`);
+        releases.push(await ps.acquire(callController.signal));
+      }
       await this.gate(callController.signal);
 
       let device = spec.conclave?.device ?? this.row.device;
@@ -675,7 +708,9 @@ export class LiveRun {
           ...(continueChild ? { continueChild, ...(resumeOnly ? { resumeOnly } : {}) } : {}),
           ...(this.row.meta?.permissions ? { rules: this.row.meta.permissions } : {}),
           failedHarnesses: this.failedHarnesses,
+          ...(typeof this.row.meta?.overflow === 'boolean' ? { overflow: this.row.meta.overflow } : {}),
         });
+        if (out.overflow && !continueChild) this.log(`${c.label ?? `agent ${c.seq}`}: ${out.overflow.fromLabel ?? out.overflow.from} ${out.overflow.reason}; runs on ${out.overflow.to} (same tier)`);
         for (const n of out.notes) this.logCap(`note:${n}`, n);
         const child = out.childSessionId ? this.engine.getSession(out.childSessionId) : undefined;
         const cur = { ...this.calls.get(c.seq)!, ...(out.childSessionId ? { childSessionId: out.childSessionId } : {}) };
@@ -697,8 +732,14 @@ export class LiveRun {
           // a usage limit: the call waits for the reset, the run shows waiting_reset
           this.saveCall({ ...cur, state: 'parked', error: `usage limit; runs again at ${new Date(out.parkedUntil).toISOString()}` });
           this.svc.parkRun(this, out.parkedUntil);
+          // a parked call holds no run or hub slot while it waits (#419): the run's other calls go on
+          if (adaptive) slots.forEach((r) => r());
           await new Promise<void>((resolve) => this.parkWaiters.set(c.seq, resolve));
           this.parkWaiters.delete(c.seq);
+          if (adaptive) {
+            slots = [];
+            if (!this.controller.signal.aborted && !this.skipped.has(c.seq)) slots = await takeSlots();
+          }
           if (!this.parkWaiters.size && (this.row.status === 'waiting_reset')) this.setStatus(this.paused ? 'paused' : 'running', { resumeAt: undefined });
           if (this.skipped.has(c.seq)) {
             this.saveCall({ ...this.calls.get(c.seq)!, state: 'skipped', error: this.skipped.get(c.seq) ?? SKIPPED_BY_OWNER, finishedAt: Date.now() });
