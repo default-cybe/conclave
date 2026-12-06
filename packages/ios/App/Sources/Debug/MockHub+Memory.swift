@@ -50,8 +50,8 @@ extension MockHub {
         default: break
         }
         let p = path.split(separator: "/").map(String.init)
-        // /api/memory/graph is the memory map's (MockHub), not an item id
-        guard p.count == 3, p[0] == "api", p[1] == "memory", p[2] != "graph" else { return nil }
+        // /api/memory/graph and /digest are MockHub's, not item ids
+        guard p.count == 3, p[0] == "api", p[1] == "memory", p[2] != "graph", p[2] != "digest" else { return nil }
         guard var n = notes.first(where: { $0["id"] as? String == p[2] }) else { return (404, #"{"error":"unknown memory"}"#) }
         if method == "DELETE" { return (200, #"{"ok":true}"#) }
         if method == "PATCH" {
