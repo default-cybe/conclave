@@ -15,6 +15,7 @@ import type { ExternalSessionInfo, SessionImportInfo } from '../../src/client/im
 import type { Message, Session } from '../../src/types';
 import { newId } from '../../src/util/ids';
 import type { SqliteMemory } from '../../src/memory/store';
+import { routesOf } from '../../src/limits/attached';
 import { buildOwnerHome, chatGptExport, claudeAiExport, growClaudeA, OWNER, zipOf, type OwnerHome } from '../importers/owner-home';
 
 let t: TestEngine;
@@ -326,6 +327,8 @@ describe('import, re-import, update and merge', () => {
     const b = svc.batch(b0.id);
     expect(b.status).toBe('waiting_reset');
     expect(b.resumeAt).toBeGreaterThan(Date.now() - 1000);
+    // #419: the 429 paused its route for 2-8 s (spec 2.3); a real resume comes at the reset, long after
+    for (const r of routesOf(t.engine)?.snapshot() ?? []) routesOf(t.engine)!.reset(r.key);
     // the job resumes where it stopped
     await svc.runBatch(b0.id);
     expect(svc.batch(b0.id).status).toBe('done');

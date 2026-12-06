@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { firstUserText, startTestEngine, until, type RequestBody, type Step, type TestEngine } from '../engine/harness';
 import { afterToolResult, countRequests, lastUserText, reopen, runScript, svcOf, workingDir, noHarnesses } from './helpers';
 import { tempDir, cleanup } from '../extensions/_helpers';
+import { routesOf } from '../../src/limits/attached';
 
 let t: TestEngine;
 const answers = new Map<string, (body: RequestBody) => Step | number | undefined>();
@@ -178,6 +179,8 @@ test('a usage limit parks the call; the run waits and goes on when the limit res
   expect(svc.live.get(run.id)!.calls.get(1)!.state).toBe('parked');
   expect(t.engine.repos.jobs.pending('workflow.resume').length).toBeGreaterThan(0);
   limited = false;
+  // #419: the 429 paused its route for 2-8 s (spec 2.3); a real resume comes at the reset, long after. Reset sends it back to its start
+  for (const r of routesOf(t.engine)?.snapshot() ?? []) routesOf(t.engine)!.reset(r.key);
   await svc.resume(run.id);
   const done = await svc.wait(run.id);
   expect(done.status).toBe('done');
