@@ -206,7 +206,7 @@ fun UsageScreen(onBack: (() -> Unit)? = null) {
                         val until = n.until?.let { " until ${Limits.resetWords(it, now)}" }.orEmpty()
                         Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
-                    Limits.inRouteOrder(limits, status).forEach { l ->
+                    Limits.inRouteOrder(Limits.shownLimits(limits, status?.accounts.orEmpty()), status).forEach { l ->
                         val a = status?.accounts?.firstOrNull { it.id == l.account }
                         val route = a?.let { acc -> status?.now?.firstOrNull { it.vendor == acc.vendor } }
                         LimitCard(l, a, next = a != null && route?.account == a.id, skipped = route?.skipped?.firstOrNull { it.account == l.account }?.reason)

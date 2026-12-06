@@ -96,4 +96,11 @@ class LimitsTest {
         assertEquals(listOf("gpt-a" to Limits.Role.AGENT), f[1].accounts.map { it.account.id to it.role })
         assertEquals("glm-key", f[2].accounts.single().account.id)
     }
+
+    @Test
+    fun `a CLI login's plan state hides when a plan card covers its vendor`() {
+        val accounts = listOf(AccountDto(id = "neu", vendor = "anthropic"), AccountDto(id = "api-openai", vendor = "openai", kind = "api"))
+        val limits = listOf(LimitState(provider = "cliproxy", account = "neu"), LimitState(provider = "claude-max"), LimitState(provider = "codex"), LimitState(provider = "zai"))
+        assertEquals(listOf("neu", "codex", "zai"), Limits.shownLimits(limits, accounts).map { it.account ?: it.provider })
+    }
 }

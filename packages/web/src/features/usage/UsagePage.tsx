@@ -197,6 +197,13 @@ export default function UsagePage() {
 // Limits (live, not tied to the range)
 // ---------------------------------------------------------------------------
 
+/**
+ * The vendor of a provider-level limit state: the readers' ids (core usage/readers) and CLIProxyAPI's credential
+ * names (core accounts/vendors.ts, which web cannot import: it pulls in Bun-only code). Android: Limits.looseVendor.
+ */
+const READER_VENDOR: Record<string, string> = { 'claude-max': 'anthropic', 'claude-code': 'anthropic', claude: 'anthropic', codex: 'openai', google: 'gemini', antigravity: 'gemini', 'gemini-cli': 'gemini', vertex: 'gemini', kimi: 'moonshot', 'kimi-ai': 'moonshot' };
+export const looseVendor = (provider: string) => READER_VENDOR[provider.toLowerCase()] ?? provider.toLowerCase();
+
 /** Accounts in route order (vendors in the order the hub lists them), then any the routes leave out. */
 export function routeOrder(accounts: AccountDto[], routes: { order: string[]; match?: string }[]): AccountDto[] {
   const ids = [...new Set(routes.filter((r) => !r.match).flatMap((r) => r.order))];
@@ -235,8 +242,10 @@ function Limits() {
   const ids = new Set(accounts.map((a) => a.id));
   const carded = accounts.filter((a) => cardWindows(a).length > 0 || a.kind === 'subscription');
   const bare = accounts.filter((a) => !carded.includes(a));
-  // provider-level states no account owns (Z.ai headers, a plan read from CLI logs)
-  const loose = Object.values(map).filter((l) => (!l.account || !ids.has(l.account)) && !accounts.some((a) => a.kind === 'api' && a.provider === l.provider && !l.account));
+  // provider-level states no account owns (Z.ai headers, a plan read from CLI logs or the hub's own CLI login).
+  // The hub's Claude Code or Codex login is usually one of the signed in plans: shown only when no plan card covers its vendor
+  const covered = new Set(carded.filter((a) => a.kind === 'subscription').map((a) => a.vendor));
+  const loose = Object.values(map).filter((l) => (!l.account || !ids.has(l.account)) && !accounts.some((a) => a.kind === 'api' && a.provider === l.provider && !l.account) && !covered.has(looseVendor(l.provider)));
   const blockedVendors = (status?.now ?? []).filter((n) => !n.account && status?.accounts.some((a) => a.vendor === n.vendor));
   const newest = Math.max(0, ...accounts.map((a) => a.observedAt ?? 0), ...Object.values(map).map((l) => l.updatedAt ?? 0));
   const route = limitFallbackRoute(config?.models as Parameters<typeof limitFallbackRoute>[0]);

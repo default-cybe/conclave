@@ -70,6 +70,22 @@ object Limits {
     /** [elapsed] places the pace tick (0..1); [fullAt] is the linear run-out estimate, when it means something. */
     data class Pace(val elapsed: Double? = null, val fullAt: Long? = null)
 
+    /** The vendor of a provider-level limit state (web UsagePage looseVendor): the readers' ids, else CLIProxyAPI's credential names. */
+    fun looseVendor(provider: String): String = when (provider.lowercase()) {
+        "claude-max", "claude-code", "claude", "anthropic" -> "anthropic"
+        "codex", "openai" -> "openai"
+        "google", "antigravity", "gemini-cli", "gemini", "vertex" -> "gemini"
+        "kimi", "kimi-ai" -> "moonshot"
+        else -> provider.lowercase()
+    }
+
+    /** A state no account owns (the hub's own CLI login, logs) shows only when no plan card covers its vendor. */
+    fun shownLimits(limits: List<LimitState>, accounts: List<AccountDto>): List<LimitState> {
+        val ids = accounts.map { it.id }.toSet()
+        val covered = accounts.filter { it.kind == "subscription" }.map { it.vendor }.toSet()
+        return limits.filter { l -> (l.account != null && l.account in ids) || looseVendor(l.provider) !in covered }
+    }
+
     /** core windowPace, with the same guards. */
     fun windowPace(w: LimitWindow, now: Long): Pace {
         val ms = w.windowMs?.takeIf { it != 0L } ?: return Pace()

@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AccountDto } from '@conclave/core/client';
 import { AccountLimitCard, LimitRow, accountStateWord } from '../src/components/ui/Meter';
-import { routeOrder } from '../src/features/usage/UsagePage';
+import { looseVendor, routeOrder } from '../src/features/usage/UsagePage';
 import { stackOf } from '../src/features/usage/value';
 
 const H = 3_600_000;
@@ -59,6 +59,10 @@ describe('Usage', () => {
   test('limits keep the route order, accounts in no route after', () => {
     const list = [acct({ id: 'x' }), acct({ id: 'y' }), acct({ id: 'z' })];
     expect(routeOrder(list, [{ order: ['z', 'x'] }]).map((a) => a.id)).toEqual(['z', 'x', 'y']);
+  });
+
+  test("a reader's plan state names its vendor, so a plan card of that vendor hides it", () => {
+    expect(['claude-max', 'claude-code', 'codex', 'zai', 'google', 'antigravity'].map(looseVendor)).toEqual(['anthropic', 'anthropic', 'openai', 'zai', 'gemini', 'gemini']);
   });
 
   test('chart stacks paid under plan value, never below zero', () => {
