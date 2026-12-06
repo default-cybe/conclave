@@ -30,7 +30,8 @@ public enum InviteLink {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let c = URLComponents(string: s), let scheme = c.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = c.host, !host.isEmpty else { return nil }
-        let parts = c.path.split(separator: "/").map(String.init)
+        // encoded: a secret with %2F stays one segment
+        let parts = c.percentEncodedPath.split(separator: "/").map(String.init)
         guard let i = parts.lastIndex(of: "invite"), i + 1 == parts.count - 1, !parts[i + 1].isEmpty else { return nil }
         // a hub served under a path prefix keeps it
         let prefix = parts[..<i].map { "/" + $0 }.joined()
