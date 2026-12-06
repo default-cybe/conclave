@@ -20,7 +20,9 @@ param(
   [int]$Port = 7810
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+# set when the paste shows no attachment chip; the script fails at the end so the run says so
+$pasteFailed = $false
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -116,6 +118,23 @@ function Click([IntPtr]$h, [int]$x, [int]$y) {
   [Win]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
 }
 
+# the first element named $name (an aria-label) in the window's accessibility tree, polled for up to
+# $seconds; $type narrows it to one control type ('Edit'). $null when none shows up.
+function Find-Named([IntPtr]$h, [string]$name, $type, [int]$seconds) {
+  $A = [System.Windows.Automation.AutomationElement]
+  $cond = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)
+  if ($type) {
+    $ct = [System.Windows.Automation.ControlType]::$type
+    $cond = New-Object System.Windows.Automation.AndCondition($cond, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $ct)))
+  }
+  for ($i = 0; $i -lt $seconds * 2; $i++) {
+    $el = $A::FromHandle($h).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if ($el) { return $el }
+    Start-Sleep -Milliseconds 500
+  }
+  return $null
+}
+
 function Pair-Link($demo) {
   $headers = @{ authorization = "Bearer $($demo.token)" }
   $p = Invoke-RestMethod -Method Post -Uri "$($demo.url)/api/pairing" -Headers $headers -ContentType 'application/json' -Body '{"kind":"client"}'
@@ -188,22 +207,43 @@ try {
       $pg.DrawString('PASTED', (New-Object System.Drawing.Font 'Segoe UI', 36), [System.Drawing.Brushes]::White, 40, 50)
       $ms = New-Object System.IO.MemoryStream
       $pic.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $ms.Position = 0
       $pg.Dispose(); $pic.Dispose()
       $data = New-Object System.Windows.Forms.DataObject
       $data.SetData('PNG', $false, $ms)
       [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)
-      Write-Host "clipboard formats: $([System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ', ')"
-      # the composer sits at the bottom of the session column
-      Click $h 700 740
+      $back = [System.Windows.Forms.Clipboard]::GetData('PNG')
+      $head = if ($back -is [System.IO.Stream]) { $b = New-Object byte[] 4; $back.Position = 0; [void]$back.Read($b, 0, 4); "$($back.Length) bytes, starts $(($b | ForEach-Object { $_.ToString('X2') }) -join ' ')" } else { "$back" }
+      Write-Host "clipboard formats: $([System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() -join ', '); PNG: $head"
+      # the message box by its accessible name (aria-label "Message"), not a fixed spot: a click on
+      # the row under it (the old 700,740) left the textarea unfocused, so Ctrl V went nowhere
+      $box = Find-Named $h 'Message' 'Edit' 10
+      if ($box) {
+        $r = $box.Current.BoundingRectangle
+        Write-Host "message box at $($r.X),$($r.Y) $($r.Width)x$($r.Height)"
+        [Win]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
+        Start-Sleep -Milliseconds 150
+        [Win]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+        [Win]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+        try { $box.SetFocus() } catch { Write-Host "SetFocus: $($_.Exception.Message)" }
+      } else {
+        Write-Host 'no message box in the accessibility tree; clicking where the textarea sits at 1180x800'
+        Click $h 700 690
+      }
       Start-Sleep -Seconds 1
       [System.Windows.Forms.SendKeys]::SendWait('^v')
-      Start-Sleep -Seconds 3
+      # the attachment chip's remove button (ComposerParts.tsx AttachmentStrip) says the paste landed
+      $chip = Find-Named $h 'Remove pasted.png' $null 15
+      if ($chip) { Write-Host 'paste: attachment chip shown' } else { Write-Host 'paste: no attachment chip after 15 s'; $pasteFailed = $true }
+      Start-Sleep -Milliseconds 500
       Save-Shot $h "paste-$theme.png"
     } catch {
       Write-Host "no paste shot: $($_.Exception.Message)"
+      $pasteFailed = $true
     }
     Stop-App
   }
+  if ($pasteFailed) { throw 'a PNG-only paste showed no attachment chip (see paste-*.png)' }
 } finally {
   Stop-App
   Set-Theme 'light'
