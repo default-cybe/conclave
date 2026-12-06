@@ -6,13 +6,16 @@ import SwiftUI
 struct ExtensionsOverviewTab: View {
     let hub: HubModel
     @Binding var line: String?
+    var cwd: String? = nil
     let open: (String) -> Void
     @State private var ov: ExtensionsOverview?
     @State private var all = false
     @State private var busy = false
 
     var body: some View {
-        Group {
+        // a VStack, not a Group: a Group would copy .task onto every child
+        VStack(alignment: .leading, spacing: 20) {
+            TrustBanner(hub: hub, cwd: cwd) { await load() }
             if let ov {
                 problems(ExtensionOverviewWords.rows(ov.problems ?? []))
                 if let c = ov.counts {
@@ -33,7 +36,7 @@ struct ExtensionsOverviewTab: View {
                 LoadingLine(text: "Reading what is loaded")
             }
         }
-        .task { await load() }
+        .task(id: cwd) { await load() }
     }
 
     @ViewBuilder private func problems(_ rows: [ProblemRow]) -> some View {
@@ -76,7 +79,7 @@ struct ExtensionsOverviewTab: View {
     }
 
     private func load() async {
-        do { ov = try await hub.client.extensionsOverview() } catch {
+        do { ov = try await hub.client.extensionsOverview(cwd: cwd) } catch {
             if ov == nil { line = "Could not read the overview. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
             ov = ov ?? ExtensionsOverview()
         }
@@ -178,13 +181,16 @@ struct McpPasteSheet: View {
 }
 
 /// Import hooks from Codex or Gemini CLI (web hooks/ImportDrawer.tsx): a preview, then Add, which appends
-/// them to the hooks in your config.
+/// them to the hooks in your config, or in the picked project's .conclave/settings.json.
 struct HookImportSheet: View {
     let hub: HubModel
-    let base: JSONObject
-    let save: (JSONObject, String) async -> String?
+    var cwd: String? = nil
+    /// The scope's hooks now: false is your config, true the project.
+    let base: (Bool) -> JSONObject
+    let save: (JSONObject, String, Bool) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var from = "codex"
+    @State private var project = false
     @State private var preview: HookImportResult?
     @State private var busy = false
     @State private var err: String?
@@ -195,6 +201,9 @@ struct HookImportSheet: View {
             Form {
                 Section {
                     Picker("From", selection: $from) { Text("Codex").tag("codex"); Text("Gemini CLI").tag("gemini") }.pickerStyle(.segmented)
+                    if cwd != nil {
+                        Picker("Add to", selection: $project) { Text("Your config").tag(false); Text("This project").tag(true) }.pickerStyle(.segmented)
+                    }
                 } footer: { Text("Nothing is saved until you add them.") }
                 if busy && preview == nil { Section { LoadingLine(text: "Reading the hooks") } }
                 if let p = preview {
@@ -230,7 +239,7 @@ struct HookImportSheet: View {
         busy = true
         preview = nil
         defer { busy = false }
-        do { preview = try await hub.client.importHooks(from: from); err = nil } catch {
+        do { preview = try await hub.client.importHooks(from: from, cwd: cwd); err = nil } catch {
             err = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
         }
     }
@@ -240,7 +249,7 @@ struct HookImportSheet: View {
         busy = true
         defer { busy = false }
         let n = HookEdit.count(p.hooks)
-        if let e = await save(HookEdit.merge(base, p.hooks), n == 1 ? "1 hook added." : "\(n) hooks added.") { err = e } else { dismiss() }
+        if let e = await save(HookEdit.merge(base(project), p.hooks), n == 1 ? "1 hook added." : "\(n) hooks added.", project) { err = e } else { dismiss() }
     }
 }
 
@@ -249,6 +258,7 @@ struct HookImportSheet: View {
 struct HookTestSheet: View {
     let hub: HubModel
     let events: [HookEvent]
+    let cwd: String?
     @Environment(\.dismiss) private var dismiss
     @State private var event: String
     @State private var value: String
@@ -256,9 +266,10 @@ struct HookTestSheet: View {
     @State private var result: HookTestResult?
 
     /// A recipe's "Try it" opens this with its first test's event, sample input and matcher value.
-    init(hub: HubModel, events: [HookEvent], event: String = "PreToolUse", value: String = "Bash", input: String = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#) {
+    init(hub: HubModel, events: [HookEvent], cwd: String? = nil, event: String = "PreToolUse", value: String = "Bash", input: String = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#) {
         self.hub = hub
         self.events = events
+        self.cwd = cwd
         _event = State(initialValue: event)
         _value = State(initialValue: value)
         _input = State(initialValue: input)
@@ -274,6 +285,8 @@ struct HookTestSheet: View {
                     if let m = events.first(where: { $0.event == event })?.matcherValue {
                         TextField(m.prefix(1).uppercased() + m.dropFirst(), text: $value).textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
+                } footer: {
+                    Text(cwd.map { "In project \(ExtProject.shortPath($0))." } ?? "No project picked: user, Claude Code and plugin hooks only.")
                 }
                 Section("Sample input (JSON)") {
                     TextField("{}", text: $input, axis: .vertical).font(.mono(12.5)).lineLimit(3...10).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -316,7 +329,7 @@ struct HookTestSheet: View {
         busy = true
         defer { busy = false }
         do {
-            result = try await hub.client.testHook(event: event, input: obj, matcherValue: value)
+            result = try await hub.client.testHook(event: event, input: obj, matcherValue: value, cwd: cwd)
             err = nil
         } catch {
             err = (error as? ConclaveAPIError)?.message ?? error.localizedDescription

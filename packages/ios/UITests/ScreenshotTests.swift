@@ -351,6 +351,13 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "SECRETS_EXTRA")
         }
     }
+    /// Extensions with a project picked: the Project picker, the trust banner and a project hook under Hooks.
+    @MainActor func testExtProjectLight() throws {
+        try page("extproject", "light", ["-openPage", "extensions", "-extTab", "hooks", "-extCwd", "/home/kai/code/capstone"]) { app in
+            _ = app.buttons["trust-folder"].waitForExistence(timeout: 12)
+            return Self.text(app, "lint-staged.sh")
+        }
+    }
     /// Hooks > Built in: memory recall, compaction, file recall with on/off and cost.
     @MainActor func testHookBuiltinLight() throws {
         try page("hookbuiltin", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in

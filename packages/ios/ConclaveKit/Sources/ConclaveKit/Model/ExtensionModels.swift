@@ -137,6 +137,9 @@ public struct HookEvent: Sendable, Hashable, Decodable, Identifiable {
 
         /// Editable here: the user scope (config.json), as web canEdit for scope user.
         public var userScope: Bool { source == "config" }
+        /// Editable when a project is picked: <cwd>/.conclave/settings.json (web canEdit for scope project).
+        public var projectScope: Bool { source == "project" }
+        public func inScope(project: Bool) -> Bool { project ? projectScope : userScope }
 
         private enum K: String, CodingKey { case matcher, source, plugin, active, editable, path, hooks }
         public init(from decoder: Decoder) throws {
@@ -191,10 +194,13 @@ public enum HookEdit {
     }
 
     /// The user scope (config.json) as a HooksConfig: event -> [{matcher?, hooks}].
-    public static func userScope(_ ov: HooksOverview) -> JSONObject {
+    public static func userScope(_ ov: HooksOverview) -> JSONObject { scope(ov, project: false) }
+
+    /// One scope as a HooksConfig: the user's config.json, or the picked project's .conclave/settings.json.
+    public static func scope(_ ov: HooksOverview, project: Bool) -> JSONObject {
         var out: JSONObject = [:]
         for ev in ov.events {
-            let list = ev.groups.filter(\.userScope)
+            let list = ev.groups.filter { $0.inScope(project: project) }
             if list.isEmpty { continue }
             out[ev.event] = .array(list.map { g in
                 var o: JSONObject = ["hooks": .array(g.raw.map(stored))]
@@ -208,6 +214,11 @@ public enum HookEdit {
     /// A user group's position among the event's user groups.
     public static func index(_ ev: HookEvent, _ groupAt: Int) -> Int {
         ev.groups.prefix(groupAt).filter(\.userScope).count
+    }
+
+    /// A group's position among the event's groups of the same scope.
+    public static func index(_ ev: HookEvent, _ groupAt: Int, project: Bool) -> Int {
+        ev.groups.prefix(groupAt).filter { $0.inScope(project: project) }.count
     }
 
     private static func groups(_ cfg: JSONObject, _ event: String) -> [JSONObject] { (cfg[event]?.array ?? []).compactMap(\.object) }
@@ -350,7 +361,11 @@ extension ConclaveClient {
     public func setPlugin(_ name: String, _ patch: JSONObject) async throws { try await sendUnit("PATCH", ["api", "plugins", name], JSONValue.object(patch)) }
     public func removePlugin(_ name: String) async throws { try await sendUnit("DELETE", ["api", "plugins", name]) }
 
-    public func hooks() async throws -> HooksOverview { try await get(["api", "hooks"]) }
+    public func hooks(cwd: String? = nil) async throws -> HooksOverview { try await get(["api", "hooks"], query: [("cwd", cwd)]) }
+    /// PUT /api/hooks at the project scope: replaces <cwd>/.conclave/settings.json's hooks.
+    public func saveProjectHooks(_ hooks: JSONObject, cwd: String) async throws {
+        try await sendUnit("PUT", ["api", "hooks"], JSONValue.object(["scope": .string("project"), "cwd": .string(cwd), "hooks": .object(hooks)]))
+    }
     /// PUT /api/hooks: replaces the whole user scope (config.json).
     public func saveUserHooks(_ hooks: JSONObject) async throws {
         try await sendUnit("PUT", ["api", "hooks"], JSONValue.object(["scope": .string("user"), "hooks": .object(hooks)]))
@@ -359,5 +374,5 @@ extension ConclaveClient {
     public func updateMcpConfig(_ name: String, config: JSONObject) async throws {
         try await sendUnit("PATCH", ["api", "mcp", name], JSONValue.object(["config": .object(config)]))
     }
-    public func extensionSources() async throws -> [ExtensionSource] { try await get(["api", "extensions", "sources"]) }
+    public func extensionSources(cwd: String? = nil) async throws -> [ExtensionSource] { try await get(["api", "extensions", "sources"], query: [("cwd", cwd)]) }
 }

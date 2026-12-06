@@ -3,13 +3,16 @@ import SwiftUI
 
 /// Extensions > Hooks (web Hooks.tsx, hooks/EventSection.tsx): every event with its groups. Hooks in your
 /// config can be added, edited and removed here; project and plugin hooks are shown with where they come
-/// from. Saving rewrites the whole user scope, as the web does (saveHooks replaces it).
+/// from. Saving rewrites the whole scope, as the web does (saveHooks replaces it). With a project picked at
+/// the top of Extensions, that project's .conclave/settings.json hooks can be edited too.
 struct ExtensionsHooksTab: View {
     let hub: HubModel
     @Binding var line: String?
+    var cwd: String? = nil
     @State private var ov: HooksOverview?
     @State private var form: HookDraft?
     @State private var removing: HookRef?
+    @State private var removingProject = false
     @State private var importing = false
     @State private var testing = false
     @State private var view = "events"
@@ -25,17 +28,17 @@ struct ExtensionsHooksTab: View {
             }
             .pickerStyle(.segmented).accessibilityIdentifier("hooks-view")
             if view == "recipes" {
-                HookRecipesView(hub: hub, line: $line) { t in trial = t }
+                HookRecipesView(hub: hub, line: $line, cwd: cwd) { t in trial = t }
             } else if view == "builtin" {
                 BuiltinHooksView(hub: hub, line: $line)
             } else {
                 events
             }
         }
-        .task { await load() }
+        .task(id: cwd) { await load() }
         .sheet(isPresented: Binding(get: { trial != nil }, set: { if !$0 { trial = nil } })) {
             if let t = trial {
-                HookTestSheet(hub: hub, events: ov?.events ?? [], event: t.event, value: t.matcherValue ?? "", input: Self.json(t.input ?? [:]))
+                HookTestSheet(hub: hub, events: ov?.events ?? [], cwd: cwd, event: t.event, value: t.matcherValue ?? "", input: Self.json(t.input ?? [:]))
             }
         }
     }
@@ -50,6 +53,7 @@ struct ExtensionsHooksTab: View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Hooks are your scripts that run at fixed points in a session. They can block an action, change its input, or add context for the model.")
                 .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            TrustBanner(hub: hub, cwd: cwd) { await load() }
             HStack(spacing: 8) {
                 Button("Add a hook") { form = HookDraft(event: "PreToolUse") }
                     .buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("hook-add")
@@ -65,12 +69,12 @@ struct ExtensionsHooksTab: View {
             }
         }
         .sheet(item: $form) { d in
-            HookFormSheet(draft: d, events: ov?.events ?? []) { draft in await save(draft) }
+            HookFormSheet(draft: d, events: ov?.events ?? [], cwd: cwd) { draft in await save(draft) }
         }
         .sheet(isPresented: $importing) {
-            HookImportSheet(hub: hub, base: ov.map(HookEdit.userScope) ?? [:]) { cfg, ok in await write(cfg, ok) }
+            HookImportSheet(hub: hub, cwd: cwd, base: { p in ov.map { HookEdit.scope($0, project: p) } ?? [:] }) { cfg, ok, p in await write(cfg, ok, project: p) }
         }
-        .sheet(isPresented: $testing) { HookTestSheet(hub: hub, events: ov?.events ?? []) }
+        .sheet(isPresented: $testing) { HookTestSheet(hub: hub, events: ov?.events ?? [], cwd: cwd) }
         .confirmationDialog("Remove this hook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r) } } }
         }
@@ -99,14 +103,15 @@ struct ExtensionsHooksTab: View {
         HStack(alignment: .top, spacing: 8) {
             Text(h.what).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(3)
             Spacer(minLength: 6)
-            if g.userScope {
-                let ref = HookRef(event: e.event, group: HookEdit.index(e, gi), handler: hi)
+            if g.userScope || (cwd != nil && g.projectScope) {
+                let p = g.projectScope
+                let ref = HookRef(event: e.event, group: HookEdit.index(e, gi, project: p), handler: hi)
                 Menu {
                     Button("Edit", systemImage: "pencil") {
                         form = HookDraft(event: e.event, matcher: g.matcher ?? "", type: h.type == "prompt" ? "prompt" : "command", text: h.command ?? h.prompt ?? "",
-                                         timeout: h.timeout.map { String(Int($0)) } ?? "", from: ref, keep: hi < g.raw.count ? g.raw[hi] : nil)
+                                         timeout: h.timeout.map { String(Int($0)) } ?? "", from: ref, keep: hi < g.raw.count ? g.raw[hi] : nil, project: p)
                     }
-                    Button("Remove", systemImage: "trash", role: .destructive) { removing = ref }
+                    Button("Remove", systemImage: "trash", role: .destructive) { removing = ref; removingProject = p }
                 } label: {
                     Image(systemName: "ellipsis.circle").foregroundStyle(Tone.fg3).frame(width: 28, height: 24)
                 }
@@ -127,12 +132,12 @@ struct ExtensionsHooksTab: View {
     }
 
     private func load() async {
-        ov = (try? await hub.client.hooks()) ?? ov ?? HooksOverview()
+        ov = (try? await hub.client.hooks(cwd: cwd)) ?? ov ?? HooksOverview()
     }
 
-    private func write(_ cfg: JSONObject, _ ok: String) async -> String? {
+    private func write(_ cfg: JSONObject, _ ok: String, project: Bool = false) async -> String? {
         do {
-            try await hub.client.saveUserHooks(cfg)
+            if project, let cwd { try await hub.client.saveProjectHooks(cfg, cwd: cwd) } else { try await hub.client.saveUserHooks(cfg) }
             line = ok
             await load()
             return nil
@@ -145,14 +150,15 @@ struct ExtensionsHooksTab: View {
         guard let ov else { return "The hooks are not loaded yet." }
         let t = Double(d.timeout.trimmingCharacters(in: .whitespaces))
         let h = HookEdit.handler(type: d.type, text: d.text.trimmingCharacters(in: .whitespacesAndNewlines), timeout: t, keep: d.keep)
-        let cfg = HookEdit.place(HookEdit.userScope(ov), event: d.event, matcher: d.matcher, handler: h, from: d.from)
-        return await write(cfg, d.from == nil ? "Hook added." : "Hook saved.")
+        let cfg = HookEdit.place(HookEdit.scope(ov, project: d.project), event: d.event, matcher: d.matcher, handler: h, from: d.from)
+        return await write(cfg, d.from == nil ? "Hook added." : "Hook saved.", project: d.project)
     }
 
     private func remove(_ r: HookRef) async {
         removing = nil
         guard let ov else { return }
-        if let err = await write(HookEdit.remove(HookEdit.userScope(ov), at: r), "Hook removed.") { line = "Could not remove it. " + err }
+        let p = removingProject
+        if let err = await write(HookEdit.remove(HookEdit.scope(ov, project: p), at: r), "Hook removed.", project: p) { line = "Could not remove it. " + err }
     }
 }
 
@@ -165,12 +171,15 @@ struct HookDraft: Identifiable {
     var timeout = ""
     var from: HookRef?
     var keep: JSONValue?
+    /// Saved in the picked project's .conclave/settings.json instead of your config.
+    var project = false
 }
 
 /// Add or edit one hook: when (event), on what (matcher), what it runs (a command or a prompt), timeout.
 private struct HookFormSheet: View {
     @State var draft: HookDraft
     let events: [HookEvent]
+    let cwd: String?
     let save: (HookDraft) async -> String?
     @State private var err: String?
     @State private var busy = false
@@ -181,6 +190,13 @@ private struct HookFormSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let cwd, draft.from == nil {
+                    Section {
+                        Picker("Where", selection: $draft.project) { Text("Your config").tag(false); Text("This project").tag(true) }.pickerStyle(.segmented)
+                    } footer: {
+                        Text(draft.project ? "\(ExtProject.shortPath(cwd))/.conclave/settings.json. Runs once the folder is trusted." : "~/.conclave/config.json, for every session on this hub.")
+                    }
+                }
                 Section {
                     Picker("When", selection: $draft.event) {
                         ForEach(events.map(\.event), id: \.self) { Text($0).tag($0) }

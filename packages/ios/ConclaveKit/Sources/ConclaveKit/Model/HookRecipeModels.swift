@@ -323,7 +323,7 @@ public enum HubFix: Sendable, Hashable {
 }
 
 extension ConclaveClient {
-    public func hookRecipes() async throws -> [HookRecipe] { try await get(["api", "hooks", "recipes"]) }
+    public func hookRecipes(cwd: String? = nil) async throws -> [HookRecipe] { try await get(["api", "hooks", "recipes"], query: [("cwd", cwd)]) }
     public func hookRecipe(_ id: String) async throws -> HookRecipe { try await get(["api", "hooks", "recipes", id]) }
     public func testHookRecipe(_ id: String) async throws -> [RecipeTestResult] { try await call("POST", ["api", "hooks", "recipes", id, "test"]) }
     /// where: user or project (cwd), or cli with target {cli, device}.

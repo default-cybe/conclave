@@ -5,9 +5,13 @@ import SwiftUI
 /// Discover (catalog, search, preview, Add), Skills (the ones agents wrote can be turned off or deleted),
 /// Commands, Hooks (add, edit, remove in your config), Plugins (on or off, hooks on or off, Remove,
 /// Install), MCP servers (status, on or off, Restart, Edit with env and headers, Remove, Add) and Sources
-/// (where they come from, with their switches). Tools per agent live in the agent editor.
+/// (where they come from, with their switches). Tools per agent live in the agent editor. The project
+/// picker at the top (web ProjectPicker) adds that folder's items and its trust to every tab.
 struct ExtensionsView: View {
     let hub: HubModel
+    // the picked project folder on the hub, "" for No project (-extCwd /path sets it for screenshots)
+    @AppStorage("extCwd") private var cwdRaw = ""
+    private var cwd: String? { cwdRaw.isEmpty ? nil : cwdRaw }
     // -extTab plugins opens a section (screenshots)
     @State private var tab = UserDefaults.standard.string(forKey: "extTab") ?? "overview"
     @State private var mcp: [McpServer]?
@@ -32,6 +36,7 @@ struct ExtensionsView: View {
     var body: some View {
         Page(title: "Extensions", sub: "What agents can do beyond the built-in tools") {
             tabPicker
+            ExtProjectPicker(hub: hub, cwd: $cwdRaw)
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true) }
             content
         }
@@ -67,14 +72,14 @@ struct ExtensionsView: View {
 
     @ViewBuilder private var content: some View {
         switch tab {
-        case "overview": ExtensionsOverviewTab(hub: hub, line: $line) { tab = $0 }
+        case "overview": ExtensionsOverviewTab(hub: hub, line: $line, cwd: cwd) { tab = $0 }
         case "discover": ExtensionsDiscoverTab(hub: hub, line: $line)
         case "skills": skillsTab
         case "commands": ExtensionsCommandsTab(hub: hub)
-        case "hooks": ExtensionsHooksTab(hub: hub, line: $line)
+        case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd)
         case "plugins": pluginsTab
         case "sources":
-            ExtensionsSourcesTab(hub: hub, line: $line)
+            ExtensionsSourcesTab(hub: hub, line: $line, cwd: cwd)
             CliSyncSection(hub: hub)
         default: mcpTab
         }

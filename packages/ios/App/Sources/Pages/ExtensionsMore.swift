@@ -162,11 +162,13 @@ struct ExtensionsCommandsTab: View {
 struct ExtensionsSourcesTab: View {
     let hub: HubModel
     @Binding var line: String?
+    var cwd: String? = nil
     @State private var list: [ExtensionSource]?
     @State private var busy = false
 
     var body: some View {
-        Group {
+        // a VStack, not a Group: a Group would copy .task onto every child
+        VStack(alignment: .leading, spacing: 20) {
             Text("Conclave reads extensions from several places. When two define the same name, the one lower in this list wins.")
                 .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
             if let list {
@@ -177,7 +179,7 @@ struct ExtensionsSourcesTab: View {
                 LoadingLine(text: "Reading the sources")
             }
         }
-        .task { await load() }
+        .task(id: cwd) { await load() }
     }
 
     private func row(_ s: ExtensionSource) -> some View {
@@ -199,7 +201,7 @@ struct ExtensionsSourcesTab: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
-    private func load() async { list = (try? await hub.client.extensionSources()) ?? list ?? [] }
+    private func load() async { list = (try? await hub.client.extensionSources(cwd: cwd)) ?? list ?? [] }
 
     private func set(_ key: String, _ on: Bool) async {
         busy = true

@@ -394,7 +394,15 @@ enum MockHub {
         if path == "/api/catalog/preview", String(decoding: body ?? Data(), as: UTF8.self).contains("skill:pdf") { return (200, Self.pdfPreview) }
         if path == "/api/catalog/preview" { return (200, #"{"planId":"p1","steps":[{"say":"Save the server basic-memory in your config.","run":"uvx basic-memory mcp"},{"say":"Connect to it once to list its tools."}],"inputs":[{"name":"PROJECT","label":"Notes folder","description":"Where the notes live on the hub.","required":true,"secret":false}],"files":[],"warnings":[{"level":"info","text":"Runs a program on the hub with your user's rights."}],"needs":[{"bin":"uvx","found":true}],"equivalent":"claude mcp add basic-memory -- uvx basic-memory mcp","license":"AGPL-3.0","hooks":[],"mcpServers":[],"scripts":[],"touches":[]}"#) }
         if path == "/api/catalog/install" { return (200, #"{"ok":true,"installed":{},"warnings":[],"next":[]}"#) }
+        if path == "/api/trust" {
+            let dir = query.first { $0.name == "cwd" }?.value ?? "/home/kai/code/capstone"
+            let trusted = method == "POST"
+            return (200, #"{"cwd":"\#(dir)","trusted":\#(trusted),"hooks":1,"allow":2,"mcpServers":1,"files":["\#(dir)/.conclave/settings.json","\#(dir)/.claude/settings.json"]}"#)
+        }
         if path == "/api/hooks", method == "PUT" { return (200, #"{"ok":true}"#) }
+        if path == "/api/hooks", query.contains(where: { $0.name == "cwd" }) {
+            return (200, #"{"events":[{"event":"PreToolUse","gloss":"Before a tool runs; it can block it.","matcherValue":"tool name","fires":true,"groups":[{"matcher":"Bash","source":"config","index":0,"active":true,"editable":true,"hooks":[{"type":"command","command":"~/.conclave/hooks/guard.sh"}]},{"matcher":"Edit|Write","source":"project","index":0,"active":false,"editable":true,"hooks":[{"type":"command","command":".conclave/hooks/lint-staged.sh"}]}],"last":[]},{"event":"Stop","gloss":"When the agent finishes its turn.","matcherValue":null,"fires":true,"groups":[],"last":[]}]}"#)
+        }
         if path == "/api/hooks" { return (200, #"{"events":[{"event":"PreToolUse","gloss":"Before a tool runs; it can block it.","matcherValue":"tool name","fires":true,"groups":[{"matcher":"Bash","source":"config","index":0,"active":true,"editable":true,"hooks":[{"type":"command","command":"~/.conclave/hooks/guard.sh"}]}],"last":[]},{"event":"Stop","gloss":"When the agent finishes its turn.","matcherValue":null,"fires":true,"groups":[],"last":[]}]}"#) }
         if path == "/api/assistant/today" { return (200, today) }
         if path == "/api/assistant/today/answer" { return (200, #"{"plan":{"summary":"Gym moved after the call.","items":[],"question":{"text":"Gym at 12:30 or after the recruiter call?","options":["12:30","After the call","Skip today"],"answer":"After the call"}},"sessionId":"s1"}"#) }

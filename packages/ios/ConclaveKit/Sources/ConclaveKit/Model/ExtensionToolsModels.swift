@@ -192,7 +192,7 @@ extension HookEdit {
 }
 
 extension ConclaveClient {
-    public func extensionsOverview() async throws -> ExtensionsOverview { try await get(["api", "extensions", "overview"]) }
+    public func extensionsOverview(cwd: String? = nil) async throws -> ExtensionsOverview { try await get(["api", "extensions", "overview"], query: [("cwd", cwd)]) }
     public func testMcp(_ name: String) async throws -> McpTestResult { try await call("POST", ["api", "mcp", name, "test"]) }
     /// from claude, codex, opencode or gemini: the servers in that CLI's config text.
     public func importMcp(from: String, text: String) async throws -> JSONObject {
@@ -203,11 +203,14 @@ extension ConclaveClient {
         try await sendUnit("POST", ["api", "mcp"], JSONValue.object(["name": .string(name), "config": config, "scope": .string("user")]))
     }
     /// from gemini or codex: their hooks as Conclave hooks, not saved.
-    public func importHooks(from: String) async throws -> HookImportResult {
-        try await send("POST", ["api", "hooks", "import"], JSONValue.object(["from": .string(from)]))
+    public func importHooks(from: String, cwd: String? = nil) async throws -> HookImportResult {
+        var b: JSONObject = ["from": .string(from)]
+        if let cwd { b["cwd"] = .string(cwd) }
+        return try await send("POST", ["api", "hooks", "import"], JSONValue.object(b))
     }
-    public func testHook(event: String, input: JSONObject, matcherValue: String?) async throws -> HookTestResult {
+    public func testHook(event: String, input: JSONObject, matcherValue: String?, cwd: String? = nil) async throws -> HookTestResult {
         var b: JSONObject = ["event": .string(event), "input": .object(input)]
+        if let cwd { b["cwd"] = .string(cwd) }
         if let m = matcherValue, !m.isEmpty { b["matcherValue"] = .string(m) }
         return try await send("POST", ["api", "hooks", "test"], JSONValue.object(b))
     }

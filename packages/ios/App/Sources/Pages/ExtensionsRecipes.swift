@@ -3,10 +3,11 @@ import SwiftUI
 
 /// Extensions > Hooks > Recipes (web hooks/Recipes.tsx, RecipeSheet.tsx): tested hooks to add in one step,
 /// by goal, plus the starter set. A recipe opens to where it goes, its tunables, the exact config and script,
-/// what it needs, its cost and its tests. "This project" is left out: the app's Extensions has no project folder.
+/// what it needs, its cost and its tests. "This project" goes to the folder picked at the top of Extensions.
 struct HookRecipesView: View {
     let hub: HubModel
     @Binding var line: String?
+    var cwd: String? = nil
     let tryIt: (HookRecipe.Test) -> Void
     @State private var list: [HookRecipe]?
     @State private var err: String?
@@ -20,9 +21,9 @@ struct HookRecipesView: View {
                 Text("Could not load the recipes. " + err).font(.sans(12.5)).foregroundStyle(Tone.fault)
             } else { LoadingLine(text: "Reading the recipes") }
         }
-        .task { await load() }
+        .task(id: cwd) { await load() }
         .sheet(item: $open) { r in
-            RecipeSheet(hub: hub, row: r, changed: { Task { await load() } }, tryIt: { t in
+            RecipeSheet(hub: hub, row: r, cwd: cwd, changed: { Task { await load() } }, tryIt: { t in
                 open = nil
                 // the test runner is a sheet too; open it once this one has gone
                 Task { @MainActor in
@@ -92,7 +93,7 @@ struct HookRecipesView: View {
     }
 
     private func load() async {
-        do { list = try await hub.client.hookRecipes(); err = nil } catch { err = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+        do { list = try await hub.client.hookRecipes(cwd: cwd); err = nil } catch { err = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
     }
 
     private func addStarter(_ todo: [HookRecipe]) async {
@@ -121,11 +122,14 @@ struct HookRecipesView: View {
 private struct RecipeSheet: View {
     let hub: HubModel
     let row: HookRecipe
+    let cwd: String?
     let changed: () -> Void
     let tryIt: (HookRecipe.Test) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var r: HookRecipe?
-    @State private var toCli = false
+    /// user (this hub), project (the picked folder) or cli (another CLI on a device), as web RecipeSheet Where.
+    @State private var place = "user"
+    private var toCli: Bool { place == "cli" }
     @State private var cli = "claude-code"
     @State private var device = "local"
     @State private var env: [String: String] = [:]
@@ -143,7 +147,13 @@ private struct RecipeSheet: View {
     }
     private var badEnv: String? { changedEnv.first { !RecipeWords.envOK($0.value) }?.key }
     private var same: RecipeInstall? {
-        (r ?? row).installed.first { toCli ? $0.scope == cli && ($0.device ?? "local") == device : $0.scope == "user" }
+        (r ?? row).installed.first { i in
+            switch place {
+            case "cli": return i.scope == cli && (i.device ?? "local") == device
+            case "project": return i.scope == "project" && i.cwd == cwd
+            default: return i.scope == "user"
+            }
+        }
     }
 
     var body: some View {
@@ -159,7 +169,7 @@ private struct RecipeSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(busy?.hasPrefix("Adding") == true ? "Adding" : same == nil ? "Add" : "Save changes") { Task { await add(force: false) } }
-                        .disabled(r == nil || busy != nil || badEnv != nil || (toCli ? targets.isEmpty : !conclaveOK))
+                        .disabled(r == nil || busy != nil || badEnv != nil || (toCli ? targets.isEmpty : !conclaveOK) || (place == "project" && cwd == nil))
                         .accessibilityIdentifier("recipe-add")
                 }
             }
@@ -200,9 +210,10 @@ private struct RecipeSheet: View {
 
     private var whereSection: some View {
         Section {
-            Picker("Add to", selection: $toCli) {
-                Text("This hub").tag(false)
-                Text("Another CLI").tag(true)
+            Picker("Add to", selection: $place) {
+                Text("This hub").tag("user")
+                if cwd != nil { Text("This project").tag("project") }
+                Text("Another CLI").tag("cli")
             }
             .pickerStyle(.segmented)
             if toCli {
@@ -222,6 +233,8 @@ private struct RecipeSheet: View {
             s = "\(RecipeWords.cli(cli)) on \(devName(device)) runs it itself, with the script copied there. " + extra
             if targets.isEmpty { s = "This recipe works only in Conclave." }
             if !conclaveOK { s += " This recipe works only in " + targets.map(RecipeWords.cli).joined(separator: " and ") + "." }
+        } else if place == "project" {
+            s = conclaveOK ? "Runs in Conclave sessions in \(ExtProject.shortPath(cwd ?? "")) once the folder is trusted." : "This recipe works only in other CLIs. Pick Another CLI."
         } else {
             s = conclaveOK ? "Runs in every Conclave session on this hub." : "This recipe works only in other CLIs. Pick Another CLI."
             if (r ?? row).handlers.contains(where: { $0.runOn == "device" }) { s += " It reads the session's files, so until hooks run on devices it only works for sessions on the hub." }
@@ -246,7 +259,7 @@ private struct RecipeSheet: View {
         Section("What it adds") {
             ForEach(Array(r.handlers.enumerated()), id: \.offset) { _, h in handlerLine(h) }
             let path = r.scriptPath ?? "~/.conclave/hooks/recipes/\(r.id).sh"
-            DisclosureGroup(RecipeWords.file(where: toCli ? "cli" : "user", cli: cli, cwd: nil, device: devName(device))) {
+            DisclosureGroup(RecipeWords.file(where: place, cli: cli, cwd: cwd, device: devName(device))) {
                 CopyLine(label: "Config", value: RecipeWords.config(r, changed: changedEnv, where: toCli ? "cli" : "user", cli: cli, scriptPath: path))
             }
             if let s = r.script {
@@ -326,7 +339,7 @@ private struct RecipeSheet: View {
             let d = try await hub.client.hookRecipe(row.id)
             if r == nil {
                 env = Dictionary(uniqueKeysWithValues: (d.env ?? []).map { ($0.name, d.installed.first?.env?[$0.name] ?? $0.default) })
-                toCli = !d.targets.contains("conclave")
+                if !d.targets.contains("conclave") { place = "cli" }
                 if let t = d.targets.first(where: { $0 != "conclave" }) { cli = t }
                 if let dv = hub.devices.first(where: { $0.online && $0.id != "local" }) ?? hub.devices.first { device = dv.id }
             }
@@ -343,7 +356,7 @@ private struct RecipeSheet: View {
         defer { busy = nil }
         do {
             let target: (cli: String, device: String)? = toCli ? (cli: cli, device: device) : nil
-            done = try await hub.client.installHookRecipe(r.id, project: nil, env: changedEnv, target: target, force: force)
+            done = try await hub.client.installHookRecipe(r.id, project: place == "project" ? cwd : nil, env: changedEnv, target: target, force: force)
             changed()
             await load()
         } catch { err = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
