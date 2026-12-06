@@ -12,7 +12,8 @@ import { looseVendor, routeOrder } from '../src/features/usage/UsagePage';
 import { stackOf } from '../src/features/usage/value';
 
 const H = 3_600_000;
-const text = (html: string) => html.replace(/<[^>]*>/g, '');
+// the text between tags, for assertions on our own render (not a sanitizer)
+const text = (html: string) => html.split(/<[^>]*>/).join('');
 const acct = (extra: Partial<AccountDto> = {}): AccountDto => ({ id: 'a', label: 'neu', prefix: 'neu', vendor: 'anthropic', vendorName: 'Claude', kind: 'subscription', plan: 'Max 20x', enabled: true, state: 'ready', windows: [], models: [], saved: true, ...extra });
 
 describe('LimitRow', () => {
