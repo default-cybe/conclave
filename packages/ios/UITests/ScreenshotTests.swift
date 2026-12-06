@@ -127,6 +127,18 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSwitchChoiceDark() throws {
         try page("switchchoice", "dark", ["-openChat", "s1", "-switchTo", "openai/gpt-5.5"]) { $0.buttons["Ask once"] }
     }
+    /// Two comments on diff lines in the tray over the composer, opened, with Send to agent.
+    @MainActor func testCommentTrayLight() throws { try commentTray("light") }
+    @MainActor func testCommentTrayDark() throws { try commentTray("dark") }
+
+    @MainActor
+    private func commentTray(_ appearance: String) throws {
+        try page("commenttray", appearance, ["-openChat", "s1", "-emptyComposer", "-lineComments"]) { app in
+            let tray = app.buttons["comment-tray"]
+            if tray.waitForExistence(timeout: 12) { sleep(1); tray.tap(); sleep(1) }
+            return app.staticTexts["Keep this guard."]
+        }
+    }
     /// A subagent's report row open at the chat's end: the report and Open session.
     @MainActor func testAgentResultLight() throws {
         try page("agentresult", "light", ["-openChat", "s1"]) { app in

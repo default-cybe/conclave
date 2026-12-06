@@ -29,10 +29,50 @@ final class ChatModel {
     /// The Markdown /export made, for the share sheet.
     var exported: String?
 
+    /// Comments on diff lines, waiting in the tray over the composer (web lineComments.ts). Kept on
+    /// this device per session, so leaving the chat keeps them.
+    private(set) var comments: [LineComment] = []
+    private var commentsKey: String { "diff-comments:" + sessionId }
+
     init(sessionId: String, client: ConclaveClient) {
         self.sessionId = sessionId
         self.client = client
         transcript = Transcript(sessionId: sessionId)
+        if let d = UserDefaults.standard.data(forKey: "diff-comments:" + sessionId) {
+            comments = (try? JSONDecoder().decode([LineComment].self, from: d)) ?? []
+        }
+    }
+
+    func addComment(_ c: LineComment) { comments.append(c); saveComments() }
+
+    func editComment(_ id: String, text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let i = comments.firstIndex(where: { $0.id == id }) else { return }
+        comments[i].text = t
+        saveComments()
+    }
+
+    func removeComments(_ ids: Set<String>) { comments.removeAll { ids.contains($0.id) }; saveComments() }
+
+    private func saveComments() {
+        if comments.isEmpty {
+            UserDefaults.standard.removeObject(forKey: commentsKey)
+        } else if let d = try? JSONEncoder().encode(comments) {
+            UserDefaults.standard.set(d, forKey: commentsKey)
+        }
+    }
+
+    /// Send to agent: the comments as one message, queued while a turn runs; only those that went leave.
+    func sendComments(busy: Bool) async {
+        let sent = comments
+        guard !sent.isEmpty else { return }
+        let text = LineComments.format(sent)
+        do {
+            _ = try await client.send(sessionId, SendInput(text: text, whenBusy: busy ? "queue" : nil))
+            removeComments(Set(sent.map(\.id)))
+        } catch {
+            sendError = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
     }
 
     func loadIfNeeded() async {

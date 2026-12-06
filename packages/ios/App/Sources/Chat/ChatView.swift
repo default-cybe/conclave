@@ -78,6 +78,8 @@ struct ChatView: View {
             .padding(.vertical, 20)
             .animation(Motion.of(Motion.ease, reduce: reduce), value: chat.outgoing != nil)
         }
+        // a diff's lines take comments into this chat's tray
+        .environment(chat)
         .background(Tone.bg.ignoresSafeArea())
         // the account's notes under the title, in every chat (Android NotesStrip)
         .safeAreaInset(edge: .top, spacing: 0) { NotesStrip(hub: hub).background(Tone.bg) }
@@ -98,6 +100,7 @@ struct ChatView: View {
                     LocationBanner(hub: hub, session: session)
                     RepoBar(hub: hub, sessionId: chat.sessionId, title: session.title)
                 }
+                CommentTray(chat: chat, busy: busy)
                 ComposerView(chat: chat, hub: hub)
             }
                 .frame(maxWidth: 720)
@@ -515,8 +518,13 @@ struct Fold<Content: View>: View {
 /// sign in green or red. 200 lines, then "Show all".
 struct DiffView: View {
     let lines: [DiffLine]
+    /// The file: with it, a line's menu has "Comment on this line" for the chat's tray.
+    var path: String?
     @State private var all = false
     @State private var width: CGFloat = 0
+    @State private var commenting: Int?
+    @State private var draft = ""
+    @Environment(ChatModel.self) private var chat: ChatModel?
 
     var body: some View {
         let shown = all ? lines : Array(lines.prefix(200))
@@ -524,7 +532,7 @@ struct DiffView: View {
             ScrollView(.horizontal) {
                 // the tint spans the box: every row as wide as the widest, and at least the box
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.offset) { _, l in row(l) }
+                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l) }
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.vertical, 6)
@@ -537,6 +545,33 @@ struct DiffView: View {
                 Button("Show all \(lines.count) lines") { all = true }.font(.sans(13)).foregroundStyle(Tone.signal)
             }
         }
+        .alert("Comment on this line", isPresented: Binding(get: { commenting != nil }, set: { if !$0 { commenting = nil } })) {
+            TextField("What should change", text: $draft, axis: .vertical)
+            Button("Add to tray") { addComment() }
+            Button("Cancel", role: .cancel) { draft = "" }
+        } message: {
+            Text(commenting.map { lines[$0].text } ?? "")
+        }
+    }
+
+    /// A body line gets a menu with "Comment on this line" when the diff belongs to a chat's file.
+    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine) -> some View {
+        if let path, chat != nil, l.kind == .add || l.kind == .del || l.kind == .context {
+            row(l).contextMenu {
+                Button("Comment on this line", systemImage: "text.bubble") { draft = ""; commenting = i }
+            }
+            .accessibilityAction(named: "Comment on this line") { draft = ""; commenting = i }
+            .accessibilityHint(path)
+        } else {
+            row(l)
+        }
+    }
+
+    private func addComment() {
+        defer { draft = ""; commenting = nil }
+        guard let i = commenting, let path, let chat else { return }
+        let n = LineComments.numbers(lines)
+        if let c = LineComments.on(path: path, line: lines[i], number: n[i], text: draft) { chat.addComment(c) }
     }
 
     private func row(_ l: DiffLine) -> some View {
@@ -574,8 +609,9 @@ private struct ToolFold: View {
                     }
                     CodeBlockView(language: "bash", text: cmd)
                 } else if Diffs.isEditTool(use.name), let lines = Diffs.forTool(use, result) {
-                    if let path = use.input["file_path"]?.string { Text(path).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1).truncationMode(.head) }
-                    DiffView(lines: lines)
+                    let path = use.input["file_path"]?.string ?? use.input["notebook_path"]?.string
+                    if let path { Text(path).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1).truncationMode(.head) }
+                    DiffView(lines: lines, path: path)
                 } else if let path = use.input["file_path"]?.string ?? use.input["path"]?.string, use.name == "Read" || use.name == "Write" || use.name == "Edit" {
                     CodeBlockView(language: use.name, text: path)
                 } else if let pattern = use.input["pattern"]?.string {

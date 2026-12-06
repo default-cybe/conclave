@@ -18,7 +18,7 @@ public enum SwitchWords {
     }
 
     public static func sizeLine(_ e: SwitchEstimate, name: String) -> String {
-        "This chat holds about \(BoardWords.tokens(e.tokens)) tokens. \(name) reads them with no cache on its first reply."
+        "This chat holds about \(WorkflowWords.tokens(e.tokens)) tokens. \(name) reads them with no cache on its first reply."
     }
 
     /// The quiet line under the choices, or nil when there is nothing to suggest.

@@ -124,6 +124,11 @@ struct MainSplitView: View {
                 // `-emptyComposer`: shots that type into the box start it empty
                 let args = ProcessInfo.processInfo.arguments
                 if args.contains("-mockHub"), !args.contains("-emptyComposer"), let id = selection { MockHub.fillComposer(hub.chat(id)) }
+                // `-lineComments`: two comments on s1's diff waiting in the tray
+                if args.contains("-lineComments"), let id = selection, hub.chat(id).comments.isEmpty {
+                    hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 42, quote: "+  const ttl = 3600", text: "Read this from config, not a literal."))
+                    hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 40, removed: true, quote: "-  if (!token) return", text: "Keep this guard."))
+                }
                 // `-switchTo <ref>`: pick that model for the open chat, as the picker does (the price step)
                 if let ref = d.string(forKey: "switchTo"), let id = selection {
                     Task { try? await Task.sleep(for: .seconds(2)); await hub.pickModel(id, ref) }
