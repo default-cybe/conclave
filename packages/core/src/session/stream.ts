@@ -49,7 +49,8 @@ export function forgetFallbackNotice(sessionId: string): void {
  */
 function keepBound(engine: Engine, sessionId: string, modelRef: string, account: string): void {
   const s = engine.repos.sessions.get(sessionId);
-  if (!s || s.model !== modelRef) return;
+  // the session's owner, not only the caller: a member's own session never holds an owner's plan id
+  if (!s || s.model !== modelRef || isMember(s.accountId)) return;
   const was = s.meta?.boundAccount as { model?: string; account?: string } | undefined;
   if (was?.model === modelRef && was.account === account) return;
   engine.patchMeta(sessionId, { boundAccount: { model: modelRef, account } });

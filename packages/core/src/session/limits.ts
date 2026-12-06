@@ -279,8 +279,11 @@ function limitMeta(engine: Engine, sessionId: string, ref: string, resetsAt: num
     const session = engine.getSession(sessionId)!;
     const r = engine.registryFor(session).resolve(ref);
     meta.provider = r.provider;
-    // the owner's accounts only: a member's session never names one of them
-    const account = isMember(session.accountId) ? undefined : accountsOf(engine)?.accountFor(r.provider, r.model, sessionId);
+    // the owner's accounts only: a member's session never names one of them. Not accountFor: the limit has just
+    // blocked the plan, so it would pick (and stick) another; the prefix names it, else the plan the session ran on
+    const prefix = r.model.lastIndexOf('/') > 0 ? r.model.slice(0, r.model.lastIndexOf('/')) : undefined;
+    const bound = session.meta?.boundAccount as { model?: string; account?: string } | undefined;
+    const account = isMember(session.accountId) ? undefined : prefix ? accountsOf(engine)?.status().accounts.find((a) => a.prefix === prefix)?.id : bound?.model === ref ? bound.account : undefined;
     if (account) meta.account = account;
   } catch {
     // a ref the registry no longer resolves: the client falls back to the notice text

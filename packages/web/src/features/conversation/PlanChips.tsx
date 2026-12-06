@@ -21,6 +21,7 @@ import { CompanyMark } from '@/components/logo';
 import { LimitGauge, LimitRow, STALE_MS, ago, limitTone, useLimitThresholds, windowLabel, type LimitTone } from '@/components/ui/Meter';
 import { STATE_WORD, chatFamilies, limitFallbackRoute, markedName, resetWords, rowWindows, sessionPlan, useAccounts, usedOf, type ChatFamily, type PlanReason, type PlanUse } from '@/lib/accounts';
 import { Row } from './ComposerParts';
+import { useGuest } from '@/features/chat/shared';
 
 /** A child session still at work: its model is in use. */
 const ACTIVE = new Set<SessionStatus>(['running', 'waiting_approval', 'waiting_input', 'waiting_reset', 'paused']);
@@ -37,9 +38,11 @@ export function useChatFamilies(session: Session | undefined, model: string | un
   const sessions = useHub((s) => s.sessions);
   const config = useHub((s) => s.config);
   const now = useNow(60_000);
+  const guest = useGuest(session);
   const running = session?.model ?? model;
   return useMemo(() => {
-    if (!running) return [];
+    // a shared chat seen by someone else: their plans do not serve it, so no chips
+    if (!running || guest) return [];
     const kids = session ? Object.values(sessions).filter((s) => s.parentId === session.id && ACTIVE.has(s.status)).map((s) => ({ model: s.model, role: 'agent' as const, meta: s.meta })) : [];
     const list = [{ model: running, role: 'chat' as const }, ...kids];
     const fams = chatFamilies(list, session?.meta, agentModel ?? hubDefault, status, now);
@@ -48,7 +51,7 @@ export function useChatFamilies(session: Session | undefined, model: string | un
     const route = limitFallbackRoute(config?.models as Parameters<typeof limitFallbackRoute>[0]);
     if (chat?.next || route.kind !== 'usage') return fams;
     return chatFamilies([...list, { model: route.models[0], role: 'next' }], session?.meta, agentModel ?? hubDefault, status, now);
-  }, [running, session, sessions, agentModel, hubDefault, status, config, now]);
+  }, [running, guest, session, sessions, agentModel, hubDefault, status, config, now]);
 }
 
 export interface ChipWords {

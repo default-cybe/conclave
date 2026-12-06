@@ -374,8 +374,9 @@ const monDay = (t: number) => `${MON[new Date(t).getMonth()]} ${new Date(t).getD
 
 /** The chart's slots: 24 hours for Today (byHour), else days, folded into weeks on a phone for 30 and 90 days. */
 export function slotsOf(u: UsageSummary, range: Range, from: number, to: number, weeks: boolean): Slot[] {
-  if (range === 'today') {
-    const hours = new Map((u.byHour ?? []).map((h) => [h.key.slice(-5, -3), h]));
+  // a hub from before byHour: Today is one day column, never 24 made-up empty hours
+  if (range === 'today' && u.byHour) {
+    const hours = new Map(u.byHour.map((h) => [h.key.slice(-5, -3), h]));
     const nowHour = new Date(to).getHours();
     return Array.from({ length: 24 }, (_, h) => {
       const hh = String(h).padStart(2, '0');
