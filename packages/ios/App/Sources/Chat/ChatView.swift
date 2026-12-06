@@ -404,7 +404,9 @@ private struct MessageView: View {
 
     var body: some View {
         if message.kind == .notice {
-            if let n = fan.index.notices[message.id] {
+            if FindingCardView.isFinding(message), let meta = message.meta {
+                FindingCardView(meta: meta)
+            } else if let n = fan.index.notices[message.id] {
                 // its card draws it; prose came between them: a small line where it arrived
                 if !n.hide { updated(n) }
             } else if let r = AgentResults.forNotice(transcript.messages, message) {

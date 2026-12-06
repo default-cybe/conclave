@@ -108,8 +108,12 @@ final class ScreenshotTests: XCTestCase {
         }
     }
     /// A jury run as one block from the chat's top: the ballot, the verdict with its tally, the dissent.
-    @MainActor func testJuryVerdictLight() throws { try page("juryverdict", "light", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Verdict"] } }
-    @MainActor func testJuryVerdictDark() throws { try page("juryverdict", "dark", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Verdict"] } }
+    // jy2 is the run's row (it gathers at its first juror): its end, the verdict, above the box
+    @MainActor func testJuryVerdictLight() throws { try page("juryverdict", "light", ["-openChat", "j1", "-scrollTo", "jy2"]) { $0.staticTexts["Verdict"] } }
+    @MainActor func testJuryVerdictDark() throws { try page("juryverdict", "dark", ["-openChat", "j1", "-scrollTo", "jy2"]) { $0.staticTexts["Verdict"] } }
+    /// A Security finding at the chat's top: the oracle's runs and evidence, the refuter, the assumptions.
+    @MainActor func testFindingCardLight() throws { try page("findingcard", "light", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Refuter"] } }
+    @MainActor func testFindingCardDark() throws { try page("findingcard", "dark", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Refuter"] } }
     /// The chat's end: a second opinion as its last word, with Continue with and Dismiss.
     @MainActor func testSecondOpinionLight() throws { try page("secondopinion", "light", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
     @MainActor func testSecondOpinionDark() throws { try page("secondopinion", "dark", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
