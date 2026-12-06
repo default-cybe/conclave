@@ -10,13 +10,19 @@ struct ExtensionsHooksTab: View {
     @State private var ov: HooksOverview?
     @State private var form: HookDraft?
     @State private var removing: HookRef?
+    @State private var importing = false
+    @State private var testing = false
 
     var body: some View {
         Group {
             Text("Hooks are your scripts that run at fixed points in a session. They can block an action, change its input, or add context for the model.")
                 .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
-            Button("Add a hook") { form = HookDraft(event: "PreToolUse") }
-                .buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("hook-add")
+            HStack(spacing: 8) {
+                Button("Add a hook") { form = HookDraft(event: "PreToolUse") }
+                    .buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("hook-add")
+                Button("Test") { testing = true }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(ov == nil).accessibilityIdentifier("hook-test")
+                Button("Import") { importing = true }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(ov == nil)
+            }
             if let ov {
                 let used = ExtensionWords.usedEvents(ov)
                 if used.isEmpty { EmptyLine(text: "No hooks yet.") }
@@ -29,6 +35,10 @@ struct ExtensionsHooksTab: View {
         .sheet(item: $form) { d in
             HookFormSheet(draft: d, events: ov?.events ?? []) { draft in await save(draft) }
         }
+        .sheet(isPresented: $importing) {
+            HookImportSheet(hub: hub, base: ov.map(HookEdit.userScope) ?? [:]) { cfg, ok in await write(cfg, ok) }
+        }
+        .sheet(isPresented: $testing) { HookTestSheet(hub: hub, events: ov?.events ?? []) }
         .confirmationDialog("Remove this hook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r) } } }
         }

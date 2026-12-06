@@ -317,6 +317,25 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "Notes folder")
         }
     }
+    /// Hooks: Test with the sample input, run once: what each handler did.
+    @MainActor func testHookTestLight() throws {
+        try page("hooktest", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let b = app.buttons["hook-test"]
+            if b.waitForExistence(timeout: 12) { b.tap() }
+            let run = app.buttons["Run"]
+            if run.waitForExistence(timeout: 6) { run.tap() }
+            return Self.text(app, "The tool runs as asked")
+        }
+    }
+    /// Sources: Sync to other CLIs, previewed.
+    @MainActor func testExtSyncLight() throws {
+        try page("extsync", "light", ["-openPage", "extensions", "-extTab", "sources"]) { app in
+            let b = app.buttons["Preview"]
+            for _ in 0..<6 where !(b.exists && b.isHittable) { app.swipeUp() }
+            if b.exists { b.tap() }
+            return Self.text(app, "Would write 3 files")
+        }
+    }
     /// Hooks: the add form (event, matcher, command or prompt, timeout).
     @MainActor func testExtHookFormLight() throws {
         try page("exthookform", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
@@ -327,7 +346,7 @@ final class ScreenshotTests: XCTestCase {
     }
     /// MCP servers: editing github shows its command and environment from the config.
     @MainActor func testExtMcpEditLight() throws {
-        try page("extmcpedit", "light", ["-openPage", "extensions"]) { app in
+        try page("extmcpedit", "light", ["-openPage", "extensions", "-extTab", "mcp"]) { app in
             let edit = app.buttons["mcp-edit-github"]
             if edit.waitForExistence(timeout: 12) { edit.tap() }
             return Self.text(app, "Edit github")
@@ -640,7 +659,7 @@ final class ScreenshotTests: XCTestCase {
         }
     }
     /// MCP servers: an OAuth server that is not signed in has Connect.
-    @MainActor func testMcpConnectLight() throws { try page("mcpconnect", "light", ["-openPage", "extensions"]) { $0.buttons["mcp-connect-linear"] } }
+    @MainActor func testMcpConnectLight() throws { try page("mcpconnect", "light", ["-openPage", "extensions", "-extTab", "mcp"]) { $0.buttons["mcp-connect-linear"] } }
     @MainActor func testSiteLoginsLight() throws { try page("sitelogins", "light", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
     @MainActor func testSiteLoginsDark() throws { try page("sitelogins", "dark", ["-openPage", "sitelogins"]) { Self.text($0, "default-cybe") } }
     @MainActor func testGatewayLight() throws { try page("gateway", "light", ["-openPage", "gateway"]) { Self.text($0, "MacBook Claude Code") } }

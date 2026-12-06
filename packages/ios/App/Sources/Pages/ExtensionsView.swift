@@ -9,7 +9,7 @@ import SwiftUI
 struct ExtensionsView: View {
     let hub: HubModel
     // -extTab plugins opens a section (screenshots)
-    @State private var tab = UserDefaults.standard.string(forKey: "extTab") ?? "mcp"
+    @State private var tab = UserDefaults.standard.string(forKey: "extTab") ?? "overview"
     @State private var mcp: [McpServer]?
     @State private var skills: [SkillInfo] = []
     @State private var learned: [LearnedSkill] = []
@@ -21,12 +21,13 @@ struct ExtensionsView: View {
     @State private var source = ""
     @State private var removing: (kind: String, name: String)?
     @State private var disconnecting: String?
+    @State private var pasting = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var phase
 
     struct McpFormTarget: Identifiable { var name: String?; var id: String { name ?? "+" } }
 
-    static let tabs: [(String, String)] = [("discover", "Discover"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("sources", "Sources")]
+    static let tabs: [(String, String)] = [("overview", "Overview"), ("discover", "Discover"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("sources", "Sources")]
 
     var body: some View {
         Page(title: "Extensions", sub: "What agents can do beyond the built-in tools") {
@@ -37,6 +38,7 @@ struct ExtensionsView: View {
         .refreshable { await load() }
         .task { await load() }
         .sheet(item: $form) { t in McpServerForm(hub: hub, name: t.name) { await load() } }
+        .sheet(isPresented: $pasting) { McpPasteSheet(hub: hub, taken: (mcp ?? []).map(\.name)) { await load() } }
         .alert("Install a plugin", isPresented: $installing) {
             TextField("hookify@claude-plugins-official", text: $source).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Install") { Task { await install() } }
@@ -65,12 +67,15 @@ struct ExtensionsView: View {
 
     @ViewBuilder private var content: some View {
         switch tab {
+        case "overview": ExtensionsOverviewTab(hub: hub, line: $line) { tab = $0 }
         case "discover": ExtensionsDiscoverTab(hub: hub, line: $line)
         case "skills": skillsTab
         case "commands": ExtensionsCommandsTab(hub: hub)
         case "hooks": ExtensionsHooksTab(hub: hub, line: $line)
         case "plugins": pluginsTab
-        case "sources": ExtensionsSourcesTab(hub: hub, line: $line)
+        case "sources":
+            ExtensionsSourcesTab(hub: hub, line: $line)
+            CliSyncSection(hub: hub)
         default: mcpTab
         }
     }
@@ -82,7 +87,10 @@ struct ExtensionsView: View {
             CardSection(title: "Servers", note: mcp.isEmpty ? "No servers yet." : nil) {
                 ForEach(mcp) { s in mcpRow(s) }
             }
-            Button("Add a server") { form = McpFormTarget(name: nil) }.buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("mcp-add")
+            HStack(spacing: 8) {
+                Button("Add a server") { form = McpFormTarget(name: nil) }.buttonStyle(CVButton(look: .solid, height: 32)).accessibilityIdentifier("mcp-add")
+                Button("Paste from another CLI") { pasting = true }.buttonStyle(CVButton(look: .outline, height: 32)).accessibilityIdentifier("mcp-paste")
+            }
         } else {
             LoadingLine(text: "Reading the servers")
         }
@@ -102,6 +110,8 @@ struct ExtensionsView: View {
             }
             HStack(spacing: 8) {
                 if s.auth != nil && s.enabled { oauthButtons(s) }
+                Button(busy == "test-\(s.name)" ? "Testing" : "Test") { Task { await test(s.name) } }
+                    .buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil || !s.enabled)
                 Button("Restart") { Task { await run("restart-\(s.name)") { try await hub.client.restartMcp(s.name) } } }
                     .buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil || !s.enabled)
                 if own {
@@ -120,6 +130,19 @@ struct ExtensionsView: View {
             .buttonStyle(CVButton(look: needs ? .solid : .outline, height: 28)).disabled(busy != nil)
             .accessibilityIdentifier("mcp-connect-\(s.name)")
         if !needs { Button("Disconnect") { disconnecting = s.name }.buttonStyle(CVButton(look: .quietFault, height: 28)) }
+    }
+
+    /// Starts the server apart from sessions and lists its tools (web testMcp).
+    private func test(_ name: String) async {
+        busy = "test-\(name)"
+        defer { busy = nil }
+        do {
+            let r = try await hub.client.testMcp(name)
+            let ms = Int(r.ms ?? 0)
+            line = r.ok ? "\(name) answered in \(ms) ms with \(r.tools == 1 ? "1 tool" : "\(r.tools ?? 0) tools")." : "\(name) failed: \(r.error ?? "no answer")."
+        } catch {
+            line = "Could not test \(name). " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
     }
 
     private func signIn(_ name: String) async {
