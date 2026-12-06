@@ -10,7 +10,14 @@ import UniformTypeIdentifiers
 struct MemoryImportView: View {
     let hub: HubModel
     let back: () -> Void
-    @State private var device = "local"
+    @State private var device: String
+
+    /// `startDevice`: the device an import offer named.
+    init(hub: HubModel, startDevice: String = "local", back: @escaping () -> Void) {
+        self.hub = hub
+        self.back = back
+        _device = State(initialValue: startDevice)
+    }
     @State private var scan: ImportScan?
     @State private var picked: Set<String> = []
     @State private var mode = "chats"

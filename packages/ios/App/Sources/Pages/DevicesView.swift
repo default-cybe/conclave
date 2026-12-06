@@ -8,6 +8,9 @@ import SwiftUI
 /// "…" (and a long press) renames it or removes it; the hub's own row can only be renamed.
 struct DevicesView: View {
     let hub: HubModel
+    let open: (String) -> Void
+    /// The device whose page shows; read from the list so a reload (new roots) reaches it.
+    @State private var shown: String?
     @State private var devices: [Device]?
     @State private var error: String?
     @State private var pairing = false
@@ -20,6 +23,15 @@ struct DevicesView: View {
     @State private var failed: String?
 
     var body: some View {
+        if let id = shown, let d = devices?.first(where: { $0.id == id }) {
+            DeviceDetailView(hub: hub, device: d, back: { shown = nil }, open: open)
+                .task(id: hub.deviceTick) { await load() }
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         Page(title: "Devices", sub: devices.map(DeviceWords.summary)) {
             Button("Pair a device") { pairing = true }
                 .buttonStyle(CVButton(look: .solid))
@@ -31,7 +43,8 @@ struct DevicesView: View {
                     ForEach(Array(DeviceWords.sorted(devices).enumerated()), id: \.element.id) { i, d in
                         if i > 0 { Rectangle().fill(Tone.rule).frame(height: 1) }
                         HStack(spacing: 0) {
-                            DeviceRow(device: d)
+                            Button { shown = d.id } label: { DeviceRow(device: d).contentShape(Rectangle()) }
+                                .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("device-row-\(d.id)")
                             Menu { actions(d) } label: {
                                 Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(Tone.fg3)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())

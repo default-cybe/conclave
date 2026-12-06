@@ -147,8 +147,16 @@ final class ScreenshotTests: XCTestCase {
             return app.buttons["Open session"]
         }
     }
-    @MainActor func testDevicesLight() throws { try page("devices", "light", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
-    @MainActor func testDevicesDark() throws { try page("devices", "dark", ["-openPage", "devices"]) { $0.staticTexts["MacBook Pro"] } }
+    @MainActor func testDevicesLight() throws { try page("devices", "light", ["-openPage", "devices"]) { Self.text($0, "MacBook Pro") } }
+    @MainActor func testDevicesDark() throws { try page("devices", "dark", ["-openPage", "devices"]) { Self.text($0, "MacBook Pro") } }
+    /// A device's page: the import offer, coding agents, roots, folders, the daemon update.
+    @MainActor func testDeviceDetailLight() throws {
+        try page("devicedetail", "light", ["-openPage", "devices"]) { app in
+            let row = app.buttons["device-row-d1"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            return app.otherElements["import-offer"]
+        }
+    }
     @MainActor func testPairLight() throws { try pair("light") }
     @MainActor func testPairDark() throws { try pair("dark") }
     @MainActor func testSettingsLight() throws { try page("settings", "light", ["-openPage", "settings"]) { $0.staticTexts["0.4.107"] } }

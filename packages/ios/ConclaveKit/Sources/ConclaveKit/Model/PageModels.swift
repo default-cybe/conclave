@@ -8,11 +8,19 @@ public struct MachineInfo: Sendable, Hashable, Codable {
     public var hostname = ""
     public var platform = ""
     public var arch = ""
+    public var home = ""
+    public var shell = ""
+    /// Versions of CLIs found on PATH (claude, codex, git, docker...).
+    public var clis: [String: String] = [:]
+    /// browser, gpu, docker
+    public var capabilities: [String] = []
+    public var daemon: DaemonSelf?
 
-    public init(hostname: String = "", platform: String = "", arch: String = "") {
+    public init(hostname: String = "", platform: String = "", arch: String = "", clis: [String: String] = [:]) {
         self.hostname = hostname
         self.platform = platform
         self.arch = arch
+        self.clis = clis
     }
 
     public init(from decoder: Decoder) throws {
@@ -20,6 +28,11 @@ public struct MachineInfo: Sendable, Hashable, Codable {
         hostname = try c.or(.hostname, "")
         platform = try c.or(.platform, "")
         arch = try c.or(.arch, "")
+        home = try c.or(.home, "")
+        shell = try c.or(.shell, "")
+        clis = (try? c.opt(.clis)) ?? [:]
+        capabilities = (try? c.opt(.capabilities)) ?? []
+        daemon = try? c.opt(.daemon)
     }
 }
 

@@ -100,6 +100,16 @@ enum MockHub {
         }
         if path.hasPrefix("/api/maps/image/") { return (200, mapSVG) }
         if path == "/api/devices" { return (200, devices) }
+        if path == "/api/devices/updates" {
+            return (200, #"{"hubVersion":"0.4.116","devices":[{"deviceId":"d1","current":"0.4.101","target":"0.4.116","mode":"self","behind":true}]}"#)
+        }
+        if path.hasPrefix("/api/devices/"), path.hasSuffix("/update") { return (200, #"{"deviceId":"d1","target":"0.4.116","mode":"self","behind":true,"state":"sent","message":"Updating to 0.4.116."}"#) }
+        if path.hasPrefix("/api/devices/"), path.hasSuffix("/folders") {
+            return (200, #"{"device":"d1","deviceName":"MacBook Pro","online":true,"locations":[{"projectId":"p1","projectName":"capstone","device":"d1","path":"/Users/kai/code/capstone","via":"same-path","pinned":false},{"projectId":"p2","projectName":"fse-paper","device":"d1","path":"/Users/kai/papers/fse","via":"pinned","pinned":true}],"prefixes":[{"id":"pp1","fromDevice":"local","fromPrefix":"/home/kai/code","toDevice":"d1","toPrefix":"/Users/kai/code","confirmations":3,"createdAt":1}],"suggestions":[{"id":"sg1","projectId":"p3","projectName":"homelab","fromDevice":"local","fromPath":"/root/scripts","toDevice":"d1","toPath":"/Users/kai/homelab","reason":"From an imported Claude Code session"}],"syncthing":{"available":true,"folders":[],"line":"3 folders, all up to date"}}"#)
+        }
+        if path == "/api/import/offers" {
+            return (200, #"[{"device":"d1","deviceName":"MacBook Pro","chats":12,"sources":{"claude-code":9,"codex":3},"text":"Found 12 chats from Claude Code and Codex on MacBook Pro. Import them?","createdAt":1}]"#)
+        }
         if path == "/api/pairing" {
             return (200, #"{"code":"K7QM-4XPD","url":"https://hub.mock.test","deepLink":"conclave://pair?url=https%3A%2F%2Fhub.mock.test&code=K7QM-4XPD","expiresAt":\#(Int64(Date().timeIntervalSince1970 * 1000) + 582_000),"fingerprint":"9f3ac1e07b52d4e8"}"#)
         }
@@ -420,7 +430,7 @@ enum MockHub {
     static var devices: String {
         """
         [{"id":"local","name":"conclave","online":true,"info":{"hostname":"conclave","platform":"linux","arch":"x64"}},
-         {"id":"d1","name":"MacBook Pro","online":true,"lastSeenAt":\(ago(0)),"info":{"hostname":"kais-mbp","platform":"darwin","arch":"arm64"}},
+         {"id":"d1","name":"MacBook Pro","online":true,"lastSeenAt":\(ago(0)),"roots":["/Users/kai/code","/Users/kai/papers"],"createdAt":1760000000000,"info":{"hostname":"kais-mbp","platform":"darwin","arch":"arm64","home":"/Users/kai","shell":"/bin/zsh","clis":{"claude":"2.1.4","codex":"0.61.0","git":"2.47.1","docker":"27.3.1","rg":"14.1.1"},"capabilities":["browser","docker"],"daemon":{"impl":"rust","version":"0.4.101"}}},
          {"id":"d2","name":"Gaming PC","online":false,"lastSeenAt":\(ago(3)),"info":{"hostname":"desktop-7k","platform":"win32","arch":"x64"}},
          {"id":"d3","name":"NAS","online":false,"lastSeenAt":\(ago(52)),"info":{"hostname":"nas","platform":"linux","arch":"arm64"}}]
         """
