@@ -196,6 +196,7 @@ struct HubSettingsSections: View {
             toggle(c, "Use memory", "memory.enabled", def: true, help: "Off means sessions neither read nor write notes.")
             toggle(c, "Give relevant notes", "memory.autoInject", def: true, help: "Before each turn, the notes that match the message ride along.")
             toggle(c, "Save what sessions learn", "memory.autoExtract", def: true, help: "When a session ends, the small model writes down facts worth keeping.")
+            DigestRow(hub: hub, memOn: ConfigPath.value(c, "memory.enabled")?.bool ?? true)
         }
     }
 
@@ -415,6 +416,55 @@ private struct NotifyDevicesSection: View {
             line = nil
         } catch {
             line = "Not removed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+}
+
+/// The daily digest (web defaults.tsx DigestRow): a time and a switch. On installs the routine; off
+/// disables it and keeps the notes already written.
+private struct DigestRow: View {
+    let hub: HubModel
+    let memOn: Bool
+    @State private var d: MemoryDigest?
+    @State private var line: String?
+    @State private var busy = false
+
+    var body: some View {
+        let time = d?.time ?? "02:30"
+        var help = "Each night at \(time), imports the day's Claude Code, Codex and OpenCode chats from your devices, catches up on memory, and writes one daily note to Basic Memory."
+        if d?.enabled == true && d?.writes == false { help += " No connection takes the note yet, so it only imports and learns." }
+        if let n = d?.lastNote { help += " Last note: \(n)." }
+        if let line { help += " " + line }
+        return CardRow(label: "Daily digest", detail: help) {
+            HStack(spacing: 10) {
+                DatePicker("Daily digest time", selection: Binding(get: { Self.date(time) }, set: { v in Task { await save(time: Self.hhmm(v)) } }), displayedComponents: .hourAndMinute)
+                    .labelsHidden().disabled(!memOn || busy || d == nil)
+                Toggle("Daily digest", isOn: Binding(get: { d?.enabled ?? false }, set: { v in Task { await save(enabled: v) } }))
+                    .labelsHidden().tint(Tone.signal).disabled(!memOn || busy || d == nil)
+            }
+        }
+        .task { d = try? await hub.client.memoryDigest() }
+    }
+
+    private static func date(_ hhmm: String) -> Date {
+        let p = hhmm.split(separator: ":").compactMap { Int($0) }
+        return Calendar.current.date(bySettingHour: p.first ?? 2, minute: p.count > 1 ? p[1] : 30, second: 0, of: Date()) ?? Date()
+    }
+
+    private static func hhmm(_ d: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    private func save(enabled: Bool? = nil, time: String? = nil) async {
+        if let time, time == d?.time { return }
+        busy = true
+        defer { busy = false }
+        do {
+            d = try await hub.client.setMemoryDigest(enabled: enabled, time: time)
+            line = enabled.map { $0 ? "On. It runs at \(d?.time ?? "02:30")." : "Off. Notes already written stay." }
+        } catch {
+            line = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 }

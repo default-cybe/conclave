@@ -532,6 +532,31 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testProvidersDark() throws { try page("providers", "dark", ["-openPage", "providers"]) { Self.text($0, "Rejected, 401") } }
     @MainActor func testSubscriptionsLight() throws { try page("subscriptions", "light", ["-openPage", "subscriptions"]) { Self.text($0, "work account") } }
     @MainActor func testSubscriptionsDark() throws { try page("subscriptions", "dark", ["-openPage", "subscriptions"]) { Self.text($0, "work account") } }
+    /// Add a custom provider: Find models listed two, exp-large tested and ticked.
+    @MainActor func testCustomProviderLight() throws {
+        try page("customprovider", "light", ["-openPage", "providers"]) { app in
+            let add = app.buttons["add-custom-provider"]
+            for _ in 0..<4 where !(add.exists && add.isHittable) { app.swipeUp() }
+            if add.waitForExistence(timeout: 12) { add.tap() }
+            let base = app.textFields["custom-base"]
+            if base.waitForExistence(timeout: 8) { base.tap(); base.typeText("https://api.explabs.dev/v1") }
+            let name = app.textFields["Experiential Labs"]
+            if name.exists { name.tap(); name.typeText("Exp Labs") }
+            let find = app.buttons["custom-find"]
+            if find.exists { find.tap() }
+            let test = app.buttons["custom-test-exp-large"]
+            if test.waitForExistence(timeout: 8) { test.tap() }
+            return Self.text(app, "Works")
+        }
+    }
+    /// Subscriptions, scrolled to the owner's setup: mode, models, version with Update.
+    @MainActor func testSubscriptionsSetupLight() throws {
+        try page("subscriptionssetup", "light", ["-openPage", "subscriptions"]) { app in
+            let up = app.buttons["Update to 6.9.4"]
+            for _ in 0..<6 where !(up.exists && up.isHittable) { app.swipeUp() }
+            return up
+        }
+    }
     @MainActor func testRepoLight() throws { try page("repo", "light", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
     @MainActor func testRepoDark() throws { try page("repo", "dark", ["-openChat", "s2", "-emptyComposer"]) { Self.text($0, "fix-login-ab12") } }
     /// The notes strip under the chat's title.
@@ -577,6 +602,15 @@ final class ScreenshotTests: XCTestCase {
             let tiers = app.staticTexts["Model tiers"]
             for _ in 0..<6 where !(tiers.exists && tiers.isHittable) { app.swipeUp() }
             return app.staticTexts["Spend and time limits"]
+        }
+    }
+
+    /// Settings scrolled to Memory: the Daily digest row with its time and switch, last note.
+    @MainActor func testMemoryDigestLight() throws {
+        try page("memorydigest", "light", ["-openPage", "settings"]) { app in
+            let row = Self.text(app, "Last note: 2026-12-05")
+            for _ in 0..<12 where !(row.exists && row.isHittable) { app.swipeUp() }
+            return row
         }
     }
 

@@ -37,4 +37,34 @@ extension ConclaveClient {
 
     /// The hub reads every plan's usage again (up to 8 s; admin only, a member gets 403).
     public func refreshLimits() async throws -> [LimitState] { try await call("POST", ["api", "limits", "refresh"]) }
+
+    /// GET /api/memory/digest: the daily digest routine (core/memory/digest.ts).
+    public func memoryDigest() async throws -> MemoryDigest { try await get(["api", "memory", "digest"]) }
+
+    /// PUT /api/memory/digest: on installs the routine, off disables it and keeps the notes.
+    public func setMemoryDigest(enabled: Bool? = nil, time: String? = nil) async throws -> MemoryDigest {
+        var b: [String: JSONValue] = [:]
+        if let enabled { b["enabled"] = .bool(enabled) }
+        if let time { b["time"] = .string(time) }
+        return try await send("PUT", ["api", "memory", "digest"], JSONValue.object(b))
+    }
+}
+
+/// GET /api/memory/digest (core client DigestSettingsDto).
+public struct MemoryDigest: Sendable, Hashable, Decodable {
+    public var enabled = false
+    /// HH:MM local.
+    public var time = "02:30"
+    /// A memory connection takes the daily note.
+    public var writes = false
+    public var lastNote: String?
+    private enum K: String, CodingKey { case enabled, time, writes, lastNote }
+    private struct Note: Decodable { var date: String }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        enabled = try c.or(.enabled, false)
+        time = try c.or(.time, "02:30")
+        writes = try c.or(.writes, false)
+        lastNote = (try? c.decodeIfPresent(Note.self, forKey: .lastNote))?.date
+    }
 }

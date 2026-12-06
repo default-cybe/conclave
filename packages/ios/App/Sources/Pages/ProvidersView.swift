@@ -8,6 +8,10 @@ struct ProvidersView: View {
     let hub: HubModel
     let back: () -> Void
     @State private var withKeys: Set<String>?
+    /// config.providers: catalog entries and custom endpoints.
+    @State private var cfg: [String: Providers.Cfg] = [:]
+    @State private var addingCustom = false
+    @State private var removingCustom: String?
     @State private var tests: [String: (String, Bool)] = [:]
     @State private var editing: KeyProvider?
     @State private var adding = false
@@ -22,19 +26,23 @@ struct ProvidersView: View {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let withKeys {
-                let rows = Providers.keyedRows(withKeys)
+                let rows = Providers.rows(cfg, keys: withKeys)
                 CardSection(title: "Keys", note: "Keys live on the hub only, encrypted with the hub key. Phones and other computers never receive them. Each key is checked when this page opens: a list of models, never a paid request.") {
                     if rows.isEmpty { EmptyLine(text: "No keys yet. Add one below, or sign in to an AI plan on Subscriptions.") }
                     ForEach(rows, id: \.self) { id in
-                        let p = Providers.info(id) ?? KeyProvider(id: id, name: id, description: "", keyPrefix: nil)
+                        let custom = !Providers.catalog.contains { $0.id == id }
+                        let p = Providers.info(id) ?? KeyProvider(id: id, name: Providers.label(id, cfg[id]), description: "", keyPrefix: nil)
                         Button { editing = p } label: {
-                            CardRow(label: p.name) {
+                            CardRow(label: p.name, detail: custom ? cfg[id]?.baseUrl : nil) {
                                 let w = tests[id] ?? ("Checking", true)
                                 Text(w.0).font(.sans(13)).foregroundStyle(w.1 ? Tone.fg2 : Tone.fault).lineLimit(1)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(QuietPress(radius: 0))
+                        .contextMenu {
+                            if custom { Button("Remove provider", systemImage: "trash", role: .destructive) { removingCustom = id } }
+                        }
                     }
                     if !Providers.addable(rows).isEmpty {
                         Button { adding = true } label: {
@@ -42,9 +50,11 @@ struct ProvidersView: View {
                         }
                         .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("add-provider")
                     }
+                    Button { addingCustom = true } label: {
+                        CardRow(label: "Add a custom provider", detail: "Any OpenAI or Anthropic compatible endpoint") { Image(systemName: "plus").foregroundStyle(Tone.fg3) }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("add-custom-provider")
                 }
-                Text("Custom providers (any OpenAI or Anthropic compatible endpoint) are added in the web app: Settings, Providers.")
-                    .font(.sans(12)).foregroundStyle(Tone.fg3)
             } else if error == nil {
                 LoadingLine()
             }
@@ -55,6 +65,15 @@ struct ProvidersView: View {
         }
         .sheet(item: $editing) { p in
             KeySheet(provider: p, saved: withKeys?.contains(p.id) == true, save: { key in Task { await save(p, key) } }, remove: { removing = p })
+        }
+        .sheet(isPresented: $addingCustom) {
+            CustomProviderSheet(hub: hub, taken: Array(cfg.keys)) { words in line = words; Task { await load() } }
+        }
+        .alert("Remove \(removingCustom.map { Providers.label($0, cfg[$0]) } ?? "")?", isPresented: Binding(get: { removingCustom != nil }, set: { if !$0 { removingCustom = nil } }), presenting: removingCustom) { id in
+            Button("Remove", role: .destructive) { Task { await removeCustom(id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its models leave the picker, and its key is deleted from the hub.")
         }
         .alert("Remove the \(removing?.name ?? "") key?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { p in
             Button("Remove key", role: .destructive) { Task { await save(p, nil) } }
@@ -67,10 +86,11 @@ struct ProvidersView: View {
     private func load() async {
         do {
             let keys = Providers.withKeys(try await hub.client.configSecrets())
+            cfg = Providers.configs(try await hub.client.hubConfig())
             withKeys = keys
             error = nil
             // one check at a time, each row filled as it answers
-            for id in Providers.keyedRows(keys) where tests[id] == nil {
+            for id in Providers.rows(cfg, keys: keys) where tests[id] == nil {
                 do { tests[id] = Providers.testWords(try await hub.client.testProvider(id)) } catch {
                     if error is CancellationError { return }
                     tests[id] = ("Could not check", false)
@@ -79,6 +99,20 @@ struct ProvidersView: View {
         } catch {
             if error is CancellationError { return }
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// web providers.tsx remove: the key first, then the entry (null removes it, PATCH /api/config).
+    private func removeCustom(_ id: String) async {
+        do {
+            if withKeys?.contains(id) == true { try await hub.client.setProviderKey(id, nil) }
+            try await hub.client.patchConfig(.object(["providers": .object([id: .null])]))
+            line = "\(Providers.label(id, cfg[id])) removed."
+            tests[id] = nil
+            await load()
+            await hub.loadModels()
+        } catch {
+            line = "Could not remove. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 
@@ -164,7 +198,7 @@ struct SubscriptionsView: View {
                     Text("Your own plans, on a CLIProxyAPI the hub runs for you alone. The first sign-in starts it; signing out of the last plan stops it and deletes it.")
                         .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
                 } else if !Providers.usable(s) {
-                    Text(s.managementNote ?? "Sign in needs the hub's CLIProxyAPI with its management key. Set it up in the web app: Settings, Subscriptions.")
+                    Text(s.managementNote ?? "Sign in needs the hub's CLIProxyAPI with its management key. Add it under How the hub reaches it.")
                         .font(.sans(13)).foregroundStyle(Tone.warn)
                 }
                 if let f = flow { signingIn(f) }
@@ -196,6 +230,10 @@ struct SubscriptionsView: View {
                             }
                         }
                     }
+                }
+                // the owner's: mode, external address and keys, models, version (web SubscriptionsSection)
+                if hub.me?.isMember != true {
+                    SubscriptionsSetup(hub: hub, status: Binding(get: { status ?? s }, set: { status = $0 }), line: $line)
                 }
             } else if error == nil {
                 LoadingLine()
