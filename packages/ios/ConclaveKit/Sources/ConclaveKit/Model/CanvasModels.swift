@@ -156,6 +156,8 @@ public struct WorkflowEditResult: Sendable, Hashable, Decodable {
     public var sha = ""
     public var diff = ""
     public var view: WorkflowGraphView
+    /// graph/insert: the new step's id.
+    public var nodeId: String?
 }
 
 public enum CanvasWords {
@@ -465,6 +467,41 @@ extension CanvasWords {
         return ops
     }
 
+    /// Copied blocks (web editor.ts Clip): blocks of one file, in file order. A block with an input
+    /// computed from code is left out and counted, since no op writes it.
+    public struct Clip: Sendable, Hashable {
+        public var file: String
+        public var blocks: [GraphNode]
+        public var skipped: Int
+    }
+
+    public static func copyClip(file: String, _ g: WorkflowGraph, ids: Set<String>) -> Clip {
+        let picked = g.nodes.filter { ids.contains($0.id) }
+        let blocks = picked.filter { duplicateOps($0, newId: "") != nil }
+        return Clip(file: file, blocks: blocks, skipped: picked.count - blocks.count)
+    }
+
+    /// After a copied block is inserted as `newId`: its settings and wires. A wire to another pasted
+    /// block goes to that block's copy (`renamed`, old name to new id); any other wire stays as it was.
+    public static func pasteOps(_ n: GraphNode, newId: String, renamed: [String: String]) -> [FlowOp] {
+        (duplicateOps(n, newId: newId) ?? []).map { op in
+            guard case let .connect(id, input, from) = op else { return op }
+            let head = from.split(separator: ".", maxSplits: 1).map(String.init)
+            guard let to = renamed[head[0]] else { return op }
+            return .connect(nodeId: id, input: input, from: head.count > 1 ? "\(to).\(head[1])" : to)
+        }
+    }
+
+    /// Remove ops for a selection, last block first, so a block is gone before the one it reads.
+    public static func removeOps(_ g: WorkflowGraph, ids: Set<String>) -> [FlowOp] {
+        g.nodes.filter { ids.contains($0.id) }.reversed().map { .remove(nodeId: $0.id) }
+    }
+
+    /// The kinds of step a workflow adds (core graph.ts INSERT_KINDS), with their menu words.
+    public static let stepKinds: [(kind: String, title: String)] = [
+        ("agent", "Agent step"), ("parallel", "Parallel agents"), ("check", "Run a check"), ("approve", "Ask to approve"), ("ask", "Ask a question"),
+    ]
+
     /// The names a block can be wired from: those declared by the blocks above it (web FlowInspector earlier).
     public static func wireSources(_ g: WorkflowGraph, before id: String) -> [String] {
         guard let i = g.nodes.firstIndex(where: { $0.id == id }) else { return [] }
@@ -610,4 +647,17 @@ extension ConclaveClient {
         return try await send("POST", ["api", "workflows", id, "graph", "edit"], JSONValue.object(b))
     }
     public func workflowRunGraph(_ runId: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", "runs", runId, "graph"]) }
+    /// A new step (agent, parallel, check, approve, ask) under `after`, or before the script's return.
+    public func insertWorkflowStep(_ id: String, kind: String, after: String?, baseSha: String) async throws -> WorkflowEditResult {
+        var b: JSONObject = ["kind": .string(kind), "baseSha": .string(baseSha)]
+        if let after { b["after"] = .string(after) }
+        return try await send("POST", ["api", "workflows", id, "graph", "insert"], JSONValue.object(b))
+    }
+    public func removeWorkflowStep(_ id: String, nodeId: String, baseSha: String) async throws -> WorkflowEditResult {
+        try await send("POST", ["api", "workflows", id, "graph", "remove"], JSONValue.object(["nodeId": .string(nodeId), "baseSha": .string(baseSha)]))
+    }
+    /// Undo: the script back to `sha`, if it is still `baseSha`.
+    public func restoreWorkflowGraph(_ id: String, sha: String, baseSha: String) async throws -> WorkflowEditResult {
+        try await send("POST", ["api", "workflows", id, "graph", "restore"], JSONValue.object(["sha": .string(sha), "baseSha": .string(baseSha)]))
+    }
 }

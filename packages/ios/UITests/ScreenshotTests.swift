@@ -413,6 +413,21 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// A program with Select on and two blocks picked: Copy 2, Delete 2, Done.
+    @MainActor func testCanvasMultiLight() throws {
+        try page("canvasmulti", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-prog:s2:triage"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let select = app.buttons["canvas-select"]
+            if select.waitForExistence(timeout: 8) { select.tap() }
+            for id in ["block-issues", "block-sorted"] {
+                let b = app.buttons[id]
+                if b.waitForExistence(timeout: 5) { b.tap() }
+            }
+            return Self.text(app, "2 blocks picked")
+        }
+    }
+
     @MainActor
     private func canvasProgram(_ appearance: String) throws {
         try page("canvasprogram", appearance, ["-openPage", "canvas"]) { app in

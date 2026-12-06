@@ -56,6 +56,19 @@ struct CanvasTests {
         #expect(CanvasWords.duplicateOps(g.nodes[1], newId: "o2") == nil)
     }
 
+    // web editor.ts copyClip/pasteClip/removeOps over several blocks, pasted into another file
+    @Test func multiCopyPasteRemove() throws {
+        let g = try JSONDecoder().decode(WorkflowGraph.self, from: Data(#"{"nodes":[{"id":"items","kind":"block","block":"fetchUrl","declares":["items"],"args":{"url":{"value":"https://x.dev"}}},{"id":"top","kind":"block","block":"askAi","declares":["top"],"args":{"input":{"ref":"items","field":"title"}}},{"id":"out","kind":"block","block":"log","declares":[],"args":{"x":{"locked":"computed"}}}]}"#.utf8))
+        let clip = CanvasWords.copyClip(file: "triage", g, ids: ["top", "items", "out"])
+        #expect(clip.blocks.map(\.id) == ["items", "top"] && clip.skipped == 1)
+        // the wire to a pasted block follows its copy, and keeps its field
+        #expect(CanvasWords.pasteOps(clip.blocks[1], newId: "top2", renamed: ["items": "items2"]) == [.connect(nodeId: "top2", input: "input", from: "items2.title")])
+        #expect(CanvasWords.pasteOps(clip.blocks[1], newId: "top2", renamed: [:]) == [.connect(nodeId: "top2", input: "input", from: "items.title")])
+        #expect(CanvasWords.removeOps(g, ids: ["items", "top"]) == [.remove(nodeId: "top"), .remove(nodeId: "items")])
+        let r = try JSONDecoder().decode(WorkflowEditResult.self, from: Data(#"{"sha":"s2","diff":"+x","nodeId":"step2","view":{"sha":"s2","graph":{"nodes":[]}}}"#.utf8))
+        #expect(r.nodeId == "step2" && r.view.sha == "s2")
+    }
+
     // web graph/Inspector.tsx: an agent step's model, agent type and prompt parts decode for editing
     @Test func workflowStepFields() throws {
         let v = try JSONDecoder().decode(WorkflowGraphView.self, from: Data(#"{"sha":"s9","editable":true,"source":"user","graph":{"nodes":[{"id":"a","kind":"agent","label":"Review","opts":{"label":{"value":"Review"},"model":{"value":"openai/gpt-5.5"},"agentType":{"value":"reviewer"}},"promptParts":[{"value":"Review this diff."},{"value":"Be brief."}]},{"id":"b","kind":"agent","promptLocked":"Built in code."}]}}"#.utf8))

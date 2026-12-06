@@ -18,10 +18,12 @@ struct CanvasView: View {
     @State fileprivate var picking = false
     @State fileprivate var pickDevice = ""
     @State fileprivate var pickCwd = ""
+    /// Copied blocks; kept here so they paste into another program.
+    @State private var clip: CanvasWords.Clip?
 
     var body: some View {
         if let f = open {
-            CanvasGraphView(hub: hub, file: f) { open = nil }.id(f.id)
+            CanvasGraphView(hub: hub, file: f, clip: $clip) { open = nil }.id(f.id)
         } else {
             list
         }
@@ -162,8 +164,13 @@ extension CanvasView {
 private struct CanvasGraphView: View {
     let hub: HubModel
     let file: CanvasWords.File
+    @Binding var clip: CanvasWords.Clip?
     let back: () -> Void
     @State private var view: WorkflowGraphView?
+    /// Select: blocks picked for Copy or Delete (web canvas multi-select).
+    @State private var selecting = false
+    @State private var picked: Set<String> = []
+    @State private var confirmDelete = false
     @State private var flow: FlowView?
     @State private var calls: [WorkflowCall] = []
     @State private var error: String?
@@ -197,6 +204,7 @@ private struct CanvasGraphView: View {
             }
         } content: {
             if file.isProgram, flow != nil { editBar }
+            if file.runId == nil, view?.editable == true { stepBar }
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let g = graph {
@@ -213,12 +221,12 @@ private struct CanvasGraphView: View {
                     CardSection(title: s.0 ?? "Start") {
                         ForEach(s.1) { n in
                             if file.isProgram {
-                                // a tap opens the block's inspector; not while it runs, the file is in use
-                                Button { editing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                // a tap opens the block's inspector, or picks it while selecting; not while it runs
+                                Button { tapBlock(n.id) } label: { block(n, runs[n.id], picked: selecting ? picked.contains(n.id) : nil).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
                                     .accessibilityIdentifier("block-\(n.id)")
-                            } else if file.runId == nil, view?.editable == true, n.kind == "agent" {
-                                // a workflow's agent step edits too: its label, model, agent and prompt
+                            } else if file.runId == nil, view?.editable == true, n.fn != true {
+                                // a workflow's step opens: add a step below, remove it; an agent step also edits
                                 Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
                             } else {
@@ -236,10 +244,16 @@ private struct CanvasGraphView: View {
         .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
         .sheet(isPresented: Binding(get: { wfEditing != nil }, set: { if !$0 { wfEditing = nil } })) {
             if let id = wfEditing, let n = view?.graph.nodes.first(where: { $0.id == id }) {
-                WorkflowStepSheet(node: n, models: hub.models, agents: hub.agents, saving: saving) { field, value, part in await editStep(id, field, value, part) }
+                WorkflowStepSheet(node: n, models: hub.models, agents: hub.agents, saving: saving,
+                                  save: { field, value, part in await editStep(id, field, value, part) },
+                                  addBelow: { kind in await addStep(kind, after: id) },
+                                  remove: { await removeStep(id) })
                     .presentationDetents([.large])
             }
         }
+        .confirmationDialog("Delete \(Self.blocks(picked.count))?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await deletePicked() } }
+        } message: { Text("Undo puts them back.") }
         .alert("Rename the program", isPresented: $renaming) {
             TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Rename") { Task { await rename() } }
@@ -276,8 +290,33 @@ private struct CanvasGraphView: View {
         }
     }
 
-    /// Add block (at the end), Undo and the save state, over a program's blocks.
-    private var editBar: some View {
+    static func blocks(_ n: Int) -> String { n == 1 ? "1 block" : "\(n) blocks" }
+
+    private func tapBlock(_ id: String) {
+        guard selecting else { editing = id; return }
+        if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
+    }
+
+    /// Add block (at the end), Select, Paste, Undo and the save state, over a program's blocks.
+    @ViewBuilder private var editBar: some View {
+        if selecting { selectBar } else { addBar }
+    }
+
+    /// Selecting: Copy and Delete over the picked blocks, and Done.
+    private var selectBar: some View {
+        HStack(spacing: 8) {
+            Button("Copy \(picked.count)") { copyPicked() }
+                .buttonStyle(CVButton(look: .outline, height: 32)).disabled(picked.isEmpty)
+                .accessibilityIdentifier("canvas-copy")
+            Button("Delete \(picked.count)") { confirmDelete = true }
+                .buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(picked.isEmpty || busy)
+            Button("Done") { selecting = false; picked = [] }.buttonStyle(CVButton(look: .quiet, height: 32))
+            Spacer()
+            Text(picked.isEmpty ? "Tap blocks to pick them" : "\(Self.blocks(picked.count)) picked").font(.sans(12)).foregroundStyle(Tone.fg3)
+        }
+    }
+
+    private var addBar: some View {
         HStack(spacing: 8) {
             if !catalog.isEmpty {
                 Menu {
@@ -295,9 +334,17 @@ private struct CanvasGraphView: View {
                 .disabled(flowLive || busy)
                 .accessibilityIdentifier("canvas-add")
             }
+            if let c = clip, !c.blocks.isEmpty {
+                Button("Paste \(Self.blocks(c.blocks.count))") { Task { await paste(c) } }
+                    .buttonStyle(CVButton(look: .outline, height: 32)).disabled(flowLive || busy)
+                    .accessibilityIdentifier("canvas-paste")
+            }
             if !undo.isEmpty {
                 Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
             }
+            Button("Select") { selecting = true }
+                .buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy || (flow?.graph.nodes.isEmpty ?? true))
+                .accessibilityIdentifier("canvas-select")
             Button("Rename") { newName = flow?.name ?? ""; renaming = true }
                 .buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
             Spacer()
@@ -305,10 +352,32 @@ private struct CanvasGraphView: View {
         }
     }
 
-    private func block(_ n: GraphNode, _ r: CanvasWords.NodeRun?) -> some View {
+    /// A workflow of yours: Add step (before its return), Undo and the save state.
+    private var stepBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(CanvasWords.stepKinds, id: \.kind) { k in Button(k.title) { Task { await addStep(k.kind, after: nil) } } }
+            } label: {
+                Label("Add step", systemImage: "plus")
+            }
+            .buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
+            .accessibilityIdentifier("canvas-addstep")
+            if !undo.isEmpty {
+                Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(busy)
+            }
+            Spacer()
+            if let saving { Text(saving).font(.sans(12)).foregroundStyle(saving.hasPrefix("Not") ? Tone.fault : Tone.fg3).lineLimit(2) }
+        }
+    }
+
+    private func block(_ n: GraphNode, _ r: CanvasWords.NodeRun?, picked: Bool? = nil) -> some View {
         let w = CanvasWords.word(r?.state ?? "")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
+                if let picked {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle").foregroundStyle(picked ? Tone.signal : Tone.fg3)
+                        .accessibilityLabel(picked ? "Picked" : "Not picked")
+                }
                 // a program's block says what it is (Call AI), not its kind ("block") on every row
                 Text(catalog.first { $0.block == n.block }?.title ?? n.kind).font(.mono(11)).foregroundStyle(Tone.fg3).lineLimit(1).frame(width: 64, alignment: .leading)
                 Text(n.label.isEmpty ? n.id : n.label).font(.sans(14)).foregroundStyle(Tone.fg).lineLimit(2)
@@ -379,18 +448,97 @@ private struct CanvasGraphView: View {
 
     /// One field of a workflow step, written into the script (POST workflows/:id/graph/edit).
     private func editStep(_ id: String, _ field: String, _ value: String, _ part: Int?) async {
-        guard let base = view?.sha, !base.isEmpty else { return }
+        _ = await stepEdit { try await hub.client.editWorkflowGraph(file.workflowId, nodeId: id, field: field, value: value, part: part, baseSha: $0) }
+    }
+
+    /// A new step under `after` (or before the script's return); its sheet opens on it.
+    private func addStep(_ kind: String, after: String?) async {
+        let r = await stepEdit { try await hub.client.insertWorkflowStep(file.workflowId, kind: kind, after: after, baseSha: $0) }
+        if let id = r?.nodeId { wfEditing = id }
+    }
+
+    private func removeStep(_ id: String) async {
+        if await stepEdit({ try await hub.client.removeWorkflowStep(file.workflowId, nodeId: id, baseSha: $0) }) != nil { wfEditing = nil }
+    }
+
+    /// One write to a workflow's script on the version shown; each is one Undo. A script changed
+    /// elsewhere (409) is read again and its Undo steps dropped.
+    private func stepEdit(_ write: (String) async throws -> WorkflowEditResult) async -> WorkflowEditResult? {
+        guard let base = view?.sha, !base.isEmpty else { return nil }
         busy = true
         saving = "Saving"
         defer { busy = false }
         do {
-            let r = try await hub.client.editWorkflowGraph(file.workflowId, nodeId: id, field: field, value: value, part: part, baseSha: base)
+            let r = try await write(base)
+            undo.append(base)
             view = r.view
             saving = "Saved"
+            return r
         } catch let e as ConclaveAPIError where e.status == 409 {
             await load()
+            undo = []
             saving = "Not saved: the script changed, so Canvas read it again"
         } catch {
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+        return nil
+    }
+
+    private func copyPicked() {
+        guard let g = flow?.graph else { return }
+        clip = CanvasWords.copyClip(file: file.workflowId, g, ids: picked)
+        let c = clip?.skipped ?? 0
+        saving = "Copied \(Self.blocks(clip?.blocks.count ?? 0))" + (c > 0 ? "; \(Self.blocks(c)) built in code left out" : "")
+        selecting = false
+        picked = []
+    }
+
+    /// One op on the version `sha`, shown at once; `sha` moves to the new version.
+    private func send(_ op: FlowOp, _ sha: inout String) async throws -> FlowEditResult {
+        let r = try await hub.client.editFlow(file.sessionId ?? "", file.workflowId, op, baseSha: sha)
+        sha = r.view.sha
+        show(r.view)
+        return r
+    }
+
+    /// Paste (web pasteClip): each block at the end with a fresh name, then its settings and wires; a
+    /// wire to another pasted block follows its copy. The whole paste is one Undo.
+    private func paste(_ c: CanvasWords.Clip) async {
+        guard file.sessionId != nil, let base = flow?.sha else { return }
+        busy = true
+        saving = "Saving"
+        defer { busy = false }
+        var sha = base
+        var renamed: [String: String] = [:]
+        do {
+            for n in c.blocks {
+                guard let block = n.block, let id = try await send(.insert(block: block, after: nil), &sha).nodeId else { continue }
+                if let name = n.declares.first { renamed[name] = id }
+                for op in CanvasWords.pasteOps(n, newId: id, renamed: renamed) { _ = try await send(op, &sha) }
+            }
+            undo.append(base)
+            saving = "Pasted \(Self.blocks(c.blocks.count))"
+        } catch {
+            if sha != base { undo.append(base) }
+            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// Delete the picked blocks, last first; one Undo puts them all back.
+    private func deletePicked() async {
+        guard file.sessionId != nil, let g = flow?.graph, let base = flow?.sha else { return }
+        busy = true
+        saving = "Saving"
+        defer { busy = false }
+        var sha = base
+        do {
+            for op in CanvasWords.removeOps(g, ids: picked) { _ = try await send(op, &sha) }
+            undo.append(base)
+            saving = "Deleted \(Self.blocks(picked.count))"
+            selecting = false
+            picked = []
+        } catch {
+            if sha != base { undo.append(base) }
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
@@ -423,6 +571,13 @@ private struct CanvasGraphView: View {
     }
 
     private func undoLast() async {
+        if file.sessionId == nil, let back = undo.last {
+            // a workflow's script: put back the version before the last step
+            if await stepEdit({ try await hub.client.restoreWorkflowGraph(file.workflowId, sha: back, baseSha: $0) }) != nil {
+                undo.removeLast(2)
+            }
+            return
+        }
         guard let sid = file.sessionId, let base = flow?.sha, let back = undo.last else { return }
         busy = true
         defer { busy = false }
