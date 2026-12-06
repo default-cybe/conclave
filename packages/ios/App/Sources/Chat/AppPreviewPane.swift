@@ -3,14 +3,16 @@ import SwiftUI
 import UIKit
 
 /// "Preview" on the live line's row of a Code or Security session (web BrowserLive PreviewButton).
+/// iPad: toggles the right column beside the chat (web PreviewDock, MainSplitView draws it); a phone: a sheet.
 struct AppPreviewButton: View {
     let chat: ChatModel
-    @State private var open = false
+    @State private var sheet = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let compact = Metrics(sizeClass).compact
-        Button { open = true } label: {
+        let open = sheet || chat.previewOpen
+        Button { if compact { sheet = true } else { chat.previewOpen.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "display").font(.system(size: compact ? 13 : 11.5)).foregroundStyle(open ? Tone.signal : Tone.fg4)
                 Text("Preview").font(.sans(compact ? 14 : 12.5)).foregroundStyle(open ? Tone.fg : Tone.fg3)
@@ -21,9 +23,13 @@ struct AppPreviewButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("preview-open")
-        .sheet(isPresented: $open) { AppPreviewSheet(chat: chat) }
+        .sheet(isPresented: $sheet) { AppPreviewSheet(chat: chat) }
         #if DEBUG
-        .task { if ProcessInfo.processInfo.arguments.contains("-openPreview") { try? await Task.sleep(for: .seconds(1)); open = true } }
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-openPreview") else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if compact { sheet = true } else { chat.previewOpen = true }
+        }
         #endif
     }
 }
@@ -32,6 +38,8 @@ struct AppPreviewButton: View {
 /// Stop, width, theme, Reload, Pick an element into the comment tray, the console, Take over.
 struct AppPreviewSheet: View {
     let chat: ChatModel
+    /// The iPad column's Close; a sheet dismisses itself.
+    var close: (() -> Void)? = nil
     @State private var st: AppPreviewState?
     @State private var busy: String?
     @State private var problem: String?
@@ -70,7 +78,7 @@ struct AppPreviewSheet: View {
             }
             .background(Tone.bg.ignoresSafeArea())
             .navigationTitle(st?.name.map { "Preview \u{00B7} \($0)" } ?? "Preview").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { if let close { close() } else { dismiss() } } } }
             .alert("Run this command?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { c in
                 Button("Cancel", role: .cancel) { confirm = nil }
                 Button("Run") { start(command: c.command) }

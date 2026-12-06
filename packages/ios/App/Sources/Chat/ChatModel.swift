@@ -104,6 +104,8 @@ final class ChatModel {
     var focus: String?
     /// Bumped to put the cursor in the composer (a jury's Ask all a follow-up).
     var focusBox = 0
+    /// iPad: the Preview column beside this chat is open (web usePreviewOpen).
+    var previewOpen = false
 
     /// Older pages until `id` is held, at most `pages` of them; whether it is held now.
     func loadUntil(_ id: String, pages: Int = 10) async -> Bool {

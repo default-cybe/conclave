@@ -97,6 +97,14 @@ struct MainSplitView: View {
                     Rectangle().fill(Tone.rule).frame(width: 1).ignoresSafeArea(edges: .bottom)
                     InspectorView(sessionId: id, hub: hub) { page = $0 }.frame(width: 320)
                 }
+                // iPad: a Code session's Preview as the web's right column (PREVIEW_W 600, less beside a narrow chat)
+                if sizeClass != .compact, page == nil, let id = selection, hub.chat(id).previewOpen {
+                    let chat = hub.chat(id)
+                    Rectangle().fill(Tone.rule).frame(width: 1).ignoresSafeArea(edges: .bottom)
+                    AppPreviewSheet(chat: chat, close: { chat.previewOpen = false })
+                        .frame(minWidth: 380, idealWidth: 600, maxWidth: 600)
+                        .id("preview-" + id)
+                }
               }
                 .background(Tone.bg.ignoresSafeArea())
                 .toolbar {
