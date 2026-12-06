@@ -349,6 +349,8 @@ enum MockHub {
          {"id":"h2","title":"Variant hunt: path traversal in the files route","agent":"security","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(40))},
          {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
          {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},
+         {"id":"ar1","title":"Old router config notes","kind":"chat","archived":true,"updatedAt":\(ago(300))},
+         {"id":"j1","title":"Caddy or nginx in front of the hub","kind":"chat","mode":"jury","modeConfig":{"jury":{"jurors":[{"model":"a"},{"model":"b"},{"model":"c"},{"model":"d"}]}},"meta":{"verdict":"**Use Caddy.** It renews certificates by itself."},"updatedAt":\(ago(28))},
          {"id":"im2","title":"Apartment hunting checklist","kind":"chat","archived":true,"tags":["imported","chatgpt"],"meta":{"import":{"source":"chatgpt","createdAt":\(ago(24 * 420))}},"updatedAt":\(ago(1))}
         ]
         """

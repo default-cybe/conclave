@@ -2,7 +2,7 @@ import ConclaveKit
 import SwiftUI
 
 /// The pages the sidebar opens besides chats.
-enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions }
+enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations }
 
 /// The iPad layout: sidebar, transcript and an inspector. On iPhone and in a narrow window it
 /// collapses to a stack. Each window keeps its own selection.
@@ -19,6 +19,8 @@ struct MainSplitView: View {
     @State private var column = NavigationSplitViewColumn.sidebar
     /// The sidebar's mode: on iPad, Canvas mode with nothing picked shows the Canvas page, as the web does.
     @AppStorage("sideMode") private var sideMode = "chat"
+    /// Return in All conversations' filter: the Search page starts with those words.
+    @State private var searchSeed = ""
 
     var body: some View {
         if let hub = model.hub {
@@ -56,7 +58,8 @@ struct MainSplitView: View {
                         case .people: PeopleView(hub: hub) { self.page = .settings }
                         case .accounts: AccountsView(hub: hub) { self.page = .settings }
                         case .secrets: SecretsView(hub: hub, member: hub.me?.isMember ?? false) { self.page = .settings }
-                        case .search: SearchView(hub: hub) { open($0) }
+                        case .search: SearchView(hub: hub, seed: searchSeed) { open($0) }
+                        case .conversations: ConversationsView(hub: hub, open: { open($0) }) { searchSeed = $0; self.page = .search }
                         case .memory: MemoryView(hub: hub)
                         case .usage: UsageView(hub: hub)
                         case .tasks: TasksView(hub: hub) { open($0) }
@@ -127,7 +130,10 @@ struct MainSplitView: View {
             }
             // a tapped banner opens its chat
             .onAppear { DeviceNotices.shared.onOpen = { open($0) } }
-            .onChange(of: page, initial: true) { _, p in if p != nil { column = .detail } }
+            .onChange(of: page, initial: true) { _, p in
+                if p != nil { column = .detail }
+                if p != .search { searchSeed = "" }
+            }
             // back to the list: forget the pick, so tapping the same chat or page opens it again
             .onChange(of: column) { _, c in if c == .sidebar { selection = nil; page = nil } }
             .onChange(of: hub.sessions.map(\.id)) { _, ids in

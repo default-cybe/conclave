@@ -83,6 +83,17 @@ struct SidebarView: View {
                             }
                         }
                     }
+                    // web Sidebar: the link to every conversation, the archive and five groupings
+                    if !inCanvas && hub.loaded {
+                        Button { page = .conversations } label: {
+                            Text("All conversations").font(.sans(m.compact ? 14 : 12.5)).foregroundStyle(Tone.fg3)
+                                .padding(.horizontal, 10).frame(height: m.compact ? 40 : 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(QuietPress(fill: Tone.sideHover))
+                        .hoverEffect(.highlight)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("all-conversations")
+                    }
                 }
                 .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 20)
             }
@@ -170,6 +181,7 @@ struct SidebarView: View {
             // web: More holds the pages; Devices is one of them, Group by sits by the list (Code and Security)
             Menu {
                 Button("Filter this list", systemImage: "line.3.horizontal.decrease") { searching = true; searchFocus = true }
+                Button("All conversations", systemImage: "list.bullet") { page = .conversations }
                 Button("Tasks", systemImage: "checklist") { page = .tasks }
                 Button("Workflows", systemImage: "point.3.connected.trianglepath.dotted") { page = .workflows }
                 Button("Agents", systemImage: "person.2") { page = .agents }

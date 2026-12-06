@@ -213,6 +213,25 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testSidebarDelegatedLight() throws {
         try page("sidebardelegated", "light", ["-sideMode", "chat", "-drawerGroupChat", "device", "-sideFolded", "chat:d:local"]) { $0.buttons["group-delegated"] }
     }
+    /// All conversations, Recent: Waiting on you, Running, Waiting for reset, Pinned, then by time; Imported last.
+    @MainActor func testConversationsLight() throws {
+        try page("conversations", "light", ["-openPage", "conversations", "-listGroup", "date", "-listArchived", "NO"]) { $0.buttons["conv-s3"] }
+    }
+    @MainActor func testConversationsDark() throws {
+        try page("conversations", "dark", ["-openPage", "conversations", "-listGroup", "date", "-listArchived", "NO"]) { $0.buttons["conv-s3"] }
+    }
+    /// The archive, with the "Archived sessions. Reset" line.
+    @MainActor func testConversationsArchivedLight() throws {
+        try page("conversationsarchived", "light", ["-openPage", "conversations", "-listGroup", "date", "-listArchived", "YES"]) { $0.buttons["conv-ar1"] }
+    }
+    /// By project, each row leading with its device; the List options menu open.
+    @MainActor func testConversationsGroupLight() throws {
+        try page("conversationsgroup", "light", ["-openPage", "conversations", "-listGroup", "project", "-listArchived", "NO"]) { app in
+            let b = app.buttons["list-options"]
+            if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
+            return app.buttons["Pinned only"]
+        }
+    }
     /// Chat mode: a chat that finished since it was last opened has a bold title.
     @MainActor func testSidebarUnreadLight() throws {
         try page("sidebarunread", "light", []) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }

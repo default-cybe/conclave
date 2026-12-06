@@ -6,6 +6,8 @@ import SwiftUI
 /// typing stops, each session's hits under its title with the matched words in fg.
 struct SearchView: View {
     let hub: HubModel
+    /// Words to start with (Return in All conversations' filter).
+    var seed = ""
     let open: (String) -> Void
     @State private var query = ""
     @State private var messages = MessageState.idle
@@ -59,6 +61,7 @@ struct SearchView: View {
             await run(q)
         }
         .task {
+            if query.isEmpty { query = seed }
             // focus once the push has settled: set at once it can be dropped
             try? await Task.sleep(for: .milliseconds(150))
             focused = true
