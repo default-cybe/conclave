@@ -640,6 +640,8 @@ extension ConclaveClient {
     public func queueWorkflowRun(_ workflow: String) async throws { try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["workflow": .string(workflow)])) }
 
     public func workflowGraph(_ id: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", id, "graph"]) }
+    /// A library workflow copied into your workflows under the same name, so the same id then opens the copy.
+    public func copyWorkflow(_ id: String) async throws { try await sendUnit("POST", ["api", "workflows", id, "copy"]) }
     /// Edit one field of a workflow agent node: model, agentType, label, or one string part of its prompt.
     public func editWorkflowGraph(_ id: String, nodeId: String, field: String, value: String, part: Int? = nil, baseSha: String) async throws -> WorkflowEditResult {
         var b: JSONObject = ["nodeId": .string(nodeId), "field": .string(field), "value": .string(value), "baseSha": .string(baseSha)]

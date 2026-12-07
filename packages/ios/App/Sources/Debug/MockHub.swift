@@ -125,6 +125,8 @@ enum MockHub {
         if path.hasPrefix("/api/devices/"), path.hasSuffix("/update") { return (200, #"{"deviceId":"d1","target":"0.4.116","mode":"self","behind":true,"state":"sent","message":"Updating to 0.4.116."}"#) }
         // Choose folder: a device's folders, and how one compares with the old copy (-folderMissing)
         if path.hasPrefix("/api/devices/"), path.hasSuffix("/files") {
+            // inside one of the folders: empty, so the chooser does not list /srv again
+            if let at = query.first(where: { $0.name == "path" })?.value, at.hasPrefix("/srv/") { return (200, "[]") }
             return (200, #"[{"name":"scripts","path":"/srv/scripts","type":"dir"},{"name":"scripts-old","path":"/srv/scripts-old","type":"dir"},{"name":"media","path":"/srv/media","type":"dir"}]"#)
         }
         if path == "/api/projects/identify" {
@@ -183,8 +185,9 @@ enum MockHub {
             default: return (200, view("s1", [w1, w2]))
             }
         }
+        if path.hasPrefix("/api/workflows/"), path.hasSuffix("/copy") { return (201, #"{"id":"review-changes","source":"user"}"#) }
         if path.hasPrefix("/api/workflows/"), path.hasSuffix("/graph") {
-            return (200, #"{"source":"builtin","editable":false,"readOnly":"Built-in workflows are read only. Copy it on the web to edit.","graph":{"name":"review-changes","phases":["Read","Review","Verify"],"nodes":[{"id":"n1","kind":"code","label":"git diff main","phase":"Read"},{"id":"n2","kind":"agent","label":"Summarize the change","phase":"Read"},{"id":"n3","kind":"parallel","label":"Three reviewers","phase":"Review"},{"id":"n4","kind":"agent","label":"Refute each finding","phase":"Verify"},{"id":"h1","kind":"code","label":"helper","fn":true}]}}"#)
+            return (200, #"{"source":"builtin","editable":false,"readOnly":"This workflow ships with Conclave or a plugin. Copy it to your workflows to edit it.","graph":{"name":"review-changes","phases":["Read","Review","Verify"],"nodes":[{"id":"n1","kind":"code","label":"git diff main","phase":"Read"},{"id":"n2","kind":"agent","label":"Summarize the change","phase":"Read"},{"id":"n3","kind":"parallel","label":"Three reviewers","phase":"Review"},{"id":"n4","kind":"agent","label":"Refute each finding","phase":"Verify"},{"id":"h1","kind":"code","label":"helper","fn":true}]}}"#)
         }
         if path == "/api/update" || path == "/api/update/check" || path == "/api/update/settings" {
             return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"Canvas programs run from the phone. Location banner. Faster sidebar.","signed":true},"checkedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"checking":false,"install":{"kind":"systemd-user","canUpdate":true,"dir":"~/.conclave/app"},"keyMissing":false,"auto":{"on":true,"window":"night","hours":"03:00 to 05:00"}}"#)

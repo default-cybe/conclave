@@ -198,6 +198,11 @@ private struct CanvasGraphView: View {
                     if flowLive { Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy) }
                     else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
                 } else if file.runId == nil {
+                    // a library workflow (web CanvasPage duplicate): the copy is yours and opens under the same id
+                    if let v = view, !v.editable, v.source == "builtin" || v.source == "plugin" {
+                        Button("Duplicate") { Task { await duplicateFlow() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
+                            .accessibilityIdentifier("workflow-duplicate")
+                    }
                     Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
                 }
                 Button(action: back) { Label("Canvas", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 32))
@@ -414,6 +419,16 @@ private struct CanvasGraphView: View {
                 line = "Started. It shows under Recent runs, or waits in the queue while another file runs."
             }
         } catch { line = "Did not start. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
+
+    private func duplicateFlow() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await hub.client.copyWorkflow(file.workflowId)
+            line = "Duplicated. The copy is yours to edit."
+            await load()
+        } catch { line = "Did not duplicate. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
     }
 
     private func stop() async {

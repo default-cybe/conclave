@@ -20,6 +20,8 @@ extension MockHub {
             return (200, #"{"path":"\#(abs)","exists":true}"#)
         case "files":
             let path = arg("path")
+            // /srv is the Choose folder mock's, answered in MockHub
+            if path.hasPrefix("/srv") { return nil }
             guard let names = searchTree[path] else { return (404, #"{"error":"ENOENT: no such file or directory, scandir '\#(path)'"}"#) }
             let entries = names.map { n -> String in
                 let dir = !n.contains(".") || n.hasPrefix(".")

@@ -220,6 +220,7 @@ private struct HookFormSheet: View {
                 if !issues.isEmpty { warnings }
                 if let err { Section { Text(err).foregroundStyle(Tone.fault) } }
             }
+            .scrollDismissesKeyboard(.interactively)
             .task(id: lintKey) { await relint() }
             .navigationTitle(draft.from == nil ? "Add a hook" : "Edit hook").navigationBarTitleDisplayMode(.inline)
             .toolbar {

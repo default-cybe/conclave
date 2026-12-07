@@ -472,8 +472,12 @@ final class ScreenshotTests: XCTestCase {
             let add = app.buttons["hook-add"]
             if add.waitForExistence(timeout: 12) { add.tap() }
             let field = app.textFields["hook-matcher"]
-            if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("mcp__github") }
-            return app.buttons["hook-lint-fix"]
+            // Return drops the keyboard, which otherwise covers Warnings on a phone
+            if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("mcp__github\n") }
+            let fix = app.buttons["hook-lint-fix"]
+            _ = fix.waitForExistence(timeout: 8)
+            for _ in 0..<4 where !(fix.exists && fix.isHittable) { app.swipeUp() }
+            return fix
         }
     }
     /// MCP servers: editing github shows its command and environment from the config.
@@ -769,6 +773,17 @@ final class ScreenshotTests: XCTestCase {
             let row = app.buttons["canvas-prog:s2:triage"]
             if row.waitForExistence(timeout: 12) { row.tap() }
             return Self.text(app, "3 high, 9 low")
+        }
+    }
+    /// A library workflow opens read only with Duplicate, which makes it yours to edit.
+    @MainActor func testCanvasLibraryLight() throws {
+        try page("canvaslibrary", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-wf:bug-hunt"]
+            for _ in 0..<3 where !(row.exists && row.isHittable) { app.swipeUp() }
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let dup = app.buttons["workflow-duplicate"]
+            if dup.waitForExistence(timeout: 8) { dup.tap() }
+            return Self.text(app, "Duplicated. The copy is yours to edit.")
         }
     }
     @MainActor func testCanvasRunDark() throws { try canvasRun("dark") }
