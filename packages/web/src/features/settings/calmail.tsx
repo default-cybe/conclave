@@ -10,7 +10,7 @@ import { useIsOwner } from '@/lib/people';
 import { useEffect, useRef, useState } from 'react';
 import type { CaldavPreset, CalendarPick, MailPreset, MailSecurity, OAuthFlowDto, PimAccountDto, PimSettingsDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
-import { useIsMobile } from '@/lib/hooks';
+import { copyAndTell, useIsMobile } from '@/lib/hooks';
 import { toast } from '@/store/store';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Checkbox, Field, Input, OnOff, Segmented, Textarea } from '@/components/ui/Field';
@@ -324,6 +324,10 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
             <ButtonLink href={url} external variant="outline" size={size}>
               Open Google
             </ButtonLink>
+            {/* the desktop app hands links to the system opener, which can fail silently (no xdg-open, no default browser) */}
+            <Button variant="outline" size={size} onClick={() => void copyAndTell(url, 'Copied. Paste it into your browser.')}>
+              Copy link
+            </Button>
           </p>
         )}
         {flow?.state === 'waiting' && 'client' in choice && choice.paste && (
