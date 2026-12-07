@@ -52,8 +52,9 @@ jobs:
     env:
       XCODEGEN_VERSION: "2.48.0"
       XCODEGEN_SHA256: 620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892
-      # a test that hangs fails in minutes instead of eating the job's timeout
-      TEST_TIMEOUTS: -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 -default-test-execution-time-allowance 60
+      # a test that hangs fails in minutes instead of eating the job's timeout;
+      # the cap is 300 so a test's own executionTimeAllowance (memorydigest 300) is not clamped
+      TEST_TIMEOUTS: -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 -default-test-execution-time-allowance 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
