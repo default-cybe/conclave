@@ -89,7 +89,9 @@ struct CanvasView: View {
         for s in CanvasWords.folderSessions(hub.sessions) {
             for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
         }
-        return programs + CanvasWords.files(try await lib, runs: try await runs)
+        // one row per id: the lists' ForEach traps on a repeated one (a workflow id from two sources)
+        var seen = Set<String>()
+        return (programs + CanvasWords.files(try await lib, runs: try await runs)).filter { seen.insert($0.id).inserted }
     }
 
     private func load() async {

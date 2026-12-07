@@ -54,7 +54,8 @@ enum Attachments {
         let type = p.hasItemConformingToTypeIdentifier(UTType.image.identifier) ? UTType.image : p.registeredContentTypes.first
         guard let type else { return nil }
         let data: Data? = await withCheckedContinuation { c in
-            _ = p.loadDataRepresentation(for: type) { d, _ in c.resume(returning: d) }
+            // @Sendable: no main-actor isolation, so Swift 6 does not trap on the provider's background queue
+            _ = p.loadDataRepresentation(for: type) { @Sendable d, _ in c.resume(returning: d) }
         }
         guard let data else { return nil }
         if type == .image { return image(data, name: name) }

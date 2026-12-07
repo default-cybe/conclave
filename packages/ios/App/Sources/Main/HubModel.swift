@@ -102,8 +102,10 @@ final class HubModel {
         async let i = try? client.chatInvites()
         async let s = try? client.sharedChats()
         let (inv, shared) = await (i, s)
-        invites = inv ?? []
         sharedCards = Dictionary((shared ?? []).map { ($0.chatId, $0) }, uniquingKeysWith: { a, _ in a })
+        // one row per chat: the sidebar's lazy list traps on a repeated id (an invite twice, or one already joined)
+        var seen = Set(sharedCards.keys)
+        invites = (inv ?? []).filter { seen.insert($0.chatId).inserted }
         for c in shared ?? [] {
             guard let got = try? await client.session(c.chatId) else { continue }
             if let n = sessions.firstIndex(where: { $0.id == got.id }) { sessions[n] = got } else { sessions.append(got) }

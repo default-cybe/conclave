@@ -596,6 +596,52 @@ final class ScreenshotTests: XCTestCase {
             return app.buttons.matching(NSPredicate(format: "identifier == 'voice' AND value == '1 taps'")).firstMatch
         }
     }
+    /// iPad crash 0.83 (SIGTRAP on a mode switch): Assistant to every other mode and back, twice, with a
+    /// chat open; the shot is the last stop, back on Assistant.
+    @MainActor func testModeSwitchLight() throws {
+        guard prefix == "ipad" else { throw XCTSkip("iPad only: the phone's chat hides the switch") }
+        try page("modeswitch", "light", ["-openChat", "s1", "-sideMode", "assistant"]) { app in
+            let home = app.buttons["mode-assistant"]
+            guard home.waitForExistence(timeout: 12) else { return home }
+            for _ in 0..<2 {
+                for m in ["chat", "code", "security", "canvas"] {
+                    let b = app.buttons["mode-" + m]
+                    guard b.exists else { continue }
+                    b.tap()
+                    home.tap()
+                }
+            }
+            XCTAssertEqual(app.state, .runningForeground, "the app quit during the mode switches")
+            return app.buttons.matching(NSPredicate(format: "identifier == 'mode-assistant' AND selected == true")).firstMatch
+        }
+    }
+    /// iPad crash 0.83 with the mic: real dictation (`-realVoice`), its permission asks answered, a
+    /// mode switch while it may run, then Stop. The Simulator has no mic: an error line is fine, a crash is not.
+    @MainActor func testModeMicLight() throws {
+        guard prefix == "ipad" else { throw XCTSkip("iPad only") }
+        try page("modemic", "light", ["-openChat", "s1", "-emptyComposer", "-realVoice"]) { app in
+            let voice = app.buttons["voice"]
+            guard voice.waitForExistence(timeout: 12) else { return voice }
+            voice.tap()
+            Self.allowAsks()
+            app.buttons["mode-code"].tap()
+            app.buttons["mode-assistant"].tap()
+            app.buttons["mode-chat"].tap()
+            // the chat is still open: Stop when it still listens (a real mic), else nothing runs
+            if voice.waitForExistence(timeout: 5), voice.label == "Stop dictation" { voice.tap() }
+            XCTAssertEqual(app.state, .runningForeground, "the app quit with the mic")
+            return app.buttons.matching(NSPredicate(format: "identifier == 'voice' AND label == 'Dictate'")).firstMatch
+        }
+    }
+    /// Taps Allow or OK on the Speech and Microphone asks, when iOS shows them.
+    @MainActor private static func allowAsks() {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<3 {
+            let b = board.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK'}")).firstMatch
+            guard b.waitForExistence(timeout: 3) else { return }
+            b.tap()
+        }
+    }
     @MainActor func testLibraryLight() throws { try page("library", "light", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLibraryDark() throws { try page("library", "dark", ["-openPage", "workflows"]) { Self.text($0, "nightly-notes") } }
     @MainActor func testLaunchLight() throws { try page("launch", "light", ["-openPage", "workflows", "-openWorkflow", "review-changes"]) { Self.text($0, "ios branch") } }

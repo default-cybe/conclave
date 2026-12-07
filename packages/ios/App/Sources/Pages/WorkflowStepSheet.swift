@@ -77,7 +77,7 @@ struct WorkflowStepSheet: View {
                         Text(locked).font(.sans(13)).foregroundStyle(Tone.fg3)
                     } else {
                         ForEach(parts.indices, id: \.self) { i in
-                            TextField("Prompt", text: Binding(get: { parts[i] }, set: { parts[i] = $0 }), axis: .vertical).lineLimit(3...12)
+                            TextField("Prompt", text: Binding(get: { parts.indices.contains(i) ? parts[i] : "" }, set: { if parts.indices.contains(i) { parts[i] = $0 } }), axis: .vertical).lineLimit(3...12)
                             if parts[i] != (node.promptParts.indices.contains(i) ? node.promptParts[i] : "") {
                                 Button("Save this part") { Task { await save("prompt", parts[i], parts.count > 1 ? i : nil) } }
                             }

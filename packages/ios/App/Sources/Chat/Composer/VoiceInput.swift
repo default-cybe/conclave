@@ -1,4 +1,5 @@
 import AVFoundation
+import ConclaveKit
 import Speech
 import SwiftUI
 
@@ -9,66 +10,75 @@ import SwiftUI
 final class VoiceInput {
     private(set) var listening = false
     private(set) var error: String?
-    @ObservationIgnored private let engine = AVAudioEngine()
-    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
+    /// Between the tap and the mic running (the permission asks wait): a second tap does nothing.
+    @ObservationIgnored private var starting = false
+    /// The meeting page's mic: its tap runs off the main actor (Swift 6 traps a main-actor closure there).
+    @ObservationIgnored private let audio = ListenAudio()
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
-    @ObservationIgnored private let recognizer = SFSpeechRecognizer()
+    /// Lazy: ComposerView's @State init runs on every redraw of its parent.
+    @ObservationIgnored private lazy var recognizer = SFSpeechRecognizer()
 
     var available: Bool { recognizer?.isAvailable ?? false }
 
     /// `prefix` is what the box held before; the words heard follow it.
-    func toggle(prefix: String, onText: @escaping (String) -> Void) async {
+    func toggle(prefix: String, onText: @escaping @MainActor (String) -> Void) async {
         if listening { stop(); return }
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
         error = nil
-        guard await Self.authorize() else {
+        guard await Speak.allowed() else {
             error = "Turn on Microphone and Speech Recognition for Conclave in the Settings app."
             return
         }
         do { try start(prefix: prefix, onText: onText) } catch {
             stop()
-            self.error = "The microphone did not start."
+            self.error = (error as? SttError)?.message ?? "The microphone did not start."
         }
     }
 
     func stop() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
+        audio.stop()
         task?.cancel()
-        request = nil
         task = nil
         listening = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func start(prefix: String, onText: @escaping (String) -> Void) throws {
+    private func start(prefix: String, onText: @escaping @MainActor (String) -> Void) throws {
         guard let recognizer, recognizer.isAvailable else { error = "Speech recognition is not available now."; return }
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-        request = req
-        let input = engine.inputNode
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buf, _ in req.append(buf) }
-        engine.prepare()
-        try engine.start()
+        try audio.start()
+        audio.route(pcm: nil, rec: req)
         listening = true
         let lead = prefix.isEmpty || prefix.hasSuffix(" ") || prefix.hasSuffix("\n") ? prefix : prefix + " "
-        task = recognizer.recognitionTask(with: req) { [weak self] result, err in
-            let text = result?.bestTranscription.formattedString
-            let done = (result?.isFinal ?? false) || err != nil
+        task = Speak.recognize(recognizer, req) { [weak self] text, done in
             Task { @MainActor in
+                // a late result after Stop or a mode switch must not write into the box
+                guard let self, self.listening else { return }
                 if let text { onText(lead + text) }
-                if done { self?.stop() }
+                if done { self.stop() }
             }
         }
     }
+}
 
-    private static func authorize() async -> Bool {
+/// Speech callbacks come on the recognizer's own queue. Closures made in these nonisolated
+/// functions carry no main-actor isolation, so Swift 6 does not trap when iOS calls them there.
+enum Speak {
+    nonisolated static func allowed() async -> Bool {
         let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) } }
         guard speech else { return false }
         return await AVAudioApplication.requestRecordPermission()
+    }
+
+    /// `heard(text, final)`: the best words so far, and true when the turn ended (final or an error).
+    nonisolated static func recognize(
+        _ r: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest, heard: @escaping @Sendable (String?, Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        r.recognitionTask(with: req) { result, err in
+            heard(result?.bestTranscription.formattedString, (result?.isFinal ?? false) || err != nil)
+        }
     }
 }

@@ -7,13 +7,16 @@ import UIKit
 /// The mic, 16 kHz s16le frames out (desktop capture.rs and cloud.rs Framer). Not on the main actor:
 /// the tap runs on the audio thread, so everything it reads lives here.
 final class ListenAudio: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    /// Made at the first start: a view's @State init runs on every redraw, and stop before start never touches it.
+    private lazy var engine = AVAudioEngine()
     private let out = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var conv: AVAudioConverter?
     private var rate = 48000.0
     private let lock = NSLock()
     private var pcm: (@Sendable (Data) -> Void)?
     private var rec: SFSpeechAudioBufferRecognitionRequest?
+    /// The tap is installed: a second installTap traps ("nullptr == Tap()"), a stop before start touches nothing.
+    private var running = false
 
     /// Where the frames go: the provider's socket, or the on-device recognizer's request.
     func route(pcm: (@Sendable (Data) -> Void)?, rec: SFSpeechAudioBufferRecognitionRequest?) {
@@ -24,15 +27,19 @@ final class ListenAudio: @unchecked Sendable {
     }
 
     func start() throws {
+        if running { stop() }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [])
         try session.setActive(true)
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
+        // no mic (Simulator, a route change, another app holds it): a 0 Hz format makes installTap throw an ObjC exception
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw SttError(message: "No microphone is available now.") }
         guard let c = AVAudioConverter(from: fmt, to: out) else { throw SttError(message: "The microphone's format cannot be converted.") }
         conv = c
         rate = fmt.sampleRate
         input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [self] buf, _ in feed(buf) }
+        running = true
         engine.prepare()
         try engine.start()
     }
@@ -58,6 +65,8 @@ final class ListenAudio: @unchecked Sendable {
 
     func stop() {
         route(pcm: nil, rec: nil)
+        guard running else { return }
+        running = false
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -170,10 +179,8 @@ final class MeetingListener {
         if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
         audio.route(pcm: nil, rec: req)
         turnStart = nil
-        recTask = recognizer.recognitionTask(with: req) { [weak self] result, err in
-            let text = result?.bestTranscription.formattedString ?? ""
-            let final = (result?.isFinal ?? false) || err != nil
-            Task { @MainActor in self?.heardOnDevice(text, final: final) }
+        recTask = Speak.recognize(recognizer, req) { [weak self] text, final in
+            Task { @MainActor in self?.heardOnDevice(text ?? "", final: final) }
         }
     }
 

@@ -78,11 +78,16 @@ final class CrashReports: NSObject, MXMetricManagerSubscriber, @unchecked Sendab
                     "exception": c.exceptionType.map { .number($0.doubleValue) } ?? .null,
                     "signal": c.signal.map { .number($0.doubleValue) } ?? .null,
                     "reason": .string(String((c.terminationReason ?? c.virtualMemoryRegionInfo ?? "").prefix(200))),
+                    // a Swift trap has no exception reason: the frames say where it was
+                    "stack": .string(CrashStack.frames(c.callStackTree.jsonRepresentation())),
                 ]
                 ClientLogs.log("error", "app.crashed", fields, msg: c.exceptionReason?.composedMessage)
             }
             for h in p.hangDiagnostics ?? [] {
-                ClientLogs.log("warn", "app.hang", ["version": .string(h.applicationVersion), "duration": .string(h.hangDuration.description)])
+                ClientLogs.log("warn", "app.hang", [
+                    "version": .string(h.applicationVersion), "duration": .string(h.hangDuration.description),
+                    "stack": .string(CrashStack.frames(h.callStackTree.jsonRepresentation())),
+                ])
             }
         }
         Task { await ClientLogs.batcher?.flush() }

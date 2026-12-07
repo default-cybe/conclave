@@ -624,9 +624,8 @@ private struct ModeSwitch: View {
             ForEach(values, id: \.self) { value in
                 let (icon, label) = Self.looks[value] ?? ("circle", value)
                 let on = value == mode || (value == "chat" && !values.contains(mode))
-                Button {
-                    withAnimation(Motion.of(.spring(response: 0.3, dampingFraction: 0.85), reduce: reduce)) { mode = value }
-                } label: {
+                // no withAnimation here: it animated the whole sidebar list swapping out; only the switch moves
+                Button { mode = value } label: {
                     Image(systemName: icon)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(on ? Tone.fg : Tone.fg3)
@@ -646,10 +645,12 @@ private struct ModeSwitch: View {
                 .help(label)
                 .accessibilityLabel(label)
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("mode-" + value)
             }
         }
         .padding(2)
         .background(Tone.hover.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .animation(Motion.of(.spring(response: 0.3, dampingFraction: 0.85), reduce: reduce), value: mode)
     }
 }
 

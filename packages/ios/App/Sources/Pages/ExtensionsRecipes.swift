@@ -338,7 +338,7 @@ private struct RecipeSheet: View {
         do {
             let d = try await hub.client.hookRecipe(row.id)
             if r == nil {
-                env = Dictionary(uniqueKeysWithValues: (d.env ?? []).map { ($0.name, d.installed.first?.env?[$0.name] ?? $0.default) })
+                env = Dictionary((d.env ?? []).map { ($0.name, d.installed.first?.env?[$0.name] ?? $0.default) }, uniquingKeysWith: { a, _ in a })
                 if !d.targets.contains("conclave") { place = "cli" }
                 if let t = d.targets.first(where: { $0 != "conclave" }) { cli = t }
                 if let dv = hub.devices.first(where: { $0.online && $0.id != "local" }) ?? hub.devices.first { device = dv.id }

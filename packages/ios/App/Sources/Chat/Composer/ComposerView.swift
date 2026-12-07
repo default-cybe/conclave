@@ -19,7 +19,8 @@ struct ComposerView: View {
     /// The context ring's panel and tap count, here and not in the ring (see ContextRing.open).
     @State private var contextOpen = false
     @State private var contextTaps = 0
-    private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub")
+    /// `-realVoice`: the mock hub's mic test runs real dictation (permission asks, Simulator without a mic).
+    private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub") && !ProcessInfo.processInfo.arguments.contains("-realVoice")
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
