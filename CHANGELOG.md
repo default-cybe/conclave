@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Sign in with Google: when the browser blocks the Google page (Safari, phones), an Open Google button shows next to the waiting line, so sign-in no longer stalls with nothing opening.
+
 ## [0.4.120] - 2026-12-06
 
 ### Added

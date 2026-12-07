@@ -265,6 +265,7 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
   const choice = googleChoice(g, location.hostname);
   const [pasted, setPasted] = useState('');
   const [finishing, setFinishing] = useState(false);
+  const [url, setUrl] = useState<string>();
   // away from the hub machine Google lands on 127.0.0.1, which does not load here; its address carries the code
   const finish = async () => {
     const cb = pastedCallback(pasted);
@@ -289,7 +290,13 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
       const back = choice.client === 'relay' ? { origin: hubOrigin(api().baseUrl, location.origin) } : {};
       const f = await api().startGoogleSignIn({ client: choice.client, ...back, mail, drafts: mail && drafts, calendar, calendarWrite: calendar && calWrite });
       watch(f);
-      window.open(f.url, '_blank', 'noopener');
+      setUrl(f.url);
+      // after the await Safari, phones and the desktop app's webview may block the new tab; the Open Google button opens it again
+      try {
+        window.open(f.url, '_blank', 'noopener');
+      } catch {
+        /* blocked */
+      }
     } catch (e) {
       toast({ title: errText(e), level: 'error' });
     }
@@ -310,6 +317,14 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
           </Button>
         ) : (
           <p className="m-0 text-[13px] text-fg-2 phone:text-[14px]">{choice.why}</p>
+        )}
+        {flow?.state === 'waiting' && url && (
+          <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-fg-2 phone:text-[14px]">
+            <span>Google did not open?</span>
+            <ButtonLink href={url} external variant="outline" size={size}>
+              Open Google
+            </ButtonLink>
+          </p>
         )}
         {flow?.state === 'waiting' && 'client' in choice && choice.paste && (
           <div className="space-y-2">
