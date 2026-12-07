@@ -312,14 +312,14 @@ struct ChatView: View {
         .accessibilityIdentifier("session-menu")
     }
 
-    /// One transcript unit: a jury or debate run, a second opinion, the compaction line, or a message.
-    @ViewBuilder
     /// A stop card (usage limit and the like) is in the transcript, so the chat is not empty.
     private func stopShown(_ session: Session?, _ t: Transcript) -> Bool {
         guard let session else { return false }
         return StopCard.of(session, t.messages, clock: Self.clock) != nil
     }
 
+    /// One transcript unit: a jury or debate run, a second opinion, the compaction line, or a message.
+    @ViewBuilder
     private func unitRow(_ u: JuryGroup.Unit, t: Transcript, session: Session?, busy: Bool, work: [String: [Work.Piece]], fan: FanContext,
                          owner: String?, ends: Set<String>, lastEnd: String?, lastUser: String?) -> some View {
         let msg = u.message
