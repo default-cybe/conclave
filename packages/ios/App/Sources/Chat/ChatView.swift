@@ -150,8 +150,8 @@ struct ChatView: View {
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
-            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil, !busy, !chat.draft.hasPrefix("/") {
-                // not under the slash menu: with the keyboard up the greeting sat on top of it
+            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil, !busy, !chat.draft.hasPrefix("/"), !stopShown(session, t) {
+                // not under the slash menu or a stop card: the greeting sat on top of them
                 // not while a first turn runs: its live line shows instead
                 // a new chat opens on the greeting, as Android's ChatStart and the web's Home
                 Greeting(hub: hub).allowsHitTesting(false)
@@ -314,6 +314,12 @@ struct ChatView: View {
 
     /// One transcript unit: a jury or debate run, a second opinion, the compaction line, or a message.
     @ViewBuilder
+    /// A stop card (usage limit and the like) is in the transcript, so the chat is not empty.
+    private func stopShown(_ session: Session?, _ t: Transcript) -> Bool {
+        guard let session else { return false }
+        return StopCard.of(session, t.messages, clock: Self.clock) != nil
+    }
+
     private func unitRow(_ u: JuryGroup.Unit, t: Transcript, session: Session?, busy: Bool, work: [String: [Work.Piece]], fan: FanContext,
                          owner: String?, ends: Set<String>, lastEnd: String?, lastUser: String?) -> some View {
         let msg = u.message

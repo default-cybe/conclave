@@ -61,6 +61,7 @@ private struct WatchItemsCard: View {
                     Button("Watch this daily") { Task { await watchDaily() } }
                         .buttonStyle(CVButton(look: .solid, height: 28, size: 12.5))
                         .disabled(busy || sent)
+                        .fixedSize() // the phone cut it to "Watch this…"; Open the search wraps instead
                         .accessibilityIdentifier("watch-daily")
                 }
                 if card.items.count > WatchCards.first {

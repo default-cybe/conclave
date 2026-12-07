@@ -114,14 +114,27 @@ struct MeetingPrepPanel: View {
         }
     }
 
+    private var compareButton: some View {
+        Button(compare ? "Hide compare" : "Compare") { compare.toggle() }.buttonStyle(CVButton(look: .outline, height: 32))
+            .fixedSize().accessibilityIdentifier("prep-compare")
+    }
+    private var useNewButton: some View {
+        Button("Use new draft") { ask = .new }.buttonStyle(CVButton(look: .outline, height: 32)).fixedSize()
+    }
+    private func keepButton(_ p: PrepView) -> some View {
+        Button("Keep mine") { kept = p.at; compare = false }.buttonStyle(CVButton(look: .quiet, height: 32)).fixedSize()
+    }
+
     private func newDraftBanner(_ p: PrepView) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("A new draft is ready. Your edited version is still the one in use.").font(.sans(14)).foregroundStyle(Tone.fg)
-            HStack(spacing: 8) {
-                Button(compare ? "Hide compare" : "Compare") { compare.toggle() }.buttonStyle(CVButton(look: .outline, height: 32))
-                    .accessibilityIdentifier("prep-compare")
-                Button("Use new draft") { ask = .new }.buttonStyle(CVButton(look: .outline, height: 32))
-                Button("Keep mine") { kept = p.at; compare = false }.buttonStyle(CVButton(look: .quiet, height: 32))
+            // a phone: Keep mine drops to its own row before "Hide compare" gets cut
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { compareButton; useNewButton; keepButton(p) }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) { compareButton; useNewButton }
+                    keepButton(p)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
