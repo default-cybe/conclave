@@ -706,6 +706,7 @@ final class ScreenshotTests: XCTestCase {
 
     /// Settings scrolled to Memory: the Daily digest row with its time and switch, last note.
     @MainActor func testMemoryDigestLight() throws {
+        executionTimeAllowance = 300 // the long Settings page makes each swipe's text query slow; took ~140 s
         try page("memorydigest", "light", ["-openPage", "settings"]) { app in
             let row = Self.text(app, "Last note: 2026-12-05")
             // a long page: Memory sits below Notify me about, out of reach of 12 slow swipes on a phone

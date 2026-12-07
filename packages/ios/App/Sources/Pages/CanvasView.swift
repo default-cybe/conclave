@@ -187,6 +187,7 @@ private struct CanvasGraphView: View {
     @State private var newName = ""
     /// A workflow's agent step open for editing.
     @State private var wfEditing: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
     private var flowLive: Bool { flow?.lastRun?.live ?? false }
@@ -201,11 +202,17 @@ private struct CanvasGraphView: View {
                     // a library workflow (web CanvasPage duplicate): the copy is yours and opens under the same id
                     if let v = view, !v.editable, v.source == "builtin" || v.source == "plugin" {
                         Button("Duplicate") { Task { await duplicateFlow() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
+                            .fixedSize()
                             .accessibilityIdentifier("workflow-duplicate")
                     }
                     Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
                 }
-                Button(action: back) { Label("Canvas", systemImage: "chevron.left") }.buttonStyle(CVButton(look: .quiet, height: 32))
+                // a phone has no room for "Canvas" beside Duplicate and Run (it read "Duplic…" and "Can…")
+                Button(action: back) {
+                    if sizeClass == .compact { Image(systemName: "chevron.left") } else { Label("Canvas", systemImage: "chevron.left") }
+                }
+                .buttonStyle(CVButton(look: .quiet, height: 32))
+                .accessibilityLabel("Canvas")
             }
         } content: {
             if file.isProgram, flow != nil { editBar }
