@@ -641,7 +641,7 @@ export interface ConclaveConfig {
     claudeCode: boolean;
     /** Load AGENTS.md files (Codex, OpenCode convention). */
     agentsMd: boolean;
-    /** Load Codex skills (.agents/skills, ~/.agents/skills, $CODEX_HOME/skills), custom prompts and agent roles. Off unless set. */
+    /** Codex: skills (.agents/skills, ~/.agents/skills, $CODEX_HOME/skills) load unless this is false; custom prompts and agent roles only when true. */
     codex?: boolean;
     /** Load OpenCode agents, commands and skills (.opencode/, ~/.config/opencode/). Off unless set. */
     opencode?: boolean;

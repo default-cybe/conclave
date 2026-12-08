@@ -67,6 +67,7 @@ import { useMeId, useParticipants } from './shared';
 import { useDraft } from './useDraft';
 import { LaneChip } from './Security';
 import { NO_KV } from './draft';
+import { recall, RECALL_IDLE, sentTexts } from './recall';
 
 type FileEntry = { name: string; path: string; type: 'dir' | 'file'; size?: number };
 
@@ -96,6 +97,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   /** The "/" menu's sheet over the session (/mcp, /context, ...). */
   const [panel, setPanel] = useState<SheetId | null>(null);
   const [caret, setCaret] = useState(0);
+  // Up and Down walk what you sent here (recall.ts)
+  const walk = useRef(RECALL_IDLE);
   const bar = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const [, navigate] = useLocation();
@@ -128,6 +131,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   useEffect(() => {
     setText(drafts.get(session.id) ?? '');
     setFiles([]);
+    walk.current = RECALL_IDLE;
   }, [session.id]);
   useEffect(() => {
     drafts.set(session.id, text);
@@ -382,9 +386,21 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
       void attempt(() => api().abort(session.id));
       return;
     }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !menu && !files.length && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const el = e.currentTarget;
+      const r = recall(e.key === 'ArrowUp' ? 'up' : 'down', sentTexts(messages), walk.current, { text, start: el.selectionStart, end: el.selectionEnd });
+      if (r) {
+        e.preventDefault();
+        walk.current = r.state;
+        setText(r.text);
+        requestAnimationFrame(() => box.current?.setSelectionRange(r.text.length, r.text.length));
+      }
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       if (mobile && !(e.metaKey || e.ctrlKey)) return; // phones: Enter is a new line
       e.preventDefault();
+      walk.current = RECALL_IDLE;
       void send(text, (e.metaKey || e.ctrlKey) && running ? 'steer' : 'queue');
     }
   };

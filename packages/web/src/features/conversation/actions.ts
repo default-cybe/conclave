@@ -92,11 +92,11 @@ export function attachmentsOf(m: Message): Attachment[] {
  * so the reply never starts on an empty page; /chat then becomes /chat/:id in place, and Back goes home.
  * Left before the hub answered, the chat still starts and waits in the list.
  */
-export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean }, navigate: Navigate): Promise<boolean> {
+export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean; /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean }, navigate: Navigate): Promise<boolean> {
   setPending('new', pendingFor(out, []));
   if (window.location.pathname !== '/chat') navigate('/chat');
   const withFiles = out.attachments.length > 0;
-  const s = await attempt(() => api().createSession({ kind: 'chat', model: opts.model, chat: opts.chat, ...(opts.incognito ? { incognito: true } : {}), prompt: withFiles ? undefined : out.text }));
+  const s = await attempt(() => api().createSession({ kind: 'chat', model: opts.model, chat: opts.chat, ...(opts.incognito ? { incognito: true } : {}), prompt: withFiles || opts.command ? undefined : out.text }));
   if (!s) {
     setPending('new', undefined);
     return false;
@@ -105,7 +105,12 @@ export async function startChat(out: Outgoing, opts: { model?: string; chat: Par
   movePending('new', s.id);
   // only while the new chat is still on screen: Back or a link during the call must not pull you into it
   if (window.location.pathname === '/chat') navigate(`/chat/${s.id}`, { replace: true });
-  if (withFiles) {
+  if (opts.command) {
+    const r = await attempt(() => api().command(s.id, out.text));
+    // an output is the hub saying why it did not run: no turn, so no pending bubble
+    if (!r || r.output) setPending(s.id, undefined);
+    if (r?.output) toast({ title: out.text.split(/\s/)[0], body: r.output, level: 'info' });
+  } else if (withFiles) {
     const r = await sendChosen(s.id, { text: out.text, attachments: out.attachments }, () => setPending(s.id, undefined));
     if (!r) setPending(s.id, undefined);
   }

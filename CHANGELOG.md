@@ -7,6 +7,17 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Up and Down in the message box walk the messages you sent in this session or chat, like a shell: Up loads the previous one, Down goes forward and then brings back what you were typing. It only takes over from an empty box or an unchanged recalled message (first line for Up, last line for Down), never while the "/" or "@" menu is open. Shift+Up on an empty chat box still edits your last message.
+- Skills work as "/" commands on the Chat page and in Chat-mode sessions: the "/" menu lists them under Skills, and `/<skill> [args]` makes the hub load that skill's instructions into the turn, the same text the Skill tool returns. Code and Assistant sessions keep running them through the Skill tool. An agent that disallows Skill gets none.
+
+### Changed
+
+- Codex skills (`~/.agents/skills`, `$CODEX_HOME/skills`, `.agents/skills`, `.codex/skills`) load by default. Codex custom prompts and agent roles still need `compat.codex: true`; `compat.codex: false` turns the skills off too.
+
 ## [0.4.122] - 2026-12-08
 
 ### Fixed

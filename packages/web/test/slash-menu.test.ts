@@ -7,7 +7,7 @@
  *   bun test packages/web/test/slash-menu.test.ts
  */
 import { describe, expect, test } from 'bun:test';
-import { agentHasSkills, btwQuestion, builtinCommands, filterSlash, findSlash, menuList, pickAction, sectionsOf, SHEET_TITLES, slashItems, slashMode, TOP_COMMANDS } from '../src/features/chat/slash';
+import { agentHasSkills, btwQuestion, builtinCommands, filterSlash, findSlash, menuList, pickAction, sectionsOf, SHEET_TITLES, skillItems, slashItems, slashMode, TOP_COMMANDS } from '../src/features/chat/slash';
 import { contextShares } from '../src/features/chat/sheets/ContextSheet';
 
 const skills = [
@@ -62,8 +62,12 @@ describe('sections', () => {
     expect(items.filter((i) => i.name === 'compact')).toHaveLength(1);
   });
 
-  test('no skills in Chat mode, or for an agent without the Skill tool', () => {
-    expect(slashItems({ mode: 'chat', skills, commands }).some((i) => i.section === 'skills')).toBe(false);
+  test('Chat mode lists skills too (the hub loads them into the turn) unless the agent disallows Skill; Code mode needs the Skill tool', () => {
+    const chatSkills = slashItems({ mode: 'chat', skills, commands, agent: { tools: ['WebSearch', 'Read'] } }).filter((i) => i.section === 'skills');
+    expect(names(chatSkills)).toEqual(['changelog', 'superpowers:brainstorming']);
+    expect(pickAction(chatSkills[0])).toBe('fill');
+    expect(slashItems({ mode: 'chat', skills, commands, agent: { disallowedTools: ['Skill'] } }).some((i) => i.section === 'skills')).toBe(false);
+    expect(names(skillItems('chat', skills, undefined))).toEqual(['changelog', 'compact', 'release-notes', 'superpowers:brainstorming']);
     expect(slashItems({ mode: 'code', skills, commands, agent: { tools: ['Read', 'Grep'] } }).some((i) => i.section === 'skills')).toBe(false);
     expect(slashItems({ mode: 'code', skills, commands, agent: { tools: ['Read', 'Skill'] } }).some((i) => i.section === 'skills')).toBe(true);
     expect(agentHasSkills({ disallowedTools: ['Skill'] })).toBe(false);

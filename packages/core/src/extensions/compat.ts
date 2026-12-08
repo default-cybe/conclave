@@ -465,23 +465,25 @@ export function loadCompatScopes(flags: CompatFlags, mapModel: ModelMapper, cwd?
   const empty = (): LoadResult => ({ agents: [], skills: [], commands: [] });
   const chain = cwd ? projectChain(cwd) : [];
 
+  // Codex skills are folders of markdown, read only: on unless codex is set to false. Prompts and agent roles wait for codex: true.
+  const codexSkills = flags.codex !== false;
   // ~/.agents/skills and .agents/skills: the shared folder Codex, OpenCode and Gemini all read.
-  if (flags.codex || flags.opencode || flags.gemini) {
+  if (codexSkills || flags.opencode || flags.gemini) {
     scopes.push({ label: '~/.agents', ...empty(), skills: loadSkillsFromDir(join(H.agents, 'skills'), 'agents', undefined, 'frontmatter') });
   }
 
-  if (flags.codex) {
+  if (codexSkills) {
     scopes.push({
       label: 'codex user',
-      agents: loadCodexAgents(join(H.codex, 'agents'), mapModel),
+      agents: flags.codex ? loadCodexAgents(join(H.codex, 'agents'), mapModel) : [],
       skills: loadSkillsFromDir(join(H.codex, 'skills'), 'codex', undefined, 'frontmatter'),
-      commands: loadCodexPrompts(join(H.codex, 'prompts'), mapModel),
+      commands: flags.codex ? loadCodexPrompts(join(H.codex, 'prompts'), mapModel) : [],
     });
     for (const dir of chain) {
-      scopes.push({ label: `codex project ${dir}`, ...empty(), agents: loadCodexAgents(join(dir, '.codex', 'agents'), mapModel), skills: loadSkillsFromDir(join(dir, '.codex', 'skills'), 'codex', undefined, 'frontmatter') });
+      scopes.push({ label: `codex project ${dir}`, ...empty(), agents: flags.codex ? loadCodexAgents(join(dir, '.codex', 'agents'), mapModel) : [], skills: loadSkillsFromDir(join(dir, '.codex', 'skills'), 'codex', undefined, 'frontmatter') });
     }
   }
-  if (flags.codex || flags.opencode || flags.gemini) {
+  if (codexSkills || flags.opencode || flags.gemini) {
     for (const dir of chain) scopes.push({ label: `.agents ${dir}`, ...empty(), skills: loadSkillsFromDir(join(dir, '.agents', 'skills'), 'agents', undefined, 'frontmatter') });
   }
 
