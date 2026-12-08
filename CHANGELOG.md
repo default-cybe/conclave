@@ -7,6 +7,13 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Sign in with Google did nothing in the desktop app on Linux and Mac: the webview dropped the Google tab because it opened after the hub answered. The app now opens Google in your browser itself and shows an error if it cannot. Needs this desktop app version.
+- Sign in with Google: when the browser blocks the Google page (Safari, phones), Open Google and Copy link buttons show next to the waiting line (Copy link also covers a desktop app whose system browser never opens), so sign-in no longer stalls with nothing opening.
+
 ## [0.4.121] - 2026-12-08
 
 ### Fixed

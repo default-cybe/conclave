@@ -259,6 +259,8 @@ fn grant_hub_ipc(app: &AppHandle, base: &Url) -> Result<(), String> {
             .permission("allow-save-download")
             .permission("allow-reveal-download")
             .permission("allow-open-download")
+            // an https page in the system browser after an await (open_link), only while the window has focus
+            .permission("allow-open-link")
             // Dock bounce / taskbar flash and badge while an approval waits (attention)
             .permission("allow-attention")
             // the native folder picker, only for this computer's own device and a focused window
@@ -502,6 +504,22 @@ async fn open_download(window: WebviewWindow, name: String, data: String) -> Res
     let bytes = download::decode(&data)?;
     let path = download::write_unique(&dir, &name, &bytes)?;
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| format!("Could not open {name}: {e}"))
+}
+
+/// An https page in the system browser for the hub page (Sign in with Google),
+/// which opens it after an await: WebKitGTK and WKWebView drop window.open
+/// once the click's gesture is gone, so new_window never sees it. Only for a
+/// focused window; the error comes back instead of being dropped.
+#[tauri::command]
+fn open_link(window: WebviewWindow, url: String) -> Result<(), String> {
+    if !window.is_focused().unwrap_or(false) {
+        return Err("Click in the window first.".into());
+    }
+    let url = Url::parse(&url).map_err(|_| "That is not a web address.".to_string())?;
+    if url.scheme() != "https" {
+        return Err("Only https pages open from here.".into());
+    }
+    window.app_handle().opener().open_url(url.as_str(), None::<&str>).map_err(|e| format!("Could not open your browser: {e}"))
 }
 
 /// An approval or a question waits on the owner (web lib/attention.ts): `on`
@@ -2103,6 +2121,7 @@ fn main() {
             save_download,
             reveal_download,
             open_download,
+            open_link,
             attention,
             native_folder_device,
             pick_folder
