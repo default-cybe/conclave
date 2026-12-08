@@ -64,6 +64,8 @@ export interface CliproxyCredentialFacts {
   notOn?: string[];
   /** A ChatGPT plan approved for Daybreak: the programs whose alias its own model list has. */
   daybreak?: CyberProgram[];
+  /** Daybreak failed on it for want of the account's hardware key (cliproxy manager markHardwareKey): skipped until it is signed in again. */
+  hardwareKey?: boolean;
   observedAt?: number;
 }
 
@@ -116,6 +118,7 @@ export class AccountsService {
   private sticky = new Map<string, { account: string; at: number }>();
   private hitListeners = new Set<(vendor: string) => void>();
   private refusalListeners = new Set<(provider: string, model: string, reason: string, account?: string) => void>();
+  private keyListeners = new Set<(account: string) => void>();
   private changeListeners = new Set<() => void>();
   private lastEvent = '';
   private lastLimits = new Map<string, string>();
@@ -373,6 +376,7 @@ export class AccountsService {
       models: this.models(a).map((m) => ({ ...m, vendor: vendorOfModel(m.id) })),
       ...(f?.prefix ? { prefix: f.prefix } : {}),
       ...(a.cfg.refusal ? { refusal: true } : {}),
+      ...(f?.hardwareKey ? { hardwareKey: true } : {}),
       ...(f?.priority !== undefined ? { priority: f.priority } : {}),
       ...(b ? { budget: { usd: b.usd, period: b.period, resetDay: b.resetDay, resetHour: b.resetHour, tz: b.tz, warnAt: b.warnAt, hardStop: b.hardStop, spentUsd: Math.round(b.spentUsd * 1e4) / 1e4, periodStart: b.span.start, periodEnd: b.span.end } as AccountDto['budget'] } : {}),
       ...(f?.cooldowns?.length ? { cooldowns: f.cooldowns.filter((c) => c.until > now) } : {}),
@@ -794,6 +798,22 @@ export class AccountsService {
   /** Tell the listeners a plan refused this model (the id as called, prefixed for one plan). `account`: the plan the call went to, when it is known. */
   noteRefusal(provider: string, model: string, reason: string, account?: string): void {
     for (const fn of this.refusalListeners) fn(provider, model, reason, account);
+  }
+
+  /** Daybreak failed on a plan for want of its hardware key (providers/access-programs.ts): the cliproxy manager marks it. Returns the unsubscribe. */
+  onHardwareKey(fn: (account: string) => void): () => void {
+    this.keyListeners.add(fn);
+    return () => this.keyListeners.delete(fn);
+  }
+
+  /** Tell the listeners a plan's sign-in lacks the hardware key Daybreak needs. */
+  noteHardwareKey(account: string): void {
+    for (const fn of this.keyListeners) fn(account);
+  }
+
+  /** True while a plan is marked as needing a hardware-key sign-in for Daybreak. */
+  needsHardwareKey(id: string | undefined): boolean {
+    return !!id && !!this.credentialOf(id)?.hardwareKey;
   }
 
   /** The list or the order changed (the cliproxy manager writes priorities). */

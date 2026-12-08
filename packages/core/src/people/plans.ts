@@ -36,6 +36,8 @@ export interface MemberPlans {
   onChange(fn: (accountId: string) => void): () => void;
   /** A call on a member's own plan was refused for a limit: read their plans again soon. */
   noteLimit?(accountId: string): void;
+  /** Daybreak on the member's own plan failed for want of the account's hardware key: mark that plan of theirs. */
+  noteHardwareKey?(accountId: string, model: string): void;
   /** The member's own plans that can take this model now, in their order (AccountsService.readyAccounts of their own CLIProxyAPI); [] when none runs. */
   readyAccounts?(accountId: string, model: string): AccountDto[];
 }

@@ -46,7 +46,7 @@ import { parseRefusalEntries } from './refusal-entries';
 import { isHiddenModel } from '../config/hidden';
 import { checkFallback, type PolicySession } from './limit-tree';
 import type { Served, StreamPin } from './stream';
-import { DAYBREAK_BLUE_MODEL, cyberChoices, cyberLabel, type CyberProgram } from '../providers/access-programs';
+import { DAYBREAK_BLUE_MODEL, cyberChoices, cyberLabel, retiredAlias, type CyberProgram } from '../providers/access-programs';
 import { vendorOfModel } from '../accounts/vendors';
 import type { AccountDto } from '../client/accounts';
 
@@ -283,6 +283,21 @@ function matches(engine: Engine, t: FallbackTarget, served: Served): boolean {
   }
 }
 
+/**
+ * The plan's name when `t` is a Daybreak attempt (its program, or a Daybreak
+ * alias ref) on a plan marked as needing a hardware-key sign-in
+ * (accounts/service.ts needsHardwareKey): skipped, never sent as standard instead.
+ */
+function keyBlocked(engine: Engine, t: FallbackTarget): string | undefined {
+  const cyber = t.accessPrograms?.cyber;
+  if (!cyber || cyber === 'standard' || !t.pin?.account) return t.accessPrograms ? undefined : engine.hardwareKeyBlocked?.(t.ref);
+  try {
+    return accountsOf(engine)?.needsHardwareKey(t.pin.account) ? (accountWords(engine, t.pin.account) ?? t.pin.account) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether `t` would run what already refused or failed this turn. */
 function alreadyTried(engine: Engine, t: FallbackTarget, tried: Served[]): boolean {
   return tried.some((s) => matches(engine, t, s));
@@ -322,6 +337,22 @@ export class RefusalWalk {
   private origin?: Served;
   private marked: FallbackTarget[] = [];
   private markedPos = -1;
+  /** Daybreak entries the last next() passed over for want of a hardware-key sign-in: the runner names them with the entry it used. */
+  private skipped: Array<{ account: string; cyber: CyberProgram }> = [];
+
+  /** The entries skipped for a hardware-key sign-in since the last call, then forgotten. */
+  takeSkipped(): Array<{ account: string; cyber: CyberProgram }> {
+    const out = this.skipped;
+    this.skipped = [];
+    return out;
+  }
+
+  private skipKey(t: FallbackTarget): boolean {
+    const plan = keyBlocked(this.engine, t);
+    if (!plan) return false;
+    this.skipped.push({ account: plan, cyber: t.accessPrograms?.cyber ?? retiredAlias(t.ref)?.cyber ?? 'daybreak_blue' });
+    return true;
+  }
 
   constructor(
     private readonly engine: Engine,
@@ -346,7 +377,7 @@ export class RefusalWalk {
       const t = this.marked[++this.markedPos];
       const pin = t.pin!;
       if (this.tried.some((s) => s.account === pin.account && bareModel(s.model) === bareModel(pin.model) && (!t.accessPrograms || s.cyber === t.accessPrograms.cyber))) continue;
-      if (!usable(this.engine, this.session, t)) continue;
+      if (!usable(this.engine, this.session, t) || this.skipKey(t)) continue;
       this.current = t;
       return t;
     }
@@ -364,7 +395,7 @@ export class RefusalWalk {
     for (let i = Math.max(from + 1, this.pos + 1); i < entries.length; i++) {
       const t = targetFor(this.engine, entries[i], i);
       if (!t || alreadyTried(this.engine, t, this.tried)) continue;
-      if (!usable(this.engine, this.session, t)) continue;
+      if (!usable(this.engine, this.session, t) || this.skipKey(t)) continue;
       this.pos = i;
       this.current = t;
       return t;

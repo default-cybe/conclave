@@ -122,7 +122,7 @@ export async function runSubagent(
   // tier words (fast, smart, deep) in the call or the profile resolve here (extensions/agent-model.ts); a delegated job's model was picked for it
   // a sec-* role routes by Settings > Security > Roles, then its profile (security/roles.ts); a member's only to models of theirs
   const route = accountRole(engine, def, acct);
-  const picked = dlg?.model ?? subagentModel(engine, opts.model, route.model, parent.model, pin, route.fallback);
+  const picked = dlg?.model ?? subagentModel(engine, opts.model, route.model, parent.model, pin, route.fallback, (n) => engine.notice(parent.id, n, 'warning'));
   // a member's security role never runs on a model their account may not use, such as the owner's plans: it takes their own chat model (SECURITY-MODE.md 4.7)
   let model = def.group && isMember(acct) && !memberCanUse(engine, acct, picked) ? parent.model : picked;
   // #419: where the model came from; a Task child whose model came from a tier word may start in another family when its route is busy.

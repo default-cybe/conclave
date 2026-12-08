@@ -967,6 +967,56 @@ describe('builtin: a ChatGPT plan\'s own models reach CLIProxyAPI through its ca
     expect(saved()['claude-neu@example.test.json']).toBeUndefined();
     expect(svc.readyAccounts('claude-mythos-5-1').map((a) => a.id)).toContain('claude-neu@example.test');
   }, 40_000);
+
+  test('Daybreak without the hardware key: the plan is marked and told once by its name, no token; a day or a new sign in clears it', async () => {
+    const svc = accountsOf(hub.engine)!;
+    const id = 'codex-you@example.test';
+    const cred = 'codex-you@example.test.json';
+    const notes: Array<{ title: string; body?: string; link?: string }> = [];
+    const spy = spyOn(hub.engine, 'notifyEvent').mockImplementation((_kind, n) => void notes.push(n));
+    const saved = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.hardwareKey', {});
+    const row = async () => ((await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus).accounts.find((a) => a.name === cred);
+    const signIn = async () => {
+      const start = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'codex' } });
+      const s = (await start.json()) as { state: string; callbackHost: string };
+      const done = await hub.api(`/api/subscriptions/signin/${s.state}/callback`, { method: 'POST', json: { url: `http://${s.callbackHost}/auth/callback?code=ok:you@example.test&state=${s.state}` } });
+      expect(((await done.json()) as { status: string }).status).toBe('ok');
+    };
+    try {
+      svc.noteHardwareKey(id);
+      svc.noteHardwareKey(id);
+      expect(svc.needsHardwareKey(id)).toBe(true);
+      expect(svc.needsHardwareKey('codex-me@example.test')).toBe(false);
+      expect(Object.keys(saved())).toEqual([cred]);
+      // once, with the name the owner gave the plan (renamed above), and a link to Subscriptions
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/subscriptions' });
+      expect(notes[0].body).toStartWith('ChatGPT Pro is approved for Daybreak Blue, but its sign-in did not use your hardware key.');
+      expect(JSON.stringify(notes)).not.toContain('SECRET');
+      expect((await row())?.hardwareKey).toBe(true);
+
+      // a day later with no new sign in: a one-off error does not hold forever
+      const real = Date.now;
+      const clock = spyOn(Date, 'now').mockImplementation(() => real() + 25 * 3600_000);
+      try {
+        await until(async () => (await hub.api('/api/accounts/refresh', { method: 'POST' }), !svc.needsHardwareKey(id)), 20_000, 'lapsed after a day');
+      } finally {
+        clock.mockRestore();
+      }
+      expect(saved()[cred]).toBeUndefined();
+      expect((await row())?.hardwareKey).toBeUndefined();
+
+      // marked again: a new sign in clears it at once
+      svc.noteHardwareKey(id);
+      expect(svc.needsHardwareKey(id)).toBe(true);
+      expect(notes).toHaveLength(2);
+      await signIn();
+      await until(() => !svc.needsHardwareKey(id), 8000, 'cleared by the sign in');
+      expect(saved()[cred]).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  }, 40_000);
 });
 
 void appendFileSync;

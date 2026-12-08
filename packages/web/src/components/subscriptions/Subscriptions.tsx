@@ -378,7 +378,8 @@ export function SubscriptionRows({ status }: { status: SubscriptionsStatus }) {
 // Accounts
 // ---------------------------------------------------------------------------
 
-function AccountLine({ a, onChange }: { a: SubscriptionAccountDto; onChange: (s: SubscriptionsStatus) => void }) {
+function AccountLine({ a, status, onChange }: { a: SubscriptionAccountDto; status: SubscriptionsStatus; onChange: (s: SubscriptionsStatus) => void }) {
+  const keyFix = a.hardwareKey ? status.providers.find((p) => p.id === a.provider) : undefined;
   const mobile = useIsMobile();
   const size = useCtl();
   const [confirm, setConfirm] = useState(false);
@@ -405,6 +406,7 @@ function AccountLine({ a, onChange }: { a: SubscriptionAccountDto; onChange: (s:
     setBusy(null);
   };
   return (
+    <div>
     <div className="flex items-center gap-3 py-2.5">
       <SubMark id={a.provider} name={a.providerName} size={18} />
       <span className="min-w-0 flex-1">
@@ -414,7 +416,7 @@ function AccountLine({ a, onChange }: { a: SubscriptionAccountDto; onChange: (s:
           {a.detail ? `, ${a.detail}` : ''}
         </span>
       </span>
-      <span className={cn('state-word shrink-0 text-[13px] phone:text-[14px]', TONE_CLASS[word.tone])}>{word.word}</span>
+      <span className={cn('state-word shrink-0 text-[13px] phone:text-[14px]', a.hardwareKey ? 'text-warn' : TONE_CLASS[word.tone])}>{a.hardwareKey ? (mobile ? 'Daybreak' : 'Daybreak needs a hardware-key sign-in') : word.word}</span>
       {mobile ? (
         <Menu
           label={`${accountLabel(a)} actions`}
@@ -447,6 +449,14 @@ function AccountLine({ a, onChange }: { a: SubscriptionAccountDto; onChange: (s:
         confirm="Remove"
       />
     </div>
+      {keyFix && (
+        <div className="pl-[30px]">
+          {mobile && <p className="m-0 mt-1 text-[13px] text-warn">Daybreak needs a hardware-key sign-in</p>}
+          <p className="m-0 mt-1 text-[12px] text-fg-3 phone:text-[13px]">ChatGPT serves Daybreak only to a sign-in made with your hardware key. Sign in again and use the key on the ChatGPT page.</p>
+          <ProviderLine p={keyFix} status={status} ensureOn={() => ensureBuiltinOn(status)} action="Sign in again" />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -455,7 +465,7 @@ export function AccountRows({ status, onChange, empty }: { status: Subscriptions
   return (
     <div className="rows">
       {status.accounts.map((a) => (
-        <AccountLine key={a.name} a={a} onChange={onChange} />
+        <AccountLine key={a.name} a={a} status={status} onChange={onChange} />
       ))}
     </div>
   );

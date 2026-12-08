@@ -61,7 +61,7 @@ import { PidFile, processMatches } from '../remote/pids';
 import { catchRedirect, type Catcher, type CatchOptions } from './catcher';
 import { cliproxyEnv, cliproxyFiles, ensurePrivateDirs, writeConfig, type CliproxyFiles } from './config';
 import { Management, ManagementError, SUBSCRIPTION_PLUGINS, codexModels, listModels, splitPrefixed, type CodexModel, type RawCredential } from './management';
-import { RETIRED_ALIASES, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
+import { RETIRED_ALIASES, hardwareKeyWords, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
 import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, withExtras, writeCatalog, type Catalog, type CatalogExtra } from './catalog';
 import {
   CLIPROXY_REPO,
@@ -93,6 +93,10 @@ export const EXT_MGMT_SECRET = 'cliproxy.external.managementKey';
 const KV_PORT = 'cliproxy.port';
 /** Per credential, the models its plan cannot run and until when (index.ts notEntitled). */
 const KV_NOT_ON = 'cliproxy.notOn';
+/** Credential names whose sign-in lacks the hardware key Daybreak needs (markHardwareKey), with when: until they are signed in again or HARDWARE_KEY_MS passes. */
+const KV_HARDWARE_KEY = 'cliproxy.hardwareKey';
+/** How long a hardware-key mark holds without a new sign-in: a one-off error lets Daybreak be tried again after a day. */
+const HARDWARE_KEY_MS = 24 * 3_600_000;
 export const PROVIDER_ID = 'cliproxy';
 /** Models that go over the Anthropic Messages wire. */
 export const ANTHROPIC_MODELS = ['claude-*', '*/claude-*'];
@@ -378,6 +382,8 @@ export class CliproxyManager {
   private notOnSig = '';
   /** Bare ids a plan refused while several plans list them: which one the next credentials read must say, else every plan greys them out. */
   private pendingBare = new Map<string, { reason: string; at: number }>();
+  /** Credentials marked as needing a hardware-key sign-in for Daybreak (kv KV_HARDWARE_KEY), read on first use. */
+  private keyMarks?: Map<string, number>;
   private catalogRun?: Promise<void>;
   private offAccounts: Array<() => void> = [];
   readonly files: CliproxyFiles;
@@ -488,6 +494,14 @@ export class CliproxyManager {
         this.refused.set(model, { reason, until: Date.now() + REFUSED_MS });
         log.warn(`${PROVIDER_ID}/${model}: ${reason}; the pickers show it as unavailable`);
         this.applyProvider();
+      }),
+    );
+    // Daybreak failed for want of the account's hardware key: mark the plan, so Daybreak skips it until it is signed in again
+    this.offAccounts.push(
+      this.accountService.onHardwareKey((account) => {
+        const cred = this.accountService.credentialOf(account)?.name;
+        // the name the owner gave the plan, as the chat's error says it
+        if (cred) this.markHardwareKey(cred, this.accountService.account(account)?.label);
       }),
     );
     // the owner changed the order: write the priorities
@@ -970,6 +984,12 @@ export class CliproxyManager {
         if (Object.keys(meta).length) out[m.id] = { ...meta, ...out[m.id] };
       }
     }
+    // a plan whose sign-in lacks the hardware key: its Daybreak rows wait in Not available until it is signed in again
+    for (const c of this.raw) {
+      const prefix = this.prefixOf(c);
+      if (!prefix || !this.marks().has(c.name)) continue;
+      for (const m of this.creds.get(c.name)?.own ?? []) if (RETIRED_ALIASES[m.id]) out[`${prefix}/${m.id}`] = { ...out[`${prefix}/${m.id}`], unavailable: 'Daybreak needs a hardware-key sign-in' };
+    }
     return out;
   }
 
@@ -1006,6 +1026,7 @@ export class CliproxyManager {
       detail: state === 'active' ? undefined : c.statusMessage,
       canRefresh: !c.runtimeOnly,
       updatedAt: c.updatedAt,
+      ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
     };
   }
 
@@ -1035,6 +1056,13 @@ export class CliproxyManager {
     this.credAt = Date.now();
     this.accounts = list.map((c) => this.toAccount(c));
     for (const name of [...this.creds.keys()]) if (!list.some((c) => c.name === name)) this.creds.delete(name);
+    // a removed credential takes its mark; a new one (another file) starts without
+    const marks = this.marks();
+    // an empty list (CLIProxyAPI restarting) keeps them
+    if (list.length && [...marks.keys()].some((n) => !list.some((c) => c.name === n))) {
+      for (const n of [...marks.keys()]) if (!list.some((c) => c.name === n)) marks.delete(n);
+      this.saveMarks();
+    }
     this.learnNotOn();
     this.feedAccounts();
     // a plan that cannot run a model, or can again (a day passed), changes the pickers
@@ -1105,6 +1133,48 @@ export class CliproxyManager {
     }
   }
 
+  /** Credential name to when it was marked; marks older than HARDWARE_KEY_MS are dropped on read. */
+  private marks(): Map<string, number> {
+    this.keyMarks ??= new Map(Object.entries(this.engine.repos.kv.get<Record<string, number>>(KV_HARDWARE_KEY, {}) ?? {}));
+    const now = Date.now();
+    const size = this.keyMarks.size;
+    for (const [n, at] of this.keyMarks) if (!(typeof at === 'number' && now - at < HARDWARE_KEY_MS)) this.keyMarks.delete(n);
+    if (this.keyMarks.size !== size) this.saveMarks();
+    return this.keyMarks;
+  }
+
+  private saveMarks(): void {
+    try {
+      if (this.marks().size) this.engine.repos.kv.set(KV_HARDWARE_KEY, Object.fromEntries(this.marks()));
+      else this.engine.repos.kv.delete(KV_HARDWARE_KEY);
+    } catch (err) {
+      log.warn(`could not save the hardware-key marks: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Daybreak failed on a credential because its sign-in did not use the
+   * account's hardware key: Daybreak skips it until it is signed in again, and
+   * the owner is told once (a mark survives a restart, so no second notice).
+   * A mark lapses after HARDWARE_KEY_MS, in case the error was a one-off.
+   * False when it was marked already or is unknown.
+   */
+  markHardwareKey(cred: string, name?: string): boolean {
+    const c = this.raw.find((x) => x.name === cred);
+    if (!c || this.marks().has(cred)) return false;
+    this.marks().set(cred, Date.now());
+    this.saveMarks();
+    // the Subscriptions row says it now, not at the next credentials read
+    this.accounts = this.raw.map((x) => this.toAccount(x));
+    const label = name ?? this.toAccount(c).label ?? this.planName(c);
+    log.warn(`${PROVIDER_ID}: ${label} needs a hardware-key sign-in for Daybreak; Daybreak skips it until it is signed in again`);
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/subscriptions' });
+    this.feedAccounts();
+    this.applyProvider();
+    this.publish();
+    return true;
+  }
+
   /** A plan's name in the pickers' words: its short name, else its label. */
   private planName(c: RawCredential): string {
     return this.prefixOf(c) ?? this.toAccount(c).label ?? c.name;
@@ -1167,6 +1237,7 @@ export class CliproxyManager {
         ...(s?.models ? { models: planModels(s) } : {}),
         ...(notOnNow(s, now).size ? { notOn: [...notOnNow(s, now)] } : {}),
         ...(daybreakOf(s).length ? { daybreak: daybreakOf(s) } : {}),
+        ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
         ...(c.signalsAt || s?.windows.length ? { observedAt: Math.max(c.signalsAt ?? 0, ...(s?.windows ?? []).map((w) => w.observedAt ?? 0)) } : {}),
       };
     });
@@ -1935,6 +2006,14 @@ export class CliproxyManager {
       log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; the models it could not run are offered again`);
     }
     if (again) (this.saveNotOn(), this.feedAccounts(), this.applyProvider());
+    // signed in again here (its file written since): Daybreak is tried on it again, with the hardware key the owner used
+    // shortcut: a token refresh of a same-type plan during the sign-in looks the same; it costs one failed Daybreak call
+    const marked = this.raw.filter((c) => this.marks().has(c.name) && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));
+    for (const c of marked) {
+      this.marks().delete(c.name);
+      log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; Daybreak is tried on it again`);
+    }
+    if (marked.length) ((this.accounts = this.raw.map((c) => this.toAccount(c))), this.saveMarks(), this.feedAccounts(), this.applyProvider());
     const added = this.accounts.filter((a) => !s.before.has(a.name));
     s.account = added.find((a) => a.provider === (SIGN_IN_VIA[s.provider] ?? s.provider)) ?? added[0];
     // the new account's models, plan usage and place in the order

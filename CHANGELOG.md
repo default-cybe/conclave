@@ -14,6 +14,12 @@ like `## [0.4.16] - 2026-10-24`.
 - Sign in with Google did nothing in the desktop app on Linux and Mac: the webview dropped the Google tab because it opened after the hub answered. The app now opens Google in your browser itself and shows an error if it cannot. Needs this desktop app version.
 - Sign in with Google: when the browser blocks the Google page (Safari, phones), Open Google and Copy link buttons show next to the waiting line (Copy link also covers a desktop app whose system browser never opens), so sign-in no longer stalls with nothing opening.
 
+## [0.4.121] - 2026-12-08
+
+### Fixed
+
+- Daybreak on a ChatGPT plan signed in without the account's hardware key ("this session was not authenticated with one of your authorized hardware keys") now says so in plain words, naming the plan, and is not retried on it. The plan is marked until it is signed in again (or for a day): no Daybreak call goes to it, Refusal fallback, limit fallback, Security roles and the model picker skip its Daybreak entry with a one-line notice, you get one notification, and Settings > AI connections > Subscriptions shows "Daybreak needs a hardware-key sign-in" with Sign in again.
+
 ## [0.4.120] - 2026-12-06
 
 ### Added
