@@ -92,6 +92,8 @@ export interface AccountDto {
   prefix?: string;
   /** "Use when a model refuses": a refused reply is tried again on this plan or key first, same model (session/refusal-fallback.ts). */
   refusal?: boolean;
+  /** A ChatGPT plan whose sign-in did not use the account's hardware key: Daybreak on it is skipped until it is signed in again. */
+  hardwareKey?: boolean;
   /** subscription: the priority CLIProxyAPI has for it (higher is used first). */
   priority?: number;
   /** api: its budget and the spend in the current period. */

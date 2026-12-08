@@ -12,7 +12,7 @@ import { OWNER_ID, currentAccount, isMember } from '../people/context';
 import { AccessError } from '../people/access';
 import { catalogCost } from '../usage/value';
 import { checkFallback, recordAutoSwitch, reserveFallback } from './limit-tree';
-import { servedNotice, type CyberProgram } from '../providers/access-programs';
+import { hardwareKeyWords, retiredAlias, servedNotice, type CyberProgram } from '../providers/access-programs';
 import { splitAccount } from '../providers/split';
 import { vendorName, vendorOfModel } from '../accounts/vendors';
 import { adaptiveOn, routesOf } from '../limits/attached';
@@ -399,6 +399,10 @@ async function streamCall(
     const liveSession = target.sessionId ? engine.getSession(target.sessionId) : session;
     const check = checkFallback(engine, liveSession, resolved, inputTokens, maxTokens);
     if (switchFrom && !check.ok) throw new ProviderError('bad_request', check.why!, { code: 'fallback_policy' });
+    // Daybreak on a plan marked for a hardware-key sign-in never goes on the wire again (a failure can come after ~100k tokens): every path (pin, Delegate, roles, workflows) stops here
+    const program = req.accessPrograms?.cyber ?? retiredAlias(resolved.model)?.cyber;
+    const keyAcct = accounts && program && program !== 'standard' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? (splitAccount(resolved.model).account ? accounts.accountFor(resolved.provider, resolved.model) : undefined)) : undefined;
+    if (keyAcct && accounts!.needsHardwareKey(keyAcct)) throw new ProviderError('auth', hardwareKeyWords(accounts!.account(keyAcct)?.label ?? keyAcct), { provider: resolved.provider, code: 'hardware_key' });
     if (gates && gate) {
       try {
         const r = routeOf(engine, resolved.provider, resolved.model, accountId, paidBy === 'own');
@@ -662,8 +666,16 @@ async function streamCall(
         signInWords = `${vendor ? vendorName(vendor) : 'The'} sign-in for ${plan} expired or is missing. Sign in again in Settings > Models > Subscriptions.`;
         e.message = `${signInWords} (${e.message})`;
       }
-      // a plan signed out, or a key refused: the next route in the owner's order takes the call (providers/merge.ts)
-      if (e.kind === 'auth' && paidBy === 'hub' && accounts && !begun && fallback(resolved.provider, signInWords ?? `${engine.providerLabel(resolved.provider)} refused the sign in.`)) {
+      // Daybreak on a sign-in without the account's hardware key: mark the plan (Daybreak skips it until it is signed in again) and name it
+      if (e.code === 'hardware_key') {
+        const acct = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+        if (acct) accounts!.noteHardwareKey(acct);
+        else if (paidBy === 'own') engine.access.plans?.noteHardwareKey?.(accountId, resolved.model);
+        e.message = hardwareKeyWords((acct ? accounts?.account(acct)?.label : undefined) ?? (paidBy === 'own' ? 'Your ChatGPT plan' : undefined));
+      }
+      // a plan signed out, or a key refused: the next route in the owner's order takes the call (providers/merge.ts).
+      // Not a missing hardware key: another route would serve Daybreak as standard or fail the same way
+      if (e.kind === 'auth' && e.code !== 'hardware_key' && paidBy === 'hub' && accounts && !begun && fallback(resolved.provider, signInWords ?? `${engine.providerLabel(resolved.provider)} refused the sign in.`)) {
         fullRef = `${resolved.provider}/${resolved.model}`;
         attempt = 0;
         continue;

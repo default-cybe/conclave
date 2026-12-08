@@ -1,7 +1,7 @@
 import type { LimitWindow } from '../types';
 import { parseDuration } from '../util/text';
 import { ProviderError, type ProviderErrorCode, type ProviderErrorKind } from './types';
-import { accessProgramError } from './access-programs';
+import { accessProgramError, isHardwareKeyError } from './access-programs';
 
 export type HeaderSource = Headers | Record<string, string | undefined> | undefined;
 
@@ -506,6 +506,9 @@ export function classifyHttpError(
   // a Cyber access program ChatGPT refused (providers/access-programs.ts): the request's choice, not the account, so no fallback to another account
   const program = accessProgramError(info.code, message);
   if (program) kind = 'bad_request';
+  // Daybreak on a sign-in without the account's hardware key: the account's sign-in, not a refusal and not a blip, so no retry on it
+  const hardwareKey = !!program && isHardwareKeyError(info.code, message);
+  if (hardwareKey) kind = 'auth';
   // a picture the API could not decode: the request's content, never a limit, a refusal or the server, so no wait and no other account
   const badImage = isUnreadableImageText(`${message} ${info.code ?? ''} ${info.type ?? ''}`);
   if (badImage) kind = 'bad_request';
@@ -518,7 +521,7 @@ export function classifyHttpError(
 
   let retryAfterMs = parseRetryAfter(headers, now);
   let resetAt: number | undefined;
-  let code: ProviderErrorCode | undefined = spendCap ? 'spend_cap' : signIn ? 'sign_in' : badImage ? 'image_unreadable' : badPdf ? 'pdf_unreadable' : bound ? 'thinking_bound' : undefined;
+  let code: ProviderErrorCode | undefined = spendCap ? 'spend_cap' : hardwareKey ? 'hardware_key' : signIn ? 'sign_in' : badImage ? 'image_unreadable' : badPdf ? 'pdf_unreadable' : bound ? 'thinking_bound' : undefined;
 
   if (kind === 'rate_limit' || kind === 'quota' || kind === 'overloaded') {
     const gem = geminiRetry(info);

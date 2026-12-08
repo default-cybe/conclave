@@ -752,6 +752,11 @@ that tool's result. Gemini models (bare ids, not `neu/gemini-*`) use the
 native Gemini endpoint (`/v1beta/models/...`), so tool results pair by name
 and thought signatures survive. The rest use Chat Completions.
 
+### Daybreak and your hardware key
+
+Since November 2026 ChatGPT serves Daybreak Blue and Red only to a sign-in made with one of the account's authorized hardware keys. A plan signed in without the key fails Daybreak calls, and Conclave then skips Daybreak on that plan (with a one-line notice naming the model it used instead) and tells you once.
+To fix it, open Settings > AI connections > Subscriptions, use Sign in again on the plan's row, and use the hardware key on the ChatGPT page. The new sign-in clears the mark; without one, Daybreak is tried on the plan again after a day.
+
 ### New models without an update
 
 The model list comes from your accounts: CLIProxyAPI's list, then each
