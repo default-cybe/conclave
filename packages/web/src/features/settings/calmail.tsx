@@ -10,6 +10,7 @@ import { useIsOwner } from '@/lib/people';
 import { useEffect, useRef, useState } from 'react';
 import type { CaldavPreset, CalendarPick, MailPreset, MailSecurity, OAuthFlowDto, PimAccountDto, PimSettingsDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
+import { desktop } from '@/overlay/desktop';
 import { copyAndTell, useIsMobile } from '@/lib/hooks';
 import { toast } from '@/store/store';
 import { Button, ButtonLink } from '@/components/ui/Button';
@@ -291,12 +292,10 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
       const f = await api().startGoogleSignIn({ client: choice.client, ...back, mail, drafts: mail && drafts, calendar, calendarWrite: calendar && calWrite });
       watch(f);
       setUrl(f.url);
-      // after the await Safari, phones and the desktop app's webview may block the new tab; the Open Google button opens it again
-      try {
-        window.open(f.url, '_blank', 'noopener');
-      } catch {
-        /* blocked */
-      }
+      // after the await WebKit (desktop app on Linux and Mac, Safari, phones) drops window.open; the app opens it itself, and Open Google is there for the rest
+      const app = desktop();
+      if (app) await app.invoke('open_link', { url: f.url }).catch((e: unknown) => (/open_link/.test(String(e)) ? window.open(f.url, '_blank', 'noopener') : toast({ title: String(e), level: 'error' })));
+      else window.open(f.url, '_blank', 'noopener');
     } catch (e) {
       toast({ title: errText(e), level: 'error' });
     }
