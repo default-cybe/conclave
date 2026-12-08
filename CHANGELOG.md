@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Daybreak on a ChatGPT plan signed in without the account's hardware key ("this session was not authenticated with one of your authorized hardware keys") now says so in plain words, naming the plan, and is not retried on it. The plan is marked until it is signed in again (or for a day): no Daybreak call goes to it, Refusal fallback, limit fallback, Security roles and the model picker skip its Daybreak entry with a one-line notice, you get one notification, and Settings > AI connections > Subscriptions shows "Daybreak needs a hardware-key sign-in" with Sign in again.
+
 ## [0.4.120] - 2026-12-06
 
 ### Added

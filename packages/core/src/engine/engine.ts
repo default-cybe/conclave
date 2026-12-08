@@ -117,7 +117,8 @@ import { meetingsOf } from '../meeting/index';
 import { friendShareOf, narrowsTools } from '../session/friend-share';
 import { takesEffort } from '../providers/anthropic';
 import { clampEffort, type Effort, type EffortSetting } from '../providers/effort';
-import { retiredAlias } from '../providers/access-programs';
+import { retiredAlias, type CyberProgram } from '../providers/access-programs';
+import { splitAccount } from '../providers/split';
 import { activeMessages, activeStored, isReminder, renderTranscript } from '../session/transcript';
 import { exportSession as exportShared, type ExportResult } from '../session/share';
 import { readPastSession, searchPastSessions, type PastRead, type PastSessionHit, type PastSessionQuery } from '../session/search';
@@ -2818,6 +2819,25 @@ export class Engine implements EngineApi {
   accessProgramsFor(info: ModelInfo, session?: Session): ChatRequest['accessPrograms'] {
     const asked = (session?.model ? retiredAlias(session.model)?.cyber : undefined) ?? session?.chat?.cyber;
     return asked && info.cyber?.includes(asked) ? { cyber: asked } : undefined;
+  }
+
+  /**
+   * The plan's name when a Daybreak ref (an alias, or `cyber` asked) runs on a
+   * ChatGPT plan marked as needing a hardware-key sign-in (accounts/service.ts
+   * needsHardwareKey), else undefined. Only a ref that names its plan (a
+   * prefix) is known; a bare id finds out on the wire.
+   */
+  hardwareKeyBlocked(ref: string, cyber?: CyberProgram): string | undefined {
+    const program = retiredAlias(ref)?.cyber ?? cyber;
+    const accounts = accountsOf(this);
+    if (!program || program === 'standard' || !accounts) return undefined;
+    try {
+      const r = this.providers.resolve(ref);
+      const id = splitAccount(r.model).account ? accounts.accountFor(r.provider, r.model) : undefined;
+      return id && accounts.needsHardwareKey(id) ? (accounts.account(id)?.label ?? id) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

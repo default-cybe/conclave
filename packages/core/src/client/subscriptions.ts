@@ -48,6 +48,8 @@ export interface SubscriptionAccountDto {
   /** Refresh asks the provider for a new token now. False when this CLIProxyAPI cannot. */
   canRefresh: boolean;
   updatedAt?: number;
+  /** Daybreak failed on it because its sign-in did not use the account's hardware key: Sign in again fixes it. */
+  hardwareKey?: boolean;
 }
 
 /** Models from one account. account "" is the main set; "neu" is a second account whose ids start with neu/. */

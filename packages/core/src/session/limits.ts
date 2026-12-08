@@ -22,6 +22,7 @@ import type { AccountDto } from '../client/accounts';
 import { modelPin } from './model-pin';
 import { mayOverflow, modelName, pickOverflow, overflowNotice, type ModelSource } from '../limits/overflow';
 import { tierOf } from '../extensions/model-ref';
+import { hardwareKeySkipWords, retiredAlias } from '../providers/access-programs';
 
 const log = logger('limits');
 
@@ -132,8 +133,21 @@ export function nextAccount(engine: Engine, sessionId: string, modelRef: string,
  * off still gets no other model. An effort variant at its limit (Antigravity's
  * claude-opus-5-5-high) first gets the model itself on the owner's other plans
  * and keys, even for that agent: it is the same model, as in nextAccount.
+ * A Daybreak entry on a plan that needs a hardware-key sign-in is passed
+ * over; `onSkip` gets the one-line notice naming the model used instead.
  */
-export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: Pick<AgentDef, 'refusalFallback'>): string | undefined {
+export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: Pick<AgentDef, 'refusalFallback'>, onSkip?: (notice: string) => void): string | undefined {
+  const skipped: Array<{ plan: string; ref: string }> = [];
+  const out = pickLimitFallback(engine, accountId, modelRef, tried, agent, (ref) => {
+    const plan = engine.hardwareKeyBlocked?.(ref);
+    if (plan) skipped.push({ plan, ref });
+    return !!plan;
+  });
+  if (out) for (const s of skipped) onSkip?.(hardwareKeySkipWords(s.plan, out, retiredAlias(s.ref)?.cyber));
+  return out;
+}
+
+function pickLimitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[], agent: Pick<AgentDef, 'refusalFallback'> | undefined, blocked: (ref: string) => boolean): string | undefined {
   const cfg = engine.config.get();
   const member = isMember(accountId) ? accountId! : undefined;
   let resolved;
@@ -154,7 +168,7 @@ export function limitFallback(engine: Engine, accountId: string | undefined, mod
     cfg.limits.fallbacks[resolved.provider] ??
     [];
   // a member gets only an entry they can call: their own keys and plans, or a hub key granted to them
-  const configured = fallbacks.find((fb) => fb !== modelRef && !tried.includes(fb) && (member ? memberCanUse(engine, member, fb) : engine.isUsable(fb) && !engine.providers.resolve(fb).acp));
+  const configured = fallbacks.find((fb) => fb !== modelRef && !tried.includes(fb) && (member ? memberCanUse(engine, member, fb) : engine.isUsable(fb) && !engine.providers.resolve(fb).acp && !blocked(fb)));
   if (configured) return configured;
   if (member) return memberLimitFallback(engine, member, modelRef, prefix, bare, tried, agent);
   const accounts = accountsOf(engine);
@@ -175,7 +189,7 @@ export function limitFallback(engine: Engine, accountId: string | undefined, mod
     const t = targetFor(engine, entries[i], i);
     if (!t || !usable(engine, session, t)) continue;
     const model = t.pin ? bareModel(t.pin.model) : bareOf(engine, t.ref);
-    if (!model || skip.has(model) || tried.includes(t.ref)) continue;
+    if (!model || skip.has(model) || tried.includes(t.ref) || blocked(t.ref)) continue;
     if (accounts) {
       // a plan or key that is paused or at a limit: an entry pinned to it is skipped, and so is a loose one when none of its vendor's is ready
       const ready = accounts.readyAccounts(model);
@@ -380,7 +394,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   }
 
   const fallback = pinned ? undefined : (() => {
-    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined);
+    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
     if (!f) return undefined;
     const check = checkFallback(engine, session, f, chatTokens(), undefined, true);
     if (!check.ok) {

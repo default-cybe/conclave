@@ -168,7 +168,9 @@ function memberEngine(engine: EngineApi, accountId: string, config: ConfigStore,
     // and a plan's windows come from CLIProxyAPI's own reads (refreshAll, noteLimit on a 429), never from usage rows
     on: () => () => {},
   };
-  return { config, repos, bus, people: engine.people, accountSecrets: engine.accountSecrets } as unknown as EngineApi;
+  // a notice about one of the member's plans goes to the member's apps only
+  const notifyEvent: EngineApi['notifyEvent'] = (kind, notice) => engine.notifyEvent(kind, { ...notice, accountId });
+  return { config, repos, bus, people: engine.people, accountSecrets: engine.accountSecrets, notifyEvent } as unknown as EngineApi;
 }
 
 /** Whose plans a request works on: the owner's are the hub's own CLIProxyAPI, a member's their own (member set). */
@@ -277,6 +279,13 @@ export class MemberPlansManager implements MemberPlans {
     if (!r?.attached || Date.now() - r.lastRead < 30_000) return;
     r.lastRead = Date.now();
     void r.manager.refreshAll().catch(() => undefined);
+  }
+
+  noteHardwareKey(accountId: string, model: string): void {
+    // the member's own AccountsService only: their CliproxyManager marks the plan and tells the member
+    const r = this.runs.get(accountId);
+    const acct = r?.attached ? r.accounts.accountFor(PROVIDER_ID, model) : undefined;
+    if (acct) r!.accounts.noteHardwareKey(acct);
   }
 
   readyAccounts(accountId: string, model: string) {
