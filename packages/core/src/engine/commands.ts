@@ -9,6 +9,7 @@ import { oneLine } from '../util/text';
 import { reminder } from '../session/transcript';
 import { projectsOf } from '../projects/attached';
 import { INIT_PROMPT } from '../extensions/builtin-commands';
+import { skillText } from '../tools/skill';
 
 /** A command body with shell lines: !`cmd` (Claude Code) or !{cmd} (Gemini CLI). */
 const SHELL_LINE = /!`[^`]+`|!\{/;
@@ -145,17 +146,28 @@ export async function runCommand(engine: Engine, sessionId: string, line: string
 }
 
 /**
- * /<skill> args: the line goes to the model as the owner typed it, with a
- * note to load the skill through the Skill tool first. Refused when the
- * session cannot use tools or its agent has no Skill tool.
+ * /<skill> args: the line goes to the model as the owner typed it. With the
+ * Skill tool, a note says to load the skill through it first. Without it (a
+ * session in Chat mode, the Chat page's agent) the hub loads the skill and
+ * puts what the tool would return into the same turn. Refused only when the
+ * agent disallows Skill.
  */
 async function runSkill(engine: Engine, s: Session, name: string, args: string): Promise<{ output?: string }> {
-  if (s.mode === 'chat') return { output: `Skills need tools. Switch this session to Agent mode to run /${name}.` };
   const agent = engine.agentFor(s);
-  if (agent?.tools && !agent.tools.includes('Skill')) return { output: `The ${agent.name} agent has no Skill tool, so it cannot run /${name}.` };
-  const note = `The owner ran the skill "${name}" by typing /${name}${args ? ' with arguments' : ''}. Call the Skill tool with skill "${name}"${args ? ` and args ${JSON.stringify(args)}` : ''} before anything else, then follow it.`;
-  engine.runnerFor(s.id).deliver({ block: reminder(note), wake: false });
-  await engine.send(s.id, { text: `/${name}${args ? ` ${args}` : ''}` });
+  if (agent?.disallowedTools?.includes('Skill')) return { output: `The ${agent.name} agent does not load skills, so it cannot run /${name}.` };
+  const runner = engine.runnerFor(s.id);
+  const line = `/${name}${args ? ` ${args}` : ''}`;
+  if (s.mode !== 'chat' && (!agent?.tools || agent.tools.includes('Skill'))) {
+    const note = `The owner ran the skill "${name}" by typing /${name}${args ? ' with arguments' : ''}. Call the Skill tool with skill "${name}"${args ? ` and args ${JSON.stringify(args)}` : ''} before anything else, then follow it.`;
+    runner.deliver({ block: reminder(note), wake: false });
+    await engine.send(s.id, { text: line });
+    return {};
+  }
+  const skill = await engine.toolHost(runner).loadSkill(name).catch(() => undefined);
+  if (!skill) return { output: `Could not load the skill ${name}.` };
+  const note = `The owner ran the skill "${name}" by typing ${line}. It is loaded below; follow it for this message.\n\n${skillText(skill, args)}`;
+  runner.deliver({ block: reminder(note), wake: false });
+  await engine.send(s.id, { text: line });
   return {};
 }
 

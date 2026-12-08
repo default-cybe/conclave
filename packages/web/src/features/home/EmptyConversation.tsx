@@ -27,7 +27,7 @@ import { SetupLaterSection } from '@/features/onboarding/SetupLater';
 /** The knot over the greeting: as heavy over its 26px heading as the phone's 64px mark over its 28px one. */
 const MARK = 60;
 
-const PLACEHOLDER = { chat: 'Ask anything' };
+const PLACEHOLDER = { chat: 'Ask anything, or type / for skills' };
 
 /** Canvas starts no conversation: Home sends it to /canvas (HomePage), so it never gets here. */
 export function EmptyConversation({ mode }: { mode: Exclude<StartMode, 'canvas'> }) {

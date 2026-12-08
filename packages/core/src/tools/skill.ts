@@ -49,16 +49,20 @@ export const SkillTool: Tool<SkillInput> = {
       return fail(`Could not load skill "${name}": ${(err as Error).message}`);
     }
     if (!skill) return fail(`Unknown skill "${name}". Use one of the skills listed in your instructions, spelled exactly, or call Skill with query to search for one.`);
-    const args = input.args?.trim() ?? '';
-    let body = skill.body;
-    if (body.includes('$ARGUMENTS')) body = body.replaceAll('$ARGUMENTS', args);
-    // a built-in skill has no folder, so no base directory line
-    const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}`, ''] : []), body.trim()];
-    if (args && !skill.body.includes('$ARGUMENTS')) parts.push('', `ARGUMENTS: ${args}`);
-    parts.push('</skill>');
-    return { content: parts.join('\n'), meta: { skill: skill.name, dir: skill.dir } };
+    return { content: skillText(skill, input.args?.trim() ?? ''), meta: { skill: skill.name, dir: skill.dir } };
   },
 };
+
+/** What loading a skill gives the model: its body in a <skill> block, the arguments filled in. /<skill> in a session without the tool sends the same. */
+export function skillText(skill: { name: string; body: string; dir: string }, args: string): string {
+  let body = skill.body;
+  if (body.includes('$ARGUMENTS')) body = body.replaceAll('$ARGUMENTS', args);
+  // a built-in skill has no folder, so no base directory line
+  const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}`, ''] : []), body.trim()];
+  if (args && !skill.body.includes('$ARGUMENTS')) parts.push('', `ARGUMENTS: ${args}`);
+  parts.push('</skill>');
+  return parts.join('\n');
+}
 
 /** A plugin's skills (query is its name), else the skills that best match the words. */
 function findSkills(query: string, all: Array<Pick<SkillDef, 'name' | 'description' | 'plugin'>>) {

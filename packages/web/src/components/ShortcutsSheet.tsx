@@ -30,7 +30,8 @@ const GROUPS: Array<{ title: string; items: Array<[string, string[], boolean?]> 
       ['New line', [SHIFT, '↵']],
       ['Stop the reply', ['esc']],
       ['Leave the box on Home', ['esc']],
-      ['Edit your last message', ['↑']],
+      ['Previous and next message you sent', ['↑', '↓']],
+      ['Edit your last message', [SHIFT, '↑']],
     ],
   },
   {

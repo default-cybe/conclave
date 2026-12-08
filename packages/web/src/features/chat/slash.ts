@@ -6,8 +6,9 @@
  * /memory, /context, /cost, /status, /resume, /help) open a sheet over the
  * session; the others run, or wait for their arguments.
  *
- * A session in Chat mode (no tools) keeps a smaller set: no coding
- * commands and no skills. This file is logic only; Composer.tsx draws it.
+ * A session in Chat mode (no tools) keeps a smaller set of commands, and
+ * its skills too: with no Skill tool the hub loads the skill into the turn.
+ * This file is logic only; Composer.tsx draws it.
  */
 import type { AgentDef, CommandDef, SkillDef } from '@conclave/core/extensions/types';
 import { fuzzy } from '@/lib/text';
@@ -142,8 +143,21 @@ export function agentHasSkills(agent: Pick<AgentDef, 'tools' | 'disallowedTools'
 }
 
 /**
- * Every item of the menu, in sections. Skills come only in Code mode and
- * only when the agent has the Skill tool. As on the hub (engine/commands.ts),
+ * The skills of the menu. Code mode lists them when the agent has the Skill
+ * tool; Chat mode (and the Chat page) whenever the agent does not disallow
+ * Skill, as the hub loads them into the turn there (engine/commands.ts).
+ */
+export function skillItems(mode: SlashMode, skills: Array<Pick<SkillDef, 'name' | 'description' | 'source' | 'plugin'>>, agent: Pick<AgentDef, 'tools' | 'disallowedTools'> | undefined, taken: Set<string> = new Set()): SlashItem[] {
+  const ok = mode === 'code' ? agentHasSkills(agent) : !agent?.disallowedTools?.includes('Skill');
+  if (!ok) return [];
+  return skills
+    .filter((k) => !taken.has(k.name))
+    .map((k) => ({ name: k.name, description: k.description, arg: '[args]', section: 'skills' as const, source: k.plugin ?? (k.source === 'user' ? undefined : k.source) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Every item of the menu, in sections (skills: skillItems). As on the hub (engine/commands.ts),
  * a built-in wins over a custom command of the same name, and a custom
  * command over a skill.
  */
@@ -155,14 +169,7 @@ export function slashItems(input: { mode: SlashMode; skills: Array<Pick<SkillDef
     .map((c) => ({ name: c.name, description: c.description ?? '', ...(c.argumentHint ? { arg: c.argumentHint } : {}), section: 'custom' as const, source: c.plugin ?? c.source }))
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const c of custom) taken.add(c.name);
-  const skills: SlashItem[] =
-    input.mode === 'code' && agentHasSkills(input.agent)
-      ? input.skills
-          .filter((k) => !taken.has(k.name))
-          .map((k) => ({ name: k.name, description: k.description, arg: '[args]', section: 'skills' as const, source: k.plugin ?? (k.source === 'user' ? undefined : k.source) }))
-          .sort((a, b) => a.name.localeCompare(b.name))
-      : [];
-  return [...builtins, ...skills, ...custom];
+  return [...builtins, ...skillItems(input.mode, input.skills, input.agent, taken), ...custom];
 }
 
 /** Items that match what follows "/", best match first in each section; the sections keep their order. */
