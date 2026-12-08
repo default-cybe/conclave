@@ -20,6 +20,24 @@ struct SlashTests {
         #expect(chat.contains("compact") && chat.contains("deploy"))
     }
 
+    @Test func skillsInEveryModeUnlessDisallowed() throws {
+        let skills = try JSONDecoder().decode([SkillInfo].self, from: Data(#"[{"name":"pdf"},{"name":"deploy"},{"name":"ctf-web","description":"Web CTF"}]"#.utf8))
+        for chat in [false, true] {
+            let list = Slash.available(hubList, chat: chat, skills: skills)
+            #expect(list.filter { $0.source == "skill" }.map(\.name) == ["ctf-web", "pdf"])
+            // the custom /deploy wins over the skill of that name
+            #expect(list.filter { $0.name == "deploy" }.map(\.source) == ["user"])
+            // a bare "/" shows skills after the top commands
+            #expect(Slash.matches("/", list, max: 20).contains { $0.name == "pdf" })
+            // "/<skill> args" is a message for the hub, not a command
+            #expect(Slash.commandOf("/pdf notes.pdf", list) == nil)
+            #expect(Slash.matches("/ctf", list).map(\.name) == ["ctf-web"])
+        }
+        let agents = try JSONDecoder().decode([AgentDef].self, from: Data(#"[{"name":"a","disallowedTools":["Skill"]},{"name":"b","tools":["Read"]}]"#.utf8))
+        #expect(!Slash.available(hubList, chat: true, skills: skills, agent: agents[0]).contains { $0.source == "skill" })
+        #expect(Slash.available(hubList, chat: true, skills: skills, agent: agents[1]).contains { $0.source == "skill" })
+    }
+
     @Test func matchesAndCommandOf() {
         let all = Slash.available(hubList, chat: false)
         #expect(Slash.matches("/", all).prefix(4).map(\.name) == ["btw", "compact", "cost", "init"])

@@ -64,7 +64,8 @@ struct ComposerView: View {
                     placeholder: talk ? "Message everyone, no AI reply" : busy ? "Reply, it will be sent when this one finishes" : "Reply",
                     onSend: { Task { await chat.send(busy: busy) } },
                     onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) },
-                    onUpEmpty: { [chat] in if chat.files.isEmpty { chat.editLast?() } },
+                    recallTakes: { [chat] up, edge in chat.recallTakes(up: up, edge: edge) },
+                    onRecall: { [chat] up, edge in chat.recallMove(up: up, edge: edge) },
                     focusTick: chat.focusBox
                 )
                 .padding(.horizontal, phone ? 16 : 14)
@@ -123,7 +124,10 @@ struct ComposerView: View {
             }
             return true
         }
-        .task(id: chat.sessionId) { await chat.loadCommands(chat: session?.isChat ?? false) }
+        .task(id: chat.sessionId) {
+            let agent = hub.agents.first { $0.name == session?.agent }
+            await chat.loadCommands(chat: session?.isChat ?? false, agent: agent)
+        }
         // CI screenshots: `-openContext` opens the context panel once the composer is laid out, so the
         // panel has its picture on both devices apart from the tap shots
         .task {

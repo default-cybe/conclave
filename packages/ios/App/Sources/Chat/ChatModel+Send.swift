@@ -28,6 +28,7 @@ extension ChatModel {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = self.files
         guard !text.isEmpty || !files.isEmpty else { return }
+        recall.reset()
         // a message that is one of the offered commands runs on the hub, never goes to the model as text
         if files.isEmpty, let name = Slash.commandOf(text, commands) { return await runSlash(name, text) }
         draft = ""
@@ -86,10 +87,29 @@ extension ChatModel {
         }
     }
 
-    /// The hub's commands for the "/" menu, read once per chat.
-    func loadCommands(chat: Bool) async {
+    /// The hub's commands and the skills for the "/" menu, read once per chat.
+    func loadCommands(chat: Bool, agent: AgentDef?) async {
         guard commands.isEmpty else { return }
-        commands = Slash.available((try? await client.commands()) ?? [], chat: chat)
+        let c = client
+        async let list = try? c.commands()
+        async let skills = try? c.skillList()
+        let (l, k) = await (list, skills)
+        commands = Slash.available(l ?? [], chat: chat, skills: k ?? [], agent: agent)
+    }
+
+    /// Whether ↑ or ↓ recalls a sent message here (Recall): never while the "/" menu is open.
+    /// False leaves the key to the caret. `edge`: the caret is on the first line (↑) or the last (↓).
+    func recallTakes(up: Bool, edge: Bool) -> Bool {
+        guard Slash.matches(draft, commands).isEmpty else { return false }
+        return recall.takes(up: up, text: draft, edge: edge, count: Recall.history(transcript.messages).count)
+    }
+
+    /// ↑ or ↓: the message you sent before or after, in place of the box's words; nil when it does not recall.
+    func recallMove(up: Bool, edge: Bool) -> String? {
+        guard recallTakes(up: up, edge: edge),
+              let text = recall.move(up: up, text: draft, edge: edge, history: Recall.history(transcript.messages)) else { return nil }
+        draft = text
+        return text
     }
 
     private func restore(_ text: String, _ files: [Attachment], _ why: String) {

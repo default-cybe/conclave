@@ -9,8 +9,10 @@ struct ComposerField: UIViewRepresentable {
     let placeholder: String
     let onSend: () -> Void
     let onPasteImages: ([UIImage]) -> Void
-    /// ↑ in an empty box: edit your last message (web ChatComposer editLast).
-    var onUpEmpty: () -> Void = {}
+    /// ↑/↓ on a hardware keyboard (up, caret on the first or last line): whether it recalls a sent
+    /// message (ChatModel recallTakes), and the recall. False leaves the key to the caret.
+    var recallTakes: (Bool, Bool) -> Bool = { _, _ in false }
+    var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
     /// A change puts the cursor in the box (ChatModel.focusBox).
     var focusTick = 0
     private static let maxHeight: CGFloat = 200
@@ -45,7 +47,8 @@ struct ComposerField: UIViewRepresentable {
         v.placeholder.isHidden = !text.isEmpty
         v.onSend = onSend
         v.onPasteImages = onPasteImages
-        v.onUpEmpty = onUpEmpty
+        v.recallTakes = recallTakes
+        v.onRecall = onRecall
         if v.focusTick != focusTick {
             v.focusTick = focusTick
             DispatchQueue.main.async { v.becomeFirstResponder() }
@@ -74,7 +77,8 @@ struct ComposerField: UIViewRepresentable {
     final class Field: UITextView {
         var onSend: () -> Void = {}
         var onPasteImages: ([UIImage]) -> Void = { _ in }
-        var onUpEmpty: () -> Void = {}
+        var recallTakes: (Bool, Bool) -> Bool = { _, _ in false }
+        var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
         var focusTick = 0
         let placeholder = UILabel()
 
@@ -100,14 +104,41 @@ struct ComposerField: UIViewRepresentable {
             cmd.wantsPriorityOverSystemBehavior = true
             // while composing CJK text Return confirms the word, not a send
             guard markedTextRange == nil else { return [] }
-            guard text.isEmpty else { return [plain, cmd] }
-            let up = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(upEmpty))
-            up.wantsPriorityOverSystemBehavior = true
-            return [plain, cmd, up]
+            var out = [plain, cmd]
+            // only when it recalls: otherwise the arrow moves the caret as usual
+            if recallTakes(true, onFirstLine) { out.append(arrow(UIKeyCommand.inputUpArrow, #selector(recallUp))) }
+            if recallTakes(false, onLastLine) { out.append(arrow(UIKeyCommand.inputDownArrow, #selector(recallDown))) }
+            return out
+        }
+
+        private func arrow(_ input: String, _ action: Selector) -> UIKeyCommand {
+            let k = UIKeyCommand(input: input, modifierFlags: [], action: action)
+            k.wantsPriorityOverSystemBehavior = true
+            return k
+        }
+
+        /// The caret is on the box's first (last) line: its top matches the start's (end's).
+        private var onFirstLine: Bool {
+            guard let r = selectedTextRange else { return false }
+            return caretRect(for: r.start).minY <= caretRect(for: beginningOfDocument).minY + 1
+        }
+        private var onLastLine: Bool {
+            guard let r = selectedTextRange else { return false }
+            return caretRect(for: r.end).minY >= caretRect(for: endOfDocument).minY - 1
         }
 
         @objc private func send() { onSend() }
-        @objc private func upEmpty() { onUpEmpty() }
+        @objc private func recallUp() { show(onRecall(true, onFirstLine)) }
+        @objc private func recallDown() { show(onRecall(false, onLastLine)) }
+
+        /// The recalled words now (the binding already has them), with the caret at the end as in a shell.
+        private func show(_ words: String?) {
+            guard let words else { return }
+            text = words
+            placeholder.isHidden = !words.isEmpty
+            selectedTextRange = textRange(from: endOfDocument, to: endOfDocument)
+            invalidateIntrinsicContentSize()
+        }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }

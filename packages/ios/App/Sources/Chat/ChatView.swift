@@ -102,11 +102,6 @@ struct ChatView: View {
         }
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
-        // ↑ in the empty box asks to edit your last message (web ChatComposer editLast)
-        .onAppear { [chat] in
-            let edit = $editing
-            chat.editLast = { [chat] in edit.wrappedValue = SessionActions.lastUser(chat.transcript.messages) }
-        }
         .background { copyCodeKey }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
