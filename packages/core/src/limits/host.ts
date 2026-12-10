@@ -25,6 +25,8 @@ export const HOST_TUNING = {
   /** Admit new agents while at least this share of memory is available. */
   minFreeShare: 0.15,
   recheckMs: 2000,
+  /** A new agent never waits longer than this: in a container load1 can be the whole host's, which may never drop. */
+  maxWaitMs: 60_000,
 };
 
 export interface HostSample {
@@ -41,19 +43,32 @@ export interface HostSnapshot extends HostSample {
   admission: { waiting: number; busy: boolean };
 }
 
-/** MemAvailable from /proc/meminfo (Linux), else os.freemem(). */
-function memAvailable(): number {
+/**
+ * MemAvailable and MemTotal from one /proc/meminfo text, else os.freemem()
+ * and os.totalmem(). Both from the same file: in an LXC container lxcfs
+ * gives /proc/meminfo the container's numbers, but os.totalmem() is the
+ * whole host's, so mixing them held every new agent on a small container.
+ */
+export function memory(meminfo: string | undefined): { memAvailable: number; memTotal: number } {
+  const kb = (key: string) => {
+    const m = meminfo ? new RegExp(`^${key}:\\s+(\\d+)\\s+kB`, 'm').exec(meminfo) : null;
+    return m ? Number(m[1]) * 1024 : undefined;
+  };
+  const avail = kb('MemAvailable');
+  const total = kb('MemTotal');
+  return avail !== undefined && total !== undefined ? { memAvailable: avail, memTotal: total } : { memAvailable: freemem(), memTotal: totalmem() };
+}
+
+function meminfo(): string | undefined {
   try {
-    const m = /^MemAvailable:\s+(\d+)\s+kB/m.exec(readFileSync('/proc/meminfo', 'utf8'));
-    if (m) return Number(m[1]) * 1024;
+    return readFileSync('/proc/meminfo', 'utf8');
   } catch {
-    /* not Linux */
+    return undefined; // not Linux
   }
-  return freemem();
 }
 
 export function sampleHost(): HostSample {
-  return { load1: loadavg()[0] ?? 0, cores: Math.max(1, availableParallelism()), memAvailable: memAvailable(), memTotal: totalmem(), rss: process.memoryUsage().rss, at: Date.now() };
+  return { load1: loadavg()[0] ?? 0, cores: Math.max(1, availableParallelism()), ...memory(meminfo()), rss: process.memoryUsage().rss, at: Date.now() };
 }
 
 /** Default local agent commands at once: cores x 2, at least 2. */
@@ -69,6 +84,7 @@ export function loadWords(s: HostSample): string {
 interface AdmitWaiter {
   cls: RouteClass;
   seq: number;
+  since: number;
   grant: () => void;
 }
 
@@ -132,7 +148,7 @@ export class HostGuard {
     if (signal?.aborted) return Promise.reject(new Error('aborted'));
     if (cls === 0 || (!this.admitWaiters.length && !this.busy())) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
-      const w: AdmitWaiter = { cls, seq: this.seq++, grant: () => undefined };
+      const w: AdmitWaiter = { cls, seq: this.seq++, since: Date.now(), grant: () => undefined };
       const onAbort = () => {
         const i = this.admitWaiters.indexOf(w);
         if (i === -1) return;
@@ -172,13 +188,18 @@ export class HostGuard {
   /** Let waiters in, lowest class first, while the hub has room. Tests call it after changing the sampler. */
   drainAdmit(): void {
     if (!this.admitWaiters.length) return;
-    if (this.busy(this.current())) {
+    const overdue = this.admitWaiters.find((w) => Date.now() - w.since >= HOST_TUNING.maxWaitMs);
+    if (this.busy(this.current()) && !overdue) {
       this.scheduleAdmit();
       return;
     }
     // one per check: the next sample sees what this agent added
     this.admitWaiters.sort((a, b) => a.cls - b.cls || a.seq - b.seq);
-    this.admitWaiters.shift()!.grant();
+    if (overdue && this.busy()) {
+      log.info(`a new agent waited ${Math.round(HOST_TUNING.maxWaitMs / 1000)} s for the hub; it starts anyway`);
+      this.admitWaiters.splice(this.admitWaiters.indexOf(overdue), 1);
+      overdue.grant();
+    } else this.admitWaiters.shift()!.grant();
     if (!this.admitWaiters.length) this.busyLogged = false;
     else this.scheduleAdmit();
     this.opts.onChange?.();

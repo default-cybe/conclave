@@ -5,7 +5,7 @@
  * commands; background shells count but never wait.
  */
 import { describe, expect, test } from 'bun:test';
-import { HostGuard, agentCommandsDefault, loadWords, type HostSample } from '../../src/limits/host';
+import { HOST_TUNING, HostGuard, agentCommandsDefault, loadWords, memory, type HostSample } from '../../src/limits/host';
 import { agentCommandGate } from '../../src/tools/heavy-gate';
 
 const GB = 1024 ** 3;
@@ -44,6 +44,32 @@ describe('admission', () => {
     await Promise.all([p2, p3]);
     expect(order).toEqual([2, 3]);
     h.dispose();
+  });
+
+  test('memory: total and available both from /proc/meminfo, never the host total with the container free', () => {
+    // an LXC container: lxcfs shows 4 GB total, 1.5 GB available; os.totalmem() would say the host's 64 GB
+    const lxc = 'MemTotal:        4194304 kB\nMemFree:          524288 kB\nMemAvailable:    1572864 kB\n';
+    expect(memory(lxc)).toEqual({ memAvailable: 1.5 * GB, memTotal: 4 * GB });
+    const h = new HostGuard({ sampler: () => ({ load1: 0.4, cores: 2, ...memory(lxc), rss: 0, at: 0 }), timer: false });
+    expect(h.busy()).toBe(false);
+    h.dispose();
+    // no meminfo (macOS, Windows): the os numbers
+    expect(memory(undefined).memTotal).toBeGreaterThan(0);
+  });
+
+  test('a new agent never waits past maxWaitMs, even while the hub stays busy', async () => {
+    const was = HOST_TUNING.maxWaitMs;
+    HOST_TUNING.maxWaitMs = 0;
+    try {
+      const h = new HostGuard({ sampler: () => sample(9, 0.1), timer: false });
+      expect(h.busy()).toBe(true);
+      const p = h.admit(2);
+      h.drainAdmit();
+      await p;
+      h.dispose();
+    } finally {
+      HOST_TUNING.maxWaitMs = was;
+    }
   });
 
   test('defaults and words', () => {
