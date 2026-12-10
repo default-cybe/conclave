@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Delegate, Task and other new agents stuck at "Starting" for hours on a hub in an LXC container (since 0.4.120). The hub-busy check compared the container's free memory with the whole host's total, so it thought memory was always low. It now reads both from the container, and a new agent never waits more than a minute for the hub.
+
 ## [0.4.123] - 2026-12-08
 
 ### Added
