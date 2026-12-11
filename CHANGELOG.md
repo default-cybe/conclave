@@ -9,6 +9,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [0.4.124] - 2026-12-10
 
+### Added
+
+- Design (`docs/design/MEMBERS-SANDBOX.md`) for members phase 2: per-account private hub sandboxes (`<hub-data>/accounts/<account-id>/sandbox/home`), a bubblewrap profile with an empty root, private `/proc` and seccomp, network egress through an isolated pasta namespace and the existing public-only SOCKS fence, aggregate cgroup and filesystem quota gates, sandboxed stdio MCP servers and command hooks, `SandboxMachine` selection for member hub Code sessions, and the escape-path threat model, rollout phases and native escape test plan.
+
 ### Fixed
 
 - Delegate, Task and other new agents stuck at "Starting" for hours on a hub in an LXC container (since 0.4.120). The hub-busy check compared the container's free memory with the whole host's total, so it thought memory was always low. It now reads both from the container, and a new agent never waits more than a minute for the hub.
