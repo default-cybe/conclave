@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Find new models in Settings > Subscriptions: every 3 hours and after each CLIProxyAPI update the hub reads each account's model list, compares it with the last one, and tests each new model with one 1-token call (at most 10 per run, never on an unhealthy account). A model that works shows in the picker and you get a notification; defaults never change. For a model CLIProxyAPI cannot route yet, the button checks CLIProxyAPI releases, issues and PRs on GitHub and offers Update CLIProxyAPI, Add by hand or Wait. GitHub text is treated as data only.
+
 ## [0.4.129] - 2026-12-13
 
 ### Added
