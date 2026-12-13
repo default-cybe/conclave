@@ -14,6 +14,8 @@ import { CLIPROXY_REPO, compareVersions } from './release';
 export const DISCOVER_MS = 3 * 3_600_000;
 /** At most this many 1-token probes per run. */
 export const MAX_PROBES = 10;
+/** At most this many research calls (GitHub search + one model call) per run. */
+export const MAX_RESEARCH = 3;
 export const KV_SNAPSHOT = 'cliproxy.modelSnapshot';
 export const KV_DISCOVERY = 'cliproxy.discovery';
 /** The research step runs on this model only (owner, 2026-12-13). */
@@ -32,7 +34,8 @@ export interface ModelSnapshot {
 export function classifyProbe(status: number, text: string): ModelProbeClass {
   if (status === 200) return 'ok';
   if (/unknown provider/i.test(text)) return 'catalog_gap';
-  if (status === 404 || /model_not_supported|model_not_found|not supported|not_found|does not exist|not available on your plan/i.test(text)) return 'not_on_plan';
+  // only model-scoped refusals; a bare 404 or not_found can be a missing credential: unknown, probed again next run
+  if (/model_not_supported|model_not_found|unsupported_model|\bmodel\b[^"]{0,80}\b(is not supported|not supported|not found|does not exist|is not available)|not available on your plan/i.test(text)) return 'not_on_plan';
   if (status === 400 && /fingerprint|anthropic-beta|\bbetas?\b|system (block|prompt)|client version|upgrade|update (cli|the client)/i.test(text)) return 'needs_newer_cpa';
   return 'error';
 }
@@ -69,15 +72,24 @@ const GH_HEADERS = { 'user-agent': 'conclave-hub', accept: 'application/vnd.gith
 const clip = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
 const GITHUB_URL = /^https:\/\/github\.com\/router-for-me\/[A-Za-z0-9._-]+\/(issues|pull|releases\/tag|commit)\/[A-Za-z0-9._-]+$/;
 
-/** Issues and PRs naming the model, releases newer than `running`, router-for-me/models commits naming it. A failed source is left out. */
-export async function searchGithub(model: string, running: string | undefined, f: typeof fetch = fetch, api = 'https://api.github.com'): Promise<GithubItem[]> {
+/**
+ * Issues and PRs naming the model, releases newer than `running`,
+ * router-for-me/models commits naming it. failed: a source did not answer, so
+ * an empty result means nothing. limited: GitHub answered 403 or 429.
+ */
+export async function searchGithub(model: string, running: string | undefined, f: typeof fetch = fetch, api = 'https://api.github.com'): Promise<{ items: GithubItem[]; failed: boolean; limited: boolean }> {
+  let failed = false;
+  let limited = false;
   const get = async (path: string): Promise<unknown> => {
     try {
       const r = await f(`${api}${path}`, { headers: GH_HEADERS, signal: AbortSignal.timeout(20_000) });
-      return r.ok ? await r.json() : undefined;
+      if (r.ok) return await r.json();
+      if (r.status === 403 || r.status === 429) limited = true;
     } catch {
-      return undefined;
+      // no answer
     }
+    failed = true;
+    return undefined;
   };
   const q = encodeURIComponent(`repo:${CLIPROXY_REPO} "${model}"`);
   const [search, releases, commits] = await Promise.all([get(`/search/issues?q=${q}&per_page=8`), get(`/repos/${CLIPROXY_REPO}/releases?per_page=15`), get('/repos/router-for-me/models/commits?per_page=30')]);
@@ -97,7 +109,7 @@ export async function searchGithub(model: string, running: string | undefined, f
     const url = clip(c.html_url, 300);
     if (msg.toLowerCase().includes(model.toLowerCase()) && GITHUB_URL.test(url)) out.push({ url, title: msg.split('\n')[0], body: msg, kind: 'commit' });
   }
-  return out;
+  return { items: out, failed, limited };
 }
 
 /** Closing tags inside GitHub text cannot end the data block. */

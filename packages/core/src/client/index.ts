@@ -189,7 +189,7 @@ export type * from './flows';
 import type { AlertAction, AlertItem } from './alerts';
 export type * from './alerts';
 // ----- subscription sign-in DTOs: CLIProxyAPI, docs/INSTALL.md (Subscriptions) -----
-import type { CpaUpdateState, ModelDiscovery, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
+import type { CpaUpdateState, ModelDiscovery, ModelUpdateConfirm, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
 import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsStatus } from './accounts';
@@ -2568,7 +2568,7 @@ export class ConclaveClient {
   modelDiscovery = () => this.request<ModelDiscovery>('GET', '/api/models/discover');
   discoverModels = () => this.request<ModelDiscovery>('POST', '/api/models/discover', {});
   /** Install the CLIProxyAPI release the research step named for this model (the updater, cliproxy/updater.ts). */
-  updateCpaForModel = (id: string) => this.request<SubscriptionsStatus>('POST', `/api/models/discover/${encodeURIComponent(id)}/update`, {});
+  updateCpaForModel = (id: string, confirm = false) => this.request<SubscriptionsStatus | ModelUpdateConfirm>('POST', `/api/models/discover/${encodeURIComponent(id)}/update`, confirm ? { confirm: true } : {});
   waitForModel = (id: string) => this.request<ModelDiscovery>('POST', `/api/models/discover/${encodeURIComponent(id)}/wait`, {});
   /** Turn it off, run the built-in one, or use one you run (url and key). */
   setSubscriptions = (input: SubscriptionsSettingsInput) => this.request<SubscriptionsStatus>('PUT', '/api/subscriptions', input);

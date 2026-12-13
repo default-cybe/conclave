@@ -34,6 +34,7 @@ import type { CliproxyConfig, ConclaveConfig, ProviderConfig } from '@conclave/c
 import type {
   ModelDiscovery,
   ModelFinding,
+  ModelUpdateConfirm,
   SignInStartDto,
   SignInStatusDto,
   SubscriptionAccountDto,
@@ -92,7 +93,7 @@ import {
   type Pin,
 } from './release';
 import { CliRunner, RunnerError, defaultSpawn, runHelp, type CliSpawner } from './runner';
-import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
+import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, MAX_RESEARCH, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
 
 const log = logger('cliproxy');
 
@@ -1825,7 +1826,8 @@ export class CliproxyManager {
     const read: Record<string, string[] | undefined> = {};
     for (const c of this.raw) {
       const s = this.creds.get(c.name);
-      read[c.name] = !s?.models || (s.modelsFailedAt ?? 0) >= now ? undefined : s.models.map((m) => m.id);
+      // an empty list is a failed read too, never "every model gone"
+      read[c.name] = !s?.models?.length || (s.modelsFailedAt ?? 0) >= now ? undefined : s.models.map((m) => m.id);
     }
     const { snapshot, added, gone } = diffSnapshot(kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null) ?? undefined, read, now);
     kv.set(KV_SNAPSHOT, snapshot);
@@ -1870,11 +1872,18 @@ export class CliproxyManager {
     }
     // settled findings from earlier runs stay a week
     for (const f of old.values()) if (settled(f) && !findings.some((x) => x.id === f.id) && now - f.checkedAt < 7 * DAY_MS) findings.push(f);
-    // 4. research: the button researches every gap; the timer only a new one
+    // 4. research: the button researches every gap; the timer only a new one; at most MAX_RESEARCH a run
     const gap = (f: ModelFinding) => f.probe === 'catalog_gap' || f.probe === 'needs_newer_cpa';
+    let researched = 0;
     for (const f of findings) {
       const fresh = gap(f) && old.get(f.id)?.probe !== f.probe;
-      if (gap(f) && (manual || fresh)) f.research = await this.research(f);
+      if (!gap(f) || !(manual || fresh) || researched >= MAX_RESEARCH || now < this.githubUntil) continue;
+      researched++;
+      // GitHub did not answer: the last research stands, not the rule fallback over nothing
+      const r = await this.research(f);
+      const prev = old.get(f.id)?.research;
+      if (r) f.research = r;
+      else if (prev) f.research = prev;
     }
     const out: ModelDiscovery = { at: now, findings: findings.slice(0, 50), gone, probes };
     kv.set(KV_DISCOVERY, out);
@@ -1889,9 +1898,18 @@ export class CliproxyManager {
     return out;
   }
 
-  /** GitHub search, then one tool-less call to RESEARCH_MODEL over it as fenced data; the release-note rules when that fails. */
-  private async research(f: ModelFinding): Promise<ModelFinding['research']> {
-    const items = await searchGithub(f.id, this.version ?? this.binary?.version, this.f, this.opts.githubApi);
+  /** After a GitHub 403 or 429: no research until then (doubles up to 6 h). */
+  private githubUntil = 0;
+  private githubBackoff = 0;
+
+  /** GitHub search, then one tool-less call to RESEARCH_MODEL over it as fenced data; the release-note rules when that fails. Undefined when GitHub did not answer. */
+  private async research(f: ModelFinding): Promise<ModelFinding['research'] | undefined> {
+    const { items, failed, limited } = await searchGithub(f.id, this.version ?? this.binary?.version, this.f, this.opts.githubApi);
+    if (limited) {
+      this.githubBackoff = Math.min(Math.max(this.githubBackoff * 2, 3_600_000), 6 * 3_600_000);
+      this.githubUntil = Date.now() + this.githubBackoff;
+    } else if (!failed) this.githubBackoff = 0;
+    if (failed) return undefined;
     try {
       const text = await this.askModel(RESEARCH_SYSTEM, researchPrompt(f.id, f.probe, items));
       return parseResearch(text, items) ?? ruleVerdict(f.id, f.probe, items);
@@ -1909,10 +1927,23 @@ export class CliproxyManager {
     return r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('');
   }
 
-  /** Update CPA on a finding: the release its research named, through the updater (update()). */
-  async updateForModel(actor: string, id: string): Promise<SubscriptionsStatus> {
+  /**
+   * Update CPA on a finding: the release its research named, through the
+   * updater (update()). A tag that fails the automatic updater's gates (age,
+   * trust, major) is not installed until the owner confirms what it is: the
+   * tag came from text on GitHub.
+   */
+  async updateForModel(actor: string, id: string, confirm = false): Promise<SubscriptionsStatus | ModelUpdateConfirm> {
     const tag = this.discovery().findings.find((f) => f.id === id)?.research?.tag;
     if (!tag) throw new HttpError(409, 'No CLIProxyAPI release is known to add this model. Run Find new models again.');
+    if (!this.updater) throw new HttpError(409, 'Only the CLIProxyAPI the hub runs updates itself.');
+    let g: Awaited<ReturnType<CpaUpdater['gates']>>;
+    try {
+      g = await this.updater.gates(tag, this.version ?? this.binary?.version);
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
+    if (g.why.length && !confirm) return { confirm: { tag, ...(g.publishedAt ? { publishedAt: g.publishedAt } : {}), major: g.major, why: g.why } };
     return this.update(actor, tag);
   }
 

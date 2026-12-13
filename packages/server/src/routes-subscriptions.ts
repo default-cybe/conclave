@@ -85,7 +85,12 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
   // Owner-only in route-policy.ts: probes spend the owner's plans
   app.get('/api/models/discover', (c) => c.json(cliproxy.discovery()));
   app.post('/api/models/discover', async (c) => c.json(await cliproxy.discover(true)));
-  app.post('/api/models/discover/:id/update', async (c) => c.json({ ...(await cliproxy.updateForModel(actorOf(c), c.req.param('id'))), local: isDirectLocal(c) }));
+  // { confirm: true } installs a release that fails the automatic gates, after the owner saw why
+  app.post('/api/models/discover/:id/update', async (c) => {
+    const body = await readJson<{ confirm?: unknown }>(c).catch(() => ({}) as { confirm?: unknown });
+    const r = await cliproxy.updateForModel(actorOf(c), c.req.param('id'), body.confirm === true);
+    return c.json('confirm' in r ? r : { ...r, local: isDirectLocal(c) });
+  });
   app.post('/api/models/discover/:id/wait', (c) => c.json(cliproxy.waitForModel(c.req.param('id'))));
 
   app.post('/api/subscriptions/signin', async (c) => {

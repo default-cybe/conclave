@@ -130,6 +130,15 @@ export interface ModelFinding {
   waiting?: boolean;
 }
 
+/**
+ * POST /api/models/discover/:id/update when the release fails the automatic
+ * updater's gates (under 24 h old, a new major, updates not trusted): nothing
+ * was installed; send { confirm: true } once the owner accepted `why`.
+ */
+export interface ModelUpdateConfirm {
+  confirm: { tag: string; publishedAt?: number; major: boolean; why: string[] };
+}
+
 /** GET/POST /api/models/discover. */
 export interface ModelDiscovery {
   /** The last run. */

@@ -5,7 +5,8 @@
  * Update CLIProxyAPI, Add by hand (the PR 2 form) or Wait. Defaults never change.
  */
 import { useEffect, useState } from 'react';
-import type { ModelDiscovery, ModelFinding, SubscriptionModelExtras, SubscriptionsMode } from '@conclave/core/client';
+import type { ModelDiscovery, ModelFinding, ModelUpdateConfirm, SubscriptionModelExtras, SubscriptionsMode } from '@conclave/core/client';
+import { ConfirmDialog } from '@/components/ui/Overlay';
 import { api } from '@/lib/api';
 import { useIsMobile, useNow } from '@/lib/hooks';
 import { useIsOwner } from '@/lib/people';
@@ -33,6 +34,12 @@ function FindModelsPanel({ onChange }: { onChange: () => void }) {
   const [d, setD] = useState<ModelDiscovery>();
   const [busy, setBusy] = useState<string>();
   const [hand, setHand] = useState<{ f: ModelFinding; state: SubscriptionModelExtras }>();
+  // the release fails the automatic updater's gates: the owner sees why before it installs
+  const [ask, setAsk] = useState<{ id: string } & ModelUpdateConfirm>();
+  const updated = (tag: string) => {
+    onChange();
+    toast({ title: `CLIProxyAPI ${tag} is installed. The hub checks the model again.` });
+  };
   const now = useNow();
   const size = useIsMobile() ? 'touch' : 'sm';
   useEffect(() => {
@@ -84,9 +91,9 @@ function FindModelsPanel({ onChange }: { onChange: () => void }) {
             <div className="mt-2 flex flex-wrap gap-2">
               {f.research?.verdict === 'update-cpa' && f.research.tag && (
                 <Button variant="solid" size={size} disabled={!!busy} busy={busy === `u:${f.id}` ? 'Updating' : false} onClick={() => void run(`u:${f.id}`, async () => {
-                  await api().updateCpaForModel(f.id);
-                  onChange();
-                  toast({ title: `CLIProxyAPI ${f.research!.tag} is installed. The hub checks the model again.` });
+                  const r = await api().updateCpaForModel(f.id);
+                  if ('confirm' in r) setAsk({ id: f.id, ...r });
+                  else updated(f.research!.tag!);
                 })}>Update CLIProxyAPI to {f.research.tag}</Button>
               )}
               <Button variant="outline" size={size} disabled={!!busy} onClick={() => void run(`h:${f.id}`, async () => setHand({ f, state: await api().subscriptionModelExtras() }))}>Add by hand</Button>
@@ -96,6 +103,15 @@ function FindModelsPanel({ onChange }: { onChange: () => void }) {
         </div>
       ))}
       {!!d?.gone.length && <p className="text-[12px] text-fg-3">No plan lists these any more: {d.gone.join(', ')}</p>}
+      <ConfirmDialog open={!!ask} onClose={() => setAsk(undefined)} title={`Install CLIProxyAPI ${ask?.confirm.tag ?? ''}?`} body={ask ? `The automatic updater would not install it: ${ask.confirm.why.join('; ')}.${ask.confirm.publishedAt ? ` It came out ${agoText(ask.confirm.publishedAt, now)}.` : ''}${ask.confirm.major ? ' A new major version can change how accounts and models work.' : ''} Text on GitHub named this release. The hub still checks it and goes back if a check fails.` : ''} confirm="Install anyway" busy="Installing" onConfirm={async () => {
+        if (!ask) return;
+        try {
+          const r = await api().updateCpaForModel(ask.id, true);
+          if (!('confirm' in r)) updated(ask.confirm.tag);
+        } catch (e) {
+          toast({ title: `Failed. ${errText(e)}`, level: 'error' });
+        }
+      }} />
       {hand && <ManualModelForm state={hand.state} initial={{ id: hand.f.id, vendor: hand.f.vendor }} onClose={() => setHand(undefined)} onSaved={() => { setHand(undefined); onChange(); }} />}
     </div>
   );

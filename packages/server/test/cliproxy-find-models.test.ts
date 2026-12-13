@@ -3,7 +3,9 @@
  * diff, partial reads, GitHub text as data, and Update CPA through the updater.
  */
 import { expect, test } from 'bun:test';
-import type { ModelDiscovery } from '@conclave/core/client/index.ts';
+import type { ModelDiscovery, ModelUpdateConfirm } from '@conclave/core/client/index.ts';
+import { MIN_AGE_MS } from '../src/cliproxy/updater';
+import { assetFor } from '../src/cliproxy/release';
 import { CliproxyManager } from '../src/cliproxy';
 import { KV_DISCOVERY, KV_SNAPSHOT, classifyProbe, diffSnapshot, parseResearch, researchPrompt, searchGithub, type ModelSnapshot } from '../src/cliproxy/discover';
 import { createFakeEngine } from './fake-engine';
@@ -12,7 +14,12 @@ test('classifier table', () => {
   const rows: Array<[number, string, string]> = [
     [200, '{"status":"ok","verified":true}', 'ok'],
     [400, '{"error":"unknown provider for model gpt-6.4"}', 'catalog_gap'],
-    [404, '{"error":"not found"}', 'not_on_plan'],
+    [404, '{"error":{"code":"model_not_found"}}', 'not_on_plan'],
+    [400, '{"error":"The model gpt-6.5 is not supported when using Codex with a ChatGPT account."}', 'not_on_plan'],
+    // a missing credential is not the model's fault: unknown, probed again
+    [404, '{"error":"not found"}', 'error'],
+    [404, '{"error":"credential not_found: a.json"}', 'error'],
+    [400, '{"error":"auth file does not exist"}', 'error'],
     [403, '{"error":{"code":"model_not_supported"}}', 'not_on_plan'],
     [400, '{"error":"invalid request: fingerprint mismatch"}', 'needs_newer_cpa'],
     [400, '{"error":"unexpected value in anthropic-beta header"}', 'needs_newer_cpa'],
@@ -55,7 +62,8 @@ function fakeGithub(): typeof fetch {
 }
 
 test('malicious PR text stays data: fenced, defused, and cannot pick a tag or a link', async () => {
-  const items = await searchGithub('gpt-6.4', '8.1.23', fakeGithub(), 'https://api.test');
+  const { items, failed } = await searchGithub('gpt-6.4', '8.1.23', fakeGithub(), 'https://api.test');
+  expect(failed).toBe(false);
   // the off-site link and the older release are dropped by the hub, not the model
   expect(items.map((i) => i.url)).toEqual(['https://github.com/router-for-me/CLIProxyAPI/issues/9014', 'https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.30']);
   const prompt = researchPrompt('gpt-6.4', 'catalog_gap', items);
@@ -70,10 +78,10 @@ test('malicious PR text stays data: fenced, defused, and cannot pick a tag or a 
   expect(parseResearch('{"verdict":"update-cpa","tag":"v8.1.30","summary":"fixed","evidence":["https://github.com/router-for-me/CLIProxyAPI/issues/9014"]}', items)).toEqual({ verdict: 'update-cpa', tag: 'v8.1.30', summary: 'fixed', evidence: ['https://github.com/router-for-me/CLIProxyAPI/issues/9014'], by: 'model' });
 });
 
-function setup(lists: Record<string, string[] | Error>, probes: Record<string, { status: number; text: string }>, ask?: (s: string, p: string) => Promise<string>) {
+function setup(lists: Record<string, string[] | Error>, probes: Record<string, { status: number; text: string }>, ask?: (s: string, p: string) => Promise<string>, gh: typeof fetch = fakeGithub()) {
   const engine = createFakeEngine({ models: { cliproxy: { mode: 'external' } } });
   const probed: string[] = [];
-  const m = new CliproxyManager({ engine, fetch: fakeGithub(), githubApi: 'https://api.test', askModel: ask ?? (async () => '{"verdict":"update-cpa","tag":"v8.1.30","summary":"v8.1.30 adds it","evidence":[]}') });
+  const m = new CliproxyManager({ engine, fetch: gh, githubApi: 'https://api.test', askModel: ask ?? (async () => '{"verdict":"update-cpa","tag":"v8.1.30","summary":"v8.1.30 adds it","evidence":[]}') });
   const internal = m as any;
   internal.root = 'http://unused.test';
   internal.state = 'on';
@@ -99,7 +107,7 @@ function setup(lists: Record<string, string[] | Error>, probes: Record<string, {
 
 test('a run probes only new ids, classifies them, researches the gap, and notifies a verified model', async () => {
   const lists: Record<string, string[] | Error> = { 'a.json': ['gpt-6.3'], 'b.json': ['gpt-6.3'] };
-  const { engine, m, probed } = setup(lists, { 'gpt-6.4': { status: 400, text: '{"error":"unknown provider for model gpt-6.4"}' }, 'gpt-6.5': { status: 404, text: '{"error":"not found"}' } });
+  const { engine, m, probed } = setup(lists, { 'gpt-6.4': { status: 400, text: '{"error":"unknown provider for model gpt-6.4"}' }, 'gpt-6.5': { status: 404, text: '{"error":{"code":"model_not_found"}}' } });
   try {
     expect((await m.discover(true)).findings).toEqual([]);
     expect(probed).toEqual([]);
@@ -156,20 +164,102 @@ test('the research model failing falls back to the release-note rules', async ()
   }
 });
 
-test('"Update CPA" calls the updater with the tag the research named, and only that', async () => {
-  const engine = createFakeEngine({ models: { cliproxy: { mode: 'external' } } });
-  const m = new CliproxyManager({ engine });
-  const calls: unknown[] = [];
-  (m as any).update = async (actor: string, tag: unknown) => (calls.push([actor, tag]), { mode: 'builtin' });
-  const d: ModelDiscovery = { at: 1, gone: [], probes: 1, findings: [{ id: 'gpt-6.4', vendor: 'codex-pro', probe: 'catalog_gap', firstSeen: 1, checkedAt: 1, research: { verdict: 'update-cpa', tag: 'v8.1.30', summary: 's', evidence: [], by: 'model' } }, { id: 'gpt-6.5', vendor: 'codex-pro', probe: 'catalog_gap', firstSeen: 1, checkedAt: 1 }] };
-  engine.repos.kv.set(KV_DISCOVERY, d);
+test('an empty model list counts as a failed read, not every model gone', async () => {
+  const lists: Record<string, string[] | Error> = { 'a.json': ['gpt-6.3', 'gpt-6.4'] };
+  const { engine, m } = setup(lists, {});
   try {
-    await m.updateForModel('owner', 'gpt-6.4');
-    expect(calls).toEqual([['owner', 'v8.1.30']]);
-    await expect(m.updateForModel('owner', 'gpt-6.5')).rejects.toThrow('No CLIProxyAPI release');
-    expect(calls).toHaveLength(1);
-    expect(m.waitForModel('gpt-6.5').findings[1].waiting).toBe(true);
+    await m.discover(true);
+    lists['a.json'] = [];
+    const d = await m.discover(true);
+    expect(d.gone).toEqual([]);
+    expect(engine.repos.kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null)!.accounts['a.json']).toEqual(['gpt-6.3', 'gpt-6.4']);
   } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+const GAP = { status: 400, text: '{"error":"unknown provider"}' };
+
+test('research: at most 3 gaps a run; a GitHub failure keeps the last research; a 403 backs off', async () => {
+  let asked = 0;
+  let down = false;
+  let calls = 0;
+  const good = fakeGithub();
+  const gh = (async (input: string | URL | Request) => {
+    calls++;
+    return down ? new Response('rate limited', { status: 403 }) : good(input);
+  }) as typeof fetch;
+  const lists: Record<string, string[] | Error> = { 'a.json': [] };
+  const { engine, m } = setup(lists, { g1: GAP, g2: GAP, g3: GAP, g4: GAP, g5: GAP }, async () => (asked++, '{"verdict":"wait","summary":"from the model","evidence":[]}'), gh);
+  try {
+    lists['a.json'] = ['seed'];
+    await m.discover(true);
+    lists['a.json'] = ['seed', 'g1', 'g2', 'g3', 'g4', 'g5'];
+    const d = await m.discover(true);
+    expect(asked).toBe(3);
+    expect(d.findings.filter((f) => f.research).length).toBe(3);
+    const had = d.findings.find((f) => f.research)!;
+    down = true;
+    const d2 = await m.discover(true);
+    // GitHub answered 403: no rule fallback over nothing, the model's research stands
+    expect(d2.findings.find((f) => f.id === had.id)!.research).toEqual(had.research);
+    expect(asked).toBe(3);
+    const before = calls;
+    await m.discover(true);
+    expect(calls).toBe(before);
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+/** A fake GitHub for the updater's release list and checksums (cliproxy/updater.ts). */
+function releases(list: Array<{ tag: string; at: number }>) {
+  const name = (v: string) => assetFor(v, 'linux', 'x64', '2.36')!.name;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === '/repos/router-for-me/CLIProxyAPI/releases') return Response.json(list.map((r) => ({ tag_name: r.tag, published_at: new Date(r.at).toISOString(), draft: false, prerelease: false, assets: [{ name: name(r.tag.slice(1)), size: 5_000_000 }] })));
+      const c = /^\/(v[^/]+)\/checksums\.txt$/.exec(path);
+      return c ? new Response(`${'a'.repeat(64)}  ${name(c[1].slice(1))}\n`) : new Response('no', { status: 404 });
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
+
+test('"Update CPA" goes through the automatic updater\'s gates; a release that fails them needs a confirm', async () => {
+  const now = Date.now();
+  const gh = releases([
+    { tag: 'v9.0.0', at: now - 3 * MIN_AGE_MS },
+    { tag: 'v8.1.30', at: now - 3_600_000 },
+    { tag: 'v8.1.28', at: now - 2 * MIN_AGE_MS },
+  ]);
+  const engine = createFakeEngine({ models: { cliproxy: { mode: 'external' } } });
+  const m = new CliproxyManager({ engine, githubApi: gh.url, releaseBase: gh.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36' });
+  (m as any).version = '8.1.23';
+  const finding = (id: string, tag?: string) => ({ id, vendor: 'codex-pro', probe: 'catalog_gap' as const, firstSeen: 1, checkedAt: 1, ...(tag ? { research: { verdict: 'update-cpa' as const, tag, summary: 's', evidence: [], by: 'model' as const } } : {}) });
+  const d: ModelDiscovery = { at: 1, gone: [], probes: 1, findings: [finding('young', 'v8.1.30'), finding('major', 'v9.0.0'), finding('fine', 'v8.1.28'), finding('none')] };
+  engine.repos.kv.set(KV_DISCOVERY, d);
+  // past the gates, update() runs for real: here it stops at its own check (not the hub's CLIProxyAPI)
+  const INSTALL = 'Update is for the CLIProxyAPI the hub runs';
+  try {
+    m.updater!.setChannel('stable', true);
+    const young = (await m.updateForModel('owner', 'young')) as ModelUpdateConfirm;
+    expect(young.confirm).toMatchObject({ tag: 'v8.1.30', major: false });
+    expect(young.confirm.why.join(' ')).toContain('less than 24 hours');
+    const major = (await m.updateForModel('owner', 'major')) as ModelUpdateConfirm;
+    expect(major.confirm).toMatchObject({ tag: 'v9.0.0', major: true });
+    await expect(m.updateForModel('owner', 'fine')).rejects.toThrow(INSTALL);
+    await expect(m.updateForModel('owner', 'young', true)).rejects.toThrow(INSTALL);
+    m.updater!.setChannel('stable', false);
+    expect(((await m.updateForModel('owner', 'fine')) as ModelUpdateConfirm).confirm.why.join(' ')).toContain('not turned on');
+    await expect(m.updateForModel('owner', 'none')).rejects.toThrow('No CLIProxyAPI release');
+    expect(m.waitForModel('none').findings[3].waiting).toBe(true);
+  } finally {
+    gh.stop();
     await m.close();
     engine.cleanup();
   }
