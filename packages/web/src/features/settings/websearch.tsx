@@ -70,6 +70,7 @@ export function KeyRows({
   onOrder,
   onRemove,
   onTest,
+  onReplace,
 }: {
   name: string;
   keys: SearchKeyDto[];
@@ -81,6 +82,8 @@ export function KeyRows({
   onOrder: (order: number[]) => void;
   onRemove: (index: number) => void;
   onTest?: (index: number) => void;
+  /** Change this key for a new one (Settings > Providers). */
+  onReplace?: (index: number) => void;
 }) {
   const [drag, setDrag] = useState<number>();
   const [over, setOver] = useState<number>();
@@ -134,6 +137,11 @@ export function KeyRows({
             {onTest && (
               <Button size={size} busy={busy === `test${i}` ? 'Testing' : false} onClick={() => onTest(i)}>
                 Test
+              </Button>
+            )}
+            {onReplace && (
+              <Button size={size} onClick={() => onReplace(i)}>
+                Change
               </Button>
             )}
             <IconButton label="Move up" size={mobile ? 'touch' : 'sm'} disabled={i === 0} onClick={() => move(i, i - 1)}>

@@ -78,7 +78,8 @@ export function ProvidersSection() {
         },
       },
     ];
-    if (keys.includes(id)) items.push({ separator: true, label: '' }, { label: 'Remove key', danger: true, onSelect: () => setRemoving(id) });
+    // with several keys each one has its own Remove in the list under the row
+    if (keys.includes(id) && !keys.includes(`${id}#2`)) items.push({ separator: true, label: '' }, { label: 'Remove key', danger: true, onSelect: () => setRemoving(id) });
     if (!providerInfo(id) && id !== 'cliproxy') items.push({ separator: true, label: '' }, { label: 'Remove provider', danger: true, onSelect: () => setDropping(id) });
     return items;
   };
@@ -167,15 +168,14 @@ export function ProvidersSection() {
       <ConfirmDialog
         open={!!removing}
         onClose={() => setRemoving(null)}
-        title={`Remove the ${removingName} keys?`}
+        title={`Remove the ${removingName} key?`}
         body={`Sessions on ${removingName} models stop until you add a key again.`}
         confirm="Remove key"
         busy="Removing"
         onConfirm={async () => {
           const id = removing!;
           try {
-            // every key: a second key alone would be left without a key 1
-            await api().editProviderKeys(id, { key: null });
+            await api().editProviderKeys(id, { key: null, index: 0 });
             await reloadConfig();
             void reloadModels();
             remount(id);
@@ -404,12 +404,13 @@ function CustomProviderDialog({ open, onClose, taken }: { open: boolean; onClose
 // the next one after a 401, 429 or 402. Only labels and last 4 characters.
 // ---------------------------------------------------------------------------
 
-function ProviderKeyList({ id, name }: { id: string; name: string }) {
+export function ProviderKeyList({ id, name }: { id: string; name: string }) {
   const mobile = useIsMobile();
   const size = mobile ? 'touch' : 'sm';
   const saved = useHub((s) => s.secrets?.providers.filter((n) => n === id || n.startsWith(`${id}#`)).length ?? 0);
   const [keys, setKeys] = useState<ProviderKeyDto[]>([]);
-  const [adding, setAdding] = useState(false);
+  // 'add' for a new key, or the index of the key being changed
+  const [editing, setEditing] = useState<'add' | number>();
   const [key, setKey] = useState('');
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState<string>();
@@ -441,30 +442,34 @@ function ProviderKeyList({ id, name }: { id: string; name: string }) {
       {keys.length > 1 && (
         <>
           <p className="m-0 text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Used in this order. A key that is refused, rate limited or out of credit is skipped until it works again.</p>
-          <KeyRows name={name} keys={keys} who="provider" busy={busy} size={size} mobile={mobile} onOrder={(order) => void call('order', { order })} onRemove={(i) => void call(`rm${i}`, { key: null, index: i })} />
+          <KeyRows name={name} keys={keys} who="provider" busy={busy} size={size} mobile={mobile} onOrder={(order) => void call('order', { order })} onRemove={(i) => void call(`rm${i}`, { key: null, index: i })} onReplace={(i) => (setEditing(i), setKey(''), setLabel(''))} />
         </>
       )}
-      {adding ? (
+      {editing !== undefined ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label, optional" aria-label={`${name} key label`} className="w-[140px]!" size="sm" maxLength={40} />
-          <Input mono {...SECRET_FIELD} value={key} onChange={(e) => setKey(e.target.value)} placeholder="Another API key" aria-label={`${name} another API key`} className="w-[220px]! phone:w-full!" size="sm" />
+          {typeof editing === 'number' && <span className="text-[12.5px] text-fg-2 phone:text-[14px]">Change key {editing + 1}</span>}
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={typeof editing === 'number' ? (keys[editing]?.label ?? 'Label, optional') : 'Label, optional'} aria-label={`${name} key label`} className="w-[140px]!" size="sm" maxLength={40} />
+          <Input mono {...SECRET_FIELD} value={key} onChange={(e) => setKey(e.target.value)} placeholder={typeof editing === 'number' ? 'New API key' : 'Another API key'} aria-label={`${name} another API key`} className="w-[220px]! phone:w-full!" size="sm" />
           <Button
             variant="solid"
             size={size}
             disabled={!key.trim()}
-            busy={busy === 'add' ? 'Saving' : false}
+            busy={busy === 'save' ? 'Saving' : false}
             onClick={async () => {
-              if (await call('add', { key: key.trim(), add: true, ...(label.trim() ? { label: label.trim() } : {}) })) (setKey(''), setLabel(''), setAdding(false));
+              const lab = label.trim() ? { label: label.trim() } : {};
+              // a change keeps the key's place and, with no new label, its label
+              const u: ProviderKeysUpdate = typeof editing === 'number' ? { key: key.trim(), index: editing, ...lab } : { key: key.trim(), add: true, ...lab };
+              if (await call('save', u)) (setKey(''), setLabel(''), setEditing(undefined));
             }}
           >
             Save
           </Button>
-          <Button variant="quiet" size={size} onClick={() => (setAdding(false), setKey(''), setLabel(''))}>
+          <Button variant="quiet" size={size} onClick={() => (setEditing(undefined), setKey(''), setLabel(''))}>
             Cancel
           </Button>
         </div>
       ) : (
-        <button type="button" className="text-[12.5px] text-fg-2 underline decoration-rule-2 underline-offset-[3px] hover:text-fg phone:text-[14px]" onClick={() => setAdding(true)}>
+        <button type="button" className="text-[12.5px] text-fg-2 underline decoration-rule-2 underline-offset-[3px] hover:text-fg phone:text-[14px]" onClick={() => setEditing('add')}>
           Add another key
         </button>
       )}
