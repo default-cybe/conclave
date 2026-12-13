@@ -9,7 +9,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
-- Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. Workflow `lib.exec` scripts on the hub get a short-lived job key for the run's model, revoked when the run ends. When a plan window is 90% used, your own chats go first.
+- Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. A workflow's `lib.exec(cmd, { modelKey: true })` on the hub gets a short-lived job key for the run's model, redacted from its output and revoked when the run ends. When a plan window is 90% used, your own chats go first.
 
 ## [0.4.128] - 2026-12-13
 
