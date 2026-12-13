@@ -516,6 +516,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'DELETE /api/accounts/:id': 'self',
   'POST /api/accounts/:id/try': 'self',
   'PUT /api/accounts/:id/prefix': 'self',
+  'POST /api/accounts/:id/reset': 'self',
 
   // ----- alerts -----
   'GET /api/alerts': 'self',

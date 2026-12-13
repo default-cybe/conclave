@@ -13,14 +13,15 @@
  *   DELETE /api/accounts/:id          remove a saved plan CLIProxyAPI no longer lists (gone): its entry, order places, refusal fallback pins
  *   POST   /api/accounts/:id/try      clear CLIProxyAPI's cooldown on a signed in account ("Try now")
  *   PUT    /api/accounts/:id/prefix   { prefix } a plan's short name, written to CLIProxyAPI as its prefix; empty removes it
+ *   POST   /api/accounts/:id/reset    { creditId? } use one saved ChatGPT reset, after the owner approved it (the manager writes the audit line)
  */
 import type { Context, Hono } from 'hono';
-import type { AccountOrderInput, AccountPatch, AccountPrefixInput } from '@conclave/core/client/index.ts';
+import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput } from '@conclave/core/client/index.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { suggestPrefixes } from '@conclave/core/accounts/prefix.ts';
 import { CliproxyManager } from './cliproxy';
 import { plansFor } from './cliproxy/member';
-import { HttpError, auditFor, readJson } from './http';
+import { HttpError, actorOf, auditFor, readJson } from './http';
 import { accountOf } from './scope';
 
 /** Why a signed in plan cannot be marked: the hub cannot give it a short name. */
@@ -116,6 +117,14 @@ export function registerAccountRoutes(app: Hono<HonoEnv>, ctx: ServerContext): v
     const { cliproxy, accounts, name } = mine(c);
     await cliproxy.tryNow(id);
     audit(c, 'accounts.try', name(id));
+    accounts.publish();
+    return c.json(accounts.status());
+  });
+
+  app.post('/api/accounts/:id/reset', async (c) => {
+    const body = await readJson<Partial<AccountResetInput>>(c);
+    const { cliproxy, accounts } = mine(c);
+    await cliproxy.useReset(c.req.param('id'), body.creditId, { actor: actorOf(c) });
     accounts.publish();
     return c.json(accounts.status());
   });

@@ -25,7 +25,7 @@
  * anywhere else the page asks for the address from the browser bar and the
  * hub posts it as redirect_url.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
@@ -55,6 +55,8 @@ import { mapClaudeOAuthUsage, mapClaudeProfile } from '@conclave/core/usage/read
 import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
+import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoPick, availableResets, consumeCode, parseResetCredits, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
+import type { ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
 import { logger } from '@conclave/core/util/log.ts';
@@ -98,6 +100,8 @@ const KV_PORT = 'cliproxy.port';
 const KV_NOT_ON = 'cliproxy.notOn';
 /** Credential names whose sign-in lacks the hardware key Daybreak needs (markHardwareKey), with when: until they are signed in again or HARDWARE_KEY_MS passes. */
 const KV_HARDWARE_KEY = 'cliproxy.hardwareKey';
+/** Per credential, the saved reset use in flight (resets.ts RedeemEntry): written before the call so a retry sends the same redeem id. */
+const KV_REDEEM = 'cliproxy.redeem';
 /** How long a hardware-key mark holds without a new sign-in: a one-off error lets Daybreak be tried again after a day. */
 const HARDWARE_KEY_MS = 24 * 3_600_000;
 export const PROVIDER_ID = 'cliproxy';
@@ -228,6 +232,8 @@ interface CredState {
   notOn?: Map<string, number>;
   /** Cooldowns (model and retry time) that were there when it was signed in again: they say nothing about the new sign-in. */
   stale?: Set<string>;
+  /** ChatGPT saved resets: the count from wham/usage, the list, the last use, and why the last use failed. */
+  resets?: { available?: number; credits?: ResetCredit[]; error?: string; last?: { at: number; code: string; auto?: boolean } };
 }
 
 /** The models a plan cannot run now (a day-old entry no longer counts). */
@@ -379,6 +385,10 @@ export class CliproxyManager {
   private hitTimer?: ReturnType<typeof setTimeout>;
   private usageRun?: Promise<void>;
   private priorityRun?: Promise<void>;
+  /** A saved reset being used: one at a time. */
+  private resetRun?: Promise<string>;
+  /** When the hub last used a saved reset by itself: everything is read again after it before another. */
+  private autoAt = 0;
   /** The model catalog the hub gave its own CLIProxyAPI (catalog.ts): the official one it read, the file, what it added. */
   private catalog: { base?: Catalog; baseAt?: number; path?: string; added: Set<string>; failedAt?: number } = { added: new Set() };
   /** Models a plan refused (id as called, prefixed for one plan): why, and until when the pickers grey them out. */
@@ -1248,6 +1258,7 @@ export class CliproxyManager {
         ...(daybreakOf(s).length ? { daybreak: daybreakOf(s) } : {}),
         ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
         ...(c.signalsAt || s?.windows.length ? { observedAt: Math.max(c.signalsAt ?? 0, ...(s?.windows ?? []).map((w) => w.observedAt ?? 0)) } : {}),
+        ...(this.resetsOf(c.provider, s) ? { resets: this.resetsOf(c.provider, s) } : {}),
       };
     });
     this.accountService.setCliproxy({ provider: PROVIDER_ID, credentials, management: !!this.mgmt && this.state !== 'error', ...(this.credAt ? { refreshedAt: this.credAt } : {}) });
@@ -1349,6 +1360,7 @@ export class CliproxyManager {
             : kind === 'antigravity-usage'
               ? mapAntigravityUsage(r.json as Record<string, any>)
               : mapWhamUsage(r.json as Record<string, any>, at);
+        if (kind === 'codex-usage') await this.readResets(mgmt, c, s, r.json);
         const windows = [...mapped.windows];
         if (kind === 'antigravity-usage') {
           // the quota buckets; a failed read leaves the credits and plan as they are
@@ -1379,7 +1391,139 @@ export class CliproxyManager {
         log.debug(`plan usage for one ${c.provider} account: ${(err as Error).message}`);
       }
     }
-    if (changed) this.feedAccounts();
+    if (changed) {
+      this.feedAccounts();
+      // after this run ends: autoReset reads the plan again itself
+      void Promise.resolve().then(() => this.autoReset());
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Saved resets (core/src/accounts/resets.ts)
+  // -------------------------------------------------------------------------
+
+  /** The list of a ChatGPT plan's saved resets, only when wham/usage says it has some. */
+  private async readResets(mgmt: Management, c: RawCredential, s: CredState, usage: unknown): Promise<void> {
+    const r = (s.resets ??= {});
+    const available = availableResets(usage);
+    r.available = available;
+    if (!available) {
+      if (available === 0) r.credits = [];
+      return;
+    }
+    const l = await mgmt.usageCall('codex-reset-credits', c.authIndex!, { chatgptAccountId: c.chatgptAccountId }).catch(() => undefined);
+    const parsed = l && l.status >= 200 && l.status < 300 ? parseResetCredits(l.json) : undefined;
+    // a failed list keeps the count: a use then names no credit and ChatGPT picks one
+    if (parsed) r.credits = parsed.credits;
+  }
+
+  /** What a plan's row says about saved resets. */
+  private resetsOf(provider: string, s: CredState | undefined): ResetsDto | undefined {
+    if (provider === 'claude' || provider === 'anthropic') return { how: 'link', link: RESET_LINKS.claude, note: 'Use Reset for free in Claude Settings > Usage.' };
+    if (provider === 'antigravity') return { how: 'none', note: 'Use saved resets in the Antigravity app.' };
+    if (provider !== 'codex') return undefined;
+    const r = s?.resets;
+    const api = this.mgmt?.apiVersion === 'v8' && !r?.error;
+    return {
+      how: api ? 'api' : 'link',
+      link: RESET_LINKS.chatgpt,
+      ...(r?.available !== undefined ? { available: r.available } : {}),
+      ...(r?.credits ? { credits: r.credits } : {}),
+      ...(r?.error ? { error: r.error } : {}),
+      ...(this.resetRun ? { busy: true } : {}),
+      ...(r?.last ? { last: r.last } : {}),
+      warning: CHATGPT_RESET_WARNING,
+    };
+  }
+
+  /**
+   * Use one saved reset on a ChatGPT plan (the owner approved it, or
+   * autoReset). The redeem id is in kv before the call, so a retry after a
+   * lost answer gets already_redeemed instead of spending a second one. An
+   * unexpected answer leaves the ChatGPT link as the way. Returns the code.
+   */
+  async useReset(id: string, creditId?: unknown, opts: { auto?: boolean; actor?: string } = {}): Promise<string> {
+    if (creditId !== undefined && (typeof creditId !== 'string' || !CREDIT_ID.test(creditId))) throw new HttpError(400, 'creditId is not a saved reset id.');
+    const mgmt = this.requireMgmt();
+    const f = this.credentialOrThrow(id);
+    const c = this.raw.find((x) => x.name === f.name);
+    if (!c || c.provider !== 'codex') throw new HttpError(400, 'Conclave uses saved resets on ChatGPT plans only. Use the link for the others.');
+    if (!c.authIndex) throw new HttpError(409, 'CLIProxyAPI has not given this account an index yet. Try again in a minute.');
+    // one at a time: the second would race the first for the same credit
+    if (this.resetRun) throw new HttpError(409, 'A saved reset is being used already. Wait for it to finish.');
+    const run = this.consume(mgmt, c, id, creditId as string | undefined, opts);
+    this.resetRun = run;
+    this.feedAccounts();
+    try {
+      return await run;
+    } finally {
+      this.resetRun = undefined;
+      this.feedAccounts();
+    }
+  }
+
+  private async consume(mgmt: Management, c: RawCredential, id: string, creditId: string | undefined, opts: { auto?: boolean; actor?: string }): Promise<string> {
+    const s = this.cred(c.name);
+    const r = (s.resets ??= {});
+    if (creditId && r.credits && !r.credits.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
+    const credit = creditId ?? r.credits?.[0]?.id;
+    const kv = this.engine.repos.kv;
+    const saved = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+    const { entry, reused } = redeemFor(saved[c.name], credit ?? '', Date.now(), randomUUID);
+    kv.set(KV_REDEEM, { ...saved, [c.name]: entry });
+    let code: string | undefined;
+    let why = '';
+    try {
+      const a = await mgmt.usageCall('codex-reset-consume', c.authIndex!, { chatgptAccountId: c.chatgptAccountId, consume: { redeem_request_id: entry.id, ...(credit ? { credit_id: credit } : {}) } });
+      code = consumeCode(a.status, a.json);
+      if (!code) why = `ChatGPT answered ${a.status}`;
+    } catch (err) {
+      why = (err as Error).message.replace(/\.$/, '');
+    }
+    const label = this.accountService.account(id)?.label ?? id;
+    if (code) {
+      // the attempt is settled: the next use gets a new redeem id
+      const left = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+      delete left[c.name];
+      kv.set(KV_REDEEM, left);
+      r.error = undefined;
+    } else r.error = `${why}. Use it on the ChatGPT usage page.`;
+    r.last = { at: Date.now(), code: code ?? 'failed', ...(opts.auto ? { auto: true } : {}) };
+    this.audit('accounts.reset', `${label}: ${code ?? `failed, ${why}`}${reused ? ', same redeem id as the last try' : ''}${opts.auto ? ', used by itself: every ChatGPT plan was blocked 2 hours or more' : ''}`, opts.actor ?? 'hub');
+    const words: Record<string, string> = { reset: 'Saved reset used: its limits are reset.', nothing_to_reset: 'Nothing to reset: no saved reset was spent.', no_credit: 'No saved reset left.', already_redeemed: 'That saved reset was already used.' };
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: ${opts.auto ? 'saved reset used by itself' : 'saved reset'}`, body: code ? words[code] : r.error!, level: code === 'reset' ? 'info' : 'warning', link: '/settings/accounts' });
+    if (code === 'reset' || code === 'already_redeemed') {
+      this.accountService.clearBlock(id);
+      await mgmt.resetCooldown(c.authIndex!).catch(() => undefined);
+      s.backoff = 0;
+    }
+    // read it again: the windows, the count and the list
+    if (this.usageRun) await this.usageRun;
+    await this.readCredentials().catch(() => undefined);
+    await this.refreshUsage({ due: true, only: c.name });
+    return code ?? 'failed';
+  }
+
+  /**
+   * Use a saved reset by itself: only when every enabled ChatGPT plan has a
+   * fresh quota block of 2 hours or more (resets.ts autoPick), one at a
+   * time, and not again before everything was read after the last one. The
+   * owner's hub only: a member's plans are theirs to decide.
+   */
+  private async autoReset(now = Date.now()): Promise<void> {
+    if (this.opts.binaryHome || this.resetRun || this.closing || !this.mgmt) return;
+    const plans = this.accountService
+      .status()
+      .accounts.filter((a) => a.kind === 'subscription' && a.vendor === 'openai' && this.raw.some((c) => c.name === a.credential && c.provider === 'codex'));
+    if (!plans.length) return;
+    const { pick, why } = autoPick(
+      plans.map((a) => ({ id: a.id, enabled: a.enabled, state: a.state, until: a.until, observedAt: a.observedAt, credits: a.resets?.credits ?? (a.resets?.available ? [{ id: '' }] : []) })),
+      now,
+      this.autoAt,
+    );
+    if (!pick) return void log.debug(`saved reset not used by itself: ${why}`);
+    this.autoAt = now;
+    await this.useReset(pick.id, pick.creditId || undefined, { auto: true }).catch((err) => log.warn(`saved reset by itself: ${(err as Error).message}`));
   }
 
   /** Each account's models, on sign-in and every 10 minutes. */
