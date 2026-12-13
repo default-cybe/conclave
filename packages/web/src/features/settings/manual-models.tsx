@@ -76,8 +76,8 @@ function ManualModelList({ onChange }: { onChange: () => void }) {
   );
 }
 
-export function ManualModelForm({ state, onClose, onSaved }: { state: ModelState; onClose: () => void; onSaved: (s: ModelState) => void }) {
-  const [input, setInput] = useState<SubscriptionModelExtra>({ id: '', vendor: '', like: '' });
+export function ManualModelForm({ state, onClose, onSaved, initial }: { state: ModelState; onClose: () => void; onSaved: (s: ModelState) => void; initial?: { id: string; vendor?: string } }) {
+  const [input, setInput] = useState<SubscriptionModelExtra>({ id: initial?.id ?? '', vendor: initial?.vendor && state.templates.some((t) => t.vendor === initial.vendor) ? initial.vendor : '', like: '' });
   const [context, setContext] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
