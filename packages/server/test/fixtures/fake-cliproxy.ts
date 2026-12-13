@@ -409,6 +409,14 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
       logMgmt({ path: 'fields', name: a.name, fields });
       return json({ status: 'ok' }, 200, mgmtHeaders);
     }
+    // the 1-token account check after an update; FAKE_CPA_VERIFY_FAIL=1 fails it
+    if (p === '/credentials/verify' && req.method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as { name?: string; model?: string };
+      logMgmt({ path: 'verify', name: body.name, model: body.model });
+      if (!accounts().some((x) => x.name === body.name)) return json({ error: 'auth file not found' }, 404, mgmtHeaders);
+      if (process.env.FAKE_CPA_VERIFY_FAIL === '1') return json({ status: 'error', verified: false, error: 'upstream refused' }, 502, mgmtHeaders);
+      return json({ status: 'ok', verified: true }, 200, mgmtHeaders);
+    }
     if (p === '/routing/cooldown/reset' && req.method === 'POST') {
       const body = (await req.json().catch(() => ({}))) as { auth_index?: string };
       const a = accounts().find((x) => indexOf(x.name) === body.auth_index);

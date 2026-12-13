@@ -138,7 +138,7 @@ function shown(s: SubscriptionsStatus, hub: ConfigStore): SubscriptionsStatus {
   const error = s.error && (s.state === 'error' || leaks(s.error)) ? NOT_STARTED : s.error;
   const detail = error === NOT_STARTED ? undefined : leaks(s.detail) ? NOT_STARTED : s.detail?.replace(/CLIProxyAPI v?\d+(?:\.\d+)+/g, 'CLIProxyAPI');
   // pinned is the owner's: a member's page never reads it, so it is left out despite the type
-  return { ...rest, error, detail, binary: undefined, update: undefined, external: undefined, local: false } as SubscriptionsStatus;
+  return { ...rest, error, detail, binary: undefined, updater: undefined, external: undefined, local: false } as SubscriptionsStatus;
 }
 
 /** The engine as a member's CLIProxyAPI sees it. Its limits stay in memory: the hub's limits table is the owner's. */

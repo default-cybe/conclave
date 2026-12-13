@@ -9,7 +9,7 @@
  * page asks for the address from the browser bar, as on a phone or another
  * computer. ?subext=1: the busy hub uses an external CLIProxyAPI.
  */
-import type { ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
+import type { CpaUpdateState, ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
 import type { MockCtx } from './index';
 
 const PROVIDERS: Array<Omit<SubscriptionProviderDto, 'accounts'>> = [
@@ -121,6 +121,8 @@ export function registerSubscriptions(ctx: MockCtx) {
   };
 
   const management = () => state === 'on' && (mode === 'builtin' || (mode === 'external' && extMgmt));
+  // the self-update (server cliproxy/updater.ts)
+  let upd: CpaUpdateState = { channel: 'stable', trusted: false, running: '8.0.64', candidate: { tag: 'v8.1.23', publishedAt: Date.now() - 3 * 86_400_000, url: 'https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.23', major: false }, phase: 'idle', badTags: [], lastCheck: Date.now() - 2 * 3_600_000, canRollback: false };
 
   const status = (): SubscriptionsStatus => ({
     mode,
@@ -132,6 +134,7 @@ export function registerSubscriptions(ctx: MockCtx) {
     version: mode === 'off' ? undefined : mode === 'external' ? '8.1.0' : installed ? '8.0.64' : undefined,
     binary: mode === 'builtin' && installed ? { path: '/home/kai/.conclave/bin/cli-proxy-api', version: '8.0.64', managed: true, verified: true, sha256: '5b61275d231d7e06c55b2ffcdcd78cddb2e67d4bca773139fdaca6693fa24cc3' } : undefined,
     pinned: { version: '8.0.64', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' },
+    updater: mode === 'builtin' && installed ? upd : undefined,
     external: mode === 'external' ? { url, key: extKey, managementKey: extMgmt } : undefined,
     management: management(),
     managementNote: mode === 'external' && !extMgmt ? 'Add its management key to sign in and see the accounts from here. Models work without it.' : undefined,
@@ -211,7 +214,26 @@ export function registerSubscriptions(ctx: MockCtx) {
     return { ...status(), local };
   });
 
-  on('POST', '/api/subscriptions/update', () => fail(409, 'CLIProxyAPI 8.0.64 is the newest version this hub knows. A Conclave update brings newer ones.'));
+  on('GET', '/api/cliproxy/update', () => upd);
+  on('PUT', '/api/cliproxy/update/channel', ({ body }) => {
+    const b = (body ?? {}) as { channel?: string; trust?: boolean };
+    if (b.channel !== 'stable' && b.channel !== 'off') return fail(400, 'channel must be stable or off');
+    upd = { ...upd, channel: b.channel, trusted: b.trust ?? upd.trusted };
+    publish();
+    return upd;
+  });
+  on('POST', '/api/cliproxy/update', async () => {
+    if (!upd.candidate) fail(409, 'CLIProxyAPI 8.1.23 is already this version or newer.');
+    await sleep(900);
+    upd = { ...upd, running: '8.1.23', candidate: undefined, phase: 'watching', canRollback: true };
+    publish();
+    return { ...status(), version: '8.1.23', local };
+  });
+  on('POST', '/api/cliproxy/rollback', () => {
+    upd = { ...upd, running: '8.0.64', phase: 'rolledback', badTags: ['v8.1.23'], canRollback: false };
+    publish();
+    return { ...status(), local };
+  });
 
   on('POST', '/api/subscriptions/signin', ({ body }) => {
     if (mode === 'off') fail(409, 'Subscriptions are off. Run CLIProxyAPI on the hub, or connect the one you run, first.');

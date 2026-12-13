@@ -85,6 +85,9 @@ export const PINS: Pin[] = [
   },
 ];
 
+/** Releases checked by hand: the install a new hub starts on, and the floor the updater never goes below (updater.ts). */
+export const KNOWN_GOOD = PINS;
+
 export function newestPin(pins: Pin[] = PINS): Pin {
   return [...pins].sort((a, b) => compareVersions(a.version, b.version)).at(-1)!;
 }

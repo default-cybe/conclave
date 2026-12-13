@@ -86,12 +86,15 @@ function releaseServer() {
   const files = new Map<string, Uint8Array>();
   const sums = new Map<string, string>();
   const seen: string[] = [];
+  // the GitHub API's release list (cliproxy/updater.ts)
+  const releases: Array<{ tag_name: string; published_at: string; assets: Array<{ name: string; size: number }> }> = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
       seen.push(path);
+      if (path === '/repos/router-for-me/CLIProxyAPI/releases') return Response.json(releases);
       const m = /^\/(v[^/]+)\/(.+)$/.exec(path);
       if (!m) return new Response('no', { status: 404 });
       if (m[2] === 'checksums.txt') {
@@ -103,13 +106,14 @@ function releaseServer() {
       return b ? new Response(b as unknown as BodyInit, { headers: { 'content-length': String(b.byteLength) } }) : new Response('no', { status: 404 });
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, files, sums, seen, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, files, sums, seen, releases, stop: () => server.stop(true) };
 }
 
 async function publish(rel: ReturnType<typeof releaseServer>, meta: Meta, opts: { elf?: boolean } = {}): Promise<Pin> {
   const bytes = await archive(meta, opts.elf ?? true);
   const name = asset(meta.version);
   rel.files.set(`v${meta.version}/${name}`, bytes);
+  rel.releases.splice(0, rel.releases.length, ...rel.releases.filter((r) => r.tag_name !== `v${meta.version}`), { tag_name: `v${meta.version}`, published_at: new Date(Date.now() - 2 * 86_400_000).toISOString(), assets: [{ name, size: bytes.byteLength }] });
   return { version: meta.version, tag: `v${meta.version}`, providers: ['claude', 'codex', 'antigravity', 'xai', 'kimi', 'meta'], assets: { [name]: { sha256: sha(bytes), size: bytes.byteLength } } };
 }
 
@@ -605,7 +609,8 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   const cbPort = freePort();
   const callLog = join(scratch, 'calls.jsonl');
   const pins: Pin[] = [];
-  const fake = fakeSpawner(() => ({ FAKE_CPA_CALLBACK_PORT: String(cbPort), FAKE_CPA_LOG: callLog, FAKE_CPA_DEVICE_MS: '200' }));
+  let verifyFail = '';
+  const fake = fakeSpawner(() => ({ FAKE_CPA_CALLBACK_PORT: String(cbPort), FAKE_CPA_LOG: callLog, FAKE_CPA_DEVICE_MS: '200', FAKE_CPA_VERIFY_FAIL: verifyFail }));
   let hub: TestHub;
   let events: SubscriptionsStatus[] = [];
   const savedPw = process.env.MANAGEMENT_PASSWORD;
@@ -624,7 +629,7 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   beforeAll(async () => {
     process.env.MANAGEMENT_PASSWORD = 'must-not-reach-cliproxy';
     pins.push(await publish(rel, { version: '8.0.31' }));
-    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, credentialsMs: 500, usageMs: [200, 400] } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
+    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, githubApi: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, credentialsMs: 500, usageMs: [200, 400], drainMs: 2000 } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
     hub.engine.bus.on((e) => {
       if (e.type === 'subscriptions.updated') events.push(e.status);
     });
@@ -979,29 +984,56 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     expect(hub.engine.repos.audit.list({ limit: 40 }).some((a) => a.action === 'subscriptions.stopped')).toBe(true);
   });
 
-  test('update: a new version that does not start is rolled back; a good one replaces the old', async () => {
-    const broken = await publish(rel, { version: '8.0.32', crash: true });
-    pins.push(broken);
-    expect((await status()).update).toEqual({ version: '8.0.32' });
-    const failed = await api('/api/subscriptions/update', { method: 'POST' });
+  test('update: a release that fails its test start is never installed; a good one swaps, rollback keeps the auth folder', async () => {
+    await publish(rel, { version: '8.0.32', crash: true });
+    const auth = join(hub.engine.home, 'cliproxy', 'auth');
+    const authBefore = readdirSync(auth).map((n) => [n, readFileSync(join(auth, n), 'utf8')]);
+    expect((await api('/api/cliproxy/update')).body).toMatchObject({ channel: 'stable', trusted: false, running: '8.0.31' });
+    const failed = await api('/api/cliproxy/update', { method: 'POST', json: {} });
     expect(failed.status).toBe(502);
-    expect(failed.body.error).toContain('went back to 8.0.31');
-    await until(async () => (await status()).state === 'on', 15_000, 'the old one back');
-    const st = await status();
-    expect(st.version).toBe('8.0.31');
+    expect(failed.body.error).toContain('failed its test start');
+    // the live one never stopped
+    expect((await status())).toMatchObject({ state: 'on', version: '8.0.31' });
+    expect((await status()).updater).toMatchObject({ phase: 'failed', badTags: ['v8.0.32'] });
     expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
+    // the test start ran on another port with an empty auth folder
+    const side = fake.starts.filter((s) => s.cmd.some((a) => a.includes('preflight')));
+    expect(side.length).toBe(1);
 
-    pins[1] = await publish(rel, { version: '8.0.32' });
-    const ok = await api('/api/subscriptions/update', { method: 'POST' });
+    await publish(rel, { version: '8.0.33' });
+    const ok = await api('/api/cliproxy/update', { method: 'POST', json: { tag: 'v8.0.33' } });
     expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ state: 'on', version: '8.0.32' });
-    expect(ok.body.update).toBeUndefined();
-    expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
+    expect(ok.body).toMatchObject({ state: 'on', version: '8.0.33' });
+    expect(ok.body.updater).toMatchObject({ phase: 'watching', canRollback: true });
+    expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json', 'cli-proxy-api.prev', 'cli-proxy-api.prev.json']);
+
+    const back = await api('/api/cliproxy/rollback', { method: 'POST' });
+    expect(back.status).toBe(200);
+    expect(back.body).toMatchObject({ version: '8.0.31' });
+    expect(back.body.updater).toMatchObject({ phase: 'rolledback', badTags: ['v8.0.32', 'v8.0.33'], canRollback: false });
+    expect(readdirSync(auth).map((n) => [n, readFileSync(join(auth, n), 'utf8')])).toEqual(authBefore);
     const updates = hub.engine.repos.audit.list({ limit: 60 }).filter((a) => a.action === 'subscriptions.update').map((a) => a.detail);
-    expect(updates.some((d) => d.startsWith('8.0.32 did not start') && d.endsWith('back on 8.0.31'))).toBe(true);
-    expect(updates).toContain('8.0.31 -> 8.0.32');
-    expect((await api('/api/subscriptions/update', { method: 'POST' })).status).toBe(409);
-  });
+    expect(updates).toContain('8.0.31 -> 8.0.33');
+    expect(updates.some((d) => d.includes('went back from 8.0.33') && d.endsWith('back on 8.0.31'))).toBe(true);
+    // both bad: nothing to install
+    expect((await api('/api/cliproxy/update', { method: 'POST', json: {} })).status).toBe(409);
+    expect((await api('/api/cliproxy/update/channel', { method: 'PUT', json: { channel: 'fast' } })).status).toBe(400);
+    expect((await api('/api/cliproxy/update/channel', { method: 'PUT', json: { channel: 'stable', trust: true } })).body).toMatchObject({ channel: 'stable', trusted: true });
+
+    // the 1-token check per vendor fails after the swap: back, and the tag is bad
+    await publish(rel, { version: '8.0.34' });
+    verifyFail = '1';
+    try {
+      const probe = await api('/api/cliproxy/update', { method: 'POST', json: {} });
+      expect(probe.status).toBe(502);
+      expect(probe.body.error).toContain('failed its test call');
+      expect(probe.body.error).toContain('went back to 8.0.31');
+    } finally {
+      verifyFail = '';
+    }
+    await until(async () => (await status()).state === 'on', 15_000, 'the old one back');
+    expect((await status())).toMatchObject({ version: '8.0.31', updater: { phase: 'rolledback', badTags: ['v8.0.32', 'v8.0.33', 'v8.0.34'] } });
+  }, 90_000);
 
   test('switching to off stops it and puts providers.cliproxy back as it was', async () => {
     const pidBefore = Number(readFileSync(join(hub.engine.home, 'cliproxy', 'pids'), 'utf8').trim().split('\n')[0]);
@@ -1478,7 +1510,9 @@ describe("a member's own plans", () => {
     expect(before.binary).toBeUndefined();
     expect((await as(alice.token, '/api/subscriptions', { method: 'PUT', json: { mode: 'external', url: 'http://10.0.0.9:8317' } })).status).toBe(403);
     expect((await as(alice.token, '/api/subscriptions', { method: 'PUT', json: { mode: 'off' } })).status).toBe(403);
-    expect((await as(alice.token, '/api/subscriptions/update', { method: 'POST' })).status).toBe(403);
+    // the self-update is the owner's
+    for (const [method, path] of [['GET', '/api/cliproxy/update'], ['POST', '/api/cliproxy/update'], ['POST', '/api/cliproxy/rollback'], ['PUT', '/api/cliproxy/update/channel']] as const)
+      expect((await as(alice.token, path, method === 'GET' ? {} : { method, json: {} })).status).toBe(403);
     expect((await as(alice.token, '/api/subscriptions', { method: 'PUT', json: { mode: 'builtin' } })).status).toBe(200);
     await until(async () => (await mine()).state === 'on', 20_000, 'her CLIProxyAPI on');
     // in her own folder, on 127.0.0.1, its keys in her secrets file only
