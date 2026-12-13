@@ -7,192 +7,28 @@
  * old single key is key 1 as it is and ${secret:search.brave} still reads
  * it. A label and the state of each key live in kv under search.keys.<id>,
  * by a short hash of the key, so they follow a key when it moves and a new
- * key starts as working. Neither ever holds the key.
+ * key starts as working. Neither ever holds the key. The pool itself is
+ * providers/key-pool.ts, shared with model providers' keys.
  */
-import { createHash } from 'node:crypto';
+import * as pool from '../providers/key-pool';
+import { COOLOFF_MS, nextUtcDay, type KeyEdit, type KeyMark, type KeyMetaStore, type SecretSlots } from '../providers/key-pool';
 
-export type KeyStatus = 'working' | 'credit' | 'cooloff' | 'rejected';
+export { checkedLabel, COOLOFF_MS, keyFingerprint, keyLast4, KeyListError, liveMark, MAX_KEYS, memoryMeta, nextUtcDay } from '../providers/key-pool';
+export type { KeyMark, KeyMetaStore, KeyStatus, PoolKey, SecretSlots, KeyPool as SearchKeyPool } from '../providers/key-pool';
 
-/** Why a key is skipped, and until when. rejected has no end: it lasts until the key is replaced. */
-export interface KeyMark {
-  status: Exclude<KeyStatus, 'working'>;
-  until?: number;
-  at: number;
-}
-
-export interface PoolKey {
-  key: string;
-  label?: string;
-  mark?: KeyMark;
-}
-
-/** An engine's keys in order with their labels and marks. */
-export interface SearchKeyPool {
-  list(id: string): PoolKey[];
-  mark(id: string, key: string, mark: KeyMark | undefined): void;
-}
-
-/** Secrets by name: the hub's (ConfigStore) or a member's own (AccountSecrets). */
-export interface SecretSlots {
-  get(name: string): string | undefined;
-  set(name: string, value: string | undefined): void;
-}
-
-/** KvRepo, or a Map for a hub without a database (tests). */
-export interface KeyMetaStore {
-  get<T>(key: string, fallback: T): T;
-  set(key: string, value: unknown): void;
-}
-
-interface EngineMeta {
-  labels: Record<string, string>;
-  marks: Record<string, KeyMark>;
-}
-
-export const MAX_KEYS = 20;
-/** A 429 with no reset header waits this long. */
-export const COOLOFF_MS = 60_000;
+const SEARCH = pool.keySpace('search.', 'search.keys.');
 
 /** The secret name of an engine's key at 0-based position i. */
-export const keySlotName = (id: string, i: number) => (i === 0 ? `search.${id}` : `search.${id}#${i + 1}`);
+export const keySlotName = SEARCH.slot;
 
-/** A short hash that names a key in kv and logs without giving it away. */
-export const keyFingerprint = (key: string) => createHash('sha256').update(key).digest('hex').slice(0, 16);
-
-/** The last 4 characters, as Settings > Web search shows a key; none for a key too short to show any. */
-export const keyLast4 = (key: string) => (key.length >= 12 ? key.slice(-4) : '');
-
-export function readKeys(slots: Pick<SecretSlots, 'get'>, id: string): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < MAX_KEYS; i++) {
-    const v = slots.get(keySlotName(id, i));
-    if (!v) break;
-    out.push(v);
-  }
-  return out;
-}
-
-/** Write an engine's keys in this order and drop the slots past the end. */
-export function writeKeys(slots: SecretSlots, id: string, keys: string[]): void {
-  const old = readKeys(slots, id).length;
-  for (let i = 0; i < Math.max(old, keys.length); i++) {
-    if (slots.get(keySlotName(id, i)) !== keys[i]) slots.set(keySlotName(id, i), keys[i]);
-  }
-}
-
-const metaKey = (id: string) => `search.keys.${id}`;
-
-export function readMeta(meta: KeyMetaStore, id: string): EngineMeta {
-  const m = meta.get<Partial<EngineMeta>>(metaKey(id), {});
-  return { labels: { ...(m.labels ?? {}) }, marks: { ...(m.marks ?? {}) } };
-}
-
-export function writeMeta(meta: KeyMetaStore, id: string, m: EngineMeta): void {
-  meta.set(metaKey(id), m);
-}
-
-/** A mark that still holds now; an ended one reads as working. */
-export function liveMark(mark: KeyMark | undefined, now = Date.now()): KeyMark | undefined {
-  if (!mark) return undefined;
-  if (mark.status === 'rejected') return mark;
-  return mark.until && mark.until > now ? mark : undefined;
-}
-
-export function keyPool(slots: SecretSlots, meta: KeyMetaStore): SearchKeyPool {
-  return {
-    list(id) {
-      const m = readMeta(meta, id);
-      return readKeys(slots, id).map((key) => {
-        const fp = keyFingerprint(key);
-        const mark = liveMark(m.marks[fp]);
-        return { key, ...(m.labels[fp] ? { label: m.labels[fp] } : {}), ...(mark ? { mark } : {}) };
-      });
-    },
-    mark(id, key, mark) {
-      const m = readMeta(meta, id);
-      const fp = keyFingerprint(key);
-      if (!mark && !m.marks[fp]) return;
-      if (mark) m.marks[fp] = mark;
-      else delete m.marks[fp];
-      writeMeta(meta, id, m);
-    },
-  };
-}
-
-/** Labels and marks in memory: for a key from config.json or the environment, and for a hub without a database. */
-export function memoryMeta(): KeyMetaStore {
-  const map = new Map<string, unknown>();
-  return { get: <T>(k: string, fb: T) => (map.has(k) ? (map.get(k) as T) : fb), set: (k, v) => void map.set(k, structuredClone(v)) };
-}
-
-export class KeyListError extends Error {}
-
-/** A label as typed: trimmed, at most 40 characters, no control characters. Empty drops it. */
-export function checkedLabel(label: string | undefined): string | undefined {
-  const l = label?.trim();
-  if (!l) return undefined;
-  if (l.length > 40 || /[\u0000-\u001f\u007f]/.test(l)) throw new KeyListError('A label is up to 40 characters on one line, such as "personal" or "card 2".');
-  return l;
-}
-
-function setLabel(m: EngineMeta, key: string, label: string | undefined): void {
-  const fp = keyFingerprint(key);
-  if (label) m.labels[fp] = label;
-  else delete m.labels[fp];
-}
-
-function forget(m: EngineMeta, key: string): void {
-  const fp = keyFingerprint(key);
-  delete m.labels[fp];
-  delete m.marks[fp];
-}
+export const readKeys = (slots: Pick<SecretSlots, 'get'>, id: string) => pool.readKeys(SEARCH, slots, id);
+export const writeKeys = (slots: SecretSlots, id: string, keys: string[]) => pool.writeKeys(SEARCH, slots, id, keys);
+export const readMeta = (meta: KeyMetaStore, id: string) => pool.readMeta(SEARCH, meta, id);
+export const writeMeta = (meta: KeyMetaStore, id: string, m: pool.PoolMeta) => pool.writeMeta(SEARCH, meta, id, m);
+export const keyPool = (slots: SecretSlots, meta: KeyMetaStore) => pool.keyPool(SEARCH, slots, meta);
 
 /** The ways Settings > Web search and `conclave secret search.<id>` change an engine's list. */
-export function editKeys(
-  slots: SecretSlots,
-  meta: KeyMetaStore,
-  id: string,
-  op: { add: string; label?: string } | { replace: number; key: string; label?: string } | { remove: number | 'all' } | { order: number[] } | { relabel: number; label?: string },
-): void {
-  const keys = readKeys(slots, id);
-  const m = readMeta(meta, id);
-  const at = (i: number) => {
-    if (!Number.isInteger(i) || i < 0 || i >= keys.length) throw new KeyListError(`There is no key ${i + 1}; this engine has ${keys.length}.`);
-    return i;
-  };
-  if ('add' in op) {
-    if (keys.includes(op.add)) throw new KeyListError('That key is already in the list.');
-    if (keys.length >= MAX_KEYS) throw new KeyListError(`An engine takes up to ${MAX_KEYS} keys.`);
-    keys.push(op.add);
-    setLabel(m, op.add, checkedLabel(op.label));
-  } else if ('replace' in op) {
-    const old = keys[at(op.replace)]!;
-    if (old !== op.key && keys.includes(op.key)) throw new KeyListError('That key is already in the list.');
-    // a new key starts as working; the label stays unless a new one is given
-    const label = op.label !== undefined ? checkedLabel(op.label) : m.labels[keyFingerprint(old)];
-    forget(m, old);
-    keys[op.replace] = op.key;
-    setLabel(m, op.key, label);
-  } else if ('remove' in op) {
-    const gone = op.remove === 'all' ? keys.splice(0) : keys.splice(at(op.remove), 1);
-    for (const k of gone) forget(m, k);
-  } else if ('order' in op) {
-    const o = op.order;
-    if (o.length !== keys.length || new Set(o).size !== o.length || o.some((i) => at(i) !== i)) throw new KeyListError('order must list every key index once.');
-    const moved = o.map((i) => keys[i]!);
-    keys.splice(0, keys.length, ...moved);
-  } else {
-    setLabel(m, keys[at(op.relabel)]!, checkedLabel(op.label));
-  }
-  writeKeys(slots, id, keys);
-  writeMeta(meta, id, m);
-}
-
-/** The next 00:00 UTC. */
-export function nextUtcDay(now = Date.now()): number {
-  const d = new Date(now);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-}
+export const editKeys = (slots: SecretSlots, meta: KeyMetaStore, id: string, op: KeyEdit) => pool.editKeys(SEARCH, slots, meta, id, op);
 
 /** A reset time from Retry-After, X-RateLimit-Reset or RateLimit-Reset: seconds from now, an epoch, or an HTTP date. */
 export function resetFrom(headers: Headers | undefined, pick: 'min' | 'max', now = Date.now()): number | undefined {
