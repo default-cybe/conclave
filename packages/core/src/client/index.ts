@@ -192,7 +192,7 @@ export type * from './alerts';
 import type { CpaUpdateState, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
-import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountsStatus } from './accounts';
+import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsStatus } from './accounts';
 export type * from './accounts';
 // ----- sharing a session: the sanitized export and the signed bundle (session/share.ts) -----
 import type { ConclaveBundle, RedactReport, ShareOptions } from './share';
@@ -2596,6 +2596,8 @@ export class ConclaveClient {
   tryAccountNow = (id: string) => this.request<AccountsStatus>('POST', `/api/accounts/${encodeURIComponent(id)}/try`);
   /** A signed in plan's short name (its CLIProxyAPI prefix: ids also as neu/claude-opus-5-5). Empty removes it. */
   setAccountPrefix = (id: string, prefix: string) => this.request<AccountsStatus>('PUT', `/api/accounts/${encodeURIComponent(id)}/prefix`, { prefix } satisfies AccountPrefixInput);
+  /** Use one saved ChatGPT reset on a plan, after the owner approved it. A failed use leaves the vendor link on the plan. */
+  useAccountReset = (id: string, creditId?: string) => this.request<AccountsStatus>('POST', `/api/accounts/${encodeURIComponent(id)}/reset`, (creditId ? { creditId } : {}) satisfies AccountResetInput);
 
   // ----- friends: hub to hub, docs/design/FRIENDS.md -----
   friends = () => this.request<FriendDto[]>('GET', '/api/friends');
