@@ -642,6 +642,33 @@ export interface GatewayKeyDto {
   createdAt: number;
   lastUsedAt?: number;
   revoked: boolean;
+  /** Model API keys (owner); unset on a plain gateway key. */
+  kind?: 'job' | 'owner';
+  expiresAt?: number;
+  models?: string[];
+  network?: ('loopback' | 'lan' | 'tailscale' | 'any')[];
+  maxRequests?: number;
+  maxTokens?: number;
+  usedRequests?: number;
+  usedTokens?: number;
+  budgetPeriod?: 'day' | 'week' | 'month';
+  periodStart?: number;
+  maxWindowShare?: number;
+  maxUsd?: number;
+  usedUsd?: number;
+  paidFallback?: boolean;
+  paused?: boolean;
+}
+
+/** POST /api/gateway/keys for an owner model API key (SPEC §4). expires: epoch ms or null for never. */
+export interface OwnerKeyInput {
+  name: string;
+  kind: 'owner';
+  expires?: number | null;
+  models?: string[];
+  budget?: { period?: 'day' | 'week' | 'month'; maxRequests?: number; maxTokens?: number; maxWindowShare?: number; maxUsd?: number };
+  paidFallback?: boolean;
+  network?: ('lan' | 'tailscale' | 'any')[];
 }
 
 export interface HubInfo {
@@ -2701,6 +2728,8 @@ export class ConclaveClient {
   // ----- gateway -----
   gatewayKeys = () => this.request<GatewayKeyDto[]>('GET', '/api/gateway/keys');
   createGatewayKey = (name: string, opts: { device?: string; agent?: string } = {}) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', { name, ...opts });
+  createApiKey = (input: OwnerKeyInput) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', input);
+  pauseGatewayKey = (id: string, paused: boolean) => this.request<GatewayKeyDto>('PATCH', `/api/gateway/keys/${id}`, { paused });
   revokeGatewayKey = (id: string) => this.request<{ ok: true }>('DELETE', `/api/gateway/keys/${id}`);
 
   // ----- config, secrets, notifications -----

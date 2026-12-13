@@ -405,11 +405,39 @@ export function openDb(file: string): Db {
   // what a call is worth at API prices, kept from the day it is recorded (usage/value.ts); older rows have none
   ensureColumn(db, 'usage', 'api_value_usd', 'REAL');
   migrateIncognito(db);
+  migrateGatewayKeys(db);
   // Reflect's report (assistant/recap.ts) reads messages by time: without this every report scanned all of them (7 s on a 3 GB hub)
   db.exec('CREATE INDEX IF NOT EXISTS messages_created ON messages(created_at)');
   // https://www.sqlite.org/pragma.html#pragma_optimize: long-lived connections run this once at open, then periodically
   db.exec('PRAGMA optimize = 0x10002;');
   return db;
+}
+
+/**
+ * Model API keys (owner keys and job keys, gateway/jobKeys.ts): expiry, model
+ * allowlist, caps, budget period, network and pause on gateway_keys. Every
+ * column is null or 0 on an old key, which keeps today's behaviour.
+ */
+function migrateGatewayKeys(db: Db): void {
+  for (const [col, type] of [
+    ['expires_at', 'INTEGER'],
+    ['models', 'TEXT'],
+    ['max_requests', 'INTEGER'],
+    ['max_tokens', 'INTEGER'],
+    ['used_requests', 'INTEGER NOT NULL DEFAULT 0'],
+    ['used_tokens', 'INTEGER NOT NULL DEFAULT 0'],
+    ['network', 'TEXT'],
+    ['kind', 'TEXT'],
+    ['job_id', 'TEXT'],
+    ['budget_period', 'TEXT'],
+    ['period_start', 'INTEGER'],
+    ['max_window_share', 'REAL'],
+    ['max_usd', 'REAL'],
+    ['used_usd', 'REAL NOT NULL DEFAULT 0'],
+    ['paid_fallback', 'INTEGER NOT NULL DEFAULT 0'],
+    ['paused', 'INTEGER NOT NULL DEFAULT 0'],
+  ] as const)
+    ensureColumn(db, 'gateway_keys', col, type);
 }
 
 /**

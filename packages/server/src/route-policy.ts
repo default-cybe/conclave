@@ -449,6 +449,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- gateway keys serve the owner's CLIs -----
   'GET /api/gateway/keys': 'admin',
   'POST /api/gateway/keys': 'admin',
+  'PATCH /api/gateway/keys/:id': 'admin',
   'DELETE /api/gateway/keys/:id': 'admin',
 
   // ----- config, secrets, notifications, audit -----

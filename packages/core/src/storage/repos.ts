@@ -1261,15 +1261,103 @@ export interface GatewayKey {
   createdAt: number;
   lastUsedAt?: number;
   revoked: boolean;
+  /** The account the key serves (people/tables.ts); a model API key only ever reaches the owner's plans. */
+  accountId?: string;
+  /** Model API keys (SPEC §4): unset on a legacy key, which keeps today's behaviour. */
+  kind?: 'job' | 'owner';
+  /** kind job: the run or session that owns it; revoked when it ends. */
+  jobId?: string;
+  expiresAt?: number;
+  /** Allowlist: exact refs ("cliproxy/x/claude-opus-5-5") or "cliproxy/<prefix>/*". Unset: any model. */
+  models?: string[];
+  /** Where calls may come from, by socket peer. Unset: anywhere (legacy). */
+  network?: KeyNetwork[];
+  maxRequests?: number;
+  maxTokens?: number;
+  usedRequests?: number;
+  usedTokens?: number;
+  /** Caps count per period; unset: the caps are lifetime. */
+  budgetPeriod?: 'day' | 'week' | 'month';
+  periodStart?: number;
+  /** 0..1 of a plan window this key may use. */
+  maxWindowShare?: number;
+  maxUsd?: number;
+  usedUsd?: number;
+  paidFallback?: boolean;
+  paused?: boolean;
 }
+
+export type KeyNetwork = 'loopback' | 'lan' | 'tailscale' | 'any';
 
 export class GatewayKeyRepo {
   constructor(private db: Db) {}
 
   insert(k: GatewayKey & { keyHash: string }): void {
     this.db
-      .query('INSERT INTO gateway_keys (id, name, key_hash, prefix, device, agent, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(k.id, k.name, k.keyHash, k.prefix, k.device ?? null, k.agent ?? null, k.createdAt);
+      .query(
+        `INSERT INTO gateway_keys (id, name, key_hash, prefix, device, agent, created_at, kind, job_id, expires_at, models, network, max_requests, max_tokens,
+           budget_period, period_start, max_window_share, max_usd, paid_fallback) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        k.id,
+        k.name,
+        k.keyHash,
+        k.prefix,
+        k.device ?? null,
+        k.agent ?? null,
+        k.createdAt,
+        k.kind ?? null,
+        k.jobId ?? null,
+        k.expiresAt ?? null,
+        k.models ? JSON.stringify(k.models) : null,
+        k.network ? k.network.join(',') : null,
+        k.maxRequests ?? null,
+        k.maxTokens ?? null,
+        k.budgetPeriod ?? null,
+        k.budgetPeriod ? (k.periodStart ?? k.createdAt) : null,
+        k.maxWindowShare ?? null,
+        k.maxUsd ?? null,
+        k.paidFallback ? 1 : 0,
+      );
+  }
+
+  get(id: string): GatewayKey | undefined {
+    const r = this.db.query('SELECT * FROM gateway_keys WHERE id = ?').get(id) as Row | null;
+    return r ? rowToKey(r) : undefined;
+  }
+
+  /**
+   * Count one request, only while it is under max_requests: one conditional
+   * UPDATE, so concurrent calls can never pass the cap. False when the cap is hit.
+   */
+  takeRequest(id: string): boolean {
+    return this.db.query('UPDATE gateway_keys SET used_requests = used_requests + 1 WHERE id = ? AND (max_requests IS NULL OR used_requests < max_requests)').run(id).changes === 1;
+  }
+
+  /** Give back a request taken for a call that never reached upstream. */
+  untakeRequest(id: string): void {
+    this.db.query('UPDATE gateway_keys SET used_requests = MAX(0, used_requests - 1) WHERE id = ?').run(id);
+  }
+
+  /** Tokens and dollars of a finished response (the usage tap). */
+  addUse(id: string, tokens: number, usd: number): void {
+    this.db.query('UPDATE gateway_keys SET used_tokens = used_tokens + ?, used_usd = used_usd + ? WHERE id = ?').run(Math.max(0, Math.round(tokens)), Math.max(0, usd), id);
+  }
+
+  /** A new budget period: counters back to zero. Only once per period, whoever gets here first. */
+  rollover(id: string, periodStart: number): void {
+    this.db
+      .query('UPDATE gateway_keys SET used_requests = 0, used_tokens = 0, used_usd = 0, period_start = ? WHERE id = ? AND (period_start IS NULL OR period_start < ?)')
+      .run(periodStart, id, periodStart);
+  }
+
+  setPaused(id: string, paused: boolean): void {
+    this.db.query('UPDATE gateway_keys SET paused = ? WHERE id = ?').run(paused ? 1 : 0, id);
+  }
+
+  /** Revoke every live key of a job (kind job). Returns how many. */
+  revokeJob(jobId: string): number {
+    return this.db.query("UPDATE gateway_keys SET revoked = 1 WHERE kind = 'job' AND job_id = ? AND revoked = 0").run(jobId).changes;
   }
 
   findByHash(hash: string): GatewayKey | undefined {
@@ -1298,6 +1386,19 @@ function rowToKey(r: Row): GatewayKey {
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at ?? undefined,
     revoked: !!r.revoked,
+    ...(r.account_id ? { accountId: r.account_id } : {}),
+    ...(r.kind === 'job' || r.kind === 'owner' ? { kind: r.kind } : {}),
+    ...(r.job_id ? { jobId: r.job_id } : {}),
+    ...(r.expires_at != null ? { expiresAt: r.expires_at } : {}),
+    ...(r.models ? { models: json<string[]>(r.models, []) } : {}),
+    ...(r.network ? { network: String(r.network).split(',') as KeyNetwork[] } : {}),
+    ...(r.max_requests != null ? { maxRequests: r.max_requests } : {}),
+    ...(r.max_tokens != null ? { maxTokens: r.max_tokens } : {}),
+    ...(r.budget_period ? { budgetPeriod: r.budget_period } : {}),
+    ...(r.period_start != null ? { periodStart: r.period_start } : {}),
+    ...(r.max_window_share != null ? { maxWindowShare: r.max_window_share } : {}),
+    ...(r.max_usd != null ? { maxUsd: r.max_usd } : {}),
+    ...(r.kind ? { usedRequests: r.used_requests ?? 0, usedTokens: r.used_tokens ?? 0, usedUsd: r.used_usd ?? 0, paidFallback: !!r.paid_fallback, paused: !!r.paused } : {}),
   };
 }
 
