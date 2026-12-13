@@ -43,6 +43,13 @@ export function mintJobKey(repos: Repos, opts: { jobId: string; name: string; mo
   return { id, key };
 }
 
+/** Hub start: revoke every live job key whose job is not running. */
+export function sweepJobKeys(repos: Repos, live: Set<string>): number {
+  const jobs = repos.gatewayKeys.sweepJobs(live);
+  if (jobs.length) repos.audit.add({ actor: 'conclave', action: 'gateway.jobkey.revoke', detail: `${jobs.length} key(s) left by stopped jobs: ${[...new Set(jobs)].join(', ')}`, accountId: OWNER_ID });
+  return jobs.length;
+}
+
 /** Revoke every key of a job. Safe to call when it has none. */
 export function revokeJobKeys(repos: Repos, jobId: string): number {
   const n = repos.gatewayKeys.revokeJob(jobId);

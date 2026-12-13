@@ -436,6 +436,9 @@ function migrateGatewayKeys(db: Db): void {
     ['used_usd', 'REAL NOT NULL DEFAULT 0'],
     ['paid_fallback', 'INTEGER NOT NULL DEFAULT 0'],
     ['paused', 'INTEGER NOT NULL DEFAULT 0'],
+    ['share_reset', 'INTEGER'],
+    ['share_used', 'REAL NOT NULL DEFAULT 0'],
+    ['share_busy', 'INTEGER'],
   ] as const)
     ensureColumn(db, 'gateway_keys', col, type);
 }

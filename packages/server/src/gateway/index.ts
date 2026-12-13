@@ -24,8 +24,10 @@ import { AliasResolver, gatewayConfig, type GatewayConfig } from './aliases';
 import { UpstreamLimiter } from './limiter';
 import { limitFromHeaders, retryAfterMs } from './limits';
 import { UsageTap, type WireType } from './usage';
-import { checkBudget, checkStatic, currentPeriod, planWindow, type Refusal } from './keyPolicy';
+import { checkBudget, checkStatic, currentPeriod, keyPeer, planWindow, type Refusal } from './keyPolicy';
 import { OWNER_ID } from '@conclave/core/people/context.ts';
+import { assistantOf } from '@conclave/core/assistant/registry.ts';
+import { hubZone } from '@conclave/core/assistant/time.ts';
 
 export { UsageTap, type WireType } from './usage';
 export { limitFromHeaders } from './limits';
@@ -83,17 +85,14 @@ export interface GatewayRoute {
   remote?: boolean;
   /** The socket peer's address (never a forwarded header): model API keys check their network on it. */
   peer?: string;
+  /** The caller as a trusted proxy forwarded it (http.ts clientIp); used only when the socket peer is loopback and remote access is on. */
+  forwarded?: string;
 }
 
 /** A plan window is this full: the owner's own chat turns go first, key requests wait (SPEC §4). */
 const OWNER_FIRST_PERCENT = 90;
 /** Two reports of one window may differ by seconds in their reset time. */
 const SAME_WINDOW_MS = 5 * 60_000;
-
-interface ShareState {
-  resetsAt: number;
-  used: number;
-}
 
 interface Target {
   id: string;
@@ -430,7 +429,7 @@ export class Gateway {
     }
 
     // --- limits ---
-    if (gate) this.countShare(key!, gate.before, limitId, res);
+    if (gate) this.countShare(key!, gate, limitId, res);
     if (res.status === 429) limiter.cooldown(retryAfterMs(res.headers) ?? 5_000);
     this.reportLimits(limitId.id, limitId.label, res);
 
@@ -488,7 +487,7 @@ export class Gateway {
         try {
           this.engine.repos.gatewayKeys.addUse(key!.id, tokens, usd);
           // never the prompt: key, model, tokens and the socket peer
-          this.engine.repos.audit.add({ actor: `key:${key!.id}`, action: 'gateway.key.use', detail: `${key!.kind} ${key!.prefix} ${record.model} ${tokens} tokens from ${route.peer || 'unknown'}${key!.jobId ? ` job ${key!.jobId}` : ''}` });
+          this.engine.repos.audit.add({ actor: `key:${key!.id}`, action: 'gateway.key.use', detail: `${key!.kind} ${key!.prefix} ${record.model} ${tokens} tokens from ${keyPeer(route.peer ?? "", route.forwarded, this.remoteOn()) || "unknown"}${key!.jobId ? ` job ${key!.jobId}` : ''}` });
         } catch (err) {
           log.warn(`key usage not counted: ${(err as Error).message}`);
         }
@@ -562,6 +561,17 @@ export class Gateway {
     return best;
   }
 
+  /** A paid call of this model can be priced: its model has token prices. */
+  private priceable(ref: string | undefined): boolean {
+    if (!ref) return false;
+    try {
+      const info = this.engine.providersFor(OWNER_ID).resolve(ref).info;
+      return info.inputPrice > 0 && info.outputPrice > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Admit one request of a model API key, or throw the refusal with when the
    * key frees up. Takes one request off max_requests with a conditional
@@ -569,20 +579,24 @@ export class Gateway {
    * back when the call never reached upstream.
    */
   private admitKey(
-    key: GatewayKey,
+    found: GatewayKey,
     c: { route: GatewayRoute; method: string; ref?: string; paid: boolean; limitId: string },
-  ): { untake: () => void; before?: { usedPercent: number; resetsAt?: number }; paid: boolean } {
+  ): { untake: () => void; before?: { usedPercent: number; resetsAt?: number }; paid: boolean; share: boolean } {
     const now = Date.now();
     const refuse = (r: Refusal): never => {
       const retry = r.until ? { 'retry-after': String(Math.max(1, Math.ceil((r.until - now) / 1000))) } : undefined;
       throw new GatewayError(r.status, r.message, retry);
     };
-    const s = checkStatic(key, { now, peer: c.route.peer ?? '', remoteCall: !!c.route.remote, remoteOn: this.remoteOn(), ownerId: OWNER_ID, ref: c.ref, method: c.method });
-    if (s) refuse(s);
     const repo = this.engine.repos.gatewayKeys;
+    // the row as it is now, after the body was read: a pause or revoke meanwhile counts
+    let key = repo.get(found.id);
+    if (!key || key.revoked) return refuse({ status: 401, message: 'invalid or revoked gateway key' });
+    const peer = keyPeer(c.route.peer ?? '', c.route.forwarded, this.remoteOn());
+    const s = checkStatic(key, { now, peer, remoteCall: !!c.route.remote, remoteOn: this.remoteOn(), ref: c.ref, method: c.method });
+    if (s) refuse(s);
     let periodEnd: number | undefined;
     if (key.budgetPeriod) {
-      const p = currentPeriod(key.periodStart ?? key.createdAt, key.budgetPeriod, now);
+      const p = currentPeriod(key.createdAt, key.budgetPeriod, now, assistantOf(this.engine)?.zone() ?? hubZone());
       periodEnd = p.end;
       if ((key.periodStart ?? key.createdAt) < p.start) {
         repo.rollover(key.id, p.start);
@@ -591,31 +605,51 @@ export class Gateway {
     }
     const b = checkBudget(key, { paid: c.paid, periodEnd });
     if (b) refuse(b);
+    if (c.paid && !this.priceable(c.ref)) refuse({ status: 403, message: `${c.ref ?? 'this model'} has no price on the hub, so this API key's dollar budget cannot be kept; paid fallback refused` });
     const before = c.paid ? undefined : this.windowNow(c.limitId, now);
+    const share = key.maxWindowShare !== undefined && !c.paid;
+    // a capped key never runs blind: no window data for this route yet means no call
+    if (share && !before?.resetsAt) refuse({ status: 503, message: 'the hub has no plan window reading for this route yet, so this API key\'s window share cannot be kept; try again after a chat on this plan' });
     if (before && before.usedPercent >= OWNER_FIRST_PERCENT) refuse({ status: 429, message: `the plan window is ${Math.round(before.usedPercent)}% used; the owner's own chats go first`, until: before.resetsAt });
-    if (key.maxWindowShare !== undefined && before) {
-      const st = this.engine.repos.kv.get<ShareState | null>(`gateway.keyShare.${key.id}`, null);
-      const same = st && before.resetsAt && Math.abs(st.resetsAt - before.resetsAt) < SAME_WINDOW_MS;
-      if (same && st.used >= key.maxWindowShare * 100) refuse({ status: 429, message: `this API key used its ${Math.round(key.maxWindowShare * 100)}% of the plan window`, until: before.resetsAt });
+    if (share) {
+      const cap = key.maxWindowShare! * 100;
+      if (!repo.takeShareSlot(key.id, before!.resetsAt!, cap, now)) {
+        const row = repo.get(key.id);
+        const full = row && row.shareReset !== undefined && Math.abs(row.shareReset - before!.resetsAt!) < SAME_WINDOW_MS && (row.shareUsed ?? 0) >= cap;
+        refuse(full ? { status: 429, message: `this API key used its ${Math.round(cap)}% of the plan window`, until: before!.resetsAt } : { status: 429, message: 'another call of this API key is in flight; a window share is metered one call at a time', until: now + 1000 });
+      }
     }
-    if (!repo.takeRequest(key.id)) refuse({ status: 429, message: `this API key used its ${key.maxRequests} requests`, until: periodEnd });
-    return { untake: () => repo.untakeRequest(key.id), before, paid: c.paid };
+    if (!repo.takeRequest(key.id)) {
+      if (share) repo.releaseShare(key.id);
+      refuse({ status: 429, message: `this API key used its ${key.maxRequests} requests`, until: periodEnd });
+    }
+    const id = key.id;
+    return {
+      untake: () => {
+        repo.untakeRequest(id);
+        if (share) repo.releaseShare(id);
+      },
+      before,
+      paid: c.paid,
+      share,
+    };
   }
 
   /** What this response moved the plan window: added to the key's share of that window. */
-  private countShare(key: GatewayKey, before: { usedPercent: number; resetsAt?: number } | undefined, limitId: { id: string; label: string }, res: Response): void {
-    if (key.maxWindowShare === undefined || !before) return;
+  private countShare(key: GatewayKey, gate: { before?: { usedPercent: number; resetsAt?: number }; share: boolean }, limitId: { id: string; label: string }, res: Response): void {
+    if (!gate.share) return;
+    const repo = this.engine.repos.gatewayKeys;
     try {
+      const before = gate.before!;
       const after = planWindow(limitFromHeaders(limitId.id, limitId.label, res.headers, res.status)?.windows ?? []);
       if (after?.usedPercent === undefined || !after.resetsAt) return;
-      const k = `gateway.keyShare.${key.id}`;
-      const st = this.engine.repos.kv.get<ShareState | null>(k, null);
-      const base = st && Math.abs(st.resetsAt - after.resetsAt) < SAME_WINDOW_MS ? st.used : 0;
       // a new window starts the share at zero; other callers' use in between counts against the key, which errs strict
       const delta = before.resetsAt && Math.abs(before.resetsAt - after.resetsAt) < SAME_WINDOW_MS ? Math.max(0, after.usedPercent - before.usedPercent) : after.usedPercent;
-      this.engine.repos.kv.set(k, { resetsAt: after.resetsAt, used: base + delta } satisfies ShareState);
+      repo.addShare(key.id, after.resetsAt, delta, SAME_WINDOW_MS);
     } catch {
       /* metering must never break the relay */
+    } finally {
+      repo.releaseShare(key.id);
     }
   }
 

@@ -1285,6 +1285,9 @@ export interface GatewayKey {
   usedUsd?: number;
   paidFallback?: boolean;
   paused?: boolean;
+  /** Window share: the reset time of the window it counts in, and the percent used there. */
+  shareReset?: number;
+  shareUsed?: number;
 }
 
 export type KeyNetwork = 'loopback' | 'lan' | 'tailscale' | 'any';
@@ -1351,6 +1354,41 @@ export class GatewayKeyRepo {
       .run(periodStart, id, periodStart);
   }
 
+  /**
+   * Take the key's one window-share slot: free (or stale after 10 min), and the
+   * share in this window under the cap. One conditional UPDATE, so parallel
+   * calls cannot all pass on the same reading.
+   */
+  takeShareSlot(id: string, windowReset: number, capPercent: number, now: number, sameMs = 5 * 60_000): boolean {
+    return (
+      this.db
+        .query(
+          `UPDATE gateway_keys SET share_busy = ? WHERE id = ? AND (share_busy IS NULL OR share_busy < ?)
+             AND (share_reset IS NULL OR ABS(share_reset - ?) >= ? OR share_used < ?)`,
+        )
+        .run(now, id, now - 10 * 60_000, windowReset, sameMs, capPercent).changes === 1
+    );
+  }
+
+  /** Add a response's share in one UPDATE: on top in the same window, from zero in a new one. */
+  addShare(id: string, windowReset: number, delta: number, sameMs = 5 * 60_000): void {
+    this.db
+      .query('UPDATE gateway_keys SET share_used = CASE WHEN share_reset IS NOT NULL AND ABS(share_reset - ?) < ? THEN share_used + ? ELSE ? END, share_reset = ? WHERE id = ?')
+      .run(windowReset, sameMs, delta, delta, windowReset, id);
+  }
+
+  releaseShare(id: string): void {
+    this.db.query('UPDATE gateway_keys SET share_busy = NULL WHERE id = ?').run(id);
+  }
+
+  /** Revoke every live job key whose job is not in `live` (a hub start: no job outlives its run). */
+  sweepJobs(live: Set<string>): string[] {
+    const rows = this.db.query("SELECT id, job_id FROM gateway_keys WHERE kind = 'job' AND revoked = 0").all() as Row[];
+    const dead = rows.filter((r) => !live.has(r.job_id));
+    for (const r of dead) this.revoke(r.id);
+    return dead.map((r) => r.job_id as string);
+  }
+
   setPaused(id: string, paused: boolean): void {
     this.db.query('UPDATE gateway_keys SET paused = ? WHERE id = ?').run(paused ? 1 : 0, id);
   }
@@ -1398,6 +1436,7 @@ function rowToKey(r: Row): GatewayKey {
     ...(r.period_start != null ? { periodStart: r.period_start } : {}),
     ...(r.max_window_share != null ? { maxWindowShare: r.max_window_share } : {}),
     ...(r.max_usd != null ? { maxUsd: r.max_usd } : {}),
+    ...(r.share_reset != null ? { shareReset: r.share_reset, shareUsed: r.share_used ?? 0 } : {}),
     ...(r.kind ? { usedRequests: r.used_requests ?? 0, usedTokens: r.used_tokens ?? 0, usedUsd: r.used_usd ?? 0, paidFallback: !!r.paid_fallback, paused: !!r.paused } : {}),
   };
 }

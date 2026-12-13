@@ -4,6 +4,7 @@
  * gateway's relay() calls them after the model alias step.
  */
 import type { GatewayKey, KeyNetwork } from '@conclave/core/storage/repos.ts';
+import { addDays, atLocal, localDate } from '@conclave/core/assistant/time.ts';
 import { isLoopback, isPrivateV4 } from '../remote/lan';
 
 export interface Refusal {
@@ -21,11 +22,24 @@ export function isTailscale(ip: string): boolean {
   return s.startsWith('fd7a:115c:a1e0:');
 }
 
-/** The socket peer is in one of the networks. LAN is RFC 1918 plus loopback. An unknown peer is only in "any". */
+/** The caller is in one of the networks. Loopback is only "loopback"; an unknown caller is only in "any". */
 export function peerAllowed(peer: string, network: KeyNetwork[]): boolean {
   if (network.includes('any')) return true;
   if (!peer) return false;
-  return network.some((n) => (n === 'loopback' ? isLoopback(peer) : n === 'lan' ? isLoopback(peer) || isPrivateV4(peer) : n === 'tailscale' ? isTailscale(peer) : false));
+  return network.some((n) => (n === 'loopback' ? isLoopback(peer) : n === 'lan' ? isPrivateV4(peer) : n === 'tailscale' ? isTailscale(peer) : false));
+}
+
+/**
+ * The address a key's network is checked on. A non-loopback socket peer is
+ * the caller, whatever its headers say. A loopback peer is Tailscale serve,
+ * a tunnel or the hub's own reverse proxy when remote access is on: then the
+ * address that proxy forwarded (http.ts clientIp) is the caller. Otherwise
+ * the caller is this machine, and only a "loopback" key admits it.
+ */
+export function keyPeer(socket: string, forwarded: string | undefined, behindProxy: boolean): string {
+  if (socket && !isLoopback(socket)) return socket;
+  if (behindProxy && forwarded && forwarded !== 'local' && forwarded !== socket) return forwarded;
+  return socket;
 }
 
 /** "provider/model" is in the allowlist: exact, or under a "prefix/*" entry. */
@@ -33,39 +47,49 @@ export function modelAllowed(models: string[], ref: string): boolean {
   return models.some((m) => (m.endsWith('/*') ? ref.startsWith(m.slice(0, -1)) : m === ref));
 }
 
-/** Start of the next budget period after `start`. */
-export function nextPeriod(start: number, period: 'day' | 'week' | 'month'): number {
-  if (period === 'day') return start + 86_400_000;
-  if (period === 'week') return start + 7 * 86_400_000;
-  const d = new Date(start);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.getTime();
+/** YYYY-MM-DD of day `day` in month `m` (1-12) of `y`, clamped to the month's last day. */
+function clampedDate(y: number, m: number, day: number): string {
+  const t = new Date(Date.UTC(y, m - 1, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
 }
 
-/** The period that holds `now`, counted on from the key's first period start. */
-export function currentPeriod(start: number, period: 'day' | 'week' | 'month', now: number): { start: number; end: number } {
-  let s = start;
-  let e = nextPeriod(s, period);
-  while (e <= now) {
-    s = e;
-    e = nextPeriod(s, period);
+/**
+ * The budget period that holds `now`, in the hub's zone: a day from local
+ * midnight, a week from Monday 00:00, a month from the key's day of month
+ * (`anchor`, its creation) at 00:00, clamped to the month's last day.
+ */
+export function currentPeriod(anchor: number, period: 'day' | 'week' | 'month', now: number, tz: string): { start: number; end: number } {
+  const today = localDate(now, tz);
+  const at = (d: string) => atLocal(d, '00:00', tz);
+  if (period === 'day') return { start: at(today), end: at(addDays(today, 1)) };
+  if (period === 'week') {
+    const monday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+    return { start: at(monday), end: at(addDays(monday, 7)) };
   }
-  return { start: s, end: e };
+  const day = Number(localDate(anchor, tz).slice(8, 10));
+  const [y, m] = today.split('-').map(Number);
+  let s = clampedDate(y, m, day);
+  if (s > today) s = clampedDate(y, m - 1, day);
+  const [sy, sm] = s.split('-').map(Number);
+  return { start: at(s), end: at(clampedDate(sy, sm + 1, day)) };
 }
 
 const when = (t: number | undefined) => (t ? ` until ${new Date(t).toISOString()}` : '');
 
 /**
- * Checks that need no counters: kind, account, pause, expiry, network, model.
+ * Checks that need no counters: pause, expiry, network, model. A key never
+ * reaches a member's plans by construction: the gateway resolves every
+ * provider from the hub's own config (the owner's), never a member's view.
+ * `peer`: keyPeer().
  * `remoteOn`: the owner turned on remote access, which "any" needs.
  * `remoteCall`: the request came through a tunnel or proxy, by its headers;
  * headers can only make a key stricter here, never let a call in.
  */
 export function checkStatic(
   key: GatewayKey,
-  c: { now: number; peer: string; remoteCall: boolean; remoteOn: boolean; ownerId: string; ref?: string; method: string },
+  c: { now: number; peer: string; remoteCall: boolean; remoteOn: boolean; ref?: string; method: string },
 ): Refusal | undefined {
-  if (key.accountId && key.accountId !== c.ownerId) return { status: 403, message: "model API keys only reach the owner's plans" };
   if (key.paused) return { status: 403, message: 'this API key is paused; resume it in Settings' };
   if (key.expiresAt !== undefined && key.expiresAt <= c.now) return { status: 401, message: 'this API key has expired' };
   const net = key.network ?? ['loopback'];
