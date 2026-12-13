@@ -245,6 +245,8 @@ export interface InstallOptions extends PluginHost {
   arch?: string;
   probe: VersionProbe;
   onProgress?: (done: number, total: number | undefined) => void;
+  /** Runs on the staged cli-proxy-api.new before the rename; a throw leaves the installed program as it was. */
+  beforeSwap?: (staged: string) => Promise<void>;
 }
 
 async function fetchText(url: string, f: typeof fetch, max: number): Promise<string> {
@@ -412,6 +414,12 @@ async function install(opts: InstallOptions): Promise<BinaryInfo> {
       rmSync(staged, { force: true });
       throw new ReleaseError(`The downloaded program says it is CLIProxyAPI ${v}, not ${pin.version}. Nothing was installed.`);
     }
+    // members run this same file (the next restart picks it up): it is tested before it takes the name
+    if (opts.beforeSwap)
+      await opts.beforeSwap(staged).catch((err) => {
+        rmSync(staged, { force: true });
+        throw err;
+      });
 
     // keep the copy it replaces until the new one has started
     const prev = `${final}.prev`;

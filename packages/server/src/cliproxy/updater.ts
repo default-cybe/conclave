@@ -216,8 +216,8 @@ export class CpaUpdater {
     this.save();
   }
 
-  /** The swap or the watch ended. `bad`: the tag never installs again. */
-  end(phase: 'idle' | 'failed' | 'rolledback', error?: string, bad?: string): void {
+  /** The swap or the watch ended (staged: answers were still streaming, try again). `bad`: the tag never installs again. */
+  end(phase: 'idle' | 'staged' | 'failed' | 'rolledback', error?: string, bad?: string): void {
     const s = this.s;
     if (bad && TAG.test(bad) && !s.badTags.includes(bad)) s.badTags = [...s.badTags, bad].slice(-MAX_BAD);
     s.phase = phase;

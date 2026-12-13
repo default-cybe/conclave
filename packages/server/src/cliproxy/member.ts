@@ -377,6 +377,14 @@ export class MemberPlansManager implements MemberPlans {
     if (r?.entryKey) for (const fn of this.listeners) fn(accountId);
   }
 
+  /** The owner's CLIProxyAPI program changed: restart each member's on it, one at a time (SPEC §3.7). */
+  async restartAll(): Promise<void> {
+    for (const [id, r] of [...this.runs]) {
+      if (this.closing || !r.attached || this.runs.get(id) !== r) continue;
+      await r.manager.restartProgram().catch((err) => log.warn(`a member's CLIProxyAPI did not restart: ${(err as Error).message}`));
+    }
+  }
+
   /** Once the hub listens: start each member's CLIProxyAPI that has plans; a folder without any goes. */
   attach(): void {
     for (const a of this.engine.people.list()) {

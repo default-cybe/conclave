@@ -5,7 +5,7 @@
  * (builtin); a hub killed mid-swap is here.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CliproxyManager } from '../src/cliproxy';
@@ -172,6 +172,50 @@ test('a hub killed mid-swap puts the old program back on start, never the auth f
     expect(m.updater!.s.swap).toBeUndefined();
     expect(readFileSync(join(home, 'cliproxy', 'auth', 'claude-a.json'), 'utf8')).toBe('{"t":1}');
   } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test('a hub killed between the two renames (no program, no receipt) gets the old program back', async () => {
+  const engine = createFakeEngine();
+  const home = engine.config.paths.home;
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  // release.ts install: the old program and its receipt are .prev, cli-proxy-api.new not yet renamed
+  writeFileSync(join(bin, 'cli-proxy-api.prev'), 'old');
+  writeFileSync(join(bin, 'cli-proxy-api.prev.json'), JSON.stringify({ version: '8.1.23' }));
+  writeFileSync(join(bin, 'cli-proxy-api.new'), 'new');
+  mkdirSync(join(home, 'cliproxy'), { recursive: true });
+  writeFileSync(join(home, 'cliproxy', 'update.json'), JSON.stringify({ channel: 'stable', trusted: true, badTags: [], phase: 'swapping', releases: [], swap: { from: '8.1.23', to: 'v8.1.25' } }));
+  const m = new CliproxyManager({ engine });
+  try {
+    m.attach();
+    expect(readFileSync(join(bin, 'cli-proxy-api'), 'utf8')).toBe('old');
+    expect(JSON.parse(readFileSync(join(bin, 'cli-proxy-api.json'), 'utf8'))).toEqual({ version: '8.1.23' });
+    expect(existsSync(join(bin, 'cli-proxy-api.prev'))).toBe(false);
+    expect(m.updater!.s).toMatchObject({ phase: 'rolledback' });
+    expect(m.updater!.s.swap).toBeUndefined();
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test('a test start a killed hub left running is stopped on the next start', async () => {
+  const engine = createFakeEngine();
+  const pf = join(engine.config.paths.home, 'cliproxy', 'preflight');
+  mkdirSync(pf, { recursive: true });
+  // stands in for the side-port CLIProxyAPI: its command line names the test config
+  const orphan = Bun.spawn(['sh', '-c', 'sleep 30', join(pf, 'config.yaml')], { stdout: 'ignore', stderr: 'ignore' });
+  writeFileSync(join(pf, 'pids'), `${orphan.pid}\n`);
+  const m = new CliproxyManager({ engine });
+  try {
+    m.attach();
+    expect(await Promise.race([orphan.exited.then(() => 'stopped'), Bun.sleep(5_000).then(() => 'running')])).toBe('stopped');
+    expect(existsSync(pf)).toBe(false);
+  } finally {
+    orphan.kill();
     await m.close();
     engine.cleanup();
   }

@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SubscriptionsStatus } from '@conclave/core/client/index.ts';
 import { ProviderRegistry } from '@conclave/core/providers/registry.ts';
+import { httpRequest } from '@conclave/core/providers/http.ts';
+import { READ_GAP_MS } from '../src/cliproxy/updater';
 import { CliproxyManager, cleanRoot, pastedCallback } from '../src/cliproxy';
 import { cliproxyEnv, cliproxyFiles, renderConfig, writeConfig } from '../src/cliproxy/config';
 import { Management, SUBSCRIPTION_PLUGINS } from '../src/cliproxy/management';
@@ -987,6 +989,9 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   test('update: a release that fails its test start is never installed; a good one swaps, rollback keeps the auth folder', async () => {
     await publish(rel, { version: '8.0.32', crash: true });
     const auth = join(hub.engine.home, 'cliproxy', 'auth');
+    // run alone too: the 1-token check below needs a signed-in account (synthetic, the fake's own shape)
+    if (!readdirSync(auth).some((n) => n.endsWith('.json'))) writeFileSync(join(auth, 'claude-upd@example.test.json'), JSON.stringify({ type: 'claude', email: 'upd@example.test' }), { mode: 0o600 });
+    await until(async () => (await status()).accounts.length > 0 && (await status()).models.length > 0, 15_000, 'an account and its models');
     const authBefore = readdirSync(auth).map((n) => [n, readFileSync(join(auth, n), 'utf8')]);
     expect((await api('/api/cliproxy/update')).body).toMatchObject({ channel: 'stable', trusted: false, running: '8.0.31' });
     const failed = await api('/api/cliproxy/update', { method: 'POST', json: {} });
@@ -999,6 +1004,8 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     // the test start ran on another port with an empty auth folder
     const side = fake.starts.filter((s) => s.cmd.some((a) => a.includes('preflight')));
     expect(side.length).toBe(1);
+    // on the staged file: members run bin/cli-proxy-api, which only a tested build may become
+    expect(side[0].cmd[0]).toBe(join(hub.engine.home, 'bin', 'cli-proxy-api.new'));
 
     await publish(rel, { version: '8.0.33' });
     const ok = await api('/api/cliproxy/update', { method: 'POST', json: { tag: 'v8.0.33' } });
@@ -1006,6 +1013,8 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     expect(ok.body).toMatchObject({ state: 'on', version: '8.0.33' });
     expect(ok.body.updater).toMatchObject({ phase: 'watching', canRollback: true });
     expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json', 'cli-proxy-api.prev', 'cli-proxy-api.prev.json']);
+    // every start writes config.yaml anew: no copy of it is kept to go back to
+    expect(existsSync(join(hub.engine.home, 'cliproxy', 'config.yaml.prev'))).toBe(false);
 
     const back = await api('/api/cliproxy/rollback', { method: 'POST' });
     expect(back.status).toBe(200);
@@ -1050,6 +1059,103 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     expect(rel.seen.length).toBe(seen);
     expect((await status()).accounts.map((a) => a.label)).toContain('me@example.test');
   });
+});
+
+describe('self-update end to end: fake GitHub, fake program, a full swap', () => {
+  /** Tomorrow 03:00 hub time: in the night window, and publish()'s releases are two days old. */
+  const night = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(3, 0, 0, 0);
+    return d.getTime();
+  };
+
+  async function updHub(opts: { watchMs: number }) {
+    const rel = releaseServer();
+    const pins = [await publish(rel, { version: '8.0.31' })];
+    const fake = fakeSpawner(() => ({}));
+    const clock = { t: night() };
+    const hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, githubApi: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, now: () => clock.t, drainMs: 300, holdMs: 5_000, watchMs: opts.watchMs } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
+    const st = async () => (await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus;
+    await until(async () => (await st()).state === 'on', 20_000, 'CLIProxyAPI on');
+    const mgr = hub.running.conclave.ctx.cliproxy;
+    // stands in for app.ts's MemberPlansManager.restartAll: records when members would move
+    const restarts: string[] = [];
+    mgr.restartMembers = async () => void restarts.push(readMeta(join(hub.engine.home, 'bin', 'cli-proxy-api')).version);
+    /** Provider calls the way core makes them (httpRequest), so they pass the swap gate. */
+    const call = (path: string, init: RequestInit = {}) => {
+      const port = /port: (\d+)/.exec(readFileSync(join(hub.engine.home, 'cliproxy', 'config.yaml'), 'utf8'))![1];
+      const key = hub.engine.config.expand('${secret:cliproxy.clientKey}');
+      return httpRequest(`http://127.0.0.1:${port}${path}`, { ...init, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' } }, { provider: 'cliproxy' });
+    };
+    const done = async () => {
+      await hub.stop();
+      rel.stop();
+    };
+    return { rel, fake, clock, hub, mgr, st, restarts, call, done };
+  }
+
+  test('auto: waits for a running answer, then swaps at night; members move only after the watch passed', async () => {
+    const h = await updHub({ watchMs: 1_500 });
+    try {
+      await publish(h.rel, { version: '8.0.32' });
+      expect((await h.hub.api('/api/cliproxy/update/channel', { method: 'PUT', json: { channel: 'stable', trust: true } })).status).toBe(200);
+      // first checksums read
+      await h.mgr.autoUpdate();
+      expect(h.mgr.updater!.s.phase).toBe('verifying');
+      h.clock.t += READ_GAP_MS;
+      // an answer still streaming: the install waits for the next tick, nothing changes
+      const open = await h.call('/v1/models');
+      expect(h.mgr.gate.active).toBe(1);
+      await h.mgr.autoUpdate();
+      expect(h.mgr.updater!.s).toMatchObject({ phase: 'staged', badTags: [] });
+      expect(h.mgr.updater!.s.lastError).toContain('1 request is still running');
+      expect(readdirSync(join(h.hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
+      expect((await h.st()).version).toBe('8.0.31');
+      // the test start ran on the staged file, never on the name members run
+      const side = h.fake.starts.filter((s) => s.cmd.some((a) => a.includes('preflight')));
+      expect(side.map((s) => s.cmd[0])).toEqual([join(h.hub.engine.home, 'bin', 'cli-proxy-api.new')]);
+      await open.text();
+      expect(h.mgr.gate.active).toBe(0);
+
+      await h.mgr.autoUpdate();
+      expect(await h.st()).toMatchObject({ state: 'on', version: '8.0.32', updater: { phase: 'watching', canRollback: true } });
+      expect(readMeta(join(h.hub.engine.home, 'bin', 'cli-proxy-api')).version).toBe('8.0.32');
+      expect(h.restarts).toEqual([]);
+      await until(async () => (await h.st()).updater?.phase === 'idle', 10_000, 'the watch to pass');
+      await until(() => h.restarts.length === 1, 5_000, 'the members to move');
+      expect(h.restarts).toEqual(['8.0.32']);
+      expect(h.hub.engine.repos.audit.list({ limit: 40 }).some((a) => a.action === 'subscriptions.update' && a.actor === 'hub' && a.detail === '8.0.31 -> 8.0.32')).toBe(true);
+    } finally {
+      await h.done();
+    }
+  }, 60_000);
+
+  test('a watch that sees calls fail rolls back, marks the release bad and moves the members back', async () => {
+    const h = await updHub({ watchMs: 120_000 });
+    try {
+      await publish(h.rel, { version: '8.0.32' });
+      const ok = await h.hub.api('/api/cliproxy/update', { method: 'POST', json: { tag: 'v8.0.32' } });
+      expect(ok.status).toBe(200);
+      expect(await h.st()).toMatchObject({ version: '8.0.32', updater: { phase: 'watching' } });
+      expect(h.restarts).toEqual([]);
+      // ten calls the new program answers "unknown provider": far above the (empty) 24 h rate
+      for (let i = 0; i < 10; i++) {
+        const r = await h.call('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'gone-model', messages: [] }) }).catch(() => undefined);
+        await r?.text();
+      }
+      await until(async () => (await h.st()).updater?.phase === 'rolledback', 15_000, 'the rollback');
+      await until(async () => (await h.st()).state === 'on', 15_000, 'the old one on');
+      expect(await h.st()).toMatchObject({ version: '8.0.31', updater: { badTags: ['v8.0.32'], canRollback: false } });
+      expect(readdirSync(join(h.hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
+      await until(() => h.restarts.length === 1, 5_000, 'the members to move back');
+      expect(h.restarts).toEqual(['8.0.31']);
+      // the release that failed is not offered again
+      expect((await h.hub.api('/api/cliproxy/update', { method: 'POST', json: { tag: 'v8.0.32' } })).status).toBe(409);
+    } finally {
+      await h.done();
+    }
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------
@@ -1525,6 +1631,15 @@ describe("a member's own plans", () => {
     // the owner's stays off, and the hub's providers do not change
     expect((await as(OWNER, '/api/subscriptions')).body).toMatchObject({ mode: 'off', state: 'off' });
     expect(hub.engine.config.get().providers.cliproxy).toMatchObject({ baseUrl: 'http://127.0.0.1:8317/v1', enabled: false });
+    // the owner's program changed (an update passed its watch, or went back): hers starts again on it
+    const ctx = hub.running.conclave.ctx;
+    expect(ctx.cliproxy.restartMembers).toBeDefined();
+    const runs = () => fake.starts.filter((s) => s.cmd.includes('-config')).length;
+    const n = runs();
+    await ctx.cliproxy.restartMembers!();
+    expect(runs()).toBe(n + 1);
+    expect(fake.starts.at(-1)!.cmd).toEqual([join(hub.engine.home, 'bin', 'cli-proxy-api'), '-config', join(dir(), 'config.yaml')]);
+    expect((await mine()).state).toBe('on');
   }, 30_000);
 
   test('her plan is hers: her models, her Accounts page, and only a count on the owner’s People page', async () => {
