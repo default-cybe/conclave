@@ -91,14 +91,13 @@ export function registerSubscriptions(ctx: MockCtx) {
   let handModels: SubscriptionModelExtra[] = ctx.FRESH ? [] : [
     { id: 'gpt-6.3-astra', vendor: 'codex-pro', like: 'gpt-6-astra', name: 'GPT-6.3 Astra', contextWindow: 400_000, vision: true, reasoning: true, tools: false },
   ];
-  const probed = new Set<string>();
-  const modelState = () => ({ extras: handModels, templates });
+  const modelState = () => ({ extras: handModels, templates, existingIds: [...new Set([...Object.values(MODELS).flat().map(([id]) => id), ...Object.values(extra).flat().map(([id]) => id), ...templates.map((m) => m.id), ...handModels.map((m) => m.id)])] });
   const checkedModel = (body: unknown): SubscriptionModelExtra => {
     if (mode !== 'builtin') fail(409, 'Models can only be added to CLIProxyAPI running on this hub.');
     const m = body as SubscriptionModelExtra;
     const t = templates.find((t) => t.vendor === m?.vendor && t.id === m?.like);
     if (!t || !/^(?=.{1,128}$)[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)*$/.test(m?.id ?? '')) fail(400, 'Enter a model id and choose a catalog template.');
-    if ([...templates, ...handModels].some((x) => x.vendor === m.vendor && x.id === m.id)) fail(409, 'This provider already has that model.');
+    if (modelState().existingIds.includes(m.id)) fail(409, 'That model id already exists.');
     if ((['vision', 'reasoning'] as const).some((f) => m[f] && !t![f])) fail(400, 'Capabilities cannot exceed the copied model.');
     if (m.contextWindow !== undefined && (!Number.isSafeInteger(m.contextWindow) || m.contextWindow <= 0 || !t!.contextWindow || m.contextWindow > t!.contextWindow)) fail(400, 'Context size cannot exceed the copied model.');
     return m;
@@ -168,19 +167,12 @@ export function registerSubscriptions(ctx: MockCtx) {
 
   on('GET', '/api/subscriptions', () => ({ ...status(), local }));
   on('GET', '/api/subscriptions/models/extra', modelState);
-  on('POST', '/api/subscriptions/models/extra/probe', async ({ body }) => {
+  on('POST', '/api/subscriptions/models/extra', async ({ body }) => {
     const m = checkedModel(body);
     await sleep(600);
     if (/unsupported|missing/.test(m.id)) fail(400, 'This model is not available on your plan. Check the model id or try another route.');
-    probed.add(JSON.stringify(m));
-    return { ok: true };
-  });
-  on('POST', '/api/subscriptions/models/extra', ({ body }) => {
-    const m = checkedModel(body);
-    if (!probed.has(JSON.stringify(m))) fail(409, 'Probe this exact entry before saving.');
     const t = templates.find((t) => t.vendor === m.vendor && t.id === m.like)!;
     handModels.push({ ...t, ...m });
-    probed.clear();
     publish();
     emit({ type: 'models.updated' });
     return modelState();

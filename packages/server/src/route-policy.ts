@@ -497,7 +497,6 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'GET /api/remote/tailscale': 'admin',
   'POST /api/subscriptions/update': 'admin',
   'GET /api/subscriptions/models/extra': 'admin',
-  'POST /api/subscriptions/models/extra/probe': 'admin',
   'POST /api/subscriptions/models/extra': 'admin',
   'DELETE /api/subscriptions/models/extra/:vendor/:id': 'admin',
   // the owner's work on the hub's CLIProxyAPI, a member's on their own (cliproxy/member.ts); a member's PUT only turns theirs on

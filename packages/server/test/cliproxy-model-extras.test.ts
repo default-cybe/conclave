@@ -111,15 +111,75 @@ describe('model extras trust boundary', () => {
 });
 
 describe('model extras service', () => {
+  for (const source of ['upstream', 'models', 'own', 'manual'] as const) {
+    const occupy = (t: ReturnType<typeof setup>) => {
+      if (source === 'upstream') t.internal.catalog.base.claude.push({ id: entry.id });
+      else if (source === 'manual') writeModelExtras(t.manager.files.dir, [{ ...entry, vendor: 'claude' }]);
+      else t.internal.creds.set('other.json', { [source]: [{ id: entry.id }] });
+    };
+
+    test(`${source} duplicate across providers fails before network or disk changes`, async () => {
+      const t = setup();
+      try {
+        occupy(t);
+        const files = fs.readdirSync(t.manager.files.dir);
+        const before = files.map((n) => fs.readFileSync(join(t.manager.files.dir, n), 'utf8'));
+        expect(t.manager.modelExtras().existingIds).toEqual(['next', 'template']);
+        await expect(t.manager.addModelExtra(entry)).rejects.toThrow('already exists');
+        expect(t.calls).toEqual([]);
+        expect(fs.readdirSync(t.manager.files.dir)).toEqual(files);
+        expect(files.map((n) => fs.readFileSync(join(t.manager.files.dir, n), 'utf8'))).toEqual(before);
+      } finally { t.close(); }
+    });
+
+    for (const wait of [false, true]) test(`${source} duplicate appearing during ${wait ? 'catalog wait' : 'probe'} fails without save`, async () => {
+      const t = setup();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const probe = spyOn(t.internal.mgmt, 'verifyModel').mockImplementation(async () => {
+        if (wait) t.internal.catalogRun = gate.then(() => occupy(t));
+        else occupy(t);
+        release();
+        return true;
+      });
+      try {
+        await expect(t.manager.addModelExtra(entry)).rejects.toThrow('already exists');
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(t.calls).toEqual([]);
+        expect(fs.readdirSync(t.manager.files.dir)).toEqual(source === 'manual' ? ['models.extra.json'] : []);
+        expect(readModelExtras(t.manager.files.dir)).toEqual(source === 'manual' ? [{ ...entry, vendor: 'claude' }] : []);
+      } finally { probe.mockRestore(); t.close(); }
+    });
+  }
+
+  for (const corruption of ['json', 'shape', 'read'] as const) test(`${corruption} extras failure: non-strict sync keeps plan lists, strict preserves corruption`, async () => {
+    const t = setup();
+    try {
+      const path = join(t.manager.files.dir, 'models.extra.json');
+      if (corruption === 'read') fs.mkdirSync(path);
+      else fs.writeFileSync(path, corruption === 'json' ? '{broken' : '{}');
+      t.internal.creds.get('one.json').own = [{ id: 'plan-only' }];
+      await t.internal.mgmt.detect();
+      await t.manager.syncCatalog();
+      expect(JSON.parse(fs.readFileSync(t.internal.catalog.path, 'utf8'))['codex-pro'].some((m: any) => m.id === 'plan-only')).toBe(true);
+      t.calls.length = 0;
+      await expect(t.manager.syncCatalog(false, true)).rejects.toThrow('models.extra.json');
+      await expect(t.manager.addModelExtra(entry)).rejects.toThrow();
+      await expect(t.manager.removeModelExtra(entry.vendor, entry.id)).rejects.toThrow();
+      expect(t.calls).toEqual([]);
+      if (corruption === 'read') expect(fs.statSync(path).isDirectory()).toBe(true);
+      else expect(fs.readFileSync(path, 'utf8')).toBe(corruption === 'json' ? '{broken' : '{}');
+    } finally { t.close(); }
+  });
+
   test('GET uses only cached data; saves probe afresh, persist, reload and remove', async () => {
     const t = setup();
     try {
       expect(t.manager.modelExtras()).toMatchObject({ extras: [], templates: [{ id: 'template', vendor: 'codex-pro' }] });
       expect(t.calls).toEqual([]);
-      await t.manager.probeModelExtra(entry);
       const result = await t.manager.addModelExtra(entry);
       expect(result.extras).toEqual([entry]);
-      expect(t.calls.filter((c) => c.path.endsWith('/credentials/verify'))).toHaveLength(2);
+      expect(t.calls.filter((c) => c.path.endsWith('/credentials/verify'))).toHaveLength(1);
       expect(t.calls.find((c) => c.path.endsWith('/credentials/verify'))?.body).toEqual({ name: 'one.json', model: 'next' });
       expect(readModelExtras(t.manager.files.dir)).toEqual([entry]);
       expect(t.manager.modelExtras().templates.some((m) => m.id === 'next')).toBe(false);
@@ -133,9 +193,9 @@ describe('model extras service', () => {
     try {
       t.internal.catalog.base['gemini-cli'] = [structuredClone(template)];
       t.internal.raw.push({ name: 'gemini.json', provider: 'gemini-cli' });
-      expect(await t.manager.probeModelExtra({ ...entry, vendor: 'gemini-cli' })).toEqual({ ok: true });
+      expect((await t.manager.addModelExtra({ ...entry, vendor: 'gemini-cli' })).extras).toEqual([{ ...entry, vendor: 'gemini-cli' }]);
       expect(t.calls.find((c) => c.path.endsWith('/credentials/verify'))?.body.name).toBe('gemini.json');
-      await expect(t.manager.probeModelExtra({ ...entry, vendor: 'antigravity' })).rejects.toThrow('No signed-in account');
+      await expect(t.manager.addModelExtra({ ...entry, id: 'another', vendor: 'antigravity' })).rejects.toThrow('No signed-in account');
     } finally { t.close(); }
   });
 
@@ -144,10 +204,11 @@ describe('model extras service', () => {
     try {
       t.internal.creds.get('one.json').models.push({ id: 'live-only' });
       expect(t.manager.modelExtras().templates.some((m) => m.id === 'live-only')).toBe(false);
-      await expect(t.manager.probeModelExtra({ ...entry, like: 'live-only' })).rejects.toThrow('template in the same model route');
+      await expect(t.manager.addModelExtra({ ...entry, like: 'live-only' })).rejects.toThrow('template in the same model route');
       expect(t.calls).toEqual([]);
       t.internal.catalog.base = undefined;
-      expect(t.manager.modelExtras().templates.find((m) => m.id === 'live-only')).toMatchObject({ vision: false, reasoning: false, tools: false });
+      expect(t.manager.modelExtras().templates).toEqual([]);
+      expect(t.manager.modelExtras().existingIds).toContain('live-only');
       expect(t.calls).toEqual([]);
     } finally { t.close(); }
   });
@@ -155,7 +216,6 @@ describe('model extras service', () => {
   test('failed fresh save probe leaves disk and active catalog untouched', async () => {
     const t = setup();
     try {
-      await t.manager.probeModelExtra(entry);
       t.failProbe();
       await expect(t.manager.addModelExtra(entry)).rejects.toThrow('probe failed');
       expect(readModelExtras(t.manager.files.dir)).toEqual([]);
@@ -205,16 +265,16 @@ describe('model extras service', () => {
   test('builtin-only, no account, bad input and failed probes are explicit', async () => {
     const t = setup();
     try {
-      await expect(t.manager.probeModelExtra({ ...entry, id: '../bad' })).rejects.toThrow('Invalid model id');
+      await expect(t.manager.addModelExtra({ ...entry, id: '../bad' })).rejects.toThrow('Invalid model id');
       expect(t.calls).toEqual([]);
       t.internal.raw = [];
-      await expect(t.manager.probeModelExtra(entry)).rejects.toThrow('No signed-in account');
+      await expect(t.manager.addModelExtra(entry)).rejects.toThrow('No signed-in account');
       t.internal.mode = () => 'external';
-      await expect(t.manager.probeModelExtra(entry)).rejects.toThrow('builtin-only');
+      await expect(t.manager.addModelExtra(entry)).rejects.toThrow('builtin-only');
     } finally { t.close(); }
   });
 
-  test('missing verify uses the existing one-token inference wire with a unique own-account prefix', async () => {
+  test('missing verify requires an update and never sends direct inference', async () => {
     const t = setup();
     const requests: any[] = [];
     const wire = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
@@ -228,9 +288,11 @@ describe('model extras service', () => {
       t.internal.raw.push({ name: 'two.json', provider: 'codex', planType: 'pro', prefix: 'other' });
       t.internal.root = `http://127.0.0.1:${wire.port}`;
       t.internal.clientKey = () => 'test-only';
-      expect(await t.manager.probeModelExtra(entry)).toEqual({ ok: true });
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toMatchObject({ model: 'own/next', max_tokens: 1 });
+      const error = await t.manager.addModelExtra(entry).catch((e) => e);
+      expect(error.status).toBe(409);
+      expect(error.message).toBe('Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
+      expect(requests).toEqual([]);
+      expect(fs.readdirSync(t.manager.files.dir)).toEqual([]);
     } finally { wire.stop(true); t.close(); }
   });
 
@@ -243,7 +305,7 @@ describe('model extras service', () => {
       for (const vendor of ['gemini-cli', 'antigravity', 'kimi', 'iflow']) {
         t.internal.catalog.base[vendor] = [structuredClone(template)];
         t.internal.raw.push({ name: `${vendor}.json`, provider: vendor });
-        await expect(t.manager.probeModelExtra({ ...entry, vendor })).rejects.toThrow(`cannot pin a probe for the ${vendor} route`);
+        await expect(t.manager.addModelExtra({ ...entry, vendor })).rejects.toThrow('Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
       }
       expect(t.calls.filter((c) => !c.path.endsWith('/credentials/verify') && !c.path.endsWith('/credentials'))).toEqual([]);
     } finally { t.close(); }
@@ -276,12 +338,12 @@ describe('model extras service', () => {
     } finally { t.close(); }
   });
 
-  test('missing verify rejects unsafe cross-account fallback, never treats a missing account as a missing route', async () => {
+  test('missing verify requires an update, never treats a missing account as a missing route', async () => {
     const t = setup();
     try {
       t.missingVerify();
       t.internal.raw.push({ name: 'two.json', provider: 'codex', planType: 'pro' });
-      await expect(t.manager.probeModelExtra(entry)).rejects.toThrow('unique account prefix');
+      await expect(t.manager.addModelExtra(entry)).rejects.toThrow('Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
       const f = (async (url: any) => new URL(String(url)).pathname.endsWith('/credentials') ? Response.json({ files: [] }) : Response.json({ error: 'auth file not found' }, { status: 404 })) as typeof fetch;
       await expect(new Management('http://fake.invalid', 'test-only', f).verifyModel('missing', 'next')).rejects.toThrow('probe failed');
     } finally { t.close(); }
@@ -292,15 +354,13 @@ test('shared client sends the exact extras contract and escapes both delete segm
   const calls: Array<[string, string, unknown]> = [];
   const client = new ConclaveClient({ baseUrl: 'http://test.invalid', fetch: (async (url: any, init: RequestInit) => {
     calls.push([init.method!, new URL(String(url)).pathname, init.body ? JSON.parse(String(init.body)) : undefined]);
-    return Response.json({ extras: [], templates: [] });
+    return Response.json({ extras: [], templates: [], existingIds: [] });
   }) as typeof fetch });
   await client.subscriptionModelExtras();
-  await client.probeSubscriptionModel(entry);
   await client.addSubscriptionModel(entry);
   await client.removeSubscriptionModel('codex-pro', 'org/model');
   expect(calls).toEqual([
     ['GET', '/api/subscriptions/models/extra', undefined],
-    ['POST', '/api/subscriptions/models/extra/probe', entry],
     ['POST', '/api/subscriptions/models/extra', entry],
     ['DELETE', '/api/subscriptions/models/extra/codex-pro/org%2Fmodel', undefined],
   ]);
@@ -312,12 +372,13 @@ test('model extras routes require owner authorization before touching handler da
     const password = 'correct horse battery staple';
     await hub.api('/api/people', { method: 'POST', json: { name: 'extras-member', password } });
     const login = await hub.api('/api/login', { method: 'POST', token: null, json: { account: 'extras-member', password, name: 'test' } }).then((r) => r.json());
-    const routes = [['GET', ''], ['POST', ''], ['POST', '/probe'], ['DELETE', '/codex-pro/next']];
+    const routes = [['GET', ''], ['POST', ''], ['DELETE', '/codex-pro/next']];
     for (const [method, suffix] of routes) {
       const path = `/api/subscriptions/models/extra${suffix}`;
       expect((await hub.api(path, { method, token: null })).status).toBe(401);
       expect((await hub.api(path, { method, token: login.token, ...(method === 'POST' ? { json: entry } : {}) })).status).toBe(403);
     }
+    expect((await hub.api('/api/subscriptions/models/extra/probe', { method: 'POST', json: entry })).status).toBe(404);
     expect((await hub.api('/api/subscriptions/models/extra')).status).toBe(200);
     const save = await hub.api('/api/subscriptions/models/extra', { method: 'POST', json: entry });
     expect(save.status).toBe(409);

@@ -66,7 +66,6 @@ import { cliproxyEnv, cliproxyFiles, ensurePrivateDirs, writeConfig, type Clipro
 import { Management, ManagementError, SUBSCRIPTION_PLUGINS, codexModels, listModels, splitPrefixed, type CodexModel, type RawCredential } from './management';
 import { RETIRED_ALIASES, hardwareKeyWords, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
 import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, modelTemplate, ownerCatalogExtra, readModelExtras, validateModelExtra, withExtras, writeCatalog, writeModelExtras, type Catalog, type CatalogExtra } from './catalog';
-import { probeModel } from '../provider-probe';
 import {
   CLIPROXY_REPO,
   PINS,
@@ -1459,7 +1458,8 @@ export class CliproxyManager {
   /** GET uses only cached catalogs/lists and the extras file, never credentials or secrets. */
   modelExtras(): SubscriptionModelExtras {
     const templates = Object.entries(this.extraTemplates()).flatMap(([vendor, list]) => Array.isArray(list) ? list.map((m) => modelTemplate(vendor, m)) : []);
-    return { extras: readModelExtras(this.files.dir), templates };
+    const extras = readModelExtras(this.files.dir);
+    return { extras, templates, existingIds: [...this.knownModelIds(extras)].sort() };
   }
 
   private sectionOf(c: RawCredential): string {
@@ -1467,18 +1467,22 @@ export class CliproxyManager {
   }
 
   private extraTemplates(): Catalog {
-    if (this.catalog.base) return structuredClone(this.catalog.base);
-    // Live id-only lists can populate an offline GET, but cannot grant capabilities.
-    const base: Catalog = {};
-    for (const c of this.raw) {
-      if (c.disabled) continue;
-      const section = this.sectionOf(c);
-      const list = base[section] ??= [];
-      for (const m of this.creds.get(c.name)?.models ?? []) {
-        if (!this.catalog.added.has(`${section} ${m.id}`) && !list.some((x) => x.id === m.id)) list.push({ id: m.id, ...(m.name ? { display_name: m.name } : {}) });
-      }
+    return this.catalog.base ?? {};
+  }
+
+  private knownModelIds(extras = readModelExtras(this.files.dir)): Set<string> {
+    const ids = new Set(extras.map((e) => e.id));
+    for (const list of Object.values(this.catalog.base ?? {})) {
+      if (Array.isArray(list)) for (const m of list) ids.add(String(m.id));
     }
-    return base;
+    for (const s of this.creds.values()) {
+      for (const m of [...(s.models ?? []), ...(s.own ?? [])]) ids.add(m.id);
+    }
+    return ids;
+  }
+
+  private rejectKnownModel(id: string): void {
+    if (this.knownModelIds().has(id)) throw new HttpError(409, 'This model id already exists.');
   }
 
   private requireExtraRuntime(): Management {
@@ -1487,10 +1491,11 @@ export class CliproxyManager {
     return this.mgmt;
   }
 
-  async probeModelExtra(value: unknown): Promise<{ ok: true }> {
+  private async probeModelExtra(value: unknown): Promise<{ ok: true }> {
     const mgmt = this.requireExtraRuntime();
     // Reject malformed input before any network access.
     const shape = validateModelExtra(value);
+    this.rejectKnownModel(shape.id);
     if (!this.raw.some((c) => !c.disabled && this.sectionOf(c) === shape.vendor)) throw new HttpError(409, 'No signed-in account for this model route.');
     if (!this.catalog.base) {
       try {
@@ -1499,22 +1504,12 @@ export class CliproxyManager {
       } catch { throw new HttpError(502, 'The upstream model catalog is unavailable. Refresh models and try again.'); }
     }
     const e = validateModelExtra(shape, this.extraTemplates());
+    this.rejectKnownModel(e.id);
     const account = this.raw.find((c) => !c.disabled && !c.unavailable && this.sectionOf(c) === e.vendor);
     if (!account) throw new HttpError(409, 'No available signed-in account for this model route.');
     try {
       if (await mgmt.verifyModel(account.name, e.id)) return { ok: true };
-      // Older CPA has no pinned verify. Use the existing one-token wire probe only
-      // when a unique prefix (or the sole account) prevents cross-account routing.
-      // Only the proven wires: the Anthropic Messages one for Claude, OpenAI chat completions for Codex and API-key OpenAI.
-      const wire = e.vendor === 'claude' ? 'anthropic' : ['codex-free', 'codex-plus', 'codex-pro', 'codex-team', 'openai'].includes(e.vendor) ? 'openai' : undefined;
-      if (!wire) throw new HttpError(409, `This CLIProxyAPI cannot pin a probe for the ${e.vendor} route. Update it to version 8.0.64 or newer.`);
-      const prefix = this.prefixOf(account);
-      const unique = prefix && this.raw.filter((c) => !c.disabled && this.prefixOf(c) === prefix).length === 1;
-      if (!unique && this.raw.filter((c) => !c.disabled).length !== 1) throw new HttpError(409, 'This CLIProxyAPI needs a unique account prefix for a safe model probe.');
-      if (!this.root || !this.clientKey()) throw new HttpError(409, 'No account inference path is available.');
-      const result = await probeModel({ type: wire, baseUrl: `${this.root}/v1`, apiKey: this.clientKey(), model: unique ? `${prefix}/${e.id}` : e.id });
-      if (!result.ok) throw new Error('probe failed');
-      return { ok: true };
+      throw new HttpError(409, 'Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
     } catch (err) {
       if (err instanceof HttpError) throw err;
       // Provider responses can echo credentials: expose no upstream body.
@@ -1536,9 +1531,8 @@ export class CliproxyManager {
       const e = validateModelExtra(value, this.extraTemplates());
       await this.catalogRun;
       const previous = readModelExtras(this.files.dir);
-      const extras = previous.filter((x) => x.vendor !== e.vendor || x.id !== e.id);
-      // Upstream owns any section/id it already publishes.
-      if (!this.catalog.base?.[e.vendor]?.some((m) => m.id === e.id)) extras.push(e);
+      this.rejectKnownModel(e.id);
+      const extras = [...previous, e];
       writeModelExtras(this.files.dir, extras);
       try {
         // No await between the write and this call: it reads the overrides before its first await.
@@ -1610,7 +1604,12 @@ export class CliproxyManager {
       return;
     }
     const extras = this.catalogExtras();
-    const ownerExtras = readModelExtras(this.files.dir);
+    let ownerExtras: SubscriptionModelExtra[] = [];
+    try { ownerExtras = readModelExtras(this.files.dir); }
+    catch {
+      if (strict) throw new HttpError(409, 'Could not read models.extra.json; repair it before saving models.');
+      log.warn('Could not read models.extra.json; syncing plan models without manual extras.');
+    }
     const before = this.catalog.path;
     if (!extras.length && !ownerExtras.length) {
       if (!before) return;

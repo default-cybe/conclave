@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SubscriptionModelExtra, SubscriptionsMode } from '@conclave/core/client';
+import type { SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsMode } from '@conclave/core/client';
 import { api } from '@/lib/api';
 import { useIsMobile } from '@/lib/hooks';
 import { useIsOwner } from '@/lib/people';
@@ -10,17 +10,17 @@ import { ConfirmDialog, Dialog } from '@/components/ui/Overlay';
 import { errText } from './parts';
 
 type Template = Omit<SubscriptionModelExtra, 'like'>;
-type ModelState = { extras: SubscriptionModelExtra[]; templates: Template[] };
+type ModelState = SubscriptionModelExtras;
 const FLAGS = ['vision', 'reasoning'] as const;
 
-export function manualModelErrors(input: SubscriptionModelExtra, templates: Template[], extras: SubscriptionModelExtra[]) {
+export function manualModelErrors(input: SubscriptionModelExtra, templates: Template[], extras: SubscriptionModelExtra[], existingIds: string[]) {
   const errors: Record<string, string> = {};
   if (!/^(?=.{1,128}$)[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)*$/.test(input.id)) errors.id = 'Use 1–128 letters, digits, dots, colons, underscores, dashes or slashes. Each slash-separated segment must start with a letter or digit.';
   if (input.name !== undefined && (!input.name.trim() || input.name.length > 128 || /[\x00-\x1f\x7f]/.test(input.name))) errors.name = 'Use a name with 1–128 characters and no control characters.';
   if (!templates.some((t) => t.vendor === input.vendor)) errors.vendor = 'Choose a provider from the catalog.';
   const template = templates.find((t) => t.vendor === input.vendor && t.id === input.like);
   if (!template) errors.like = 'Choose a model from this provider to copy capabilities from.';
-  if ([...templates, ...extras].some((t) => t.vendor === input.vendor && t.id === input.id)) errors.id = 'This provider already has that model. Choose another id.';
+  if (existingIds.includes(input.id) || [...templates, ...extras].some((t) => t.id === input.id)) errors.id = 'That model id already exists. Choose another id.';
   if (input.contextWindow !== undefined && (!Number.isSafeInteger(input.contextWindow) || input.contextWindow <= 0 || !template?.contextWindow || input.contextWindow > template.contextWindow)) errors.contextWindow = template?.contextWindow ? `Use a whole number from 1 to ${template.contextWindow.toLocaleString('en-US')}.` : 'This template has no known context size. Leave it empty.';
   if (template && FLAGS.some((flag) => input[flag] && !template[flag])) errors.flags = 'Capabilities cannot exceed the copied model.';
   return errors;
@@ -49,7 +49,7 @@ function ManualModelList({ onChange }: { onChange: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-fg">Models added by hand</p>
-          <p className="mt-1 text-[12px] text-fg-3 phone:text-[13px]">For catalog gaps. Copy capabilities, probe the route, then save. Defaults stay unchanged.</p>
+          <p className="mt-1 text-[12px] text-fg-3 phone:text-[13px]">For catalog gaps. Copy capabilities, then save. Save checks the model before saving. Defaults stay unchanged.</p>
         </div>
         <Button variant="outline" size={size} disabled={!state?.templates.length} onClick={() => setOpen(true)}>Add model by hand</Button>
       </div>
@@ -79,30 +79,26 @@ function ManualModelList({ onChange }: { onChange: () => void }) {
 export function ManualModelForm({ state, onClose, onSaved }: { state: ModelState; onClose: () => void; onSaved: (s: ModelState) => void }) {
   const [input, setInput] = useState<SubscriptionModelExtra>({ id: '', vendor: '', like: '' });
   const [context, setContext] = useState('');
-  const [probed, setProbed] = useState(false);
-  const [busy, setBusy] = useState<'probe' | 'save'>();
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const size = useIsMobile() ? 'touch' : 'md';
   const template = state.templates.find((t) => t.vendor === input.vendor && t.id === input.like);
   const value = { ...input, ...(context.trim() ? { contextWindow: /^\d+$/.test(context.trim()) ? Number(context) : NaN } : {}) };
-  const errors = manualModelErrors(value, state.templates, state.extras);
+  const errors = manualModelErrors(value, state.templates, state.extras, state.existingIds);
   const valid = !Object.keys(errors).length;
-  const change = (patch: Partial<SubscriptionModelExtra>) => { setInput((i) => ({ ...i, ...patch })); setProbed(false); setError(''); };
-  const run = async (action: 'probe' | 'save') => {
-    if (busy || !valid || (action === 'save' && !probed)) return;
-    setBusy(action);
+  const change = (patch: Partial<SubscriptionModelExtra>) => { setInput((i) => ({ ...i, ...patch })); setError(''); };
+  const save = async () => {
+    if (busy || !valid) return;
+    setBusy(true);
     setError('');
-    try {
-      if (action === 'probe') { await api().probeSubscriptionModel(value); setProbed(true); }
-      else onSaved(await api().addSubscriptionModel(value));
-    } catch (e) { setProbed(false); setError(errText(e)); }
-    finally { setBusy(undefined); }
+    try { onSaved(await api().addSubscriptionModel(value)); }
+    catch (e) { setError(errText(e)); }
+    finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={() => { if (!busy) onClose(); }} title="Add model by hand" description="Fill a catalog gap without changing your defaults. Capabilities can only match or restrict the copied model." width={560} footerRule footer={<>
       <Button variant="quiet" size={size} disabled={!!busy} onClick={onClose}>Cancel</Button>
-      <Button variant="outline" size={size} disabled={!valid || !!busy} busy={busy === 'probe' ? 'Probing' : false} onClick={() => void run('probe')}>Probe</Button>
-      <Button variant="solid" size={size} disabled={!valid || !probed || !!busy} busy={busy === 'save' ? 'Saving' : false} onClick={() => void run('save')}>Save</Button>
+      <Button variant="solid" size={size} disabled={!valid || busy} busy={busy ? 'Checking and saving' : false} onClick={() => void save()}>Save</Button>
     </>}>
       <fieldset disabled={!!busy} className="min-w-0 space-y-4 pt-3">
         <Field label="Model id" help="Use the exact upstream id, not a model-picker prefix." error={input.id ? errors.id : undefined}>
@@ -120,7 +116,7 @@ export function ManualModelForm({ state, onClose, onSaved }: { state: ModelState
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Display name" optional error={errors.name}><Input value={input.name ?? ''} placeholder="Upstream model name" onChange={(e) => change({ name: e.target.value || undefined })} /></Field>
           <Field label="Context size" optional error={errors.contextWindow} help={template?.contextWindow ? `Default ${template.contextWindow.toLocaleString('en-US')} tokens. You can lower it.` : 'Uses the copied model’s context size.'}>
-            <Input mono inputMode="numeric" value={context} disabled={!template?.contextWindow} placeholder={template?.contextWindow?.toString() ?? 'From template'} onChange={(e) => { setContext(e.target.value); setProbed(false); setError(''); }} />
+            <Input mono inputMode="numeric" value={context} disabled={!template?.contextWindow} placeholder={template?.contextWindow?.toString() ?? 'From template'} onChange={(e) => { setContext(e.target.value); setError(''); }} />
           </Field>
         </div>
         <div>
@@ -129,7 +125,7 @@ export function ManualModelForm({ state, onClose, onSaved }: { state: ModelState
           <p className="mt-1 text-[12px] text-fg-3">Unavailable capabilities cannot be enabled. Tool support follows the template.</p>
         </div>
       </fieldset>
-      <p role={error ? 'alert' : 'status'} className={`mt-4 text-[13px] ${error ? 'text-fault' : probed ? 'text-ok' : 'text-fg-3'}`}>{error || (probed ? 'Probe passed. This exact entry is ready to save.' : 'Probe the model before saving. Any change needs a new probe.')}</p>
+      <p role={error ? 'alert' : 'status'} className={`mt-4 text-[13px] ${error ? 'text-fault' : 'text-fg-3'}`}>{error || 'Save checks the model before saving. If the check fails, nothing is saved.'}</p>
     </Dialog>
   );
 }

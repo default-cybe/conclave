@@ -468,7 +468,7 @@ export class Management {
   async verifyModel(name: string, model: string): Promise<boolean> {
     if (await this.detect() !== 'v8') return false;
     const r = await this.call<Record<string, unknown>>('POST', '/v8/management/credentials/verify', { name, model }, undefined, 30_000);
-    // Only a missing route permits the existing direct inference fallback.
+    // A missing route requires a CPA update; an account failure must still fail the probe.
     if (r.status === 404 && !r.data.error) return false;
     if (r.status !== 200 || r.data.status !== 'ok' || r.data.verified !== true) throw new ManagementError('Model probe failed on the selected account.', r.status >= 400 ? r.status : 502);
     return true;

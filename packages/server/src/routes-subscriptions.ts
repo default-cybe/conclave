@@ -33,7 +33,6 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
 
   // Owner-only in route-policy.ts; never route these through member plans.
   app.get('/api/subscriptions/models/extra', (c) => c.json(cliproxy.modelExtras()));
-  app.post('/api/subscriptions/models/extra/probe', async (c) => c.json(await cliproxy.probeModelExtra(await readJson(c))));
   app.post('/api/subscriptions/models/extra', async (c) => c.json(await cliproxy.addModelExtra(await readJson(c))));
   app.delete('/api/subscriptions/models/extra/:vendor/:id', async (c) => c.json(await cliproxy.removeModelExtra(c.req.param('vendor'), c.req.param('id'))));
 

@@ -2522,7 +2522,6 @@ export class ConclaveClient {
   // ----- subscriptions: CLIProxyAPI sign-in, Settings > Models > Subscriptions -----
   subscriptions = () => this.request<SubscriptionsStatus>('GET', '/api/subscriptions');
   subscriptionModelExtras = () => this.request<SubscriptionModelExtras>('GET', '/api/subscriptions/models/extra');
-  probeSubscriptionModel = (input: SubscriptionModelExtra) => this.request<{ ok: true }>('POST', '/api/subscriptions/models/extra/probe', input);
   addSubscriptionModel = (input: SubscriptionModelExtra) => this.request<SubscriptionModelExtras>('POST', '/api/subscriptions/models/extra', input);
   removeSubscriptionModel = (vendor: string, id: string) => this.request<SubscriptionModelExtras>('DELETE', `/api/subscriptions/models/extra/${encodeURIComponent(vendor)}/${encodeURIComponent(id)}`);
   /** Turn it off, run the built-in one, or use one you run (url and key). */

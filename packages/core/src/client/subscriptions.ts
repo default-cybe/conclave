@@ -21,6 +21,7 @@ export interface SubscriptionModelExtra {
 
 export interface SubscriptionModelExtras {
   extras: SubscriptionModelExtra[];
+  existingIds: string[];
   templates: Array<Omit<SubscriptionModelExtra, 'like'>>;
 }
 
