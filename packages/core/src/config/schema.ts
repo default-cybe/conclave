@@ -215,6 +215,8 @@ export interface CliproxyConfig {
   binary?: string;
   /** builtin: listen on this port of 127.0.0.1. Default: a free port, kept across restarts when it stays free. */
   port?: number;
+  /** Use a saved ChatGPT reset by itself when every ChatGPT plan is blocked 2 hours or more (accounts/resets.ts). Default on; false: only when the owner asks. */
+  autoResets?: boolean;
 }
 
 export interface ModelOverride {

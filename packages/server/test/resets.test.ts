@@ -4,7 +4,9 @@
  * rule on a fake clock, stale reads blocking auto, and the answer codes.
  */
 import { describe, expect, test } from 'bun:test';
-import { AUTO_MIN_BLOCK_MS, AUTO_STALE_MS, REDEEM_TTL_MS, autoPick, availableResets, consumeCode, parseResetCredits, redeemFor, type AutoInput } from '@conclave/core/accounts/resets.ts';
+import type { AccountDto } from '@conclave/core/client/accounts.ts';
+import type { LimitWindow } from '@conclave/core/types.ts';
+import { autoInputs, AUTO_MIN_BLOCK_MS, AUTO_STALE_MS, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type AutoInput } from '@conclave/core/accounts/resets.ts';
 import { Management, USAGE_CALLS, assertAllowedCall, resetConsumeBody } from '../src/cliproxy/management';
 
 const UUID = '0b8f1c1e-6d2a-4f7b-9a43-2c5e8d1f0a77';
@@ -50,12 +52,20 @@ describe('the consume body allowlist', () => {
 
 describe('the redeem id', () => {
   const uuid = () => '11111111-2222-4333-8444-555555555555';
-  test('a retry of the same credit reuses the saved id; another credit or an old one gets a new id', () => {
+  test('a retry reuses the pending id and credit; with nothing pending a new id', () => {
     const saved = { id: UUID, creditId: 'c1', at: 1_000 };
     expect(redeemFor(saved, 'c1', 2_000, uuid)).toEqual({ entry: saved, reused: true });
-    expect(redeemFor(saved, 'c2', 2_000, uuid).reused).toBe(false);
-    expect(redeemFor(saved, 'c1', 1_000 + REDEEM_TTL_MS, uuid)).toEqual({ entry: { id: uuid(), creditId: 'c1', at: 1_000 + REDEEM_TTL_MS }, reused: false });
-    expect(redeemFor(undefined, 'c1', 0, uuid).reused).toBe(false);
+    expect(redeemFor(undefined, 'c1', 0, uuid)).toEqual({ entry: { id: uuid(), creditId: 'c1', at: 0 }, reused: false });
+  });
+
+  test('pending clears only on a fresh read with no full window', () => {
+    const p = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true };
+    expect(pendingSettled(p, [{ usedPercent: 0, observedAt: 2_000 }, { usedPercent: 10, observedAt: 2_000 }])).toBe(true);
+    // not full when sent: a read under 100% proves nothing
+    expect(pendingSettled({ ...p, wasFull: undefined }, [{ usedPercent: 0, observedAt: 2_000 }])).toBe(false);
+    expect(pendingSettled(p, [{ usedPercent: 100, observedAt: 2_000 }])).toBe(false);
+    expect(pendingSettled(p, [{ usedPercent: 0, observedAt: 900 }])).toBe(false);
+    expect(pendingSettled(p, [])).toBe(false);
   });
 });
 
@@ -78,7 +88,7 @@ describe('the auto rule', () => {
     expect(autoPick([plan({ observedAt: now - AUTO_STALE_MS - 1 })], now).why).toContain('stale');
     expect(autoPick([plan({ observedAt: undefined })], now).pick).toBeUndefined();
     expect(autoPick([plan()], now, now - 60_000).pick).toBeUndefined();
-    expect(autoPick([plan()], now, now - 120_000).pick).toBeDefined();
+    expect(autoPick([plan()], now, now - AUTO_STALE_MS).pick).toBeDefined();
   });
 
   test('the longest block with a credit, and its credit that expires first', () => {
@@ -88,6 +98,37 @@ describe('the auto rule', () => {
     ).pick;
     expect(pick).toEqual({ id: 'long', creditId: 'soon' });
     expect(autoPick([plan({ credits: [] })], now).why).toBe('no saved reset');
+  });
+});
+
+describe('review fixes', () => {
+  const now = 10_000_000_000;
+  const uuid = () => '11111111-2222-4333-8444-555555555555';
+  const fullWeek = (over: Partial<LimitWindow> = {}): LimitWindow => ({ name: '7d', usedPercent: 100, resetsAt: now + 48 * 3600_000, source: 'oauth', observedAt: now - 60_000, ...over });
+  const acct = (p: Partial<AccountDto> = {}): AccountDto =>
+    ({ id: 'a', label: 'a', vendor: 'openai', vendorName: 'ChatGPT', kind: 'subscription', credential: 'a.json', enabled: true, state: 'limited', until: now + 48 * 3600_000, observedAt: now - 60_000, windows: [fullWeek()], models: [], saved: true, resets: { how: 'api', available: 1, credits: [{ id: 'c1' }] }, ...p }) as AccountDto;
+
+  test('a pending attempt is resent unchanged, even when the list no longer has its credit and a day went by', () => {
+    const pending = { id: UUID, creditId: 'c1', at: now };
+    expect(redeemFor(pending, 'c2', now + 2 * 86_400_000, uuid)).toEqual({ entry: pending, reused: true });
+  });
+
+  test('a block the hub guessed from a 429 (no full window from the usage read) never spends a reset', () => {
+    expect(autoPick(autoInputs([acct({ windows: [{ ...fullWeek(), usedPercent: 40 }] })], ['a.json'], {}), now).pick).toBeUndefined();
+    expect(autoPick(autoInputs([acct({ windows: [fullWeek({ source: 'headers' })] })], ['a.json'], {}), now).pick).toBeUndefined();
+    expect(autoPick(autoInputs([acct()], ['a.json'], {}), now).pick).toEqual({ id: 'a', creditId: 'c1' });
+  });
+
+  test('an enabled plan CLIProxyAPI does not list counts as unknown: no auto', () => {
+    expect(autoPick(autoInputs([acct(), acct({ id: 'b', credential: 'b.json' })], ['a.json'], {}), now).pick).toBeUndefined();
+  });
+
+  test('a plan with a pending attempt is never picked by auto', () => {
+    expect(autoPick(autoInputs([acct()], ['a.json'], { 'a.json': { id: UUID, creditId: 'c1', at: now } }), now).pick).toBeUndefined();
+  });
+
+  test('after an auto use, none again within 15 minutes even with a newer read', () => {
+    expect(autoPick(autoInputs([acct({ observedAt: now - 1000, windows: [fullWeek({ observedAt: now - 1000 })] })], ['a.json'], {}), now, now - 60_000).pick).toBeUndefined();
   });
 });
 

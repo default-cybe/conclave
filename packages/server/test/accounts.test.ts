@@ -344,7 +344,8 @@ describe('accounts on the hub', () => {
     // the fake answers 599: unexpected, so the ChatGPT page is the way
     const failed = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
     expect(failed.status).toBe(200);
-    expect(failed.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'link', link: 'https://chatgpt.com/codex/settings/usage', last: { code: 'failed' } });
+    // no clear answer: pending, so Use resends it ("Checking the last reset"), and the error offers the ChatGPT page
+    expect(failed.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'api', pending: true, link: 'https://chatgpt.com/codex/settings/usage', error: expect.stringContaining('ChatGPT usage page'), last: { code: 'failed' } });
     await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
     // the ChatGPT answer was lost both times: the same redeem id went twice, and nothing else is in the body
     write(file, { ...read(file), reset_code: 'already_redeemed' });
@@ -363,6 +364,59 @@ describe('accounts on the hub', () => {
     expect((await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'x"}' } })).status).toBe(400);
     expect((await api('/api/accounts/claude-one%40example.test/reset', { method: 'POST', json: {} })).status).toBe(400);
     const { reset_code: _, ...rest } = read(file);
+    write(file, rest);
+  });
+
+  test('a use that timed out after ChatGPT spent it: the list then shows only c2, and the retry resends c1 with the same redeem id', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    const before = consumes().length;
+    write(file, { ...read(file), reset_credits: ['c1', 'c2'], reset_lost: true });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.credits?.length === 2, 8000, 'the list of two');
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'c1' } });
+    // ChatGPT spent c1; the fresh list has c2 only
+    const after = await until(async () => {
+      const r = (await status()).accounts.find((a) => a.id === id)?.resets;
+      return r?.credits?.length === 1 ? r : undefined;
+    }, 8000, 'the list without c1');
+    expect(after).toMatchObject({ pending: true, credits: [{ id: 'c2' }] });
+    // the owner presses "Checking the last reset": the UI names c2, the hub resends c1 and the same id
+    write(file, { ...read(file), reset_lost: false, reset_code: 'already_redeemed' });
+    const ok = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'c2' } });
+    const sent = consumes().slice(before).map((c) => JSON.parse(c.data));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0].credit_id).toBe('c1');
+    expect(read(file).reset_credits).toEqual(['c2']);
+    expect(ok.body.accounts.find((a: { id: string }) => a.id === id).resets.pending).toBeUndefined();
+    const { reset_code: _a, reset_lost: _b, reset_credits: _c, ...rest } = read(file);
+    write(file, rest);
+  });
+
+  test('auto: the owner switch off spends nothing; on, a plan full for 3 days spends one by itself, with an audit line', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    const full = { rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_after_seconds: 3 * 86_400 } } };
+    expect((await status()).accounts.find((a) => a.id === id)?.resets?.auto).toBe(true);
+    expect((await api('/api/config', { method: 'PATCH', json: { models: { cliproxy: { autoResets: false } } } })).status).toBe(200);
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.auto === false, 4000, 'the switch off');
+    write(file, { ...read(file), usage: full, reset_credits: ['c9'], reset_code: 'reset' });
+    const before = consumes().length;
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.state === 'limited', 8000, 'the plan full');
+    await Bun.sleep(400);
+    expect(consumes().length).toBe(before);
+    // on: the next read spends one
+    await api('/api/config', { method: 'PATCH', json: { models: { cliproxy: { autoResets: true } } } });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => consumes().length > before, 8000, 'the auto use');
+    expect(JSON.parse(consumes().at(-1)!.data).credit_id).toBe('c9');
+    await until(() => hub.engine.repos.audit.list({ limit: 50 }).some((a) => a.action === 'accounts.reset' && a.detail.includes('used by itself')), 4000, 'the audit line');
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.last?.auto === true, 4000, 'last by itself');
+    const { reset_code: _a, reset_credits: _c, usage: _u, ...rest } = read(file);
     write(file, rest);
   });
 

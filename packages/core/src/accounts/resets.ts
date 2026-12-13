@@ -11,6 +11,7 @@
  * read again before any other (autoPick).
  */
 import type { AccountDto, ResetCredit } from '../client/accounts';
+import type { LimitWindow } from '../types';
 
 /** Where the owner uses a reset by hand. Claude: support.claude.com/en/articles/17007452 ("Reset for free" in Settings > Usage). */
 export const RESET_LINKS = {
@@ -25,8 +26,6 @@ export const CHATGPT_RESET_WARNING = 'Using a full saved reset refreshes your 5-
 export const AUTO_MIN_BLOCK_MS = 2 * 3_600_000;
 /** Usage read longer ago than this is stale and never counts for auto. */
 export const AUTO_STALE_MS = 15 * 60_000;
-/** A redeem id older than this is not reused: that attempt is over either way. */
-export const REDEEM_TTL_MS = 24 * 3_600_000;
 
 export type ConsumeCode = 'reset' | 'nothing_to_reset' | 'no_credit' | 'already_redeemed';
 const CODES: ConsumeCode[] = ['reset', 'nothing_to_reset', 'no_credit', 'already_redeemed'];
@@ -79,16 +78,53 @@ export interface RedeemEntry {
   id: string;
   creditId: string;
   at: number;
+  /** A window was full when it was sent: only then can a later read prove the reset happened. */
+  wasFull?: boolean;
 }
 
-/** The redeem id for this credential and credit: the saved one when it is the same credit and recent, else a new one. */
+/**
+ * The redeem id and credit for the next attempt. A pending one (no confirmed
+ * answer yet) is resent unchanged, whatever credit is asked for now: ChatGPT
+ * may have spent it while the answer was lost, and the list then no longer
+ * shows it. It is dropped only on a confirmed answer or a fresh read that
+ * shows the window reset (pendingSettled).
+ */
 export function redeemFor(saved: RedeemEntry | undefined, creditId: string, now: number, uuid: () => string): { entry: RedeemEntry; reused: boolean } {
-  if (saved && saved.creditId === creditId && REDEEM_ID.test(saved.id) && now - saved.at < REDEEM_TTL_MS) return { entry: saved, reused: true };
+  if (saved && REDEEM_ID.test(saved.id)) return { entry: saved, reused: true };
   return { entry: { id: uuid(), creditId, at: now }, reused: false };
 }
 
-/** What autoPick needs of a ChatGPT plan. */
+/** The plan was full at the attempt, and a fresh read after it shows no full window: the reset went through (or the window reset itself). */
+export function pendingSettled(pending: RedeemEntry, windows: Pick<LimitWindow, 'usedPercent' | 'observedAt'>[]): boolean {
+  return !!pending.wasFull && windows.length > 0 && windows.every((w) => (w.observedAt ?? 0) > pending.at && (w.usedPercent ?? 0) < 100);
+}
+
+/** What autoPick needs of a ChatGPT plan. until: the end of its full usage window, not a block the hub guessed. */
 export type AutoInput = Pick<AccountDto, 'id' | 'enabled' | 'state' | 'until' | 'observedAt'> & { credits?: ResetCredit[] };
+
+/**
+ * autoPick's input from the account list. A plan CLIProxyAPI does not list
+ * now is unknown; a block counts only from a full window the plan's usage
+ * read reported (source oauth), never from a 429 guess (blockedUntil); a plan
+ * with a pending attempt offers no credit.
+ */
+export function autoInputs(accounts: AccountDto[], listed: string[], pending: Record<string, RedeemEntry>): AutoInput[] {
+  return accounts
+    .filter((a) => a.kind === 'subscription' && a.vendor === 'openai')
+    .map((a) => {
+      const full = a.windows.filter((w) => w.source === 'oauth' && (w.usedPercent ?? 0) >= 100 && w.resetsAt);
+      const known = !!a.credential && listed.includes(a.credential);
+      const waiting = !!a.credential && !!pending[a.credential];
+      return {
+        id: a.id,
+        enabled: a.enabled,
+        state: !known ? 'unknown' : full.length ? a.state : a.state === 'limited' ? 'guessed' : a.state,
+        until: full.length ? Math.max(...full.map((w) => w.resetsAt!)) : undefined,
+        observedAt: full.length ? Math.min(...full.map((w) => w.observedAt ?? 0)) : undefined,
+        credits: waiting ? [] : (a.resets?.credits ?? (a.resets?.available ? [{ id: '' }] : [])),
+      } as AutoInput;
+    });
+}
 
 /**
  * The plan and credit to spend by itself, or why not. Every enabled plan
@@ -107,6 +143,8 @@ export function autoPick(plans: AutoInput[], now: number, lastAttempt = 0): { pi
     if (!p.observedAt || now - p.observedAt > AUTO_STALE_MS) return { why: `${p.id} usage is stale` };
     if (p.observedAt <= lastAttempt) return { why: `${p.id} not read since the last attempt` };
   }
+  // one at a time, and a pause after each: a reset ChatGPT confirmed may not show in usage at once
+  if (lastAttempt && now - lastAttempt < AUTO_STALE_MS) return { why: 'a saved reset was used by itself less than 15 minutes ago' };
   const best = on.filter((p) => p.credits?.some((c) => !c.expiresAt || c.expiresAt > now)).sort((a, b) => b.until! - a.until!)[0];
   if (!best) return { why: 'no saved reset' };
   const credit = best.credits!.filter((c) => !c.expiresAt || c.expiresAt > now).sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity))[0];

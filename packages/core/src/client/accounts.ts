@@ -141,6 +141,10 @@ export interface ResetsDto {
   error?: string;
   /** A use is running. */
   busy?: boolean;
+  /** An earlier use has no confirmed answer yet: Use resends it unchanged, auto skips the plan. */
+  pending?: boolean;
+  /** The owner's switch "Use saved ChatGPT resets automatically" (config models.cliproxy.autoResets); absent on a member's hub. */
+  auto?: boolean;
   /** The last use: when, its answer (reset, nothing_to_reset, no_credit, already_redeemed, failed) and whether the hub did it by itself. */
   last?: { at: number; code: string; auto?: boolean };
   /** The warning the approval card shows. */

@@ -74,7 +74,7 @@ const w = (name: string, usedPercent: number, resetsAt: number | undefined, extr
 });
 
 const ZONE = 'America/Los_Angeles';
-/** ?resets=link: the last ChatGPT reset use failed, so its row offers the ChatGPT page. */
+/** ?resets=link: the last ChatGPT reset use failed, so its row offers the ChatGPT page; ?resets=pending: it got no clear answer, so Use resends it. */
 const RESETS = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('resets') : null;
 const CLAUDE_RESETS = { how: 'link', link: 'https://claude.ai/settings/usage', note: 'Use Reset for free in Claude Settings > Usage.' } as const;
 const starterOff = (auto: string): StarterDto => ({ enabled: false, start: '07:00', end: '22:30', zone: ZONE, autoModel: auto, state: 'off' });
@@ -206,7 +206,9 @@ function seedList(now: number, span: { start: number; end: number }, tue: number
           { id: 'rlrc_mock_1', title: 'Full reset', expiresAt: now + 5 * D },
           { id: 'rlrc_mock_2', title: 'Full reset', expiresAt: now + 19 * D },
         ],
-        ...(RESETS === 'link' ? { error: 'ChatGPT answered 500. Use it on the ChatGPT usage page.', last: { at: now - 3 * MIN, code: 'failed' } } : {}),
+        auto: true,
+        ...(RESETS === 'link' || RESETS === 'pending' ? { error: 'ChatGPT answered 500. Use it on the ChatGPT usage page.', last: { at: now - 3 * MIN, code: 'failed' } } : {}),
+        ...(RESETS === 'pending' ? { pending: true } : {}),
         warning: 'Using a full saved reset refreshes your 5-hour and weekly Codex usage windows and changes your weekly reset date.',
       },
     },

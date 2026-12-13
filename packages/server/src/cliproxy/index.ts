@@ -55,7 +55,7 @@ import { mapClaudeOAuthUsage, mapClaudeProfile } from '@conclave/core/usage/read
 import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
-import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoPick, availableResets, consumeCode, parseResetCredits, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
+import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
 import type { ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
@@ -450,6 +450,12 @@ export class CliproxyManager {
     return this.engine.config.get().models?.cliproxy ?? {};
   }
 
+  /** The config that decides what runs: the reset switch restarts nothing. */
+  private runCfg(): CliproxyConfig {
+    const { autoResets: _, ...rest } = this.cfg();
+    return rest;
+  }
+
   mode(): SubscriptionsMode {
     const m = this.cfg().mode;
     return m && MODES.includes(m) ? m : 'off';
@@ -555,7 +561,9 @@ export class CliproxyManager {
     this.configQueued = true;
     queueMicrotask(() => {
       this.configQueued = false;
-      if (JSON.stringify(this.cfg()) !== this.applied) this.reconcile();
+      if (JSON.stringify(this.runCfg()) !== this.applied) this.reconcile();
+      // the reset switch changes only what the rows say
+      else this.feedAccounts();
     });
   }
 
@@ -563,7 +571,7 @@ export class CliproxyManager {
   private reconcile(fromRoute = false): Promise<void> | undefined {
     if (!this.attached || this.closing) return;
     const cfg = this.cfg();
-    const key = JSON.stringify(cfg);
+    const key = JSON.stringify(this.runCfg());
     const before = this.applied ? (JSON.parse(this.applied) as CliproxyConfig) : undefined;
     const mode = this.mode();
     const changed = this.appliedMode !== undefined && this.appliedMode !== mode;
@@ -1258,7 +1266,7 @@ export class CliproxyManager {
         ...(daybreakOf(s).length ? { daybreak: daybreakOf(s) } : {}),
         ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
         ...(c.signalsAt || s?.windows.length ? { observedAt: Math.max(c.signalsAt ?? 0, ...(s?.windows ?? []).map((w) => w.observedAt ?? 0)) } : {}),
-        ...(this.resetsOf(c.provider, s) ? { resets: this.resetsOf(c.provider, s) } : {}),
+        ...(this.resetsOf(c.provider, s) ? { resets: this.resetsOf(c.provider, s, c.name) } : {}),
       };
     });
     this.accountService.setCliproxy({ provider: PROVIDER_ID, credentials, management: !!this.mgmt && this.state !== 'error', ...(this.credAt ? { refreshedAt: this.credAt } : {}) });
@@ -1373,6 +1381,7 @@ export class CliproxyManager {
           windows.push(...mapAntigravityQuota(answers));
         }
         s.windows = windows.map((w) => annotateWindow(w, { source: 'oauth', observedAt: at }));
+        if (kind === 'codex-usage') this.settlePending(c.name, s.windows);
         if (kind !== 'claude-usage') s.plan = (mapped as { plan?: string }).plan ?? s.plan;
         s.backoff = 0;
         s.usageError = undefined;
@@ -1417,13 +1426,28 @@ export class CliproxyManager {
     if (parsed) r.credits = parsed.credits;
   }
 
+  /** Attempts with no confirmed answer yet, by credential (kv, so a restart keeps them). */
+  private pendingResets(): Record<string, RedeemEntry> {
+    return this.engine.repos.kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+  }
+
+  /** A fresh read with no full window after a pending attempt: it went through (or the window reset), so the next use is a new one. */
+  private settlePending(name: string, windows: LimitWindow[]): void {
+    const all = this.pendingResets();
+    if (!all[name] || !pendingSettled(all[name], windows)) return;
+    delete all[name];
+    this.engine.repos.kv.set(KV_REDEEM, all);
+  }
+
   /** What a plan's row says about saved resets. */
-  private resetsOf(provider: string, s: CredState | undefined): ResetsDto | undefined {
+  private resetsOf(provider: string, s: CredState | undefined, name?: string): ResetsDto | undefined {
     if (provider === 'claude' || provider === 'anthropic') return { how: 'link', link: RESET_LINKS.claude, note: 'Use Reset for free in Claude Settings > Usage.' };
     if (provider === 'antigravity') return { how: 'none', note: 'Use saved resets in the Antigravity app.' };
     if (provider !== 'codex') return undefined;
     const r = s?.resets;
-    const api = this.mgmt?.apiVersion === 'v8' && !r?.error;
+    const pending = !!name && !!this.pendingResets()[name];
+    // a pending attempt stays usable here: the retry resends it unchanged
+    const api = this.mgmt?.apiVersion === 'v8' && (!r?.error || pending);
     return {
       how: api ? 'api' : 'link',
       link: RESET_LINKS.chatgpt,
@@ -1432,6 +1456,9 @@ export class CliproxyManager {
       ...(r?.error ? { error: r.error } : {}),
       ...(this.resetRun ? { busy: true } : {}),
       ...(r?.last ? { last: r.last } : {}),
+      ...(pending ? { pending: true } : {}),
+      // the owner's switch; a member's hub never uses one by itself
+      ...(this.opts.binaryHome ? {} : { auto: this.cfg().autoResets !== false }),
       warning: CHATGPT_RESET_WARNING,
     };
   }
@@ -1465,11 +1492,14 @@ export class CliproxyManager {
   private async consume(mgmt: Management, c: RawCredential, id: string, creditId: string | undefined, opts: { auto?: boolean; actor?: string }): Promise<string> {
     const s = this.cred(c.name);
     const r = (s.resets ??= {});
-    if (creditId && r.credits && !r.credits.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
-    const credit = creditId ?? r.credits?.[0]?.id;
     const kv = this.engine.repos.kv;
     const saved = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
-    const { entry, reused } = redeemFor(saved[c.name], credit ?? '', Date.now(), randomUUID);
+    // a pending attempt goes again unchanged: its credit may be spent and gone from the list
+    if (!saved[c.name] && creditId && r.credits && !r.credits.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
+    const fresh = redeemFor(saved[c.name], creditId ?? r.credits?.[0]?.id ?? '', Date.now(), randomUUID);
+    const { reused } = fresh;
+    const entry = reused ? fresh.entry : { ...fresh.entry, ...(s.windows.some((w) => (w.usedPercent ?? 0) >= 100) ? { wasFull: true } : {}) };
+    const credit = entry.creditId || undefined;
     kv.set(KV_REDEEM, { ...saved, [c.name]: entry });
     let code: string | undefined;
     let why = '';
@@ -1511,16 +1541,11 @@ export class CliproxyManager {
    * owner's hub only: a member's plans are theirs to decide.
    */
   private async autoReset(now = Date.now()): Promise<void> {
-    if (this.opts.binaryHome || this.resetRun || this.closing || !this.mgmt) return;
-    const plans = this.accountService
-      .status()
-      .accounts.filter((a) => a.kind === 'subscription' && a.vendor === 'openai' && this.raw.some((c) => c.name === a.credential && c.provider === 'codex'));
+    if (this.opts.binaryHome || this.resetRun || this.closing || !this.mgmt || this.cfg().autoResets === false) return;
+    const listed = this.raw.filter((c) => c.provider === 'codex').map((c) => c.name);
+    const plans = autoInputs(this.accountService.status().accounts, listed, this.pendingResets());
     if (!plans.length) return;
-    const { pick, why } = autoPick(
-      plans.map((a) => ({ id: a.id, enabled: a.enabled, state: a.state, until: a.until, observedAt: a.observedAt, credits: a.resets?.credits ?? (a.resets?.available ? [{ id: '' }] : []) })),
-      now,
-      this.autoAt,
-    );
+    const { pick, why } = autoPick(plans, now, this.autoAt);
     if (!pick) return void log.debug(`saved reset not used by itself: ${why}`);
     this.autoAt = now;
     await this.useReset(pick.id, pick.creditId || undefined, { auto: true }).catch((err) => log.warn(`saved reset by itself: ${(err as Error).message}`));

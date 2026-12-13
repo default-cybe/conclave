@@ -144,6 +144,10 @@ interface Account {
   refuse_models?: string[];
   /** ChatGPT saved resets: the consume answer's code. Unset: consume falls to the 599 below. */
   reset_code?: string;
+  /** ChatGPT saved resets the plan holds: wham/usage counts them, the list lists them, a consume spends one. */
+  reset_credits?: string[];
+  /** The consume spends its credit, then the answer is lost (599): a timeout after ChatGPT did it. */
+  reset_lost?: boolean;
 }
 
 const USAGE_URLS = {
@@ -452,8 +456,16 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
         return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { currentTier: { id: 'GOOGLE_ONE_AI_PREMIUM' }, paidTier: { id: 'GOOGLE_ONE_AI_PREMIUM', availableCredits: [{ creditType: 'GOOGLE_ONE_AI', creditAmount: '96.5', minimumCreditAmountForUsage: '5' }] } });
       if (body.method === 'POST' && body.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota_daily ? answer(200, a.acct.quota_daily) : answer(404, { error: 'not found' });
       if (body.method === 'POST' && body.url === 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota ? answer(200, a.acct.quota) : answer(404, { error: 'not found' });
+      if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage && a.acct.reset_credits) return answer(200, { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } }, ...(a.acct.usage as object), rate_limit_reset_credits: { available_count: a.acct.reset_credits.length } });
       if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage) return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } } });
-      if (body.method === 'POST' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume' && a.acct.reset_code) return answer(200, { code: a.acct.reset_code, windows_reset: 2 });
+      if (body.method === 'GET' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits') return answer(200, { available_count: a.acct.reset_credits?.length ?? 0, credits: (a.acct.reset_credits ?? []).map((id) => ({ id, status: 'available' })) });
+      if (body.method === 'POST' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume' && (a.acct.reset_code || a.acct.reset_lost)) {
+        // spend the named credit (or the first); a reset plan reads 0% after
+        const want = (JSON.parse(body.data ?? '{}') as { credit_id?: string }).credit_id;
+        const left = (a.acct.reset_credits ?? []).filter((id, i) => (want ? id !== want : i !== 0));
+        writeAccount(a.name, { ...a.acct, reset_credits: left, ...(a.acct.reset_code === 'reset' ? { usage: undefined } : {}) });
+        return a.acct.reset_lost ? answer(599, { error: 'lost' }) : answer(200, { code: a.acct.reset_code, windows_reset: 2 });
+      }
       return answer(599, { error: 'the fake answers only the usage addresses' });
     }
     if (p === '/config/models/catalog') {
