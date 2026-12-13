@@ -49,6 +49,8 @@ export interface KeySpace {
   slot(id: string, i: number): string;
   /** The kv key of the labels and marks. */
   meta(id: string): string;
+  /** What owns a list, in refusals: "engine", "provider". */
+  noun: string;
 }
 
 export interface PoolMeta {
@@ -61,10 +63,14 @@ export const MAX_KEYS = 20;
 export const COOLOFF_MS = 60_000;
 
 /** A key space of secrets named <prefix><id>, <prefix><id>#2, ... with kv under <metaPrefix><id>. */
-export const keySpace = (prefix: string, metaPrefix: string): KeySpace => ({
+export const keySpace = (prefix: string, metaPrefix: string, noun: string): KeySpace => ({
   slot: (id, i) => (i === 0 ? `${prefix}${id}` : `${prefix}${id}#${i + 1}`),
   meta: (id) => `${metaPrefix}${id}`,
+  noun,
 });
+
+/** A body that says the key itself is bad (Brave's 422 SUBSCRIPTION_TOKEN_INVALID, OpenAI's invalid_api_key). */
+export const INVALID_KEY_RE = /invalid[^.]{0,30}(api[ _-]?key|token|subscription|credential)|(api[ _-]?key|token)[^.]{0,30}(invalid|not valid|revoked|unknown)|unauthori[sz]ed|invalid_api_key|authentication failed/i;
 
 /** A short hash that names a key in kv and logs without giving it away. */
 export const keyFingerprint = (key: string) => createHash('sha256').update(key).digest('hex').slice(0, 16);
@@ -102,7 +108,8 @@ export function writeMeta(space: KeySpace, meta: KeyMetaStore, id: string, m: Po
 /** A mark that still holds now; an ended one reads as working. */
 export function liveMark(mark: KeyMark | undefined, now = Date.now()): KeyMark | undefined {
   if (!mark) return undefined;
-  if (mark.status === 'rejected') return mark;
+  // a rejected mark with no end (web search) lasts until the key is replaced
+  if (mark.status === 'rejected' && !mark.until) return mark;
   return mark.until && mark.until > now ? mark : undefined;
 }
 
@@ -162,12 +169,12 @@ export function editKeys(space: KeySpace, slots: SecretSlots, meta: KeyMetaStore
   const keys = readKeys(space, slots, id);
   const m = readMeta(space, meta, id);
   const at = (i: number) => {
-    if (!Number.isInteger(i) || i < 0 || i >= keys.length) throw new KeyListError(`There is no key ${i + 1}; this list has ${keys.length}.`);
+    if (!Number.isInteger(i) || i < 0 || i >= keys.length) throw new KeyListError(`There is no key ${i + 1}; this ${space.noun} has ${keys.length}.`);
     return i;
   };
   if ('add' in op) {
     if (keys.includes(op.add)) throw new KeyListError('That key is already in the list.');
-    if (keys.length >= MAX_KEYS) throw new KeyListError(`A list takes up to ${MAX_KEYS} keys.`);
+    if (keys.length >= MAX_KEYS) throw new KeyListError(`${/^[aeiou]/.test(space.noun) ? 'An' : 'A'} ${space.noun} takes up to ${MAX_KEYS} keys.`);
     keys.push(op.add);
     setLabel(m, op.add, checkedLabel(op.label));
   } else if ('replace' in op) {

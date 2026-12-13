@@ -16,7 +16,7 @@ import { COOLOFF_MS, nextUtcDay, type KeyEdit, type KeyMark, type KeyMetaStore, 
 export { checkedLabel, COOLOFF_MS, keyFingerprint, keyLast4, KeyListError, liveMark, MAX_KEYS, memoryMeta, nextUtcDay } from '../providers/key-pool';
 export type { KeyMark, KeyMetaStore, KeyStatus, PoolKey, SecretSlots, KeyPool as SearchKeyPool } from '../providers/key-pool';
 
-const SEARCH = pool.keySpace('search.', 'search.keys.');
+const SEARCH = pool.keySpace('search.', 'search.keys.', 'engine');
 
 /** The secret name of an engine's key at 0-based position i. */
 export const keySlotName = SEARCH.slot;
@@ -54,7 +54,7 @@ export function resetFrom(headers: Headers | undefined, pick: 'min' | 'max', now
   return pick === 'min' ? Math.min(...future) : Math.max(...future);
 }
 
-const INVALID = /invalid[^.]{0,30}(api[ _-]?key|token|subscription|credential)|(api[ _-]?key|token)[^.]{0,30}(invalid|not valid|revoked|unknown)|unauthori[sz]ed|invalid_api_key|authentication failed/i;
+const INVALID = pool.INVALID_KEY_RE;
 const CREDIT = /credit|quota|limit exceeded|exceeded your|insufficient|balance|billing|payment|usage limit|monthly|limit reached|top.?up|run out/i;
 
 /** Brave's quota is spent: its body counts past the limit, or the last (monthly) window of X-RateLimit-Remaining is 0. */

@@ -7,11 +7,16 @@
  * When every key is down the last error goes up as it was, so the account
  * order and paid fallback see what they always saw.
  */
-import { COOLOFF_MS, editKeys, keyLast4, KeyListError, keyPool, keySpace, nextUtcDay, type KeyMark, type KeyMetaStore, type KeyPool, type SecretSlots } from './key-pool';
+import { COOLOFF_MS, editKeys, INVALID_KEY_RE, keyLast4, KeyListError, keyPool, keySpace, nextUtcDay, readKeys, type KeyMark, type KeyMetaStore, type KeyPool, type SecretSlots } from './key-pool';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from './types';
 
 /** Provider keys: secrets.json providers <id>, <id>#2 ..., labels and marks in kv provider.keys.<id>. */
-export const PROVIDER_KEYS = keySpace('', 'provider.keys.');
+export const PROVIDER_KEYS = keySpace('', 'provider.keys.', 'provider');
+
+/** A refused key is tried again after this long: the owner may have fixed it at the provider. */
+export const REJECTED_MS = 3_600_000;
+/** A 429's wait is capped here, so a far-off reset header cannot park a key for days. */
+export const MAX_COOLOFF_MS = 24 * 3_600_000;
 
 export const providerKeyPool = (slots: SecretSlots, meta: KeyMetaStore) => keyPool(PROVIDER_KEYS, slots, meta);
 
@@ -23,8 +28,8 @@ export interface ProviderKeyDto {
   until?: number;
 }
 
-/** PUT /api/providers/:provider/keys: add a key, replace the one at index, or remove it (key null; no index: all). PATCH: a new order, or a label at index. */
-export type ProviderKeysUpdate = { key: string | null; label?: string; index?: number; add?: boolean } | { order: number[] } | { index: number; label?: string };
+/** PUT /api/providers/:provider/keys: add a key, replace the one at index, or remove it (key null; no index: all). PATCH: a new order, a label at index, or retry: clear the key's mark so the next request tries it. */
+export type ProviderKeysUpdate = { key: string | null; label?: string; index?: number; add?: boolean } | { order: number[] } | { index: number; label?: string } | { index: number; retry: true };
 
 export const providerKeyDtos = (pool: KeyPool, id: string): ProviderKeyDto[] =>
   pool.list(id).map((k) => ({ ...(k.label ? { label: k.label } : {}), last4: keyLast4(k.key), status: k.mark?.status ?? 'working', ...(k.mark?.until ? { until: k.mark.until } : {}) }));
@@ -36,6 +41,11 @@ export function editProviderKeys(slots: SecretSlots, meta: KeyMetaStore, id: str
     return editKeys(PROVIDER_KEYS, slots, meta, id, { order: u.order });
   }
   if (u.index !== undefined && !Number.isInteger(u.index)) throw new KeyListError('index must be a whole number.');
+  if ('retry' in u) {
+    const key = readKeys(PROVIDER_KEYS, slots, id)[u.index];
+    if (key === undefined) throw new KeyListError(`There is no key ${u.index + 1}.`);
+    return keyPool(PROVIDER_KEYS, slots, meta).mark(id, key, undefined);
+  }
   if (u.label !== undefined && typeof u.label !== 'string') throw new KeyListError('label must be text.');
   if (!('key' in u)) return editKeys(PROVIDER_KEYS, slots, meta, id, { relabel: u.index, label: u.label });
   if (u.key !== null && typeof u.key !== 'string') throw new KeyListError('key must be text, or null to remove it.');
@@ -50,9 +60,11 @@ export function editProviderKeys(slots: SecretSlots, meta: KeyMetaStore, id: str
 export function keyMarkFor(err: unknown, now = Date.now()): KeyMark | undefined {
   if (!(err instanceof ProviderError) || err.status === undefined) return undefined;
   const until = (fallback: number) => err.resetAt ?? (err.retryAfterMs !== undefined ? now + err.retryAfterMs : fallback);
-  if (err.kind === 'auth' && (err.status === 401 || err.status === 403) && !err.code) return { status: 'rejected', at: now };
+  // a 403 is often the request's (region, content policy, a model the key may not use): only one that says the key is bad marks it
+  const badKey = err.status === 401 || (err.status === 403 && INVALID_KEY_RE.test(err.body || err.message));
+  if (err.kind === 'auth' && badKey && !err.code) return { status: 'rejected', until: now + REJECTED_MS, at: now };
   if (err.kind === 'quota') return { status: 'credit', until: until(nextUtcDay(now)), at: now };
-  if (err.kind === 'rate_limit' && err.status === 429) return { status: 'cooloff', until: until(now + COOLOFF_MS), at: now };
+  if (err.kind === 'rate_limit' && err.status === 429) return { status: 'cooloff', until: Math.min(until(now + COOLOFF_MS), now + MAX_COOLOFF_MS), at: now };
   return undefined;
 }
 

@@ -10,11 +10,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigStore } from '../../src/config';
-import { KeyListError, memoryMeta } from '../../src/providers/key-pool';
+import { KeyListError, liveMark, memoryMeta } from '../../src/providers/key-pool';
 import { editProviderKeys, PooledProvider, providerKeyDtos } from '../../src/providers/pooled';
+import { editKeys as editSearchKeys } from '../../src/tools/search-keys';
 import { ProviderRegistry } from '../../src/providers/registry';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../../src/providers/types';
 
+const HOUR = 3_600_000;
 const KEYS = ['sk-test-key-one-aaaa', 'sk-test-key-two-bbbb', 'sk-test-key-three-cc'];
 const OK = [
   `data: ${JSON.stringify({ id: 'c1', choices: [{ index: 0, delta: { content: 'ok' } }] })}\n\n`,
@@ -104,16 +106,82 @@ describe('provider key pool', () => {
     expect(seen).toEqual([KEYS[0]]);
   });
 
-  test("a member's registry stays on the member's own key", async () => {
+  test("the hub rotates, a member's registry stays on the member's own key and never marks the hub's", async () => {
+    answers[KEYS[0]!] = { status: 401, body: '{"error":{"message":"invalid api key"}}' };
     answers['member-own-key-1234'] = { status: 401, body: '{"error":{"message":"invalid api key"}}' };
-    const member = registry().withKeys({ apiKey: () => 'member-own-key-1234', allowed: () => true });
-    await run(member.get('acme')!).catch(() => {});
+    const hub = registry();
+    expect(await run(hub.get('acme')!)).toBe('ok');
+    expect(seen).toEqual([KEYS[0], KEYS[1]]);
+    const marks = () => hub.keyPool().list('acme').map((k) => k.mark?.status ?? 'working');
+    expect(marks()).toEqual(['rejected', 'working', 'working']);
+    seen = [];
+    const member = hub.withKeys({ apiKey: () => 'member-own-key-1234', allowed: () => true });
+    expect(((await run(member.get('acme')!).catch((e) => e)) as ProviderError).kind).toBe('auth');
     expect(seen).toEqual(['member-own-key-1234']);
+    expect(marks()).toEqual(['rejected', 'working', 'working']);
   });
 
-  test('one key: the provider is the plain one, as before', () => {
+  test('one key fails as before; a second key saved later is used by the same registry', async () => {
+    config.setSecret('providers', 'acme#3', undefined);
     config.setSecret('providers', 'acme#2', undefined);
-    expect(registry().get('acme')).not.toBeInstanceOf(PooledProvider);
+    answers[KEYS[0]!] = { status: 401, body: '{"error":{"message":"invalid api key"}}' };
+    const r = registry();
+    expect(r.get('acme')).not.toBeInstanceOf(PooledProvider);
+    expect(((await run(r.get('acme')!).catch((e) => e)) as ProviderError).kind).toBe('auth');
+    config.setSecret('providers', 'acme#2', KEYS[1]);
+    seen = [];
+    expect(await run(r.get('acme')!)).toBe('ok');
+    expect(seen).toEqual([KEYS[0], KEYS[1]]);
+  });
+
+  test('a 403 that is not about the key (region) fails the call and marks nothing', async () => {
+    answers[KEYS[0]!] = { status: 403, body: '{"error":{"code":"unsupported_country_region_territory","message":"Country, region, or territory not supported","type":"request_forbidden"}}' };
+    const r = registry();
+    const err = await run(r.get('acme')!).catch((e) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(seen).toEqual([KEYS[0]]);
+    expect(r.keyPool().list('acme').every((k) => !k.mark)).toBe(true);
+  });
+
+  test('a 403 that says the key is revoked marks it rejected', async () => {
+    answers[KEYS[0]!] = { status: 403, body: '{"error":{"message":"This API key has been revoked."}}' };
+    const r = registry();
+    expect(await run(r.get('acme')!)).toBe('ok');
+    expect(r.keyPool().list('acme')[0]!.mark?.status).toBe('rejected');
+  });
+
+  test('rejected lasts 1 h, then the key is tried again; Try again clears it at once', async () => {
+    answers[KEYS[0]!] = { status: 401, body: '{"error":{"message":"invalid api key"}}' };
+    const r = registry();
+    const before = Date.now();
+    await run(r.get('acme')!);
+    const m = r.keyPool().list('acme')[0]!.mark!;
+    expect(m.until! - before).toBeGreaterThanOrEqual(HOUR - 1000);
+    expect(m.until! - before).toBeLessThanOrEqual(HOUR + 1000);
+    expect(liveMark(m, m.until! - 1)?.status).toBe('rejected');
+    expect(liveMark(m, m.until! + 1)).toBeUndefined();
+    editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { index: 0, retry: true });
+    expect(r.keyPool().list('acme')[0]!.mark).toBeUndefined();
+  });
+
+  test("a 429's wait is capped at 24 h", async () => {
+    answers[KEYS[0]!] = { status: 429, body: '{"error":{"message":"Rate limit reached for requests","type":"requests"}}', headers: { 'retry-after': String(10 * 86_400) } };
+    const r = registry();
+    const before = Date.now();
+    await run(r.get('acme')!);
+    const m = r.keyPool().list('acme')[0]!.mark!;
+    expect(m.status).toBe('cooloff');
+    expect(m.until! - before).toBeLessThanOrEqual(24 * HOUR + 1000);
+  });
+});
+
+describe('web search wording is unchanged', () => {
+  test('refusals name an engine', () => {
+    const slots = new Map<string, string>();
+    const s = { get: (n: string) => slots.get(n), set: (n: string, v: string | undefined) => void (v ? slots.set(n, v) : slots.delete(n)) };
+    expect(() => editSearchKeys(s, memoryMeta(), 'brave', { remove: 5 })).toThrow('There is no key 6; this engine has 0.');
+    for (let i = 0; i < 20; i++) editSearchKeys(s, memoryMeta(), 'brave', { add: `brave-key-${i}-xxxxxxxx` });
+    expect(() => editSearchKeys(s, memoryMeta(), 'brave', { add: 'one-too-many-xxxxxxxx' })).toThrow('An engine takes up to 20 keys.');
   });
 });
 
