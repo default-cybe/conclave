@@ -9,7 +9,7 @@
  * page asks for the address from the browser bar, as on a phone or another
  * computer. ?subext=1: the busy hub uses an external CLIProxyAPI.
  */
-import type { ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
+import type { CpaUpdateChannelInput, CpaUpdateState, ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
 import type { MockCtx } from './index';
 
 const PROVIDERS: Array<Omit<SubscriptionProviderDto, 'accounts'>> = [
@@ -211,7 +211,31 @@ export function registerSubscriptions(ctx: MockCtx) {
     return { ...status(), local };
   });
 
-  on('POST', '/api/subscriptions/update', () => fail(409, 'CLIProxyAPI 8.0.64 is the newest version this hub knows. A Conclave update brings newer ones.'));
+  // the updater: a candidate is ready, the channel is Off and releases are not trusted yet
+  let cpa: CpaUpdateState = ctx.FRESH
+    ? { channel: 'off', trusted: false, running: '', phase: 'idle', badTags: [], canRollback: false }
+    : { channel: 'off', trusted: false, running: 'v8.0.64', candidate: { tag: 'v8.1.25', publishedAt: Date.now() - 30 * H, notes: '- fix(codex): keep the account on a retried request\n- feat(kiro): route by domain\n- chore: refresh the model catalogs' }, phase: 'idle', badTags: ['v8.1.24'], lastCheck: Date.now() - 2 * H, canRollback: true };
+  on('GET', '/api/cliproxy/update', () => cpa);
+  on('POST', '/api/cliproxy/update', async () => {
+    const candidate = cpa.candidate;
+    if (!candidate) fail(409, 'No release is ready to install.');
+    await sleep(600);
+    // a young release waits for a second checksum read; an old one is staged at once
+    cpa = { ...cpa, phase: Date.now() - (candidate?.publishedAt ?? 0) < 24 * H ? 'verifying' : 'staged' };
+    return cpa;
+  });
+  on('POST', '/api/cliproxy/rollback', () => {
+    if (!cpa.canRollback) fail(409, 'There is no earlier version to go back to.');
+    cpa = { ...cpa, phase: 'rolledback', canRollback: false };
+    return cpa;
+  });
+  on('PUT', '/api/cliproxy/update/channel', ({ body }) => {
+    const b = (body ?? {}) as CpaUpdateChannelInput;
+    if (b.channel !== 'stable' && b.channel !== 'off') fail(400, 'channel must be stable or off');
+    if (b.channel === 'stable' && !cpa.trusted && b.trust !== true) fail(409, 'CLIProxyAPI releases are not signed. Trust them before turning on automatic updates.');
+    cpa = { ...cpa, channel: b.channel, trusted: cpa.trusted || b.trust === true };
+    return cpa;
+  });
 
   on('POST', '/api/subscriptions/signin', ({ body }) => {
     if (mode === 'off') fail(409, 'Subscriptions are off. Run CLIProxyAPI on the hub, or connect the one you run, first.');

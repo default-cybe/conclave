@@ -9,7 +9,11 @@
  *
  *   GET    /api/subscriptions                          status (local: this request came from the hub's own computer)
  *   PUT    /api/subscriptions                          { mode?, url?, key?, managementKey? }; a member: { mode: 'builtin' } only
- *   POST   /api/subscriptions/update                   install the newer pinned CLIProxyAPI, roll back when it does not start
+ *   POST   /api/subscriptions/update                   legacy update action; same release checks as the updater
+ *   GET    /api/cliproxy/update                        updater status (owner only)
+ *   POST   /api/cliproxy/update                        { tag? }, verify and install
+ *   POST   /api/cliproxy/rollback                      restore program and config, never sign-ins
+ *   PUT    /api/cliproxy/update/channel                { channel: 'stable' | 'off', trust? }
  *   POST   /api/subscriptions/signin                   { provider } -> { state, url, flow, userCode?, caught }
  *   GET    /api/subscriptions/signin/:state            wait, ok, error, cancelled
  *   POST   /api/subscriptions/signin/:state/callback   { url } the address from the browser bar
@@ -59,6 +63,20 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
     ].filter(Boolean);
     if (parts.length) audit(c, 'subscriptions.mode', parts.join(', '));
     return c.json({ ...status, local: isDirectLocal(c) });
+  });
+
+  app.get('/api/cliproxy/update', (c) => c.json(cliproxy.updateStatus()));
+  app.post('/api/cliproxy/update', async (c) => {
+    const body = await readJson<{ tag?: unknown }>(c);
+    if (body.tag !== undefined && (typeof body.tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(body.tag))) throw new HttpError(400, 'tag must be a stable release version.');
+    return c.json(await cliproxy.startUpdate(actorOf(c), body.tag as string | undefined));
+  });
+  app.post('/api/cliproxy/rollback', async (c) => c.json(await cliproxy.rollbackUpdate(actorOf(c))));
+  app.put('/api/cliproxy/update/channel', async (c) => {
+    const body = await readJson<{ channel?: unknown; trust?: unknown }>(c);
+    if (body.channel !== 'stable' && body.channel !== 'off') throw new HttpError(400, 'channel must be stable or off.');
+    if (body.trust !== undefined && typeof body.trust !== 'boolean') throw new HttpError(400, 'trust must be a boolean.');
+    return c.json(cliproxy.setUpdateChannel(body.channel, body.trust as boolean | undefined));
   });
 
   app.post('/api/subscriptions/update', async (c) => c.json({ ...(await cliproxy.update(actorOf(c))), local: isDirectLocal(c) }));

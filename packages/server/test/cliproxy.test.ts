@@ -605,6 +605,26 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   const cbPort = freePort();
   const callLog = join(scratch, 'calls.jsonl');
   const pins: Pin[] = [];
+  const releases: Array<Record<string, unknown>> = [];
+  const ghFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === 'api.github.com') {
+      if (url.pathname.endsWith('/releases/latest')) return Response.json(releases.at(-1) ?? {}, { status: releases.length ? 200 : 404 });
+      const tag = /\/releases\/tags\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (tag) {
+        const release = releases.find((r) => r.tag_name === tag);
+        return Response.json(release ?? {}, { status: release ? 200 : 404 });
+      }
+      return Response.json(releases);
+    }
+    if (url.hostname === 'github.com') {
+      const path = /\/releases\/download\/(.+)$/.exec(url.pathname)?.[1];
+      if (!path) throw new Error(`Unexpected fake GitHub download: ${url.pathname}`);
+      return fetch(`${rel.url}/${path}`, init);
+    }
+    if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') throw new Error(`Unexpected network request: ${url.origin}`);
+    return fetch(input, init);
+  }) as typeof fetch;
   const fake = fakeSpawner(() => ({ FAKE_CPA_CALLBACK_PORT: String(cbPort), FAKE_CPA_LOG: callLog, FAKE_CPA_DEVICE_MS: '200' }));
   let hub: TestHub;
   let events: SubscriptionsStatus[] = [];
@@ -624,7 +644,7 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   beforeAll(async () => {
     process.env.MANAGEMENT_PASSWORD = 'must-not-reach-cliproxy';
     pins.push(await publish(rel, { version: '8.0.31' }));
-    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, credentialsMs: 500, usageMs: [200, 400] } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
+    hub = startHub({ cliproxy: { spawn: fake.spawn, fetch: ghFetch, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, credentialsMs: 500, usageMs: [200, 400] } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
     hub.engine.bus.on((e) => {
       if (e.type === 'subscriptions.updated') events.push(e.status);
     });
@@ -675,7 +695,11 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
   });
 
   test('the management API is not reachable through the hub', async () => {
-    const port = Number(new URL(hub.engine.config.get().providers.cliproxy.baseUrl!).port);
+    const relay = Number(new URL(hub.engine.config.get().providers.cliproxy.baseUrl!).port);
+    const port = (Bun.YAML.parse(readFileSync(join(hub.engine.home, 'cliproxy', 'config.yaml'), 'utf8')) as any).server.port;
+    expect(relay).not.toBe(port);
+    expect((await fetch(`http://127.0.0.1:${relay}/v8/management/credentials`)).status).toBe(404);
+    expect((await fetch(`http://127.0.0.1:${relay}/v8/management/credentials`, { headers: { authorization: `Bearer ${hub.engine.config.expand('${secret:cliproxy.clientKey}')}` } })).status).toBe(404);
     // the hub answers 404, or its web page when packages/web/dist is built; never CLIProxyAPI's JSON
     const viaHub = await hub.api('/v8/management/credentials');
     if (viaHub.status !== 404) {
@@ -979,28 +1003,24 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     expect(hub.engine.repos.audit.list({ limit: 40 }).some((a) => a.action === 'subscriptions.stopped')).toBe(true);
   });
 
-  test('update: a new version that does not start is rolled back; a good one replaces the old', async () => {
-    const broken = await publish(rel, { version: '8.0.32', crash: true });
-    pins.push(broken);
-    expect((await status()).update).toEqual({ version: '8.0.32' });
-    const failed = await api('/api/subscriptions/update', { method: 'POST' });
-    expect(failed.status).toBe(502);
-    expect(failed.body.error).toContain('went back to 8.0.31');
-    await until(async () => (await status()).state === 'on', 15_000, 'the old one back');
-    const st = await status();
-    expect(st.version).toBe('8.0.31');
-    expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
-
-    pins[1] = await publish(rel, { version: '8.0.32' });
-    const ok = await api('/api/subscriptions/update', { method: 'POST' });
-    expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ state: 'on', version: '8.0.32' });
-    expect(ok.body.update).toBeUndefined();
-    expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
-    const updates = hub.engine.repos.audit.list({ limit: 60 }).filter((a) => a.action === 'subscriptions.update').map((a) => a.detail);
-    expect(updates.some((d) => d.startsWith('8.0.32 did not start') && d.endsWith('back on 8.0.31'))).toBe(true);
-    expect(updates).toContain('8.0.31 -> 8.0.32');
+  test('legacy Update uses trust and two checksum reads, not a hand-edited pin', async () => {
+    const next = await publish(rel, { version: '8.0.65' });
+    releases.push({ tag_name: next.tag, published_at: new Date(Date.now() - 2 * 86_400_000).toISOString(), body: 'Fake release notes', assets: Object.entries(next.assets).map(([name, a]) => ({ name, size: a.size })) });
     expect((await api('/api/subscriptions/update', { method: 'POST' })).status).toBe(409);
+    expect((await status()).version).toBe('8.0.31');
+    expect(rel.seen.some((p) => p.startsWith('/v8.0.65/'))).toBe(false);
+    expect((await api('/api/cliproxy/update/channel', { method: 'PUT', json: { channel: 'off', trust: true } })).body).toMatchObject({ channel: 'off', trusted: true });
+    expect((await api('/api/subscriptions/update', { method: 'POST' })).status).toBe(200);
+    const state = (await api('/api/cliproxy/update')).body;
+    expect(state).toMatchObject({ phase: 'verifying', sample: { tag: next.tag }, intent: { tag: next.tag } });
+    expect(rel.seen.filter((p) => p.startsWith('/v8.0.65/'))).toEqual(['/v8.0.65/checksums.txt']);
+    expect((await api('/api/subscriptions/update', { method: 'POST' })).status).toBe(200);
+    expect((await api('/api/cliproxy/update')).body.phase).toBe('verifying');
+    expect((await api('/api/cliproxy/rollback', { method: 'POST' })).status).toBe(409);
+    expect((await status()).version).toBe('8.0.31');
+    expect(readdirSync(join(hub.engine.home, 'bin')).sort()).toEqual(['cli-proxy-api', 'cli-proxy-api.json']);
+    expect(hub.engine.repos.audit.list({ limit: 60 }).some((a) => a.action === 'subscriptions.update.request' && a.actor === 'owner')).toBe(true);
+    await api('/api/cliproxy/update/channel', { method: 'PUT', json: { channel: 'off' } });
   });
 
   test('switching to off stops it and puts providers.cliproxy back as it was', async () => {

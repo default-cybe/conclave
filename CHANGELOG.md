@@ -7,6 +7,13 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Settings > Subscriptions can keep CLIProxyAPI up to date on Stable after the owner accepts unsigned releases. Automatic installs wait 24 hours and run only between 02:00 and 06:00 hub time. Major versions need a click. Downloads pass two checksum checks, an empty-account test start and a check of each signed-in provider. Failed checks restore the previous program and config, never login files.
+- CLIProxyAPI updates let running requests finish, briefly queue new requests and watch the new version for 30 minutes. Settings shows release notes, the last check, Update and Roll back.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added

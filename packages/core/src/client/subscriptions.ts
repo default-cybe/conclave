@@ -91,11 +91,11 @@ export interface SubscriptionsStatus {
   provider: 'cliproxy';
   /** The version that answers, from its X-CPA-VERSION header (or the program, while it starts). */
   version?: string;
-  /** builtin: the program in use. managed: the hub downloaded it. verified: its SHA-256 matched the release's checksums file and the hub's pin. */
+  /** builtin: the program in use. managed: the hub downloaded it. verified: its SHA-256 matched the release's checksums. */
   binary?: { path: string; version?: string; managed: boolean; verified: boolean; sha256?: string };
-  /** The version this hub build installs, and where it comes from. CLIProxyAPI is a separate MIT project. */
+  /** Where CLIProxyAPI comes from: its GitHub repository and license. CLIProxyAPI is a separate MIT project. */
   pinned: { version: string; repo: string; license: 'MIT' };
-  /** builtin with a managed program older than the pin: Update installs this version. */
+  /** Left over from the pinned builds. The updater (CpaUpdateState) replaces it; the web page ignores it. */
   update?: { version: string };
   /** external: where it is. The keys stay on the hub; these say whether one is saved. */
   external?: { url: string; key: boolean; managementKey: boolean };

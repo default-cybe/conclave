@@ -51,7 +51,7 @@ export interface Pin {
  * and update docs/INSTALL.md. Keep both Linux variants: the static build
  * preserves existing subscriptions on musl and older/unknown glibc hosts.
  */
-export const PINS: Pin[] = [
+export const KNOWN_GOOD: Pin[] = [
   {
     version: '8.0.32',
     tag: 'v8.0.32',
@@ -85,7 +85,10 @@ export const PINS: Pin[] = [
   },
 ];
 
-export function newestPin(pins: Pin[] = PINS): Pin {
+/** Compatibility for existing manager and member imports. */
+export const PINS = KNOWN_GOOD;
+
+export function newestPin(pins: Pin[] = KNOWN_GOOD): Pin {
   return [...pins].sort((a, b) => compareVersions(a.version, b.version)).at(-1)!;
 }
 
@@ -241,6 +244,10 @@ export interface InstallOptions extends PluginHost {
   platform?: string;
   arch?: string;
   probe: VersionProbe;
+  /** Account-free staged health checks, after the version probe. */
+  preflight?: (staged: string) => Promise<void>;
+  /** Persist swap intent and stop the old process before any binary rename. */
+  beforeSwap?: () => Promise<void>;
   onProgress?: (done: number, total: number | undefined) => void;
 }
 
@@ -408,6 +415,14 @@ async function install(opts: InstallOptions): Promise<BinaryInfo> {
     if (compareVersions(v, pin.version) !== 0) {
       rmSync(staged, { force: true });
       throw new ReleaseError(`The downloaded program says it is CLIProxyAPI ${v}, not ${pin.version}. Nothing was installed.`);
+    }
+    try {
+      await opts.preflight?.(staged);
+      // Nothing above moves the running program; a failing callback leaves it in place.
+      await opts.beforeSwap?.();
+    } catch (err) {
+      rmSync(staged, { force: true });
+      throw err;
     }
 
     // keep the copy it replaces until the new one has started

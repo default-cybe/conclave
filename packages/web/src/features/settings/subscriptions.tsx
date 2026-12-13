@@ -2,8 +2,8 @@
  * Settings > Models > Subscriptions: CLIProxyAPI on the hub, or the one the
  * owner already runs. The status in words, how the hub reaches it (run it
  * here, use yours, off), the sign-in rows, the signed in accounts, the
- * models per account, and the version with Update. The same rows as setup
- * step 2 (components/subscriptions).
+ * models per account, and the version, its updates and where it comes from.
+ * The same rows as setup step 2 (components/subscriptions).
  */
 import { useEffect, useState } from 'react';
 import type { AccountDto, SubscriptionsMode, SubscriptionsStatus } from '@conclave/core/client';
@@ -14,7 +14,6 @@ import { useSubscriptions } from '@/lib/subscriptions';
 import { toast, useHub } from '@/store/store';
 import { LiveStatus } from '@/components/motion';
 import { TextAction } from '@/components/ui/Section';
-import { Button } from '@/components/ui/Button';
 import { Radio } from '@/components/ui/Field';
 import { ConfirmDialog } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
@@ -22,6 +21,7 @@ import { AccountRows, ExternalForm, ModelGroups, SubscriptionRows, Subscriptions
 import { errText, Group, SettingRow } from './parts';
 import { Meter } from './accounts';
 import { ManualModels } from './manual-models';
+import { CpaUpdater } from './cpa-updater';
 
 const MODE_LABEL: Record<SubscriptionsMode, string> = {
   builtin: 'Run it on the hub',
@@ -29,9 +29,9 @@ const MODE_LABEL: Record<SubscriptionsMode, string> = {
   off: 'Off',
 };
 
-function modeHelp(s: SubscriptionsStatus): Record<SubscriptionsMode, string> {
+function modeHelp(): Record<SubscriptionsMode, string> {
   return {
-    builtin: `The hub downloads CLIProxyAPI ${s.pinned.version}, runs it on 127.0.0.1 and keeps it running. Sign-ins stay on the hub.`,
+    builtin: `The hub downloads CLIProxyAPI, runs it on 127.0.0.1 and keeps it running. Sign-ins stay on the hub.`,
     external: 'Use the one you run on another computer. The hub needs its address and a client key; its management key adds sign-in from here.',
     off: 'Nothing runs. Models from subscriptions are not in the picker. Accounts already signed in stay in CLIProxyAPI for next time.',
   };
@@ -65,7 +65,6 @@ export function SubscriptionsSection() {
   const accounts = useAccounts().status?.accounts ?? [];
   const now = useNow();
   const mobile = useIsMobile();
-  const size = mobile ? 'touch' : 'sm';
   const [choice, setChoice] = useState<SubscriptionsMode | undefined>(status?.mode);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmOff, setConfirmOff] = useState(false);
@@ -95,18 +94,6 @@ export function SubscriptionsSection() {
     }
     setBusy(null);
   };
-  const update = async () => {
-    setBusy('update');
-    try {
-      set(await api().updateSubscriptions());
-      toast({ title: 'CLIProxyAPI is up to date.' });
-    } catch (e) {
-      toast({ title: `Failed. ${errText(e)}`, level: 'error' });
-      reload();
-    }
-    setBusy(null);
-  };
-
   // Refresh models: CLIProxyAPI's list and each account's own, and each coding agent that is on (core engine.refreshModels)
   const refreshModels = async () => {
     setBusy('models');
@@ -122,7 +109,7 @@ export function SubscriptionsSection() {
     setBusy(null);
   };
 
-  const help = modeHelp(status);
+  const help = modeHelp();
   const modelCount = status.models.reduce((n, g) => n + g.models.length, 0);
 
   return (
@@ -172,24 +159,21 @@ export function SubscriptionsSection() {
       </Group>
 
       <Group title="CLIProxyAPI">
-        <SettingRow label="Version" help={status.update ? `Version ${status.update.version} is ready to install. The hub goes back to this one if it does not start.` : status.mode === 'builtin' ? 'The version this hub pins.' : 'The version that answers.'}>
-          <div className="flex items-center gap-3">
+        {status.mode === 'builtin' ? (
+          <CpaUpdater />
+        ) : (
+          <SettingRow label="Version" help="The version that answers. Only the one the hub runs updates from here.">
             <span className="font-mono text-[13px] text-fg">{status.version ?? 'none'}</span>
-            {status.update && (
-              <Button variant="outline" size={size} busy={busy === 'update' ? 'Updating' : false} onClick={() => void update()}>
-                Update to {status.update.version}
-              </Button>
-            )}
-          </div>
-        </SettingRow>
+          </SettingRow>
+        )}
         {status.binary && (
-          <SettingRow label="Program" help={status.binary.managed ? (status.binary.verified ? 'Its SHA-256 matched the release checksums and the pin in Conclave.' : 'Downloaded, but its checksum was not confirmed.') : 'Your own copy (models.cliproxy.binary).'}>
+          <SettingRow label="Program" help={status.binary.managed ? (status.binary.verified ? 'Its SHA-256 matched the release checksums.' : 'Downloaded, but its checksum was not confirmed.') : 'Your own copy (models.cliproxy.binary).'}>
             <span className="block truncate font-mono text-[12.5px] text-fg-2" title={status.binary.path}>
               {status.binary.path}
             </span>
           </SettingRow>
         )}
-        <SettingRow label="Where it comes from" help={`A separate open source project under the MIT license. The hub downloads release ${status.pinned.version} from GitHub.`}>
+        <SettingRow label="Where it comes from" help={`A separate open source project under the MIT license. The hub downloads its releases from GitHub.`}>
           <a href={`https://${status.pinned.repo}`} target="_blank" rel="noreferrer" className="font-mono text-[12.5px] text-fg-2 underline decoration-rule-2 underline-offset-[3px] hover:text-fg">
             {status.pinned.repo}
           </a>

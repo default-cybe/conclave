@@ -191,6 +191,9 @@ export type * from './alerts';
 // ----- subscription sign-in DTOs: CLIProxyAPI, docs/INSTALL.md (Subscriptions) -----
 import type { SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
+// ----- CLIProxyAPI updater: Settings > Models > Subscriptions -----
+import type { CpaUpdateChannelInput, CpaUpdateState } from './cpa-updater';
+export type * from './cpa-updater';
 // ----- accounts and their order: Settings > Models > Accounts -----
 import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountsStatus } from './accounts';
 export type * from './accounts';
@@ -2566,8 +2569,12 @@ export class ConclaveClient {
   removeSubscriptionModel = (vendor: string, id: string) => this.request<SubscriptionModelExtras>('DELETE', `/api/subscriptions/models/extra/${encodeURIComponent(vendor)}/${encodeURIComponent(id)}`);
   /** Turn it off, run the built-in one, or use one you run (url and key). */
   setSubscriptions = (input: SubscriptionsSettingsInput) => this.request<SubscriptionsStatus>('PUT', '/api/subscriptions', input);
-  /** builtin: install the newer CLIProxyAPI this hub pins. It goes back to the old one when the new one does not start. */
-  updateSubscriptions = () => this.request<SubscriptionsStatus>('POST', '/api/subscriptions/update');
+  // ----- CLIProxyAPI updater (owner only) -----
+  cpaUpdate = () => this.request<CpaUpdateState>('GET', '/api/cliproxy/update');
+  /** Start an update: the candidate, or `tag` for any release. It answers at once with the state, often "verifying". */
+  startCpaUpdate = (input?: { tag?: string }) => this.request<CpaUpdateState>('POST', '/api/cliproxy/update', input);
+  rollbackCpaUpdate = () => this.request<CpaUpdateState>('POST', '/api/cliproxy/rollback');
+  setCpaUpdateChannel = (input: CpaUpdateChannelInput) => this.request<CpaUpdateState>('PUT', '/api/cliproxy/update/channel', input);
   /** Start signing in: open `url` in a new tab, then poll signInStatus. */
   startSignIn = (provider: string) => this.request<SignInStartDto>('POST', '/api/subscriptions/signin', { provider });
   signInStatus = (state: string) => this.request<SignInStatusDto>('GET', `/api/subscriptions/signin/${encodeURIComponent(state)}`);
