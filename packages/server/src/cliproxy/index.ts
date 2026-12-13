@@ -26,8 +26,9 @@
  * hub posts it as redirect_url.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { setFetchGate } from '@conclave/core/providers/http.ts';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import type { CliproxyConfig, ConclaveConfig, ProviderConfig } from '@conclave/core/config/index.ts';
 import type {
@@ -65,6 +66,7 @@ import { isLoopbackHost } from '../oauth/checks';
 import { PidFile, processMatches } from '../remote/pids';
 import { catchRedirect, type Catcher, type CatchOptions } from './catcher';
 import { cliproxyEnv, cliproxyFiles, ensurePrivateDirs, writeConfig, type CliproxyFiles } from './config';
+import { CpaUpdater, SwapGate, WATCH_MS } from './updater';
 import { Management, ManagementError, SUBSCRIPTION_PLUGINS, codexModels, listModels, splitPrefixed, type CodexModel, type RawCredential } from './management';
 import { RETIRED_ALIASES, hardwareKeyWords, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
 import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, modelTemplate, ownerCatalogExtra, readModelExtras, validateModelExtra, withExtras, writeCatalog, writeModelExtras, type Catalog, type CatalogExtra } from './catalog';
@@ -73,8 +75,10 @@ import {
   PINS,
   ReleaseError,
   compareVersions,
-  dropPrevious,
   installRelease,
+  installedBinary,
+  managedPath,
+  readReceipt,
   ensureManagedBinary,
   pluginHostProblem,
   type PluginHost,
@@ -173,6 +177,14 @@ export interface CliproxyOptions extends PluginHost {
   catcher?: (opts: CatchOptions) => Catcher | undefined;
   /** Where the official model catalog is read (catalog.ts; tests serve their own). */
   catalogUrls?: string[];
+  /** GitHub API root for the release list (tests serve their own). */
+  githubApi?: string;
+  /** Clock for the update window and the release age (tests pin it). */
+  now?: () => number;
+  /** Update: wait this long for answers still streaming (10 min), hold new calls this long (15 s), watch this long (30 min). */
+  drainMs?: number;
+  holdMs?: number;
+  watchMs?: number;
 }
 
 interface SignIn {
@@ -407,10 +419,25 @@ export class CliproxyManager {
 
   /** Unhooks Refresh models (engine.onRefreshModels). */
   private offRefresh?: () => void;
+  /** The owner's CLIProxyAPI updates itself (updater.ts); a member's runs the owner's program. */
+  readonly updater?: CpaUpdater;
+  /** Provider calls to it: counted, held during a swap, failures watched after one. */
+  readonly gate = new SwapGate(
+    () => (this.opts.now ?? Date.now)(),
+    () => {
+      if (this.gate.failing() && !this.updating) void this.rollbackNow('hub', 'More CLIProxyAPI calls failed after the update than before it.').catch(() => undefined);
+    },
+  );
+  private watchTimer?: ReturnType<typeof setTimeout>;
+  private autoRun = false;
+  /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
+  restartMembers?: () => Promise<void>;
 
   constructor(private readonly opts: CliproxyOptions) {
     this.files = cliproxyFiles(opts.engine.config.paths.home);
     this.accountService = ensureAccounts(opts.engine);
+    if (!opts.binaryHome)
+      this.updater = new CpaUpdater({ file: join(this.files.dir, 'update.json'), known: this.pins, api: opts.githubApi, base: opts.releaseBase, fetch: opts.fetch, platform: opts.platform, arch: opts.arch, glibcVersion: opts.glibcVersion, now: opts.now });
     // Refresh models (Settings, Subscriptions): the shared list and each account's own list, now
     this.offRefresh = opts.engine.onRefreshModels?.(() => this.readModels());
   }
@@ -489,6 +516,7 @@ export class CliproxyManager {
       const stale = this.pids.reap({ isOurs: (pid) => processMatches(pid, (cmd) => cmd.includes(config)) });
       if (stale.length) log.info(`stopped ${stale.length} CLIProxyAPI left by an earlier run (pid ${stale.join(', ')})`);
     }
+    this.recover();
     this.offConfig = this.engine.config.onChange(() => this.onConfig());
     this.syncTimer = setInterval(() => void this.tick(), this.opts.syncMs ?? 300_000);
     (this.syncTimer as { unref?: () => void }).unref?.();
@@ -551,6 +579,8 @@ export class CliproxyManager {
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.credTimer) clearInterval(this.credTimer);
     if (this.hitTimer) clearTimeout(this.hitTimer);
+    if (this.watchTimer) clearTimeout(this.watchTimer);
+    if (this.root) setFetchGate(this.root, undefined);
     for (const s of this.signIns.values()) s.catcher?.stop();
     this.signIns.clear();
     await this.stopRunner();
@@ -776,7 +806,9 @@ export class CliproxyManager {
     } catch {
       /* no kv */
     }
+    if (this.root) setFetchGate(this.root, undefined);
     this.root = `http://127.0.0.1:${port}`;
+    if (this.updater) setFetchGate(this.root, this.gate.fetch);
     this.mgmt = new Management(this.root, keys.mgmt, this.f);
     this.mgmtNote = undefined;
     this.startedAt = Date.now();
@@ -835,6 +867,15 @@ export class CliproxyManager {
     this.schedule(() => {
       if (this.mode() === 'builtin' && !this.runner) void this.start();
     }, wait);
+  }
+
+  /** A member's: the owner's program changed (an update passed its watch, or went back). Start again on it. */
+  async restartProgram(): Promise<void> {
+    if (!this.attached || this.closing || this.mode() !== 'builtin' || this.cfg().binary) return;
+    this.gen++;
+    await Promise.all([this.stopRunner(), this.startRun]);
+    this.binary = undefined;
+    await this.start();
   }
 
   private async stopRunner(): Promise<void> {
@@ -1999,6 +2040,7 @@ export class CliproxyManager {
       // the official catalog under the plans' own models, read again as often as CLIProxyAPI reads its own
       if (this.catalog.path) await this.syncCatalog();
       this.publish();
+      void this.autoUpdate();
     } catch (err) {
       if (this.mode() === 'external') {
         const gen = this.gen;
@@ -2080,7 +2122,7 @@ export class CliproxyManager {
       version: mode === 'off' ? undefined : (this.version ?? b?.version),
       binary: mode === 'builtin' && b ? { path: b.path, version: b.version, managed: b.managed, verified: b.verified, sha256: b.sha256 } : undefined,
       pinned: { version: newest.version, repo: `github.com/${CLIPROXY_REPO}`, license: 'MIT' },
-      update: mode === 'builtin' && b?.managed && b.version && compareVersions(b.version, newest.version) < 0 ? { version: newest.version } : undefined,
+      updater: this.updateStatus(),
       external: mode === 'external' ? { url: cleanRoot(cfg.url) ?? cfg.url ?? '', key: !!this.externalKey(), managementKey: !!(cfg.managementKey && this.engine.config.expand(cfg.managementKey)) } : undefined,
       management: !!this.mgmt && this.state === 'on',
       managementNote: mode === 'off' ? undefined : this.mgmtNote,
@@ -2142,24 +2184,85 @@ export class CliproxyManager {
     return this.status();
   }
 
-  /** builtin: install the newest pinned release, start it, and go back to the old one when it does not start. */
-  async update(actor: string): Promise<SubscriptionsStatus> {
-    if (this.mode() !== 'builtin') throw new HttpError(409, 'Update is for the CLIProxyAPI the hub runs. Pick "Run it on the hub" first.');
+  updateStatus(): SubscriptionsStatus['updater'] {
+    const b = this.binary;
+    if (!this.updater || this.mode() !== 'builtin' || !b?.managed) return undefined;
+    return this.updater.status(this.version ?? b.version, existsSync(`${managedPath(this.engine.config.paths.home, this.opts.platform)}.prev`));
+  }
+
+  setChannel(input: { channel?: unknown; trust?: unknown }): SubscriptionsStatus['updater'] {
+    if (!this.updater) throw new HttpError(409, 'Only the CLIProxyAPI the hub runs updates itself.');
+    if (input.channel !== 'stable' && input.channel !== 'off') throw new HttpError(400, 'channel must be stable or off');
+    if (input.trust !== undefined && typeof input.trust !== 'boolean') throw new HttpError(400, 'trust must be true or false');
+    this.updater.setChannel(input.channel, input.trust);
+    this.publish();
+    return this.updateStatus() ?? this.updater.status(undefined, false);
+  }
+
+  private canSwap(): CpaUpdater {
+    if (this.mode() !== 'builtin' || !this.updater) throw new HttpError(409, 'Update is for the CLIProxyAPI the hub runs. Pick "Run it on the hub" first.');
     if (this.cfg().binary) throw new HttpError(409, 'The hub runs your own copy (models.cliproxy.binary). Update that copy yourself.');
     if (this.updating || this.startRun) throw new HttpError(409, 'CLIProxyAPI is starting. Try again in a moment.');
-    const target = newestPin(this.pins);
-    const from = this.binary?.version;
-    if (from && compareVersions(from, target.version) >= 0) throw new HttpError(409, `CLIProxyAPI ${from} is the newest version this hub knows. A Conclave update brings newer ones.`);
-    this.updating = true;
+    return this.updater;
+  }
+
+  /** The Update button: `tag` or the newest stable release, any age, a major version too. */
+  async update(actor: string, tag?: unknown): Promise<SubscriptionsStatus> {
+    const u = this.canSwap();
+    if (tag !== undefined && (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag))) throw new HttpError(400, 'tag must look like v8.1.23');
+    let pin: Pin;
+    try {
+      pin = await u.manual(tag, this.binary?.version);
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+    return this.swapTo(pin, actor);
+  }
+
+  /** The sync timer: install the release the updater says is due (updater.ts: trust, age, major, 02:00-06:00). */
+  async autoUpdate(): Promise<void> {
+    const u = this.updater;
+    if (!u || this.autoRun || this.updating || this.state !== 'on' || this.mode() !== 'builtin' || this.cfg().binary || !this.binary?.managed) return;
+    this.autoRun = true;
+    try {
+      let pin: Pin | undefined;
+      try {
+        pin = await u.due(this.version ?? this.binary.version);
+        u.save();
+      } catch (err) {
+        u.end('failed', (err as Error).message);
+        log.warn(`CLIProxyAPI update: ${(err as Error).message}`);
+      }
+      if (pin) await this.swapTo(pin, 'hub').catch(() => undefined);
+    } finally {
+      this.autoRun = false;
+      this.publish();
+    }
+  }
+
+  /**
+   * Install, test-start on a side port with an empty auth folder, wait for
+   * answers in flight, hold new calls, restart on the new program, then check
+   * the accounts, the models and one 1-token call per vendor. Any failure puts
+   * the old program back and marks the release bad.
+   */
+  private async swapTo(pin: Pin, actor: string): Promise<SubscriptionsStatus> {
+    const u = this.canSwap();
     const home = this.engine.config.paths.home;
+    const from = this.binary?.version;
+    const names = this.raw.map((c) => c.name);
+    const models = this.modelIds.map((m) => m.id);
+    this.updating = true;
     const gen = ++this.gen;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     try {
-      this.setState('installing', `Downloading CLIProxyAPI ${target.version}`);
+      u.begin(from, pin.tag);
+      this.setState('installing', `Downloading CLIProxyAPI ${pin.version}`);
+      let step = 'install' as 'install' | 'test' | 'busy';
       try {
         await installRelease({
           home,
-          pin: target,
+          pin,
           base: this.opts.releaseBase,
           fetch: this.opts.fetch,
           platform: this.opts.platform,
@@ -2170,34 +2273,163 @@ export class CliproxyManager {
             const now = Date.now();
             if (now - this.lastProgress < 400 && done !== total) return;
             this.lastProgress = now;
-            this.setState('installing', total ? `Downloading CLIProxyAPI ${target.version}, ${mb(done)} of ${mb(total)} MB` : `Downloading CLIProxyAPI ${target.version}`);
+            this.setState('installing', total ? `Downloading CLIProxyAPI ${pin.version}, ${mb(done)} of ${mb(total)} MB` : `Downloading CLIProxyAPI ${pin.version}`);
+          },
+          // test-start cli-proxy-api.new, wait for answers in flight, hold new calls; only then it takes the name
+          beforeSwap: async (staged) => {
+            step = 'test';
+            await this.preflight(staged);
+            step = 'busy';
+            const n = (await this.gate.drain(this.opts.drainMs ?? 600_000)) ? 0 : this.gate.active;
+            if (n) throw new Error(`${n} ${n === 1 ? 'request is' : 'requests are'} still running`);
+            step = 'install';
+            this.gate.hold(this.opts.holdMs ?? 15_000);
           },
         });
       } catch (err) {
-        // nothing changed: the old one keeps running
+        // the old one keeps running; a build that does not start is never tried again
+        this.gate.release();
+        const e = (err as Error).message;
+        const msg = step === 'test' ? `CLIProxyAPI ${pin.version} failed its test start (${e}). Nothing was changed.` : step === 'busy' ? `CLIProxyAPI ${pin.version} waits: ${e}. Nothing was changed.` : e;
+        // busy: the night run tries again on its next tick
+        if (step === 'busy') u.end('staged', msg);
+        else u.end('failed', msg, step === 'test' ? pin.tag : undefined);
+        this.audit('subscriptions.update', msg, actor);
         this.setState(this.runner ? 'on' : 'error', undefined, this.runner ? undefined : this.error);
-        throw new HttpError(502, (err as Error).message);
+        throw step === 'busy' ? new HttpError(409, `${e}. Try the update again when they finish.`) : new HttpError(502, msg);
       }
-      await this.stopRunner();
+      let why: string | undefined;
       try {
+        await this.stopRunner();
         this.binary = undefined;
         await this.launch(gen);
-        dropPrevious(home, this.opts.platform);
-        this.audit('subscriptions.update', `${from ?? 'none'} -> ${target.version}`, actor);
-        return this.status();
+        why = await this.postChecks(names, models);
       } catch (err) {
-        const why = (err as Error).message;
-        await this.stopRunner();
-        const back = rollback(home, this.opts.platform);
-        this.audit('subscriptions.update', `${target.version} did not start (${why})${back ? `; back on ${from}` : ''}`, actor);
-        if (!back) throw new HttpError(502, `CLIProxyAPI ${target.version} did not start: ${why}`);
-        this.binary = undefined;
-        await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
-        throw new HttpError(502, `CLIProxyAPI ${target.version} did not start (${why}). The hub went back to ${from}.`);
+        why = `did not start (${(err as Error).message})`;
       }
+      if (why) {
+        await this.revert(pin.tag, `${pin.version} ${why}`, actor);
+        this.gate.release();
+        throw new HttpError(502, `CLIProxyAPI ${pin.version} ${why}. The hub went back to ${this.version ?? from}.`);
+      }
+      this.gate.release();
+      u.watching();
+      this.gate.startWatch();
+      if (this.watchTimer) clearTimeout(this.watchTimer);
+      this.watchTimer = setTimeout(() => {
+        this.gate.watch = undefined;
+        if (u.s.phase === 'watching') u.end('idle');
+        this.publish();
+        // the watch passed: members move to the new program, one at a time (SPEC §3.7)
+        void this.restartMembers?.().catch(() => undefined);
+      }, this.opts.watchMs ?? WATCH_MS);
+      (this.watchTimer as { unref?: () => void }).unref?.();
+      this.audit('subscriptions.update', `${from ?? 'none'} -> ${pin.version}`, actor);
+      return this.status();
     } finally {
       this.updating = false;
     }
+  }
+
+  /** The staged program on a free port with an empty auth folder (refresh tokens are single use): /healthz, management v8, /v1/models. */
+  private async preflight(bin: string): Promise<void> {
+    const dir = join(this.files.dir, 'preflight');
+    rmSync(dir, { recursive: true, force: true });
+    const files = { dir, config: join(dir, 'config.yaml'), auth: join(dir, 'auth'), pids: join(dir, 'pids') };
+    const port = await freePort();
+    if (!port) throw new Error('no free port');
+    const keys = this.keys();
+    writeConfig(files, { port, managementHash: await Bun.password.hash(keys.mgmt, { algorithm: 'bcrypt', cost: 10 }), clientKey: keys.client, authDir: files.auth, pluginsEnabled: false });
+    // pids: a hub killed during the test start reaps it on its next start (recover)
+    const runner = new CliRunner({ bin, args: ['-config', files.config], env: cliproxyEnv(process.env, dir), cwd: dir, port, spawn: this.opts.spawn, readyTimeoutMs: this.opts.readyTimeoutMs, secrets: () => [keys.mgmt, keys.client], onWarning: () => undefined, pids: new PidFile(files.pids) });
+    try {
+      await runner.start();
+      const root = `http://127.0.0.1:${port}`;
+      if ((await new Management(root, keys.mgmt, this.f).detect()) !== 'v8') throw new Error('its management API does not answer');
+      const r = await this.f(`${root}/v1/models`, { headers: { authorization: `Bearer ${keys.client}` }, signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`/v1/models answered ${r.status}`);
+    } finally {
+      await runner.stop().catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** After a swap: the same accounts, no model gone, one 1-token verify per vendor with a ready account. Undefined when all pass. */
+  private async postChecks(names: string[], models: string[]): Promise<string | undefined> {
+    const now = new Set(this.raw.map((c) => c.name));
+    const lost = names.filter((n) => !now.has(n));
+    if (lost.length) return `lost ${lost.length} signed-in ${lost.length === 1 ? 'account' : 'accounts'}`;
+    const ids = new Set(this.modelIds.map((m) => m.id));
+    const gone = models.filter((m) => !ids.has(m));
+    if (gone.length) return `no longer lists ${gone.slice(0, 3).join(', ')}`;
+    const done = new Set<string>();
+    for (const c of this.raw) {
+      const vendor = this.sectionOf(c);
+      const model = this.creds.get(c.name)?.models?.[0]?.id;
+      if (done.has(vendor) || c.disabled || c.unavailable || !model) continue;
+      done.add(vendor);
+      try {
+        // false: this CLIProxyAPI has no verify route; the checks above stand
+        await this.mgmt!.verifyModel(c.name, splitAccount(model).model);
+      } catch {
+        return `failed its test call on a ${vendor} account`;
+      }
+    }
+    return undefined;
+  }
+
+  /** Put the program from before the update back and start it, then the members. The auth folder is never touched. */
+  private async revert(bad: string, why: string, actor: string): Promise<void> {
+    const home = this.engine.config.paths.home;
+    await this.stopRunner();
+    const back = rollback(home, this.opts.platform);
+    this.updater?.end(back ? 'rolledback' : 'failed', why, bad);
+    this.audit('subscriptions.update', `${why}${back ? `; back on ${installedBinary(home, this.opts.platform)?.version ?? 'the copy before'}` : ''}`, actor);
+    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/subscriptions' });
+    this.binary = undefined;
+    await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
+    // a member restarted during the watch runs the new program
+    if (back) void this.restartMembers?.().catch(() => undefined);
+  }
+
+  /** Roll back: the button, or the watch after an update. The version it leaves is not installed again. */
+  async rollbackNow(actor: string, why?: string): Promise<SubscriptionsStatus> {
+    this.canSwap();
+    if (!existsSync(`${managedPath(this.engine.config.paths.home, this.opts.platform)}.prev`)) throw new HttpError(409, 'There is no earlier CLIProxyAPI to go back to.');
+    this.updating = true;
+    this.gate.watch = undefined;
+    if (this.watchTimer) clearTimeout(this.watchTimer);
+    const cur = this.version ?? this.binary?.version ?? '';
+    try {
+      await this.revert(`v${cur}`, why ?? `went back from ${cur}`, actor);
+    } finally {
+      this.updating = false;
+    }
+    return this.status();
+  }
+
+  /** A hub stopped during a swap: the test start goes, the new program goes and the old one comes back. */
+  private recover(): void {
+    const u = this.updater;
+    if (!u) return;
+    const home = this.engine.config.paths.home;
+    const pf = join(this.files.dir, 'preflight');
+    if (existsSync(join(pf, 'pids'))) {
+      const stale = new PidFile(join(pf, 'pids')).reap({ isOurs: (pid) => processMatches(pid, (cmd) => cmd.includes(join(pf, 'config.yaml'))) });
+      if (stale.length) log.info(`stopped ${stale.length} CLIProxyAPI test start left by an earlier run (pid ${stale.join(', ')})`);
+    }
+    rmSync(pf, { recursive: true, force: true });
+    // killed between the two renames (release.ts install): no program, the old one is .prev
+    const restored = !existsSync(managedPath(home, this.opts.platform)) && rollback(home, this.opts.platform);
+    if (restored) log.warn('CLIProxyAPI was missing after an interrupted update; the copy before it is back');
+    if (u.s.phase === 'watching') u.end('idle');
+    const swap = u.s.swap;
+    if (!swap) return;
+    const now = restored ? undefined : readReceipt(managedPath(home, this.opts.platform))?.version;
+    const back = restored || (!!now && compareVersions(now, swap.to) === 0 && rollback(home, this.opts.platform));
+    const why = `The hub stopped while it installed CLIProxyAPI ${swap.to}${back ? `; back on ${swap.from ?? 'the copy before'}` : ''}.`;
+    u.end(back ? 'rolledback' : 'failed', why, back ? swap.to : undefined);
+    this.audit('subscriptions.update', why);
   }
 
   private requireMgmt(): Management {

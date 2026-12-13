@@ -185,6 +185,8 @@ export function createServer(opts: ServerOptions): ConclaveServer {
   clients.onPresence = (id) => announceApp(ctx, id);
   // a member's cliproxy calls go to their own CLIProxyAPI first (people/plans.ts)
   engine.access.setPlans(ctx.memberPlans);
+  // members run the owner's CLIProxyAPI program: they move after its update passed the watch, or went back
+  ctx.cliproxy.restartMembers = () => ctx.memberPlans.restartAll();
   // how the last update went, and the daily check (off under bun test)
   ctx.updates.start();
   // one warn line whenever the event loop stalls, so the cause shows in the log (optimisation review 2026-11-01, fix 3)

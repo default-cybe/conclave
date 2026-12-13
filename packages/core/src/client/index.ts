@@ -189,7 +189,7 @@ export type * from './flows';
 import type { AlertAction, AlertItem } from './alerts';
 export type * from './alerts';
 // ----- subscription sign-in DTOs: CLIProxyAPI, docs/INSTALL.md (Subscriptions) -----
-import type { SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
+import type { CpaUpdateState, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
 import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsStatus } from './accounts';
@@ -2566,8 +2566,13 @@ export class ConclaveClient {
   removeSubscriptionModel = (vendor: string, id: string) => this.request<SubscriptionModelExtras>('DELETE', `/api/subscriptions/models/extra/${encodeURIComponent(vendor)}/${encodeURIComponent(id)}`);
   /** Turn it off, run the built-in one, or use one you run (url and key). */
   setSubscriptions = (input: SubscriptionsSettingsInput) => this.request<SubscriptionsStatus>('PUT', '/api/subscriptions', input);
-  /** builtin: install the newer CLIProxyAPI this hub pins. It goes back to the old one when the new one does not start. */
-  updateSubscriptions = () => this.request<SubscriptionsStatus>('POST', '/api/subscriptions/update');
+  /** The hub's CLIProxyAPI self-update: channel, trust, the newer release. */
+  cpaUpdate = () => this.request<CpaUpdateState>('GET', '/api/cliproxy/update');
+  /** Install `tag` or the newest stable release now; it goes back when a check fails. */
+  updateSubscriptions = (tag?: string) => this.request<SubscriptionsStatus>('POST', '/api/cliproxy/update', tag ? { tag } : {});
+  /** Put the copy before the last update back. */
+  rollbackCpa = () => this.request<SubscriptionsStatus>('POST', '/api/cliproxy/rollback');
+  setCpaChannel = (input: { channel: 'stable' | 'off'; trust?: boolean }) => this.request<CpaUpdateState>('PUT', '/api/cliproxy/update/channel', input);
   /** Start signing in: open `url` in a new tab, then poll signInStatus. */
   startSignIn = (provider: string) => this.request<SignInStartDto>('POST', '/api/subscriptions/signin', { provider });
   signInStatus = (state: string) => this.request<SignInStatusDto>('GET', `/api/subscriptions/signin/${encodeURIComponent(state)}`);

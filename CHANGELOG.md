@@ -11,6 +11,17 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan's usage read shows a full window for 2 hours or more, with a notice and an audit line each time; the owner can turn that off ("Use saved ChatGPT resets automatically"). A use with no clear answer is sent again unchanged (same redeem id and reset), so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.
 
+## [0.4.129] - 2026-12-13
+
+### Added
+
+- CLIProxyAPI on the hub can update itself. Turn on "Install stable releases by itself" under Settings > Subscriptions once; the releases are not signed, so this is your call. It then installs a stable release only when it is at least a day old, only between 02:00 and 06:00 hub time, and never a new major version (that needs a click). The hub checks the release's checksum twice and test-starts it with no sign-ins before it swaps. After the swap it checks your accounts and models and makes one tiny call per vendor. If anything fails then, or calls start failing in the next 30 minutes, it goes back to the old version and never tries that release again. Members' plans move to the new version one at a time, only after those 30 minutes pass. Your sign-ins are never touched.
+- The Version row shows the newer release with a link to its notes. Update installs any newer stable release now, and Roll back goes back to the version before.
+
+### Changed
+
+- The CLIProxyAPI update routes moved to `/api/cliproxy/update`, `/api/cliproxy/rollback` and `/api/cliproxy/update/channel` (owner only). `POST /api/subscriptions/update` is gone.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added
