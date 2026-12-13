@@ -4,6 +4,8 @@
  */
 import type { Context, Hono } from 'hono';
 import QRCode from 'qrcode';
+import { KeyListError } from '@conclave/core/providers/key-pool.ts';
+import { editProviderKeys, providerKeyDtos, type ProviderKeysUpdate } from '@conclave/core/providers/pooled.ts';
 import type { ApprovalResponse, MemoryKind, MemoryScope, RoutineRun, Session, Task } from '@conclave/core/types.ts';
 import type {
   AppDto,
@@ -798,6 +800,31 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     if (!engine.config.get().providers[id]) throw notFound(`unknown provider ${id}`);
     return c.json(await engine.testProvider(id));
   });
+
+  // the hub's keys for one provider in order (core providers/pooled.ts): labels, last 4 characters and states, never a key
+  const providerKeys = async (c: Context<HonoEnv>, edit?: (id: string) => Promise<string>) => {
+    const id = c.req.param('provider')!;
+    if (!engine.config.get().providers[id]) throw notFound(`unknown provider ${id}`);
+    if (edit) {
+      try {
+        audit(c, 'provider.keys', `${id} ${await edit(id)}`);
+      } catch (err) {
+        if (err instanceof KeyListError) throw badRequest(err.message);
+        throw err;
+      }
+      engine.bus.emit({ type: 'config.updated' });
+    }
+    return c.json({ keys: providerKeyDtos(engine.providersFor(undefined).keyPool(), id) });
+  };
+  app.get('/api/providers/:provider/keys', (c) => providerKeys(c));
+  app.on(['PUT', 'PATCH'], '/api/providers/:provider/keys', (c) =>
+    providerKeys(c, async (id) => {
+      const body = await readJson<ProviderKeysUpdate>(c);
+      const reg = engine.providersFor(undefined);
+      editProviderKeys(reg.keySlots(), reg.keyMeta, id, body);
+      return 'order' in body ? 'reordered' : !('key' in body) ? 'relabelled' : body.key ? (body.add ? 'added' : 'set') : 'removed';
+    }),
+  );
 
   // Settings > Providers > Custom provider: { type, baseUrl, apiKey } probed as typed, nothing saved (provider-probe.ts)
   app.post('/api/providers/probe', async (c) => c.json(await probeModels(await readJson(c))));

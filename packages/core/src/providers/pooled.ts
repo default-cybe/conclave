@@ -7,13 +7,44 @@
  * When every key is down the last error goes up as it was, so the account
  * order and paid fallback see what they always saw.
  */
-import { COOLOFF_MS, keyPool, keySpace, nextUtcDay, type KeyMark, type KeyMetaStore, type SecretSlots } from './key-pool';
+import { COOLOFF_MS, editKeys, keyLast4, KeyListError, keyPool, keySpace, nextUtcDay, type KeyMark, type KeyMetaStore, type KeyPool, type SecretSlots } from './key-pool';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from './types';
 
 /** Provider keys: secrets.json providers <id>, <id>#2 ..., labels and marks in kv provider.keys.<id>. */
 export const PROVIDER_KEYS = keySpace('', 'provider.keys.');
 
 export const providerKeyPool = (slots: SecretSlots, meta: KeyMetaStore) => keyPool(PROVIDER_KEYS, slots, meta);
+
+/** One saved provider key as Settings shows it: label, last 4 characters, state. Never the key. */
+export interface ProviderKeyDto {
+  label?: string;
+  last4: string;
+  status: 'working' | 'credit' | 'cooloff' | 'rejected';
+  until?: number;
+}
+
+/** PUT /api/providers/:provider/keys: add a key, replace the one at index, or remove it (key null; no index: all). PATCH: a new order, or a label at index. */
+export type ProviderKeysUpdate = { key: string | null; label?: string; index?: number; add?: boolean } | { order: number[] } | { index: number; label?: string };
+
+export const providerKeyDtos = (pool: KeyPool, id: string): ProviderKeyDto[] =>
+  pool.list(id).map((k) => ({ ...(k.label ? { label: k.label } : {}), last4: keyLast4(k.key), status: k.mark?.status ?? 'working', ...(k.mark?.until ? { until: k.mark.until } : {}) }));
+
+/** Settings' edits of a provider's keys; a refusal is a KeyListError in words to show. */
+export function editProviderKeys(slots: SecretSlots, meta: KeyMetaStore, id: string, u: ProviderKeysUpdate): void {
+  if ('order' in u) {
+    if (!Array.isArray(u.order) || u.order.some((i) => typeof i !== 'number')) throw new KeyListError('order must be a list of key indexes.');
+    return editKeys(PROVIDER_KEYS, slots, meta, id, { order: u.order });
+  }
+  if (u.index !== undefined && !Number.isInteger(u.index)) throw new KeyListError('index must be a whole number.');
+  if (u.label !== undefined && typeof u.label !== 'string') throw new KeyListError('label must be text.');
+  if (!('key' in u)) return editKeys(PROVIDER_KEYS, slots, meta, id, { relabel: u.index, label: u.label });
+  if (u.key !== null && typeof u.key !== 'string') throw new KeyListError('key must be text, or null to remove it.');
+  const key = u.key?.trim();
+  if (key && !/^\S{8,1024}$/.test(key)) throw new KeyListError('That does not look like an API key: it is one word of at least 8 characters, with no spaces.');
+  if (!key) return editKeys(PROVIDER_KEYS, slots, meta, id, { remove: u.index ?? 'all' });
+  if (u.add || u.index === undefined) return editKeys(PROVIDER_KEYS, slots, meta, id, { add: key, label: u.label });
+  editKeys(PROVIDER_KEYS, slots, meta, id, { replace: u.index, key, label: u.label });
+}
 
 /** What a refused request says about its key, or undefined when the key is not to blame (a bad prompt, an outage, a network error). */
 export function keyMarkFor(err: unknown, now = Date.now()): KeyMark | undefined {

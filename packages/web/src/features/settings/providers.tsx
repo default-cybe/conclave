@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import type { ModelGroup } from '@conclave/core/client';
+import type { ModelGroup, ProviderKeyDto, ProviderKeysUpdate } from '@conclave/core/client';
 import { api } from '@/lib/api';
 import { reloadConfig, reloadModels, toast, useHub } from '@/store/store';
 import { useIsMobile } from '@/lib/hooks';
@@ -22,6 +22,7 @@ import { Button, IconButton } from '@/components/ui/Button';
 import { Checkbox, Field, Input, OnOff, SECRET_FIELD, Segmented } from '@/components/ui/Field';
 import { ConfirmDialog, Dialog, Menu, type MenuItem } from '@/components/ui/Overlay';
 import { errText, Group, Outcome, save } from './parts';
+import { KeyRows } from './websearch';
 
 interface ProviderCfg {
   type?: string;
@@ -143,7 +144,12 @@ export function ProvidersSection() {
                 testOnMount
                 menu={menuFor(id)}
               >
-                {open === id && <ProviderDetail id={id} cfg={cfg} onClose={() => setOpen(null)} />}
+                {(keys.includes(id) || open === id) && (
+                  <div className="space-y-3">
+                    {keys.includes(id) && <ProviderKeyList id={id} name={cfg?.name ?? info?.name ?? id} />}
+                    {open === id && <ProviderDetail id={id} cfg={cfg} onClose={() => setOpen(null)} />}
+                  </div>
+                )}
               </ProviderRow>
             );
           })}
@@ -161,14 +167,15 @@ export function ProvidersSection() {
       <ConfirmDialog
         open={!!removing}
         onClose={() => setRemoving(null)}
-        title={`Remove the ${removingName} key?`}
+        title={`Remove the ${removingName} keys?`}
         body={`Sessions on ${removingName} models stop until you add a key again.`}
         confirm="Remove key"
         busy="Removing"
         onConfirm={async () => {
           const id = removing!;
           try {
-            await api().setSecret('providers', id, null);
+            // every key: a second key alone would be left without a key 1
+            await api().editProviderKeys(id, { key: null });
             await reloadConfig();
             void reloadModels();
             remount(id);
@@ -191,7 +198,7 @@ export function ProvidersSection() {
         onConfirm={async () => {
           const id = dropping!;
           try {
-            if (keys.includes(id)) await api().setSecret('providers', id, null);
+            if (keys.includes(id)) await api().editProviderKeys(id, { key: null });
           } catch (e) {
             toast({ title: `Could not remove the key. ${errText(e)}`, level: 'error' });
             return;
@@ -389,6 +396,79 @@ function CustomProviderDialog({ open, onClose, taken }: { open: boolean; onClose
         <p className="m-0 text-[12px] leading-[1.4] text-fg-3 phone:text-[13px]">Test sends one tiny request to the model, a few tokens on your key. Only models that answer can be added.</p>
       </div>
     </Dialog>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Several keys for one provider (core providers/pooled.ts): used in order,
+// the next one after a 401, 429 or 402. Only labels and last 4 characters.
+// ---------------------------------------------------------------------------
+
+function ProviderKeyList({ id, name }: { id: string; name: string }) {
+  const mobile = useIsMobile();
+  const size = mobile ? 'touch' : 'sm';
+  const saved = useHub((s) => s.secrets?.providers.filter((n) => n === id || n.startsWith(`${id}#`)).length ?? 0);
+  const [keys, setKeys] = useState<ProviderKeyDto[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [key, setKey] = useState('');
+  const [label, setLabel] = useState('');
+  const [busy, setBusy] = useState<string>();
+
+  useEffect(() => {
+    api()
+      .providerKeys(id)
+      .then((r) => setKeys(r.keys))
+      .catch(() => {});
+  }, [id, saved]);
+
+  const call = async (what: string, u: ProviderKeysUpdate): Promise<boolean> => {
+    setBusy(what);
+    let done = false;
+    try {
+      setKeys((await api().editProviderKeys(id, u)).keys);
+      done = true;
+      await reloadConfig();
+      void reloadModels();
+    } catch (e) {
+      toast({ title: `Could not save. ${errText(e)}`, level: 'error' });
+    }
+    setBusy(undefined);
+    return done;
+  };
+
+  return (
+    <div className="space-y-2">
+      {keys.length > 1 && (
+        <>
+          <p className="m-0 text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Used in this order. A key that is refused, rate limited or out of credit is skipped until it works again.</p>
+          <KeyRows name={name} keys={keys} who="provider" busy={busy} size={size} mobile={mobile} onOrder={(order) => void call('order', { order })} onRemove={(i) => void call(`rm${i}`, { key: null, index: i })} />
+        </>
+      )}
+      {adding ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label, optional" aria-label={`${name} key label`} className="w-[140px]!" size="sm" maxLength={40} />
+          <Input mono {...SECRET_FIELD} value={key} onChange={(e) => setKey(e.target.value)} placeholder="Another API key" aria-label={`${name} another API key`} className="w-[220px]! phone:w-full!" size="sm" />
+          <Button
+            variant="solid"
+            size={size}
+            disabled={!key.trim()}
+            busy={busy === 'add' ? 'Saving' : false}
+            onClick={async () => {
+              if (await call('add', { key: key.trim(), add: true, ...(label.trim() ? { label: label.trim() } : {}) })) (setKey(''), setLabel(''), setAdding(false));
+            }}
+          >
+            Save
+          </Button>
+          <Button variant="quiet" size={size} onClick={() => (setAdding(false), setKey(''), setLabel(''))}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <button type="button" className="text-[12.5px] text-fg-2 underline decoration-rule-2 underline-offset-[3px] hover:text-fg phone:text-[14px]" onClick={() => setAdding(true)}>
+          Add another key
+        </button>
+      )}
+    </div>
   );
 }
 

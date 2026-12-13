@@ -51,41 +51,48 @@ export function inUseWords(s: WebSearchSettingsDto): string {
 const STATUS: Record<SearchKeyDto['status'], string> = { working: 'Working', credit: 'Out of credit', cooloff: 'Rate limited', rejected: 'Rejected' };
 
 /** "Out of credit until 01:00", "Rejected, replace it" */
-export function keyStateWords(k: SearchKeyDto): string {
-  if (k.status === 'rejected') return 'Rejected: the engine refused this key. Remove it or add a new one.';
+export function keyStateWords(k: SearchKeyDto, who = 'engine'): string {
+  if (k.status === 'rejected') return `Rejected: the ${who} refused this key. Remove it or add a new one.`;
   if (!k.until) return STATUS[k.status];
   const d = new Date(k.until);
   const sameDay = d.toDateString() === new Date().toDateString();
   return `${STATUS[k.status]} until ${sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
 }
 
-/** An engine's saved keys in order: label, last 4 characters, state, Test, Remove, and drag or up and down to reorder. */
+/** A service's saved keys in order: label, last 4 characters, state, Test, Remove, and drag or up and down to reorder. Web search and Settings > Providers share it. */
 export function KeyRows({
-  p,
+  name,
+  keys,
+  who,
   busy,
   size,
   mobile,
-  call,
+  onOrder,
+  onRemove,
   onTest,
 }: {
-  p: WebSearchSettingsDto['providers'][number];
+  name: string;
+  keys: SearchKeyDto[];
+  /** Who refuses a key, in the Rejected words: engine, provider. */
+  who?: string;
   busy?: string;
   size: 'touch' | 'sm';
   mobile: boolean;
-  call: (what: string, fn: () => Promise<WebSearchSettingsDto>) => Promise<boolean>;
-  onTest: (index: number) => void;
+  onOrder: (order: number[]) => void;
+  onRemove: (index: number) => void;
+  onTest?: (index: number) => void;
 }) {
   const [drag, setDrag] = useState<number>();
   const [over, setOver] = useState<number>();
   const move = (from: number, to: number) => {
-    if (from === to || to < 0 || to >= p.keys.length) return;
-    const order = p.keys.map((_, i) => i);
+    if (from === to || to < 0 || to >= keys.length) return;
+    const order = keys.map((_, i) => i);
     order.splice(to, 0, ...order.splice(from, 1));
-    void call('order', () => api().patchWebSearchKeys({ provider: p.id, order }));
+    onOrder(order);
   };
   return (
-    <ol className="m-0 list-none divide-y divide-line p-0" aria-label={`${p.name} keys`}>
-      {p.keys.map((k, i) => (
+    <ol className="m-0 list-none divide-y divide-line p-0" aria-label={`${name} keys`}>
+      {keys.map((k, i) => (
         <li
           key={`${i}-${k.last4}-${k.label ?? ''}`}
           className={cn('flex items-center gap-3 py-2.5 phone:flex-wrap', drag === i && 'opacity-50', over === i && drag !== i && 'shadow-[inset_0_2px_0_var(--signal)]')}
@@ -121,19 +128,21 @@ export function KeyRows({
           <span className="min-w-0 flex-1 phone:min-w-[75%]">
             <span className="text-[13.5px] text-fg phone:text-[15px]">{k.label ?? `Key ${i + 1}`}</span>
             <span className="ml-2 whitespace-nowrap font-mono text-[12px] text-fg-3">{k.last4 ? `\u2026${k.last4}` : 'short key'}</span>
-            <span className={cn('mt-0.5 block text-[12px] leading-[1.45] phone:text-[13px]', k.status === 'working' ? 'text-ok' : k.status === 'rejected' ? 'text-fault' : 'text-warn')}>{keyStateWords(k)}</span>
+            <span className={cn('mt-0.5 block text-[12px] leading-[1.45] phone:text-[13px]', k.status === 'working' ? 'text-ok' : k.status === 'rejected' ? 'text-fault' : 'text-warn')}>{keyStateWords(k, who)}</span>
           </span>
           <span className="flex shrink-0 items-center gap-1 phone:ml-7">
-            <Button size={size} busy={busy === `test${i}` ? 'Testing' : false} onClick={() => onTest(i)}>
-              Test
-            </Button>
+            {onTest && (
+              <Button size={size} busy={busy === `test${i}` ? 'Testing' : false} onClick={() => onTest(i)}>
+                Test
+              </Button>
+            )}
             <IconButton label="Move up" size={mobile ? 'touch' : 'sm'} disabled={i === 0} onClick={() => move(i, i - 1)}>
               <ChevronUp />
             </IconButton>
-            <IconButton label="Move down" size={mobile ? 'touch' : 'sm'} disabled={i === p.keys.length - 1} onClick={() => move(i, i + 1)}>
+            <IconButton label="Move down" size={mobile ? 'touch' : 'sm'} disabled={i === keys.length - 1} onClick={() => move(i, i + 1)}>
               <ChevronDown />
             </IconButton>
-            <Button variant="danger" size={size} busy={busy === `rm${i}` ? 'Removing' : false} onClick={() => void call(`rm${i}`, () => api().setWebSearchKey(p.id, null, { index: i }))}>
+            <Button variant="danger" size={size} busy={busy === `rm${i}` ? 'Removing' : false} onClick={() => onRemove(i)}>
               Remove
             </Button>
           </span>
@@ -271,7 +280,18 @@ export function WebSearchBody({ s, onChange, initial }: { s: WebSearchSettingsDt
                 </Button>
               )}
             </SettingRow>
-            {p.keys.length > 0 && <KeyRows p={p} busy={busy} size={size} mobile={mobile} call={call} onTest={(i) => void runTest(i)} />}
+            {p.keys.length > 0 && (
+              <KeyRows
+                name={p.name}
+                keys={p.keys}
+                busy={busy}
+                size={size}
+                mobile={mobile}
+                onOrder={(order) => void call('order', () => api().patchWebSearchKeys({ provider: p.id, order }))}
+                onRemove={(i) => void call(`rm${i}`, () => api().setWebSearchKey(p.id, null, { index: i }))}
+                onTest={(i) => void runTest(i)}
+              />
+            )}
             {(adding || !p.keys.length) && (
               <SettingRow label={p.keys.length ? 'New key' : 'Add a key'} help="Paste the key, give it a label if you like, then Save." top>
                 <div className="flex flex-wrap items-center gap-2 md:justify-end">

@@ -20,7 +20,7 @@ import { GeminiProvider } from './gemini';
 import { hostOf, type FetchFn } from './http';
 import { OpenAIProvider } from './openai';
 import { OpenAIResponsesProvider } from './openai-responses';
-import { memoryMeta, type KeyMetaStore } from './key-pool';
+import { memoryMeta, type KeyMetaStore, type SecretSlots } from './key-pool';
 import { PooledProvider, providerKeyPool } from './pooled';
 import { SplitWireProvider, splitAccount, wirePattern } from './split';
 import { parseModelRef, type ModelInfo, type Provider } from './types';
@@ -148,7 +148,7 @@ export class ProviderRegistry {
   private routing?: AccountRouting;
   private harnessEffort?: HarnessEffortLookup;
   private harnessModels?: HarnessModelsLookup;
-  private keyMeta: KeyMetaStore;
+  readonly keyMeta: KeyMetaStore;
 
   constructor(
     private readonly config: ConfigStore,
@@ -247,7 +247,11 @@ export class ProviderRegistry {
 
   /** The hub's keys for a provider (secrets <id>, <id>#2 ...), in order; a member's registry never reads them. */
   keyPool() {
-    return providerKeyPool({ get: (n) => this.config.storedKey(n), set: (n, v) => this.config.setSecret('providers', n, v) }, this.keyMeta);
+    return providerKeyPool(this.keySlots(), this.keyMeta);
+  }
+
+  keySlots(): SecretSlots {
+    return { get: (n) => this.config.storedKey(n), set: (n, v) => this.config.setSecret('providers', n, v) };
   }
 
   /** A provider on the hub's key, or over its saved keys in order when it has several (providers/pooled.ts). */

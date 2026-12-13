@@ -4,7 +4,7 @@
  * through a fake WebSocket, so the UI can be built before the hub exists.
  */
 import type { ApprovalResponse, ContentBlock, Device, EngineEvent, EngineEventEnvelope, Message, Session, Task, Routine, RoutineRun, MemoryEntry, Todo } from '@conclave/core/types';
-import type { AppDto, ContextUsageDto, ModelGroup, SwitchEstimate } from '@conclave/core/client';
+import type { AppDto, ContextUsageDto, ModelGroup, ProviderKeyDto, SwitchEstimate } from '@conclave/core/client';
 import { DEFAULT_CONFIG } from '@conclave/core/config/schema';
 import { DEFAULT_LANE, detectLanes, laneOf } from '@conclave/core/security/lanes';
 import { managedBy, type SecretInfo } from '@conclave/core/config/secret-names';
@@ -185,7 +185,7 @@ const db = {
   limits: new Map(FRESH ? [] : D.limits.map((l) => [l.provider, l])),
   config: structuredClone(FRESH ? (saved.config ?? FRESH_CONFIG) : BASE_CONFIG) as Record<string, unknown>,
   /** provider -> key value (mock only; the real hub never returns values) */
-  keys: (FRESH ? (saved.keys ?? {}) : { anthropic: 'sk-ant-api03-mock', openai: 'sk-proj-mock', google: 'AIzaSyMock', zai: '7c1e0b5f2a9d4e3c8b6a1f0e9d2c4b7a.Mock', openrouter: 'sk-or-v1-mock', deepseek: 'sk-revoked-mock' }) as Record<string, string>,
+  keys: (FRESH ? (saved.keys ?? {}) : { anthropic: 'sk-ant-api03-mock', openai: 'sk-proj-mock', 'openai#2': 'sk-proj-mock-team-7f3a', 'openai#3': 'sk-proj-mock-card2-c41d', google: 'AIzaSyMock', zai: '7c1e0b5f2a9d4e3c8b6a1f0e9d2c4b7a.Mock', openrouter: 'sk-or-v1-mock', deepseek: 'sk-revoked-mock' }) as Record<string, string>,
   values: FRESH ? ([] as string[]) : ['CF_API_TOKEN', 'caido-token', 'homelab-token', 'search.tavily', 'cloudflare.apiToken'],
   /** named secret -> when it was set (Settings > Secrets) */
   valuesSetAt: (FRESH ? {} : { 'caido-token': Date.now() - 3 * 3_600_000, 'homelab-token': Date.now() - 9 * 86_400_000, 'search.tavily': Date.now() - 2 * 86_400_000 }) as Record<string, number>,
@@ -1324,6 +1324,58 @@ on('PUT', '/api/secrets', ({ body }) => {
   return { ok: true };
 });
 on('GET', '/api/audit', () => D.audit);
+
+// several keys per provider (core providers/pooled.ts): secrets <id>, <id>#2 ...; labels and states by key, as the hub's kv
+const keyMeta: Record<string, { label?: string; status: ProviderKeyDto['status']; until?: number }> = {
+  'sk-proj-mock': { label: 'personal', status: 'working' },
+  'sk-proj-mock-team-7f3a': { label: 'team', status: 'cooloff', until: Date.now() + 40_000 },
+  'sk-proj-mock-card2-c41d': { label: 'card 2', status: 'credit', until: Date.now() + 9 * 3600_000 },
+};
+const slot = (id: string, i: number) => (i ? `${id}#${i + 1}` : id);
+const providerKeyList = (id: string) => {
+  const out: string[] = [];
+  for (let i = 0; db.keys[slot(id, i)]; i++) out.push(db.keys[slot(id, i)]!);
+  return out;
+};
+const providerKeysView = (id: string) => ({
+  keys: providerKeyList(id).map((k): ProviderKeyDto => {
+    const m = keyMeta[k] ?? { status: 'working' as const };
+    return { ...(m.label ? { label: m.label } : {}), last4: k.length >= 12 ? k.slice(-4) : '', status: m.status, ...(m.until ? { until: m.until } : {}) };
+  }),
+});
+const writeProviderKeys = (id: string, ks: string[]) => {
+  const n = providerKeyList(id).length;
+  for (let i = 0; i < Math.max(n, ks.length); i++) {
+    if (ks[i]) db.keys[slot(id, i)] = ks[i]!;
+    else delete db.keys[slot(id, i)];
+  }
+  saveFresh();
+};
+on('GET', '/api/providers/:p/keys', ({ params }) => providerKeysView(params[0]!));
+on('PUT', '/api/providers/:p/keys', ({ params, body }) => {
+  const id = params[0]!;
+  const u = body as { key: string | null; label?: string; index?: number; add?: boolean };
+  const ks = providerKeyList(id);
+  const k = u.key?.trim();
+  if (k && !/^\S{8,1024}$/.test(k)) ctx.fail(400, 'That does not look like an API key: it is one word of at least 8 characters, with no spaces.');
+  if (k && ks.includes(k)) ctx.fail(400, 'That key is already in the list.');
+  if (!k) u.index === undefined ? ks.splice(0) : ks.splice(u.index, 1);
+  else if (u.add || u.index === undefined) ks.push(k);
+  else ks[u.index] = k;
+  if (k) keyMeta[k] = { ...(u.label?.trim() ? { label: u.label.trim() } : {}), status: 'working' };
+  writeProviderKeys(id, ks);
+  return providerKeysView(id);
+});
+on('PATCH', '/api/providers/:p/keys', ({ params, body }) => {
+  const id = params[0]!;
+  const ks = providerKeyList(id);
+  const u = body as { order?: number[]; index?: number; label?: string };
+  if (u.order) {
+    if (u.order.length !== ks.length || new Set(u.order).size !== ks.length) ctx.fail(400, 'order must list every key index once.');
+    writeProviderKeys(id, u.order.map((i) => ks[i]!));
+  } else if (u.index !== undefined && ks[u.index]) keyMeta[ks[u.index]!] = { ...(keyMeta[ks[u.index]!] ?? { status: 'working' }), label: u.label?.trim() || undefined };
+  return providerKeysView(id);
+});
 
 // ---------------------------------------------------------------------------
 // Providers, imports, first-run data
