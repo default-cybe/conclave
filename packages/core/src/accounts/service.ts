@@ -23,7 +23,7 @@
  * The cliproxy manager (server/src/cliproxy) feeds it the credentials,
  * their windows, cooldowns and models (setCliproxy).
  */
-import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, StarterDto } from '../client/accounts';
+import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
 import type { ConfigStore } from '../config';
 import type { AccountBudget, AccountConfig, AccountRoute, AccountStarter, ProviderConfig } from '../config/schema';
 import type { Repos } from '../storage/repos';
@@ -71,6 +71,8 @@ export interface CliproxyCredentialFacts {
   /** Daybreak failed on it for want of the account's hardware key (cliproxy manager markHardwareKey): skipped until it is signed in again. */
   hardwareKey?: boolean;
   observedAt?: number;
+  /** Saved limit resets (accounts/resets.ts). */
+  resets?: ResetsDto;
 }
 
 export interface CliproxyFacts {
@@ -390,6 +392,7 @@ export class AccountsService {
       // kept until the owner removes it: a CLIProxyAPI restart or a gap in its list must not lose the order
       ...(a.saved && a.cfg.kind === 'subscription' && !f && this.cliproxy?.management ? { gone: true } : {}),
       ...(starter ? { starter } : {}),
+      ...(f?.resets ? { resets: f.resets } : {}),
     };
   }
 
