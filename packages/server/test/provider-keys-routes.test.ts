@@ -102,6 +102,29 @@ describe('the owner', () => {
   });
 });
 
+describe('the old single-key route (CLI, Android, onboarding)', () => {
+  test('removing key 1 through PUT /api/secrets moves the others up', async () => {
+    await call(OWNER, 'PUT', path, { key: null });
+    for (const key of [K1, K2, K3]) await call(OWNER, 'PUT', path, { key, add: true });
+    expect((await call(OWNER, 'PUT', '/api/secrets', { kind: 'providers', key: 'acme', value: null })).status).toBe(200);
+    expect((await call(OWNER, 'GET', path)).body.keys.map((k: any) => k.last4)).toEqual(['2222', '3333']);
+    expect(engine.config.storedKey('acme')).toBe(K2);
+    expect(engine.config.storedKey('acme#3')).toBeUndefined();
+    // the last one goes as before
+    await call(OWNER, 'PUT', '/api/secrets', { kind: 'providers', key: 'acme', value: null });
+    await call(OWNER, 'PUT', '/api/secrets', { kind: 'providers', key: 'acme', value: null });
+    expect((await call(OWNER, 'GET', path)).body.keys).toEqual([]);
+  });
+
+  test('Try again clears a key mark', async () => {
+    for (const key of [K1, K2]) await call(OWNER, 'PUT', path, { key, add: true });
+    engine.providersFor(undefined).keyPool().mark('acme', K2, { status: 'rejected', until: Date.now() + 60_000, at: Date.now() });
+    expect((await call(OWNER, 'GET', path)).body.keys[1].status).toBe('rejected');
+    const r = await call(OWNER, 'PATCH', path, { index: 1, retry: true });
+    expect(r.body.keys[1].status).toBe('working');
+  });
+});
+
 describe('a member', () => {
   test('gets 403 on list, add, reorder and remove; the hub keys stay', async () => {
     const before = (await call(OWNER, 'GET', path)).body.keys;

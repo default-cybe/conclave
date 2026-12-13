@@ -1344,7 +1344,10 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     if (kind === 'values' && body.value && !SECRET_NAME.test(key) && !engine.config.secretNames().values.includes(key)) {
       throw badRequest('A secret name is 1 to 64 lowercase letters, digits, dots, dashes and underscores.');
     }
-    engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
+    const reg = engine.providersFor(undefined);
+    // removing a provider's key 1 (CLI, Android, onboarding) moves the others up instead of stranding <id>#2 behind an empty slot
+    if (kind === 'providers' && !body.value && !key.includes('#') && reg.keyPool().list(key).length > 1) editProviderKeys(reg.keySlots(), reg.keyMeta, key, { key: null, index: 0 });
+    else engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
     engine.bus.emit({ type: 'config.updated' });
     audit(c, 'secret.set', `${kind}.${key}${body.value ? '' : ' (removed)'}`);
     return c.json(ok);
