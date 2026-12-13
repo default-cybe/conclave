@@ -407,8 +407,6 @@ export function openDb(file: string): Db {
   migrateIncognito(db);
   // Reflect's report (assistant/recap.ts) reads messages by time: without this every report scanned all of them (7 s on a 3 GB hub)
   db.exec('CREATE INDEX IF NOT EXISTS messages_created ON messages(created_at)');
-  // Usage by chat (usage/service.ts byChat) groups without a sort: 45 ms for 30 days on a 300k row hub, 160 ms from usage_ts
-  db.exec('CREATE INDEX IF NOT EXISTS usage_chat ON usage(session_id, model, account, ts, account_id, input_tokens, output_tokens, cost_usd)');
   // https://www.sqlite.org/pragma.html#pragma_optimize: long-lived connections run this once at open, then periodically
   db.exec('PRAGMA optimize = 0x10002;');
   return db;

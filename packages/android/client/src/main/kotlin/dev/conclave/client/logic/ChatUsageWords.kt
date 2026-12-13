@@ -18,6 +18,10 @@ object ChatUsageWords {
             .entries.sortedByDescending { e -> e.value.sumOf { it.inputTokens + it.outputTokens } }
             .associate { e -> e.key to e.value.map { it.key } }
 
+    /** The model names for an "f:<family>" filter in this range; null for another filter or a family the range never used. */
+    fun modelsFor(filter: String, byModel: List<UsageBucket>): List<String>? =
+        if (filter.startsWith("f:")) families(byModel)[filter.drop(2)] else null
+
     /** "gpt-6.1-sol 70%, claude-opus-5-5 30%": the top three models, plan prefixes merged. */
     fun mix(models: List<TokenShare>): String {
         val merged = models.groupBy { bare(it.key) }.mapValues { e -> e.value.sumOf { it.tokens } }.entries.sortedByDescending { it.value }

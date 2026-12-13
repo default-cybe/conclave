@@ -138,8 +138,11 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
         bounds = from to now
         coroutineScope {
             listOf(
-                async { part<UsageSummary>({ summary.value = it }) { hub.api { it.usage(from = from, to = now, tzOffset = tzOffset) } } },
-                async { loadChats() },
+                // chats after the summary: a family filter needs this range's models
+                async {
+                    part<UsageSummary>({ summary.value = it }) { hub.api { it.usage(from = from, to = now, tzOffset = tzOffset) } }
+                    loadChats()
+                },
                 async { part<List<LimitState>>({ hub.limits.value = it }) { hub.api { it.limits() } } },
                 async { hub.loadAccounts() },
             ).awaitAll()
@@ -152,8 +155,10 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
     }
 
     private suspend fun loadChats() {
+        // a family this range never used shows All, never all chats under the family's chip
+        val models = ChatUsageWords.modelsFor(chatFilter.value, summary.value?.byModel.orEmpty())
+        if (chatFilter.value.startsWith("f:") && models == null) chatFilter.value = "all"
         val f = chatFilter.value
-        val models = if (f.startsWith("f:")) summary.value?.let { ChatUsageWords.families(it.byModel)[f.drop(2)] } else null
         val account = if (f.startsWith("a:")) f.drop(2) else null
         part<UsageByChat>({ byChat.value = it }) { hub.api { it.usageByChat(from = bounds.first, to = bounds.second, models = models, account = account) } }
     }

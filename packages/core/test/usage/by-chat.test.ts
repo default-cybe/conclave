@@ -57,6 +57,12 @@ describe('UsageService.byChat', () => {
       ['chat1', 'Conclave Update', 100],
     ]);
     expect(r.totalTokens).toBe(600 + 70 + 50 + 5);
+    expect(r.chats.find((x) => x.kind === 'other')).toMatchObject({ sessions: 0, children: [] });
+  });
+
+  test('reads the range through usage_ts; no extra index is built at open', () => {
+    const { repos } = setup();
+    expect(repos.db.query("SELECT 1 FROM sqlite_master WHERE name = 'usage_chat'").get()).toBeNull();
   });
 
   test('period bounds: from is in, to is out', () => {

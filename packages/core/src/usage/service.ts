@@ -60,18 +60,16 @@ const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Usage by chat: the range's calls grouped by session, model and account, each
- * session walked up its parent_id chain to its top-level chat. usage_chat
- * (storage/db.ts) feeds the GROUP BY in index order, so there is no sort.
- * The root and child sessions must be the caller's ($acct), so a member never
- * sees another person's title.
- * shortcut: usage_chat is scanned whole, so time grows with all rows (45 ms at 300k), not the range; pre-aggregate per day when a hub passes ~1M rows.
+ * session walked up its parent_id chain to its top-level chat. The range
+ * comes from usage_ts. The root and child sessions must be the caller's
+ * ($acct), so a member never sees another person's title.
  */
 const BY_CHAT_SQL = `
 WITH RECURSIVE
   g AS (
     SELECT session_id AS sid, model, COALESCE(account, '') AS acc,
       SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
-    FROM usage INDEXED BY usage_chat
+    FROM usage INDEXED BY usage_ts
     WHERE ts >= $from AND ts < $to AND ($acct IS NULL OR account_id = $acct)
       AND ($models IS NULL OR model IN (SELECT value FROM json_each($models)))
       AND ($plan IS NULL OR account = $plan)
@@ -344,7 +342,8 @@ export class UsageService {
         accounts: ranked(accounts),
         // an incognito tree or calls with no chat list no sessions
         children: kind === 'chat' ? [...kids.values()].sort((a, b) => tokensOf(b) - tokensOf(a)).slice(0, 8).map(rowOf) : [],
-        sessions: kids.size,
+        // calls with no chat are not sessions of one chat
+        sessions: kind === 'other' ? 0 : kids.size,
       }))
       .sort((a, b) => tokensOf(b) - tokensOf(a) || b.lastTs - a.lastTs);
     return { from, to, totalTokens, chats: list.slice(0, 50) };

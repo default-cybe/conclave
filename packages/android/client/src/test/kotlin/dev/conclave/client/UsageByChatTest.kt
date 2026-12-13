@@ -45,4 +45,13 @@ class UsageByChatTest {
         assertEquals(listOf("GPT", "Opus"), f.keys.toList())
         assertEquals(listOf("personal-gpt/gpt-6.1-sol", "gpt-6.2-sol"), f["GPT"])
     }
+
+    @Test
+    fun familyFilterUsesThisRangesModels() {
+        val week = listOf(UsageBucket("personal-gpt/gpt-6.1-sol", inputTokens = 5))
+        assertEquals(listOf("personal-gpt/gpt-6.1-sol"), ChatUsageWords.modelsFor("f:GPT", week))
+        // a family the new range never used: no model list, so the screen falls back to All
+        assertEquals(null, ChatUsageWords.modelsFor("f:Opus", week))
+        assertEquals(null, ChatUsageWords.modelsFor("a:gpt1", week))
+    }
 }
