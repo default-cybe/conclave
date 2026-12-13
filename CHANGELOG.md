@@ -9,7 +9,13 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [0.4.125] - 2026-12-13
 
+### Added
+
+- Settings > Subscriptions lets the owner add a model by hand, copy a known model's capabilities, probe it before saving, and remove it later. Hand-added models stay in `models.extra.json` and drop out when the upstream catalog adds them.
+
 ### Fixed
+
+- Catalog writes use a temporary file and atomic rename, keeping the last complete file if a write fails. CLIProxyAPI 8.0.32 and 8.0.64 do not reload a rewritten file at the same path immediately, so catalog updates keep the existing changed-path upload.
 
 - ChatGPT plan model lists use the current stable Codex CLI version, cached for a day with an offline fallback. Failed version lookups retry after an hour. Failed model reads now show on the account card without dropping the last good list.
 - Requests known to route to Kiro stop after a minute without a first token or 90 seconds of later silence. Normal same-provider retries still work after output, but failover does not. Mixed Claude routes keep their normal deadlines. Stopping a request cancels its timer without failing over. Lifecycle logs show timing without prompts or tokens.

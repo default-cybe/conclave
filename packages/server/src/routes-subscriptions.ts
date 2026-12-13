@@ -31,6 +31,12 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
   // the caller's plans: the hub's for the owner, their own for a member
   const mine = (c: Parameters<typeof accountOf>[0]) => plansFor(ctx, accountOf(c));
 
+  // Owner-only in route-policy.ts; never route these through member plans.
+  app.get('/api/subscriptions/models/extra', (c) => c.json(cliproxy.modelExtras()));
+  app.post('/api/subscriptions/models/extra/probe', async (c) => c.json(await cliproxy.probeModelExtra(await readJson(c))));
+  app.post('/api/subscriptions/models/extra', async (c) => c.json(await cliproxy.addModelExtra(await readJson(c))));
+  app.delete('/api/subscriptions/models/extra/:vendor/:id', async (c) => c.json(await cliproxy.removeModelExtra(c.req.param('vendor'), c.req.param('id'))));
+
   app.get('/api/subscriptions', (c) => {
     const { member } = mine(c);
     return c.json(member ? ctx.memberPlans.status(member) : { ...cliproxy.status(), local: isDirectLocal(c) });

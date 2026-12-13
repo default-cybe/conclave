@@ -7,6 +7,23 @@
  * Only type declarations live here (see client/index.ts).
  */
 
+export interface SubscriptionModelExtra {
+  id: string;
+  /** Existing CLIProxyAPI catalog section, such as claude or codex-pro. */
+  vendor: string;
+  like: string;
+  name?: string;
+  contextWindow?: number;
+  vision?: boolean;
+  reasoning?: boolean;
+  tools?: boolean;
+}
+
+export interface SubscriptionModelExtras {
+  extras: SubscriptionModelExtra[];
+  templates: Array<Omit<SubscriptionModelExtra, 'like'>>;
+}
+
 export type SubscriptionsMode = 'off' | 'builtin' | 'external';
 
 /**

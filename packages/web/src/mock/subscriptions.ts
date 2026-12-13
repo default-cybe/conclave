@@ -9,7 +9,7 @@
  * page asks for the address from the browser bar, as on a phone or another
  * computer. ?subext=1: the busy hub uses an external CLIProxyAPI.
  */
-import type { ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
+import type { ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
 import type { MockCtx } from './index';
 
 const PROVIDERS: Array<Omit<SubscriptionProviderDto, 'accounts'>> = [
@@ -83,6 +83,26 @@ export function registerSubscriptions(ctx: MockCtx) {
   const sessions = new Map<string, Session>();
   /** Models an account's own list adds on Refresh models (core: credentials/models): a model the ChatGPT plan lists before CLIProxyAPI's catalog does. */
   const extra: Record<string, Array<[string, string]>> = {};
+  const templates: Array<Omit<SubscriptionModelExtra, 'like'>> = [
+    { id: 'gpt-6-astra', vendor: 'codex-pro', name: 'GPT-6 Astra', contextWindow: 400_000, vision: true, reasoning: true, tools: false },
+    { id: 'gpt-6-luna', vendor: 'codex-pro', name: 'GPT-6 Luna', contextWindow: 200_000, vision: false, reasoning: true, tools: false },
+    { id: 'claude-opus-5-5', vendor: 'claude', name: 'Claude Opus 5.5', contextWindow: 1_000_000, vision: true, reasoning: true, tools: false },
+  ];
+  let handModels: SubscriptionModelExtra[] = ctx.FRESH ? [] : [
+    { id: 'gpt-6.3-astra', vendor: 'codex-pro', like: 'gpt-6-astra', name: 'GPT-6.3 Astra', contextWindow: 400_000, vision: true, reasoning: true, tools: false },
+  ];
+  const probed = new Set<string>();
+  const modelState = () => ({ extras: handModels, templates });
+  const checkedModel = (body: unknown): SubscriptionModelExtra => {
+    if (mode !== 'builtin') fail(409, 'Models can only be added to CLIProxyAPI running on this hub.');
+    const m = body as SubscriptionModelExtra;
+    const t = templates.find((t) => t.vendor === m?.vendor && t.id === m?.like);
+    if (!t || !/^(?=.{1,128}$)[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)*$/.test(m?.id ?? '')) fail(400, 'Enter a model id and choose a catalog template.');
+    if ([...templates, ...handModels].some((x) => x.vendor === m.vendor && x.id === m.id)) fail(409, 'This provider already has that model.');
+    if ((['vision', 'reasoning'] as const).some((f) => m[f] && !t![f])) fail(400, 'Capabilities cannot exceed the copied model.');
+    if (m.contextWindow !== undefined && (!Number.isSafeInteger(m.contextWindow) || m.contextWindow <= 0 || !t!.contextWindow || m.contextWindow > t!.contextWindow)) fail(400, 'Context size cannot exceed the copied model.');
+    return m;
+  };
 
   const dto = (a: Acct): SubscriptionAccountDto => ({ name: a.name, provider: a.provider, providerName: PROVIDERS.find((p) => p.id === a.provider)?.name ?? a.provider, label: a.label, state: a.state, detail: a.detail, canRefresh: true, updatedAt: a.updatedAt });
 
@@ -92,7 +112,7 @@ export function registerSubscriptions(ctx: MockCtx) {
       const key = a.prefix ?? '';
       const g = by.get(key) ?? { account: key, label: key || 'Main accounts', models: [] };
       by.set(key, g);
-      for (const [id, name] of [...(MODELS[a.provider] ?? []), ...(extra[a.provider] ?? [])]) {
+      for (const [id, name] of [...(MODELS[a.provider] ?? []), ...(extra[a.provider] ?? []), ...handModels.filter((m) => m.vendor === (a.provider === 'codex' ? 'codex-pro' : a.provider)).map((m): [string, string] => [m.id, m.name ?? m.id])]) {
         const full = a.prefix ? `${a.prefix}/${id}` : id;
         if (g.models.some((m) => m.id === full)) continue;
         g.models.push({ id: full, ref: `cliproxy/${full}`, name: a.prefix ? `${name}, ${a.prefix}` : name, wire: id.startsWith('claude') ? 'anthropic' : 'openai' });
@@ -147,6 +167,31 @@ export function registerSubscriptions(ctx: MockCtx) {
   };
 
   on('GET', '/api/subscriptions', () => ({ ...status(), local }));
+  on('GET', '/api/subscriptions/models/extra', modelState);
+  on('POST', '/api/subscriptions/models/extra/probe', async ({ body }) => {
+    const m = checkedModel(body);
+    await sleep(600);
+    if (/unsupported|missing/.test(m.id)) fail(400, 'This model is not available on your plan. Check the model id or try another route.');
+    probed.add(JSON.stringify(m));
+    return { ok: true };
+  });
+  on('POST', '/api/subscriptions/models/extra', ({ body }) => {
+    const m = checkedModel(body);
+    if (!probed.has(JSON.stringify(m))) fail(409, 'Probe this exact entry before saving.');
+    const t = templates.find((t) => t.vendor === m.vendor && t.id === m.like)!;
+    handModels.push({ ...t, ...m });
+    probed.clear();
+    publish();
+    emit({ type: 'models.updated' });
+    return modelState();
+  });
+  on('DELETE', '/api/subscriptions/models/extra/:vendor/:id', ({ params }) => {
+    if (mode !== 'builtin') fail(409, 'Hand entries belong to CLIProxyAPI on this hub.');
+    handModels = handModels.filter((m) => m.vendor !== params[0] || m.id !== params[1]);
+    publish();
+    emit({ type: 'models.updated' });
+    return modelState();
+  });
 
   on('PUT', '/api/subscriptions', async ({ body }) => {
     const b = (body ?? {}) as SubscriptionsSettingsInput;

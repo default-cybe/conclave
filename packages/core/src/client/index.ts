@@ -189,7 +189,7 @@ export type * from './flows';
 import type { AlertAction, AlertItem } from './alerts';
 export type * from './alerts';
 // ----- subscription sign-in DTOs: CLIProxyAPI, docs/INSTALL.md (Subscriptions) -----
-import type { SignInStartDto, SignInStatusDto, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
+import type { SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
 import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountsStatus } from './accounts';
@@ -2521,6 +2521,10 @@ export class ConclaveClient {
 
   // ----- subscriptions: CLIProxyAPI sign-in, Settings > Models > Subscriptions -----
   subscriptions = () => this.request<SubscriptionsStatus>('GET', '/api/subscriptions');
+  subscriptionModelExtras = () => this.request<SubscriptionModelExtras>('GET', '/api/subscriptions/models/extra');
+  probeSubscriptionModel = (input: SubscriptionModelExtra) => this.request<{ ok: true }>('POST', '/api/subscriptions/models/extra/probe', input);
+  addSubscriptionModel = (input: SubscriptionModelExtra) => this.request<SubscriptionModelExtras>('POST', '/api/subscriptions/models/extra', input);
+  removeSubscriptionModel = (vendor: string, id: string) => this.request<SubscriptionModelExtras>('DELETE', `/api/subscriptions/models/extra/${encodeURIComponent(vendor)}/${encodeURIComponent(id)}`);
   /** Turn it off, run the built-in one, or use one you run (url and key). */
   setSubscriptions = (input: SubscriptionsSettingsInput) => this.request<SubscriptionsStatus>('PUT', '/api/subscriptions', input);
   /** builtin: install the newer CLIProxyAPI this hub pins. It goes back to the old one when the new one does not start. */

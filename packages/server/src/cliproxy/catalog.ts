@@ -21,7 +21,9 @@
  * CLIProxyAPI's lacks (claudeExtras), once a Claude account is signed in.
  */
 import { createHash } from 'node:crypto';
-import { readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import type { SubscriptionModelExtra, SubscriptionModelExtras } from '@conclave/core/client/subscriptions.ts';
+import { HttpError } from '../http';
 import { join } from 'node:path';
 import { CATALOG as CONCLAVE_CATALOG } from '@conclave/core/providers/catalog.ts';
 
@@ -124,13 +126,118 @@ export function withExtras(base: Catalog, extras: CatalogExtra[]): { catalog: Ca
   return { catalog, added };
 }
 
-/** Write the catalog under a name from its content, drop the older ones, and return its path. */
+const MODEL_ID = /^(?=.{1,128}$)[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)*$/;
+const SECTION = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+/** The context a catalog entry caps: context_length, else inputTokenLimit (Gemini entries in models.json). */
+function contextOf(m: Record<string, unknown>): number | undefined {
+  const v = [m.context_length, m.inputTokenLimit].find((x) => Number.isSafeInteger(x) && Number(x) > 0);
+  return v === undefined ? undefined : Number(v);
+}
+
+/** Only explicit capabilities count. CPA has no tools capability field, so tools is never offered. */
+export function modelTemplate(vendor: string, m: Record<string, unknown>): SubscriptionModelExtras['templates'][number] {
+  return {
+    id: String(m.id), vendor,
+    ...(typeof m.display_name === 'string' ? { name: m.display_name } : {}),
+    ...(contextOf(m) !== undefined ? { contextWindow: contextOf(m) } : {}),
+    vision: Array.isArray(m.supportedInputModalities) && m.supportedInputModalities.includes('image'),
+    reasoning: !!m.thinking && typeof m.thinking === 'object',
+    tools: false,
+  };
+}
+
+/** Trust boundary shared by probes, saves and persisted data reads. */
+export function validateModelExtra(value: unknown, base?: Catalog): SubscriptionModelExtra {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'A model extra must be an object.');
+  const e = value as Record<string, unknown>;
+  for (const k of ['id', 'vendor', 'like']) {
+    if (typeof e[k] !== 'string' || !(k === 'vendor' ? SECTION : MODEL_ID).test(e[k] as string)) throw new HttpError(400, `Invalid model ${k}.`);
+  }
+  const out: SubscriptionModelExtra = { id: e.id as string, vendor: e.vendor as string, like: e.like as string };
+  if (e.name !== undefined) {
+    if (typeof e.name !== 'string' || !e.name.trim() || e.name.length > 128 || /[\x00-\x1f\x7f]/.test(e.name)) throw new HttpError(400, 'Invalid model name.');
+    out.name = e.name.trim();
+  }
+  if (e.contextWindow !== undefined) {
+    if (!Number.isSafeInteger(e.contextWindow) || Number(e.contextWindow) <= 0) throw new HttpError(400, 'Invalid context window.');
+    out.contextWindow = e.contextWindow as number;
+  }
+  for (const k of ['vision', 'reasoning', 'tools'] as const) {
+    if (e[k] !== undefined) {
+      if (typeof e[k] !== 'boolean') throw new HttpError(400, `Invalid ${k} flag.`);
+      out[k] = e[k];
+    }
+  }
+  if (base) {
+    const list = Object.hasOwn(base, out.vendor) && base[out.vendor];
+    if (!Array.isArray(list)) throw new HttpError(400, 'Choose an existing model route.');
+    const like = list.find((m) => m.id === out.like);
+    if (!like) throw new HttpError(400, 'Choose a template in the same model route.');
+    const template = modelTemplate(out.vendor, like);
+    if (out.contextWindow !== undefined && (!template.contextWindow || out.contextWindow > template.contextWindow)) throw new HttpError(400, 'Context window cannot exceed the template.');
+    for (const k of ['vision', 'reasoning', 'tools'] as const) if (out[k] === true && template[k] !== true) throw new HttpError(400, `${k} cannot expand the template capabilities.`);
+  }
+  return out;
+}
+
+export function ownerCatalogExtra(e: SubscriptionModelExtra, base: Catalog): CatalogExtra {
+  validateModelExtra(e, base);
+  const like = base[e.vendor].find((m) => m.id === e.like)!;
+  const fields: Record<string, unknown> = {};
+  // Restrict the fields the template really carries; add none, so a copy never gains a capability.
+  if (e.contextWindow !== undefined) {
+    if (Number.isSafeInteger(like.context_length)) fields.context_length = e.contextWindow;
+    const input = Number(like.inputTokenLimit);
+    if (Number.isSafeInteger(like.inputTokenLimit) && input > 0) fields.inputTokenLimit = Math.min(e.contextWindow, input);
+  }
+  if (e.reasoning === false) fields.thinking = undefined;
+  if (e.vision === false && Array.isArray(like.supportedInputModalities)) fields.supportedInputModalities = like.supportedInputModalities.filter((v) => v !== 'image');
+  return { section: e.vendor, id: e.id, like: e.like, ...(e.name ? { name: e.name } : {}), fields };
+}
+
+/** Write durable bytes before publication; a crash leaves the previous target intact. */
+export function atomicCatalogFile(path: string, text: string): void {
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    const fd = openSync(temp, 'wx', 0o600);
+    try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(temp, path);
+    // Windows cannot open directories for fsync; the file itself is still flushed.
+    if (process.platform !== 'win32') {
+      const dir = openSync(join(path, '..'), 'r');
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export function readModelExtras(dir: string): SubscriptionModelExtra[] {
+  let text: string;
+  try { text = readFileSync(join(dir, 'models.extra.json'), 'utf8'); }
+  catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err; }
+  const value = JSON.parse(text);
+  if (!Array.isArray(value) || value.length > 256) throw new Error('Invalid models.extra.json; repair it before saving models.');
+  const extras = value.map((e) => validateModelExtra(e));
+  return extras.filter((e, i) => extras.findIndex((x) => x.vendor === e.vendor && x.id === e.id) === i);
+}
+
+export function writeModelExtras(dir: string, extras: SubscriptionModelExtra[]): void {
+  if (extras.length > 256) throw new HttpError(400, 'At most 256 extra models are allowed.');
+  atomicCatalogFile(join(dir, 'models.extra.json'), JSON.stringify(extras));
+}
+
+/** Write under a content hash. Keep previous files until a successful PUT, including across crashes.
+ * router-for-me/CLIProxyAPI@v8.0.32:internal/registry/catalog_sources.go:33-67
+ * router-for-me/CLIProxyAPI@v8.0.64:internal/registry/catalog_sources.go:45-80
+ * model_updater.go:16-17 in both: same-source configure returns; only the 3-hour timer rereads it.
+ */
 export function writeCatalog(dir: string, catalog: Catalog): string {
   const text = JSON.stringify(catalog);
   const name = `catalog-${createHash('sha256').update(text).digest('hex').slice(0, 12)}.json`;
   const path = join(dir, name);
-  writeFileSync(path, text, { mode: 0o600 });
-  dropCatalogs(dir, name);
+  atomicCatalogFile(path, text);
   return path;
 }
 
