@@ -9,7 +9,10 @@
  *
  *   GET    /api/subscriptions                          status (local: this request came from the hub's own computer)
  *   PUT    /api/subscriptions                          { mode?, url?, key?, managementKey? }; a member: { mode: 'builtin' } only
- *   POST   /api/subscriptions/update                   install the newer pinned CLIProxyAPI, roll back when it does not start
+ *   GET    /api/cliproxy/update                        self-update state (cliproxy/updater.ts)
+ *   POST   /api/cliproxy/update                        { tag? } install a newer stable release now, roll back when a check fails
+ *   POST   /api/cliproxy/rollback                      put the copy before the last update back
+ *   PUT    /api/cliproxy/update/channel                { channel: stable|off, trust? }
  *   POST   /api/subscriptions/signin                   { provider } -> { state, url, flow, userCode?, caught }
  *   GET    /api/subscriptions/signin/:state            wait, ok, error, cancelled
  *   POST   /api/subscriptions/signin/:state/callback   { url } the address from the browser bar
@@ -61,7 +64,19 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
     return c.json({ ...status, local: isDirectLocal(c) });
   });
 
-  app.post('/api/subscriptions/update', async (c) => c.json({ ...(await cliproxy.update(actorOf(c))), local: isDirectLocal(c) }));
+  // Owner-only in route-policy.ts: the hub's CLIProxyAPI program, shared with members
+  app.get('/api/cliproxy/update', (c) => c.json(cliproxy.updateStatus() ?? null));
+  app.post('/api/cliproxy/update', async (c) => {
+    const body = await readJson<{ tag?: unknown }>(c).catch(() => ({}) as { tag?: unknown });
+    return c.json({ ...(await cliproxy.update(actorOf(c), body.tag)), local: isDirectLocal(c) });
+  });
+  app.post('/api/cliproxy/rollback', async (c) => c.json({ ...(await cliproxy.rollbackNow(actorOf(c))), local: isDirectLocal(c) }));
+  app.put('/api/cliproxy/update/channel', async (c) => {
+    const body = await readJson<{ channel?: unknown; trust?: unknown }>(c);
+    const st = cliproxy.setChannel(body);
+    audit(c, 'subscriptions.update', `channel ${body.channel}${body.trust !== undefined ? `, trust ${body.trust}` : ''}`);
+    return c.json(st);
+  });
 
   app.post('/api/subscriptions/signin', async (c) => {
     const body = await readJson<{ provider?: unknown }>(c);

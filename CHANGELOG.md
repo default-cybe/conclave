@@ -11,6 +11,17 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. A workflow's `lib.exec(cmd, { modelKey: true })` on the hub gets a short-lived job key for the run's model, redacted from its output and revoked when the run ends. When a plan window is 90% used, your own chats go first.
 
+## [0.4.129] - 2026-12-13
+
+### Added
+
+- CLIProxyAPI on the hub can update itself. Turn on "Install stable releases by itself" under Settings > Subscriptions once; the releases are not signed, so this is your call. It then installs a stable release only when it is at least a day old, only between 02:00 and 06:00 hub time, and never a new major version (that needs a click). The hub checks the release's checksum twice and test-starts it with no sign-ins before it swaps. After the swap it checks your accounts and models and makes one tiny call per vendor. If anything fails then, or calls start failing in the next 30 minutes, it goes back to the old version and never tries that release again. Members' plans move to the new version one at a time, only after those 30 minutes pass. Your sign-ins are never touched.
+- The Version row shows the newer release with a link to its notes. Update installs any newer stable release now, and Roll back goes back to the version before.
+
+### Changed
+
+- The CLIProxyAPI update routes moved to `/api/cliproxy/update`, `/api/cliproxy/rollback` and `/api/cliproxy/update/channel` (owner only). `POST /api/subscriptions/update` is gone.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added
