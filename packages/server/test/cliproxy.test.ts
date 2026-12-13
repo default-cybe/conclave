@@ -754,7 +754,7 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
 
   test('the hub runs it with fill-first routing and session affinity, and writes each account its priority', async () => {
     const yaml = Bun.YAML.parse(readFileSync(join(hub.engine.home, 'cliproxy', 'config.yaml'), 'utf8')) as any;
-    expect(yaml.routing).toEqual({ strategy: 'fill-first', 'session-affinity': true, 'session-affinity-rebind-on': 'quota' });
+    expect(yaml.routing).toMatchObject({ strategy: 'fill-first', 'session-affinity': true, 'session-affinity-rebind-on': 'quota' });
     const file = (n: string) => JSON.parse(readFileSync(join(hub.engine.home, 'cliproxy', 'auth', n), 'utf8'));
     // one account per vendor so far: each is first in its order
     await until(() => file('claude-me@example.test.json').priority === 1 && file('codex-you@example.test.json').priority === 1, 5000, 'priorities');

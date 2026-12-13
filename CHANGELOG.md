@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Changed
+
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan blocked for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Plans you paused stay paused. Short per-minute limits are left to CLIProxyAPI's own retries, so the hub no longer clears its cooldowns or retries a second time.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added
