@@ -284,6 +284,8 @@ for t in light dark; do
   done
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
+  # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
+  await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
@@ -321,6 +323,9 @@ for t in light dark; do
   open_link conclave://new 3
   sleep 4
   shot "home-empty-$t.png"
+  # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
+  await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
+  await_text Chat 10 tap || true
 done
 theme light
 ls -l "$out"
