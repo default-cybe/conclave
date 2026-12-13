@@ -7,6 +7,10 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+- Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. Workflow `lib.exec` scripts on the hub get a short-lived job key for the run's model, revoked when the run ends. When a plan window is 90% used, your own chats go first.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added

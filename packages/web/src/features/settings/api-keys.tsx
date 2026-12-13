@@ -54,18 +54,18 @@ export function ApiKeysGroup({ keys, onChanged, onRevoke }: { keys: GatewayKeyDt
             const expired = !!k.expiresAt && k.expiresAt <= now;
             const off = k.revoked || expired;
             return (
-              <div key={k.id} className="flex items-center gap-3 py-3">
-                <div className="min-w-0 flex-1">
+              <div key={k.id} className="flex items-center gap-3 py-3 phone:flex-wrap phone:gap-x-1 phone:gap-y-0">
+                <div className="min-w-0 flex-1 phone:basis-full">
                   <div className={cn('truncate text-[15px] font-medium', off ? 'text-fg-3' : 'text-fg')}>
                     {k.name} <span className="font-mono text-[12px] font-normal text-fg-3">{k.prefix}</span>
                     {k.paused && !off && <span className="ml-2 text-[12px] font-normal text-warn">paused</span>}
                   </div>
-                  <div className="mt-0.5 truncate text-[13px] text-fg-3">
+                  <div className="mt-0.5 truncate text-[13px] text-fg-3 phone:whitespace-normal phone:break-words">
                     {(k.models ? k.models.join(', ') : 'all plan models') + ' · ' + (k.network ?? []).map((n) => NET_LABEL[n] ?? n).join(' + ')}
                     {' · '}
                     {k.revoked ? 'revoked' : expired ? 'expired' : k.expiresAt ? left(k.expiresAt - now) : 'no expiry'}
                   </div>
-                  <div className="mt-0.5 truncate text-[13px] text-fg-3 num">{keyUse(k)}</div>
+                  <div className="mt-0.5 truncate text-[13px] text-fg-3 num phone:whitespace-normal">{keyUse(k)}</div>
                 </div>
                 {!off && (
                   <>
