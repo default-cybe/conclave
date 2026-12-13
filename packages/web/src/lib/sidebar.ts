@@ -4,9 +4,13 @@
  * one row each (the title, and "running" or "waiting" as a word while it
  * runs or waits on you; the device is in the session's header), in groups.
  *
- * Code goes by project (one group per project across devices, the + of a
- * group starts a session there), by device, or by time. Chats go by time:
- * Pinned, Today, Yesterday, This week, Older. The assistant is one thread
+ * Every mode but the assistant's goes by project (one group per project
+ * across devices, the + of a group starts a session there; a chat in a
+ * project goes under it, other chats under Chats, last), by device, or by
+ * time (Today, Yesterday, This week, Older), Pinned first. Inside each group
+ * the rows go by last activity, date created or name (Sort by), and Show
+ * keeps all, unread, running or waiting, or pinned only: the iPad's "Sort
+ * and group" (ios ConclaveKit Logic/Drawer.swift). The assistant is one thread
  * (meta.home, GET /api/assistant/home), on top with no heading; its older
  * conversations are under History, newest first. Subagents, a workflow's
  * own agents, routine runs and what is archived stay out: they are not
@@ -38,6 +42,44 @@ export type SideMode = 'chat' | 'assistant' | 'code' | 'security' | 'canvas';
 export type SideGroupBy = 'project' | 'device' | 'time';
 
 export const SIDE_GROUP_WORDS: Record<SideGroupBy, string> = { project: 'Project', device: 'Device', time: 'Time' };
+
+/** The order inside each group: newest activity, newest created, or by name. Pinned stays first. */
+export type SideSort = 'activity' | 'created' | 'name';
+export const SIDE_SORT_WORDS: Record<SideSort, string> = { activity: 'Last activity', created: 'Date created', name: 'Name' };
+/** Few words for the control's summary: "Time, newest". */
+export const SIDE_SORT_SHORT: Record<SideSort, string> = { activity: 'newest', created: 'created', name: 'A to Z' };
+
+/** Which conversations the list shows. */
+export type SideShow = 'all' | 'unread' | 'active' | 'pinned';
+export const SIDE_SHOW_WORDS: Record<SideShow, string> = { all: 'All', unread: 'Unread', active: 'Running or waiting', pinned: 'Pinned only' };
+/** The empty list's words under a filter. */
+export const SIDE_SHOW_EMPTY: Record<SideShow, string> = { all: 'Nothing here.', unread: 'Nothing unread.', active: 'Nothing is running or waiting on you.', pinned: 'Nothing is pinned.' };
+
+const titleOf = (s: Pick<Session, 'title' | 'kind'>) => s.title?.trim() || (s.kind === 'chat' ? 'New chat' : 'New session');
+
+/** The time an order goes by; a session from before createdAt was kept counts its last activity. */
+export function sortStamp(s: Pick<Session, 'createdAt' | 'updatedAt'>, sort: SideSort): number {
+  return sort === 'created' && s.createdAt > 0 ? s.createdAt : s.updatedAt;
+}
+
+/** A comparator for Sort by: by name A to Z (case-insensitive), else the newest stamp first. */
+export function bySort(sort: SideSort): (a: Session, b: Session) => number {
+  return (a, b) => {
+    if (sort === 'name') {
+      const r = titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base' });
+      if (r) return r;
+    }
+    return sortStamp(b, sort) - sortStamp(a, sort);
+  };
+}
+
+/** Show: true when the filter keeps the session. Running or waiting counts an open approval or question. */
+export function showKeeps(s: Session, show: SideShow, waiting: ReadonlySet<string>): boolean {
+  if (show === 'unread') return isUnread(s);
+  if (show === 'pinned') return s.pinned;
+  if (show === 'active') return waiting.has(s.id) || s.status === 'running' || s.status === 'waiting_approval' || s.status === 'waiting_input' || s.status === 'waiting_reset';
+  return true;
+}
 
 /** How many rows the sidebar lists at most; All conversations has the rest. */
 export const SIDE_LIMIT = 80;
@@ -138,8 +180,12 @@ function targetOf(items: Session[]): SideTarget | undefined {
 export interface SideInput {
   sessions: Session[];
   mode: SideMode;
-  /** Code only; chats and the assistant's go by time. */
+  /** Every mode but the assistant's, which is its home thread and History. */
   by: SideGroupBy;
+  /** The order inside each group; last activity when not given. */
+  sort?: SideSort;
+  /** Which conversations to list; all when not given. */
+  show?: SideShow;
   ctx: GroupContext;
   /** Ids of sessions with an approval or a question open. */
   waiting?: ReadonlySet<string>;
@@ -160,16 +206,21 @@ export function importedSessions(sessions: Iterable<Session>, mode: SideMode): S
 /** The sidebar's groups for a mode, then Imported. */
 export function sideGroups(i: SideInput): SideGroupOut[] {
   const waiting = i.waiting ?? new Set<string>();
-  const imported = importedSessions(i.sessions, i.mode).slice(0, IMPORTED_LIMIT);
+  const imported = (i.show ?? 'all') === 'all' ? importedSessions(i.sessions, i.mode).slice(0, IMPORTED_LIMIT) : [];
   const tail = imported.length ? [{ key: IMPORTED_KEY, label: IMPORTED_WORDS, rows: imported.map((s) => rowOf(s, waiting, importedLabel(s, i.now))) }] : [];
   return [...modeGroups(i), ...tail];
 }
 
 function modeGroups(i: SideInput): SideGroupOut[] {
   const waiting = i.waiting ?? new Set<string>();
-  const list = modeSessions(i.sessions, i.mode).slice(0, i.limit ?? SIDE_LIMIT);
-  const code = inFolders(i.mode);
-  const by: SideGroupBy = code ? i.by : 'time';
+  const sort = i.sort ?? 'activity';
+  const show = i.show ?? 'all';
+  // the newest of what Show keeps, then in Sort by order (Array.sort is stable: ties stay newest first)
+  const list = modeSessions(i.sessions, i.mode)
+    .filter((s) => showKeeps(s, show, waiting))
+    .slice(0, i.limit ?? SIDE_LIMIT)
+    .sort(bySort(sort));
+  const by = i.by;
   if (i.mode === 'assistant') {
     const home = list.filter((s) => s.meta?.home);
     const history = list.filter((s) => !s.meta?.home);
@@ -188,17 +239,20 @@ function modeGroups(i: SideInput): SideGroupOut[] {
     for (const s of list) {
       if (s.pinned) push('pinned', 'Pinned', s);
       else {
-        const b = timeBucket(s.updatedAt, i.now);
+        const b = timeBucket(sortStamp(s, sort), i.now);
         push(b.key, b.label, s);
       }
     }
     const order = ['pinned', 'today', 'yesterday', 'week', 'older'];
     return out.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
   }
-  return groupSessions(list, by, i.ctx).map((g) => {
+  const pinned = list.filter((s) => s.pinned);
+  const head: SideGroupOut[] = pinned.length ? [{ key: 'pinned', label: 'Pinned', rows: pinned.map((s) => rowOf(s, waiting)) }] : [];
+  const groups = groupSessions(list.filter((s) => !s.pinned), by, i.ctx, bySort(sort)).map((g): SideGroupOut => {
     const project = by === 'project';
-    const label = project ? (g.key === CHATS ? 'No folder' : (repoOf(g.items) ?? g.label)) : g.label;
-    const target = project && g.key !== CHATS ? targetOf(g.items) : undefined;
+    const label = project ? (g.key === CHATS ? (i.mode === 'chat' ? 'Chats' : 'No folder') : (repoOf(g.items) ?? g.label)) : g.label;
+    // the + starts where the newest session is, whatever the order
+    const target = project && g.key !== CHATS ? targetOf([...g.items].sort((a, b) => b.updatedAt - a.updatedAt)) : undefined;
     return {
       key: g.key,
       label,
@@ -207,6 +261,9 @@ function modeGroups(i: SideInput): SideGroupOut[] {
       ...(g.key.startsWith('p:') ? { projectId: g.key.slice(2) } : {}),
     };
   });
+  // by name the groups go A to Z by the name they show; Chats (no folder) stays last
+  if (sort === 'name') groups.sort((a, b) => (a.key === CHATS ? 1 : 0) - (b.key === CHATS ? 1 : 0) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  return [...head, ...groups];
 }
 
 /** What the sidebar calls the list: "Chats", "Assistant", "Hunts" or "Sessions". */
@@ -253,11 +310,11 @@ export function fromWords(parent: Pick<Session, 'title' | 'kind' | 'agent'> | un
 }
 
 /** Delegated work that is not archived, newest first, as rows. */
-export function delegatedRows(i: { sessions: Session[]; ctx: GroupContext; waiting?: ReadonlySet<string>; limit?: number }): DelegatedRow[] {
+export function delegatedRows(i: { sessions: Session[]; ctx: GroupContext; waiting?: ReadonlySet<string>; limit?: number; show?: SideShow }): DelegatedRow[] {
   const waiting = i.waiting ?? new Set<string>();
   const byId = new Map(i.sessions.map((s) => [s.id, s]));
   return i.sessions
-    .filter((s) => !s.archived && !s.incognito && isDelegated(s))
+    .filter((s) => !s.archived && !s.incognito && isDelegated(s) && showKeeps(s, i.show ?? 'all', waiting))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, i.limit ?? DELEGATED_LIMIT)
     .map((s) => {

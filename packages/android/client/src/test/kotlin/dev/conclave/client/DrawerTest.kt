@@ -1,8 +1,11 @@
 package dev.conclave.client
 
 import dev.conclave.client.logic.Drawer
+import dev.conclave.client.logic.DrawerGroup
 import dev.conclave.client.logic.GroupBy
 import dev.conclave.client.logic.RecentDot
+import dev.conclave.client.logic.ShowFilter
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.model.Device
@@ -207,6 +210,56 @@ class DrawerTest {
         val items = Drawer.groups(sessions, StartMode.CODE, GroupBy.TIME, waiting = setOf("ask"), now = now, zone = zone).single().items
         assertEquals(listOf(RecentDot.RUNNING, RecentDot.WAITING, RecentDot.NONE), items.map { it.dot })
         assertEquals("New session", items[2].title)
+    }
+
+    private fun ids(groups: List<DrawerGroup>) = groups.flatMap { g -> g.items.map { it.id } }
+
+    @Test
+    fun sortOrdersEachGroupByActivityCreatedOrNameWithPinnedFirst() {
+        val a = chat("a", at(22, 9), title = "beta").copy(createdAt = at(1, 9))
+        val b = chat("b", at(22, 8), title = "Alpha").copy(createdAt = at(22, 7))
+        // from before createdAt: counts its last activity
+        val c = chat("c", at(22, 7), title = "gamma").copy(createdAt = 0)
+        val p = chat("p", at(10, 1), title = "zulu").copy(pinned = true)
+        val list = listOf(a, b, c, p)
+        val of = { s: SortBy -> ids(Drawer.groups(list, StartMode.CHAT, GroupBy.PROJECT, sort = s, now = now, zone = zone)) }
+        assertEquals(listOf("p", "a", "b", "c"), of(SortBy.ACTIVITY))
+        assertEquals(listOf("p", "b", "c", "a"), of(SortBy.CREATED))
+        assertEquals(listOf("p", "b", "a", "c"), of(SortBy.NAME))
+        // by time on created, a lands in Older; Today stays above Older whatever the sort
+        val byTime = Drawer.groups(list, StartMode.CHAT, GroupBy.TIME, sort = SortBy.CREATED, now = now, zone = zone)
+        assertEquals(listOf("Pinned", "Today", "Older"), byTime.map { it.title })
+        assertEquals(listOf("a"), byTime[2].items.map { it.id })
+        assertEquals(listOf("Pinned", "Today"), Drawer.groups(list, StartMode.CHAT, GroupBy.TIME, sort = SortBy.NAME, now = now, zone = zone).map { it.title })
+        assertEquals(SortBy.ACTIVITY, SortBy.from(null))
+        assertEquals(SortBy.ACTIVITY, SortBy.from("bogus"))
+        assertEquals(SortBy.NAME, SortBy.from("name"))
+    }
+
+    @Test
+    fun chatsGoUnderTheirProjectAndTheRestUnderChats() {
+        val inP = chat("in", at(22, 9)).copy(projectId = "p1")
+        val loose = chat("loose", at(22, 10))
+        val g = Drawer.groups(listOf(inP, loose), StartMode.CHAT, GroupBy.PROJECT, projects = listOf(Project("p1", name = "Thesis")), now = now, zone = zone)
+        assertEquals(listOf("Thesis", "Chats"), g.map { it.title })
+        assertEquals(listOf("in"), g[0].items.map { it.id })
+    }
+
+    @Test
+    fun showKeepsUnreadActiveOrPinned() {
+        val unread = chat("u", at(22, 9)).copy(meta = buildJsonObject { put("doneAt", 2); put("seenAt", 1) })
+        val running = Session("r", title = "r", status = SessionStatus.RUNNING, kind = SessionKind.CHAT, updatedAt = at(22, 8))
+        val asked = chat("w", at(22, 7))
+        val pinned = Session("p", title = "p", kind = SessionKind.CHAT, pinned = true, updatedAt = at(22, 6))
+        val list = listOf(unread, running, asked, pinned, chat("plain", at(22, 5)))
+        val of = { f: ShowFilter -> ids(Drawer.groups(list, StartMode.CHAT, GroupBy.TIME, show = f, waiting = setOf("w"), now = now, zone = zone)).toSet() }
+        assertEquals(5, of(ShowFilter.ALL).size)
+        assertEquals(setOf("u"), of(ShowFilter.UNREAD))
+        assertEquals(setOf("r", "w"), of(ShowFilter.ACTIVE))
+        assertEquals(setOf("p"), of(ShowFilter.PINNED))
+        assertEquals(ShowFilter.ALL, ShowFilter.from("bogus"))
+        assertEquals(ShowFilter.ALL, ShowFilter.from(null))
+        assertEquals(ShowFilter.ACTIVE, ShowFilter.from("active"))
     }
 
     @Test

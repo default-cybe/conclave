@@ -14,6 +14,8 @@ import dev.conclave.app.ui.theme.ThemeMode
 import dev.conclave.client.logic.GroupBy
 import dev.conclave.client.logic.Media
 import dev.conclave.client.logic.SessionGrouping
+import dev.conclave.client.logic.ShowFilter
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.TextSize
 import dev.conclave.client.model.PermissionMode
@@ -58,6 +60,13 @@ data class AppSettings(
     val startMode: String? = null,
     /** Group by in the side panel: project, device or time. */
     val drawerGroup: GroupBy = GroupBy.PROJECT,
+    /** Chat mode keeps its own Group by, Time until changed (as on the iPad). */
+    val drawerGroupChat: GroupBy = GroupBy.TIME,
+    /** Sort by and Show in the side panel, kept the same way: Chat apart from the rest. */
+    val drawerSort: SortBy = SortBy.ACTIVITY,
+    val drawerSortChat: SortBy = SortBy.ACTIVITY,
+    val drawerShow: ShowFilter = ShowFilter.ALL,
+    val drawerShowChat: ShowFilter = ShowFilter.ALL,
     /** Skip this version: the app's update that no longer asks, until a newer one. */
     val updateSkipped: String? = null,
     /** The update dialog at app start. Off (Don't show at startup): a dot on the account row and Settings, About. */
@@ -145,6 +154,11 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val assistantModel = stringPreferencesKey("assistant_model")
         val startMode = stringPreferencesKey("start_mode")
         val drawerGroup = stringPreferencesKey("drawer_group")
+        val drawerGroupChat = stringPreferencesKey("drawer_group_chat")
+        val drawerSort = stringPreferencesKey("drawer_sort")
+        val drawerSortChat = stringPreferencesKey("drawer_sort_chat")
+        val drawerShow = stringPreferencesKey("drawer_show")
+        val drawerShowChat = stringPreferencesKey("drawer_show_chat")
         val updateSkipped = stringPreferencesKey("update_skipped")
         val updateAtStartup = booleanPreferencesKey("update_at_startup")
         val switchBrief = booleanPreferencesKey("switch_brief")
@@ -193,6 +207,11 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         mapStreams = p[Keys.mapStreams] ?: "full",
         startMode = p[Keys.startMode],
         drawerGroup = GroupBy.from(p[Keys.drawerGroup]),
+        drawerGroupChat = p[Keys.drawerGroupChat]?.let { GroupBy.from(it) } ?: GroupBy.TIME,
+        drawerSort = SortBy.from(p[Keys.drawerSort]),
+        drawerSortChat = SortBy.from(p[Keys.drawerSortChat]),
+        drawerShow = ShowFilter.from(p[Keys.drawerShow]),
+        drawerShowChat = ShowFilter.from(p[Keys.drawerShowChat]),
         updateSkipped = p[Keys.updateSkipped],
         updateAtStartup = p[Keys.updateAtStartup] ?: true,
         switchBrief = p[Keys.switchBrief] ?: false,
@@ -251,7 +270,9 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setInboxClearedAt(ts: Long) = edit { it[Keys.inboxClearedAt] = ts }
     suspend fun setMapStreams(mode: String) = edit { it[Keys.mapStreams] = mode }
     suspend fun setStartMode(wire: String) = edit { it[Keys.startMode] = wire }
-    suspend fun setDrawerGroup(by: GroupBy) = edit { it[Keys.drawerGroup] = by.wire }
+    suspend fun setDrawerGroup(by: GroupBy, chat: Boolean) = edit { it[if (chat) Keys.drawerGroupChat else Keys.drawerGroup] = by.wire }
+    suspend fun setDrawerSort(sort: SortBy, chat: Boolean) = edit { it[if (chat) Keys.drawerSortChat else Keys.drawerSort] = sort.wire }
+    suspend fun setDrawerShow(show: ShowFilter, chat: Boolean) = edit { it[if (chat) Keys.drawerShowChat else Keys.drawerShow] = show.wire }
     suspend fun setUpdateSkipped(version: String) = edit { it[Keys.updateSkipped] = version }
     suspend fun setUpdateAtStartup(on: Boolean) = edit { it[Keys.updateAtStartup] = on }
     suspend fun setSwitchBrief(on: Boolean) = edit { it[Keys.switchBrief] = on }

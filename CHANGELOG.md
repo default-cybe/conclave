@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Sidebar (web, desktop apps and Android): one "Sort and group" control, as on the iPad. Group by Project, Device or Time in every mode, Chat included; sort each group by Last activity, Date created or Name, with Pinned first; Show All, Unread, Running or waiting, or Pinned only. Chat keeps its own choices apart from the other modes. Chats in a project now group under it. All conversations on web gets Sort by too.
+
 ## [0.4.126] - 2026-12-13
 
 ### Added

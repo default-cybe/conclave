@@ -17,7 +17,8 @@ import { isUnread } from '@conclave/core/session/unread';
 import { IMPORTED_KEY, IMPORTED_WORDS, byImportedDate, importedLabel, inImported } from '@conclave/core/session/imported';
 import { api } from '@/lib/api';
 import { attempt, removeKey, retainTranscript, upsertSession, useHub } from '@/store/store';
-import { openNewChat, useUi, type ListGroup } from '@/store/ui';
+import { openNewChat, useUi, type ListGroup, type ListSort } from '@/store/ui';
+import { bySort, SIDE_SORT_WORDS, sortStamp } from '@/lib/sidebar';
 import { cn, fuzzy } from '@/lib/text';
 import { hhmm, relTime } from '@/lib/format';
 import { useCoarsePointer, useIsMobile, useNow } from '@/lib/hooks';
@@ -34,7 +35,7 @@ import { Elapsed } from '@/components/motion';
 import { isTyping } from '@/components/Shell';
 import { msgText, plain, splitVerdict, turnStartedAt, verdictWord } from './util';
 import { branchShort, sessionRepo } from '@/lib/github';
-import { deviceName, GROUP_WORDS, groupSessions } from '@/lib/grouping';
+import { CHATS, deviceName, GROUP_WORDS, groupSessions } from '@/lib/grouping';
 import { ShareProjectButton } from '@/features/friends/ShareProject';
 
 const DAY = 86_400_000;
@@ -62,6 +63,7 @@ export function SessionList({ activeId }: { activeId?: string }) {
   const group = useUi((s) => s.listGroup);
   const showArchived = useUi((s) => s.showArchived);
   const pinnedOnly = useUi((s) => s.pinnedOnly);
+  const sort = useUi((s) => s.listSort);
   const set = useUi((s) => s.set);
   const mobile = useIsMobile();
   const [q, setQ] = useState('');
@@ -82,7 +84,7 @@ export function SessionList({ activeId }: { activeId?: string }) {
     // imported chats not continued yet are not the archive: they have a group of their own, last (core session/imported.ts)
     let list = Object.values(sessions).filter((s) => !s.incognito && (!underParent(s) || (!!needle && isDelegated(s))) && (showArchived ? s.archived && !inImported(s) : !s.archived || inImported(s)) && (!pinnedOnly || s.pinned) && !isDuplicateCopy(s));
     if (needle) list = list.filter((s) => fuzzy(needle, `${s.title} ${s.agent} ${modelName(s.model)} ${s.tags.join(' ')} ${devices[s.device]?.name ?? ''}`) >= 0);
-    list.sort((a, b) => b.updatedAt - a.updatedAt);
+    list.sort(bySort(sort));
     const imported = list.filter(inImported).sort(byImportedDate);
     list = list.filter((s) => !inImported(s));
     const tail = imported.length ? [{ key: IMPORTED_KEY, label: IMPORTED_WORDS, items: imported, tone: undefined as 'warn' | undefined }] : [];
@@ -93,7 +95,12 @@ export function SessionList({ activeId }: { activeId?: string }) {
       g.items.push(s);
     };
     // one group per project across devices, or per device, newest first (lib/grouping.ts)
-    if (group === 'project' || group === 'device') return [...groupSessions(list, group, { projects, devices }).map((g) => ({ key: g.key, label: g.label, items: g.items, tone: undefined as 'warn' | undefined })), ...tail];
+    if (group === 'project' || group === 'device') {
+      const gs = groupSessions(list, group, { projects, devices }, bySort(sort));
+      // by name, projects go A to Z too; Chats stays last (iPad Conversations.groups)
+      if (group === 'project' && sort === 'name') gs.sort((a, b) => (a.key === CHATS ? 1 : 0) - (b.key === CHATS ? 1 : 0) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+      return [...gs.map((g) => ({ key: g.key, label: g.label, items: g.items, tone: undefined as 'warn' | undefined })), ...tail];
+    }
     if (group !== 'date') {
       for (const s of list) {
         if (group === 'agent') push(`a:${s.agent}`, s.agent, s);
@@ -109,12 +116,12 @@ export function SessionList({ activeId }: { activeId?: string }) {
       else if (st === 'running') push('running', 'Running', s);
       else if (st === 'reset') push('reset', 'Waiting for reset', s);
       else if (s.pinned && !showArchived) push('pinned', 'Pinned', s);
-      else if (s.updatedAt >= today) push('today', 'Today', s);
-      else if (s.updatedAt >= today - 6 * DAY) push('week', 'This week', s);
+      else if (sortStamp(s, sort) >= today) push('today', 'Today', s);
+      else if (sortStamp(s, sort) >= today - 6 * DAY) push('week', 'This week', s);
       else push('earlier', 'Earlier', s);
     }
     return [...out.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)), ...tail];
-  }, [sessions, devices, projects, tasks, group, showArchived, pinnedOnly, q, now]);
+  }, [sessions, devices, projects, tasks, group, sort, showArchived, pinnedOnly, q, now]);
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
@@ -172,7 +179,7 @@ export function SessionList({ activeId }: { activeId?: string }) {
     setHits(found);
   };
 
-  const viewNote = group !== 'date' || pinnedOnly;
+  const viewNote = group !== 'date' || sort !== 'activity' || pinnedOnly;
   const groupWord: Record<ListGroup, string> = { date: 'state and time', project: 'project', agent: 'agent', device: 'device', task: 'task' };
 
   return (
@@ -220,6 +227,9 @@ export function SessionList({ activeId }: { activeId?: string }) {
               { group: true, label: 'Group by' },
               ...(['date', 'project', 'device', 'agent', 'task'] as ListGroup[]).map((g) => ({ label: GROUP_WORDS[g], checked: group === g, onSelect: () => set({ listGroup: g }) })),
               { separator: true, label: '' },
+              { group: true, label: 'Sort by' },
+              ...(['activity', 'created', 'name'] as ListSort[]).map((o) => ({ label: SIDE_SORT_WORDS[o], checked: sort === o, onSelect: () => set({ listSort: o }) })),
+              { separator: true, label: '' },
               { label: 'Pinned only', checked: pinnedOnly, onSelect: () => set({ pinnedOnly: !pinnedOnly }) },
               { label: 'Archived', checked: showArchived, onSelect: () => set({ showArchived: !showArchived }) },
               { separator: true, label: '' },
@@ -233,8 +243,9 @@ export function SessionList({ activeId }: { activeId?: string }) {
         <p className="shrink-0 px-4 pb-2 text-[12px] text-fg-3 phone:text-[13px]">
           {showArchived ? 'Archived sessions' : 'All sessions'}
           {group !== 'date' && `, by ${groupWord[group]}`}
+          {sort !== 'activity' && `, ${SIDE_SORT_WORDS[sort].toLowerCase()}`}
           {pinnedOnly && ', pinned only'}.{' '}
-          <button type="button" className="link text-[12px] phone:text-[13px]" onClick={() => set({ listGroup: 'date', pinnedOnly: false, showArchived: false })}>
+          <button type="button" className="link text-[12px] phone:text-[13px]" onClick={() => set({ listGroup: 'date', listSort: 'activity', pinnedOnly: false, showArchived: false })}>
             Reset
           </button>
         </p>
