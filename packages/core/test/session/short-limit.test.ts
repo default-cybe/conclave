@@ -127,7 +127,6 @@ let engine: Engine;
 let home: string;
 let cwd: string;
 const notices: string[] = [];
-const cleared: string[] = [];
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), 'conclave-short-limit-'));
@@ -156,9 +155,6 @@ beforeAll(async () => {
       limits: { maxRetries: 4, autoResume: true, fallbacks: {}, resumePrompt: 'go on' },
     } as never,
   });
-  accountsOf(engine)!.setReader(async (id, o) => {
-    if (o.clearCooldown) cleared.push(id);
-  });
   engine.bus.on((e) => {
     if (e.type === 'notice') notices.push(e.notice.body);
   });
@@ -179,7 +175,6 @@ beforeEach(() => {
   script.clear();
   hits.clear();
   notices.length = 0;
-  cleared.length = 0;
   headersFor = () => ({});
   replyFor = () => undefined;
   accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 40), oauth('7d', 30)])] });
@@ -190,33 +185,41 @@ const call = (model: string, sessionId?: string) =>
 
 const text = (r: Awaited<ReturnType<typeof call>>) => r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 
+// One cooldown authority: CLIProxyAPI retries a per-minute limit itself (cliproxy/config.ts request-retry), so the hub does not retry it again
 describe('a per-minute limit on the call', () => {
   // first: the hint is said at most every 15 minutes per account, and later tests hit the same plan
   test('two sessions on one plan hitting it together get one hint to run fewer at once', async () => {
     const a = await engine.createSession({ cwd, title: 'a' });
     const b = await engine.createSession({ cwd, title: 'b' });
     script.set('claude-opus-5-5', 2);
-    await Promise.all([call('claude-opus-5-5', a.id), call('claude-opus-5-5', b.id)]);
+    await Promise.allSettled([call('claude-opus-5-5', a.id), call('claude-opus-5-5', b.id)]);
     expect(notices.filter((n) => /Running fewer heavy sessions at once/.test(n))).toHaveLength(1);
   });
 
-  test("Anthropic's short 429 retries in place and then answers, with a clear notice", async () => {
+  test("a short 429 through CLIProxyAPI: no second retry layer in the hub, and its cooldown is left alone", async () => {
     const s = await engine.createSession({ cwd, title: 'short' });
-    script.set('claude-opus-5-5', 2);
-    const r = await call('claude-opus-5-5', s.id);
-    expect(text(r)).toContain('from the plan');
-    expect(hits.get('claude-opus-5-5')).toBe(3);
-    expect(notices.some((n) => /^Claude rate limit \(too many requests per minute on .+\)\. Retrying in \d+s/.test(n))).toBe(true);
-    expect(notices.some((n) => /Usage limit reached/i.test(n))).toBe(false);
-    // CLIProxyAPI's cooldown on the account is cleared before each retry
-    expect(cleared).toContain('claude-jinx');
+    const cleared: string[] = [];
+    accountsOf(engine)!.setReader(async (id) => void cleared.push(id));
+    try {
+      script.set('claude-opus-5-5', 1);
+      const err = (await call('claude-opus-5-5', s.id).catch((e) => e)) as ProviderError;
+      expect([err.kind, err.code, err.resetAt]).toEqual(['rate_limit', 'short_limit', undefined]);
+      expect(err.message).toBe("Stopped: still rate limited after CLIProxyAPI's retries. Send again or wait a minute.");
+      expect(hits.get('claude-opus-5-5')).toBe(1);
+      expect(notices.some((n) => /Usage limit reached/i.test(n))).toBe(false);
+      // nothing reads or clears the account: CLIProxyAPI owns the short block
+      expect(cleared).toEqual([]);
+      expect(accountsOf(engine)!.gatewayBlocks().size).toBe(0);
+    } finally {
+      accountsOf(engine)!.setReader(undefined);
+    }
   });
 
-  test('unified-reset 4h away but the OAuth usage has room: no park, the call retries and answers', async () => {
+  test('unified-reset 4h away but the OAuth usage has room: short, not parked', async () => {
     script.set('claude-opus-5-5', 1);
     headersFor = () => ({ 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) + 4 * 3600) });
-    const r = await call('claude-opus-5-5');
-    expect(text(r)).toContain('from the plan');
+    const err = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
+    expect([err.code, err.resetAt]).toEqual(['short_limit', undefined]);
   });
 
   test('unified rejected with the 5h claim: thrown at once as the plan window with its reset', async () => {
@@ -229,11 +232,10 @@ describe('a per-minute limit on the call', () => {
     expect(hits.get('claude-opus-5-5')).toBe(1);
   });
 
-  test('a full Fable window parks a Fable call only; an Opus call on the same plan retries and answers', async () => {
+  test('a full Fable window parks a Fable call only; an Opus call on the same plan answers', async () => {
     const fableReset = Date.now() + 4 * 3_600_000;
     accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 40), oauth('7d', 30), oauth('7d fable', 100, fableReset)])] });
     script.set('claude-fable-5-1', Infinity);
-    script.set('claude-opus-5-5', 1);
     const fable = (await call('claude-fable-5-1').catch((e) => e)) as ProviderError;
     expect([fable.kind, fable.code, fable.resetAt]).toEqual(['quota', 'plan_window', fableReset]);
     const opus = await call('claude-opus-5-5');
@@ -245,9 +247,9 @@ describe('a per-minute limit on the call', () => {
     script.set('claude-fable-5-1', Infinity);
     const err = (await call('claude-fable-5-1', s.id).catch((e) => e)) as ProviderError;
     expect(err.code).toBe('short_limit');
-    expect(err.message).toMatch(/^Stopped: still rate limited after \d+ minutes?\. Send again or wait a minute\.$/);
+    expect(err.message).toMatch(/^Stopped: still rate limited after CLIProxyAPI's retries\. Send again or wait a minute\.$/);
     expect(err.resetAt).toBeUndefined();
-    expect(hits.get('claude-fable-5-1')!).toBeGreaterThan(2);
+    expect(hits.get('claude-fable-5-1')).toBe(1);
   }, 10_000);
 
   test('a whole turn that stays rate limited ends with the stop notice, not a park', async () => {

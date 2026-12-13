@@ -132,7 +132,7 @@ export class AccountsService {
   /** The window starter's view of a plan (accounts/starter.ts), when one runs. */
   private starterView?: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void };
   /** Reads one account again now (the cliproxy manager). */
-  private reader?: (id: string, opts: { usage?: boolean; clearCooldown?: boolean }) => Promise<void>;
+  private reader?: (id: string, opts: { usage?: boolean }) => Promise<void>;
 
   constructor(private readonly deps: AccountsDeps) {
     // header windows of API accounts survive a restart
@@ -430,7 +430,7 @@ export class AccountsService {
   }
 
   /** The cliproxy manager reads one account again on request (the window starter, around a reset). */
-  setReader(fn: ((id: string, opts: { usage?: boolean; clearCooldown?: boolean }) => Promise<void>) | undefined): void {
+  setReader(fn: ((id: string, opts: { usage?: boolean }) => Promise<void>) | undefined): void {
     this.reader = fn;
   }
 
@@ -743,9 +743,23 @@ export class AccountsService {
     return full.length ? Math.max(...full.map((w) => w.resetsAt!)) : undefined;
   }
 
-  /** A per-minute limit made CLIProxyAPI cool the account down for as long as the plan's window: clear that, so the next call is tried. Nothing when no reader is set. */
-  async clearCooldown(id: string): Promise<void> {
-    await this.reader?.(id, { clearCooldown: true });
+  /**
+   * Each signed in gateway plan by credential name, for the cliproxy manager
+   * to mirror long blocks into CLIProxyAPI as disabled (one cooldown
+   * authority): until when every model it lists is limited or cooling down
+   * (absent when one is not, or its list is not known yet).
+   */
+  gatewayBlocks(): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!this.cliproxy) return out;
+    const now = this.now();
+    for (const a of this.accts()) {
+      if (a.cfg.kind !== 'subscription' || !a.facts?.models?.length || a.provider !== this.cliproxy.provider) continue;
+      const vs = a.facts.models.map((m) => assess(this.view(a, now, m.id), now, m.id));
+      // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error
+      if (vs.every((v) => (v.state === 'limited' || (v.state === 'cooldown' && v.reason === 'Hit its limit')) && v.until)) out.set(a.facts.name, Math.min(...vs.map((v) => v.until!)));
+    }
+    return out;
   }
 
   /** Forget the block the hub guessed from a 429 ("Try now"). */

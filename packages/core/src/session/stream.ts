@@ -622,7 +622,9 @@ async function streamCall(
         log.warn(`${fullRef}: max_tokens ${maxTokens} refused; retrying once with ${stated}`);
         continue;
       }
-      // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window
+      // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window.
+      // Not on a CLIProxyAPI plan: its request-retry already retried it (cliproxy/config.ts), so one retry layer only
+      const viaCpa = !!accounts && resolved.provider === accounts.gateway;
       let shortWait: number | undefined;
       const shortAcct = e.code === 'short_limit' && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
       // shortcut: a bare id on several plans clears only the account the hub inferred; CLIProxyAPI rotates to the others itself
@@ -635,7 +637,7 @@ async function streamCall(
           e.code = 'plan_window';
           e.resetAt = spent;
           e.retryAfterMs = Math.max(0, spent - Date.now());
-        } else {
+        } else if (!viaCpa) {
           shortSince ||= Date.now();
           const base = shortLimitTiming.baseMs;
           const wait = Math.max(base / 2, e.retryAfterMs ?? 0, Math.min(30_000, base * 2 ** shortTries)) + Math.floor(Math.random() * (base / 2));
@@ -675,8 +677,6 @@ async function streamCall(
           if (msg) engine.bus.emit({ type: 'message.updated', message: { ...msg, content: [] } });
         }
         await sleep(wait, req.signal);
-        // CLIProxyAPI may have cooled the account for the plan's whole window after a per-minute 429
-        if (shortWait !== undefined && shortAcct) await accounts!.clearCooldown(shortAcct).catch(() => undefined);
         if (member) {
           // a member's call pays on one side: a plan signed out (or in) since the last attempt refuses the retry instead of paying on the wrong side
           held.release?.();
@@ -688,7 +688,7 @@ async function streamCall(
       }
       if (e.code === 'short_limit') {
         // retries ran out: the next plan in the owner's order, else the caller's fallback (session/limits.ts), else stop
-        if (shortAcct) await accounts!.clearCooldown(shortAcct).catch(() => undefined);
+        if (viaCpa && target.sessionId) noteShortHit(engine, target.sessionId, shortAcct ?? resolved.provider, shortLabel);
         if (!begun && fallback(resolved.provider, `${shortWords}.`)) {
           fullRef = `${resolved.provider}/${resolved.model}`;
           attempt = 0;
@@ -696,8 +696,9 @@ async function streamCall(
           shortTries = 0;
           continue;
         }
-        log.warn(`${fullRef} short rate limit: still limited after ${Math.round((Date.now() - shortSince) / 1000)}s`);
-        throw new ProviderError('rate_limit', `Stopped: still rate limited after ${Math.max(1, Math.round(shortLimitTiming.budgetMs / 60_000))} minutes. Send again or wait a minute.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
+        log.warn(`${fullRef} short rate limit: still limited after ${viaCpa ? "CLIProxyAPI's retries" : `${Math.round((Date.now() - shortSince) / 1000)}s`}`);
+        const after = viaCpa ? "CLIProxyAPI's retries" : `${Math.max(1, Math.round(shortLimitTiming.budgetMs / 60_000))} minutes`;
+        throw new ProviderError('rate_limit', `Stopped: still rate limited after ${after}. Send again or wait a minute.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
       }
       // a plan that refuses this one model: its picker row greys out with the reason, so the next turn is not sent to it again
       const refused = paidBy === 'hub' && accounts ? modelRefusal(e) : undefined;
