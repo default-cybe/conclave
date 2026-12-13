@@ -7,6 +7,14 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- ChatGPT plan model lists use the current stable Codex CLI version, cached for a day with an offline fallback. Failed model reads now show on the account card without dropping the last good list.
+- Kiro requests stop after a minute without a first token or 90 seconds of later silence. Requests only fail over before output starts, and lifecycle logs show timing without prompts or tokens.
+- Kiro sign-in installs plugin 1.0.11. Kiro and Copilot plugin log lines now reach the hub as redacted warnings. Managed CLIProxyAPI connections stop waiting for a TLS handshake after 15 seconds.
+
 ## [0.4.124] - 2026-12-10
 
 ### Fixed

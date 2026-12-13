@@ -94,7 +94,7 @@ const DEVICE = new Set(['xai', 'kimi', 'kimi-ai', 'meta', 'copilot', 'kiro4cpa']
 const STORE_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
 const STORE = [
   { id: 'github-copilot', provider: 'copilot', version: '0.1.1', repository: 'https://github.com/syepes/CLIProxyAPI-plugin-github-copilot' },
-  { id: 'kiro4cpa', provider: 'kiro4cpa', version: '1.0.5', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
+  { id: 'kiro4cpa', provider: 'kiro4cpa', version: '1.0.11', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
 ];
 const pluginConfigs = () => cfg.plugins?.configs ?? {};
 const pluginEntries = () => STORE.filter((p) => pluginConfigs()[p.id]).map((p) => ({ id: p.id, supports_oauth: true, oauth_provider: p.provider, effective_enabled: cfg.plugins?.enabled === true && pluginConfigs()[p.id].enabled, enabled: pluginConfigs()[p.id].enabled, metadata: { name: p.provider, version: pluginConfigs()[p.id].store?.version } }));

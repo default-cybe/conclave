@@ -52,6 +52,8 @@ export interface RunnerOptions {
   readyTimeoutMs?: number;
   /** Values that must never show in a log line the hub keeps. */
   secrets: () => string[];
+  /** Redacted Kiro and Copilot plugin diagnostics, including startup output. */
+  onWarning?: (line: string) => void;
   pids?: { add(pid: number): void; remove(pid: number): void };
 }
 
@@ -129,6 +131,7 @@ export class CliRunner {
       this.tail.push(msg);
       if (this.tail.length > 20) this.tail.shift();
       if (isProblem(line)) this.lastProblem = msg;
+      if (/\bkiro4cpa:|\bcopilot\b/i.test(msg)) this.opts.onWarning?.(msg);
     };
     void pump(proc.stdout, onLine);
     void pump(proc.stderr, onLine);

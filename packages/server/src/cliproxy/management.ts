@@ -20,9 +20,19 @@
 export type ManagementApi = 'v8' | 'v0';
 
 /** Store IDs differ from the OAuth provider IDs returned by the plugins. */
-export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string; repository: string }> = {
+export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string; repository: string; assets?: Record<string, { sha256: string; size: number }> }> = {
   copilot: { id: 'github-copilot', version: '0.1.1', repository: 'https://github.com/syepes/CLIProxyAPI-plugin-github-copilot' },
-  kiro4cpa: { id: 'kiro4cpa', version: '1.0.5', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
+  kiro4cpa: {
+    id: 'kiro4cpa', version: '1.0.11', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin',
+    // Reviewed release checksums and sizes; CPA's store still owns installation.
+    assets: {
+      'kiro4cpa_1.0.11_darwin_amd64.zip': { sha256: '6e4552b6e4f714f9d696941118a6eb657585b191044240f72ef1a111470f3766', size: 2972074 },
+      'kiro4cpa_1.0.11_darwin_arm64.zip': { sha256: 'f74a3aa60edcecba8d7a8e488dcf539712f958a21843d40bb21a6de19e1955c2', size: 2732381 },
+      'kiro4cpa_1.0.11_linux_amd64.zip': { sha256: 'bb71ef4fac7d0fa73ebec028471ec5fc2391574fe2ae77922987db4cdc62904e', size: 3130982 },
+      'kiro4cpa_1.0.11_linux_arm64.zip': { sha256: '29abc208031443edbe3737f6db5f0eeba49c51b0e314c10fa385f89399b75bc2', size: 2832224 },
+      'kiro4cpa_1.0.11_windows_amd64.zip': { sha256: '16e380202c8df2de81ca8d3bb00026a351aa7303f13bd706b541927410e3f9eb', size: 3021512 },
+    },
+  },
 };
 export const OFFICIAL_PLUGIN_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
 
@@ -99,10 +109,40 @@ export type UsageCallKind = 'claude-usage' | 'claude-profile' | 'codex-usage' | 
 
 /**
  * The Codex client version the hub names when it asks a ChatGPT plan for its
- * models. ChatGPT leaves out models that need a newer client, so this sits
- * at or above the newest version CLIProxyAPI's own Codex catalog names.
+ * models. ChatGPT leaves out models that need a newer client, so the live
+ * release lookup below keeps this constant only as an offline fallback.
  */
 export const CODEX_CLIENT_VERSION = '0.164.0';
+const CODEX_RELEASE = 'https://api.github.com/repos/openai/codex/releases/latest';
+const CODEX_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+const codexVersions = new WeakMap<typeof fetch, { version: string; until: number; pending?: Promise<string> }>();
+
+/** Cache the stable Codex CLI release for 24 hours, including failed reads. */
+export async function codexClientVersion(f: typeof fetch = fetch, now = Date.now()): Promise<string> {
+  let cache = codexVersions.get(f);
+  if (cache?.pending) return cache.pending;
+  if (cache && now < cache.until) return cache.version;
+  cache ??= { version: CODEX_CLIENT_VERSION, until: 0 };
+  codexVersions.set(f, cache);
+  const current = cache;
+  current.pending = Promise.resolve().then(async () => {
+    try {
+      const res = await f(CODEX_RELEASE, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5_000), redirect: 'error' });
+      if (!res.ok) throw new Error('Codex release unavailable');
+      const release = await res.json() as { tag_name?: unknown; prerelease?: unknown; draft?: unknown };
+      const version = typeof release.tag_name === 'string' ? release.tag_name.replace(/^rust-v|^v/, '') : '';
+      if (!CODEX_VERSION.test(version) || release.prerelease === true || release.draft === true) throw new Error('Invalid Codex release');
+      current.version = version;
+    } catch {
+      // Keep the last good release, or the offline fallback on the first read.
+    } finally {
+      current.until = now + 24 * 3600_000;
+      current.pending = undefined;
+    }
+    return current.version;
+  });
+  return current.pending;
+}
 
 const CLAUDE_HEADERS = { Authorization: 'Bearer $TOKEN$', 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json' };
 /** CLIProxyAPI's own Antigravity client name: Cloud Code refuses clients below 2.23.0. */
@@ -130,8 +170,9 @@ export const USAGE_CALLS: Record<UsageCallKind, { method: 'GET' | 'POST'; url: s
 };
 
 /** Throws unless the call is exactly one of USAGE_CALLS. */
-export function assertAllowedCall(call: { method: string; url: string }): void {
-  const ok = Object.values(USAGE_CALLS).some((c) => c.method === call.method && c.url === call.url);
+export function assertAllowedCall(call: { method: string; url: string }, codexVersion = CODEX_CLIENT_VERSION): void {
+  const codex = CODEX_VERSION.test(codexVersion) && call.method === 'GET' && call.url === `https://chatgpt.com/backend-api/codex/models?client_version=${codexVersion}`;
+  const ok = codex || Object.values(USAGE_CALLS).some((c) => c.method === call.method && c.url === call.url);
   if (!ok) throw new ManagementError(`The hub does not send ${call.method} ${call.url} through CLIProxyAPI.`, 400);
 }
 
@@ -437,10 +478,12 @@ export class Management {
    * or logged, except Retry-After on a 429.
    */
   async usageCall(kind: UsageCallKind, authIndex: string, opts: { chatgptAccountId?: string; etag?: string; projectId?: string } = {}): Promise<{ status: number; json?: unknown; retryAfterMs?: number; etag?: string }> {
-    const call = USAGE_CALLS[kind];
-    if (!call) throw new ManagementError(`The hub does not send that call through CLIProxyAPI.`, 400);
-    assertAllowedCall(call);
+    const template = USAGE_CALLS[kind];
+    if (!template) throw new ManagementError(`The hub does not send that call through CLIProxyAPI.`, 400);
     if (!AUTH_INDEX.test(authIndex)) throw new ManagementError('That account has no index CLIProxyAPI knows.', 400);
+    const version = kind === 'codex-models' ? await codexClientVersion(this.f) : CODEX_CLIENT_VERSION;
+    const call = kind === 'codex-models' ? { ...template, url: `https://chatgpt.com/backend-api/codex/models?client_version=${version}` } : template;
+    assertAllowedCall(call, version);
     const header: Record<string, string> = { ...call.header };
     if ((kind === 'codex-usage' || kind === 'codex-models') && opts.chatgptAccountId && /^[\w-]{1,80}$/.test(opts.chatgptAccountId)) header['Chatgpt-Account-Id'] = opts.chatgptAccountId;
     // the plan's model list again: a 304 when nothing changed
@@ -551,14 +594,18 @@ export class Management {
   }
 
   /** Sign-in providers that plugins add (supports_oauth). Empty when the list is not available. */
-  async oauthPlugins(): Promise<Array<{ id: string; name: string }>> {
+  async oauthPlugins(): Promise<Array<{ id: string; name: string; version?: string }>> {
     const api = await this.detect().catch(() => undefined);
     if (!api) return [];
     const r = await this.call<{ plugins?: Array<Record<string, unknown>> }>('GET', `/${api}/management/plugins`).catch(() => undefined);
     if (!r || r.status !== 200) return [];
     return (r.data.plugins ?? [])
       .filter((p) => p.supports_oauth === true && (p.effective_enabled === true || (p.effective_enabled === undefined && p.enabled === true)) && str(p.oauth_provider))
-      .map((p) => ({ id: str(p.oauth_provider)!.toLowerCase(), name: str((p.metadata as Record<string, unknown> | undefined)?.name) ?? str(p.oauth_provider)! }));
+      .map((p) => {
+        const metadata = p.metadata as Record<string, unknown> | undefined;
+        const version = str(metadata?.version) ?? str(p.version);
+        return { id: str(p.oauth_provider)!.toLowerCase(), name: str(metadata?.name) ?? str(p.oauth_provider)!, ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}) };
+      });
   }
 }
 

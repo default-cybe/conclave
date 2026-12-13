@@ -279,7 +279,7 @@ describe('accounts on the hub', () => {
     proc = Bun.spawn([process.execPath, FAKE, '-config', join(dir, 'config.yaml')], { env: { ...process.env, FAKE_CPA_VERSION: '8.0.32', FAKE_CPA_MGMT_LOG: mgmtLog, FAKE_CPA_LOG: callLog }, stdout: 'ignore', stderr: 'ignore' });
     await until(() => fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false), 5000, 'the fake');
     // an Anthropic API key (made up; nothing calls it) is the last account
-    hub = startHub({ cliproxy: { credentialsMs: 200, usageMs: [60_000, 60_000], random: () => 0 } });
+    hub = startHub({ cliproxy: { credentialsMs: 200, usageMs: [60_000, 60_000], random: () => 0, fetch: ((input, init) => String(input) === 'https://api.github.com/repos/openai/codex/releases/latest' ? Promise.resolve(Response.json({ tag_name: `rust-v${CODEX_CLIENT_VERSION}` })) : fetch(input, init)) as typeof fetch } });
     hub.engine.config.setSecret('providers', 'anthropic', 'test-key-not-real');
     hub.engine.bus.on((e) => events.push(JSON.stringify(e)));
     const put = await api('/api/subscriptions', { method: 'PUT', json: { mode: 'external', url: `http://127.0.0.1:${port}`, key: 'ext-client-key', managementKey: 'ext-mgmt-key' } });

@@ -105,6 +105,10 @@ export interface ChatRequest {
   /** Stable key for provider-side prompt cache routing (OpenAI prompt_cache_key). */
   cacheKey?: string;
   signal?: AbortSignal;
+  /** Local stream diagnostics; never sent on the wire. */
+  onHeaders?: () => void;
+  /** Per-request stream silence limit; absent keeps the provider default. */
+  idleTimeoutMs?: number;
   /** Opaque ids for provider metadata (Anthropic metadata.user_id). */
   userId?: string;
   /** The conversation, for gateways that keep one conversation on one account (sent as ProviderConfig.sessionHeader). */

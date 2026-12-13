@@ -214,6 +214,8 @@ interface CredState {
   /** When the plan's own list was last read, and its entity tag (a 304 keeps the list). */
   ownAt?: number;
   ownEtag?: string;
+  /** A failed Codex model read, without changing account availability. */
+  modelError?: string;
   /** Next usage read. */
   usageNext: number;
   /** Wait after the last 429 from the usage endpoint; doubles up to an hour. */
@@ -357,7 +359,7 @@ export class CliproxyManager {
   private root?: string;
   private accounts: SubscriptionAccountDto[] = [];
   private modelIds: Array<{ id: string; ownedBy?: string }> = [];
-  private plugins: Array<{ id: string; name: string }> = [];
+  private plugins: Array<{ id: string; name: string; version?: string }> = [];
   private signIns = new Map<string, SignIn>();
   private pids?: PidFile;
   private offConfig?: () => void;
@@ -731,6 +733,7 @@ export class CliproxyManager {
       spawn: this.opts.spawn,
       readyTimeoutMs: this.opts.readyTimeoutMs,
       secrets: () => [keys.mgmt, keys.client],
+      onWarning: (line) => log.warn(line),
       pids: this.pids,
     });
     this.runner = runner;
@@ -1040,6 +1043,7 @@ export class CliproxyManager {
     try {
       await this.readCredentials();
       this.plugins = await this.mgmt.oauthPlugins();
+      this.feedAccounts();
       if (this.mgmt.version) this.version = this.mgmt.version;
       if (this.mode() === 'external') this.mgmtNote = undefined;
     } catch (err) {
@@ -1225,6 +1229,7 @@ export class CliproxyManager {
         name: c.name,
         ...(c.authIndex ? { authIndex: c.authIndex } : {}),
         provider: a.provider,
+        ...(this.plugins.find((p) => p.id === c.provider)?.version ? { pluginVersion: this.plugins.find((p) => p.id === c.provider)!.version } : {}),
         ...(c.email ? { email: c.email } : {}),
         ...(a.label ? { label: a.label } : {}),
         ...(s?.plan ? { plan: s.plan } : {}),
@@ -1232,6 +1237,7 @@ export class CliproxyManager {
         ...(c.priority !== undefined ? { priority: c.priority } : {}),
         disabled: !!c.disabled || st === 'disabled',
         ...(error ? { error } : {}),
+        ...(s?.modelError ? { modelError: s.modelError } : {}),
         windows: mergeWindows(this.signalWindows(c), s?.windows ?? []),
         cooldowns,
         ...(s?.models ? { models: planModels(s) } : {}),
@@ -1382,6 +1388,7 @@ export class CliproxyManager {
     const every = this.opts.modelsMs ?? 10 * 60_000;
     let changed = false;
     let own = false;
+    let diagnostic = false;
     for (const c of this.raw) {
       const s = this.cred(c.name);
       if (!force && s.modelsAt && Date.now() - s.modelsAt < every) continue;
@@ -1406,24 +1413,37 @@ export class CliproxyManager {
       // read once an hour (Refresh models reads it now), with its entity tag: a 304 keeps the list
       if (USAGE_KIND[c.provider] === 'codex-usage' && c.authIndex && !c.disabled && (force || !s.ownAt || Date.now() - s.ownAt >= (this.opts.ownModelsMs ?? 60 * 60_000))) {
         s.ownAt = Date.now();
+        const previousError = s.modelError;
         try {
           const r = await mgmt.usageCall('codex-models', c.authIndex, { chatgptAccountId: c.chatgptAccountId, ...(s.own && s.ownEtag ? { etag: s.ownEtag } : {}) });
           if (r.status >= 200 && r.status < 300) {
-            const list = codexModels(r.json);
-            s.ownEtag = r.etag;
-            if (JSON.stringify(list) !== JSON.stringify(s.own)) {
-              s.own = list;
-              own = true;
+            if (!Array.isArray((r.json as { models?: unknown } | undefined)?.models)) {
+              s.modelError = 'codex-models returned an invalid model list.';
+            } else {
+              const list = codexModels(r.json);
+              s.ownEtag = r.etag;
+              if (JSON.stringify(list) !== JSON.stringify(s.own)) {
+                s.own = list;
+                own = true;
+              }
+              s.modelError = undefined;
             }
-          } else if (r.status !== 304) log.warn(`a ChatGPT plan's own model list answered ${r.status}; its names and hidden models stay unapplied`);
+          } else if (r.status === 304 && s.own) {
+            s.modelError = undefined;
+          } else {
+            s.modelError = `codex-models answered ${r.status}.`;
+          }
         } catch (err) {
-          // once an hour per plan at most: a failed read leaves the Accounts page on CLIProxyAPI's names
+          // once an hour per plan at most: a failed read keeps the last good names and hidden models
+          s.modelError = 'codex-models could not be read. Try Refresh models again.';
           log.warn(`a ChatGPT plan's own models: ${(err as Error).message}`);
         }
+        if (s.modelError) log.warn(s.modelError);
+        if (previousError !== s.modelError) diagnostic = true;
       }
     }
+    if (changed || own || diagnostic) this.feedAccounts();
     if (changed || own) {
-      this.feedAccounts();
       // a model only an account's own list has joins the provider's list (allModels); a plan's names and levels go with it
       this.applyProvider();
     }

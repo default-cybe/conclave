@@ -46,6 +46,8 @@ export interface CliproxyCredentialFacts {
   authIndex?: string;
   /** claude, codex, antigravity... */
   provider: string;
+  /** Installed plugin metadata, when the management API supplies it. */
+  pluginVersion?: string;
   email?: string;
   label?: string;
   /** "Max 20x", "Pro", from the plan's profile endpoint. */
@@ -55,6 +57,8 @@ export interface CliproxyCredentialFacts {
   disabled: boolean;
   /** Signed out or failing, in words. */
   error?: string;
+  /** Model discovery failed; this does not block requests. */
+  modelError?: string;
   /** Merged from the last response's signals and the usage endpoint. */
   windows: LimitWindow[];
   cooldowns: Array<{ model?: string; reason: string; until: number }>;
@@ -374,6 +378,7 @@ export class AccountsService {
       ...(v.until ? { until: v.until } : {}),
       windows: view.windows,
       models: this.models(a).map((m) => ({ ...m, vendor: vendorOfModel(m.id) })),
+      ...(f?.modelError ? { modelError: f.modelError } : {}),
       ...(f?.prefix ? { prefix: f.prefix } : {}),
       ...(a.cfg.refusal ? { refusal: true } : {}),
       ...(f?.hardwareKey ? { hardwareKey: true } : {}),
@@ -612,6 +617,11 @@ export class AccountsService {
   /** The vendor of an account (anthropic for a Claude plan, gemini for Antigravity). */
   vendorOf(id: string): string | undefined {
     return this.accts().find((a) => a.cfg.id === id)?.cfg.vendor;
+  }
+
+  /** Installed gateway plugin version for request lifecycle diagnostics. */
+  pluginVersionOf(id: string): string | undefined {
+    return this.accts().find((a) => a.cfg.id === id)?.facts?.pluginVersion;
   }
 
   /** After a provider refused a call: the next provider in the order with a usable account. */

@@ -267,7 +267,7 @@ export function Meter({ w, now }: { w: LimitWindow; now: number }) {
   );
 }
 
-function AccountRow({
+export function AccountRow({
   a,
   rank,
   first,
@@ -403,6 +403,7 @@ function AccountRow({
         )}
       </div>
       <div className="mt-2 pl-[52px] phone:pl-[46px]">
+        {a.modelError && <p role="status" className="m-0 mb-2 text-[12px] text-warn phone:text-[13px]">Model discovery: {a.modelError}</p>}
         {subs && acts.signIn.length > 0 && (
           <div className="max-w-[560px]">
             {acts.signIn.map((p) => (

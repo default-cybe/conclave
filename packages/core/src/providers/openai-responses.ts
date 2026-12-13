@@ -314,9 +314,9 @@ export class OpenAIResponsesProvider extends BaseProvider {
   async *stream(req: ChatRequest): AsyncGenerator<StreamEvent> {
     const names = new ToolNameMap();
     const body = { ...this.buildBody(req, names), stream: true };
-    const res = await openStream(`${this.baseUrl}/responses`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal));
+    const res = await openStream(`${this.baseUrl}/responses`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal, req.onHeaders));
     const state = new ResponsesStream(this.id, req.model, names, res.headers);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(data);
     }
     yield* state.finish();

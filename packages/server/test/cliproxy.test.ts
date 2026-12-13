@@ -1252,7 +1252,7 @@ describe('plugin managers with deterministic credentials', () => {
       await until(() => plans.entry(alice.id)?.config.models?.includes(model) && plans.entry(bob.id)?.config.models?.includes(otherModel), 5000, 'restored plugin routing');
       const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(calls.filter((c) => c.path === 'plugin-install')).toHaveLength(3);
-      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: 'official', body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.5' } });
+      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: 'official', body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.11' } });
     } finally { await hub.stop(); rel.stop(); }
   }, 40_000);
 
