@@ -1285,9 +1285,15 @@ on('DELETE', '/api/clients/:id', ({ params }) => {
 on('GET', '/api/gateway/keys', () => db.gatewayKeys);
 on('POST', '/api/gateway/keys', ({ body }) => {
   const key = `cgw_${Math.random().toString(36).slice(2, 6)}${Math.random().toString(36).slice(2, 30)}`;
-  const k = { id: uid('gk'), name: body.name, prefix: key.slice(0, 8), device: body.device, agent: body.agent, createdAt: Date.now(), revoked: false };
+  const owner = body.kind === 'owner' ? { kind: 'owner' as const, expiresAt: body.expires ?? undefined, models: body.models, network: body.network ?? ['tailscale', 'lan'], maxRequests: body.budget?.maxRequests, maxTokens: body.budget?.maxTokens, budgetPeriod: body.budget?.period, maxWindowShare: body.budget?.maxWindowShare, maxUsd: body.budget?.maxUsd, paidFallback: !!body.paidFallback, usedRequests: 0, usedTokens: 0 } : {};
+  const k = { id: uid('gk'), name: body.name, prefix: key.slice(0, 8), device: body.device, agent: body.agent, createdAt: Date.now(), revoked: false, ...owner };
   db.gatewayKeys.unshift(k);
   return { ...k, key };
+});
+on('PATCH', '/api/gateway/keys/:id', ({ params, body }) => {
+  const k = db.gatewayKeys.find((x) => x.id === params[0]);
+  if (k) k.paused = !!body.paused;
+  return k;
 });
 on('DELETE', '/api/gateway/keys/:id', ({ params }) => {
   const k = db.gatewayKeys.find((x) => x.id === params[0]);
