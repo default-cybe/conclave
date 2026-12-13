@@ -17,6 +17,8 @@
  * is never read: its map keys are raw API keys.
  */
 
+import { CREDIT_ID, REDEEM_ID } from '@conclave/core/accounts/resets.ts';
+
 export type ManagementApi = 'v8' | 'v0';
 
 /** Store IDs differ from the OAuth provider IDs returned by the plugins. */
@@ -105,7 +107,7 @@ export interface RawCredential {
 }
 
 /** The only calls the hub makes through api-call, and nothing from a user or a model goes into them. */
-export type UsageCallKind = 'claude-usage' | 'claude-profile' | 'codex-usage' | 'codex-models' | 'antigravity-usage' | 'antigravity-quota-daily' | 'antigravity-quota';
+export type UsageCallKind = 'claude-usage' | 'claude-profile' | 'codex-usage' | 'codex-models' | 'codex-reset-credits' | 'codex-reset-consume' | 'antigravity-usage' | 'antigravity-quota-daily' | 'antigravity-quota';
 
 /**
  * The Codex client version the hub names when it asks a ChatGPT plan for its
@@ -161,6 +163,9 @@ export const USAGE_CALLS: Record<UsageCallKind, { method: 'GET' | 'POST'; url: s
   'claude-usage': { method: 'GET', url: 'https://api.anthropic.com/api/oauth/usage', header: CLAUDE_HEADERS },
   'claude-profile': { method: 'GET', url: 'https://api.anthropic.com/api/oauth/profile', header: CLAUDE_HEADERS },
   'codex-usage': { method: 'GET', url: 'https://chatgpt.com/backend-api/wham/usage', header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json' } },
+  // saved resets (core accounts/resets.ts): the list, and using one; the consume body comes only from resetConsumeBody
+  'codex-reset-credits': { method: 'GET', url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json' } },
+  'codex-reset-consume': { method: 'POST', url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume', header: { Authorization: 'Bearer $TOKEN$', 'Content-Type': 'application/json', Accept: 'application/json' } },
   // the plan's own model list, as the Codex app reads it: CLIProxyAPI lists a ChatGPT plan's models from its own catalog only
   // as Codex CLI asks: the token, the account id (added per call) and its originator
   'codex-models': { method: 'GET', url: `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`, header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json', originator: 'codex_cli_rs' } },
@@ -170,6 +175,20 @@ export const USAGE_CALLS: Record<UsageCallKind, { method: 'GET' | 'POST'; url: s
   'antigravity-quota-daily': { method: 'POST', url: 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', header: ANTIGRAVITY_QUOTA_HEADERS, body: '{}' },
   'antigravity-quota': { method: 'POST', url: 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', header: ANTIGRAVITY_QUOTA_HEADERS, body: '{}' },
 };
+
+/**
+ * The only body codex-reset-consume sends: {"redeem_request_id":uuid,"credit_id":id}.
+ * Throws on any other key or a value outside its pattern, so nothing else can reach ChatGPT.
+ */
+export function resetConsumeBody(input: Record<string, unknown>): string {
+  const keys = Object.keys(input);
+  if (keys.some((k) => k !== 'redeem_request_id' && k !== 'credit_id')) throw new ManagementError('A reset sends only redeem_request_id and credit_id.', 400);
+  const id = input.redeem_request_id;
+  const credit = input.credit_id;
+  if (typeof id !== 'string' || !REDEEM_ID.test(id)) throw new ManagementError('redeem_request_id must be a UUID.', 400);
+  if (credit !== undefined && (typeof credit !== 'string' || !CREDIT_ID.test(credit))) throw new ManagementError('credit_id is not a saved reset id.', 400);
+  return JSON.stringify(credit === undefined ? { redeem_request_id: id } : { redeem_request_id: id, credit_id: credit });
+}
 
 /** Throws unless the call is exactly one of USAGE_CALLS. */
 export function assertAllowedCall(call: { method: string; url: string }, codexVersion = CODEX_CLIENT_VERSION): void {
@@ -503,7 +522,7 @@ export class Management {
    * and the parsed JSON body; nothing of the request or the headers is kept
    * or logged, except Retry-After on a 429.
    */
-  async usageCall(kind: UsageCallKind, authIndex: string, opts: { chatgptAccountId?: string; etag?: string; projectId?: string } = {}): Promise<{ status: number; json?: unknown; retryAfterMs?: number; etag?: string }> {
+  async usageCall(kind: UsageCallKind, authIndex: string, opts: { chatgptAccountId?: string; etag?: string; projectId?: string; consume?: { redeem_request_id: string; credit_id?: string } } = {}): Promise<{ status: number; json?: unknown; retryAfterMs?: number; etag?: string }> {
     const template = USAGE_CALLS[kind];
     if (!template) throw new ManagementError(`The hub does not send that call through CLIProxyAPI.`, 400);
     if (!AUTH_INDEX.test(authIndex)) throw new ManagementError('That account has no index CLIProxyAPI knows.', 400);
@@ -511,11 +530,12 @@ export class Management {
     const call = kind === 'codex-models' ? { ...template, url: `https://chatgpt.com/backend-api/codex/models?client_version=${version}` } : template;
     assertAllowedCall(call, version);
     const header: Record<string, string> = { ...call.header };
-    if ((kind === 'codex-usage' || kind === 'codex-models') && opts.chatgptAccountId && /^[\w-]{1,80}$/.test(opts.chatgptAccountId)) header['Chatgpt-Account-Id'] = opts.chatgptAccountId;
+    if (kind.startsWith('codex-') && opts.chatgptAccountId && /^[\w-]{1,80}$/.test(opts.chatgptAccountId)) header['Chatgpt-Account-Id'] = opts.chatgptAccountId;
     // the plan's model list again: a 304 when nothing changed
     if (kind === 'codex-models' && opts.etag && ETAG.test(opts.etag)) header['If-None-Match'] = opts.etag;
     const quota = kind === 'antigravity-quota-daily' || kind === 'antigravity-quota';
-    const body = quota && opts.projectId && PROJECT_ID.test(opts.projectId) ? JSON.stringify({ project: opts.projectId }) : call.body;
+    if (kind === 'codex-reset-consume' && !opts.consume) throw new ManagementError('A reset needs its redeem id.', 400);
+    const body = kind === 'codex-reset-consume' ? resetConsumeBody(opts.consume!) : quota && opts.projectId && PROJECT_ID.test(opts.projectId) ? JSON.stringify({ project: opts.projectId }) : call.body;
     const api = await this.detect();
     if (api !== 'v8') throw new ManagementError('This CLIProxyAPI cannot read plan usage. Update it to version 8 or newer.', 404);
     const r = await this.call<Record<string, unknown>>('POST', '/v8/management/requests/api-call', { auth_index: authIndex, method: call.method, url: call.url, header, ...(body !== undefined ? { data: body } : {}) });

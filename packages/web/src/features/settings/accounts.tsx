@@ -23,6 +23,7 @@ import { cn } from '@/lib/text';
 import { MANAGEMENT_NOTE, REFUSAL_HINT, REFUSAL_SWITCH, STATE_WORD, VENDOR_LOGO, balanceWords, budgetWords, nowLine, planActions, resetWords, rowWindows, sharedModels, shortNameSuggestions, useAccounts, usedOf, windowName } from '@/lib/accounts';
 import { TONE_CLASS, useSubscriptions } from '@/lib/subscriptions';
 import { ProviderLine, ensureBuiltinOn } from '@/components/subscriptions/Subscriptions';
+import { ResetLine } from '@/components/subscriptions/ResetLine';
 import { memberNow, toast, useHub } from '@/store/store';
 import { Logo, ModelMark } from '@/components/logo';
 import { LiveStatus } from '@/components/motion';
@@ -418,6 +419,7 @@ export function AccountRow({
             ))}
           </div>
         )}
+        <ResetLine a={a} now={now} className="mt-1 max-w-[560px]" />
         {a.models.length > 0 && (
           <div className="mt-1 text-[12px] text-fg-3 phone:text-[13px]">
             <button type="button" className="underline decoration-rule-2 underline-offset-[3px] hov:text-fg" onClick={() => setModels((m) => !m)} aria-expanded={models}>

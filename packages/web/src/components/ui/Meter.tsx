@@ -14,6 +14,7 @@ import { useNow } from '@/lib/hooks';
 import { durationShort, hhmm } from '@/lib/format';
 import { CompanyMark, logoGap } from '../logo';
 import { Roll } from '../motion/Roll';
+import { ResetLine } from '../subscriptions/ResetLine';
 import { balanceWords, budgetWords, markedName, resetWords, rowWindows, starterLine, usedOf } from '@/lib/accounts';
 
 /** Thresholds from hub config ui.limitWarn / ui.limitFault (defaults 70 and 90). */
@@ -313,6 +314,7 @@ export function AccountLimitCard({ a, now: route, className }: { a: AccountDto; 
       {/* resetWords names the day and month for a time it reads as past */}
       {a.budget && windows.some((w) => w.kind === 'budget') && <p className="m-0 pl-[84px] text-[12px] text-fg-3 phone:text-[13px]">period ends {resetWords(a.budget.periodEnd, a.budget.periodEnd + 8 * DAY_MS)}</p>}
       {!windows.length && <p className="m-0 py-1 text-[12px] text-fg-3 phone:text-[13px]">not read yet{a.detail ? `. ${a.detail}` : ''}</p>}
+      <ResetLine a={a} now={now} className="mt-1.5" />
       {(read || starter || skipped) && (
         <p className="m-0 mt-1.5 text-[12px] text-fg-3">
           {[

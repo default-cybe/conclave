@@ -9,9 +9,8 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
-### Added
-
 - Find new models in Settings > Subscriptions: every 3 hours and after each CLIProxyAPI update the hub reads each account's model list, compares it with the last one, and tests each new model with one 1-token call (at most 10 per run, never on an unhealthy account). A model that works shows in the picker and you get a notification; defaults never change. For a model CLIProxyAPI cannot route yet, the button checks CLIProxyAPI releases, issues and PRs on GitHub and offers Update CLIProxyAPI, Add by hand or Wait. GitHub text is treated as data only.
+- Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan's usage read shows a full window for 2 hours or more, with a notice and an audit line each time; the owner can turn that off ("Use saved ChatGPT resets automatically"). A use with no clear answer is sent again unchanged (same redeem id and reset), so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.
 
 ## [0.4.129] - 2026-12-13
 
