@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@conclave/core/types';
 import type { ProjectDto } from '@conclave/core/client';
 import type { GroupContext } from '../src/lib/grouping';
-import { modeSessions, sideGroups, sideListWord, timeBucket, NEW_WORDS } from '../src/lib/sidebar';
+import { delegatedRows, modeSessions, sideGroups, sideListWord, timeBucket, NEW_WORDS, SIDE_SORT_WORDS, SIDE_SHOW_WORDS, type SideGroupBy } from '../src/lib/sidebar';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -125,10 +125,12 @@ describe('grouped by time', () => {
     expect(groups[0].rows[0].device).toBeUndefined();
   });
 
-  test('chats always go by time, pinned first, with no device', () => {
-    const chats = sideGroups({ sessions, mode: 'chat', by: 'project', ctx, now: NOW });
-    expect(chats.map((g) => g.label)).toEqual(['Pinned', 'Today']);
-    expect(chats[1].rows[0]).toEqual({ id: 'chat1', title: 'Caddy certs', href: '/chat/chat1' });
+  test('chats go by the chosen grouping too, pinned first, with no device', () => {
+    const byTime = sideGroups({ sessions, mode: 'chat', by: 'time', ctx, now: NOW });
+    expect(byTime.map((g) => g.label)).toEqual(['Pinned', 'Today']);
+    expect(byTime[1].rows[0]).toEqual({ id: 'chat1', title: 'Caddy certs', href: '/chat/chat1' });
+    // by project, chats with no project are under Chats
+    expect(sideGroups({ sessions, mode: 'chat', by: 'project', ctx, now: NOW }).map((g) => g.label)).toEqual(['Pinned', 'Chats']);
   });
 
   test('a chat that finished after it was last opened is unread; seen since, it is not', () => {
@@ -163,9 +165,89 @@ describe('grouped by time', () => {
     expect(timeBucket(at(7, 23), NOW).key).toBe('older');
   });
 
+  test('by device, Pinned first, then each device; the device, then the sort, as the owner asked', () => {
+    const pinned = s('pin', { device: 'macbook', cwd: '~/code/pin', pinned: true, updatedAt: NOW - 30 * DAY });
+    const groups = sideGroups({ sessions: [...sessions, pinned], mode: 'code', by: 'device', ctx, now: NOW });
+    expect(groups.map((g) => g.label)).toEqual(['Pinned', 'arch-desktop', 'MacBook', 'madx']);
+    expect(titles(groups[2])).toEqual(['Group the list', 'Old session']);
+  });
+
   test('it lists at most the limit', () => {
     const many = Array.from({ length: 120 }, (_, i) => s(`m${i}`, { updatedAt: NOW - i * MIN }));
     const rows = sideGroups({ sessions: many, mode: 'code', by: 'time', ctx, now: NOW }).flatMap((g) => g.rows);
     expect(rows.length).toBe(80);
+  });
+});
+
+// iPad ConclaveKit DrawerTests: sortOrdersEachGroupByActivityCreatedOrNameWithPinnedFirst,
+// chatsGoUnderTheirProjectAndTheRestUnderChats, showKeepsUnreadActiveOrPinned, pinnedComeFirstWhateverTheGrouping
+describe('Sort and group (as on the iPad)', () => {
+  const at = (d: number, h: number) => new Date(2026, 9, d, h, 0).getTime();
+  const T = new Date(2026, 9, 22, 18, 0).getTime();
+  const chat = (id: string, updatedAt: number, p: Partial<Session> = {}) => s(id, { kind: 'chat', agent: 'chat', updatedAt, ...p });
+  const ids = (g: Array<{ rows: Array<{ id: string }> }>) => g.flatMap((x) => x.rows.map((r) => r.id));
+
+  test('sort orders each group by last activity, date created or name, pinned first', () => {
+    const list = [
+      chat('a', at(22, 9), { title: 'beta', createdAt: at(1, 9) }),
+      chat('b', at(22, 8), { title: 'Alpha', createdAt: at(22, 7) }),
+      // from before createdAt: counts its last activity
+      chat('c', at(22, 7), { title: 'gamma', createdAt: 0 }),
+      chat('p', at(10, 1), { title: 'zulu', pinned: true }),
+    ];
+    const of = (sort: 'activity' | 'created' | 'name') => ids(sideGroups({ sessions: list, mode: 'chat', by: 'project', sort, ctx, now: T }));
+    expect(of('activity')).toEqual(['p', 'a', 'b', 'c']);
+    expect(of('created')).toEqual(['p', 'b', 'c', 'a']);
+    expect(of('name')).toEqual(['p', 'b', 'a', 'c']);
+    // by time on created, a lands in Older; Today stays above Older whatever the sort
+    const byTime = sideGroups({ sessions: list, mode: 'chat', by: 'time', sort: 'created', ctx, now: T });
+    expect(byTime.map((g) => g.label)).toEqual(['Pinned', 'Today', 'Older']);
+    expect(byTime[2].rows.map((r) => r.id)).toEqual(['a']);
+    expect(sideGroups({ sessions: list, mode: 'chat', by: 'time', sort: 'name', ctx, now: T }).map((g) => g.label)).toEqual(['Pinned', 'Today']);
+    expect(SIDE_SORT_WORDS).toEqual({ activity: 'Last activity', created: 'Date created', name: 'Name' });
+  });
+
+  test('by name the groups go A to Z, Chats last', () => {
+    const g = sideGroups({ sessions, mode: 'code', by: 'project', sort: 'name', ctx, now: NOW });
+    expect(g.map((x) => x.label)).toEqual(['conclave', 'heapnote', 'kai/notes', 'old', 'No folder']);
+    expect(titles(g[0])).toEqual(['Group the list', 'Move auth to jose']);
+    // the + still starts where the newest session is
+    expect(g[0].target).toEqual({ device: 'arch', cwd: '/home/kai/code/conclave' });
+  });
+
+  test('chats go under their project and the rest under Chats', () => {
+    const g = sideGroups({ sessions: [chat('in', at(22, 9), { projectId: 'prj_conclave' }), chat('loose', at(22, 10))], mode: 'chat', by: 'project', ctx, now: T });
+    expect(g.map((x) => x.label)).toEqual(['conclave', 'Chats']);
+    expect(g[0].rows.map((r) => r.id)).toEqual(['in']);
+  });
+
+  test('pinned come first whatever the grouping', () => {
+    const list = [s('pinned', { cwd: '/srv/conclave', pinned: true, updatedAt: at(10, 9) }), s('today', { cwd: '/srv/conclave', updatedAt: at(22, 9) })];
+    for (const by of ['project', 'device', 'time'] as SideGroupBy[]) {
+      const g = sideGroups({ sessions: list, mode: 'code', by, ctx, now: T });
+      expect(g[0].label).toBe('Pinned');
+      expect(g[0].rows.map((r) => r.id)).toEqual(['pinned']);
+      expect(ids(g.slice(1))).toEqual(['today']);
+    }
+  });
+
+  test('Show keeps unread, running or waiting, or pinned', () => {
+    const list = [
+      chat('u', at(22, 9), { meta: { doneAt: 2, seenAt: 1 } }),
+      chat('r', at(22, 8), { status: 'running' }),
+      chat('w', at(22, 7)),
+      chat('p', at(22, 6), { pinned: true }),
+      chat('plain', at(22, 5)),
+    ];
+    const of = (show: 'all' | 'unread' | 'active' | 'pinned') => new Set(ids(sideGroups({ sessions: list, mode: 'chat', by: 'time', show, waiting: new Set(['w']), ctx, now: T })));
+    expect(of('all').size).toBe(5);
+    expect([...of('unread')]).toEqual(['u']);
+    expect(of('active')).toEqual(new Set(['r', 'w']));
+    expect([...of('pinned')]).toEqual(['p']);
+    expect(SIDE_SHOW_WORDS).toEqual({ all: 'All', unread: 'Unread', active: 'Running or waiting', pinned: 'Pinned only' });
+    // Delegated work follows Show too
+    const job = s('job', { parentId: 'u', tags: ['delegated'], meta: { delegate: { to: 'code' } } });
+    expect(delegatedRows({ sessions: [job], ctx, show: 'unread' })).toEqual([]);
+    expect(delegatedRows({ sessions: [job], ctx }).map((r) => r.id)).toEqual(['job']);
   });
 });

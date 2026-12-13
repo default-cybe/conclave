@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 
 package dev.conclave.app.ui.panel
 
@@ -41,10 +41,15 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,6 +102,8 @@ import dev.conclave.client.logic.GroupBy
 import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.Recent
 import dev.conclave.client.logic.RecentDot
+import dev.conclave.client.logic.ShowFilter
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.meetings
@@ -151,17 +158,22 @@ fun SidePanel(
     val devices by hub.devices.collectAsStateWithLifecycle()
     val me by hub.me.collectAsStateWithLifecycle()
     val settings by container.settings.state.collectAsStateWithLifecycle()
-    val by = settings?.drawerGroup ?: GroupBy.PROJECT
+    // Sort and group: Chat keeps its own choices apart from the rest (as on the iPad)
+    val chatList = mode == StartMode.CHAT
+    val by = (if (chatList) settings?.drawerGroupChat else settings?.drawerGroup) ?: if (chatList) GroupBy.TIME else GroupBy.PROJECT
+    // the row is hidden in Assistant, so no sort or filter the owner cannot see applies there
+    val sort = if (mode == StartMode.ASSISTANT) SortBy.ACTIVITY else (if (chatList) settings?.drawerSortChat else settings?.drawerSort) ?: SortBy.ACTIVITY
+    val show = if (mode == StartMode.ASSISTANT) ShowFilter.ALL else (if (chatList) settings?.drawerShowChat else settings?.drawerShow) ?: ShowFilter.ALL
     val waitingIds = remember(approvals, questions) { (approvals.map { it.sessionId } + questions.map { it.sessionId }).toSet() }
     // Search: a field in place of its row, until closed or a conversation opens
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val groups = remember(sessions, waitingIds, mode, by, projects, devices, searching, query) {
-        Drawer.groups(sessions, mode, by, waitingIds, projects, devices, query = if (searching) query else "")
+    val groups = remember(sessions, waitingIds, mode, by, sort, show, projects, devices, searching, query) {
+        Drawer.groups(sessions, mode, by, sort = sort, show = show, waiting = waitingIds, projects = projects, devices = devices, query = if (searching) query else "")
     }
     // Delegated work: its own group in every mode; Search looks in it too, folded or not
-    val delegated = remember(sessions, waitingIds, devices, searching, query) {
-        Drawer.delegated(sessions, waitingIds, devices, query = if (searching) query else "")
+    val delegated = remember(sessions, waitingIds, devices, searching, query, show) {
+        Drawer.delegated(sessions, waitingIds, devices, query = if (searching) query else "", show = show)
     }
     // Assistant mode: the hub makes its home thread on the first ask; an older hub answers null (404) and the list stays as it was
     val hasHome = remember(sessions) { Drawer.homeOf(sessions) != null }
@@ -238,14 +250,25 @@ fun SidePanel(
         }
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
-            item(key = "group-by") {
-                GroupByRow(by, onPick = { next -> scope.launch { container.settings.setDrawerGroup(next) } })
+            // hidden in Assistant, as on the iPad
+            if (mode != StartMode.ASSISTANT) {
+                item(key = "group-by") {
+                    SortGroupRow(
+                        by,
+                        sort,
+                        show,
+                        onGroup = { next -> scope.launch { container.settings.setDrawerGroup(next, chatList) } },
+                        onSort = { next -> scope.launch { container.settings.setDrawerSort(next, chatList) } },
+                        onShow = { next -> scope.launch { container.settings.setDrawerShow(next, chatList) } },
+                    )
+                }
             }
             if (groups.isEmpty() && !(finding && delegated.isNotEmpty())) {
                 item(key = "empty") {
                     Text(
                         when {
                             finding -> "Nothing matches."
+                            show != ShowFilter.ALL -> show.emptyWords
                             mode == StartMode.CHAT -> "No chats yet."
                             else -> "No sessions yet."
                         },
@@ -429,39 +452,99 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onClose: () -
     }
 }
 
-/** "Group by" and the choice in words; a tap opens Project, Device and Time. */
+/**
+ * "Sort and group" (the iPad's groupByRow): Group by, Sort by and Show in
+ * one menu. The right side says what is in force ("Time, newest"); a filter
+ * other than All takes its place in signal.
+ */
 @Composable
-private fun GroupByRow(by: GroupBy, onPick: (GroupBy) -> Unit) {
+private fun SortGroupRow(
+    by: GroupBy,
+    sort: SortBy,
+    show: ShowFilter,
+    onGroup: (GroupBy) -> Unit,
+    onSort: (SortBy) -> Unit,
+    onShow: (ShowFilter) -> Unit,
+) {
     val c = Conclave.colors
     var open by remember { mutableStateOf(false) }
+    val filtered = show != ShowFilter.ALL
+    val words = "Sort and group, by ${by.label}, ${sort.label}" + (if (filtered) ", showing ${show.label}" else "")
     Box(Modifier.padding(top = 8.dp)) {
         Row(
             Modifier
+                .fillMaxWidth()
                 .heightIn(min = 40.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(onClickLabel = "Group by") { open = true }
-                .semantics { contentDescription = "Group by, ${by.label}" }
+                .clickable(onClickLabel = "Sort and group") { open = true }
+                .semantics { contentDescription = words }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Group by", style = ConclaveType.meta, color = c.fg3)
+            Icon(Icons.Outlined.SwapVert, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(by.label, style = ConclaveType.meta.copy(fontWeight = FontWeight.Medium), color = c.fg2)
-            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp))
+            Text("Sort and group", style = ConclaveType.meta.copy(fontWeight = FontWeight.Medium), color = c.fg3, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            if (filtered) {
+                Text(show.label, style = ConclaveType.meta.copy(fontWeight = FontWeight.Medium), color = c.signal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                Text("${by.label}, ${sort.short}", style = ConclaveType.meta, color = c.fg4, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = c.fg4, modifier = Modifier.size(16.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            GroupBy.entries.forEach { g ->
-                DropdownMenuItem(
-                    text = { Text(g.label) },
-                    trailingIcon = { if (g == by) Icon(Icons.Filled.Check, contentDescription = "Selected", modifier = Modifier.size(18.dp)) },
-                    onClick = {
+    }
+    // a sheet, as the phone's other choices are (ConversationSheet, SwitchSheet)
+    if (open) {
+        ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                Text("Sort and group", style = ConclaveType.title, color = c.fg, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() })
+                MenuHead("Group by")
+                GroupBy.entries.forEach { g ->
+                    MenuChoice(g.label, g == by) {
                         open = false
-                        onPick(g)
-                    },
-                )
+                        onGroup(g)
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = c.rule)
+                MenuHead("Sort by")
+                SortBy.entries.forEach { s ->
+                    MenuChoice(s.label, s == sort) {
+                        open = false
+                        onSort(s)
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = c.rule)
+                MenuHead("Show")
+                ShowFilter.entries.forEach { f ->
+                    MenuChoice(f.label, f == show) {
+                        open = false
+                        onShow(f)
+                    }
+                }
             }
         }
     }
+}
+
+/** A section's name in the Sort and group menu. */
+@Composable
+private fun MenuHead(text: String) {
+    Text(
+        text,
+        style = ConclaveType.meta,
+        color = Conclave.colors.fg3,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
+
+/** One choice in the Sort and group menu, checked when it is in force. */
+@Composable
+private fun MenuChoice(label: String, on: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        trailingIcon = { if (on) Icon(Icons.Filled.Check, contentDescription = "Selected", modifier = Modifier.size(18.dp)) },
+        onClick = onClick,
+    )
 }
 
 /**

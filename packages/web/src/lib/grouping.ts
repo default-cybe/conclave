@@ -58,7 +58,11 @@ function noFolder(cwd: string | undefined, home: string | undefined): boolean {
 
 /** The group a session goes in by project: its project, else a project with a location holding its folder, else its folder, else Chats. */
 export function projectGroupOf(s: Groupable, ctx: GroupContext): { key: string; label: string } {
-  if (s.kind === 'chat') return { key: CHATS, label: 'Chats' };
+  // a chat in a project goes under it (as on the iPad); the rest under Chats
+  if (s.kind === 'chat') {
+    const p = s.projectId ? ctx.projects[s.projectId] : undefined;
+    return p ? { key: `p:${p.id}`, label: p.name } : { key: CHATS, label: 'Chats' };
+  }
   const home = ctx.devices[s.device]?.info?.home;
   const cwd = s.cwd ? expandHome(s.cwd, home) : '';
   if (s.projectId) {
@@ -88,11 +92,11 @@ export function deviceGroupOf(s: Groupable, ctx: GroupContext): { key: string; l
 }
 
 /**
- * Sessions in groups by project or device, newest group first, newest row
- * first in each. Chats go last.
+ * Sessions in groups by project or device, rows in `order` (newest first by
+ * default), groups in the order their first row comes. Chats go last.
  */
-export function groupSessions<T extends Groupable>(list: T[], by: 'project' | 'device', ctx: GroupContext): Array<SessionGroup<T>> {
-  const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
+export function groupSessions<T extends Groupable>(list: T[], by: 'project' | 'device', ctx: GroupContext, order: (a: T, b: T) => number = (a, b) => b.updatedAt - a.updatedAt): Array<SessionGroup<T>> {
+  const sorted = [...list].sort(order);
   const out = new Map<string, SessionGroup<T>>();
   for (const s of sorted) {
     const g = by === 'project' ? projectGroupOf(s, ctx) : deviceGroupOf(s, ctx);

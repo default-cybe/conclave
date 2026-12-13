@@ -4,6 +4,7 @@ import dev.conclave.client.ConnectionState
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.Project
 import dev.conclave.client.model.Session
+import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.obj
 import dev.conclave.client.model.string
 import kotlinx.serialization.json.JsonObject
@@ -39,6 +40,56 @@ enum class GroupBy(val wire: String, val label: String) {
     companion object {
         /** The stored choice; Project when nothing, or something unknown, is stored. */
         fun from(wire: String?): GroupBy = entries.firstOrNull { it.wire == wire } ?: PROJECT
+    }
+}
+
+/**
+ * The order inside each group: newest activity, newest created, or by name.
+ * Pinned stays first (the iPad's SortBy, logic/Drawer.swift).
+ */
+enum class SortBy(val wire: String, val label: String, val short: String) {
+    ACTIVITY("activity", "Last activity", "newest"),
+    CREATED("created", "Date created", "created"),
+    NAME("name", "Name", "A to Z"),
+    ;
+
+    /** The time this order goes by; a session from before createdAt was sent counts its last activity. */
+    fun stamp(s: Session): Long = if (this == CREATED && s.createdAt > 0) s.createdAt else s.updatedAt
+
+    /** The order of the rows; sortedWith is stable, so ties keep the list's order. */
+    val order: Comparator<Session>
+        get() = if (this == NAME) {
+            compareBy<Session, String>(String.CASE_INSENSITIVE_ORDER) { Panel.title(it) }.thenByDescending { stamp(it) }
+        } else {
+            compareByDescending<Session> { stamp(it) }
+        }
+
+    companion object {
+        /** The stored choice; Last activity when nothing, or something unknown, is stored. */
+        fun from(wire: String?): SortBy = entries.firstOrNull { it.wire == wire } ?: ACTIVITY
+    }
+}
+
+/** Which conversations the list shows: all, unread, running or waiting on you, or pinned only. */
+enum class ShowFilter(val wire: String, val label: String, val emptyWords: String) {
+    ALL("all", "All", "Nothing here."),
+    UNREAD("unread", "Unread", "Nothing unread."),
+    ACTIVE("active", "Running or waiting", "Nothing is running or waiting on you."),
+    PINNED("pinned", "Pinned only", "Nothing is pinned."),
+    ;
+
+    fun keeps(s: Session, waiting: Set<String> = emptySet()): Boolean = when (this) {
+        ALL -> true
+        UNREAD -> Unread.isUnread(s)
+        ACTIVE -> s.id in waiting || s.status in BUSY
+        PINNED -> s.pinned
+    }
+
+    companion object {
+        private val BUSY = setOf(SessionStatus.RUNNING, SessionStatus.WAITING_APPROVAL, SessionStatus.WAITING_INPUT, SessionStatus.WAITING_RESET)
+
+        /** The stored choice; All when nothing, or something unknown, is stored. */
+        fun from(wire: String?): ShowFilter = entries.firstOrNull { it.wire == wire } ?: ALL
     }
 }
 
@@ -143,8 +194,10 @@ object Drawer {
 
     /**
      * The conversations of [mode] (all of them when null) in groups by [by]:
-     * Pinned first, then the groups newest first, each newest first. By
-     * project, chats and sessions without a folder go last. Archived
+     * Pinned first, then the groups newest first (by name: A to Z), each in
+     * [sort] order; by time, Today to Older on the [sort] stamp. [show]
+     * filters the rows. By project, sessions without a folder and then
+     * chats not in a project go last. Archived
      * sessions, subagents and a workflow's own agents are left out, as in
      * the recents. [waiting] holds the sessions an approval or question
      * belongs to, for their dot. [query] (Search) keeps the conversations
@@ -156,6 +209,8 @@ object Drawer {
         sessions: List<Session>,
         mode: StartMode?,
         by: GroupBy,
+        sort: SortBy = SortBy.ACTIVITY,
+        show: ShowFilter = ShowFilter.ALL,
         waiting: Set<String> = emptySet(),
         projects: List<Project> = emptyList(),
         devices: List<Device> = emptyList(),
@@ -165,8 +220,8 @@ object Drawer {
     ): List<DrawerGroup> {
         val needle = query.trim().lowercase()
         val list = sessions
-            .filter { Panel.shown(it) && (mode == null || Start.modeOf(it) == mode) }
-            .sortedByDescending { it.updatedAt }
+            .filter { Panel.shown(it) && (mode == null || Start.modeOf(it) == mode) && show.keeps(it, waiting) }
+            .sortedWith(sort.order)
         val byProject = projects.associateBy { it.id }
         val byDevice = devices.associateBy { it.id }
         val home = if (mode == StartMode.ASSISTANT) homeOf(list) else null
@@ -178,7 +233,7 @@ object Drawer {
                 s.pinned -> PINNED to "Pinned"
                 by == GroupBy.PROJECT -> projectGroup(s, byProject, byDevice)
                 by == GroupBy.DEVICE -> deviceGroup(s, byDevice)
-                else -> timeGroup(s.updatedAt, now, zone)
+                else -> timeGroup(sort.stamp(s), now, zone)
             }
             // a project's or a device's name finds its sessions; Today, Pinned or No project does not
             if (needle.isNotEmpty() && !matches(s, needle, if (key.startsWith("p:") || key.startsWith("d:")) title else "")) continue
@@ -189,12 +244,19 @@ object Drawer {
         val last = setOf(HOME, PINNED, CHATS, NO_PROJECT)
         // imported chats not continued yet: a group of their own, last, by their original date (Imported.kt)
         val imported = sessions
-            .filter { Imported.inImported(it) && !Delegated.underParent(it) && (mode == null || Start.modeOf(it) == mode) && (needle.isEmpty() || matches(it, needle, "")) }
+            .filter { show == ShowFilter.ALL && Imported.inImported(it) && !Delegated.underParent(it) && (mode == null || Start.modeOf(it) == mode) && (needle.isEmpty() || matches(it, needle, "")) }
             .sortedByDescending { Imported.date(it) }
             .take(Imported.LIMIT)
             .map { s -> Recent(s.id, Panel.title(s), s.isChat, Panel.dot(s, s.id in waiting), Imported.label(s, now, zone)) }
         val tail = if (imported.isEmpty()) emptyList() else listOf(DrawerGroup(Imported.KEY, Imported.WORDS, imported))
-        return first + groups.filter { it.key !in last } + groups.filter { it.key == NO_PROJECT } + groups.filter { it.key == CHATS } + tail
+        val middle = groups.filter { it.key !in last }.let { m ->
+            when {
+                by == GroupBy.TIME -> m.sortedBy { g -> DAYS.indexOf(g.key).let { if (it < 0) DAYS.size else it } }
+                sort == SortBy.NAME -> m.sortedWith(compareBy<DrawerGroup, String>(String.CASE_INSENSITIVE_ORDER) { it.title })
+                else -> m
+            }
+        }
+        return first + middle + groups.filter { it.key == NO_PROJECT } + groups.filter { it.key == CHATS } + tail
     }
 
     /**
@@ -208,13 +270,14 @@ object Drawer {
         waiting: Set<String> = emptySet(),
         devices: List<Device> = emptyList(),
         query: String = "",
+        show: ShowFilter = ShowFilter.ALL,
         limit: Int = Delegated.LIMIT,
     ): List<DelegatedRow> {
         val needle = query.trim().lowercase()
         val byId = sessions.associateBy { it.id }
         val byDevice = devices.associateBy { it.id }
         return sessions
-            .filter { !it.archived && Delegated.isDelegated(it) }
+            .filter { !it.archived && Delegated.isDelegated(it) && show.keeps(it, waiting) }
             .sortedByDescending { it.updatedAt }
             .map { s -> DelegatedRow(s.id, Panel.title(s), Delegated.who(s, byDevice), Delegated.from(s.parentId?.let { byId[it] }), Panel.dot(s, s.id in waiting)) }
             .filter { r -> needle.isEmpty() || listOfNotNull(r.title, r.who, r.from).any { it.lowercase().contains(needle) } }
@@ -227,6 +290,9 @@ object Drawer {
         if (s.isChat) return false
         return s.agent.lowercase().contains(needle) || lastSegment(s.cwd).lowercase().contains(needle) || group.lowercase().contains(needle)
     }
+
+    /** The time groups' keys, in order. */
+    private val DAYS = listOf("today", "yesterday", "week", "older")
 
     /** Today, Yesterday, This week (the 7 days before), Older. */
     fun timeGroup(ts: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Pair<String, String> {
@@ -244,11 +310,15 @@ object Drawer {
     /**
      * The group of a session by project (the web's projectGroupOf): its
      * project; else the project with a location on its device that holds its
-     * folder; else its folder's name. Chats go under Chats, and sessions with
-     * no folder under No project.
+     * folder; else its folder's name. A chat goes under its project when the
+     * project is known (as on the iPad), else under Chats; sessions with no
+     * folder go under No project.
      */
     fun projectGroup(s: Session, projects: Map<String, Project>, devices: Map<String, Device> = emptyMap()): Pair<String, String> {
-        if (s.isChat) return CHATS to "Chats"
+        if (s.isChat) {
+            val p = s.projectId?.let { projects[it] } ?: return CHATS to "Chats"
+            return "p:${p.id}" to p.name.trim().ifEmpty { "Project" }
+        }
         val home = devices[s.device]?.info?.home?.ifBlank { null }
         val none = noFolder(s.cwd, home)
         val cwd = expandHome(s.cwd, home)
