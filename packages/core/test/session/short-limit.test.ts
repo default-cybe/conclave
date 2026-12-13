@@ -161,6 +161,7 @@ beforeAll(async () => {
   // short retries in tests: about a second and a half in all
   shortLimitTiming.budgetMs = 1500;
   shortLimitTiming.baseMs = 100;
+  shortLimitTiming.cpaOnceMs = 300;
 });
 
 afterAll(async () => {
@@ -185,7 +186,7 @@ const call = (model: string, sessionId?: string) =>
 
 const text = (r: Awaited<ReturnType<typeof call>>) => r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 
-// One cooldown authority: CLIProxyAPI retries a per-minute limit itself (cliproxy/config.ts request-retry), so the hub does not retry it again
+// One cooldown authority: CLIProxyAPI retries a per-minute limit itself (cliproxy/config.ts request-retry); the hub tries once more after its Retry-After only
 describe('a per-minute limit on the call', () => {
   // first: the hint is said at most every 15 minutes per account, and later tests hit the same plan
   test('two sessions on one plan hitting it together get one hint to run fewer at once', async () => {
@@ -196,30 +197,36 @@ describe('a per-minute limit on the call', () => {
     expect(notices.filter((n) => /Running fewer heavy sessions at once/.test(n))).toHaveLength(1);
   });
 
-  test("a short 429 through CLIProxyAPI: no second retry layer in the hub, and its cooldown is left alone", async () => {
+  test('a short 429 with Retry-After 60 that CLIProxyAPI gave up on: the hub retries once after it (capped) and the turn answers', async () => {
     const s = await engine.createSession({ cwd, title: 'short' });
     const cleared: string[] = [];
     accountsOf(engine)!.setReader(async (id) => void cleared.push(id));
     try {
       script.set('claude-opus-5-5', 1);
-      const err = (await call('claude-opus-5-5', s.id).catch((e) => e)) as ProviderError;
-      expect([err.kind, err.code, err.resetAt]).toEqual(['rate_limit', 'short_limit', undefined]);
-      expect(err.message).toBe("Stopped: still rate limited after CLIProxyAPI's retries. Send again or wait a minute.");
-      expect(hits.get('claude-opus-5-5')).toBe(1);
+      headersFor = () => ({ 'retry-after': '60' });
+      const started = Date.now();
+      const r = await call('claude-opus-5-5', s.id);
+      expect(text(r)).toContain('from the plan');
+      expect(hits.get('claude-opus-5-5')).toBe(2);
+      // the wait is the Retry-After, capped (90 s live, shortened here)
+      expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+      expect(notices.some((n) => /^Claude rate limit \(too many requests per minute on .+\)\. Retrying in \d+s/.test(n))).toBe(true);
       expect(notices.some((n) => /Usage limit reached/i.test(n))).toBe(false);
       // nothing reads or clears the account: CLIProxyAPI owns the short block
       expect(cleared).toEqual([]);
+      // CLIProxyAPI's own cooldown after the 429s, for hours (#313): the hub does not park the plan for it
+      accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now(), credentials: [{ ...cred([oauth('5h', 40), oauth('7d', 30)]), cooldowns: [{ reason: 'quota', until: Date.now() + 4 * 3_600_000 }] }] });
       expect(accountsOf(engine)!.gatewayBlocks().size).toBe(0);
     } finally {
       accountsOf(engine)!.setReader(undefined);
     }
   });
 
-  test('unified-reset 4h away but the OAuth usage has room: short, not parked', async () => {
+  test('unified-reset 4h away but the OAuth usage has room: no park, the call retries and answers', async () => {
     script.set('claude-opus-5-5', 1);
     headersFor = () => ({ 'anthropic-ratelimit-unified-status': 'rejected', 'anthropic-ratelimit-unified-reset': String(Math.floor(Date.now() / 1000) + 4 * 3600) });
-    const err = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
-    expect([err.code, err.resetAt]).toEqual(['short_limit', undefined]);
+    const r = await call('claude-opus-5-5');
+    expect(text(r)).toContain('from the plan');
   });
 
   test('unified rejected with the 5h claim: thrown at once as the plan window with its reset', async () => {
@@ -249,7 +256,8 @@ describe('a per-minute limit on the call', () => {
     expect(err.code).toBe('short_limit');
     expect(err.message).toMatch(/^Stopped: still rate limited after CLIProxyAPI's retries\. Send again or wait a minute\.$/);
     expect(err.resetAt).toBeUndefined();
-    expect(hits.get('claude-fable-5-1')).toBe(1);
+    // CLIProxyAPI's retries, then the hub's one more
+    expect(hits.get('claude-fable-5-1')).toBe(2);
   }, 10_000);
 
   test('a whole turn that stays rate limited ends with the stop notice, not a park', async () => {

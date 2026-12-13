@@ -80,14 +80,12 @@ export function renderConfig(c: ConfigInput): string {
     '  strategy: "fill-first"',
     '  session-affinity: true',
     '  session-affinity-rebind-on: "quota"',
-    // Short limits are CLIProxyAPI's alone (the hub does not retry them again): 3 more rounds over the
-    // accounts, waiting up to 30 s for a cooldown, and the 60 s rest after a provider error kept.
+    // Short limits are CLIProxyAPI's (the hub retries once more only, session/stream.ts): 3 more rounds over the
+    // accounts, waiting up to 90 s for a cooldown, as a per-minute 429 says Retry-After about 60 s.
     // Blocks over 15 minutes the hub mirrors as disabled (index.ts syncParked).
     '  retry:',
     '    request-retry: 3',
-    '    max-retry-interval: 30',
-    '  cooldown:',
-    '    transient-error-cooldown-seconds: 0',
+    '    max-retry-interval: 90',
     'requests:',
     '  tls-handshake-timeout-seconds: 15',
     'observability:',

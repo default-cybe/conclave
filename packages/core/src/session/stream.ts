@@ -101,8 +101,8 @@ export function takeCallTimings(sessionId: string): { ttftMs: number[]; streamMs
 /** Longest retry-after the retry loop sleeps on; a longer one is a usage limit. */
 const MAX_RETRY_WAIT_MS = 60_000;
 
-/** How long a per-minute limit is retried in place in total, and the first backoff (doubling to 30 s). Tests shorten them. */
-export const shortLimitTiming = { budgetMs: SHORT_LIMIT_MS, baseMs: 2000 };
+/** How long a per-minute limit is retried in place in total, the first backoff (doubling to 30 s), and the cap on the one retry after CLIProxyAPI's own (its max-retry-interval). Tests shorten them. */
+export const shortLimitTiming = { budgetMs: SHORT_LIMIT_MS, baseMs: 2000, cpaOnceMs: 90_000 };
 
 /** Kiro's first token deadline includes headers; tests shorten both limits. */
 export const kiroTiming = { firstTokenMs: 60_000, idleMs: 90_000 };
@@ -623,8 +623,8 @@ async function streamCall(
         continue;
       }
       // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window.
-      // Not on a CLIProxyAPI plan: its request-retry already retried it (cliproxy/config.ts), so one retry layer only
-      const viaCpa = !!accounts && resolved.provider === accounts.gateway;
+      // Through CLIProxyAPI (the hub's, or a member's own): its request-retry already retried it (cliproxy/config.ts), so the hub tries once more only
+      const viaCpa = accounts ? resolved.provider === accounts.gateway : paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider);
       let shortWait: number | undefined;
       const shortAcct = e.code === 'short_limit' && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
       // shortcut: a bare id on several plans clears only the account the hub inferred; CLIProxyAPI rotates to the others itself
@@ -637,7 +637,10 @@ async function streamCall(
           e.code = 'plan_window';
           e.resetAt = spent;
           e.retryAfterMs = Math.max(0, spent - Date.now());
-        } else if (!viaCpa) {
+        } else if (viaCpa) {
+          // a safety net when CLIProxyAPI gave up before a Retry-After it could not wait out: once, after it, capped
+          if (shortTries === 0) shortWait = Math.min(shortLimitTiming.cpaOnceMs, Math.max(shortLimitTiming.baseMs, e.retryAfterMs ?? 0));
+        } else {
           shortSince ||= Date.now();
           const base = shortLimitTiming.baseMs;
           const wait = Math.max(base / 2, e.retryAfterMs ?? 0, Math.min(30_000, base * 2 ** shortTries)) + Math.floor(Math.random() * (base / 2));

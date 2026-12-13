@@ -384,6 +384,7 @@ export class CliproxyManager {
   private usageRun?: Promise<void>;
   private priorityRun?: Promise<void>;
   private parkRun?: Promise<void>;
+  private parkQueue: Promise<unknown> = Promise.resolve();
   /** The model catalog the hub gave its own CLIProxyAPI (catalog.ts): the official one it read, the file, what it added. */
   private catalog: { base?: Catalog; baseAt?: number; path?: string; added: Set<string>; failedAt?: number } = { added: new Set() };
   /** Models a plan refused (id as called, prefixed for one plan): why, and until when the pickers grey them out. */
@@ -1740,8 +1741,15 @@ export class CliproxyManager {
    * the owner paused are disabled already and never recorded. One run at a time.
    */
   syncParked(): Promise<void> {
-    this.parkRun ??= this.doSyncParked().finally(() => (this.parkRun = undefined));
+    this.parkRun ??= this.parkSerial(() => this.doSyncParked()).finally(() => (this.parkRun = undefined));
     return this.parkRun;
+  }
+
+  /** Park syncs and the owner's pause or Try now run one after another: a sync's copy of the record never undoes a pause made while it awaited. */
+  private parkSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.parkQueue.then(fn, fn);
+    this.parkQueue = run.catch(() => undefined);
+    return run;
   }
 
   private async doSyncParked(): Promise<void> {
@@ -1823,13 +1831,15 @@ export class CliproxyManager {
   async setPaused(id: string, paused: boolean): Promise<void> {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
-    try {
-      await mgmt.setFields(f.name, { disabled: paused });
-    } catch (err) {
-      this.wrap(err);
-    }
-    // the owner's pause wins over the hub's park, and a resume brings it back now
-    this.unpark(f.name);
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.setFields(f.name, { disabled: paused });
+      } catch (err) {
+        this.wrap(err);
+      }
+      // the owner's pause wins over the hub's park, and a resume brings it back now
+      this.unpark(f.name);
+    });
     await this.readCredentials().catch(() => undefined);
   }
 
@@ -1870,13 +1880,15 @@ export class CliproxyManager {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
     if (!f.authIndex) throw new HttpError(409, 'CLIProxyAPI has not given this account an index yet. Try again in a minute.');
-    try {
-      await mgmt.resetCooldown(f.authIndex);
-      if (f.name in this.parked()) await mgmt.setFields(f.name, { disabled: false });
-    } catch (err) {
-      this.wrap(err);
-    }
-    this.unpark(f.name);
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.resetCooldown(f.authIndex!);
+        if (f.name in this.parked()) await mgmt.setFields(f.name, { disabled: false });
+      } catch (err) {
+        this.wrap(err);
+      }
+      this.unpark(f.name);
+    });
     this.accountService.clearBlock(id);
     await this.readCredentials().catch(() => undefined);
     const s = this.creds.get(f.name);

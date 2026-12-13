@@ -54,9 +54,8 @@ describe('config and the management client', () => {
       strategy: 'fill-first',
       'session-affinity': true,
       'session-affinity-rebind-on': 'quota',
-      // short limits are CLIProxyAPI's own retries; the hub adds none
-      retry: { 'request-retry': 3, 'max-retry-interval': 30 },
-      cooldown: { 'transient-error-cooldown-seconds': 0 },
+      // short limits are CLIProxyAPI's own retries, waiting out a per-minute 429's Retry-After (about 60 s); the hub adds one safety retry
+      retry: { 'request-retry': 3, 'max-retry-interval': 90 },
     });
   });
 
@@ -1038,6 +1037,8 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   const parked = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.parked', {});
   const disables = (name: string) => mgmtCalls().filter((c) => c.path === 'fields' && c.name === name && 'disabled' in c.fields);
   const cooldown = (ms: number) => [{ scope: 'credential', reason: 'quota', retry_at: new Date(Date.now() + ms).toISOString() }];
+  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals). */
+  const full = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
 
   beforeAll(async () => {
     writeFileSync(wrapper, `#!/bin/sh\nFAKE_CPA_MGMT_LOG='${mgmtLog}' exec '${process.execPath}' '${FAKE}' "$@"\n`);
@@ -1050,6 +1051,8 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     write('codex-owner@example.test.json', { type: 'codex', email: 'owner@example.test', plan_type: 'plus', disabled: true });
     write('codex-long@example.test.json', { type: 'codex', email: 'long@example.test', plan_type: 'plus' });
     write('codex-short@example.test.json', { type: 'codex', email: 'short@example.test', plan_type: 'plus' });
+    write('codex-race@example.test.json', { type: 'codex', email: 'race@example.test', plan_type: 'plus' });
+    write('codex-slow@example.test.json', { type: 'codex', email: 'slow@example.test', plan_type: 'plus' });
   }, 30_000);
 
   afterAll(async () => {
@@ -1063,15 +1066,16 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     expect(disables('codex-owner@example.test.json')).toEqual([]);
   }, 15_000);
 
-  test('a block over 15 minutes sets disabled and enables it at the reset; a short one leaves CLIProxyAPI alone', async () => {
-    await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.filter((a) => a.models.length).length >= 3, 8000, 'models read');
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
-    write('codex-short@example.test.json', { ...read('codex-short@example.test.json'), cooldowns: cooldown(5 * 60_000) });
+  test("a full 5h window sets disabled and enables it at the reset; CLIProxyAPI's own cooldown after short 429s leaves it alone", async () => {
+    await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.filter((a) => a.models.length).length >= 5, 8000, 'models read');
+    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
+    // repeated short 429s: CLIProxyAPI cools the account down for hours (#313), which is not a usage window
+    write('codex-short@example.test.json', { ...read('codex-short@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
     await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'the long block parked');
     expect(parked()['codex-long@example.test.json']).toBeGreaterThan(Date.now() + 3600_000);
     // parked shows as limited with its reset, not as paused by the owner
     const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
-    expect(st.accounts.find((a) => a.id === 'codex-long@example.test')).toMatchObject({ enabled: true, state: 'cooldown' });
+    expect(st.accounts.find((a) => a.id === 'codex-long@example.test')).toMatchObject({ enabled: true, state: 'limited' });
     // a few more reads: the short cooldown stays CLIProxyAPI's own
     await Bun.sleep(800);
     expect(read('codex-short@example.test.json').disabled).toBeFalsy();
@@ -1089,7 +1093,7 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   }, 30_000);
 
   test("the owner's pause of a parked account wins: it stays disabled and leaves the record", async () => {
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
+    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
     await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'parked again');
     const r = await hub.api('/api/accounts/codex-long@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
@@ -1103,6 +1107,31 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     }
     expect(read('codex-long@example.test.json').disabled).toBe(true);
   }, 20_000);
+
+  test('a pause made while a sync awaits CLIProxyAPI stays paused through the reset', async () => {
+    // usage read under the earlier tests' moved clock would outrank the signals below: read it again now
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    write('codex-race@example.test.json', { ...read('codex-race@example.test.json'), signals: full(2 * 3600_000) });
+    await until(() => read('codex-race@example.test.json').disabled === true && 'codex-race@example.test.json' in parked(), 8000, 'race parked');
+    // the next sync parks a slow account: it holds a copy of the record while CLIProxyAPI answers
+    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), signals: full(2 * 3600_000), fields_delay_ms: 1500 });
+    await until(() => 'codex-slow@example.test.json' in parked(), 8000, 'the slow sync started');
+    const r = await hub.api('/api/accounts/codex-race@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
+    expect(r.status).toBe(200);
+    await until(() => read('codex-slow@example.test.json').disabled === true, 8000, 'the slow sync done');
+    await Bun.sleep(400);
+    expect(parked()['codex-race@example.test.json']).toBeUndefined();
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 3 * 3600_000);
+    try {
+      await until(() => !('codex-slow@example.test.json' in parked()), 8000, 'the reset passed');
+      await Bun.sleep(400);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(read('codex-race@example.test.json').disabled).toBe(true);
+    expect(disables('codex-race@example.test.json').map((c) => c.fields.disabled)).toEqual([true, true]);
+  }, 30_000);
 });
 
 void appendFileSync;

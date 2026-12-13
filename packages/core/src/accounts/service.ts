@@ -746,8 +746,8 @@ export class AccountsService {
   /**
    * Each signed in gateway plan by credential name, for the cliproxy manager
    * to mirror long blocks into CLIProxyAPI as disabled (one cooldown
-   * authority): until when every model it lists is limited or cooling down
-   * (absent when one is not, or its list is not known yet).
+   * authority): until when every model it lists has a full usage window
+   * (absent when one does not, or its list is not known yet).
    */
   gatewayBlocks(): Map<string, number> {
     const out = new Map<string, number>();
@@ -755,9 +755,14 @@ export class AccountsService {
     const now = this.now();
     for (const a of this.accts()) {
       if (a.cfg.kind !== 'subscription' || !a.facts?.models?.length || a.provider !== this.cliproxy.provider) continue;
-      const vs = a.facts.models.map((m) => assess(this.view(a, now, m.id), now, m.id));
+      const vs = a.facts.models.map((m) => {
+        const v = this.view(a, now, m.id);
+        // only a known full 5h, weekly or monthly window parks (#313): never CLIProxyAPI's own cooldowns after short 429s, a per-minute window, or the hub's guess from a 429
+        const usage = v.windows.filter((w) => ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
+        return assess({ ...v, windows: usage, cooldowns: [], blockedUntil: undefined }, now, m.id);
+      });
       // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error
-      if (vs.every((v) => (v.state === 'limited' || (v.state === 'cooldown' && v.reason === 'Hit its limit')) && v.until)) out.set(a.facts.name, Math.min(...vs.map((v) => v.until!)));
+      if (vs.every((v) => v.state === 'limited' && v.until)) out.set(a.facts.name, Math.min(...vs.map((v) => v.until!)));
     }
     return out;
   }

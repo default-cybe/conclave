@@ -11,7 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Changed
 
-- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan blocked for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Plans you paused stay paused. Short per-minute limits are left to CLIProxyAPI's own retries, so the hub no longer clears its cooldowns or retries a second time.
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan whose 5 hour, weekly or monthly limit is full for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Short per-minute limits never turn a plan off. Plans you paused stay paused, also when you pause one while the hub is updating CLIProxyAPI. Short per-minute limits are left to CLIProxyAPI's own retries (waiting up to 90 seconds); the hub no longer clears its cooldowns and tries once more only, after the wait the limit asked for.
 
 ## [0.4.128] - 2026-12-13
 
