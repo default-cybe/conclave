@@ -111,10 +111,11 @@ describe('model extras trust boundary', () => {
 });
 
 describe('model extras service', () => {
-  for (const source of ['upstream', 'models', 'own', 'manual'] as const) {
+  for (const source of ['upstream', 'models', 'own', 'manual', 'served'] as const) {
     const occupy = (t: ReturnType<typeof setup>) => {
       if (source === 'upstream') t.internal.catalog.base.claude.push({ id: entry.id });
       else if (source === 'manual') writeModelExtras(t.manager.files.dir, [{ ...entry, vendor: 'claude' }]);
+      else if (source === 'served') t.internal.modelIds = [{ id: entry.id }];
       else t.internal.creds.set('other.json', { [source]: [{ id: entry.id }] });
     };
 

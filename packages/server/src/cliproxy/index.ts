@@ -1472,6 +1472,7 @@ export class CliproxyManager {
 
   private knownModelIds(extras = readModelExtras(this.files.dir)): Set<string> {
     const ids = new Set(extras.map((e) => e.id));
+    for (const m of this.modelIds) ids.add(m.id);
     for (const list of Object.values(this.catalog.base ?? {})) {
       if (Array.isArray(list)) for (const m of list) ids.add(String(m.id));
     }
