@@ -1218,6 +1218,19 @@ on('DELETE', '/api/memory/:id', ({ params }) => {
 
 // usage
 on('GET', '/api/usage', ({ query }) => (FRESH ? emptyUsage(Number(query.get('from') ?? 0) || Date.now() - 30 * 86_400_000) : D.usageSummary(Number(query.get('from') ?? 0) || D.NOW - 30 * 86_400_000, Number(query.get('to') ?? 0) || Date.now())));
+on('GET', '/api/usage/chats', ({ query }) => {
+  const gpt = (query.get('models') ?? '').includes('gpt');
+  const now = Date.now();
+  const kid = (id: string, title: string, model: string, t: number, ago: number) => ({ id, title, inputTokens: t * 0.9, outputTokens: t * 0.1, costUsd: 0, calls: 40, lastTs: now - ago, models: [{ key: model, tokens: t }] });
+  const chats = [
+    { id: 'c_capstone', kind: 'chat', title: 'Conclave Update', inputTokens: 58e6, outputTokens: 6e6, costUsd: 0, calls: 2140, lastTs: now - 2 * 3_600_000, models: [{ key: 'personal-gpt/gpt-6.1-sol', tokens: 45e6 }, { key: 'claude-opus-5-5', tokens: 19e6 }], accounts: [{ key: 'chatgpt-1', tokens: 40e6 }, { key: 'claude-max', tokens: 19e6 }, { key: 'chatgpt-2', tokens: 5e6 }], sessions: 29, children: [kid('s_auth', 'CPA polish PR 2: catalog', 'personal-gpt/gpt-6.1-sol', 17.9e6, 5 * 3_600_000), kid('s2', 'CPA polish PR 1: quick wins', 'personal-gpt/gpt-6.1-sol', 13.6e6, 9 * 3_600_000), kid('c_capstone', 'Conclave Update', 'claude-opus-5-5', 11e6, 2 * 3_600_000), kid('s3', 'Recover native folder picker', 'gpt-6.1-sol', 7.7e6, 30 * 3_600_000)] },
+    { id: 'c_study', kind: 'chat', title: 'Study', inputTokens: 53e6, outputTokens: 5.7e6, costUsd: 0, calls: 1800, lastTs: now - 26 * 3_600_000, models: [{ key: 'gpt-6.2-sol', tokens: 58.7e6 }], accounts: [{ key: 'chatgpt-3', tokens: 58.7e6 }], sessions: 367, children: [] },
+    { id: 'c_paper', kind: 'chat', title: 'FSE paper results section', inputTokens: 9e6, outputTokens: 1e6, costUsd: 3.42, calls: 210, lastTs: now - 3 * 86_400_000, models: [{ key: 'claude-opus-5-5', tokens: 10e6 }], accounts: [{ key: 'anthropic-key', tokens: 10e6 }], sessions: 4, children: [] },
+    { kind: 'incognito', title: 'Incognito', inputTokens: 2e6, outputTokens: 0.2e6, costUsd: 0, calls: 30, lastTs: now - 5 * 86_400_000, models: [{ key: 'gpt-6.2-sol', tokens: 2.2e6 }], accounts: [], sessions: 2, children: [] },
+    { kind: 'other', title: 'Not in a chat', inputTokens: 1.1e6, outputTokens: 0.1e6, costUsd: 0, calls: 80, lastTs: now - 3_600_000, models: [{ key: 'claude-sonnet-5', tokens: 1.2e6 }], accounts: [], sessions: 0, children: [] },
+  ].filter((c) => !gpt || c.models.some((m) => m.key.includes('gpt')));
+  return { from: Number(query.get('from') ?? 0), to: now, totalTokens: chats.reduce((a, c) => a + c.inputTokens + c.outputTokens, 0), chats };
+});
 on('GET', '/api/usage/recent', ({ query }) => (FRESH ? [] : D.recentUsage(Number(query.get('limit') ?? 50))));
 on('GET', '/api/limits', () => (FRESH ? freshLimits() : [...db.limits.values()]));
 on('POST', '/api/limits/refresh', async () => {

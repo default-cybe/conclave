@@ -187,6 +187,33 @@ data class UsageSummary(
 )
 
 @Serializable
+data class TokenShare(val key: String = "", val tokens: Long = 0)
+
+/** One session or one chat in GET /api/usage/chats. Tokens are input plus output; [id] is null for the Incognito and "Not in a chat" lines. */
+@Serializable
+data class ChatUsage(
+    val id: String? = null,
+    val title: String = "",
+    /** chat, incognito or other. */
+    val kind: String = "chat",
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val costUsd: Double = 0.0,
+    val calls: Long = 0,
+    val lastTs: Long = 0,
+    val models: List<TokenShare> = emptyList(),
+    val accounts: List<TokenShare> = emptyList(),
+    /** The chat and its heaviest sessions (subagents, workflow steps), at most 8. */
+    val children: List<ChatUsage> = emptyList(),
+    val sessions: Int = 0,
+) {
+    val tokens: Long get() = inputTokens + outputTokens
+}
+
+@Serializable
+data class UsageByChat(val from: Long = 0, val to: Long = 0, val totalTokens: Long = 0, val chats: List<ChatUsage> = emptyList())
+
+@Serializable
 data class GatewayKey(
     val id: String,
     val name: String = "",

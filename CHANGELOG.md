@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Usage: a By chat section ranks the period's top-level chats by tokens, with every subagent, workflow step and delegated session rolled in, the share, cost, last use and model mix. Filter by model family or plan ("which chat used GPT" is one pick); open a row for its heaviest sessions. Members see only their own chats; incognito chats are one untitled line. Android has it too (GET /api/usage/chats).
+
 ## [0.4.126] - 2026-12-13
 
 ### Added
