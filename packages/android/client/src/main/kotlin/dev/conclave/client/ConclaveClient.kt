@@ -84,6 +84,7 @@ import dev.conclave.client.model.TaskStatus
 import dev.conclave.client.model.Todo
 import dev.conclave.client.model.ToolResultBlock
 import dev.conclave.client.model.ToolInfo
+import dev.conclave.client.model.UsageByChat
 import dev.conclave.client.model.UsageRecord
 import dev.conclave.client.model.UsageSummary
 import kotlinx.coroutines.CancellationException
@@ -765,6 +766,10 @@ class ConclaveClient(
 
     suspend fun usage(from: Long? = null, to: Long? = null, tzOffset: Int? = null): UsageSummary =
         get(p("api", "usage"), UsageSummary.serializer(), mapOf("from" to from, "to" to to, "tzOffset" to tzOffset))
+
+    /** Chats by tokens; [models] (exact model names) or [account] (a plan or key account id) narrow it. */
+    suspend fun usageByChat(from: Long? = null, to: Long? = null, models: List<String>? = null, account: String? = null): UsageByChat =
+        get(p("api", "usage", "chats"), UsageByChat.serializer(), mapOf("from" to from, "to" to to, "models" to models?.takeIf { it.isNotEmpty() }?.joinToString(","), "account" to account))
 
     suspend fun usageRecent(limit: Int = 100): List<UsageRecord> =
         get(p("api", "usage", "recent"), ListSerializer(UsageRecord.serializer()), mapOf("limit" to limit))

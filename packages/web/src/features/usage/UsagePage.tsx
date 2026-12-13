@@ -31,6 +31,7 @@ import { HarnessName, ModelName } from '@/components/logo';
 import { useAccounts, limitFallbackRoute, resetWords } from '@/lib/accounts';
 import { CostColumns, type ColumnDatum } from './charts';
 import { StatCard } from './StatCard';
+import { ByChat } from './ByChat';
 import { deltaWords, planServed, saved, stackOf, topRows, worth } from './value';
 
 export type Range = 'today' | '7d' | '30d' | '90d';
@@ -168,6 +169,7 @@ export default function UsagePage() {
           <>
             <PerDay u={u} range={range} from={b.from} to={b.to} dim={usage.loading} mobile={mobile} />
             <Breakdown u={u} by={by} onBy={(x) => set({ by: x })} />
+            <ByChat u={u} from={b.from} to={b.to} />
           </>
         )}
       </>

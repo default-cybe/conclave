@@ -13,6 +13,12 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Sidebar (web, desktop apps and Android): one "Sort and group" control, as on the iPad. Group by Project, Device or Time in every mode, Chat included; sort each group by Last activity, Date created or Name, with Pinned first; Show All, Unread, Running or waiting, or Pinned only. Chat keeps its own choices apart from the other modes. Chats in a project now group under it. All conversations on web gets Sort by too.
 
+## [0.4.127] - 2026-12-13
+
+### Added
+
+- Usage: a By chat section ranks the period's top-level chats by tokens, with every subagent, workflow step and delegated session rolled in, the share, cost, last use and model mix. Filter by model family or plan ("which chat used GPT" is one pick); open a row for its heaviest sessions. Members see only their own chats; incognito chats are one untitled line. Android has it too (GET /api/usage/chats).
+
 ## [0.4.126] - 2026-12-13
 
 ### Added

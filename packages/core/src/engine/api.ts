@@ -60,6 +60,7 @@ import type {
   ToolCheckResult,
   ToolDetail,
   ToolInfo,
+  UsageByChat,
   UsageSummary,
 } from '../client';
 import type { HooksConfig, McpServerConfig } from '../config/schema';
@@ -313,6 +314,8 @@ export interface EngineApi {
 
   // usage
   usageSummary(q: { from?: number; to?: number; tzOffset?: number; accountId?: string }): UsageSummary;
+  /** Top-level chats by tokens, subagents rolled in (usage/service.ts byChat). */
+  usageByChat(q: { from?: number; to?: number; accountId?: string; models?: string[]; account?: string }): UsageByChat;
   usageRecent(limit: number, accountId?: string): UsageRecord[];
   limits(): LimitState[];
   refreshLimits(): Promise<LimitState[]>;
