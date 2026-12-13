@@ -142,6 +142,8 @@ interface Account {
   extra_models?: string[];
   /** Models the plan itself refuses: a call answers Anthropic's 404 not_found_error, as a Claude plan without the model does. */
   refuse_models?: string[];
+  /** ChatGPT saved resets: the consume answer's code. Unset: consume falls to the 599 below. */
+  reset_code?: string;
 }
 
 const USAGE_URLS = {
@@ -451,6 +453,7 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
       if (body.method === 'POST' && body.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota_daily ? answer(200, a.acct.quota_daily) : answer(404, { error: 'not found' });
       if (body.method === 'POST' && body.url === 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota ? answer(200, a.acct.quota) : answer(404, { error: 'not found' });
       if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage) return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } } });
+      if (body.method === 'POST' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume' && a.acct.reset_code) return answer(200, { code: a.acct.reset_code, windows_reset: 2 });
       return answer(599, { error: 'the fake answers only the usage addresses' });
     }
     if (p === '/config/models/catalog') {

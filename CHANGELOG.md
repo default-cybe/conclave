@@ -7,6 +7,10 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+- Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan has been blocked 2 hours or more, with a notice and an audit line each time. A retry reuses the same redeem id, so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.
+
 ## [0.4.128] - 2026-12-13
 
 ### Added

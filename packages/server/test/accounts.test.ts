@@ -210,6 +210,8 @@ describe('config and the management client', () => {
       'GET https://api.anthropic.com/api/oauth/usage',
       'GET https://api.anthropic.com/api/oauth/profile',
       'GET https://chatgpt.com/backend-api/wham/usage',
+      'GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits',
+      'POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume',
       `GET https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`,
       'POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist',
       'POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
@@ -330,6 +332,38 @@ describe('accounts on the hub', () => {
     // per-account limit states for the Usage page
     const limits = (await api('/api/limits')).body as Array<{ provider: string; account?: string }>;
     expect(limits.filter((l) => l.provider === 'cliproxy').map((l) => l.account).sort()).toEqual(['claude-one@example.test', 'claude-two@example.test', 'codex-me@example.test']);
+  });
+
+  test('a saved ChatGPT reset: a failed use falls back to the link and keeps its redeem id; the retry sends the same id', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    // Claude: a link to its usage page, never a call
+    expect((await status()).accounts.find((a) => a.id === 'claude-one@example.test')?.resets).toMatchObject({ how: 'link', link: 'https://claude.ai/settings/usage' });
+    expect((await status()).accounts.find((a) => a.id === id)?.resets).toMatchObject({ how: 'api' });
+    // the fake answers 599: unexpected, so the ChatGPT page is the way
+    const failed = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(failed.status).toBe(200);
+    expect(failed.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'link', link: 'https://chatgpt.com/codex/settings/usage', last: { code: 'failed' } });
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    // the ChatGPT answer was lost both times: the same redeem id went twice, and nothing else is in the body
+    write(file, { ...read(file), reset_code: 'already_redeemed' });
+    const ok = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(ok.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'api', last: { code: 'already_redeemed' } });
+    const sent = consumes().map((c) => JSON.parse(c.data));
+    expect(sent).toHaveLength(3);
+    for (const b of sent) expect(Object.keys(b)).toEqual(['redeem_request_id']);
+    expect(new Set(sent.map((b) => b.redeem_request_id)).size).toBe(1);
+    expect(consumes().every((c) => c.method === 'POST' && c.authorization === 'Bearer $TOKEN$' && c.headers.includes('Chatgpt-Account-Id'))).toBe(true);
+    // settled: the next use gets a new id
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(JSON.parse(consumes().at(-1)!.data).redeem_request_id).not.toBe(sent[0].redeem_request_id);
+    // an audit line per attempt; a bad credit id never leaves the hub
+    expect(hub.engine.repos.audit.list({ limit: 50 }).filter((a) => a.action === 'accounts.reset').map((a) => a.detail)).toContain('me@example.test: failed, ChatGPT answered 599, same redeem id as the last try');
+    expect((await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'x"}' } })).status).toBe(400);
+    expect((await api('/api/accounts/claude-one%40example.test/reset', { method: 'POST', json: {} })).status).toBe(400);
+    const { reset_code: _, ...rest } = read(file);
+    write(file, rest);
   });
 
   test('a model only the ChatGPT plan itself lists ("gpt-6.2-nova") stays out with an external CLIProxyAPI: it would refuse it', async () => {
