@@ -16,7 +16,7 @@ import { LiveStatus } from '@/components/motion';
 import { TextAction } from '@/components/ui/Section';
 import { Button } from '@/components/ui/Button';
 import { Checkbox, Radio } from '@/components/ui/Field';
-import { relTime } from '@/lib/format';
+import { agoText } from '@/lib/friends';
 import { ConfirmDialog } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { AccountRows, ExternalForm, ModelGroups, SubscriptionRows, SubscriptionsStatusLine } from '@/components/subscriptions/Subscriptions';
@@ -179,7 +179,7 @@ export function SubscriptionsSection() {
           label="Version"
           help={
             u?.candidate
-              ? `${u.candidate.tag} came out ${relTime(u.candidate.publishedAt, now)}.${u.candidate.major ? ' A new major version: it installs only when you click Update.' : ''} The hub goes back to this one if a check fails.`
+              ? `${u.candidate.tag} came out ${agoText(u.candidate.publishedAt, now)}.${u.candidate.major ? ' A new major version: it installs only when you click Update.' : ''} The hub goes back to this one if a check fails.`
               : u?.lastError ?? (status.mode === 'builtin' ? 'The newest release the hub knows.' : 'The version that answers.')
           }
         >
@@ -203,7 +203,7 @@ export function SubscriptionsSection() {
           </div>
         </SettingRow>
         {u && (
-          <SettingRow label="Updates" help={`${u.lastCheck ? `Checked ${relTime(u.lastCheck, now)}. ` : ''}Releases are not signed: the hub checks their checksums and test-starts them, installs only stable releases a day old, between 02:00 and 06:00, and goes back if calls start failing.`}>
+          <SettingRow label="Updates" help={`${u.lastCheck ? `Checked ${agoText(u.lastCheck, now)}. ` : ''}Releases are not signed: the hub checks their checksums and test-starts them, installs only stable releases a day old, between 02:00 and 06:00, and goes back if calls start failing.`}>
             <div className="space-y-2">
               <Checkbox
                 checked={u.channel === 'stable' && u.trusted}
