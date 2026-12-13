@@ -40,6 +40,8 @@ import type {
   UsageRecord,
 } from '../types';
 import type { ModelInfo } from '../providers/types';
+import type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
+export type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
 import type { AgentDef, CommandDef, InstalledPlugin, MarketplaceEntry, SkillDef } from '../extensions/types';
 import type { RoutineInput } from '../scheduler/types';
 import type { AssistantSettingsDto, DayPlan, GoalArea, GoalDetail, GoalEntry, GoalInput, GoalPatch, GoalStatus, GoalSummary, Goal, PrefsPatch, ReflectDto, ReflectNowDto, ReflectPatch, TodayDto } from './assistant';
@@ -2075,6 +2077,11 @@ export class ConclaveClient {
   /** Ask each account (CLIProxyAPI) and harness for its model list again: the new list, and what could not be asked. */
   refreshModels = () => this.request<{ groups: ModelGroup[]; failed: string[] }>('POST', '/api/models/refresh');
   testProvider = (provider: string) => this.request<{ ok: boolean; detail: string; latencyMs?: number }>('POST', `/api/providers/${provider}/test`);
+  /** The hub's keys for a provider in the order requests use them: label, last 4 characters, state. */
+  providerKeys = (provider: string) => this.request<{ keys: ProviderKeyDto[] }>('GET', `/api/providers/${encodeURIComponent(provider)}/keys`);
+  /** Add, replace or remove a key (PUT), or reorder and relabel (PATCH); the list comes back. */
+  editProviderKeys = (provider: string, u: ProviderKeysUpdate) =>
+    this.request<{ keys: ProviderKeyDto[] }>('key' in u ? 'PUT' : 'PATCH', `/api/providers/${encodeURIComponent(provider)}/keys`, u);
   /** An endpoint's model ids, probed as typed and not saved (Settings > Providers > Custom provider). */
   probeProvider = (p: { type: 'openai' | 'anthropic'; baseUrl: string; apiKey?: string }) => this.request<{ ok: boolean; models: string[]; detail?: string }>('POST', '/api/providers/probe', p);
   /** One tiny real request (1 token) to one model on that endpoint. */
