@@ -104,6 +104,10 @@ const KV_PORT = 'cliproxy.port';
 const KV_NOT_ON = 'cliproxy.notOn';
 /** Credential names whose sign-in lacks the hardware key Daybreak needs (markHardwareKey), with when: until they are signed in again or HARDWARE_KEY_MS passes. */
 const KV_HARDWARE_KEY = 'cliproxy.hardwareKey';
+/** Credential names the hub disabled in CLIProxyAPI for a long block, with when it ends (syncParked). The owner's own pauses are never here. */
+const KV_PARKED = 'cliproxy.parked';
+/** A block longer than this is mirrored into CLIProxyAPI as disabled; a shorter one stays with CLIProxyAPI's own cooldown and retries. */
+export const PARK_MIN_MS = 15 * 60_000;
 /** Per credential, the saved reset use in flight (resets.ts RedeemEntry): written before the call so a retry sends the same redeem id. */
 const KV_REDEEM = 'cliproxy.redeem';
 /** How long a hardware-key mark holds without a new sign-in: a one-off error lets Daybreak be tried again after a day. */
@@ -397,6 +401,8 @@ export class CliproxyManager {
   private hitTimer?: ReturnType<typeof setTimeout>;
   private usageRun?: Promise<void>;
   private priorityRun?: Promise<void>;
+  private parkRun?: Promise<void>;
+  private parkQueue: Promise<unknown> = Promise.resolve();
   /** A saved reset being used: one at a time. */
   private resetRun?: Promise<string>;
   /** When the hub last used a saved reset by itself: everything is read again after it before another. */
@@ -1131,6 +1137,7 @@ export class CliproxyManager {
     }
     this.learnNotOn();
     this.feedAccounts();
+    void this.syncParked();
     // a plan that cannot run a model, or can again (a day passed), changes the pickers
     const sig = [...this.creds].map(([n, s]) => `${n}:${[...notOnNow(s)].sort().join(',')}`).join('\n');
     const notOnChanged = sig !== this.notOnSig;
@@ -1297,7 +1304,8 @@ export class CliproxyManager {
         ...(s?.plan ? { plan: s.plan } : {}),
         ...(this.prefixOf(c) ? { prefix: this.prefixOf(c) } : {}),
         ...(c.priority !== undefined ? { priority: c.priority } : {}),
-        disabled: !!c.disabled || st === 'disabled',
+        // a plan the hub parked is limited, not paused: its block shows, and it comes back at the reset
+        disabled: (!!c.disabled || st === 'disabled') && !(c.name in this.parked()),
         ...(error ? { error } : {}),
         ...(s?.modelError ? { modelError: s.modelError } : {}),
         windows: mergeWindows(this.signalWindows(c), s?.windows ?? []),
@@ -1355,11 +1363,8 @@ export class CliproxyManager {
    * (the headers of its last response, the starter's own included), and its
    * plan usage when asked. A usage backoff still holds.
    */
-  async readAccount(id: string, opts: { usage?: boolean; clearCooldown?: boolean } = {}): Promise<void> {
+  async readAccount(id: string, opts: { usage?: boolean } = {}): Promise<void> {
     if (this.state !== 'on' || !this.mgmt || this.closing) return;
-    // a per-minute 429 that CLIProxyAPI cooled for the plan's whole window (session/stream.ts): the hub retries it soon itself
-    const authIndex = opts.clearCooldown && this.mgmt.apiVersion === 'v8' ? this.accountService.credentialOf(id)?.authIndex : undefined;
-    if (authIndex) await this.mgmt.resetCooldown(authIndex).catch((err) => log.debug(`cooldown reset for one account: ${(err as Error).message}`));
     try {
       await this.readCredentials();
     } catch (err) {
@@ -1567,6 +1572,13 @@ export class CliproxyManager {
       this.accountService.clearBlock(id);
       await mgmt.resetCooldown(c.authIndex!).catch(() => undefined);
       s.backoff = 0;
+      // the full windows are reset: kept until the read below, they would park the plan again
+      s.windows = s.windows.filter((w) => (w.usedPercent ?? 0) < 100);
+      // as Try now: a parked plan is enabled before the read (a disabled one is not read); a window still full parks it again
+      await this.parkSerial(async () => {
+        if (!(c.name in this.parked())) return;
+        await mgmt.setFields(c.name, { disabled: false }).then(() => this.unpark(c.name), (err) => log.warn(`could not enable one account after its saved reset: ${(err as Error).message}`));
+      });
     }
     // read it again: the windows, the count and the list
     if (this.usageRun) await this.usageRun;
@@ -1928,6 +1940,91 @@ export class CliproxyManager {
     if (wrote) this.feedAccounts();
   }
 
+  private parked(): Record<string, number> {
+    const p = this.engine.repos.kv.get<Record<string, number>>(KV_PARKED, {});
+    return p && typeof p === 'object' ? p : {};
+  }
+
+  private saveParked(p: Record<string, number>): void {
+    if (Object.keys(p).length) this.engine.repos.kv.set(KV_PARKED, p);
+    else this.engine.repos.kv.delete(KV_PARKED);
+  }
+
+  /**
+   * One cooldown authority (the hub's accounts): a plan blocked for more than
+   * PARK_MIN_MS is disabled in CLIProxyAPI, so fill-first never sends it a
+   * request, and enabled again once the block ends. The record survives a
+   * crash, so the first read after a restart enables what is due. Accounts
+   * the owner paused are disabled already and never recorded. One run at a time.
+   */
+  syncParked(): Promise<void> {
+    this.parkRun ??= this.parkSerial(() => this.doSyncParked()).finally(() => (this.parkRun = undefined));
+    return this.parkRun;
+  }
+
+  /** Park syncs and the owner's pause or Try now run one after another: a sync's copy of the record never undoes a pause made while it awaited. */
+  private parkSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.parkQueue.then(fn, fn);
+    this.parkQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async doSyncParked(): Promise<void> {
+    const mgmt = this.mgmt;
+    if (!mgmt || this.closing || mgmt.apiVersion !== 'v8' || !this.raw.length) return;
+    const now = Date.now();
+    const parked = this.parked();
+    const blocks = this.accountService.gatewayBlocks();
+    let changed = false;
+    for (const c of this.raw) {
+      const until = blocks.get(c.name);
+      if (c.name in parked) {
+        // a later block (another window full) keeps it parked longer
+        if (until && until > parked[c.name]) {
+          parked[c.name] = until;
+          changed = true;
+        }
+        if (parked[c.name] > now) continue;
+        try {
+          if (c.disabled) await mgmt.setFields(c.name, { disabled: false });
+          delete parked[c.name];
+          changed = true;
+          log.info(`${this.planName(c)} is back in CLIProxyAPI after its limit reset`);
+        } catch (err) {
+          log.warn(`could not enable one account after its reset: ${(err as Error).message}`);
+        }
+      } else if (until && until - now > PARK_MIN_MS && !c.disabled && this.mode() !== 'external') {
+        // the owner's own CLIProxyAPI serves other tools too: its accounts are only ever enabled again, never parked
+        try {
+          // recorded first: a crash between the two calls leaves an entry to clean up, never an account disabled with no record
+          parked[c.name] = until;
+          this.saveParked(parked);
+          await mgmt.setFields(c.name, { disabled: true });
+          changed = true;
+          log.info(`${this.planName(c)} is parked in CLIProxyAPI until ${new Date(until).toISOString()}`);
+        } catch (err) {
+          delete parked[c.name];
+          changed = true;
+          log.warn(`could not park one account: ${(err as Error).message}`);
+        }
+      }
+    }
+    // a credential that is gone takes its entry
+    for (const name of Object.keys(parked)) if (!this.raw.some((c) => c.name === name)) (delete parked[name], (changed = true));
+    if (changed) {
+      this.saveParked(parked);
+      await this.readCredentials().catch((err) => log.debug(`credentials after parking: ${(err as Error).message}`));
+    }
+  }
+
+  /** Drop a credential from the parked record: the owner decided about it. */
+  private unpark(name: string): void {
+    const p = this.parked();
+    if (!(name in p)) return;
+    delete p[name];
+    this.saveParked(p);
+  }
+
   /** Read everything now: credentials, every account's plan usage and models. For the Refresh button. */
   async refreshAll(): Promise<void> {
     if (this.state !== 'on' || !this.mgmt) return;
@@ -1951,11 +2048,15 @@ export class CliproxyManager {
   async setPaused(id: string, paused: boolean): Promise<void> {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
-    try {
-      await mgmt.setFields(f.name, { disabled: paused });
-    } catch (err) {
-      this.wrap(err);
-    }
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.setFields(f.name, { disabled: paused });
+      } catch (err) {
+        this.wrap(err);
+      }
+      // the owner's pause wins over the hub's park, and a resume brings it back now
+      this.unpark(f.name);
+    });
     await this.readCredentials().catch(() => undefined);
   }
 
@@ -1996,11 +2097,15 @@ export class CliproxyManager {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
     if (!f.authIndex) throw new HttpError(409, 'CLIProxyAPI has not given this account an index yet. Try again in a minute.');
-    try {
-      await mgmt.resetCooldown(f.authIndex);
-    } catch (err) {
-      this.wrap(err);
-    }
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.resetCooldown(f.authIndex!);
+        if (f.name in this.parked()) await mgmt.setFields(f.name, { disabled: false });
+      } catch (err) {
+        this.wrap(err);
+      }
+      this.unpark(f.name);
+    });
     this.accountService.clearBlock(id);
     await this.readCredentials().catch(() => undefined);
     const s = this.creds.get(f.name);

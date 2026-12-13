@@ -9,7 +9,14 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Added
+
 - Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. A workflow's `lib.exec(cmd, { modelKey: true })` on the hub gets a short-lived job key for the run's model, redacted from its output and revoked when the run ends. When a plan window is 90% used, your own chats go first.
+- Several API keys per provider (Anthropic, OpenAI, Google, Z.ai, OpenAI-compatible and others). Add, label, reorder and remove them under Settings > Providers, which shows only each key's last 4 characters and its state. A request moves to the next key when one is refused (401), rate limited (429) or out of credit (402), but never after any output was shown. Members keep their own keys. Web search and providers now share one key pool. Android lists them too. A refused key is tried again after an hour, or at once with Try again.
+
+### Changed
+
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan whose 5 hour, weekly or monthly limit is full for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Short per-minute limits never turn a plan off. Plans you paused stay paused, also when you pause one while the hub is updating CLIProxyAPI. Short per-minute limits are left to CLIProxyAPI's own retries (waiting up to 90 seconds); the hub no longer clears its cooldowns and tries once more only, after the wait the limit asked for.
 
 ## [0.4.130] - 2026-12-13
 

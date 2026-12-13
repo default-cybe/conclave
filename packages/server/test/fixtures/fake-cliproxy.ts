@@ -128,6 +128,8 @@ interface Account {
   /** Canned answer of the usage address for this account. */
   usage?: unknown;
   usage_status?: number;
+  /** Answer a credentials/fields PATCH for this account only after this long (a slow CLIProxyAPI). */
+  fields_delay_ms?: number;
   /** antigravity: retrieveUserQuotaSummary answers of the daily and prod hosts; kiro4cpa: its plugin's quota answer (plugins/kiro4cpa/quota). */
   quota_daily?: unknown;
   quota?: unknown;
@@ -406,6 +408,8 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
     }
     if (p === '/credentials/fields' && req.method === 'PATCH') {
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const slow = accounts().find((x) => x.name === body.name)?.acct.fields_delay_ms;
+      if (slow) await Bun.sleep(slow);
       const a = accounts().find((x) => x.name === body.name);
       if (!a) return json({ error: 'auth file not found' }, 404, mgmtHeaders);
       const fields: Record<string, unknown> = {};

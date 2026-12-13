@@ -4,6 +4,8 @@
  */
 import type { Context, Hono } from 'hono';
 import QRCode from 'qrcode';
+import { KeyListError } from '@conclave/core/providers/key-pool.ts';
+import { editProviderKeys, providerKeyDtos, type ProviderKeysUpdate } from '@conclave/core/providers/pooled.ts';
 import type { ApprovalResponse, MemoryKind, MemoryScope, RoutineRun, Session, Task } from '@conclave/core/types.ts';
 import type {
   AppDto,
@@ -800,6 +802,31 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     return c.json(await engine.testProvider(id));
   });
 
+  // the hub's keys for one provider in order (core providers/pooled.ts): labels, last 4 characters and states, never a key
+  const providerKeys = async (c: Context<HonoEnv>, edit?: (id: string) => Promise<string>) => {
+    const id = c.req.param('provider')!;
+    if (!engine.config.get().providers[id]) throw notFound(`unknown provider ${id}`);
+    if (edit) {
+      try {
+        audit(c, 'provider.keys', `${id} ${await edit(id)}`);
+      } catch (err) {
+        if (err instanceof KeyListError) throw badRequest(err.message);
+        throw err;
+      }
+      engine.bus.emit({ type: 'config.updated' });
+    }
+    return c.json({ keys: providerKeyDtos(engine.providersFor(undefined).keyPool(), id) });
+  };
+  app.get('/api/providers/:provider/keys', (c) => providerKeys(c));
+  app.on(['PUT', 'PATCH'], '/api/providers/:provider/keys', (c) =>
+    providerKeys(c, async (id) => {
+      const body = await readJson<ProviderKeysUpdate>(c);
+      const reg = engine.providersFor(undefined);
+      editProviderKeys(reg.keySlots(), reg.keyMeta, id, body);
+      return 'order' in body ? 'reordered' : !('key' in body) ? 'relabelled' : body.key ? (body.add ? 'added' : 'set') : 'removed';
+    }),
+  );
+
   // Settings > Providers > Custom provider: { type, baseUrl, apiKey } probed as typed, nothing saved (provider-probe.ts)
   app.post('/api/providers/probe', async (c) => c.json(await probeModels(await readJson(c))));
   app.post('/api/providers/probe-model', async (c) => c.json(await probeModel(await readJson(c))));
@@ -1341,7 +1368,10 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     if (kind === 'values' && body.value && !SECRET_NAME.test(key) && !engine.config.secretNames().values.includes(key)) {
       throw badRequest('A secret name is 1 to 64 lowercase letters, digits, dots, dashes and underscores.');
     }
-    engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
+    const reg = engine.providersFor(undefined);
+    // removing a provider's key 1 (CLI, Android, onboarding) moves the others up instead of stranding <id>#2 behind an empty slot
+    if (kind === 'providers' && !body.value && !key.includes('#') && reg.keyPool().list(key).length > 1) editProviderKeys(reg.keySlots(), reg.keyMeta, key, { key: null, index: 0 });
+    else engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
     engine.bus.emit({ type: 'config.updated' });
     audit(c, 'secret.set', `${kind}.${key}${body.value ? '' : ' (removed)'}`);
     return c.json(ok);
