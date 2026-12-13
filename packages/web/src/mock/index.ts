@@ -1369,11 +1369,12 @@ on('PUT', '/api/providers/:p/keys', ({ params, body }) => {
 on('PATCH', '/api/providers/:p/keys', ({ params, body }) => {
   const id = params[0]!;
   const ks = providerKeyList(id);
-  const u = body as { order?: number[]; index?: number; label?: string };
+  const u = body as { order?: number[]; index?: number; label?: string; retry?: boolean };
   if (u.order) {
     if (u.order.length !== ks.length || new Set(u.order).size !== ks.length) ctx.fail(400, 'order must list every key index once.');
     writeProviderKeys(id, u.order.map((i) => ks[i]!));
-  } else if (u.index !== undefined && ks[u.index]) keyMeta[ks[u.index]!] = { ...(keyMeta[ks[u.index]!] ?? { status: 'working' }), label: u.label?.trim() || undefined };
+  } else if (u.retry && u.index !== undefined && ks[u.index]) keyMeta[ks[u.index]!] = { label: keyMeta[ks[u.index]!]?.label, status: 'working' };
+  else if (u.index !== undefined && ks[u.index]) keyMeta[ks[u.index]!] = { ...(keyMeta[ks[u.index]!] ?? { status: 'working' }), label: u.label?.trim() || undefined };
   return providerKeysView(id);
 });
 

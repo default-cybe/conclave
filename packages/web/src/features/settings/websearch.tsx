@@ -71,6 +71,7 @@ export function KeyRows({
   onRemove,
   onTest,
   onReplace,
+  onRetry,
 }: {
   name: string;
   keys: SearchKeyDto[];
@@ -84,6 +85,8 @@ export function KeyRows({
   onTest?: (index: number) => void;
   /** Change this key for a new one (Settings > Providers). */
   onReplace?: (index: number) => void;
+  /** Clear a key's mark so the next request tries it again (Settings > Providers). */
+  onRetry?: (index: number) => void;
 }) {
   const [drag, setDrag] = useState<number>();
   const [over, setOver] = useState<number>();
@@ -137,6 +140,11 @@ export function KeyRows({
             {onTest && (
               <Button size={size} busy={busy === `test${i}` ? 'Testing' : false} onClick={() => onTest(i)}>
                 Test
+              </Button>
+            )}
+            {onRetry && k.status !== 'working' && (
+              <Button size={size} busy={busy === `retry${i}` ? 'Saving' : false} onClick={() => onRetry(i)}>
+                Try again
               </Button>
             )}
             {onReplace && (

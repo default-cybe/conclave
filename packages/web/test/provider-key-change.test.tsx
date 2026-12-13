@@ -101,5 +101,11 @@ test('Change on key 2 replaces key 2; Remove on key 3 removes only key 3', async
   await Bun.sleep(20);
   expect(edits[1]).toEqual({ method: 'PUT', body: { key: null, index: 2 } });
 
+  // Try again shows only on a key that is not working, and clears that key's mark
+  expect(button(rows()[0]!, 'Try again')).toBeUndefined();
+  await click(button(rows()[2]!, 'Try again'));
+  await Bun.sleep(20);
+  expect(edits[2]).toEqual({ method: 'PATCH', body: { index: 2, retry: true } });
+
   await act(async () => root.unmount());
 });

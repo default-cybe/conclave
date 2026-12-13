@@ -442,7 +442,7 @@ export function ProviderKeyList({ id, name }: { id: string; name: string }) {
       {keys.length > 1 && (
         <>
           <p className="m-0 text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Used in this order. A key that is refused, rate limited or out of credit is skipped until it works again.</p>
-          <KeyRows name={name} keys={keys} who="provider" busy={busy} size={size} mobile={mobile} onOrder={(order) => void call('order', { order })} onRemove={(i) => void call(`rm${i}`, { key: null, index: i })} onReplace={(i) => (setEditing(i), setKey(''), setLabel(''))} />
+          <KeyRows name={name} keys={keys} who="provider" busy={busy} size={size} mobile={mobile} onOrder={(order) => void call('order', { order })} onRemove={(i) => void call(`rm${i}`, { key: null, index: i })} onReplace={(i) => (setEditing(i), setKey(''), setLabel(''))} onRetry={(i) => void call(`retry${i}`, { index: i, retry: true })} />
         </>
       )}
       {editing !== undefined ? (
