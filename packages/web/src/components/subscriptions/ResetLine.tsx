@@ -10,6 +10,7 @@ import type { AccountDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
 import { resetWords } from '@/lib/accounts';
 import { cn } from '@/lib/text';
+import { useIsMobile } from '@/lib/hooks';
 import { toast, useHub } from '@/store/store';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/Overlay';
@@ -18,13 +19,16 @@ const CODE_WORDS: Record<string, string> = { reset: 'used', nothing_to_reset: 'n
 
 export function ResetLine({ a, now, className }: { a: AccountDto; now: number; className?: string }) {
   const [asking, setAsking] = useState(false);
+  // phones get 44px targets
+  const size = useIsMobile() ? 'touch' : 'sm';
   const r = a.resets;
   if (!r) return null;
   const site = a.vendor === 'anthropic' ? 'Claude' : 'ChatGPT';
   const credits = (r.credits ?? []).filter((c) => !c.expiresAt || c.expiresAt > now);
   const first = credits[0];
   const count = r.available ?? credits.length;
-  const last = r.last && now - r.last.at < 86_400_000 ? `last ${CODE_WORDS[r.last.code] ?? r.last.code} ${resetWords(r.last.at, now)}${r.last.auto ? ' by itself' : ''}` : undefined;
+  // the error already says the use failed
+  const last = !r.error && r.last && now - r.last.at < 86_400_000 ? `last ${CODE_WORDS[r.last.code] ?? r.last.code} ${resetWords(r.last.at, now)}${r.last.auto ? ' by itself' : ''}` : undefined;
   let text: string | undefined;
   if (r.how === 'api') text = r.available === undefined ? undefined : count ? `${count === 1 ? '1 saved reset' : `${count} saved resets`}${first?.expiresAt ? `, first expires ${resetWords(first.expiresAt, now)}` : ''}` : 'No saved resets';
   else text = r.error ?? r.note;
@@ -46,12 +50,12 @@ export function ResetLine({ a, now, className }: { a: AccountDto; now: number; c
         {[text, last].filter(Boolean).join(' · ')}
       </span>
       {r.how === 'api' && count > 0 && (
-        <Button variant="outline" size="sm" busy={r.busy ? 'Using' : false} onClick={() => setAsking(true)}>
+        <Button variant="outline" size={size} busy={r.busy ? 'Using' : false} onClick={() => setAsking(true)}>
           Use…
         </Button>
       )}
       {r.how === 'link' && r.link && (
-        <ButtonLink href={r.link} external variant="outline" size="sm">
+        <ButtonLink href={r.link} external variant="outline" size={size}>
           Open {site} usage
         </ButtonLink>
       )}
