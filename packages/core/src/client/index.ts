@@ -569,6 +569,43 @@ export interface UsageSummary {
   savedUsd?: number;
 }
 
+/** One session's (or one chat's) usage in GET /api/usage/chats. Tokens are input plus output, cache left out. */
+export interface ChatUsageRowDto {
+  /** The session; left out for the Incognito and "Not in a chat" lines. */
+  id?: string;
+  title: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** What was billed; $0 when plans served every call. */
+  costUsd: number;
+  calls: number;
+  lastTs: number;
+  /** Tokens per model, most first. */
+  models: Array<{ key: string; tokens: number }>;
+}
+
+/** A top-level chat with every session under it (subagents, workflow steps, delegated sessions) rolled in. */
+export interface ChatUsageDto extends ChatUsageRowDto {
+  /** chat: a top-level session; incognito: all incognito chats as one line; other: calls with no chat (CLI logs, gateway, deleted chats). */
+  kind: 'chat' | 'incognito' | 'other';
+  /** Tokens per plan or key account id, most first; "" for calls no account served. */
+  accounts: Array<{ key: string; tokens: number }>;
+  /** The chat itself and the sessions under it, most tokens first, at most 8. */
+  children: ChatUsageRowDto[];
+  /** How many sessions had calls, the chat itself included. */
+  sessions: number;
+}
+
+/** GET /api/usage/chats: chats by tokens in a range, filtered by models or a plan account. */
+export interface UsageByChat {
+  from: number;
+  to: number;
+  /** Tokens of every matching call in the range, for each chat's share. */
+  totalTokens: number;
+  /** Most tokens first, at most 50. */
+  chats: ChatUsageDto[];
+}
+
 export interface UsageBucketDto {
   key: string;
   inputTokens: number;
@@ -2375,6 +2412,9 @@ export class ConclaveClient {
 
   // ----- usage -----
   usage = (q: { from?: number; to?: number; tzOffset?: number } = {}) => this.request<UsageSummary>('GET', '/api/usage', undefined, q as Query);
+  /** Chats by tokens; models (exact model names) and account (a plan or key account id) narrow it. */
+  usageByChat = (q: { from?: number; to?: number; models?: string[]; account?: string } = {}) =>
+    this.request<UsageByChat>('GET', '/api/usage/chats', undefined, { from: q.from, to: q.to, models: q.models?.length ? q.models.join(',') : undefined, account: q.account });
   usageRecent = (limit = 100) => this.request<UsageRecord[]>('GET', '/api/usage/recent', undefined, { limit });
   limits = () => this.request<LimitState[]>('GET', '/api/limits');
   refreshLimits = () => this.request<LimitState[]>('POST', '/api/limits/refresh');

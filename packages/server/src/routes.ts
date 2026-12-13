@@ -1102,6 +1102,12 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     const q = c.req.query();
     return c.json(engine.usageSummary({ from: qNum(q.from), to: qNum(q.to), tzOffset: qNum(q.tzOffset), accountId: accountOf(c) }));
   });
+  // the caller's own chats only (accountOf), like /api/usage
+  app.get('/api/usage/chats', (c) => {
+    const q = c.req.query();
+    const models = (q.models ?? '').split(',').filter(Boolean).slice(0, 200);
+    return c.json(engine.usageByChat({ from: qNum(q.from), to: qNum(q.to), accountId: accountOf(c), ...(models.length ? { models } : {}), ...(q.account ? { account: q.account } : {}) }));
+  });
   // SQLite reads a negative LIMIT as no limit at all
   app.get('/api/usage/recent', (c) => c.json(engine.usageRecent(Math.max(0, Math.min(1000, qNum(c.req.query('limit')) ?? 100)), accountOf(c))));
   // the hub's limits: a member sees those of the hub keys they may use

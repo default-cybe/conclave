@@ -66,7 +66,11 @@ import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.logic.ApiValue
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Limits
+import dev.conclave.client.logic.ChatUsageWords
+import dev.conclave.client.model.ChatUsage
 import dev.conclave.client.model.LimitState
+import dev.conclave.client.model.UsageByChat
+import androidx.compose.foundation.clickable
 import dev.conclave.client.model.UsageBucket
 import dev.conclave.client.model.UsageSummary
 import java.time.LocalDate
@@ -92,6 +96,10 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
     val range = MutableStateFlow(UsageRange.MONTH)
     val by = MutableStateFlow(UsageBy.MODEL)
     val summary = MutableStateFlow<UsageSummary?>(null)
+    /** By chat: "all", "f:<family>" or "a:<account id>" (the web's filter). */
+    val chatFilter = MutableStateFlow("all")
+    val byChat = MutableStateFlow<UsageByChat?>(null)
+    private var bounds = 0L to 0L
     val refreshing = MutableStateFlow(false)
 
     init {
@@ -127,13 +135,27 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
         val tzOffset = -TimeZone.getDefault().getOffset(now) / 60_000
         val r = range.value
         val from = if (r == UsageRange.TODAY) LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else now - r.days * 86_400_000L
+        bounds = from to now
         coroutineScope {
             listOf(
                 async { part<UsageSummary>({ summary.value = it }) { hub.api { it.usage(from = from, to = now, tzOffset = tzOffset) } } },
+                async { loadChats() },
                 async { part<List<LimitState>>({ hub.limits.value = it }) { hub.api { it.limits() } } },
                 async { hub.loadAccounts() },
             ).awaitAll()
         }
+    }
+
+    fun setChatFilter(f: String) {
+        chatFilter.value = f
+        viewModelScope.launch { loadChats() }
+    }
+
+    private suspend fun loadChats() {
+        val f = chatFilter.value
+        val models = if (f.startsWith("f:")) summary.value?.let { ChatUsageWords.families(it.byModel)[f.drop(2)] } else null
+        val account = if (f.startsWith("a:")) f.drop(2) else null
+        part<UsageByChat>({ byChat.value = it }) { hub.api { it.usageByChat(from = bounds.first, to = bounds.second, models = models, account = account) } }
     }
 
     /** True when the hub re-read the limits. A member gets 403 (the re-read is admin only) and keeps the stored values quietly. */
@@ -166,13 +188,15 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
 
 /** Limits first, then Spend for the range, its chart and one breakdown (spec #417 A, same order as the web). */
 @Composable
-fun UsageScreen(onBack: (() -> Unit)? = null) {
+fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = {}) {
     val hub = LocalAppContainer.current.hub
     val vm: UsageViewModel = viewModel { UsageViewModel(hub) }
     val summary by vm.summary.collectAsStateWithLifecycle()
     val range by vm.range.collectAsStateWithLifecycle()
     val breakdown by vm.by.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val chats by vm.byChat.collectAsStateWithLifecycle()
+    val chatFilter by vm.chatFilter.collectAsStateWithLifecycle()
     val limits by hub.limits.collectAsStateWithLifecycle()
     val accounts by hub.accounts.collectAsStateWithLifecycle()
     val devices by hub.devices.collectAsStateWithLifecycle()
@@ -243,6 +267,14 @@ fun UsageScreen(onBack: (() -> Unit)? = null) {
                         }.ifBlank { "Other" }
                     }
                     Breakdown(rows, asModel = breakdown == UsageBy.MODEL, name = name)
+                    SectionHeader("By chat")
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val accountName = { id: String -> accounts?.accounts?.firstOrNull { it.id == id }?.label?.ifBlank { null } ?: id }
+                        (listOf("all" to "All") + ChatUsageWords.families(s.byModel).keys.map { "f:$it" to it } + s.byAccount.filter { it.key.isNotBlank() }.map { "a:${it.key}" to accountName(it.key) }).forEach { (v, label) ->
+                            FilterChip(selected = v == chatFilter, onClick = { vm.setChatFilter(v) }, label = { Text(label) })
+                        }
+                    }
+                    ByChat(chats, now, onOpenSession)
                 }
             }
         }
@@ -362,6 +394,48 @@ private fun shortKey(key: String): String = when {
     key.length >= 16 && key[10] == ' ' -> key.substring(11, 16)
     key.length >= 10 && key[4] == '-' -> key.substring(5, 10)
     else -> key
+}
+
+/** Usage by chat (the web's ByChat.tsx): top-level chats by tokens with subagents rolled in; tap to see the heaviest sessions. */
+@Composable
+private fun ByChat(data: UsageByChat?, now: Long, onOpen: (String) -> Unit) {
+    val c = Conclave.colors
+    if (data == null) return
+    if (data.chats.isEmpty()) {
+        Text("No chat used these models in this range", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(16.dp))
+        return
+    }
+    var open by remember { mutableStateOf<String?>(null) }
+    val total = data.totalTokens.takeIf { it > 0 } ?: 1L
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            data.chats.take(20).forEach { ch: ChatUsage ->
+                val share = ch.tokens.toDouble() / total
+                val meta = listOf(
+                    ChatUsageWords.mix(ch.models),
+                    if (ch.kind == "chat") "${ch.sessions} sessions" else if (ch.kind == "incognito") "titles not kept" else "",
+                    if (ch.costUsd > 0) "${Format.usd(ch.costUsd)} billed" else "",
+                    Format.relative(ch.lastTs, now),
+                ).filter { it.isNotBlank() }.joinToString(" · ")
+                Column(Modifier.fillMaxWidth().clickable(enabled = ch.id != null) { open = if (open == ch.id) null else ch.id }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(ch.title, style = ConclaveType.rowTitle, color = if (ch.id != null) c.fg else c.fg2, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text("${Format.tokens(ch.tokens)} ${ChatUsageWords.percent(share)}", style = ConclaveType.metaNum, color = c.fg2)
+                    }
+                    Text(meta, style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+                }
+                if (open != null && open == ch.id) {
+                    ch.children.forEach { k ->
+                        Row(Modifier.fillMaxWidth().clickable { k.id?.let(onOpen) }.padding(start = 28.dp, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (k.id == ch.id) "The chat itself" else k.title, style = ConclaveType.meta, color = c.fg2, maxLines = 1, modifier = Modifier.weight(1f))
+                            Text(Format.tokens(k.tokens), style = ConclaveType.metaNum, color = c.fg3)
+                        }
+                    }
+                    TextButton(onClick = { ch.id?.let(onOpen) }, modifier = Modifier.padding(start = 20.dp)) { Text("Open chat") }
+                }
+            }
+        }
+    }
 }
 
 /** One table for the switch (spec A.5): name, a share meter against the range's value, requests, value and billed. Top 8, then Other (n). */

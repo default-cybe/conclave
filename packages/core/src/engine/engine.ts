@@ -58,6 +58,7 @@ import type {
   ToolCheckResult,
   ToolDetail,
   ToolInfo,
+  UsageByChat,
   UsageSummary,
 } from '../client';
 import type { BusyWorkDto } from '../client/updates';
@@ -1948,6 +1949,9 @@ export class Engine implements EngineApi {
   // usage ------------------------------------------------------------------
   usageSummary(q: { from?: number; to?: number; tzOffset?: number; accountId?: string }): UsageSummary {
     return this.usage.summary(q);
+  }
+  usageByChat(q: { from?: number; to?: number; accountId?: string; models?: string[]; account?: string }): UsageByChat {
+    return this.usage.byChat(q);
   }
   usageRecent(limit: number, accountId?: string): UsageRecord[] {
     return this.usage.recent(limit, accountId);

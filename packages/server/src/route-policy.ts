@@ -377,6 +377,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- usage and limits -----
   'GET /api/usage': 'self',
   'GET /api/usage/recent': 'self',
+  'GET /api/usage/chats': 'self',
   'GET /api/limits': 'self',
   'POST /api/limits/refresh': 'admin',
 
