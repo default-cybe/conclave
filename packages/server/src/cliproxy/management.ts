@@ -474,6 +474,20 @@ export class Management {
     return true;
   }
 
+  /**
+   * One 1-token credentials/verify of `model` on one account, for Find new
+   * models (discover.ts classifyProbe). Status 200 only when it verified; the
+   * text is CLIProxyAPI's answer, for the classifier only. Undefined when this
+   * CLIProxyAPI has no verify route.
+   */
+  async probeModel(name: string, model: string): Promise<{ status: number; text: string } | undefined> {
+    if (await this.detect() !== 'v8') return undefined;
+    const r = await this.call<Record<string, unknown>>('POST', '/v8/management/credentials/verify', { name, model }, undefined, 30_000);
+    if (r.status === 404 && !r.data.error) return undefined;
+    const ok = r.status === 200 && r.data.status === 'ok' && r.data.verified === true;
+    return { status: ok ? 200 : r.status === 200 ? 502 : r.status, text: JSON.stringify(r.data).slice(0, 4000) };
+  }
+
   /** Clear the cooldowns on a credential, so the next call tries it. */
   async resetCooldown(authIndex: string): Promise<void> {
     if (!AUTH_INDEX.test(authIndex)) throw new ManagementError('That account has no index CLIProxyAPI knows.', 400);

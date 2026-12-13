@@ -13,6 +13,10 @@
  *   POST   /api/cliproxy/update                        { tag? } install a newer stable release now, roll back when a check fails
  *   POST   /api/cliproxy/rollback                      put the copy before the last update back
  *   PUT    /api/cliproxy/update/channel                { channel: stable|off, trust? }
+ *   GET    /api/models/discover                        Find new models: the last run (cliproxy/discover.ts)
+ *   POST   /api/models/discover                        run it now: refresh, diff, probe, research the gaps
+ *   POST   /api/models/discover/:id/update             install the CLIProxyAPI release the research named (the updater)
+ *   POST   /api/models/discover/:id/wait               the 3-hourly run checks it again
  *   POST   /api/subscriptions/signin                   { provider } -> { state, url, flow, userCode?, caught }
  *   GET    /api/subscriptions/signin/:state            wait, ok, error, cancelled
  *   POST   /api/subscriptions/signin/:state/callback   { url } the address from the browser bar
@@ -77,6 +81,12 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
     audit(c, 'subscriptions.update', `channel ${body.channel}${body.trust !== undefined ? `, trust ${body.trust}` : ''}`);
     return c.json(st);
   });
+
+  // Owner-only in route-policy.ts: probes spend the owner's plans
+  app.get('/api/models/discover', (c) => c.json(cliproxy.discovery()));
+  app.post('/api/models/discover', async (c) => c.json(await cliproxy.discover(true)));
+  app.post('/api/models/discover/:id/update', async (c) => c.json({ ...(await cliproxy.updateForModel(actorOf(c), c.req.param('id'))), local: isDirectLocal(c) }));
+  app.post('/api/models/discover/:id/wait', (c) => c.json(cliproxy.waitForModel(c.req.param('id'))));
 
   app.post('/api/subscriptions/signin', async (c) => {
     const body = await readJson<{ provider?: unknown }>(c);

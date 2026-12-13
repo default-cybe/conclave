@@ -98,6 +98,51 @@ export interface CpaUpdateState {
   canRollback: boolean;
 }
 
+/**
+ * Find new models (SPEC §6): what one 1-token probe said. ok: it routes.
+ * not_on_plan: the plan refused it. catalog_gap and needs_newer_cpa:
+ * CLIProxyAPI cannot route it yet. error: unknown, or not probed.
+ */
+export type ModelProbeClass = 'ok' | 'catalog_gap' | 'not_on_plan' | 'needs_newer_cpa' | 'error';
+
+/** The research step's pick. update-cpa carries a release tag the hub read from GitHub itself. by: the research model, or the release-note rules when it was not usable. */
+export interface ModelResearch {
+  verdict: 'update-cpa' | 'add-by-hand' | 'wait';
+  tag?: string;
+  summary: string;
+  evidence: string[];
+  by: 'model' | 'rules';
+}
+
+export interface ModelFinding {
+  /** The model id as the plan lists it, without an account prefix. */
+  id: string;
+  /** The account it was probed on (its label), and its catalog section (codex-pro, claude...). */
+  account?: string;
+  vendor: string;
+  probe: ModelProbeClass;
+  /** Why it was not probed, or what failed. */
+  note?: string;
+  firstSeen: number;
+  checkedAt: number;
+  research?: ModelResearch;
+  /** The owner pressed Wait: the 3-hourly run checks it again. */
+  waiting?: boolean;
+}
+
+/** GET/POST /api/models/discover. */
+export interface ModelDiscovery {
+  /** The last run. */
+  at?: number;
+  running?: boolean;
+  findings: ModelFinding[];
+  /** Ids no plan lists any more since the run before. */
+  gone: string[];
+  /** 1-token probes the last run spent. */
+  probes: number;
+  error?: string;
+}
+
 export interface SubscriptionsStatus {
   mode: SubscriptionsMode;
   state: SubscriptionsState;
