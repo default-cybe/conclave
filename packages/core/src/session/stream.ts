@@ -313,10 +313,11 @@ async function streamCall(
     }
   };
 
+  let kiroOutput = false;
   /** The next provider in the owner's account order after `from` refused, or undefined. `resetAt`: the window that caused it, when known. */
   const fallback = (from: string, why: string, resetAt?: number): boolean => {
     // a pinned call stays on its account: the refusal fallback moves to its next entry instead
-    if (target.pin) return false;
+    if (target.pin || kiroOutput) return false;
     // the gateway refused: its next ready plan in the order this call has not tried takes it, one by one, before any key
     const plan = toPlanWire();
     if (plan) {
@@ -462,7 +463,8 @@ async function streamCall(
     let firstAt = 0;
     let output = false;
     const attemptAccount = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? planAccount ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
-    const kiro = resolved.provider === accounts?.gateway && !!attemptAccount && accounts.vendorOf(attemptAccount) === 'kiro4cpa';
+    const pinnedAccount = target.pin?.provider === resolved.provider ? target.pin.account : undefined;
+    const kiro = resolved.provider === accounts?.gateway && (pinnedAccount ? accounts.vendorOf(pinnedAccount) : accounts.wireVendor(resolved.provider, resolved.model)) === 'kiro4cpa';
     const lifecycle = { account: attemptAccount, pluginVersion: attemptAccount ? accounts?.pluginVersionOf(attemptAccount) ?? 'unknown' : 'unknown' };
     const ctrl = kiro ? new AbortController() : undefined;
     const signal = ctrl ? (req.signal ? AbortSignal.any([req.signal, ctrl.signal]) : ctrl.signal) : req.signal;
@@ -488,6 +490,7 @@ async function streamCall(
         if (hasOutput && !output) {
           output = true;
           if (kiro) {
+            kiroOutput = true;
             clearTimeout(deadline);
             log.info('kiro first-token', { ...lifecycle, ms: Date.now() - started });
           }
@@ -606,7 +609,6 @@ async function streamCall(
       }
       if (req.signal?.aborted || e.kind === 'aborted') throw new ProviderError('aborted', 'aborted');
       e.provider ??= resolved.provider;
-      if (kiro && output) throw e;
       if (stalled) {
         if (!fallback(resolved.provider, 'Kiro stalled before first token.')) throw e;
         fullRef = `${resolved.provider}/${resolved.model}`;

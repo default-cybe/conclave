@@ -17,6 +17,8 @@
  * is never read: its map keys are raw API keys.
  */
 
+import { installVerifiedPlugin, OFFICIAL_PLUGIN_SOURCE } from './plugin-install';
+
 export type ManagementApi = 'v8' | 'v0';
 
 /** Store IDs differ from the OAuth provider IDs returned by the plugins. */
@@ -34,7 +36,7 @@ export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string;
     },
   },
 };
-export const OFFICIAL_PLUGIN_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
+export { OFFICIAL_PLUGIN_SOURCE } from './plugin-install';
 
 export class ManagementError extends Error {
   constructor(
@@ -117,7 +119,7 @@ const CODEX_RELEASE = 'https://api.github.com/repos/openai/codex/releases/latest
 const CODEX_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 const codexVersions = new WeakMap<typeof fetch, { version: string; until: number; pending?: Promise<string> }>();
 
-/** Cache the stable Codex CLI release for 24 hours, including failed reads. */
+/** Cache stable releases for a day; retry a failed lookup after an hour. */
 export async function codexClientVersion(f: typeof fetch = fetch, now = Date.now()): Promise<string> {
   let cache = codexVersions.get(f);
   if (cache?.pending) return cache.pending;
@@ -126,6 +128,7 @@ export async function codexClientVersion(f: typeof fetch = fetch, now = Date.now
   codexVersions.set(f, cache);
   const current = cache;
   current.pending = Promise.resolve().then(async () => {
+    let ttl = 3600_000;
     try {
       const res = await f(CODEX_RELEASE, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5_000), redirect: 'error' });
       if (!res.ok) throw new Error('Codex release unavailable');
@@ -133,10 +136,11 @@ export async function codexClientVersion(f: typeof fetch = fetch, now = Date.now
       const version = typeof release.tag_name === 'string' ? release.tag_name.replace(/^rust-v|^v/, '') : '';
       if (!CODEX_VERSION.test(version) || release.prerelease === true || release.draft === true) throw new Error('Invalid Codex release');
       current.version = version;
+      ttl = 24 * 3600_000;
     } catch {
       // Keep the last good release, or the offline fallback on the first read.
     } finally {
-      current.until = now + 24 * 3600_000;
+      current.until = now + ttl;
       current.pending = undefined;
     }
     return current.version;
@@ -234,6 +238,7 @@ export class Management {
     private readonly key: string,
     private readonly f: typeof fetch = fetch,
     private readonly timeoutMs = 10_000,
+    private readonly builtin = false,
   ) {}
 
   get apiVersion(): ManagementApi | undefined {
@@ -548,8 +553,8 @@ export class Management {
   }
 
   /** Install only a known subscription plugin, on a sign-in request (owner or member).
-   * Trust is the official store's claim plus the pinned version string: no
-   * artifact hash is checked, so the upstream plugin repository is trusted. */
+   * Artifact-pinned plugins use a temporary local registry of verified bytes.
+   * Other plugins still trust the official store and pinned version string. */
   ensureSubscriptionPlugin(provider: string): Promise<void> {
     const id = Object.hasOwn(SUBSCRIPTION_PLUGINS, provider) ? SUBSCRIPTION_PLUGINS[provider].id : undefined;
     if (!id) return Promise.reject(new ManagementError('That subscription has no supported store plugin.', 400));
@@ -578,10 +583,24 @@ export class Management {
     if (!store.data.sources?.some((s) => s.id === 'official' && s.url === OFFICIAL_PLUGIN_SOURCE)
       || !entries.some((p) => p.source_id === 'official' && p.source_url === OFFICIAL_PLUGIN_SOURCE && p.repository === reviewed.repository))
       throw new ManagementError(`The official store no longer identifies the reviewed ${id} repository. Nothing was installed.`, 409);
-    // 8.0.32 and 8.0.64 accept the version in JSON and the source selector in the query.
-    const r = await this.call<Record<string, unknown>>('POST', `/v0/management/plugin-store/${id}/install`, { version: reviewed.version }, { source: 'official' }, 120_000);
+    let sourceId = 'official';
+    let sourceUrl = OFFICIAL_PLUGIN_SOURCE;
+    let r: { status: number; data: Record<string, unknown> };
+    if (reviewed.assets) {
+      try {
+        const verified = await installVerifiedPlugin(this.base, this.key, this.f, reviewed, this.builtin);
+        sourceId = verified.sourceId;
+        sourceUrl = verified.sourceUrl;
+        r = verified;
+      } catch (err) {
+        throw new ManagementError((err as Error).message, 409);
+      }
+    } else {
+      // 8.0.32 and 8.0.64 accept the version in JSON and the source selector in the query.
+      r = await this.call<Record<string, unknown>>('POST', `/v0/management/plugin-store/${id}/install`, { version: reviewed.version }, { source: 'official' }, 120_000);
+    }
     if (r.status !== 200) this.fail(r.status, r.data, `install the ${id} plugin`);
-    if (r.data.id !== id || r.data.version !== reviewed.version || r.data.source_id !== 'official' || r.data.source_url !== OFFICIAL_PLUGIN_SOURCE)
+    if (r.data.id !== id || r.data.version !== reviewed.version || r.data.source_id !== sourceId || r.data.source_url !== sourceUrl)
       throw new ManagementError(`CLIProxyAPI returned an unexpected plugin identity, version or source for ${id}. Sign-in was not started; inspect the installed plugin before retrying.`, 409);
     if (r.data.restart_required === true) throw new ManagementError(`The ${id} plugin needs a CLIProxyAPI restart before sign-in.`, 409);
     // Installation reloads config asynchronously. Do not start OAuth until

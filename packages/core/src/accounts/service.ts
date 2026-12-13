@@ -619,6 +619,18 @@ export class AccountsService {
     return this.accts().find((a) => a.cfg.id === id)?.cfg.vendor;
   }
 
+  /** A gateway wire's vendor only when every account it can reach has that vendor; order and cooldowns are not proof. */
+  wireVendor(provider: string, model: string): string | undefined {
+    if (provider !== this.gateway) return undefined;
+    const prefix = splitAccount(model).account;
+    const vendor = vendorOfModel(model);
+    const candidates = this.accts().filter((a) => a.cfg.kind === 'subscription' && a.provider === provider && (
+      prefix ? a.facts?.prefix === prefix : !a.facts?.models || (a.cfg.vendor === vendor ? reaches({ models: a.facts.models.map((m) => m.id) }, model) : this.lists(a, model, true))
+    ));
+    const first = candidates[0]?.cfg.vendor;
+    return first && candidates.every((a) => a.cfg.vendor === first) ? first : undefined;
+  }
+
   /** Installed gateway plugin version for request lifecycle diagnostics. */
   pluginVersionOf(id: string): string | undefined {
     return this.accts().find((a) => a.cfg.id === id)?.facts?.pluginVersion;

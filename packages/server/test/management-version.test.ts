@@ -27,11 +27,15 @@ describe('Codex client release', () => {
       return Promise.resolve(Response.json({ tag_name: 'rust-v0.201.0' }));
     }) as unknown as typeof fetch;
     expect(await codexClientVersion(f, 0)).toBe(CODEX_CLIENT_VERSION);
-    expect(await codexClientVersion(f, DAY - 1)).toBe(CODEX_CLIENT_VERSION);
+    expect(await codexClientVersion(f, 3600_000 - 1)).toBe(CODEX_CLIENT_VERSION);
     expect(calls).toBe(1);
-    expect(await codexClientVersion(f, DAY)).toBe('0.201.0');
-    expect(await codexClientVersion(f, 2 * DAY)).toBe('0.201.0');
+    expect(await codexClientVersion(f, 3600_000)).toBe('0.201.0');
+    expect(await codexClientVersion(f, DAY + 3600_000)).toBe('0.201.0');
     expect(calls).toBe(3);
+    expect(await codexClientVersion(f, DAY + 2 * 3600_000 - 1)).toBe('0.201.0');
+    expect(calls).toBe(3);
+    expect(await codexClientVersion(f, DAY + 2 * 3600_000)).toBe('0.201.0');
+    expect(calls).toBe(4);
   });
 
   test('rejects HTTP failures, malformed tags, prereleases and drafts', async () => {

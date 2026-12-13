@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { renderConfig } from '../src/cliproxy/config';
-import { CliRunner, isProblem, type CliProcess } from '../src/cliproxy/runner';
+import { CliRunner, isProblem, scrub, type CliProcess } from '../src/cliproxy/runner';
 
 function harness() {
   let stdout!: ReadableStreamDefaultController<Uint8Array>;
@@ -26,6 +26,43 @@ function harness() {
     stderr: (line: string) => stderr.enqueue(new TextEncoder().encode(`${line}\n`)),
     close() { stdout.close(); stderr.close(); },
   };
+}
+
+const sensitiveLines = [
+  ...['refreshToken', 'accessToken', 'idToken', 'clientSecret', 'refresh_token', 'access_token', 'id_token', 'client_secret'].flatMap((key) => [
+    [`{"${key}":"private-value"}`, `{"${key}":"[key]"}`],
+    [`{"${key.toUpperCase()}":"private-value"}`, `{"${key.toUpperCase()}":"[key]"}`],
+  ]),
+  ['{"clientSecret":"private value with spaces"}', '{"clientSecret":"[key]"}'],
+  [JSON.stringify({ clientSecret: 'private value with "quoted" words' }), '{"clientSecret":"[key]"}'],
+  ["{'accessToken':'private value'}", "{'accessToken':'[key]'}"],
+  ['client_secret=private-value', 'client_secret=[key]'],
+  ['refresh_token private-value', 'refresh_token [key]'],
+  ...['o', 'u', 'p', 's', 'r'].map((kind) => [`gh${kind}_privateVALUE123`, '[key]']),
+  ['token private-value', 'token [key]'],
+  ['TOKEN x', 'TOKEN [key]'],
+  ['Bearer x', 'Bearer [key]'],
+  ['bearer short', 'bearer [key]'],
+  ['BEARER private/value+=', 'BEARER [key]'],
+  ['Signed in person+test@Example.test', 'Signed in [email]'],
+];
+
+for (const [input, expected] of sensitiveLines) {
+  test(`scrubs plugin diagnostic ${input}`, async () => {
+    expect(scrub(input, [])).toBe(expected);
+    const h = harness();
+    h.stdout(`kiro4cpa: ${input}`);
+    h.stderr(`copilot: ${input}`);
+    h.stdout(`level=info msg=${JSON.stringify(`kiro4cpa: ${input}`)}`);
+    await h.runner.start();
+    await Bun.sleep(0);
+    expect(h.warnings).toHaveLength(3);
+    expect(h.warnings.filter((line) => line === `kiro4cpa: ${expected}`)).toHaveLength(2);
+    expect(h.warnings).toContain(`copilot: ${expected}`);
+    expect(h.runner.lastLines).toEqual(h.warnings);
+    await h.runner.stop();
+    h.close();
+  });
 }
 
 describe('CLIProxyAPI quick-win config and runner', () => {
