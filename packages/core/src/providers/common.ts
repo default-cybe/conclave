@@ -40,8 +40,8 @@ export abstract class BaseProvider implements Provider {
     return seesImages(id, info, this.opts.config);
   }
 
-  protected http(signal?: AbortSignal): HttpOptions {
-    return { provider: this.id, fetch: this.opts.fetch, signal, timeoutMs: this.opts.config.timeoutMs };
+  protected http(signal?: AbortSignal, onHeaders?: () => void): HttpOptions {
+    return { provider: this.id, fetch: this.opts.fetch, signal, timeoutMs: this.opts.config.timeoutMs, onHeaders };
   }
 
   /** The session header (config.sessionHeader), so a gateway keeps the conversation on one account. */

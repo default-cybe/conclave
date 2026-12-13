@@ -506,7 +506,7 @@ export class AnthropicProvider extends BaseProvider {
     const fingerprint = replayKey ? replayFingerprint(body) : undefined;
     let res: Response;
     try {
-      res = await openStream(`${this.baseUrl}/v1/messages`, withBindingBeta({ ...this.headers(), ...this.sessionHeaders(req) }, body), body, this.http(req.signal));
+      res = await openStream(`${this.baseUrl}/v1/messages`, withBindingBeta({ ...this.headers(), ...this.sessionHeaders(req) }, body), body, this.http(req.signal, req.onHeaders));
     } catch (error) {
       const coordinates = replayCoordinates(error);
       if (coordinates) {
@@ -544,7 +544,7 @@ export class AnthropicProvider extends BaseProvider {
       throw error;
     }
     const state = new AnthropicStream(this.id, names, res.headers);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(msg.event, data);
     }
     const final = state.finish();

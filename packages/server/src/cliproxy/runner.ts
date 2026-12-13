@@ -52,6 +52,8 @@ export interface RunnerOptions {
   readyTimeoutMs?: number;
   /** Values that must never show in a log line the hub keeps. */
   secrets: () => string[];
+  /** Redacted Kiro and Copilot plugin diagnostics, including startup output. */
+  onWarning?: (line: string) => void;
   pids?: { add(pid: number): void; remove(pid: number): void };
 }
 
@@ -69,7 +71,12 @@ export function message(line: string): string {
   const bracket = /^\[[^\]]*\]\s*(?:\[[^\]]*\]\s*)?\[\s*[a-z]+\s*\]\s*(?:\[[^\]]*\.go:\d+\]\s*)?(.*)$/i.exec(line);
   if (bracket) return bracket[1].trim();
   const m = /msg="((?:[^"\\]|\\.)*)"/.exec(line) ?? /"msg":"((?:[^"\\]|\\.)*)"/.exec(line);
-  return (m ? m[1].replace(/\\"/g, '"') : line).trim();
+  if (!m) return line.trim();
+  try {
+    return (JSON.parse(`"${m[1]}"`) as string).trim();
+  } catch {
+    return m[1].replace(/\\"/g, '"').trim();
+  }
 }
 
 /** True for a line at error level or worse, in any of those formats. */
@@ -82,9 +89,11 @@ export function scrub(line: string, secrets: string[]): string {
   let out = line;
   for (const s of secrets) if (s && s.length >= 8) out = out.split(s).join('[key]');
   return out
-    .replace(/(bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[key]')
-    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9._-]+|\$2[aby]\$\d\d\$[./A-Za-z0-9]{53})\b/g, '[key]')
-    .replace(/((?:access|refresh|id)_token["':=\s]+)[^\s",}]+/gi, '$1[key]');
+    .replace(/(\b(?:(?:access|refresh|id)_?token|client_?secret)\b["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;}]+)/gi, (_all, prefix: string, value: string) => `${prefix}${/^["']/.test(value) ? `${value[0]}[key]${value[0]}` : '[key]'}`)
+    .replace(/(\b(?:bearer|token)\s+)[^\s"',;}\[\]]+/gi, '$1[key]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|gh[oupsr]_[A-Za-z0-9_]+|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9._-]+|\$2[aby]\$\d\d\$[./A-Za-z0-9]{53})\b/gi, '[key]')
+    .replace(/(\b(?:(?:access|refresh|id)_?token|client_?secret)\s+)[^\s"',;}]+/gi, '$1[key]')
+    .replace(/\b[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}\b/gi, '[email]');
 }
 
 export class CliRunner {
@@ -125,10 +134,12 @@ export class CliRunner {
     const onLine = (raw: string) => {
       const line = scrub(raw.trim(), this.opts.secrets());
       if (!line) return;
-      const msg = message(line);
+      // Unwrapping logrus messages can expose escaped JSON credential fields.
+      const msg = scrub(message(line), this.opts.secrets());
       this.tail.push(msg);
       if (this.tail.length > 20) this.tail.shift();
       if (isProblem(line)) this.lastProblem = msg;
+      if (/\bkiro4cpa:|\bcopilot\b/i.test(msg)) this.opts.onWarning?.(msg);
     };
     void pump(proc.stdout, onLine);
     void pump(proc.stderr, onLine);

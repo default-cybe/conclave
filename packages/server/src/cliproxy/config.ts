@@ -80,6 +80,8 @@ export function renderConfig(c: ConfigInput): string {
     '  strategy: "fill-first"',
     '  session-affinity: true',
     '  session-affinity-rebind-on: "quota"',
+    'requests:',
+    '  tls-handshake-timeout-seconds: 15',
     'observability:',
     '  logs:',
     '    debug: false',

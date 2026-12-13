@@ -56,6 +56,26 @@ describe('the accounts service', () => {
     expect(svc.accountFor('openrouter', 'anthropic/claude-opus-5-5')).toBeUndefined();
   });
 
+  test('wire vendor needs an exclusive model or prefix, not the first inferred account', () => {
+    const { svc } = setup({ t: Date.now() });
+    const model = 'claude-sonnet-5-5';
+    svc.setCliproxy({ provider: 'cliproxy', management: true, credentials: [
+      cred('kiro-first.json', { provider: 'kiro4cpa', prefix: 'kiro', models: [{ id: model }, { id: 'claude-sonnet-5.5' }] }),
+      cred('claude-backup.json', { prefix: 'claude', models: [{ id: model }] }),
+    ] });
+    svc.setOrder({ vendor: 'anthropic', match: model, order: ['kiro-first', 'claude-backup'] });
+    expect(svc.accountFor('cliproxy', model)).toBe('kiro-first');
+    expect(svc.planWire(model)?.account).toBe('kiro-first');
+    expect(svc.wireVendor('cliproxy', model)).toBeUndefined();
+    expect(svc.wireVendor('cliproxy', `kiro/${model}`)).toBe('kiro4cpa');
+    expect(svc.wireVendor('cliproxy', `claude/${model}`)).toBe('anthropic');
+    expect(svc.wireVendor('cliproxy', 'claude-sonnet-5.5')).toBe('kiro4cpa');
+    expect(svc.wireVendor('cliproxy', `missing/${model}`)).toBeUndefined();
+    expect(svc.wireVendor('anthropic', model)).toBeUndefined();
+    svc.noteLimit('cliproxy', `claude/${model}`);
+    expect(svc.wireVendor('cliproxy', model)).toBeUndefined();
+  });
+
   test('per-account limit states replace the gateway shared one, and an event says what changed', async () => {
     const now = { t: Date.now() };
     const { svc, repos, events } = setup(now);

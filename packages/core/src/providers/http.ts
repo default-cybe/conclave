@@ -13,6 +13,7 @@ export interface HttpOptions {
   fetch?: FetchFn;
   signal?: AbortSignal;
   timeoutMs?: number;
+  onHeaders?: () => void;
 }
 
 /**
@@ -45,6 +46,7 @@ export async function httpRequest<T>(url: string, init: RequestInit, opts: HttpO
       if (timedOut) throw late();
       throw classifyFetchError(provider, err, signal);
     }
+    opts.onHeaders?.();
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       if (timedOut) throw late();

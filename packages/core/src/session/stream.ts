@@ -104,6 +104,9 @@ const MAX_RETRY_WAIT_MS = 60_000;
 /** How long a per-minute limit is retried in place in total, and the first backoff (doubling to 30 s). Tests shorten them. */
 export const shortLimitTiming = { budgetMs: SHORT_LIMIT_MS, baseMs: 2000 };
 
+/** Kiro's first token deadline includes headers; tests shorten both limits. */
+export const kiroTiming = { firstTokenMs: 60_000, idleMs: 90_000 };
+
 /** Per account (or provider), the sessions that hit a per-minute limit lately, and when the hub last suggested fewer at once. */
 const shortHits = new Map<string, Map<string, number>>();
 const shortHinted = new Map<string, number>();
@@ -266,6 +269,7 @@ async function streamCall(
   const base = resolved.model;
   /** Gateway accounts this call already went to (a bare id reaches several at once). */
   const triedPlans = new Set<string>();
+  let planAccount: string | undefined;
   /**
    * The next gateway plan in the owner's order this call has not tried: the
    * bare id, or a plan's own prefixed id when CLIProxyAPI never gives it the
@@ -277,6 +281,7 @@ async function streamCall(
     if (member || target.pin || !accounts || resolved.provider !== accounts.gateway) return undefined;
     const p = accounts.planWire(base, triedPlans);
     if (!p) return undefined;
+    planAccount = p.account;
     for (const id of p.covers) triedPlans.add(id);
     if (p.wire !== resolved.model) resolved = registry.resolveAt(resolved.provider, p.wire);
     return p;
@@ -308,10 +313,11 @@ async function streamCall(
     }
   };
 
+  let kiroOutput = false;
   /** The next provider in the owner's account order after `from` refused, or undefined. `resetAt`: the window that caused it, when known. */
   const fallback = (from: string, why: string, resetAt?: number): boolean => {
     // a pinned call stays on its account: the refusal fallback moves to its next entry instead
-    if (target.pin) return false;
+    if (target.pin || kiroOutput) return false;
     // the gateway refused: its next ready plan in the order this call has not tried takes it, one by one, before any key
     const plan = toPlanWire();
     if (plan) {
@@ -359,6 +365,7 @@ async function streamCall(
     }
     log.info(`${from}/${resolved.model}: ${why} falling back to ${next}`);
     resolved = destination;
+    planAccount = undefined;
     provider = p;
     stickFailover(resetAt);
     hold();
@@ -454,14 +461,40 @@ async function streamCall(
     let begun = false;
     let written = 0;
     let firstAt = 0;
+    let output = false;
+    const attemptAccount = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? planAccount ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+    const pinnedAccount = target.pin?.provider === resolved.provider ? target.pin.account : undefined;
+    const kiro = resolved.provider === accounts?.gateway && (pinnedAccount ? accounts.vendorOf(pinnedAccount) : accounts.wireVendor(resolved.provider, resolved.model)) === 'kiro4cpa';
+    const lifecycle = { account: attemptAccount, pluginVersion: attemptAccount ? accounts?.pluginVersionOf(attemptAccount) ?? 'unknown' : 'unknown' };
+    const ctrl = kiro ? new AbortController() : undefined;
+    const signal = ctrl ? (req.signal ? AbortSignal.any([req.signal, ctrl.signal]) : ctrl.signal) : req.signal;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let stalled: ProviderError | undefined;
+    if (kiro) {
+      log.info('kiro sent', lifecycle);
+      deadline = setTimeout(() => {
+        stalled = new ProviderError('network', 'kiro stalled before first token', { provider: resolved.provider });
+        ctrl!.abort(stalled);
+      }, kiroTiming.firstTokenMs);
+    }
     try {
       let final: StreamResult | undefined;
       // when each block began, so a thinking block can say how long it took ("Thought for 12s")
       const blockStart = new Map<number, number>();
       // the session id rides along, so a gateway with session affinity keeps this conversation on one account
-      for await (const ev of provider!.stream({ ...req, messages: dropForeignThinking(req.messages, signer()), model: resolved.model, maxTokens, session: req.session ?? target.sessionId })) {
+      for await (const ev of provider!.stream({ ...req, signal, ...(kiro ? { idleTimeoutMs: kiroTiming.idleMs, onHeaders: () => { log.info('kiro headers', { ...lifecycle, ms: Date.now() - started }); req.onHeaders?.(); } } : {}), messages: dropForeignThinking(req.messages, signer()), model: resolved.model, maxTokens, session: req.session ?? target.sessionId })) {
         if (req.signal?.aborted) throw new ProviderError('aborted', 'aborted');
+        if (stalled) throw stalled;
         begun = true;
+        const hasOutput = ((ev.type === 'text_delta' || ev.type === 'thinking_delta') && ev.text.length > 0) || ev.type === 'tool_use_start' || (ev.type === 'tool_use_delta' && ev.partialJson.length > 0);
+        if (hasOutput && !output) {
+          output = true;
+          if (kiro) {
+            kiroOutput = true;
+            clearTimeout(deadline);
+            log.info('kiro first-token', { ...lifecycle, ms: Date.now() - started });
+          }
+        }
         if (ev.type === 'text_delta' || ev.type === 'thinking_delta') written += ev.text.length;
         else if (ev.type === 'tool_use_delta') written += ev.partialJson.length;
         if ((ev.type === 'text_delta' || ev.type === 'thinking_delta' || ev.type === 'tool_use_start') && !blockStart.has(ev.index)) blockStart.set(ev.index, Date.now());
@@ -493,7 +526,9 @@ async function streamCall(
           }
         }
       }
+      if (stalled) throw stalled;
       if (!final) throw new ProviderError('network', 'Stream ended without a final event');
+      if (kiro) log.info('kiro end', { ...lifecycle, ms: Date.now() - started });
       slot?.release(final.latencyMs);
       route?.observe([], final.usage.inputTokens + final.usage.outputTokens);
       timeThinking(final.content, blockStart, started);
@@ -534,7 +569,12 @@ async function streamCall(
       final.served = { provider: resolved.provider, model: resolved.model, ...(account ? { account } : {}), ...(vendor ? { vendor } : {}), ...(req.accessPrograms?.cyber ? { cyber: req.accessPrograms.cyber } : {}) };
       return final;
     } catch (err) {
-      const e = err instanceof ProviderError ? err : new ProviderError('network', (err as Error)?.message ?? String(err));
+      clearTimeout(deadline);
+      const e = stalled ?? (err instanceof ProviderError ? err : new ProviderError('network', (err as Error)?.message ?? String(err)));
+      if (kiro) {
+        ctrl!.abort(e);
+        log.warn(stalled ? 'kiro stalled before first token' : 'kiro error', { ...lifecycle, ms: Date.now() - started, kind: e.kind, status: e.status });
+      }
       // the slot goes back before any retry sleep; the next attempt queues again
       slot?.release();
       slot = undefined;
@@ -569,6 +609,12 @@ async function streamCall(
       }
       if (req.signal?.aborted || e.kind === 'aborted') throw new ProviderError('aborted', 'aborted');
       e.provider ??= resolved.provider;
+      if (stalled) {
+        if (!fallback(resolved.provider, 'Kiro stalled before first token.')) throw e;
+        fullRef = `${resolved.provider}/${resolved.model}`;
+        attempt = 0;
+        continue;
+      }
       // asked for more output than this model takes (a catalog maxOutput above the provider's real one): once more at the limit the error names, else the old 32K
       const stated = statedCap?.route !== `${resolved.provider}/${resolved.model}` && !begun && e.status === 400 ? statedOutputLimit(`${e.message} ${e.body ?? ''}`) : undefined;
       if (stated !== undefined && stated < maxTokens) {
@@ -717,6 +763,8 @@ async function streamCall(
         }
       }
       throw e;
+    } finally {
+      clearTimeout(deadline);
     }
   }
 }

@@ -375,9 +375,9 @@ export class OpenAIProvider extends BaseProvider {
     }
     const names = new ToolNameMap();
     const body = { ...this.buildBody(req, names), stream: true, stream_options: { include_usage: true } };
-    const res = await openStream(`${this.baseUrl}/chat/completions`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal));
+    const res = await openStream(`${this.baseUrl}/chat/completions`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal, req.onHeaders));
     const state = new ChatStream(this.id, req.model, names, res.headers);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(data);
     }
     yield* state.done();

@@ -12,7 +12,7 @@ import type { SubscriptionsStatus } from '@conclave/core/client/index.ts';
 import { ProviderRegistry } from '@conclave/core/providers/registry.ts';
 import { CliproxyManager, cleanRoot, pastedCallback } from '../src/cliproxy';
 import { cliproxyEnv, cliproxyFiles, renderConfig, writeConfig } from '../src/cliproxy/config';
-import { Management } from '../src/cliproxy/management';
+import { Management, SUBSCRIPTION_PLUGINS } from '../src/cliproxy/management';
 import { ReleaseError, assetFor, compareVersions, installRelease, newestPin, parseChecksums, parseVersion, pinFor, pluginHostProblem, ensureManagedBinary, type Pin } from '../src/cliproxy/release';
 import { isProblem, message, scrub, type CliProcess, type CliSpawner } from '../src/cliproxy/runner';
 import { PidFile, processMatches } from '../src/remote/pids';
@@ -1024,21 +1024,53 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
 // One the owner already runs
 // ---------------------------------------------------------------------------
 
-function startExternal(opts: { v0?: boolean; plugin?: boolean } = {}) {
+function startExternal(opts: { v0?: boolean; plugin?: boolean; kiro?: boolean; managementLog?: string } = {}) {
   const dir = mkdtempSync(join(scratch, 'ext-'));
   const port = freePort();
   writeFileSync(
     join(dir, 'config.yaml'),
     `server:\n  host: "127.0.0.1"\n  port: ${port}\nmanagement:\n  allow-remote: false\n  secret-key: "ext-mgmt-key"\naccess:\n  api-keys:\n    - "ext-client-key"\noauth:\n  auth-dir: "${join(dir, 'auth')}"\n`,
   );
+  if (opts.kiro) {
+    const config = Bun.YAML.parse(readFileSync(join(dir, 'config.yaml'), 'utf8')) as any;
+    config.plugins = { enabled: true, configs: { kiro4cpa: { enabled: true, store: { version: '1.0.11' } } } };
+    writeFileSync(join(dir, 'config.yaml'), Bun.YAML.stringify(config));
+  }
   mkdirSync(join(dir, 'auth'));
   writeFileSync(join(dir, 'auth', 'claude-owner@example.test.json'), JSON.stringify({ type: 'claude', email: 'owner@example.test' }));
   writeFileSync(join(dir, 'auth', 'claude-work@example.test.json'), JSON.stringify({ type: 'claude', email: 'work@example.test', prefix: 'work' }));
-  const proc = Bun.spawn([BUN, FAKE, '-config', join(dir, 'config.yaml')], { env: { ...process.env, FAKE_CPA_V0: opts.v0 ? '1' : '', FAKE_CPA_PLUGIN: opts.plugin ? '1' : '', FAKE_CPA_VERSION: '8.1.0' }, stdout: 'ignore', stderr: 'ignore' });
+  const proc = Bun.spawn([BUN, FAKE, '-config', join(dir, 'config.yaml')], { env: { ...process.env, FAKE_CPA_V0: opts.v0 ? '1' : '', FAKE_CPA_PLUGIN: opts.plugin ? '1' : '', FAKE_CPA_MGMT_LOG: opts.managementLog ?? '', FAKE_CPA_VERSION: '8.1.0' }, stdout: 'ignore', stderr: 'ignore' });
   return { url: `http://127.0.0.1:${port}`, proc, dir, stop: () => proc.kill('SIGKILL') };
 }
 
 describe('external: one the owner already runs', () => {
+  test('preinstalled external Kiro keeps the social login flow without any automatic installation', async () => {
+    const log = join(scratch, 'external-kiro-social.jsonl');
+    const ext = startExternal({ kiro: true, managementLog: log });
+    const hub = startHub();
+    try {
+      await until(() => fetch(`${ext.url}/healthz`).then((r) => r.ok, () => false), 5000, 'the external one');
+      const config = readFileSync(join(ext.dir, 'config.yaml'), 'utf8');
+      await hub.api('/api/subscriptions', { method: 'PUT', json: { mode: 'external', url: ext.url, key: 'ext-client-key', managementKey: 'ext-mgmt-key' } });
+      const response = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'kiro4cpa-social' } });
+      expect(response.status).toBe(200);
+      const start = await response.json();
+      expect(start).toMatchObject({ provider: 'kiro4cpa-social', flow: 'redirect', caught: false, callbackHost: '127.0.0.1:3128' });
+      const portal = new URL(start.url);
+      expect(portal.origin).toBe('https://app.kiro.dev');
+      const paste = await hub.api(`/api/subscriptions/signin/${start.state}/callback`, { method: 'POST', json: { url: `127.0.0.1:3128/oauth/callback?code=fake&state=${portal.searchParams.get('state')}&login_option=google` } });
+      expect(paste.status).toBe(200);
+      const finished = await until(async () => {
+        const status = await hub.api(`/api/subscriptions/signin/${start.state}`).then((r) => r.json());
+        return status.status !== 'wait' && status;
+      }, 5000, 'external Kiro social login');
+      expect(finished).toMatchObject({ status: 'ok', account: { provider: 'kiro4cpa', label: 'kiro-google@example.test' } });
+      const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(calls.some((c) => c.path === 'plugin-install')).toBe(false);
+      expect(readFileSync(join(ext.dir, 'config.yaml'), 'utf8')).toBe(config);
+    } finally { await hub.stop(); ext.stop(); }
+  });
+
   test('off by default: nothing runs and the existing provider is untouched', async () => {
     const hub = startHub();
     try {
@@ -1136,12 +1168,24 @@ describe('external: one the owner already runs', () => {
   });
 });
 
+/** Public checksum preflight uses the real pins; all other requests stay local. */
+const pluginFetch = (async (input: URL | string | Request, init?: RequestInit) => {
+  const target = new URL(input instanceof Request ? input.url : String(input));
+  const reviewed = SUBSCRIPTION_PLUGINS.kiro4cpa;
+  if (target.href === `${reviewed.repository}/releases/download/v${reviewed.version}/checksums.txt`) {
+    return new Response(Object.entries(reviewed.assets!).map(([name, pin]) => `${pin.sha256}  ${name}`).join('\n') + '\n');
+  }
+  if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1') throw new Error(`Unexpected non-fixture fetch: ${target.origin}${target.pathname}`);
+  return fetch(input, init);
+}) as typeof fetch;
+
 describe('plugin managers with deterministic credentials', () => {
   test('kiro4cpa-social: sign in to Kiro with Google by pasting the 127.0.0.1:3128 address', async () => {
     const rel = releaseServer();
     const pin = await publish(rel, { version: '8.0.32' });
-    const fake = fakeSpawner(() => ({}));
-    const hub = startHub({ cliproxy: { spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
+    const log = join(scratch, 'kiro-social-manager.jsonl');
+    const fake = fakeSpawner(() => ({ FAKE_CPA_MGMT_LOG: log }));
+    const hub = startHub({ cliproxy: { fetch: pluginFetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
     const get = () => hub.api('/api/subscriptions').then((r) => r.json());
     try {
       expect((await get()).providers.find((p: any) => p.id === 'kiro4cpa-social')).toMatchObject({ name: 'Kiro', plan: 'Kiro with a Google or GitHub login, through a CLIProxyAPI plugin', flow: 'redirect', more: true });
@@ -1177,6 +1221,8 @@ describe('plugin managers with deterministic credentials', () => {
       expect(hub.engine.config.get().providers.cliproxy.models).not.toContain('gemini-4-argon');
       const audit = hub.engine.repos.audit.list({ limit: 20 });
       expect(audit.find((a) => a.action === 'subscriptions.signin')?.detail).toBe('Kiro kiro-google@example.test');
+      const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(calls.filter((c) => c.path === 'plugin-install')).toEqual([{ path: 'plugin-install', id: 'kiro4cpa', source: 'official', body: { version: '1.0.11' } }]);
     } finally {
       await hub.stop();
       rel.stop();
@@ -1188,7 +1234,7 @@ describe('plugin managers with deterministic credentials', () => {
     const pin = await publish(rel, { version: '8.0.32' });
     const log = join(scratch, `${provider}-manager.jsonl`);
     const fake = fakeSpawner(() => ({ FAKE_CPA_DEVICE_MS: '40', FAKE_CPA_MGMT_LOG: log }));
-    const hub = startHub({ cliproxy: { spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
+    const hub = startHub({ cliproxy: { fetch: pluginFetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
     const get = (token = OWNER) => hub.api('/api/subscriptions', { token }).then((r) => r.json());
     const put = (token: string) => hub.api('/api/subscriptions', { token, method: 'PUT', json: { mode: 'builtin' } });
     try {
@@ -1252,7 +1298,7 @@ describe('plugin managers with deterministic credentials', () => {
       await until(() => plans.entry(alice.id)?.config.models?.includes(model) && plans.entry(bob.id)?.config.models?.includes(otherModel), 5000, 'restored plugin routing');
       const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(calls.filter((c) => c.path === 'plugin-install')).toHaveLength(3);
-      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: 'official', body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.5' } });
+      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: 'official', body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.11' } });
     } finally { await hub.stop(); rel.stop(); }
   }, 40_000);
 
