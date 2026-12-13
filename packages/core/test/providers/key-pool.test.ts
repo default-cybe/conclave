@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigStore } from '../../src/config';
-import { memoryMeta } from '../../src/providers/key-pool';
-import { PooledProvider } from '../../src/providers/pooled';
+import { KeyListError, memoryMeta } from '../../src/providers/key-pool';
+import { editProviderKeys, PooledProvider, providerKeyDtos } from '../../src/providers/pooled';
 import { ProviderRegistry } from '../../src/providers/registry';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../../src/providers/types';
 
@@ -114,6 +114,21 @@ describe('provider key pool', () => {
   test('one key: the provider is the plain one, as before', () => {
     config.setSecret('providers', 'acme#2', undefined);
     expect(registry().get('acme')).not.toBeInstanceOf(PooledProvider);
+  });
+});
+
+describe('Settings edits of provider keys', () => {
+  test('add with a label, reorder, remove all; the list shows only the last 4 characters', () => {
+    const r = new ProviderRegistry(config, { keyMeta: memoryMeta() });
+    editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { key: 'sk-test-key-four-dddd', add: true, label: 'card 2' });
+    editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { order: [3, 0, 1, 2] });
+    const dtos = providerKeyDtos(r.keyPool(), 'acme');
+    expect(dtos[0]).toEqual({ label: 'card 2', last4: 'dddd', status: 'working' });
+    expect(JSON.stringify(dtos)).not.toContain('sk-test');
+    expect(config.storedKey('acme')).toBe('sk-test-key-four-dddd');
+    expect(() => editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { key: 'has space', add: true })).toThrow(KeyListError);
+    editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { key: null });
+    expect(config.secretNames().providers.filter((n) => n.startsWith('acme'))).toEqual([]);
   });
 });
 
