@@ -16,6 +16,7 @@ Thanks for your interest. Conclave is a small project run by one person, so keep
 
    For the Rust daemon or desktop app, also run `cargo test` in `packages/daemon-rs` or `packages/desktop/src-tauri`. For the Android app, run `./gradlew test` in `packages/android`.
 4. Keep one change per pull request. Add or update tests for behavior you change.
+   A feature should look and work the same on every app: web and desktop (`packages/web`), Android (`packages/android`) and iPad (`packages/ios`). If a pull request leaves one out, open an issue labelled `parity gap` that says what is missing, and link it. A feature that makes no sense on a device (arrow-key recall on a phone, for example) is noted as not applicable instead.
 5. Open a pull request that says what changed and why, and tick the CLA box in the template.
 
 Report security issues privately to the author through GitHub (default-cybe), not in a public issue.
