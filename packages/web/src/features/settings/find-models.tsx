@@ -60,7 +60,7 @@ function FindModelsPanel({ onChange }: { onChange: () => void }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-fg">Find new models</p>
-          <p className="mt-1 text-[12px] text-fg-3 phone:text-[13px]">
+          <p className="mt-1 max-w-[620px] text-[12px] text-fg-3 phone:text-[13px]">
             Asks each account for its list, tests each new model with a 1-token call, and checks CLIProxyAPI on GitHub for the ones it cannot route yet. Runs by itself every 3 hours. Defaults stay unchanged.
             {d?.at ? ` Last run ${agoText(d.at, now)}, ${d.probes} test ${d.probes === 1 ? 'call' : 'calls'}.` : ''}
           </p>
