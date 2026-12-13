@@ -8,6 +8,7 @@ import { Repos } from '../../src/storage/repos';
 import { EventBus } from '../../src/util/bus';
 import { AccountsService, checkBudget, type CliproxyCredentialFacts } from '../../src/accounts/service';
 import { UsageService } from '../../src/usage/service';
+import { parseRateLimitHeaders } from '../../src/providers/errors';
 import type { EngineEventEnvelope } from '../../src/types';
 import { TestMachine } from '../acp/test-machine';
 import { IDS, fixtureHome } from '../importers/fixture-home';
@@ -379,5 +380,43 @@ describe('ACP and log usage are not counted twice', () => {
     expect(skipped.rows.map((r) => r.ts).sort()).toEqual([Date.parse('2025-10-03T12:00:02.000Z'), Date.parse('2025-10-03T12:00:03.000Z')]);
     expect(skipped.rows.every((r) => r.device === 'pc')).toBe(true);
     expect(all.rows.filter((r) => r.source === 'claude-code').every((r) => typeof r.cwd === 'string')).toBe(true);
+  });
+});
+
+describe('gatewayBlocks: what the hub parks in CLIProxyAPI (#313)', () => {
+  const models = [{ id: 'claude-opus-5-5' }, { id: 'claude-fable-5-1' }, { id: 'claude-haiku-5-5' }];
+  const blocks = (extra: Partial<CliproxyCredentialFacts>, t = Date.parse('2026-12-13T09:00:00Z')) => {
+    const { svc } = setup({ t });
+    svc.setCliproxy({ provider: 'cliproxy', management: true, credentials: [cred('claude-a.json', { models, ...extra })] });
+    svc.noteLimit('cliproxy', 'claude-opus-5-5', { resetAt: t + 4 * H });
+    return svc.gatewayBlocks();
+  };
+
+  test("repeated short 429s do not park: CLIProxyAPI's quota cooldown, a per-minute window and a far unified reset are not a full usage window", () => {
+    const t = Date.parse('2026-12-13T09:00:00Z');
+    const signals = parseRateLimitHeaders('claude', {
+      'retry-after': '60',
+      'anthropic-ratelimit-unified-status': 'rejected',
+      'anthropic-ratelimit-unified-reset': String(Math.floor(t / 1000) + 4 * 3600),
+      'anthropic-ratelimit-unified-5h-utilization': '0.4',
+      'anthropic-ratelimit-unified-5h-reset': String(Math.floor(t / 1000) + 4 * 3600),
+      'anthropic-ratelimit-requests-limit': '50',
+      'anthropic-ratelimit-requests-remaining': '0',
+      'anthropic-ratelimit-requests-reset': new Date(t + 30 * 60_000).toISOString(),
+    }, t);
+    expect(blocks({ windows: signals, cooldowns: [{ reason: 'quota', until: t + 4 * H }] }, t).size).toBe(0);
+  });
+
+  test('a real 5h or 7d limit parks the plan until its reset', () => {
+    const t = Date.parse('2026-12-13T09:00:00Z');
+    expect(blocks({ windows: [{ name: '5h', usedPercent: 100, resetsAt: t + 2 * H, source: 'oauth' }] }, t).get('claude-a.json')).toBe(t + 2 * H);
+    expect(blocks({ windows: [{ name: '7d', usedPercent: 100, resetsAt: t + 30 * H, source: 'headers' }] }, t).get('claude-a.json')).toBe(t + 30 * H);
+  });
+
+  test('a full window on one model family (7d fable) does not park the plan', () => {
+    const t = Date.parse('2026-12-13T09:00:00Z');
+    // the other models only cool down in CLIProxyAPI after short 429s
+    const cooldowns = ['claude-opus-5-5', 'claude-haiku-5-5'].map((model) => ({ model, reason: 'quota', until: t + 3 * H }));
+    expect(blocks({ windows: [{ name: '7d fable', usedPercent: 100, resetsAt: t + 30 * H, source: 'oauth' }], cooldowns }, t).size).toBe(0);
   });
 });

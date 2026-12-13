@@ -13,6 +13,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Several API keys per provider (Anthropic, OpenAI, Google, Z.ai, OpenAI-compatible and others). Add, label, reorder and remove them under Settings > Providers, which shows only each key's last 4 characters and its state. A request moves to the next key when one is refused (401), rate limited (429) or out of credit (402), but never after any output was shown. Members keep their own keys. Web search and providers now share one key pool. Android lists them too. A refused key is tried again after an hour, or at once with Try again.
 
+### Changed
+
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan whose 5 hour, weekly or monthly limit is full for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Short per-minute limits never turn a plan off. Plans you paused stay paused, also when you pause one while the hub is updating CLIProxyAPI. Short per-minute limits are left to CLIProxyAPI's own retries (waiting up to 90 seconds); the hub no longer clears its cooldowns and tries once more only, after the wait the limit asked for.
+
 ## [0.4.130] - 2026-12-13
 
 - Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan's usage read shows a full window for 2 hours or more, with a notice and an audit line each time; the owner can turn that off ("Use saved ChatGPT resets automatically"). A use with no clear answer is sent again unchanged (same redeem id and reset), so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.

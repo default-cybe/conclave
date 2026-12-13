@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { MemberPlanEntry, MemberPlans } from '../../src/people/plans';
 import { startTestEngine, type TestEngine } from '../engine/harness';
+import { shortLimitTiming } from '../../src/session/stream';
 
 let t: TestEngine;
 let entry: MemberPlanEntry | undefined;
@@ -17,6 +18,8 @@ let bobId = '';
 /** Requests to her own side to answer 529, and what to do when one does. */
 let failOwn = 0;
 let onFailOwn: (() => void) | undefined;
+/** Requests to her own side to answer a per-minute 429. */
+let shortOwn = 0;
 
 const plans: MemberPlans = {
   entry: (id) => (id === aliceId ? entry : undefined),
@@ -33,6 +36,10 @@ const changed = () => {
 beforeAll(async () => {
   t = await startTestEngine({ script: [[{ text: 'ok' }]], extraProviders: { cliproxy: ['claude-hub-5', 'claude-shared-5'] },
     route: (_body, _text, provider) => {
+      if (provider === 'alice-own' && shortOwn > 0) {
+        shortOwn--;
+        return { status: 429, type: 'rate_limit_error', error: "This request would exceed your account's rate limit. Please try again later." };
+      }
       if (provider !== 'alice-own' || failOwn <= 0) return undefined;
       failOwn--;
       onFailOwn?.();
@@ -109,6 +116,20 @@ describe("a member's own plans", () => {
     expect((await sideOf('owner', 'cliproxy/claude-shared-5')).side).toBe('cliproxy');
     expect(t.engine.access.info('owner', 'cliproxy').ownPlans).toBeUndefined();
   });
+
+  test('a per-minute 429 on her own plan: her CLIProxyAPI retried it, so the hub tries once more only', async () => {
+    const timing = { ...shortLimitTiming };
+    Object.assign(shortLimitTiming, { budgetMs: 60_000, baseMs: 50, cpaOnceMs: 100 });
+    shortOwn = 5;
+    try {
+      const r = await sideOf(aliceId, 'cliproxy/claude-own-5');
+      expect(r.sides.filter((s) => s === 'alice-own')).toHaveLength(2);
+      expect(r.text).toContain('Stopped: still rate limited');
+    } finally {
+      shortOwn = 0;
+      Object.assign(shortLimitTiming, timing);
+    }
+  }, 15_000);
 
   test('when her CLIProxyAPI stops, her calls stop too, and start again with it', async () => {
     const keep = entry;
