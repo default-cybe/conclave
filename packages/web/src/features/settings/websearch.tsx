@@ -136,7 +136,7 @@ export function KeyRows({
             <span className="ml-2 whitespace-nowrap font-mono text-[12px] text-fg-3">{k.last4 ? `\u2026${k.last4}` : 'short key'}</span>
             <span className={cn('mt-0.5 block text-[12px] leading-[1.45] phone:text-[13px]', k.status === 'working' ? 'text-ok' : k.status === 'rejected' ? 'text-fault' : 'text-warn')}>{keyStateWords(k, who)}</span>
           </span>
-          <span className="flex shrink-0 items-center gap-1 phone:ml-7">
+          <span className="flex shrink-0 items-center gap-1 phone:ml-7 phone:shrink phone:flex-wrap">
             {onTest && (
               <Button size={size} busy={busy === `test${i}` ? 'Testing' : false} onClick={() => onTest(i)}>
                 Test
