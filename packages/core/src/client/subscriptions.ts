@@ -78,6 +78,26 @@ export interface SubscriptionModelGroupDto {
   models: Array<{ id: string; ref: string; name: string; wire: 'anthropic' | 'openai'; ownedBy?: string }>;
 }
 
+/**
+ * GET /api/cliproxy/update. stable: the hub installs new stable releases
+ * itself, once trusted (releases are unsigned), 24 h after release, between
+ * 02:00 and 06:00, and not across a major version.
+ */
+export interface CpaUpdateState {
+  channel: 'stable' | 'off';
+  trusted: boolean;
+  running?: string;
+  /** A newer release than the running one. major: it needs a click. */
+  candidate?: { tag: string; publishedAt: number; url: string; major: boolean };
+  phase: 'idle' | 'verifying' | 'staged' | 'swapping' | 'watching' | 'rolledback' | 'failed';
+  /** Releases that failed here; never installed again. */
+  badTags: string[];
+  lastError?: string;
+  lastCheck?: number;
+  /** The copy before the last update is kept. */
+  canRollback: boolean;
+}
+
 export interface SubscriptionsStatus {
   mode: SubscriptionsMode;
   state: SubscriptionsState;
@@ -95,8 +115,8 @@ export interface SubscriptionsStatus {
   binary?: { path: string; version?: string; managed: boolean; verified: boolean; sha256?: string };
   /** The version this hub build installs, and where it comes from. CLIProxyAPI is a separate MIT project. */
   pinned: { version: string; repo: string; license: 'MIT' };
-  /** builtin with a managed program older than the pin: Update installs this version. */
-  update?: { version: string };
+  /** The owner's builtin CLIProxyAPI that the hub installed: its self-update. */
+  updater?: CpaUpdateState;
   /** external: where it is. The keys stay on the hub; these say whether one is saved. */
   external?: { url: string; key: boolean; managementKey: boolean };
   /** Sign-in and the accounts list work: builtin, or external with a management key that answers. */
