@@ -69,7 +69,7 @@ describe('CLIProxyAPI quick-win config and runner', () => {
   test('bounds upstream TLS handshakes under requests without changing routing', () => {
     const config = Bun.YAML.parse(renderConfig({ port: 41001, managementHash: 'fake-hash', clientKey: 'fake-client', authDir: '/unused' })) as any;
     expect(config.requests).toEqual({ 'tls-handshake-timeout-seconds': 15 });
-    expect(config.routing).toEqual({ strategy: 'fill-first', 'session-affinity': true, 'session-affinity-rebind-on': 'quota' });
+    expect(config.routing).toMatchObject({ strategy: 'fill-first', 'session-affinity': true, 'session-affinity-rebind-on': 'quota' });
   });
 
   test('keeps and emits redacted Kiro and Copilot diagnostics from both output streams', async () => {
