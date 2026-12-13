@@ -40,7 +40,6 @@
  * FAKE_CPA_LOG (append one JSON line per model call), FAKE_CPA_PLUGIN=1,
  * FAKE_CPA_MGMT_LOG (one JSON line per fields, cooldown reset and api-call).
  */
-import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -66,7 +65,7 @@ const cfg = Bun.YAML.parse(readFileSync(configPath, 'utf8')) as {
   management?: { 'secret-key'?: string; 'allow-remote'?: boolean };
   access?: { 'api-keys'?: string[] };
   oauth?: { 'auth-dir'?: string };
-  plugins?: { enabled?: boolean; 'store-sources'?: string[]; configs?: Record<string, { enabled: boolean; store?: Record<string, unknown> & { version: string } }> };
+  plugins?: { enabled?: boolean; configs?: Record<string, { enabled: boolean; store?: { version: string } }> };
 };
 const host = cfg.server?.host || '127.0.0.1';
 const port = cfg.server?.port ?? 8317;
@@ -377,84 +376,18 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
   // callbacks need no key, only a pending state (as the real one)
   if (req.method === 'POST' && (p === '/oauth/callback' || p === '/oauth-callback')) return callback(req);
   if (!(await mgmtAuthorized(req))) return json({ error: secret ? 'invalid management key' : 'management disabled' }, secret ? 401 : 404);
-  const storePath = /^\/config\/plugins\/configs\/([^/]+)\/store$/.exec(p);
-  if (api === 'v8' && (p === '/config/plugins/enabled' || p === '/config/plugins/store-sources' || storePath)) {
-    const body: unknown = ['PUT', 'PATCH'].includes(req.method) ? await req.json() : undefined;
-    const raw = readFileSync(configPath, 'utf8');
-    const current = Bun.YAML.parse(raw) as typeof cfg;
-    const etag = `"${createHash('sha256').update(raw).digest('hex')}"`;
-    const headers = { ...mgmtHeaders, etag };
-    const field = p.endsWith('/enabled') ? 'enabled' : 'store-sources';
-    const value = storePath ? current.plugins?.configs?.[storePath[1]]?.store : current.plugins?.[field];
-    if (req.method === 'GET') return value === undefined ? json({ error: 'config path not found' }, 404) : json(value, 200, headers);
-    const ifMatch = req.headers.get('if-match');
-    if (ifMatch && ifMatch !== etag) return json({ error: 'precondition_failed' }, 412, headers);
-    if (storePath) {
-      const plugin = current.plugins?.configs?.[storePath[1]];
-      if (!plugin?.store) return json({ error: 'config path not found' }, 404);
-      if (!['PUT', 'PATCH'].includes(req.method) || !body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'store object required' }, 400);
-      plugin.store = (req.method === 'PATCH' ? { ...plugin.store, ...body } : body) as typeof plugin.store;
-    } else {
-      if (field !== 'store-sources' || !['PUT', 'DELETE'].includes(req.method)) return json({ error: 'unsupported fixture config write' }, 400);
-      if (req.method === 'PUT' && (!Array.isArray(body) || !body.every((s) => typeof s === 'string'))) return json({ error: 'source list required' }, 400);
-      current.plugins ??= {};
-      if (req.method === 'DELETE') delete current.plugins['store-sources'];
-      else current.plugins['store-sources'] = body as string[];
-    }
-    writeFileSync(configPath, Bun.YAML.stringify(current));
-    cfg.plugins = current.plugins;
-    logMgmt({ path: storePath ? 'plugin-provenance' : 'plugin-sources', id: storePath?.[1], method: req.method, patch: storePath && req.method === 'PATCH' ? body : undefined, before: value, after: storePath ? current.plugins?.configs?.[storePath[1]]?.store : current.plugins?.['store-sources'], if_match: ifMatch, etag });
-    return json({ status: 'ok' }, 200, { ...mgmtHeaders, etag: `"${createHash('sha256').update(readFileSync(configPath)).digest('hex')}"` });
-  }
-  if (p === '/plugin-store' && req.method === 'GET') return json({ sources: [{ id: 'official', url: STORE_SOURCE }], plugins: STORE.map((s) => {
-    const store = pluginConfigs()[s.id]?.store;
-    return { ...s, source_id: 'official', source_url: STORE_SOURCE, installed: !!pluginConfigs()[s.id], configured: !!pluginConfigs()[s.id], installed_source_id: store?.['source-id'], install_source_status: store ? store['source-id'] === 'official' && store['source-url'] === STORE_SOURCE ? 'matched' : 'different' : '' };
-  }) }, 200, mgmtHeaders);
+  if (p === '/plugin-store' && req.method === 'GET') return json({ sources: [{ id: 'official', url: STORE_SOURCE }], plugins: STORE.map((s) => ({ ...s, source_id: 'official', source_url: STORE_SOURCE, installed: !!pluginConfigs()[s.id], configured: !!pluginConfigs()[s.id] })) }, 200, mgmtHeaders);
   const install = /^\/plugin-store\/([^/]+)\/install$/.exec(p);
   if (install && req.method === 'POST') {
     const entry = STORE.find((s) => s.id === install[1]);
     const body = await req.json() as { version?: string };
-    const source = url.searchParams.get('source');
-    logMgmt({ path: 'plugin-install', id: install[1], source, body });
-    if (!entry) return json({ error: 'unknown plugin' }, 400);
-    const previous = pluginConfigs()[entry.id]?.store;
-    if (previous && previous['source-id'] !== source) return json({ error: 'plugin_store_source_conflict' }, 409);
-    if (source === 'official' && previous?.['source-url'] && previous['source-url'] !== STORE_SOURCE) return json({ error: 'plugin_store_installed_source_unknown' }, 409);
-    if (body.version !== entry.version) return json({ error: 'unreviewed install' }, 400);
-    let sourceUrl = STORE_SOURCE;
-    let manifest: Record<string, unknown> & { version: string } = { id: entry.id, version: entry.version, repository: entry.repository, 'source-id': source, 'source-url': sourceUrl, 'source-name': 'Official' };
-    if (source !== 'official') {
-      const configured = cfg.plugins?.['store-sources']?.find((s) => `source-${createHash('sha256').update(s).digest('hex').slice(0, 12)}` === source);
-      if (!configured) return json({ error: 'source not configured' }, 400);
-      sourceUrl = configured;
-      const localGet = async (target: string) => {
-        const u = new URL(target);
-        if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1') throw new Error('the fake installer fetches only local fixtures');
-        const response = await fetch(u, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-        if (!response.ok) throw new Error(`fixture download HTTP ${response.status}`);
-        return response;
-      };
-      try {
-        const registry = await (await localGet(sourceUrl)).json() as { schema_version: number; plugins: Array<{ id: string; version: string; install: { type: string; artifacts: Array<{ goos: string; goarch: string; url: string; sha256: string; size: number }> } }> };
-        const plugin = registry.plugins.find((p) => p.id === entry.id && p.version === body.version);
-        const goos = process.platform === 'win32' ? 'windows' : process.platform;
-        const arch = process.arch === 'x64' ? 'amd64' : process.arch;
-        const artifact = plugin?.install.artifacts.find((a) => a.goos === goos && a.goarch === arch);
-        if (registry.schema_version !== 2 || plugin?.install.type !== 'direct' || !artifact) throw new Error('invalid direct registry');
-        const data = Buffer.from(await (await localGet(artifact.url)).arrayBuffer());
-        const digest = createHash('sha256').update(data).digest('hex');
-        if (data.length !== artifact.size || digest !== artifact.sha256) throw new Error('fixture artifact verification failed');
-        manifest = { 'schema-version': 2, ...plugin, version: entry.version, 'source-id': source, 'source-url': sourceUrl, 'source-name': sourceUrl };
-        logMgmt({ path: 'plugin-artifact', id: entry.id, source_url: sourceUrl, artifact_url: artifact.url, sha256: digest, size: data.length });
-      } catch (err) {
-        return json({ error: (err as Error).message }, 400);
-      }
-    } else if (entry.id === 'kiro4cpa') return json({ error: 'the Kiro fixture requires a verified direct artifact' }, 400);
+    logMgmt({ path: 'plugin-install', id: install[1], source: url.searchParams.get('source'), body });
+    if (!entry || body.version !== entry.version || url.searchParams.get('source') !== 'official') return json({ error: 'unreviewed install' }, 400);
     cfg.plugins ??= { enabled: true };
     cfg.plugins.configs ??= {};
-    cfg.plugins.configs[entry.id] = { ...cfg.plugins.configs[entry.id], enabled: true, store: manifest };
+    cfg.plugins.configs[entry.id] = { enabled: true, store: { version: entry.version } };
     writeFileSync(configPath, Bun.YAML.stringify(cfg));
-    return json({ status: 'installed', id: entry.id, version: entry.version, source_id: source, source_url: sourceUrl, restart_required: false, ...(process.env.FAKE_CPA_INSTALL_RESPONSE ? JSON.parse(process.env.FAKE_CPA_INSTALL_RESPONSE) : {}) }, 200, mgmtHeaders);
+    return json({ status: 'installed', id: entry.id, version: entry.version, source_id: 'official', source_url: STORE_SOURCE, restart_required: false, ...(process.env.FAKE_CPA_INSTALL_RESPONSE ? JSON.parse(process.env.FAKE_CPA_INSTALL_RESPONSE) : {}) }, 200, mgmtHeaders);
   }
   const kiro = /^\/plugins\/kiro4cpa\/login\/(device|social\/start|social\/complete)$/.exec(p);
   if (kiro && api === 'v0' && req.method === 'POST') return kiroLogin(kiro[1], (await req.json().catch(() => ({}))) as Record<string, string>);

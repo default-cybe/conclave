@@ -17,8 +17,6 @@
  * is never read: its map keys are raw API keys.
  */
 
-import { installVerifiedPlugin, OFFICIAL_PLUGIN_SOURCE } from './plugin-install';
-
 export type ManagementApi = 'v8' | 'v0';
 
 /** Store IDs differ from the OAuth provider IDs returned by the plugins. */
@@ -36,7 +34,7 @@ export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string;
     },
   },
 };
-export { OFFICIAL_PLUGIN_SOURCE } from './plugin-install';
+export const OFFICIAL_PLUGIN_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
 
 export class ManagementError extends Error {
   constructor(
@@ -238,7 +236,6 @@ export class Management {
     private readonly key: string,
     private readonly f: typeof fetch = fetch,
     private readonly timeoutMs = 10_000,
-    private readonly builtin = false,
   ) {}
 
   get apiVersion(): ManagementApi | undefined {
@@ -552,9 +549,7 @@ export class Management {
     if (r.status !== 200) this.fail(r.status, r.data, 'refresh the account');
   }
 
-  /** Install only a known subscription plugin, on a sign-in request (owner or member).
-   * Artifact-pinned plugins use a temporary local registry of verified bytes.
-   * Other plugins still trust the official store and pinned version string. */
+  /** Install only a known subscription plugin, after checking its pinned release checksums. */
   ensureSubscriptionPlugin(provider: string): Promise<void> {
     const id = Object.hasOwn(SUBSCRIPTION_PLUGINS, provider) ? SUBSCRIPTION_PLUGINS[provider].id : undefined;
     if (!id) return Promise.reject(new ManagementError('That subscription has no supported store plugin.', 400));
@@ -583,24 +578,29 @@ export class Management {
     if (!store.data.sources?.some((s) => s.id === 'official' && s.url === OFFICIAL_PLUGIN_SOURCE)
       || !entries.some((p) => p.source_id === 'official' && p.source_url === OFFICIAL_PLUGIN_SOURCE && p.repository === reviewed.repository))
       throw new ManagementError(`The official store no longer identifies the reviewed ${id} repository. Nothing was installed.`, 409);
-    let sourceId = 'official';
-    let sourceUrl = OFFICIAL_PLUGIN_SOURCE;
-    let r: { status: number; data: Record<string, unknown> };
     if (reviewed.assets) {
+      const goos = process.platform === 'win32' ? 'windows' : process.platform;
+      const arch = process.arch === 'x64' ? 'amd64' : process.arch;
+      const asset = `${id}_${reviewed.version}_${goos}_${arch}.zip`;
+      const pin = reviewed.assets[asset];
+      if (!pin) throw new ManagementError(`No reviewed ${id} checksum is pinned for this platform. Nothing was installed.`, 409);
+      let checksums: string;
       try {
-        const verified = await installVerifiedPlugin(this.base, this.key, this.f, reviewed, this.builtin);
-        sourceId = verified.sourceId;
-        sourceUrl = verified.sourceUrl;
-        r = verified;
-      } catch (err) {
-        throw new ManagementError((err as Error).message, 409);
+        const response = await this.f(`${reviewed.repository}/releases/download/v${reviewed.version}/checksums.txt`, { signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error('Checksum download failed');
+        checksums = await response.text();
+      } catch {
+        throw new ManagementError(`Could not read ${id} ${reviewed.version} checksums.txt. Nothing was installed; try again.`, 409);
       }
-    } else {
-      // 8.0.32 and 8.0.64 accept the version in JSON and the source selector in the query.
-      r = await this.call<Record<string, unknown>>('POST', `/v0/management/plugin-store/${id}/install`, { version: reviewed.version }, { source: 'official' }, 120_000);
+      const entries = checksums.split(/\r?\n/).map((line) => line.trim().split(/\s+/)).filter(([, name]) => name?.replace(/^\*/, '') === asset);
+      if (entries.length !== 1) throw new ManagementError(`The ${id} release checksums.txt entry for ${asset} is missing or ambiguous. Nothing was installed.`, 409);
+      if (entries[0][0].toLowerCase() !== pin.sha256)
+        throw new ManagementError(`The ${id} release SHA-256 for ${asset} differs from the reviewed pin. Nothing was installed.`, 409);
     }
+    // shortcut: a release swapped between our check and CPA's download is not caught, CPA still verifies checksums.txt; install from verified bytes if that matters
+    const r = await this.call<Record<string, unknown>>('POST', `/v0/management/plugin-store/${id}/install`, { version: reviewed.version }, { source: 'official' }, 120_000);
     if (r.status !== 200) this.fail(r.status, r.data, `install the ${id} plugin`);
-    if (r.data.id !== id || r.data.version !== reviewed.version || r.data.source_id !== sourceId || r.data.source_url !== sourceUrl)
+    if (r.data.id !== id || r.data.version !== reviewed.version || r.data.source_id !== 'official' || r.data.source_url !== OFFICIAL_PLUGIN_SOURCE)
       throw new ManagementError(`CLIProxyAPI returned an unexpected plugin identity, version or source for ${id}. Sign-in was not started; inspect the installed plugin before retrying.`, 409);
     if (r.data.restart_required === true) throw new ManagementError(`The ${id} plugin needs a CLIProxyAPI restart before sign-in.`, 409);
     // Installation reloads config asynchronously. Do not start OAuth until

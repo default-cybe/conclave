@@ -13,7 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ChatGPT plan model lists use the current stable Codex CLI version, cached for a day with an offline fallback. Failed version lookups retry after an hour. Failed model reads now show on the account card without dropping the last good list.
 - Requests known to route to Kiro stop after a minute without a first token or 90 seconds of later silence. Normal same-provider retries still work after output, but failover does not. Mixed Claude routes keep their normal deadlines. Stopping a request cancels its timer without failing over. Lifecycle logs show timing without prompts or tokens.
-- Built-in Kiro sign-in installs plugin 1.0.11 only after checking its archive size and SHA-256, then serves those exact bytes to the installer. External servers require a manually verified plugin. Kiro and Copilot plugin log lines now reach the hub as warnings with tokens, client secrets and email addresses removed, including escaped JSON messages. Managed CLIProxyAPI connections stop waiting for a TLS handshake after 15 seconds.
+- Kiro sign-in installs plugin 1.0.11 only after its published checksum matches the reviewed platform pin. CLIProxyAPI handles the normal download and verifies checksums.txt itself; a release replaced between these checks is not caught. Kiro and Copilot plugin log lines now reach the hub as warnings with tokens, client secrets and email addresses removed, including escaped JSON messages. Managed CLIProxyAPI connections stop waiting for a TLS handshake after 15 seconds.
 
 ## [0.4.124] - 2026-12-10
 

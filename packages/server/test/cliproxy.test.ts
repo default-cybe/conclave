@@ -12,7 +12,7 @@ import type { SubscriptionsStatus } from '@conclave/core/client/index.ts';
 import { ProviderRegistry } from '@conclave/core/providers/registry.ts';
 import { CliproxyManager, cleanRoot, pastedCallback } from '../src/cliproxy';
 import { cliproxyEnv, cliproxyFiles, renderConfig, writeConfig } from '../src/cliproxy/config';
-import { Management, OFFICIAL_PLUGIN_SOURCE, SUBSCRIPTION_PLUGINS } from '../src/cliproxy/management';
+import { Management, SUBSCRIPTION_PLUGINS } from '../src/cliproxy/management';
 import { ReleaseError, assetFor, compareVersions, installRelease, newestPin, parseChecksums, parseVersion, pinFor, pluginHostProblem, ensureManagedBinary, type Pin } from '../src/cliproxy/release';
 import { isProblem, message, scrub, type CliProcess, type CliSpawner } from '../src/cliproxy/runner';
 import { PidFile, processMatches } from '../src/remote/pids';
@@ -1044,23 +1044,6 @@ function startExternal(opts: { v0?: boolean; plugin?: boolean; kiro?: boolean; m
 }
 
 describe('external: one the owner already runs', () => {
-  test('Kiro auto-install refuses an external CPA with actionable instructions and no mutations', async () => {
-    const log = join(scratch, 'external-kiro-refused.jsonl');
-    const ext = startExternal({ managementLog: log });
-    try {
-      await until(() => fetch(`${ext.url}/healthz`).then((r) => r.ok, () => false), 5000, 'the external one');
-      const before = readFileSync(join(ext.dir, 'config.yaml'), 'utf8');
-      const localOnly = (async (input: URL | string | Request, init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : String(input));
-        expect(url.origin).toBe(ext.url);
-        return fetch(input, init);
-      }) as typeof fetch;
-      await expect(new Management(ext.url, 'ext-mgmt-key', localOnly).ensureSubscriptionPlugin('kiro4cpa')).rejects.toThrow(/local built-in CLIProxyAPI.*install and verify the plugin yourself on the external server/);
-      expect(readFileSync(join(ext.dir, 'config.yaml'), 'utf8')).toBe(before);
-      expect(existsSync(log)).toBe(false);
-    } finally { ext.stop(); }
-  });
-
   test('preinstalled external Kiro keeps the social login flow without any automatic installation', async () => {
     const log = join(scratch, 'external-kiro-social.jsonl');
     const ext = startExternal({ kiro: true, managementLog: log });
@@ -1083,38 +1066,9 @@ describe('external: one the owner already runs', () => {
       }, 5000, 'external Kiro social login');
       expect(finished).toMatchObject({ status: 'ok', account: { provider: 'kiro4cpa', label: 'kiro-google@example.test' } });
       const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-      expect(calls.some((c) => ['plugin-install', 'plugin-artifact', 'plugin-sources'].includes(c.path))).toBe(false);
+      expect(calls.some((c) => c.path === 'plugin-install')).toBe(false);
       expect(readFileSync(join(ext.dir, 'config.yaml'), 'utf8')).toBe(config);
     } finally { await hub.stop(); ext.stop(); }
-  });
-
-  test('fake source configuration uses on-disk ETags and preserves unrelated fields through add/remove', async () => {
-    const ext = startExternal({ kiro: true });
-    const path = '/v8/management/config/plugins/store-sources';
-    const sources = ['https://owner.example/registry.json', 'http://127.0.0.1:12345/reviewed.json'];
-    const request = (method: string, target: string, etag?: string, body?: unknown) => fetch(ext.url + target, {
-      method, headers: { authorization: 'Bearer ext-mgmt-key', 'content-type': 'application/json', ...(etag ? { 'if-match': etag } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    try {
-      await until(() => fetch(`${ext.url}/healthz`).then((r) => r.ok, () => false), 5000, 'the external one');
-      const before = Bun.YAML.parse(readFileSync(join(ext.dir, 'config.yaml'), 'utf8')) as any;
-      const snapshot = await request('GET', '/v8/management/config/plugins/enabled');
-      const originalEtag = snapshot.headers.get('etag')!;
-      expect(originalEtag).toMatch(/^"[a-f0-9]{64}"$/);
-      expect((await request('GET', path)).status).toBe(404);
-      expect((await request('PUT', path, originalEtag, sources)).status).toBe(200);
-      const updated = await request('GET', path);
-      expect(await updated.json()).toEqual(sources);
-      const updatedEtag = updated.headers.get('etag')!;
-      expect(updatedEtag).not.toBe(originalEtag);
-      expect((await request('PUT', path, originalEtag, ['https://wrong.example/registry.json'])).status).toBe(412);
-      expect((await request('DELETE', path, originalEtag)).status).toBe(412);
-      expect(await (await request('GET', path)).json()).toEqual(sources);
-      expect((await request('DELETE', path, updatedEtag)).status).toBe(200);
-      expect((await request('GET', path)).status).toBe(404);
-      expect(Bun.YAML.parse(readFileSync(join(ext.dir, 'config.yaml'), 'utf8'))).toEqual(before);
-    } finally { ext.stop(); }
   });
 
   test('off by default: nothing runs and the existing provider is untouched', async () => {
@@ -1214,36 +1168,24 @@ describe('external: one the owner already runs', () => {
   });
 });
 
-/** Only fixture bytes are pinned here; production pins are restored even on test failure. */
-async function withReviewedKiroFixture(run: (fixture: { fetch: typeof fetch; size: number; sha256: string; downloads: string[] }) => Promise<void>) {
-  const original = SUBSCRIPTION_PLUGINS.kiro4cpa;
-  const bytes = Buffer.from('deterministic fake Kiro plugin archive');
-  const goos = process.platform === 'win32' ? 'windows' : process.platform;
-  const arch = process.arch === 'x64' ? 'amd64' : process.arch;
-  const name = `kiro4cpa_${original.version}_${goos}_${arch}.zip`;
-  const url = `${original.repository}/releases/download/v${original.version}/${name}`;
-  const fixture = { size: bytes.length, sha256: sha(bytes), downloads: [] as string[] };
-  const f = (async (input: URL | string | Request, init?: RequestInit) => {
-    const target = new URL(input instanceof Request ? input.url : String(input));
-    if (target.href === url) {
-      expect(new Headers(init?.headers).has('authorization')).toBe(false);
-      fixture.downloads.push(target.href);
-      return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
-    }
-    if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1') throw new Error(`Unexpected non-fixture fetch: ${target.origin}${target.pathname}`);
-    return fetch(input, init);
-  }) as typeof fetch;
-  SUBSCRIPTION_PLUGINS.kiro4cpa = { ...original, assets: { [name]: { sha256: fixture.sha256, size: fixture.size } } };
-  try { await run({ ...fixture, fetch: f }); } finally { SUBSCRIPTION_PLUGINS.kiro4cpa = original; }
-}
+/** Public checksum preflight uses the real pins; all other requests stay local. */
+const pluginFetch = (async (input: URL | string | Request, init?: RequestInit) => {
+  const target = new URL(input instanceof Request ? input.url : String(input));
+  const reviewed = SUBSCRIPTION_PLUGINS.kiro4cpa;
+  if (target.href === `${reviewed.repository}/releases/download/v${reviewed.version}/checksums.txt`) {
+    return new Response(Object.entries(reviewed.assets!).map(([name, pin]) => `${pin.sha256}  ${name}`).join('\n') + '\n');
+  }
+  if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1') throw new Error(`Unexpected non-fixture fetch: ${target.origin}${target.pathname}`);
+  return fetch(input, init);
+}) as typeof fetch;
 
 describe('plugin managers with deterministic credentials', () => {
-  test('kiro4cpa-social: sign in to Kiro with Google by pasting the 127.0.0.1:3128 address', async () => withReviewedKiroFixture(async (plugin) => {
+  test('kiro4cpa-social: sign in to Kiro with Google by pasting the 127.0.0.1:3128 address', async () => {
     const rel = releaseServer();
     const pin = await publish(rel, { version: '8.0.32' });
     const log = join(scratch, 'kiro-social-manager.jsonl');
     const fake = fakeSpawner(() => ({ FAKE_CPA_MGMT_LOG: log }));
-    const hub = startHub({ cliproxy: { fetch: plugin.fetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
+    const hub = startHub({ cliproxy: { fetch: pluginFetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
     const get = () => hub.api('/api/subscriptions').then((r) => r.json());
     try {
       expect((await get()).providers.find((p: any) => p.id === 'kiro4cpa-social')).toMatchObject({ name: 'Kiro', plan: 'Kiro with a Google or GitHub login, through a CLIProxyAPI plugin', flow: 'redirect', more: true });
@@ -1280,29 +1222,19 @@ describe('plugin managers with deterministic credentials', () => {
       const audit = hub.engine.repos.audit.list({ limit: 20 });
       expect(audit.find((a) => a.action === 'subscriptions.signin')?.detail).toBe('Kiro kiro-google@example.test');
       const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-      expect(calls.filter((c) => c.path === 'plugin-artifact')).toMatchObject([{ id: 'kiro4cpa', sha256: plugin.sha256, size: plugin.size }]);
-      expect(plugin.downloads).toHaveLength(1);
-      const config = Bun.YAML.parse(readFileSync(join(hub.engine.home, 'cliproxy', 'config.yaml'), 'utf8')) as any;
-      expect(config.plugins['store-sources']).toBeUndefined();
-      expect(config.plugins.configs.kiro4cpa.store).toMatchObject({ id: 'kiro4cpa', version: '1.0.11', 'source-id': 'official', 'source-url': OFFICIAL_PLUGIN_SOURCE, 'source-name': 'Official' });
-      const provenance = calls.filter((c) => c.path === 'plugin-provenance');
-      expect(provenance).toHaveLength(1);
-      expect(provenance[0].if_match).toBe(provenance[0].etag);
-      expect(provenance[0].method).toBe('PATCH');
-      expect(provenance[0].patch).toEqual({ 'source-id': 'official', 'source-url': OFFICIAL_PLUGIN_SOURCE, 'source-name': 'Official' });
-      expect(provenance[0].after).toEqual({ ...provenance[0].before, ...provenance[0].patch });
+      expect(calls.filter((c) => c.path === 'plugin-install')).toEqual([{ path: 'plugin-install', id: 'kiro4cpa', source: 'official', body: { version: '1.0.11' } }]);
     } finally {
       await hub.stop();
       rel.stop();
     }
-  }), 30_000);
+  }, 30_000);
 
-  for (const provider of ['copilot', 'kiro4cpa']) test(`${provider}: fresh sign-ins refresh routing, survive restart and stay isolated`, async () => withReviewedKiroFixture(async (plugin) => {
+  for (const provider of ['copilot', 'kiro4cpa']) test(`${provider}: fresh sign-ins refresh routing, survive restart and stay isolated`, async () => {
     const rel = releaseServer();
     const pin = await publish(rel, { version: '8.0.32' });
     const log = join(scratch, `${provider}-manager.jsonl`);
     const fake = fakeSpawner(() => ({ FAKE_CPA_DEVICE_MS: '40', FAKE_CPA_MGMT_LOG: log }));
-    const hub = startHub({ cliproxy: { fetch: plugin.fetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
+    const hub = startHub({ cliproxy: { fetch: pluginFetch, spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', backoffMs: [20], catalogUrls: [] } });
     const get = (token = OWNER) => hub.api('/api/subscriptions', { token }).then((r) => r.json());
     const put = (token: string) => hub.api('/api/subscriptions', { token, method: 'PUT', json: { mode: 'builtin' } });
     try {
@@ -1354,10 +1286,6 @@ describe('plugin managers with deterministic credentials', () => {
       const folders = [join(hub.engine.home, 'cliproxy'), ...members.map((m) => join(hub.engine.home, 'accounts', m.id, 'cliproxy'))];
       const configs = folders.map((d) => Bun.YAML.parse(readFileSync(join(d, 'config.yaml'), 'utf8')) as any);
       expect(configs[0].oauth['auth-dir']).not.toBe(configs[1].oauth['auth-dir']);
-      for (const config of configs) {
-        expect(config.plugins['store-sources']).toBeUndefined();
-        for (const plugin of Object.values(config.plugins.configs) as any[]) expect(plugin.store).toMatchObject({ 'source-id': 'official', 'source-url': OFFICIAL_PLUGIN_SOURCE, 'source-name': 'Official' });
-      }
       for (const [i, folder] of folders.entries()) {
         const old = Number(readFileSync(join(folder, 'pids'), 'utf8').trim().split('\n')[0]);
         process.kill(old, 'SIGKILL');
@@ -1370,29 +1298,9 @@ describe('plugin managers with deterministic credentials', () => {
       await until(() => plans.entry(alice.id)?.config.models?.includes(model) && plans.entry(bob.id)?.config.models?.includes(otherModel), 5000, 'restored plugin routing');
       const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(calls.filter((c) => c.path === 'plugin-install')).toHaveLength(3);
-      const kiroInstalls = calls.filter((c) => c.path === 'plugin-install' && c.id === 'kiro4cpa');
-      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: c.id === 'github-copilot' ? 'official' : expect.stringMatching(/^source-[a-f0-9]{12}$/), body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.11' } });
-      const artifacts = calls.filter((c) => c.path === 'plugin-artifact');
-      expect(artifacts).toHaveLength(kiroInstalls.length);
-      expect(plugin.downloads).toHaveLength(kiroInstalls.length);
-      for (const artifact of artifacts) {
-        expect(artifact).toMatchObject({ id: 'kiro4cpa', size: plugin.size, sha256: plugin.sha256 });
-        expect(new URL(artifact.source_url).origin).toBe(new URL(artifact.artifact_url).origin);
-      }
-      const provenance = calls.filter((c) => c.path === 'plugin-provenance');
-      expect(provenance).toHaveLength(kiroInstalls.length);
-      for (const write of provenance) {
-        expect(write.if_match).toBe(write.etag);
-        expect(write.method).toBe('PATCH');
-        expect(write.patch).toEqual({ 'source-id': 'official', 'source-url': OFFICIAL_PLUGIN_SOURCE, 'source-name': 'Official' });
-        expect(write.after).toEqual({ ...write.before, ...write.patch });
-      }
-      const sourceWrites = calls.filter((c) => c.path === 'plugin-sources');
-      expect(sourceWrites).toHaveLength(2 * kiroInstalls.length);
-      for (const write of sourceWrites) expect(write.if_match).toBe(write.etag);
-      expect(sourceWrites.filter((c) => c.method === 'DELETE')).toHaveLength(kiroInstalls.length);
+      for (const c of calls.filter((c) => c.path === 'plugin-install')) expect(c).toMatchObject({ source: 'official', body: { version: c.id === 'github-copilot' ? '0.1.1' : '1.0.11' } });
     } finally { await hub.stop(); rel.stop(); }
-  }), 40_000);
+  }, 40_000);
 
   test('wrong returned plugin identity/version/source prevents manager OAuth', async () => {
     const rel = releaseServer();

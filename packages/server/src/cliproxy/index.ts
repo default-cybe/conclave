@@ -756,7 +756,7 @@ export class CliproxyManager {
       /* no kv */
     }
     this.root = `http://127.0.0.1:${port}`;
-    this.mgmt = new Management(this.root, keys.mgmt, this.f, undefined, true);
+    this.mgmt = new Management(this.root, keys.mgmt, this.f);
     this.mgmtNote = undefined;
     this.startedAt = Date.now();
     this.version = bin.version;
