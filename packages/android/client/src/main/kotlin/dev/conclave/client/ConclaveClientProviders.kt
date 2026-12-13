@@ -11,6 +11,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
 
 // Provider keys and plan sign-in (Settings, Providers and Subscriptions), the
 // same calls as setSecret, subscriptions ... refreshSubscriptionAccount in
@@ -29,6 +33,43 @@ suspend fun ConclaveClient.setProviderKey(provider: String, value: String?) =
             put("value", value?.let(::JsonPrimitive) ?: JsonNull)
         },
     )
+
+/** One of a provider's keys as the hub shows it (core providers/pooled.ts ProviderKeyDto): never the key, only its last 4 characters. */
+@Serializable
+data class ProviderKey(val label: String? = null, val last4: String = "", val status: String = "working", val until: Long? = null)
+
+@Serializable
+data class ProviderKeys(val keys: List<ProviderKey> = emptyList())
+
+/** The hub's keys for a provider, in the order requests use them (owner only). */
+suspend fun ConclaveClient.providerKeys(provider: String): ProviderKeys = get(p("api", "providers", provider, "keys"), ProviderKeys.serializer())
+
+private suspend fun ConclaveClient.editProviderKeys(provider: String, method: String, body: JsonObjectBuilder.() -> Unit): ProviderKeys =
+    sendJson(method, p("api", "providers", provider, "keys"), buildJsonObject(body), ProviderKeys.serializer())
+
+/** Add a key at the end, with an optional label. */
+suspend fun ConclaveClient.addProviderKey(provider: String, key: String, label: String? = null) = editProviderKeys(provider, "PUT") {
+    put("key", key)
+    put("add", true)
+    if (!label.isNullOrBlank()) put("label", label.trim())
+}
+
+/** Remove the key at [index]; the ones after it move up. */
+suspend fun ConclaveClient.removeProviderKey(provider: String, index: Int) = editProviderKeys(provider, "PUT") {
+    put("key", JsonNull)
+    put("index", index)
+}
+
+/** A new order: [order] lists every old index once. */
+suspend fun ConclaveClient.orderProviderKeys(provider: String, order: List<Int>) = editProviderKeys(provider, "PATCH") {
+    putJsonArray("order") { order.forEach { add(it) } }
+}
+
+/** Clear the key's mark so the next request tries it again. */
+suspend fun ConclaveClient.retryProviderKey(provider: String, index: Int) = editProviderKeys(provider, "PATCH") {
+    put("index", index)
+    put("retry", true)
+}
 
 /** The providers with a key saved on the hub (secrets.providers) or one from its config or environment (secrets.keyed), from GET /api/config. */
 fun providersWithKeys(secrets: JsonElement?): Set<String> {

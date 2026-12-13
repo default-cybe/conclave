@@ -113,7 +113,7 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   const keptOn = harnessesOffOnce({ config, db, kv: repos.kv });
   if (keptOn?.length) log.info(`kept on as engines, used in the last 30 days: ${keptOn.join(', ')}`);
 
-  const providers = new ProviderRegistry(config);
+  const providers = new ProviderRegistry(config, { keyMeta: repos.kv });
   providers.refreshPricing(false).catch(() => {});
 
   // the hub's own machine is the owner's alone: every call from a member's work is refused (people/guard.ts)

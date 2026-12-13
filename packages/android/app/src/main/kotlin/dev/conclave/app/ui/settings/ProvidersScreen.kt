@@ -52,6 +52,12 @@ import dev.conclave.client.model.SubscriptionsStatus
 import dev.conclave.client.providersWithKeys
 import dev.conclave.client.refreshSubscriptionAccount
 import dev.conclave.client.removeSubscriptionAccount
+import dev.conclave.client.ProviderKey
+import dev.conclave.client.addProviderKey
+import dev.conclave.client.orderProviderKeys
+import dev.conclave.client.providerKeys
+import dev.conclave.client.removeProviderKey
+import dev.conclave.client.retryProviderKey
 import dev.conclave.client.setProviderKey
 import dev.conclave.client.signInStatus
 import dev.conclave.client.startBuiltinSubscriptions
@@ -168,12 +174,54 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
         val name = Providers.name(id)
         val own = if (isOwner) id in withKeys else me?.providers?.firstOrNull { it.provider == id }?.ownKey == true
         var key by remember(id) { mutableStateOf("") }
+        var label by remember(id) { mutableStateOf("") }
+        // the owner's keys for this provider, in order (web settings/providers.tsx ProviderKeyList); a member has one key of their own
+        var keys by remember(id) { mutableStateOf<List<ProviderKey>>(emptyList()) }
+        fun edit(call: suspend (dev.conclave.client.ConclaveClient) -> dev.conclave.client.ProviderKeys) {
+            scope.launch {
+                try {
+                    keys = hub.api { call(it) }.keys
+                    load()
+                    hub.refreshCatalog()
+                } catch (e: Exception) {
+                    say("Could not save. ${errorText(e)}")
+                }
+            }
+        }
+        if (isOwner) LaunchedEffect(id) { keys = runCatching { hub.api { it.providerKeys(id) }.keys }.getOrDefault(emptyList()) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(if (isOwner) "$name API key" else "Your $name key") },
             text = {
                 Column {
-                    Text(if (own) "A key is saved. Paste a new one to replace it." else "Paste the key from the provider's console.", style = ConclaveType.meta, color = c.fg3)
+                    if (isOwner && keys.size > 1) {
+                        Text("Used in this order. A key that is refused, rate limited or out of credit is skipped until it works again.", style = ConclaveType.meta, color = c.fg3)
+                        keys.forEachIndexed { i, k ->
+                            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                Text("${i + 1}. ${Providers.keyLine(k)}", style = CodeStyle)
+                                Text(Providers.keyState(k) { Format.relative(it) }, style = ConclaveType.meta, color = if (k.status == "working") c.ok else c.fg3)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Providers.moved(keys.size, i, -1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Up") } }
+                                    Providers.moved(keys.size, i, 1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Down") } }
+                                    if (k.status != "working") TextButton(onClick = { edit { it.retryProviderKey(id, i) } }) { Text("Try again") }
+                                    TextButton(onClick = { edit { it.removeProviderKey(id, i) } }) { Text("Remove", color = c.fault) }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        when {
+                            isOwner && keys.isNotEmpty() -> "Paste another key. Requests move to it when one is refused, rate limited or out of credit."
+                            own -> "A key is saved. Paste a new one to replace it."
+                            else -> "Paste the key from the provider's console."
+                        },
+                        style = ConclaveType.meta,
+                        color = c.fg3,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    if (isOwner && keys.isNotEmpty()) {
+                        OutlinedTextField(value = label, onValueChange = { label = it.take(40) }, placeholder = { Text("Label, optional") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    }
                     OutlinedTextField(
                         value = key,
                         onValueChange = { key = it },
@@ -183,7 +231,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
-                    if (own) {
+                    if (own && keys.size <= 1) {
                         TextButton(onClick = {
                             editing = null
                             removing = id
@@ -194,7 +242,10 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
             confirmButton = {
                 TextButton(enabled = key.isNotBlank(), onClick = {
                     editing = null
-                    saveKey(id, key.trim())
+                    if (isOwner && keys.isNotEmpty()) {
+                        edit { it.addProviderKey(id, key.trim(), label) }
+                        say("Key added.")
+                    } else saveKey(id, key.trim())
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },

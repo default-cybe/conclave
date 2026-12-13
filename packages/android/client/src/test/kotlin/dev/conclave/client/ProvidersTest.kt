@@ -45,6 +45,32 @@ class ProvidersTest {
     }
 
     @Test
+    fun severalKeysListAddRemoveReorderRetry() = runBlocking {
+        val list = """{"keys":[{"label":"personal","last4":"aaaa","status":"working"},{"last4":"bbbb","status":"cooloff","until":1700000000000}]}"""
+        repeat(5) { server.enqueue(MockResponse(body = list)) }
+        val keys = client().providerKeys("openai").keys
+        assertEquals("/api/providers/openai/keys", server.takeRequest().url.encodedPath)
+        assertEquals("personal …aaaa", Providers.keyLine(keys[0]))
+        assertEquals("Rate limited, ends T", Providers.keyState(keys[1]) { "T" })
+        assertEquals("Working", Providers.keyState(keys[0]) { "T" })
+        client().addProviderKey("openai", "sk-new", "card 2")
+        server.takeRequest().let {
+            assertEquals("PUT", it.method)
+            assertEquals("""{"key":"sk-new","add":true,"label":"card 2"}""", it.body?.utf8())
+        }
+        client().removeProviderKey("openai", 1)
+        assertEquals("""{"key":null,"index":1}""", server.takeRequest().body?.utf8())
+        client().orderProviderKeys("openai", Providers.moved(2, 1, -1)!!)
+        server.takeRequest().let {
+            assertEquals("PATCH", it.method)
+            assertEquals("""{"order":[1,0]}""", it.body?.utf8())
+        }
+        client().retryProviderKey("openai", 1)
+        assertEquals("""{"index":1,"retry":true}""", server.takeRequest().body?.utf8())
+        assertEquals(null, Providers.moved(2, 0, -1))
+    }
+
+    @Test
     fun signInStartsPollsAndTakesThePastedAddress() = runBlocking {
         server.enqueue(MockResponse(body = """{"state":"st 1","provider":"claude","url":"https://claude.ai/oauth","flow":"redirect","expiresAt":1,"caught":false,"callbackHost":"localhost:54545"}"""))
         server.enqueue(MockResponse(body = """{"state":"st 1","status":"wait"}"""))

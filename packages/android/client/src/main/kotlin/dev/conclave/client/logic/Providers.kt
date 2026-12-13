@@ -61,6 +61,26 @@ object Providers {
         else -> ("Rejected" + (Regex("\\b([45]\\d\\d)\\b").find(r.detail)?.groupValues?.get(1)?.let { ", $it" } ?: "")) to false
     }
 
+    /** One saved key's line, as the web's KeyRows: "personal ...7f3a", and its state: "Rate limited, ends in 5m". */
+    fun keyLine(k: dev.conclave.client.ProviderKey): String = listOfNotNull(k.label?.ifBlank { null }, k.last4.ifBlank { null }?.let { "…$it" }).joinToString(" ").ifBlank { "Key" }
+
+    fun keyState(k: dev.conclave.client.ProviderKey, time: (Long) -> String): String {
+        val word = when (k.status) {
+            "credit" -> "Out of credit"
+            "cooloff" -> "Rate limited"
+            "rejected" -> "Rejected"
+            else -> return "Working"
+        }
+        return k.until?.let { "$word, ends ${time(it)}" } ?: word
+    }
+
+    /** The order after moving key [from] one place up (-1) or down (+1); null when it cannot move. */
+    fun moved(size: Int, from: Int, by: Int): List<Int>? {
+        val to = from + by
+        if (to !in 0 until size || from !in 0 until size) return null
+        return (0 until size).toMutableList().apply { add(to, removeAt(from)) }
+    }
+
     /** A member's provider: whose key a call uses, in words, and its line (web people.tsx accessWords). Tone: ok, warn or dim. */
     fun accessWords(p: ProviderAccess, resets: (Long) -> String): Triple<String, String, String> {
         if (p.source == "own") return Triple("Your key", "ok", "Calls use your key and your account with the provider.")
