@@ -7,6 +7,17 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Settings > Subscriptions lets the owner add a model by hand, copy a known model's capabilities, and remove it later. Save checks the model once before saving and needs CLIProxyAPI 8.0.64 or newer. Hand-added models stay in `models.extra.json` and drop out when the upstream catalog adds them.
+
+### Fixed
+
+- Catalog writes use a temporary file and atomic rename, keeping the last complete file if a write fails. CLIProxyAPI 8.0.32 and 8.0.64 do not reload a rewritten file at the same path immediately, so catalog updates keep the existing changed-path upload.
+- A broken hand-added models file no longer blocks background catalog updates. Model ids already present on any provider or plan cannot be added again.
+
 ## [0.4.125] - 2026-12-13
 
 ### Fixed

@@ -21,6 +21,7 @@ import { LoadingRows } from '@/components/ui/EmptyState';
 import { AccountRows, ExternalForm, ModelGroups, SubscriptionRows, SubscriptionsStatusLine } from '@/components/subscriptions/Subscriptions';
 import { errText, Group, SettingRow } from './parts';
 import { Meter } from './accounts';
+import { ManualModels } from './manual-models';
 
 const MODE_LABEL: Record<SubscriptionsMode, string> = {
   builtin: 'Run it on the hub',
@@ -167,6 +168,7 @@ export function SubscriptionsSection() {
         help="They show in the model picker under CLIProxyAPI. Each account is asked for its own list, so new models show without an update. Claude models use the Anthropic wire; the rest use Chat Completions."
       >
         <ModelGroups groups={status.models} />
+        <ManualModels mode={status.mode} onChange={reload} />
       </Group>
 
       <Group title="CLIProxyAPI">

@@ -454,14 +454,24 @@ export class Management {
 
   /**
    * Point CLIProxyAPI at a model catalog file (models.catalog, an absolute
-   * path), or back to its own sources with undefined. It reloads at once and
-   * registers each account's models again.
+   * path), or back to its own sources with undefined. A changed source reloads
+   * and registers accounts again; rewriting the same path does not.
    */
   async setCatalog(path: string | undefined): Promise<void> {
     const api = await this.detect();
     if (api !== 'v8') throw new ManagementError('This CLIProxyAPI cannot take a model catalog. Update it to version 8 or newer.', 404);
     const r = path ? await this.call<Record<string, unknown>>('PUT', '/v8/management/config/models/catalog', path) : await this.call<Record<string, unknown>>('DELETE', '/v8/management/config/models/catalog');
     if (r.status !== 200) this.fail(r.status, r.data, 'change its model catalog');
+  }
+
+  /** v8.0.64 auth_files_v8.go:542-648 pins the account; conductor_execution.go:2348-2351 uses 16 tokens (Codex floor). */
+  async verifyModel(name: string, model: string): Promise<boolean> {
+    if (await this.detect() !== 'v8') return false;
+    const r = await this.call<Record<string, unknown>>('POST', '/v8/management/credentials/verify', { name, model }, undefined, 30_000);
+    // A missing route requires a CPA update; an account failure must still fail the probe.
+    if (r.status === 404 && !r.data.error) return false;
+    if (r.status !== 200 || r.data.status !== 'ok' || r.data.verified !== true) throw new ManagementError('Model probe failed on the selected account.', r.status >= 400 ? r.status : 502);
+    return true;
   }
 
   /** Clear the cooldowns on a credential, so the next call tries it. */

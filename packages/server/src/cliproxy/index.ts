@@ -27,6 +27,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import type { CliproxyConfig, ConclaveConfig, ProviderConfig } from '@conclave/core/config/index.ts';
 import type {
@@ -35,6 +36,8 @@ import type {
   SubscriptionAccountDto,
   SubscriptionAccountState,
   SubscriptionModelGroupDto,
+  SubscriptionModelExtra,
+  SubscriptionModelExtras,
   SubscriptionProviderDto,
   SubscriptionsMode,
   SubscriptionsSettingsInput,
@@ -62,7 +65,7 @@ import { catchRedirect, type Catcher, type CatchOptions } from './catcher';
 import { cliproxyEnv, cliproxyFiles, ensurePrivateDirs, writeConfig, type CliproxyFiles } from './config';
 import { Management, ManagementError, SUBSCRIPTION_PLUGINS, codexModels, listModels, splitPrefixed, type CodexModel, type RawCredential } from './management';
 import { RETIRED_ALIASES, hardwareKeyWords, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
-import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, withExtras, writeCatalog, type Catalog, type CatalogExtra } from './catalog';
+import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, modelTemplate, ownerCatalogExtra, readModelExtras, validateModelExtra, withExtras, writeCatalog, writeModelExtras, type Catalog, type CatalogExtra } from './catalog';
 import {
   CLIPROXY_REPO,
   PINS,
@@ -1450,6 +1453,116 @@ export class CliproxyManager {
     if (catalog && (own || changed)) await this.syncCatalog();
   }
 
+  private modelExtraRun: Promise<unknown> = Promise.resolve();
+
+  /** GET uses only cached catalogs/lists and the extras file, never credentials or secrets. */
+  modelExtras(): SubscriptionModelExtras {
+    const templates = Object.entries(this.extraTemplates()).flatMap(([vendor, list]) => Array.isArray(list) ? list.map((m) => modelTemplate(vendor, m)) : []);
+    const extras = readModelExtras(this.files.dir);
+    return { extras, templates, existingIds: [...this.knownModelIds(extras)].sort() };
+  }
+
+  private sectionOf(c: RawCredential): string {
+    return c.provider === 'codex' ? codexSection(c.planType) : c.provider === 'anthropic' ? CLAUDE_SECTION : c.provider;
+  }
+
+  private extraTemplates(): Catalog {
+    return this.catalog.base ?? {};
+  }
+
+  private knownModelIds(extras = readModelExtras(this.files.dir)): Set<string> {
+    const ids = new Set(extras.map((e) => e.id));
+    for (const m of this.modelIds) ids.add(m.id);
+    for (const list of Object.values(this.catalog.base ?? {})) {
+      if (Array.isArray(list)) for (const m of list) ids.add(String(m.id));
+    }
+    for (const s of this.creds.values()) {
+      for (const m of [...(s.models ?? []), ...(s.own ?? [])]) ids.add(m.id);
+    }
+    return ids;
+  }
+
+  private rejectKnownModel(id: string): void {
+    if (this.knownModelIds().has(id)) throw new HttpError(409, 'This model id already exists.');
+  }
+
+  private requireExtraRuntime(): Management {
+    if (this.mode() !== 'builtin') throw new HttpError(409, 'Extra subscription models are builtin-only.');
+    if (!this.mgmt || this.closing) throw new HttpError(409, 'Start built-in subscriptions before adding a model.');
+    return this.mgmt;
+  }
+
+  private async probeModelExtra(value: unknown): Promise<{ ok: true }> {
+    const mgmt = this.requireExtraRuntime();
+    // Reject malformed input before any network access.
+    const shape = validateModelExtra(value);
+    this.rejectKnownModel(shape.id);
+    if (!this.raw.some((c) => !c.disabled && this.sectionOf(c) === shape.vendor)) throw new HttpError(409, 'No signed-in account for this model route.');
+    if (!this.catalog.base) {
+      try {
+        this.catalog.base = await fetchCatalog(this.f, this.opts.catalogUrls);
+        this.catalog.baseAt = Date.now();
+      } catch { throw new HttpError(502, 'The upstream model catalog is unavailable. Refresh models and try again.'); }
+    }
+    const e = validateModelExtra(shape, this.extraTemplates());
+    this.rejectKnownModel(e.id);
+    const account = this.raw.find((c) => !c.disabled && !c.unavailable && this.sectionOf(c) === e.vendor);
+    if (!account) throw new HttpError(409, 'No available signed-in account for this model route.');
+    try {
+      if (await mgmt.verifyModel(account.name, e.id)) return { ok: true };
+      throw new HttpError(409, 'Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      // Provider responses can echo credentials: expose no upstream body.
+      throw new HttpError(502, 'Model probe failed on the selected account. Nothing was saved.');
+    }
+  }
+
+  private changeModelExtras(change: () => Promise<SubscriptionModelExtras>): Promise<SubscriptionModelExtras> {
+    const run = this.modelExtraRun.then(change);
+    this.modelExtraRun = run.catch(() => undefined);
+    return run;
+  }
+
+  addModelExtra(value: unknown): Promise<SubscriptionModelExtras> {
+    return this.changeModelExtras(async () => {
+      // A sync in flight snapshots the overrides: let it prune first, so it cannot overwrite this save.
+      await this.catalogRun;
+      await this.probeModelExtra(value); // Every save performs a fresh server-side probe.
+      const e = validateModelExtra(value, this.extraTemplates());
+      await this.catalogRun;
+      const previous = readModelExtras(this.files.dir);
+      this.rejectKnownModel(e.id);
+      const extras = [...previous, e];
+      writeModelExtras(this.files.dir, extras);
+      try {
+        // No await between the write and this call: it reads the overrides before its first await.
+        await this.syncCatalog(false, true);
+      } catch (err) {
+        writeModelExtras(this.files.dir, previous);
+        throw err;
+      }
+      return this.modelExtras();
+    });
+  }
+
+  removeModelExtra(vendor: string, id: string): Promise<SubscriptionModelExtras> {
+    return this.changeModelExtras(async () => {
+      this.requireExtraRuntime();
+      validateModelExtra({ vendor, id, like: id });
+      await this.catalogRun;
+      const previous = readModelExtras(this.files.dir);
+      writeModelExtras(this.files.dir, previous.filter((e) => e.vendor !== vendor || e.id !== id));
+      try {
+        await this.syncCatalog(false, true);
+      } catch (err) {
+        writeModelExtras(this.files.dir, previous);
+        throw err;
+      }
+      return this.modelExtras();
+    });
+  }
+
   /**
    * The models ChatGPT plans offer that CLIProxyAPI's catalog lacks (catalog.ts):
    * in the plan's section, by the plan's own list. With a Claude account signed
@@ -1458,6 +1571,7 @@ export class CliproxyManager {
    */
   private catalogExtras(): CatalogExtra[] {
     const out: CatalogExtra[] = [];
+    // Vendor-owned live lists precede Conclave's catalog; CPA's own lists are not a new source.
     for (const c of this.raw) {
       const s = this.creds.get(c.name);
       if (!s?.own?.length || c.disabled) continue;
@@ -1479,17 +1593,26 @@ export class CliproxyManager {
   }
 
   /** builtin: give CLIProxyAPI the official catalog plus the plans' own models, or its own sources when there are none. One run at a time. */
-  syncCatalog(force = false): Promise<void> {
-    this.catalogRun ??= this.doSyncCatalog(force).finally(() => (this.catalogRun = undefined));
+  syncCatalog(force = false, strict = false): Promise<void> {
+    this.catalogRun ??= this.doSyncCatalog(force, strict).finally(() => (this.catalogRun = undefined));
     return this.catalogRun;
   }
 
-  private async doSyncCatalog(force: boolean): Promise<void> {
+  private async doSyncCatalog(force: boolean, strict: boolean): Promise<void> {
     const mgmt = this.mgmt;
-    if (this.mode() !== 'builtin' || !mgmt || mgmt.apiVersion !== 'v8' || this.closing) return;
+    if (this.mode() !== 'builtin' || !mgmt || mgmt.apiVersion !== 'v8' || this.closing) {
+      if (strict) throw new HttpError(409, 'A running v8 built-in subscription service is required.');
+      return;
+    }
     const extras = this.catalogExtras();
+    let ownerExtras: SubscriptionModelExtra[] = [];
+    try { ownerExtras = readModelExtras(this.files.dir); }
+    catch {
+      if (strict) throw new HttpError(409, 'Could not read models.extra.json; repair it before saving models.');
+      log.warn('Could not read models.extra.json; syncing plan models without manual extras.');
+    }
     const before = this.catalog.path;
-    if (!extras.length) {
+    if (!extras.length && !ownerExtras.length) {
       if (!before) return;
       try {
         await mgmt.setCatalog(undefined);
@@ -1498,6 +1621,7 @@ export class CliproxyManager {
         dropCatalogs(this.files.dir);
       } catch (err) {
         log.warn(`could not give CLIProxyAPI its own model catalog back: ${(err as Error).message}`);
+        if (strict) throw new HttpError(502, 'Could not restore the upstream model catalog.');
         return;
       }
       await this.afterCatalog();
@@ -1520,9 +1644,21 @@ export class CliproxyManager {
         }
       }
     }
-    const { catalog, added } = withExtras(this.catalog.base!, extras);
+    const automatic = withExtras(this.catalog.base!, extras);
+    const remaining = ownerExtras.filter((e) => !this.catalog.base![e.vendor]?.some((m) => m.id === e.id));
+    const owner: CatalogExtra[] = [];
+    for (const e of remaining) {
+      try { owner.push(ownerCatalogExtra(e, this.catalog.base!)); }
+      catch { log.warn('An extra model template changed upstream; keeping its saved override but not expanding its capabilities.'); }
+    }
+    const merged = withExtras(automatic.catalog, owner);
+    const catalog = merged.catalog;
+    const added = [...automatic.added, ...merged.added];
     const path = writeCatalog(this.files.dir, catalog);
-    if (path === before) return;
+    if (path === before) {
+      if (remaining.length !== ownerExtras.length) writeModelExtras(this.files.dir, remaining);
+      return;
+    }
     try {
       await mgmt.setCatalog(path);
       this.catalog.path = path;
@@ -1530,7 +1666,15 @@ export class CliproxyManager {
       log.info(`CLIProxyAPI now knows ${added.map((e) => e.id).join(', ') || 'no new model'} from the plans' own model lists`);
     } catch (err) {
       log.warn(`could not give CLIProxyAPI the plans' own models: ${(err as Error).message}`);
+      if (strict) throw new HttpError(502, 'Could not activate the model catalog. The previous catalog is unchanged.');
       return;
+    }
+    // Publication succeeded: only now can files used by the previous source go.
+    try { dropCatalogs(this.files.dir, basename(path)); }
+    catch { log.warn('Could not remove old model catalog files.'); }
+    if (remaining.length !== ownerExtras.length) {
+      try { writeModelExtras(this.files.dir, remaining); }
+      catch { log.warn('Could not prune upstream-owned model overrides; retrying on the next refresh.'); }
     }
     await this.afterCatalog();
   }
