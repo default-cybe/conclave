@@ -20,6 +20,8 @@ import { GeminiProvider } from './gemini';
 import { hostOf, type FetchFn } from './http';
 import { OpenAIProvider } from './openai';
 import { OpenAIResponsesProvider } from './openai-responses';
+import { memoryMeta, type KeyMetaStore } from './key-pool';
+import { PooledProvider, providerKeyPool } from './pooled';
 import { SplitWireProvider, splitAccount, wirePattern } from './split';
 import { parseModelRef, type ModelInfo, type Provider } from './types';
 
@@ -76,6 +78,8 @@ export interface RegistryOptions {
    * provider for it, given the one the hub's entry makes (on the hub's key).
    */
   overlay?: RegistryOverlay;
+  /** Labels and marks of the hub's provider keys (kv); left out, memory. */
+  keyMeta?: KeyMetaStore;
 }
 
 export interface RegistryOverlay {
@@ -144,11 +148,13 @@ export class ProviderRegistry {
   private routing?: AccountRouting;
   private harnessEffort?: HarnessEffortLookup;
   private harnessModels?: HarnessModelsLookup;
+  private keyMeta: KeyMetaStore;
 
   constructor(
     private readonly config: ConfigStore,
     private readonly opts: RegistryOptions = {},
   ) {
+    this.keyMeta = opts.keyMeta ?? memoryMeta();
     this.unsubscribe = config.onChange(() => {
       this.cache.clear();
       this.listings.clear();
@@ -234,9 +240,28 @@ export class ProviderRegistry {
     const raw = this.providerConfigs()[providerId];
     if (!raw || raw.type === 'acp') return undefined;
     if (this.opts.allowed && !this.opts.allowed(providerId)) return undefined;
-    const p = this.build(providerId, raw, this.opts.apiKey ? this.opts.apiKey(providerId) : this.config.apiKey(providerId));
+    const p = this.opts.apiKey ? this.build(providerId, raw, this.opts.apiKey(providerId)) : this.pooled(providerId, raw);
     if (p) this.cache.set(providerId, p);
     return p;
+  }
+
+  /** The hub's keys for a provider (secrets <id>, <id>#2 ...), in order; a member's registry never reads them. */
+  keyPool() {
+    return providerKeyPool({ get: (n) => this.config.storedKey(n), set: (n, v) => this.config.setSecret('providers', n, v) }, this.keyMeta);
+  }
+
+  /** A provider on the hub's key, or over its saved keys in order when it has several (providers/pooled.ts). */
+  private pooled(providerId: string, raw: ProviderConfig): Provider | undefined {
+    const pool = this.keyPool();
+    // a key written in config.json wins over saved ones, as in ConfigStore.apiKey
+    if (raw.apiKey || pool.list(providerId).length < 2) return this.build(providerId, raw, this.config.apiKey(providerId));
+    const made = this.build(providerId, raw, pool.list(providerId)[0]!.key);
+    if (!made) return undefined;
+    return new PooledProvider(
+      () => pool.list(providerId),
+      (key, mark) => pool.mark(providerId, key, mark),
+      (key) => this.build(providerId, raw, key)!,
+    );
   }
 
   /** A provider for a config entry, its addresses expanded. */
