@@ -15,7 +15,8 @@ import { toast, useHub } from '@/store/store';
 import { LiveStatus } from '@/components/motion';
 import { TextAction } from '@/components/ui/Section';
 import { Button } from '@/components/ui/Button';
-import { Radio } from '@/components/ui/Field';
+import { Checkbox, Radio } from '@/components/ui/Field';
+import { agoText } from '@/lib/friends';
 import { ConfirmDialog } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { AccountRows, ExternalForm, ModelGroups, SubscriptionRows, SubscriptionsStatusLine } from '@/components/subscriptions/Subscriptions';
@@ -95,17 +96,19 @@ export function SubscriptionsSection() {
     }
     setBusy(null);
   };
-  const update = async () => {
-    setBusy('update');
+  // Update, Roll back and the channel (server cliproxy/updater.ts)
+  const run = async (what: string, call: () => Promise<unknown>, done?: string) => {
+    setBusy(what);
     try {
-      set(await api().updateSubscriptions());
-      toast({ title: 'CLIProxyAPI is up to date.' });
+      await call();
+      if (done) toast({ title: done });
     } catch (e) {
       toast({ title: `Failed. ${errText(e)}`, level: 'error' });
-      reload();
     }
+    reload();
     setBusy(null);
   };
+  const u = status.updater;
 
   // Refresh models: CLIProxyAPI's list and each account's own, and each coding agent that is on (core engine.refreshModels)
   const refreshModels = async () => {
@@ -172,16 +175,45 @@ export function SubscriptionsSection() {
       </Group>
 
       <Group title="CLIProxyAPI">
-        <SettingRow label="Version" help={status.update ? `Version ${status.update.version} is ready to install. The hub goes back to this one if it does not start.` : status.mode === 'builtin' ? 'The version this hub pins.' : 'The version that answers.'}>
-          <div className="flex items-center gap-3">
+        <SettingRow
+          label="Version"
+          help={
+            u?.candidate
+              ? `${u.candidate.tag} came out ${agoText(u.candidate.publishedAt, now)}.${u.candidate.major ? ' A new major version: it installs only when you click Update.' : ''} The hub goes back to this one if a check fails.`
+              : u?.lastError ?? (status.mode === 'builtin' ? 'The newest release the hub knows.' : 'The version that answers.')
+          }
+        >
+          <div className="flex flex-wrap items-center gap-3">
             <span className="font-mono text-[13px] text-fg">{status.version ?? 'none'}</span>
-            {status.update && (
-              <Button variant="outline" size={size} busy={busy === 'update' ? 'Updating' : false} onClick={() => void update()}>
-                Update to {status.update.version}
+            {u?.candidate && (
+              <a href={u.candidate.url} target="_blank" rel="noreferrer" className="text-[12.5px] text-fg-2 underline decoration-rule-2 underline-offset-[3px] hover:text-fg">
+                Release notes
+              </a>
+            )}
+            {u?.candidate && (
+              <Button variant="outline" size={size} busy={busy === 'update' ? 'Updating' : false} onClick={() => void run('update', () => api().updateSubscriptions(u.candidate!.tag), 'CLIProxyAPI is up to date.')}>
+                Update to {u.candidate.tag}
+              </Button>
+            )}
+            {u?.canRollback && (
+              <Button variant="ghost" size={size} busy={busy === 'rollback' ? 'Going back' : false} onClick={() => void run('rollback', () => api().rollbackCpa(), 'Back on the version before.')}>
+                Roll back
               </Button>
             )}
           </div>
         </SettingRow>
+        {u && (
+          <SettingRow label="Updates" help={`${u.lastCheck ? `Checked ${agoText(u.lastCheck, now)}. ` : ''}Releases are not signed: the hub checks their checksums and test-starts them, installs only stable releases a day old, between 02:00 and 06:00, and goes back if calls start failing.`}>
+            <div className="space-y-2">
+              <Checkbox
+                checked={u.channel === 'stable' && u.trusted}
+                onChange={(on) => void run('channel', () => api().setCpaChannel({ channel: on ? 'stable' : 'off', trust: on }))}
+                label="Install stable releases by itself"
+                disabled={busy === 'channel'}
+              />
+            </div>
+          </SettingRow>
+        )}
         {status.binary && (
           <SettingRow label="Program" help={status.binary.managed ? (status.binary.verified ? 'Its SHA-256 matched the release checksums and the pin in Conclave.' : 'Downloaded, but its checksum was not confirmed.') : 'Your own copy (models.cliproxy.binary).'}>
             <span className="block truncate font-mono text-[12.5px] text-fg-2" title={status.binary.path}>
