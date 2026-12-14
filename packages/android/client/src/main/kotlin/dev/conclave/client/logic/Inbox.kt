@@ -154,6 +154,39 @@ object Inbox {
      */
     fun approvalWider(tool: String, noAlways: Boolean): Boolean = !noAlways && tool != PULL_REQUEST
 
+    /** "Waiting 42 s", "Waiting 2 min", "Waiting 1h 5m": how long an approval has waited, as the web's waitWords. */
+    fun waitWords(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return "Waiting " + when {
+            s < 60 -> "$s s"
+            s < 3600 -> "${s / 60} min"
+            else -> Format.durationShort(ms)
+        }
+    }
+
+    /** The rule "Always allow" saves: the hub's suggestion, else the tool with any input. */
+    fun alwaysRule(tool: String, suggestedRule: String?): String = suggestedRule ?: "$tool(*)"
+
+    /**
+     * An edit's changes as a unified diff, as the web's editDiff: the call's
+     * own diff, else old_string and new_string as one hunk. Null when the call
+     * carries neither (a shell command, a fetch).
+     */
+    fun approvalDiff(input: JsonObject?): String? {
+        fun s(k: String) = input?.string(k)?.ifEmpty { null }
+        s("diff")?.let { return it }
+        val old = s("old_string")
+        val new = s("new_string")
+        if (old == null && new == null) return null
+        val path = s("file_path") ?: s("path") ?: "file"
+        val o = (old ?: "").split("\n")
+        val n = (new ?: "").split("\n")
+        return (listOf("--- a/$path", "+++ b/$path", "@@ -1,${o.size} +1,${n.size} @@") + o.map { "-$it" } + n.map { "+$it" }).joinToString("\n")
+    }
+
+    /** "1 of 2" beside a question when one request asks several, stepped one at a time; null for one. */
+    fun questionStep(step: Int, total: Int): String? = if (total > 1) "${step + 1} of $total" else null
+
     private fun pathOf(input: JsonObject?): String? =
         (input?.string("file_path") ?: input?.string("notebook_path"))?.trim()?.ifEmpty { null }
 

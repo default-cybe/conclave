@@ -36,6 +36,22 @@ class MediaTest {
         assertNull(Media.kind("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx"))
     }
 
+    @Test
+    fun audioPlaysInTheViewerAndOnlyPicturesCopy() {
+        assertEquals(MediaKind.AUDIO, Media.kind("audio/mpeg", "song.mp3"))
+        assertEquals(MediaKind.AUDIO, Media.kind("audio/ogg; codecs=opus", "note.ogg"))
+        assertTrue(Media.viewable(FileCardData("a", "song.mp3", "audio/mpeg", 4_000_000)))
+        // too big to hold in memory: Open with
+        assertFalse(Media.viewable(FileCardData("a", "set.wav", "audio/wav", Media.VIDEO_MAX + 1)))
+        // a recording stays a card, not a thumbnail
+        assertFalse(Media.thumbnail(FileCardData("a", "song.mp3", "audio/mpeg", 4_000_000)))
+        assertTrue(Media.copyable(MediaKind.IMAGE))
+        assertTrue(Media.copyable(MediaKind.ANIMATED))
+        assertFalse(Media.copyable(MediaKind.AUDIO))
+        assertFalse(Media.copyable(MediaKind.PDF))
+        assertFalse(Media.copyable(null))
+    }
+
     private fun card(id: String, type: String, name: String, image: Int? = null) = FileCardData(id, name, type, 10, image = image)
 
     @Test

@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** How the in-app viewer (MediaViewer.kt) draws a file. */
-enum class MediaKind { IMAGE, ANIMATED, SVG, VIDEO, PDF, TEXT }
+enum class MediaKind { IMAGE, ANIMATED, SVG, VIDEO, AUDIO, PDF, TEXT }
 
 /**
  * One thumbnail under a row of work (ToolFold.kt): a picture a call returned,
@@ -61,6 +61,7 @@ object Media {
             t == "image/png" || t == "image/jpeg" -> MediaKind.IMAGE
             t == "image/svg+xml" -> MediaKind.SVG
             t.startsWith("video/") -> MediaKind.VIDEO
+            t.startsWith("audio/") -> MediaKind.AUDIO
             t == "application/pdf" -> MediaKind.PDF
             // a PDF shared as bytes: its extension says it is one, so it opens in the viewer and not only in Open with
             (t.isEmpty() || t == "application/octet-stream") && ext == "pdf" -> MediaKind.PDF
@@ -81,9 +82,13 @@ object Media {
     /** A file card the viewer can show. */
     fun viewable(c: FileCardData): Boolean = when (kind(c.mediaType, c.name)) {
         null -> false
-        MediaKind.VIDEO -> c.size <= VIDEO_MAX
+        // the player holds the whole file in memory, a song or a recording as a video
+        MediaKind.VIDEO, MediaKind.AUDIO -> c.size <= VIDEO_MAX
         else -> true
     }
+
+    /** A picture the viewer's Copy picture puts on the clipboard (the web copies image kinds). */
+    fun copyable(kind: MediaKind?): Boolean = kind == MediaKind.IMAGE || kind == MediaKind.ANIMATED
 
     /**
      * What the pager swipes through when [tapped] is opened: the viewable

@@ -22,9 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -41,10 +45,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,11 +58,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.conclave.app.ui.common.CodeBox
+import dev.conclave.app.ui.common.ConfirmDialog
+import dev.conclave.app.ui.common.rememberNow
 import dev.conclave.app.ui.common.outlineButtonBorder
 import dev.conclave.app.ui.common.outlineButtonColors
 import dev.conclave.app.ui.common.solidButtonColors
@@ -69,6 +81,8 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.LocalExtraColors
 import dev.conclave.client.logic.Asks
+import dev.conclave.client.logic.Diffs
+import dev.conclave.client.logic.Paths
 import dev.conclave.client.logic.Inbox
 import dev.conclave.client.model.ApprovalRequest
 import dev.conclave.client.model.ApprovalResponse
@@ -90,8 +104,10 @@ private val PromptShape = RoundedCornerShape(20.dp)
  * (MOBILE-V2 5): the question ("Run this command?", "Edit redirect.ts?"),
  * the command or file in a mono block, the agent's reason under it in
  * curly quotes, then full width buttons: Allow once, Allow for this chat,
- * Deny. Always allow and the call's details are in the more menu. A
- * decision confirms in place before the prompt goes.
+ * Deny. "Waiting 2 min" under the title counts up, an edit's changes are
+ * a tap away ("Show the changes"), and Always allow (asked first, with the
+ * rule it saves) and the call's details are in the more menu. A decision
+ * confirms in place before the prompt goes.
  *
  * A subagent's or a workflow agent's request shows in the chat the owner is
  * in (Asks.kt): a quiet line above the box says who asks ("Subagent email
@@ -114,6 +130,9 @@ fun ApprovalPrompt(
     val reduced = reducedMotion()
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
+    var confirmAlways by remember { mutableStateOf(false) }
+    var changes by remember { mutableStateOf(false) }
+    val now by rememberNow(1_000)
     var decided by remember(approval.id) { mutableStateOf<Decision?>(null) }
     // still here well after the decision (the hub refused it): ready to decide again
     LaunchedEffect(decided) {
@@ -145,6 +164,8 @@ fun ApprovalPrompt(
     val mono = Inbox.approvalMono(approval.tool)
     val wider = Inbox.approvalWider(approval.tool, approval.noAlways)
     val from = viewing?.let { Asks.fromLine(approval, it) }
+    // a command shows itself; an edit's changes open in a sheet (the web's editDiff)
+    val diff = remember(approval.input) { if (approval.input.containsKey("command")) null else Inbox.approvalDiff(approval.input) }
     Column(modifier.fillMaxWidth()) {
         if (from != null) AskFromLine(from)
         Column(
@@ -152,16 +173,19 @@ fun ApprovalPrompt(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = ConclaveType.title, color = c.fg, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = ConclaveType.title, color = c.fg)
+                    Text(Inbox.waitWords(now - approval.createdAt), style = ConclaveType.metaNum, color = c.warn)
+                }
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.MoreHoriz, contentDescription = "More choices", tint = c.fg3, modifier = Modifier.size(20.dp))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (wider) {
-                            DropdownMenuItem(text = { Text("Always allow") }, enabled = decided == null, onClick = {
+                            DropdownMenuItem(text = { Text("Always allow…") }, enabled = decided == null, onClick = {
                                 menu = false
-                                decide(Decision.ALWAYS, ApprovalResponse.allowAlways(approval.suggestedRule))
+                                confirmAlways = true
                             })
                         }
                         DropdownMenuItem(text = { Text(if (details) "Hide details" else "Details") }, onClick = {
@@ -178,6 +202,11 @@ fun ApprovalPrompt(
                 }
             } else {
                 Text(subject, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg)
+            }
+            if (diff != null) {
+                TextButton(onClick = { changes = true }, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text("Show the changes", style = ConclaveType.body.copy(fontSize = 15.sp), color = c.fg2)
+                }
             }
             // the agent's own words for it, quoted
             if (reason != null) Text(reason, style = ConclaveType.body, color = c.fg2)
@@ -212,6 +241,29 @@ fun ApprovalPrompt(
             }
         }
     }
+    if (confirmAlways) {
+        ConfirmDialog(
+            title = "Always allow this?",
+            text = "Conclave saves this rule to the hub's permissions and stops asking when a session matches it.",
+            confirmLabel = "Always allow",
+            onConfirm = {
+                confirmAlways = false
+                decide(Decision.ALWAYS, ApprovalResponse.allowAlways(approval.suggestedRule))
+            },
+            onDismiss = { confirmAlways = false },
+        ) {
+            CodeBox(Inbox.alwaysRule(approval.tool, approval.suggestedRule), modifier = Modifier.padding(top = 12.dp))
+            Text("Remove it later in Settings, Permissions.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 12.dp))
+        }
+    }
+    if (changes && diff != null) {
+        ModalBottomSheet(onDismissRequest = { changes = false }) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Text(Paths.fileName(subject), style = ConclaveType.title, color = c.fg, modifier = Modifier.padding(bottom = 12.dp))
+                DiffView(remember(diff) { Diffs.parse(diff) })
+            }
+        }
+    }
 }
 
 /** Who asks, quiet, above a subagent's prompt: "Subagent email asks". */
@@ -235,10 +287,12 @@ private fun Confirmed(on: Boolean, label: String, done: String, color: Color = C
 }
 
 /**
- * A question at the end of the transcript (MOBILE-V2 5): the question,
- * its options as full width outlined rows (one, or several when it asks
- * for several), an "Other answer" field, and Send. A subagent's question
- * says who asks above it, as an approval does.
+ * A question at the end of the transcript (MOBILE-V2 5), as the web's phone
+ * card: the question, with "1 of 2" beside it when one request asks several
+ * (they step one at a time), its options as full width outlined rows (a tap
+ * answers; when it asks for several, taps pick and Send answers), then an
+ * "Other answer" field with its send arrow. A subagent's question says who
+ * asks above it, as an approval does.
  */
 @Composable
 fun QuestionPrompt(
@@ -248,8 +302,33 @@ fun QuestionPrompt(
     /** The conversation the prompt shows in: a subagent's question there says who asks, above it. */
     viewing: String? = null,
 ) {
-    val selected = remember(request.id) { mutableStateMapOf<Int, Set<String>>() }
-    val other = remember(request.id) { mutableStateMapOf<Int, String>() }
+    var step by remember(request.id) { mutableIntStateOf(0) }
+    var answers by remember(request.id) { mutableStateOf(emptyMap<String, String>()) }
+    var multi by remember(request.id) { mutableStateOf(emptyList<String>()) }
+    var reply by remember(request.id) { mutableStateOf("") }
+    var busy by remember(request.id) { mutableStateOf(false) }
+    // still here well after Send (the hub refused it): ready to answer again
+    LaunchedEffect(busy) {
+        if (busy) {
+            delay(4_000)
+            busy = false
+        }
+    }
+    val q = request.questions.getOrNull(step) ?: return
+    val total = request.questions.size
+    fun commit(value: String) {
+        if (busy) return
+        val next = answers + (q.question to value)
+        answers = next
+        multi = emptyList()
+        reply = ""
+        if (step < total - 1) {
+            step += 1
+            return
+        }
+        busy = true
+        onAnswer(next)
+    }
     val c = Conclave.colors
     val from = viewing?.let { Asks.fromLine(request, it) }
     Column(modifier.fillMaxWidth()) {
@@ -258,58 +337,64 @@ fun QuestionPrompt(
             Modifier.fillMaxWidth().clip(PromptShape).background(c.bgRaise).border(1.dp, c.rule2, PromptShape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            request.questions.forEachIndexed { qi, q ->
-                q.header?.let { Text(it, style = ConclaveType.meta, color = c.fg3) }
-                Text(q.question, style = ConclaveType.chat, color = c.fg)
-                q.options.forEach { opt ->
-                    val current = selected[qi] ?: emptySet()
-                    val on = opt.label in current
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (on) c.surface2 else Color.Transparent)
-                            .border(1.dp, if (on) c.fg3 else c.rule2, RoundedCornerShape(12.dp))
-                            .selectable(selected = on, role = if (q.multiSelect) Role.Checkbox else Role.RadioButton, onClick = {
-                                selected[qi] = if (q.multiSelect) {
-                                    if (on) current - opt.label else current + opt.label
-                                } else {
-                                    setOf(opt.label)
-                                }
-                            })
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(opt.label, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg)
-                            opt.description?.let { Text(it, style = ConclaveType.meta, color = c.fg3) }
-                        }
-                        if (on) Icon(Icons.Outlined.Check, contentDescription = null, tint = c.fg, modifier = Modifier.size(18.dp))
-                    }
-                }
-                OutlinedTextField(
-                    value = other[qi] ?: "",
-                    onValueChange = { other[qi] = it },
-                    placeholder = { Text("Other answer") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            val ready = request.questions.indices.all { (selected[it]?.isNotEmpty() == true) || !other[it].isNullOrBlank() }
-            Button(
-                enabled = ready,
-                colors = solidButtonColors(),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                onClick = {
-                    val answers = request.questions.mapIndexed { i, q ->
-                        val text = other[i]?.trim().takeUnless { it.isNullOrEmpty() }
-                            ?: (selected[i] ?: emptySet()).joinToString(", ")
-                        q.question to text
-                    }.toMap()
-                    onAnswer(answers)
+            q.header?.let { Text(it, style = ConclaveType.meta, color = c.fg3) }
+            val counter = Inbox.questionStep(step, total)
+            Text(
+                buildAnnotatedString {
+                    append(q.question)
+                    if (counter != null) withStyle(SpanStyle(color = c.fg3, fontSize = 14.sp, fontWeight = FontWeight.Normal)) { append("  $counter") }
                 },
-            ) { Text("Send") }
+                style = ConclaveType.body.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = c.fg,
+            )
+            q.options.forEach { opt ->
+                val on = opt.label in multi
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, if (on) c.fg else c.rule2, RoundedCornerShape(12.dp))
+                        .selectable(selected = on, enabled = !busy, role = if (q.multiSelect) Role.Checkbox else Role.Button, onClick = {
+                            if (q.multiSelect) {
+                                multi = if (on) multi - opt.label else multi + opt.label
+                            } else {
+                                commit(opt.label)
+                            }
+                        })
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(opt.label, style = ConclaveType.body.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), color = if (busy) c.fg3 else c.fg)
+                        opt.description?.let { Text(it, style = ConclaveType.body.copy(fontSize = 14.sp), color = c.fg3) }
+                    }
+                    if (on) Icon(Icons.Outlined.Check, contentDescription = null, tint = c.fg, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (q.multiSelect) {
+                Button(
+                    enabled = multi.isNotEmpty() && !busy,
+                    colors = solidButtonColors(),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    onClick = { commit(multi.joinToString(", ")) },
+                ) { Text(if (busy) "Sending" else "Send") }
+            }
+            val canSend = reply.isNotBlank() && !busy
+            OutlinedTextField(
+                value = reply,
+                onValueChange = { reply = it },
+                placeholder = { Text("Other answer") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { if (canSend) commit(reply.trim()) }),
+                trailingIcon = {
+                    IconButton(onClick = { commit(reply.trim()) }, enabled = canSend) {
+                        Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send the answer", tint = if (canSend) c.fg else c.fg3)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

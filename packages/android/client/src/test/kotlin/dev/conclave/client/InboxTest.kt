@@ -23,6 +23,44 @@ class InboxTest {
     private val clock: (Long) -> String = { ts -> java.time.Instant.ofEpochMilli(ts).atZone(zone).toLocalTime().toString() }
 
     @Test
+    fun approvalWaitCountsUpAsTheWeb() {
+        assertEquals("Waiting 0 s", Inbox.waitWords(-5))
+        assertEquals("Waiting 42 s", Inbox.waitWords(42_900))
+        assertEquals("Waiting 2 min", Inbox.waitWords(150_000))
+        assertEquals("Waiting 1h 5m", Inbox.waitWords(3_900_000))
+    }
+
+    @Test
+    fun anEditsChangesAreAUnifiedDiff() {
+        val edit = buildJsonObject {
+            put("file_path", "src/a.ts")
+            put("old_string", "x\ny")
+            put("new_string", "z")
+        }
+        assertEquals("--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,1 @@\n-x\n-y\n+z", Inbox.approvalDiff(edit))
+        // the call's own diff wins
+        assertEquals("@@ -1 +1 @@", Inbox.approvalDiff(buildJsonObject { put("diff", "@@ -1 +1 @@"); put("old_string", "x") }))
+        // a new file with no old text: only added lines
+        assertEquals("--- a/file\n+++ b/file\n@@ -1,1 +1,1 @@\n-\n+hi", Inbox.approvalDiff(buildJsonObject { put("new_string", "hi") }))
+        assertNull(Inbox.approvalDiff(buildJsonObject { put("command", "ls") }))
+        assertNull(Inbox.approvalDiff(buildJsonObject { put("old_string", ""); put("new_string", "") }))
+        assertNull(Inbox.approvalDiff(null))
+    }
+
+    @Test
+    fun alwaysAllowNamesTheRuleItSaves() {
+        assertEquals("Bash(git push:*)", Inbox.alwaysRule("Bash", "Bash(git push:*)"))
+        assertEquals("WebFetch(*)", Inbox.alwaysRule("WebFetch", null))
+    }
+
+    @Test
+    fun severalQuestionsStepOneAtATime() {
+        assertNull(Inbox.questionStep(0, 1))
+        assertEquals("1 of 2", Inbox.questionStep(0, 2))
+        assertEquals("3 of 3", Inbox.questionStep(2, 3))
+    }
+
+    @Test
     fun hubLineSaysWhereThingsStand() {
         assertEquals("home · online", HubLine.text("home", ConnectionState.OPEN))
         assertEquals("home · connecting", HubLine.text("home", ConnectionState.CONNECTING))
