@@ -963,6 +963,17 @@ export function upsertSession(s: Session) {
   set((st) => ({ sessions: { ...st.sessions, [s.id]: s } }));
 }
 
+/** The hub rewound `s` to `seq` (Edit, Retry, Rewind, Restore): it dropped every message after it, so the held transcript drops them too. */
+export function rewoundTo(s: Session, seq: number) {
+  // the rewind stopped the turn: no call of it runs on, the dropped ones included
+  settleTools(s.id);
+  set((st) => {
+    const list = st.messages[s.id] ?? [];
+    const gone = list.filter((m) => m.seq > seq).map((m) => m.id);
+    return { sessions: { ...st.sessions, [s.id]: s }, messages: { ...st.messages, [s.id]: list.filter((m) => m.seq <= seq) }, streaming: stopStreaming(st.streaming, gone) };
+  });
+}
+
 /** Your seat in a shared chat (SHARED-WITH-MEMBERS.md 6): kept by the chat's id, out of the session list. */
 export function upsertSeat(chatId: string, s: Session) {
   set((st) => ({ seats: { ...st.seats, [chatId]: s } }));
