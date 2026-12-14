@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Android: the folder and device chip under the message box shows on a phone again. When the permission mode, folder and device do not fit beside the limits, model and Options, they get a line of their own above them. Before, the right side took the whole width and pushed the folder and device out of view.
+
 ## [0.4.132] - 2026-12-14
 
 ### Added

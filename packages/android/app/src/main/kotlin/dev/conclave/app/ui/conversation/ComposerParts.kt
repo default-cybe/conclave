@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +77,7 @@ import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.Paths
+import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
@@ -146,14 +148,32 @@ fun folderLabel(cwd: String?): String = when {
 // The quiet row
 // ---------------------------------------------------------------------------
 
-/** The row under the box: [left] (permission mode, folder, device) scrolls if it must; [right] keeps its width. */
+/**
+ * The row under the box: [left] (permission mode, folder, device) and [right] (limits, model, Options, ring)
+ * on one line when both fit, else [left] on a line of its own above [right] (QuietRowFit), so a phone
+ * never squeezes the folder and device out of view. [left] still scrolls if it is wider than the screen.
+ */
 @Composable
 fun QuietRow(left: (@Composable RowScope.() -> Unit)?, right: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            if (left != null) left()
+    Layout(
+        contents = listOf(
+            { Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (left != null) left() } },
+            { Row(verticalAlignment = Alignment.CenterVertically, content = right) },
+        ),
+        modifier = modifier.fillMaxWidth(),
+    ) { (l, r), c ->
+        val width = c.maxWidth
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val rp = r.first().measure(loose)
+        val one = QuietRowFit.lines(l.first().maxIntrinsicWidth(c.maxHeight), rp.width, width) == 1
+        val lp = l.first().measure(loose.copy(maxWidth = if (one) (width - rp.width).coerceAtLeast(0) else width))
+        val min = 40.dp.roundToPx()
+        val top = maxOf(min, lp.height, if (one) rp.height else 0)
+        val bottom = if (one) 0 else maxOf(min, rp.height)
+        layout(width, top + bottom) {
+            lp.place(0, (top - lp.height) / 2)
+            rp.place(width - rp.width, if (one) (top - rp.height) / 2 else top + (bottom - rp.height) / 2)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = right)
     }
 }
 
