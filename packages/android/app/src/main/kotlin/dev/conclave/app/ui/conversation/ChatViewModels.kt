@@ -174,6 +174,25 @@ class ChatThreadViewModel(
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
     private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments) { say(it) }
 
+    /** Comments on diff lines, in the tray over the composer (LineComments.kt). */
+    val comments = dev.conclave.app.ui.common.SessionComments(viewModelScope, drafts, sessionId)
+    val commentsSending = MutableStateFlow(false)
+
+    /** Send to agent: the tray's comments as one message, queued while a turn runs; only the ones that went leave it. */
+    fun sendComments(busy: Boolean) {
+        val sent = comments.list.value
+        if (sent.isEmpty() || commentsSending.value) return
+        commentsSending.value = true
+        action {
+            try {
+                hub.api { it.send(sessionId, SendInput(text = dev.conclave.client.logic.LineComments.format(sent), whenBusy = if (busy) "queue" else null)) }
+                comments.remove(sent.map { it.id })
+            } finally {
+                commentsSending.value = false
+            }
+        }
+    }
+
     /** A file the hub could not read: its words, while the owner chooses to send without it. */
     val lossAsk = MutableStateFlow<String?>(null)
 

@@ -41,6 +41,10 @@ data class ToolStep(
     val fail: String? = null,
     /** The file's full path, so a next step on the same file says "it". */
     val file: String? = null,
+    /** The owner (or a rule) said no to it: "denied", not "failed" (web callStatus). */
+    val denied: Boolean = false,
+    /** A command's exit code, from the result's meta. */
+    val exitCode: Int? = null,
 ) {
     /** "+2 −0" for an edit, else null. */
     val counts: String? get() = if (added == null && removed == null) null else "+${added ?: 0} −${removed ?: 0}"
@@ -72,7 +76,8 @@ object ToolLines {
     fun step(use: ToolUseBlock, result: ToolResultBlock?, cwd: String? = null, running: Boolean = false): ToolStep {
         val input = use.input
         fun s(key: String) = input.string(key)?.trim()?.lineSequence()?.firstOrNull()?.trim()?.ifEmpty { null }
-        val failed = result?.isError == true
+        val denied = result != null && isDenied(result)
+        val failed = result?.isError == true && !denied
         val base = when (use.name) {
             "Read", "NotebookRead" -> fileStep(use, s("file_path") ?: s("notebook_path"), "Read", "read", cwd)
             "Edit", "MultiEdit", "NotebookEdit" -> {
@@ -113,17 +118,43 @@ object ToolLines {
             "PlaceDetails" -> ToolStep(use.id, "Looked up", "a place", say = "looked up", short = "a place", fail = "a place lookup failed")
             "Directions" -> ToolStep(use.id, "Directions", s("to")?.takeUnless { it.startsWith("ChIJ") || it.startsWith("osm:") }?.let { "to $it" } ?: "to a place", say = "got directions", short = null, fail = "directions failed")
             "MapImage" -> ToolStep(use.id, "Drew", "a map", say = "drew a map", short = null, fail = "a map failed")
+            // a claude.ai artifact in an imported chat (web Reply.tsx): its title; the sheet shows its code
+            "artifacts" -> {
+                val title = s("title")
+                if (s("content") != null) {
+                    ToolStep(use.id, "Artifact:", title ?: s("id") ?: "untitled", say = "made an artifact", short = null, fail = "an artifact failed")
+                } else {
+                    val verb = if (s("command") == "update") "Updated" else "Made"
+                    ToolStep(use.id, verb, "an artifact" + (title?.let { ": $it" } ?: ""), say = "${verb.lowercase()} an artifact", short = null, fail = "an artifact failed")
+                }
+            }
             else -> {
                 val label = if (use.name.startsWith("mcp__")) use.name.removePrefix("mcp__").split("__").joinToString(" ") else use.name
                 val name = label.ifBlank { "a tool" }
                 ToolStep(use.id, "Used", name, say = "used", fail = "$name failed")
             }
         }
-        if (!running) return base.copy(failed = failed)
+        if (!running) return base.copy(failed = failed, denied = denied, exitCode = result?.meta?.exitCode)
         // what runs now says it in the present, as the working line does
         val (verb, _) = SessionLive.step(use)
         return base.copy(verb = verb, running = true)
     }
+
+    /** Denied, not failed: the meta says so, or an error that starts "Denied" (web isDenied). */
+    fun isDenied(r: ToolResultBlock): Boolean =
+        r.meta?.denied == true || (r.isError && DENIED.containsMatchIn(r.text.trim()))
+
+    private val DENIED = Regex("""^denied\b""", RegexOption.IGNORE_CASE)
+
+    /** The last [n] lines of a command's live output, trailing blank lines dropped (web ToolRows tail). */
+    fun tail(s: String, n: Int = 8): String = s.trimEnd('\n').lines().takeLast(n).joinToString("\n")
+
+    /**
+     * What a group's row says when calls went wrong: "1 failed", "2 failed,
+     * 1 denied", "1 denied"; empty when nothing did (web troubleWords).
+     */
+    fun troubleWords(failed: Int, denied: Int): String =
+        listOfNotNull("$failed failed".takeIf { failed > 0 }, "$denied denied".takeIf { denied > 0 }).joinToString(", ")
 
     private fun fileStep(use: ToolUseBlock, path: String?, verb: String, say: String, cwd: String?): ToolStep {
         val name = path?.let { Paths.fileName(it) }

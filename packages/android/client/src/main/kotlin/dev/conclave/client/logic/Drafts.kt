@@ -14,6 +14,7 @@ import java.io.File
  */
 class DraftStore(private val dir: File) {
     private val list = ListSerializer(Attachment.serializer())
+    private val commentList = ListSerializer(LineComment.serializer())
 
     /**
      * Goes up at every sign out. A save made with an older one is refused,
@@ -33,10 +34,18 @@ class DraftStore(private val dir: File) {
     fun saveFiles(sessionId: String, files: List<Attachment>, gen: Int = generation) =
         write(sessionId, "files", if (files.isEmpty()) null else ConclaveJson.encodeToString(list, files), gen)
 
+    /** The comments left on its diff lines, waiting in the tray (LineComments.kt). */
+    fun comments(sessionId: String): List<LineComment> =
+        read(sessionId, "comments")?.let { runCatching { ConclaveJson.decodeFromString(commentList, it) }.getOrNull() } ?: emptyList()
+
+    fun saveComments(sessionId: String, items: List<LineComment>, gen: Int = generation) =
+        write(sessionId, "comments", if (items.isEmpty()) null else ConclaveJson.encodeToString(commentList, items), gen)
+
     /** The chat was deleted. */
     fun clear(sessionId: String) {
         write(sessionId, "txt", null, generation)
         write(sessionId, "files", null, generation)
+        write(sessionId, "comments", null, generation)
     }
 
     /** Sign out: no draft outlives the account. */

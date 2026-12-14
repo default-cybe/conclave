@@ -82,6 +82,7 @@ import dev.conclave.app.ui.conversation.QuietChip
 import dev.conclave.app.ui.conversation.StyleOption
 import dev.conclave.app.ui.conversation.RunningTasksLine
 import dev.conclave.app.ui.conversation.SessionWork
+import dev.conclave.app.ui.conversation.live
 import dev.conclave.app.ui.conversation.SheetAction
 import dev.conclave.app.ui.conversation.SheetRow
 import dev.conclave.app.ui.conversation.SwitchRow
@@ -280,7 +281,7 @@ fun ChatScreen(
     turn.update(turnLive, turnStart, System.currentTimeMillis())
     val activity = remember(live.messages, live.runningTools) { SessionLive.activity(live.messages, live.runningTools) }
     // workflows and subagents: their rows in the turns, and "2 running tasks" above the composer
-    val work = SessionWork(session, runs, live.toolProgress)
+    val work = SessionWork(session, runs).live(live)
     val tasks = remember(session, live.messages, live.toolResults, runs, sessions) { Tasks.running(session, live.messages, live.toolResults, runs, sessions) }
     val rim = when {
         waitingOnYou -> RimState.WAITING
@@ -313,6 +314,10 @@ fun ChatScreen(
                 // Code's computer says itself only when there is more than one (docs/DESIGN.md 40); the assistant runs on the hub
                 val showComputer = coding && s?.parentId == null && Start.showsComputer(devices, repo = s?.repo != null)
                 val command = if (attachments.isEmpty()) Start.commandOf(draft, commands) else null
+                val comments by vm.comments.list.collectAsStateWithLifecycle()
+                val commentsSending by vm.commentsSending.collectAsStateWithLifecycle()
+                val busy = running || waitingOnYou
+                CommentTray(comments, busy, commentsSending, onSend = { vm.sendComments(busy) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
                 ChatComposer(
                     ComposerModel(
                         draft = draft,
@@ -416,7 +421,7 @@ fun ChatScreen(
                     LoadingBox()
                 } else {
                     // tool rows name files relative to the session's folder; the text is at the Text size of Settings, Appearance
-                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity()) {
+                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity(), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
                         LazyColumn(
                             state = listState,
                             reverseLayout = true,

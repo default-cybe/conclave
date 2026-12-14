@@ -209,7 +209,7 @@ private fun WorkGroup(
     val now = Work.now(entries, results, live)
     var open by rememberSaveable(entries.first().key) { mutableStateOf(false) }
     var detail by remember { mutableStateOf<WorkEntry?>(null) }
-    val failed = steps.values.count { it.failed }
+    val trouble = ToolLines.troubleWords(steps.values.count { it.failed }, steps.values.count { it.denied })
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -228,9 +228,9 @@ private fun WorkGroup(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (failed > 0 && now == null) {
+            if (trouble.isNotEmpty() && now == null) {
                 Spacer(Modifier.width(8.dp))
-                Text("$failed failed", style = ConclaveType.meta, color = c.fault, maxLines = 1)
+                Text(trouble, style = ConclaveType.meta, color = if (trouble.contains("failed")) c.fault else c.fg3, maxLines = 1)
             }
             Spacer(Modifier.width(4.dp))
             Chevron(open)
@@ -240,7 +240,7 @@ private fun WorkGroup(
                 entries.forEach { e ->
                     key(e.key) {
                         when (e) {
-                            is WorkEntry.Call -> steps[e.use.id]?.let { s -> StepRow(s, onClick = { detail = e }) }
+                            is WorkEntry.Call -> steps[e.use.id]?.let { s -> StepRow(s, e.use, onClick = { detail = e }) }
                             is WorkEntry.Thought -> ThoughtStep(e, measured[e.message.id], onClick = { detail = e })
                         }
                     }
@@ -274,7 +274,7 @@ private fun CallRow(
 ) {
     val step = remember(use, result, cwd, running) { ToolLines.step(use, result, cwd, running) }
     var detail by remember { mutableStateOf(false) }
-    StepRow(step, onClick = { detail = true })
+    StepRow(step, use, onClick = { detail = true })
     if (detail) ToolSheet(use, step, result, onDismiss = { detail = false }, onForget = onForget, onOpenMemory = onOpenMemory)
 }
 
@@ -416,8 +416,11 @@ private fun Chevron(open: Boolean) {
 
 /** One step: the verb, what it worked on (mono for a file or a command) and "+2 −0" for an edit. */
 @Composable
-private fun StepRow(s: ToolStep, onClick: () -> Unit) {
+private fun StepRow(s: ToolStep, use: ToolUseBlock, onClick: () -> Unit) {
     val c = Conclave.colors
+    val work = LocalSessionWork.current
+    val waiting = s.running && use.id in work.waiting
+    Column(Modifier.fillMaxWidth()) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(5.dp)).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -458,11 +461,30 @@ private fun StepRow(s: ToolStep, onClick: () -> Unit) {
                 maxLines = 1,
             )
         }
-        if (s.failed) {
-            Spacer(Modifier.width(8.dp))
-            Text("failed", style = ConclaveType.meta, color = c.fault, maxLines = 1)
+        // the state as a word at the right (web ToolRows): the time it runs, waiting on you, denied, failed, a command's exit code
+        val since = work.started[use.id]
+        val code = s.exitCode?.takeIf { it != 0 && use.name == "Bash" }
+        when {
+            waiting -> StateWord("waiting on you", c.warn)
+            s.running && since != null -> {
+                val now by dev.conclave.app.ui.common.rememberNow()
+                StateWord(dev.conclave.client.logic.Format.durationShort(now - since), c.signal)
+            }
+            s.denied -> StateWord("denied", c.fg3)
+            s.failed -> StateWord("failed", c.fault)
+            code != null -> StateWord("exit $code", c.fault)
         }
     }
+    // a command that runs: its last 8 lines, live
+    val out = work.output[use.id]
+    if (s.running && use.name == "Bash" && !out.isNullOrBlank()) CodeBox(ToolLines.tail(out, 8), maxLines = 8, modifier = Modifier.padding(bottom = 8.dp))
+    }
+}
+
+@Composable
+private fun StateWord(text: String, color: androidx.compose.ui.graphics.Color) {
+    Spacer(Modifier.width(8.dp))
+    Text(text, style = ConclaveType.metaNum, color = color, maxLines = 1)
 }
 
 /** What a step did: the diff of an edit, a command's output, a search's results, a saved note. */
@@ -493,20 +515,23 @@ private fun ToolSheet(
             when {
                 Diffs.isEditTool(use.name) -> {
                     val diff = remember(use, result) { Diffs.forTool(use, result) }
-                    if (diff != null) DiffView(diff) else Text("No changes to show.", style = ConclaveType.meta, color = c.fg3)
+                    if (diff != null) DiffView(diff, path = use.input.string("file_path") ?: use.input.string("path") ?: result?.meta?.path) else Text("No changes to show.", style = ConclaveType.meta, color = c.fg3)
                     if (result?.isError == true) CodeBox(result.text, maxLines = 40, wrapToggle = true)
                 }
                 use.name == "Bash" -> {
                     CodeBox(use.input.string("command").orEmpty(), maxLines = 12)
                     if (result != null) Output(result)
+                    result?.meta?.exitCode?.let { Text("exit $it", style = ConclaveType.metaNum, color = if (it == 0) c.fg3 else c.fault) }
                 }
                 use.name == "WebSearch" -> {
                     val list = result?.meta?.results.orEmpty()
                     if (list.isEmpty()) {
                         Text(if (result == null) "No results yet." else "Nothing found.", style = ConclaveType.meta, color = c.fg3)
                     } else {
+                        val uri = androidx.compose.ui.platform.LocalUriHandler.current
                         list.forEach { r ->
-                            Column {
+                            // a tap opens the page (web: each result is a link)
+                            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { runCatching { uri.openUri(r.url) } }.padding(vertical = 4.dp)) {
                                 Text(r.title.ifBlank { ChatSources.host(r.url) }, style = ConclaveType.body, color = c.fg)
                                 Text(ChatSources.host(r.url), style = ConclaveType.meta, color = c.fg3)
                             }
@@ -518,6 +543,14 @@ private fun ToolSheet(
                     if (notes.isEmpty()) Text("No notes found.", style = ConclaveType.meta, color = c.fg3)
                     notes.forEach { n -> Text(n.text, style = ConclaveType.body, color = c.fg2) }
                 }
+                use.name == "MemoryForget" -> {
+                    // the note it retired, struck through, when a search earlier in the chat found it (web Reply.tsx)
+                    val work = LocalSessionWork.current
+                    val old = remember(use, work.messages, work.results) { ChatTools.findNote(work.messages, work.results, use.input.string("id")) }
+                    if (old != null) Text(old, style = ConclaveType.chat, color = c.fg3, textDecoration = TextDecoration.LineThrough)
+                    if (result?.isError == true) Output(result)
+                }
+                use.name == "artifacts" && use.input.string("content") != null -> CodeBox(use.input.string("content").orEmpty(), wrapToggle = true)
                 use.name == "MemorySave" -> {
                     var undone by rememberSaveable(use.id) { mutableStateOf(false) }
                     val id = result?.meta?.memoryId

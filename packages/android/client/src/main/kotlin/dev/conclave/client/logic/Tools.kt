@@ -7,12 +7,42 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** One line of a unified diff, classified for coloring. */
-data class DiffLine(val kind: Kind, val text: String) {
+/** One line of a unified diff, classified for coloring; [oldNo] and [newNo] once [Diffs.number] read the hunk headers. */
+data class DiffLine(val kind: Kind, val text: String, val oldNo: Int? = null, val newNo: Int? = null) {
     enum class Kind { ADD, DEL, HUNK, META, CONTEXT }
+
+    /** The number the diff shows: the old file's for a removed line, else the new file's (web Code.tsx lineNo). */
+    val number: Int? get() = if (kind == Kind.DEL) oldNo else newNo
 }
 
 object Diffs {
+
+    private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)""")
+
+    /**
+     * Each line with its place in the old and new file, from the hunk
+     * headers ("@@ -12,3 +14,4 @@"). Lines before any header, and those
+     * after a header with no numbers ("@@ edit 1 @@", one edit of a
+     * MultiEdit), count from 1, as the web's diff of an edit's own strings.
+     */
+    fun number(lines: List<DiffLine>): List<DiffLine> {
+        var old = 1
+        var new = 1
+        return lines.map { l ->
+            when (l.kind) {
+                DiffLine.Kind.HUNK -> {
+                    val m = HUNK.find(l.text)
+                    old = m?.groupValues?.get(1)?.toInt() ?: 1
+                    new = m?.groupValues?.get(2)?.toInt() ?: 1
+                    l
+                }
+                DiffLine.Kind.META -> l
+                DiffLine.Kind.CONTEXT -> l.copy(oldNo = old++, newNo = new++)
+                DiffLine.Kind.DEL -> l.copy(oldNo = old++)
+                DiffLine.Kind.ADD -> l.copy(newNo = new++)
+            }
+        }
+    }
 
     fun parse(diff: String): List<DiffLine> = diff.lines().let { lines ->
         // Drop one trailing empty line from a final newline.
