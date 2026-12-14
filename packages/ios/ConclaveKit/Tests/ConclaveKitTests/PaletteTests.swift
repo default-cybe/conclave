@@ -54,6 +54,28 @@ struct PaletteTests {
         #expect(shown == ["go:usage"])
     }
 
+    // Run a routine now, Run a workflow and the switches open a list; a sub list is ranked whole, no Recent
+    @Test func subListsOpenInPlace() {
+        #expect(Palette.subLists["run"] == "routine" && Palette.subLists["workflow"] == "workflow")
+        #expect(["model", "agent", "mode"].allSatisfy { Palette.subLists[$0] == $0 })
+        let rows = [Palette.Item(id: "routine:a", group: .runRoutine, label: "Morning brief"), Palette.Item(id: "routine:b", group: .runRoutine, label: "Night reminder")]
+        #expect(Palette.shown(rows, "", recent: ["routine:b"], sub: true).flatMap(\.items).map(\.id) == ["routine:a", "routine:b"])
+        #expect(Palette.shown(rows, "night", recent: [], sub: true).map(\.group) == [.runRoutine])
+        #expect(Palette.shown(rows, "night", recent: [], sub: true).first?.items.map(\.id) == ["routine:b"])
+        // the owner's extension actions open a tab the iPad has
+        #expect(Palette.extensionActions.allSatisfy { t in extensionTabs.contains(t.tab) })
+    }
+
+    // Switch agent for this session sends the agent; an empty patch sends nothing
+    @Test func agentPatchSendsTheAgent() {
+        var p = SessionPatch()
+        #expect(p.json["agent"] == nil)
+        p.agent = "security"
+        #expect(p.json["agent"] == .string("security"))
+    }
+
+    private let extensionTabs: Set<String> = ["overview", "discover", "skills", "commands", "hooks", "plugins", "mcp", "sources"]
+
     // the sidebar's Inbox count: alerts, offers and what friends sent count, a note each
     @Test func inboxCountsEverythingWaiting() {
         let notes = FriendInboxRow(id: "note:f", kind: .note, target: "f", name: "Maya", line: "2 new notes", count: 2, at: 1)

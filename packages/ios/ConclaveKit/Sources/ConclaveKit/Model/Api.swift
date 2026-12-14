@@ -325,6 +325,8 @@ public struct SessionPatch: Sendable, Hashable {
     public var mcpOff: [String]?
     /// The Environment card's Task: "" sends null (no task).
     public var taskId: String?
+    /// Search's Switch agent for this session (web CommandPalette).
+    public var agent: String?
 
     public init(
         title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, model: String? = nil, chat: ChatSettingsPatch? = nil,
@@ -355,6 +357,7 @@ public struct SessionPatch: Sendable, Hashable {
         if let lane { o["lane"] = .string(lane) }
         if let mcpOff { o["mcpOff"] = mcpOff.isEmpty ? .null : .array(mcpOff.map { .string($0) }) }
         if let taskId { o["taskId"] = taskId.isEmpty ? .null : .string(taskId) }
+        if let agent { o["agent"] = .string(agent) }
         return o
     }
 }
