@@ -66,9 +66,11 @@ import java.util.Base64
  * "Browser, working on example.com" above the composer while a browser call
  * runs or the session's tab is open on the hub (web BrowserLive, iPad
  * BrowserLiveLine). Watch opens the page live; Take over hands it to you.
+ * [preview]: a Code session's Preview switch on the same row (web PreviewButton);
+ * [onPick] gets the message a picked element becomes.
  */
 @Composable
-fun BrowserLiveLine(sessionId: String, messages: List<Message>, runningTools: Set<String>) {
+fun BrowserLiveLine(sessionId: String, messages: List<Message>, runningTools: Set<String>, preview: Boolean = false, onPick: (String) -> Unit = {}) {
     val c = Conclave.colors
     val hub = LocalAppContainer.current.hub
     val (used, running) = remember(messages, runningTools) { LiveBrowser.calls(messages, runningTools) }
@@ -82,18 +84,26 @@ fun BrowserLiveLine(sessionId: String, messages: List<Message>, runningTools: Se
             delay(3_000)
         }
     }
-    if (!LiveBrowser.show(used, running, live) && !open) return
+    var previewOpen by remember(sessionId) { mutableStateOf(false) }
+    val shown = LiveBrowser.show(used, running, live) || open
+    if (!shown && !preview) return
     val held = live?.held == true
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(18.dp)).background(c.bgRaise).border(1.dp, c.rule, RoundedCornerShape(18.dp))
-            .clickable(onClickLabel = "Watch the browser") { open = true }.heightIn(min = 36.dp).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(LiveBrowser.words(live, running), style = ConclaveType.meta, color = if (held) c.warn else if (running) c.signal else c.fg2, maxLines = 1, modifier = Modifier.weight(1f))
-        Text("Watch", style = ConclaveType.meta, color = c.fg3)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (preview) TextButton(onClick = { previewOpen = true }) { Text("Preview", style = ConclaveType.meta, color = if (previewOpen) c.fg else c.fg3) }
+        if (shown) {
+            Row(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(18.dp)).background(c.bgRaise).border(1.dp, c.rule, RoundedCornerShape(18.dp))
+                    .clickable(onClickLabel = "Watch the browser") { open = true }.heightIn(min = 36.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(LiveBrowser.words(live, running), style = ConclaveType.meta, color = if (held) c.warn else if (running) c.signal else c.fg2, maxLines = 1, modifier = Modifier.weight(1f))
+                Text("Watch", style = ConclaveType.meta, color = c.fg3)
+            }
+        }
     }
+    if (previewOpen) PreviewDialog(sessionId, onPick = onPick, onClose = { previewOpen = false })
     if (open) {
         BrowserLiveDialog(sessionId, live, onLive = { live = it }) {
             open = false
@@ -110,31 +120,9 @@ private fun BrowserLiveDialog(sessionId: String, live: BrowserLiveState?, onLive
     val hub = LocalAppContainer.current.hub
     val scope = rememberCoroutineScope()
     val held = live?.held == true
-    var frame by remember { mutableStateOf<BrowserFrame?>(null) }
-    var picture by remember { mutableStateOf<Bitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(sessionId) {
-        try {
-            while (true) {
-                try {
-                    hub.api { it.browserLiveFrame(sessionId, frame?.seq ?: 0) }?.let { f ->
-                        picture = withContext(Dispatchers.Default) { Base64.getDecoder().decode(f.data).let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) } }
-                        frame = f
-                        problem = null
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    problem = e.message ?: "The page did not load."
-                }
-                delay(500)
-            }
-        } finally {
-            withContext(NonCancellable) { runCatching { hub.api { it.closeBrowserLive(sessionId) } } }
-        }
-    }
     fun send(events: List<JsonElement>) {
         scope.launch { runCatching { hub.api { it.browserLiveInput(sessionId, events) } }.onFailure { problem = it.message } }
     }
@@ -155,34 +143,8 @@ private fun BrowserLiveDialog(sessionId: String, live: BrowserLiveState?, onLive
                 TextButton(onClick = onClose) { Text("Close") }
             }
             Text(if (held) "The assistant waits until you give it back." else "Live. Take over to click and type yourself; the assistant waits meanwhile.", style = ConclaveType.body, color = c.fg2)
-            val f = frame
-            val p = picture
-            if (f != null && p != null) {
-                Image(
-                    p.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().aspectRatio((f.width / maxOf(f.height, 1.0)).toFloat())
-                        .clip(RoundedCornerShape(6.dp)).border(1.dp, c.rule, RoundedCornerShape(6.dp))
-                        .semantics { contentDescription = if (held) "The page on the hub. Tap to click." else "The page on the hub, live" }
-                        .pointerInput(held, f) {
-                            if (!held) return@pointerInput
-                            detectTapGestures { o -> send(LiveBrowser.click(o.x.toDouble(), o.y.toDouble(), size.width.toDouble(), size.height.toDouble(), f)) }
-                        }
-                        .pointerInput(held, f) {
-                            if (!held) return@pointerInput
-                            var dy = 0f
-                            detectVerticalDragGestures(
-                                onDragEnd = { LiveBrowser.scroll(-dy.toDouble(), size.height.toDouble(), f)?.let(::send); dy = 0f },
-                                onVerticalDrag = { _, d -> dy += d },
-                            )
-                        },
-                )
-            } else {
-                Box(Modifier.fillMaxWidth().heightIn(min = 220.dp).background(c.bgSunk, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                    Text("Opening the page", style = ConclaveType.meta, color = c.fg3)
-                }
-            }
+            val click: (Double, Double, Double, Double, BrowserFrame) -> Unit = { x, y, w, h, f -> send(LiveBrowser.click(x, y, w, h, f)) }
+            LivePage(sessionId, held, onProblem = { problem = it }, onTap = click.takeIf { held })
             if (held) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(text, { text = it }, label = { Text("Type into the page") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -195,6 +157,79 @@ private fun BrowserLiveDialog(sessionId: String, live: BrowserLiveState?, onLive
                 style = ConclaveType.meta,
                 color = if (problem == null) c.fg3 else c.fault,
             )
+        }
+    }
+}
+
+/**
+ * The session's tab on the hub, a frame about twice a second, shared by Watch and the Preview
+ * (web RemotePage). A tap goes to [onTap] in the page's box; held, a swipe scrolls the page.
+ * Leaving stops the frames and gives a held browser back.
+ */
+@Composable
+internal fun LivePage(
+    sessionId: String,
+    held: Boolean,
+    onProblem: (String?) -> Unit,
+    onTap: ((x: Double, y: Double, w: Double, h: Double, frame: BrowserFrame) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val c = Conclave.colors
+    val hub = LocalAppContainer.current.hub
+    val scope = rememberCoroutineScope()
+    var frame by remember { mutableStateOf<BrowserFrame?>(null) }
+    var picture by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(sessionId) {
+        try {
+            while (true) {
+                try {
+                    hub.api { it.browserLiveFrame(sessionId, frame?.seq ?: 0) }?.let { f ->
+                        picture = withContext(Dispatchers.Default) { Base64.getDecoder().decode(f.data).let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) } }
+                        frame = f
+                        onProblem(null)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onProblem(e.message ?: "The page did not load.")
+                }
+                delay(500)
+            }
+        } finally {
+            withContext(NonCancellable) { runCatching { hub.api { it.closeBrowserLive(sessionId) } } }
+        }
+    }
+    val f = frame
+    val p = picture
+    if (f != null && p != null) {
+        Image(
+            p.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.fillMaxWidth().aspectRatio((f.width / maxOf(f.height, 1.0)).toFloat())
+                .clip(RoundedCornerShape(6.dp)).border(1.dp, c.rule, RoundedCornerShape(6.dp))
+                .semantics { contentDescription = if (onTap != null) "The page on the hub. Tap to click." else "The page on the hub, live" }
+                .pointerInput(onTap, f) {
+                    val tap = onTap ?: return@pointerInput
+                    detectTapGestures { o -> tap(o.x.toDouble(), o.y.toDouble(), size.width.toDouble(), size.height.toDouble(), f) }
+                }
+                .pointerInput(held, f) {
+                    if (!held) return@pointerInput
+                    var dy = 0f
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            LiveBrowser.scroll(-dy.toDouble(), size.height.toDouble(), f)?.let { e ->
+                                scope.launch { runCatching { hub.api { it.browserLiveInput(sessionId, e) } }.onFailure { onProblem(it.message) } }
+                            }
+                            dy = 0f
+                        },
+                        onVerticalDrag = { _, d -> dy += d },
+                    )
+                },
+        )
+    } else {
+        Box(modifier.fillMaxWidth().heightIn(min = 220.dp).background(c.bgSunk, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+            Text("Opening the page", style = ConclaveType.meta, color = c.fg3)
         }
     }
 }

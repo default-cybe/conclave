@@ -312,7 +312,12 @@ fun ChatScreen(
                 session?.let { s -> LocationBanner(s, locVm, devices, onPickDevice = { pickDevice = true }) }
                 RunningTasksLine(tasks, work, live.toolResults, asks = live.approvals + live.questions)
                 // the session's browser on the hub, live: Watch and Take over (web BrowserLive)
-                session?.let { BrowserLiveLine(it.id, live.messages, live.runningTools) }
+                // and a Code session's Preview switch on the same row; a picked element goes into the box
+                session?.let {
+                    BrowserLiveLine(it.id, live.messages, live.runningTools, preview = Start.modeOf(it) == StartMode.CODE) { pick ->
+                        vm.draft.value = listOf(vm.draft.value.trimEnd(), pick).filter(String::isNotEmpty).joinToString("\n\n")
+                    }
+                }
                 RetryProvider(session, live.messages, models)
                 val s = session
                 val info = hub.modelInfo(s?.model)
