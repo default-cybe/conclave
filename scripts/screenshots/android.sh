@@ -311,7 +311,7 @@ for t in light dark; do
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
   # a chat's own "/" menu, then its skills
-  await_text "Reply, or type / for commands" 15 tap && sleep 1 && adb shell input text / && await_text /rewind 10 && shot "slash-chat-$t.png" || true
+  await_text "Reply, or type / for commands" 15 tap && sleep 1 && adb shell input text / && await_text /fork 10 && shot "slash-chat-$t.png" || true
   adb shell input keyevent KEYCODE_DEL && adb shell input keyevent KEYCODE_BACK && sleep 1
   # Usage: limits first, then spend below the fold (#417)
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
