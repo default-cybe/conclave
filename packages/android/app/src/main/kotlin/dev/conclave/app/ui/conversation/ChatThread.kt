@@ -92,6 +92,7 @@ import dev.conclave.client.logic.ChatLive
 import dev.conclave.client.logic.ChatUnit
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.LivePhase
+import dev.conclave.client.logic.MessageFocus
 import dev.conclave.client.logic.ModelRefs
 import dev.conclave.client.logic.NextModel
 import dev.conclave.client.logic.StopCard
@@ -323,6 +324,15 @@ fun ChatThreadScreen(
 
     val listState = rememberLazyListState()
     OlderOnTop(listState, vm::loadOlder)
+    // a message search hit (Search): scroll to it, paging back until it is loaded
+    val focus by hub.focusMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(focus, rows) {
+        val (sid, mid) = focus?.takeIf { it.first == sessionId } ?: return@LaunchedEffect
+        val i = rows.indexOfFirst { it is Row2.Unit2 && mid in MessageFocus.ids(it.unit) }
+        if (i < 0) return@LaunchedEffect vm.loadOlder()
+        listState.scrollToItem(i)
+        if (hub.focusMessage.value?.first == sid) hub.focusMessage.value = null
+    }
     val reduced = reducedMotion()
     // sending brings you back to the bottom, a message queued behind a running reply too (its id is the newest last)
     val newestQueued = queued.lastOrNull()?.id

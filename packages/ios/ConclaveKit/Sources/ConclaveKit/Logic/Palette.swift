@@ -132,6 +132,17 @@ public enum Palette {
         }
     }
 
+    /// The hub owner's pages (web nav.ts OWNER_PAGES): a member's Search leaves them out, Recent too.
+    public static let ownerPages: Set<String> = ["friends", "shares", "remote"]
+
+    /// The pages this person may open; Meetings only while it is on.
+    public static func pages(member: Bool, meetings: Bool) -> [(page: String, label: String, words: String)] {
+        pages.filter { (!member || !ownerPages.contains($0.page)) && (meetings || $0.page != "meetings") }
+    }
+
+    /// New sessions that start in a style (web CommandPalette "New plan session"): id "style:<mode>".
+    public static let styles: [(mode: String, label: String)] = [("plan", "Plan"), ("jury", "Jury"), ("debate", "Debate"), ("loop", "Loop")]
+
     /// The pages the palette opens: the app's page name, its label, and the words people search for.
     public static let pages: [(page: String, label: String, words: String)] = [
         ("inbox", "Inbox", "approvals questions alerts"), ("today", "Today", "day plan"),

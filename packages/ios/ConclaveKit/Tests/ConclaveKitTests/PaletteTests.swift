@@ -41,4 +41,25 @@ struct PaletteTests {
         #expect(Palette.rank([a, b], "inbox", recent: ["b"]).first?.id == "b")
         #expect(Palette.pushRecent(["a", "b"], "b") == ["b", "a"])
     }
+
+    // a member never finds Shares, Friends or Remote access, not even under Recent
+    @Test func memberSearchLeavesOutOwnerPages() {
+        let owner = Palette.pages(member: false, meetings: true).map(\.page)
+        #expect(Set(["friends", "shares", "remote"]).isSubset(of: Set(owner)))
+        let member = Palette.pages(member: true, meetings: true)
+        #expect(member.allSatisfy { !Palette.ownerPages.contains($0.page) })
+        #expect(!Palette.pages(member: false, meetings: false).contains { $0.page == "meetings" })
+        let items = member.map { Palette.Item(id: "go:" + $0.page, group: .pages, label: $0.label) }
+        let shown = Palette.shown(items, "", recent: ["go:shares", "go:usage"]).flatMap(\.items).map(\.id)
+        #expect(shown == ["go:usage"])
+    }
+
+    // the sidebar's Inbox count: alerts, offers and what friends sent count, a note each
+    @Test func inboxCountsEverythingWaiting() {
+        let notes = FriendInboxRow(id: "note:f", kind: .note, target: "f", name: "Maya", line: "2 new notes", count: 2, at: 1)
+        let req = FriendInboxRow(id: "request:g", kind: .request, target: "g", name: "Sam", line: "Wants to be friends", count: 1, at: 2, answers: true)
+        #expect(InboxFilter.waiting(approvals: 1, questions: 1, alerts: 1, offers: 1, friends: [notes, req]) == 7)
+        #expect(InboxFilter.allCases.contains(.friends))
+        #expect(InboxFilter.friends.shows(.friends) && InboxFilter.all.shows(.friends) && !InboxFilter.alerts.shows(.friends))
+    }
 }

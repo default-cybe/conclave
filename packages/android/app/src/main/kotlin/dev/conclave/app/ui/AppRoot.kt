@@ -172,8 +172,9 @@ object Routes {
     /** Workflow runs, newest first; with ?session= only that session's runs. */
     const val WORKFLOW_RUNS = "workflow-runs?session={session}"
 
-    /** The workflow library and its launch form. */
-    const val WORKFLOW_LIBRARY = "workflow-library"
+    /** The workflow library and its launch form; with ?run= that workflow's form open (Search, Run a workflow). */
+    const val WORKFLOW_LIBRARY = "workflow-library?run={run}"
+    fun workflowLibrary(run: String? = null) = if (run == null) "workflow-library" else "workflow-library?run=${android.net.Uri.encode(run)}"
 
     /** One workflow run: phases, agents, the result. */
     const val WORKFLOW_RUN = "workflow-run/{id}"
@@ -243,7 +244,7 @@ object Routes {
         "sessions" -> code()
         "tasks" -> TASKS
         "workflows" -> workflowRuns()
-        "workflow-library" -> WORKFLOW_LIBRARY
+        "workflow-library" -> workflowLibrary()
         "agents" -> AGENTS
         "routines" -> ROUTINES
         "memory" -> MEMORY
@@ -557,6 +558,18 @@ private fun MainScaffold() {
                         openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id))
                     },
                     onGo = { key -> Routes.ofPage(key)?.let { navigateTop(nav, it) } },
+                    // a message hit: the chat opens and scrolls back to it (ChatThread, ChatScreen)
+                    onMessage = { id, message ->
+                        hub.focusMessage.value = id to message
+                        val chat = hub.sessions.value.firstOrNull { it.id == id }?.isChat == true
+                        openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id))
+                    },
+                    // a memory: found and opened on the Memory page, as the map's Open in Notes
+                    onMemory = { id, text ->
+                        navigateTop(nav, Routes.MEMORY)
+                        nav.currentBackStackEntry?.savedStateHandle?.set("focus", "$id\u0000$text")
+                    },
+                    onWorkflow = { id -> navigateTop(nav, Routes.workflowLibrary(id)) },
                     onNew = { m ->
                         StartModes.set(m)
                         startNew(m)
@@ -772,12 +785,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     },
                 ),
             ) { entry ->
-                WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.WORKFLOW_LIBRARY) })
+                WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.workflowLibrary()) })
             }
             composable(Routes.WORKFLOW_RUN, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat)
             }
-            composable(Routes.WORKFLOW_LIBRARY) { WorkflowLibraryScreen(onBack = back, onOpenRun = openRun) }
+            composable(Routes.WORKFLOW_LIBRARY, arguments = listOf(navArgument("run") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                WorkflowLibraryScreen(onBack = back, onOpenRun = openRun, start = entry.arguments?.getString("run"))
+            }
             composable(Routes.CANVAS) { CanvasListScreen(onOpen = { f -> nav.navigate(Routes.canvasFile(f)) }) }
             composable(
                 Routes.CANVAS_PROGRAM,

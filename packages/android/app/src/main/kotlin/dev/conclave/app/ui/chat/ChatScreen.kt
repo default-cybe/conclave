@@ -110,6 +110,7 @@ import dev.conclave.client.logic.ChatItems
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Delegated
 import dev.conclave.client.logic.Effort
+import dev.conclave.client.logic.MessageFocus
 import dev.conclave.client.logic.NextModel
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.RepoAction
@@ -135,6 +136,7 @@ import dev.conclave.client.model.repo
 import dev.conclave.client.model.visibleText
 import dev.conclave.client.motion.RimState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What the model picker is choosing a model for: a second opinion, or the model to switch to (a limit notice's Switch model). */
@@ -263,6 +265,16 @@ fun ChatScreen(
     val latestNoticeId = live.messages.lastOrNull { it.kind == MessageKind.NOTICE }?.id
     // an assistant turn is one item, so its tool calls fold into one line
     val rows = remember(items) { ChatItems.turns(items) }
+    // a message search hit (Search): scroll to it, paging back until it is loaded. The rows are the list's last items, reversed
+    val focus by hub.focusMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(focus, rows) {
+        val (sid, mid) = focus?.takeIf { it.first == sessionId } ?: return@LaunchedEffect
+        val i = rows.indexOfFirst { mid in MessageFocus.ids(it) }
+        if (i < 0) return@LaunchedEffect vm.loadOlder()
+        val total = snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it >= rows.size }
+        listState.scrollToItem(total - 1 - i)
+        if (hub.focusMessage.value?.first == sid) hub.focusMessage.value = null
+    }
     val lastTurnKey = rows.lastOrNull { it is ChatItem.Turn }?.key
 
     // the turn's live line and the composer's Rim say the same thing (CHAT-AND-MOTION 1.9)

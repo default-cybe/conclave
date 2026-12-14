@@ -55,6 +55,7 @@ import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.MessagesEffect
 import dev.conclave.app.ui.common.TopBar
+import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.common.rememberNow
 import dev.conclave.app.ui.friends.FriendsViewModel
 import dev.conclave.app.ui.friends.PhoneShareRow
@@ -69,6 +70,7 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.alerts
 import dev.conclave.client.dismissImportOffer
+import dev.conclave.client.logic.Commands
 import dev.conclave.client.logic.InboxFilter
 import dev.conclave.client.model.QuestionRequest
 import dev.conclave.client.logic.Asks
@@ -98,12 +100,19 @@ class ApprovalsViewModel(hub: HubRepository) : HubViewModel(hub) {
 
     fun answerQuestion(id: String, answers: Map<String, String>) = action { if (!hub.answerQuestion(id, answers)) say(EXPIRED) }
 
-    /** Deny selected (never allow in bulk, as the web's BulkBar): one by one, then the selection clears. */
-    fun denyAll(ids: List<String>, done: () -> Unit) = action {
+    /**
+     * Deny selected (never allow in bulk, as the web's BulkBar): one by one.
+     * One that fails stays checked for a retry and the rest still go; [done]
+     * gets the ids left.
+     */
+    fun denyAll(ids: List<String>, done: (List<String>) -> Unit) = action {
+        var left = ids
         try {
-            for (id in ids) hub.resolveApproval(id, ApprovalResponse.deny())
+            val (rest, error) = Commands.each(ids) { hub.resolveApproval(it, ApprovalResponse.deny()) }
+            left = rest
+            if (error != null) say("${rest.size} not denied: ${errorText(error)}")
         } finally {
-            done()
+            done(left)
         }
     }
 
@@ -211,9 +220,9 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
                         TextButton(onClick = { checked = emptySet() }) { Text("Clear", style = ConclaveType.button, color = c.fg2) }
                         TextButton(enabled = !denying, onClick = {
                             denying = true
-                            vm.denyAll(checked.toList()) {
+                            vm.denyAll(checked.toList()) { left ->
                                 denying = false
-                                checked = emptySet()
+                                checked = left.toSet()
                             }
                         }) { Text(if (denying) "Denying" else "Deny selected", style = ConclaveType.button, color = c.fault) }
                     }

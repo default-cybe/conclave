@@ -160,6 +160,9 @@ struct SearchView: View {
             .init(id: "go:split", group: .actions, label: "Sessions side by side"),
         ]
         if hub.me?.modeOn("security") != false { list.append(.init(id: "new:security", group: .actions, label: "New hunt", text: "New hunt security")) }
+        for s in Palette.styles {
+            list.append(.init(id: "style:" + s.mode, group: .actions, label: "New \(s.label.lowercased()) session", text: "New \(s.label) session mode style"))
+        }
         let convos = hub.sessions.filter { !$0.archived && $0.incognito != true && $0.parentId == nil }.sorted { $0.updatedAt > $1.updatedAt }
         for (n, s) in convos.filter(\.isChat).enumerated() {
             list.append(.init(id: "c:" + s.id, group: .chats, label: Panel.title(s), detail: ModelRefs.displayName(s.model), text: "\(Panel.title(s)) chat \(ModelRefs.displayName(s.model))", top: n < 3))
@@ -168,7 +171,8 @@ struct SearchView: View {
             let place = s.cwd.isEmpty ? s.agent : FolderWords.baseName(s.cwd)
             list.append(.init(id: "s:" + s.id, group: .sessions, label: Panel.title(s), detail: place, text: "\(Panel.title(s)) \(s.agent) \(place) \(ModelRefs.displayName(s.model))", top: n < 6))
         }
-        for p in Palette.pages where SidePage(rawValue: p.page) != nil && (p.page != "meetings" || hub.me?.modeOn("meetings") != false) {
+        // a member's Search has no owner pages (web nav.ts OWNER_PAGES)
+        for p in Palette.pages(member: hub.me?.isMember == true, meetings: hub.me?.modeOn("meetings") != false) where SidePage(rawValue: p.page) != nil {
             list.append(.init(id: "go:" + p.page, group: .pages, label: p.label, text: "\(p.label) page \(p.words)"))
         }
         for a in hub.agents where a.primary != false {
@@ -194,6 +198,8 @@ struct SearchView: View {
         case "c", "s": open(rest)
         case "go": if let p = SidePage(rawValue: rest) { page(p) }
         case "mem": page(.memory)
+        case "style":
+            if let mode = SessionMode(rawValue: rest) { start { await hub.create(CreateSessionInput(mode: mode)) } }
         case "theme": theme = scheme == .dark ? "light" : "dark"
         case "new": start { await hub.newSession(StartMode(rawValue: rest) ?? .chat) }
         case "agent": start { await hub.create(CreateSessionInput(agent: rest)) }

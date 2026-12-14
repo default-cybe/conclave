@@ -7,6 +7,7 @@ import dev.conclave.client.ConnectionState
 import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
+import dev.conclave.client.logic.SharedSessions
 import dev.conclave.client.HubKeys
 import dev.conclave.client.LiveEvent
 import dev.conclave.client.alertAction
@@ -198,6 +199,8 @@ class HubRepository(
     /** Shared chats (docs/design/SHARED-WITH-MEMBERS.md 6): invites waiting, and chats someone else owns that you are in. */
     val chatInvites = MutableStateFlow<List<ChatInviteCard>>(emptyList())
     val sharedChats = MutableStateFlow<List<ChatInviteCard>>(emptyList())
+    /** A message search hit to scroll to: (session, message). The chat that shows it clears it. */
+    val focusMessage = MutableStateFlow<Pair<String, String>?>(null)
     val limits = MutableStateFlow<List<LimitState>>(emptyList())
     /** GET /api/accounts: route order, state and next call per vendor (Usage, the chat's limits). Null: not read, or a hub or role without it. */
     val accounts = MutableStateFlow<AccountsStatus?>(null)
@@ -676,7 +679,9 @@ class HubRepository(
                 val imported = runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) }
                 // delegated work has a group of its own; other children load with their parent (ChatViewModel)
                 val delegated = runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList())
-                sessions.value = (c.topLevelSessions(archived = false) + delegated + imported).distinctBy { it.id }
+                val fresh = c.topLevelSessions(archived = false) + delegated + imported
+                // a shared chat's session fetched in parallel (reloadSharedChats) stays, whichever lands last
+                sessions.update { prev -> SharedSessions.merge(fresh, prev, sharedChats.value.map { it.chatId }.toSet()) }
                 syncedAt.value = System.currentTimeMillis()
             }
         }

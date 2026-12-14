@@ -36,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +58,7 @@ import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.ThemeMode
+import dev.conclave.client.logic.Commands
 import dev.conclave.client.logic.ModelRefs
 import dev.conclave.client.logic.Palette
 import dev.conclave.client.logic.Palette.Group
@@ -76,6 +76,8 @@ import dev.conclave.client.model.SessionMode
 import dev.conclave.client.model.SessionPatch
 import dev.conclave.client.model.WorkflowSummary
 import dev.conclave.client.workflows
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,7 +92,12 @@ import kotlinx.coroutines.launch
  * list of their own; Back returns to all commands.
  *
  * [onGo] opens a page by its Palette.PAGES key (or "pair", "import",
- * "workflow-library"); [onOpen] a conversation; [onNew] Home in a mode.
+ * "workflow-library"); [onOpen] a conversation; [onNew] Home in a mode;
+ * [onMessage] a conversation at a message; [onMemory] Memory on one entry
+ * (id, text); [onWorkflow] the library's launch form for one workflow.
+ *
+ * Commands and settings writes run in the app's scope: Search closes as
+ * soon as a row is picked, and a call on its way still finishes.
  */
 @Composable
 fun SearchScreen(
@@ -99,12 +106,16 @@ fun SearchScreen(
     onOpen: (String) -> Unit,
     onGo: (String) -> Unit,
     onNew: (StartMode) -> Unit,
+    onMessage: (String, String) -> Unit = { s, _ -> onOpen(s) },
+    onMemory: (String, String) -> Unit = { _, _ -> onGo("memory") },
+    onWorkflow: (String) -> Unit = { onGo("workflow-library") },
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
     val c = Conclave.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
+    // the app's scope on the main thread: closing Search must not cancel a command (see [Commands.launch])
+    val scope = remember { CoroutineScope(container.appScope.coroutineContext + Dispatchers.Main.immediate) }
     val sessions by hub.sessions.collectAsStateWithLifecycle()
     val agents by hub.agents.collectAsStateWithLifecycle()
     val models by hub.models.collectAsStateWithLifecycle()
@@ -129,8 +140,9 @@ fun SearchScreen(
     val (prefix, query) = if (sub == null) Palette.parse(q) else null to q.trim()
 
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    fun attempt(done: String? = null, block: suspend () -> Unit) = scope.launch {
-        runCatching { block() }.onSuccess { if (done != null) say(done) }.onFailure { say(errorText(it)) }
+    fun attempt(done: String? = null, block: suspend () -> Unit) = Commands.launch(scope, { say(errorText(it)) }) {
+        block()
+        if (done != null) say(done)
     }
     fun back() {
         if (sub != null) {
@@ -205,6 +217,11 @@ fun SearchScreen(
         action("pair", "Pair a device", top = true)
         action("inbox", "Open inbox", top = true)
         action("import", "Import past chats")
+        // a new session that starts in a style, as the web's "New plan session"
+        SessionMode.entries.filter { it != SessionMode.AGENT && it != SessionMode.CHAT }.forEach { m ->
+            val label = SessionModes.label(m)
+            action("new:" + m.wire, "New ${label.lowercase()} session", text = "New $label session mode style")
+        }
         StartMode.entries.forEach { m -> action("mode:" + m.wire, "${m.label} mode", text = "${m.label} mode switch start") }
         action("today", "Open Today, the day plan")
         action("reflect", "Open Reflect, your report and nightly learnings")
@@ -229,8 +246,8 @@ fun SearchScreen(
             val model = ModelRefs.displayName(s.model)
             list.add(Item("s:" + s.id, Group.SESSIONS, Panel.title(s), "${s.agent}, $model", text = "${Panel.title(s)} ${s.agent} $model", top = i < 6))
         }
-        // Meetings off (Settings, Modes): not offered
-        Palette.PAGES.filter { it.first != "meetings" || Start.modeOn(me?.preferences, "meetings") }.forEach { (key, label, words) ->
+        // a member's Search has no owner pages; Meetings off (Settings, Modes): not offered
+        Palette.pages(owner, Start.modeOn(me?.preferences, "meetings")).forEach { (key, label, words) ->
             list.add(Item("go:$key", Group.PAGES, label, text = "$label page go to $words"))
         }
         agents.filter { it.primary != false }.forEach { list.add(Item("agent:" + it.name, Group.AGENTS, it.name, it.description.ifBlank { null }, text = "${it.name} ${it.description}")) }
@@ -256,15 +273,22 @@ fun SearchScreen(
         }
         when (kind) {
             "c", "s" -> onOpen(rest)
-            "hit" -> onOpen(rest.substringBefore(':'))
+            "hit" -> onMessage(rest.substringBefore(':'), rest.substringAfter(':'))
             "go" -> onGo(rest)
-            "mem" -> onGo("memory")
+            "mem" -> onMemory(rest, i.label)
             "chat" -> onNew(StartMode.CHAT)
-            "new" -> onNew(StartMode.CODE)
+            "new" -> SessionMode.entries.firstOrNull { it.wire == rest }?.let { m ->
+                attempt {
+                    val s = hub.api { it.createSession(CreateSessionInput(mode = m)) }
+                    hub.putSession(s)
+                    onOpen(s.id)
+                }
+            } ?: onNew(StartMode.CODE)
+            // shortcut: Android has no routine editor yet (#514), so New routine opens Routines; open the editor once it exists
             "routine" -> if (rest == "new") onGo("routines") else {
                 attempt("Started ${i.label}.") { hub.api { it.runRoutine(rest) } }
             }
-            "workflow" -> onGo("workflow-library")
+            "workflow" -> onWorkflow(rest)
             "theme" -> scope.launch { container.settings.setTheme(if (dark) ThemeMode.LIGHT else ThemeMode.DARK) }
             "pair", "inbox", "import", "today", "reflect", "shares" -> onGo(kind)
             "mode" -> StartMode.from(rest)?.let(onNew)
