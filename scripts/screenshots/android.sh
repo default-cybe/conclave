@@ -181,10 +181,10 @@ scroll_tap() {
   await_text "$1" 5 tap
 }
 
-# Back closes the side panel when it is open ("Group by" shows only there); deep links leave it open,
+# Back closes the side panel when it is open ("Sort and group" shows only there); deep links leave it open,
 # so a panel left open would cover every shot after it
 close_panel() {
-  if dump && find_text "Group by" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  if dump && find_text "Sort and group" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
   return 0
 }
 
@@ -273,8 +273,8 @@ for t in light dark; do
   # after a cold start the hub's data arrives in parts; "2 need you" under the greeting means it is in
   await_text "2 need you" 30
   shot "home-$t.png"
-  await_text Menu 15 tap && sleep 2 && await_text "Group by" 10 && shot "panel-$t.png"
-  await_text Chats 10 tap && sleep 3 && shot "chats-$t.png"
+  await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
+  await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
   panel Code && sleep 3 && shot "code-$t.png"
