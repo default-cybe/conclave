@@ -346,6 +346,7 @@ struct ChatView: View {
         f.index = FanOut.index(t.messages)
         f.children = Dictionary(children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         f.parentLive = busy
+        f.runs = runs
         if let opened { f.open = { opened($0) } }
         f.show = { id in withAnimation { position.scrollTo(id: id, anchor: .center) } }
         return f
@@ -546,8 +547,19 @@ private struct MessageView: View {
         // a watch call is its line and card (web WatchLine)
         case .toolUse(let u) where WatchCards.isTool(u.name):
             WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
+        // memory calls are their own line: what it found, saved or retired (web Reply.tsx)
+        case .toolUse(let u) where MemoryRows.isTool(u.name):
+            if let row = MemoryRows.row(u, transcript.toolResults[u.id], live: transcript.runningTools.contains(u.id) || fan.parentLive, messages: transcript.messages, results: transcript.toolResults) {
+                MemoryLine(row: row, client: client)
+            }
+        // a Workflow call follows its run (web WorkflowRow)
+        case .toolUse(let u) where u.name == "Workflow":
+            WorkflowLine(use: u, result: transcript.toolResults[u.id], runs: fan.runs, since: transcript.toolStarted[u.id])
+        case .toolUse(let u) where u.name == "GenerateImage":
+            GeneratedLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), session: message.sessionId, client: client)
         case .toolUse(let u):
-            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client, cwd: cwd)
+            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolOutput[u.id] ?? transcript.toolProgress[u.id],
+                     since: transcript.toolStarted[u.id], waiting: transcript.approvals.contains { $0.toolUseId == u.id }, client: client, cwd: cwd)
             if thumbs {
                 pictures([u])
                 fileCards([u])
@@ -597,10 +609,14 @@ private struct MessageView: View {
     private func group(_ steps: [Work.Step]) -> some View {
         let calls = Work.calls(steps)
         let running = calls.last { transcript.runningTools.contains($0.id) }
-        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count
-        let state = running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (failed > 0 ? ", \(failed) failed" : "")
+        let waiting = calls.contains { c in transcript.approvals.contains { $0.toolUseId == c.id } }
+        let denied = calls.filter { transcript.toolResults[$0.id].map(ToolRowWords.isDenied) == true }.count
+        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count - denied
+        let trouble = ToolRowWords.troubleWords(failed: failed, denied: denied)
+        let state = waiting ? ", waiting on you" : running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (trouble.isEmpty ? "" : ", " + trouble)
         let title = Work.summary(steps) + state
-        let fold = Fold(title: title, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
+        let fold = Fold(title: title, note: running.flatMap { transcript.toolOutput[$0.id].map { ToolRowWords.tail($0) } ?? transcript.toolProgress[$0.id] },
+                        tone: waiting ? Tone.warn : failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
                     switch s {
@@ -751,6 +767,8 @@ struct Fold<Content: View>: View {
     let title: String
     var note: String? = nil
     var tone: Color = Tone.fg3
+    /// The word at the right: the running time, "+3 −1", "exit 2" (web ToolRow result).
+    var end: ToolRowWords.End? = nil
     @ViewBuilder let content: () -> Content
     @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -764,6 +782,7 @@ struct Fold<Content: View>: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(title).font(.sans(size)).lineLimit(1)
+                    if let end { EndWord(end: end).font(.sans(size)) }
                     Image(systemName: "chevron.right")
                         .font(.system(size: size * 0.7, weight: .semibold))
                         .foregroundStyle(Tone.fg4)
@@ -777,7 +796,8 @@ struct Fold<Content: View>: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .accessibilityIdentifier("fold")
             if let note, !open {
-                Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                // a command's live output: its last 8 lines (web Terminal tail)
+                Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(8)
             }
             if open {
                 content()
@@ -803,6 +823,7 @@ struct DiffView: View {
     @State private var commenting: Int?
     @State private var draft = ""
     @Environment(ChatModel.self) private var chat: ChatModel?
+    private var numbers: [Int?] { ToolRowWords.lineNumbers(lines) }
 
     var body: some View {
         let shown = all ? lines : Array(lines.prefix(200))
@@ -835,13 +856,13 @@ struct DiffView: View {
     /// A body line gets a menu with "Comment on this line" when the diff belongs to a chat's file.
     @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine) -> some View {
         if let path, chat != nil, l.kind == .add || l.kind == .del || l.kind == .context {
-            row(l).contextMenu {
+            row(i, l).contextMenu {
                 Button("Comment on this line", systemImage: "text.bubble") { draft = ""; commenting = i }
             }
             .accessibilityAction(named: "Comment on this line") { draft = ""; commenting = i }
             .accessibilityHint(path)
         } else {
-            row(l)
+            row(i, l)
         }
     }
 
@@ -852,14 +873,18 @@ struct DiffView: View {
         if let c = LineComments.on(path: path, line: lines[i], number: n[i], text: draft) { chat.addComment(c) }
     }
 
-    private func row(_ l: DiffLine) -> some View {
+    private func row(_ i: Int, _ l: DiffLine) -> some View {
         let sign: Color? = l.kind == .add ? Tone.ok : l.kind == .del ? Tone.fault : nil
         let fg = l.kind == .hunk || l.kind == .meta ? Tone.fg3 : Tone.fg
         var text = AttributedString(l.text.isEmpty ? " " : l.text)
         if let sign, let first = text.characters.indices.first {
             text[first..<text.characters.index(after: first)].foregroundColor = sign
         }
-        return Text(text)
+        // the line's number in fg-3, as the web's diff (Code.tsx lineNo)
+        let no = numbers.indices.contains(i) ? numbers[i].map(String.init) ?? "" : ""
+        var num = AttributedString(no.padding(toLength: max(no.count, 4), withPad: " ", startingAt: 0) + " ")
+        num.foregroundColor = Tone.fg3
+        return Text(num + text)
             .font(.mono(12.5))
             .foregroundStyle(fg)
             .padding(.horizontal, 10)
@@ -872,17 +897,50 @@ private struct ToolFold: View {
     let use: ToolUseBlock
     let result: ToolResultBlock?
     let running: Bool
-    /// The running tool's latest line (tool.progress).
+    /// The running tool's output so far (tool.progress).
     let progress: String?
+    /// When it started here, for its running time.
+    var since: Int64?
+    /// An approval for it waits on you.
+    var waiting = false
     let client: ConclaveClient
     var cwd: String?
 
     var body: some View {
-        let failed = result?.isError == true
-        Fold(title: ToolSummary.of(use.name, use.input, cwd: cwd) + (failed ? ", failed" : running ? ", running" : ""), note: running ? progress : nil, tone: failed ? Tone.fault : Tone.fg3) {
+        let status = ToolRowWords.status(result, running: running, waiting: waiting)
+        let diff = Diffs.isEditTool(use.name) ? Diffs.forTool(use, result) : nil
+        let artifact = use.name == "artifacts" ? ToolRowWords.artifact(use.input) : nil
+        let title = artifact?.label ?? ToolSummary.of(use.name, use.input, cwd: cwd)
+        let tone = status == .failed ? Tone.fault : status == .waiting ? Tone.warn : Tone.fg3
+        let links = use.name == "WebSearch" ? ToolRowWords.webResults(result) : []
+        let bash = use.name == "Bash"
+        Fold(title: title, note: running && bash ? progress.map { ToolRowWords.tail($0) } : running ? progress : nil, tone: tone,
+             end: ToolRowWords.end(use, result, status: status, since: since, diff: diff)) {
             VStack(alignment: .leading, spacing: 8) {
                 // the web's ToolFold: a command, a path or a pattern as itself; other tools as JSON
-                if let cmd = use.input["command"]?.string {
+                if let artifact {
+                    if let code = artifact.code { CodeBlockView(language: artifact.lang, text: code) }
+                } else if !links.isEmpty {
+                    // the search's results, each a link (web ToolRow sources)
+                    ForEach(Array(links.enumerated()), id: \.offset) { i, r in
+                        Link(destination: r.url) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(i + 1)").font(.sans(12)).foregroundStyle(Tone.fg3).frame(width: 16, alignment: .trailing)
+                                Text(r.title).font(.sans(13)).foregroundStyle(Tone.fg).lineLimit(1)
+                                Text(ReplySources.host(r.url.absoluteString)).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("web-results")
+                } else if bash, let cmd = use.input["command"]?.string {
+                    if let d = use.input["description"]?.string, !d.isEmpty {
+                        Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
+                    }
+                    CodeBlockView(language: "bash", text: cmd)
+                    if let result, !result.text.isEmpty {
+                        TerminalView(output: String(result.text.suffix(20_000)), fault: status == .failed, exitCode: ToolRowWords.exitCode(result))
+                    }
+                } else if let cmd = use.input["command"]?.string {
                     if let d = use.input["description"]?.string, !d.isEmpty {
                         Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
                     }
@@ -898,7 +956,7 @@ private struct ToolFold: View {
                 } else if let json = use.input.pretty {
                     CodeBlockView(language: use.name, text: json)
                 }
-                if let result, !result.text.isEmpty {
+                if let result, !result.text.isEmpty, !bash, artifact == nil, links.isEmpty {
                     CodeBlockView(language: "result", text: String(result.text.prefix(20_000)))
                 }
             }

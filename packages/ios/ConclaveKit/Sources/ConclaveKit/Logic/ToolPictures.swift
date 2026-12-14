@@ -11,6 +11,12 @@ public enum ToolPictures {
         public var caption: String?
         /// The ShareFile call it came from: its file card is not drawn again.
         public var shared: String?
+
+        public init(media: MediaBlock, caption: String? = nil, shared: String? = nil) {
+            self.media = media
+            self.caption = caption
+            self.shared = shared
+        }
     }
 
     /// The setting's key (web store/ui.ts toolImages, on by default).

@@ -11,6 +11,10 @@ public struct Transcript: Sendable, Hashable {
     public var toolProgress: [String: String] = [:]
     /// toolUseIds started but not completed yet.
     public var runningTools: Set<String> = []
+    /// When this app saw each running tool start (ms), for the time its row counts up (web RunningTime).
+    public var toolStarted: [String: Int64] = [:]
+    /// Every progress chunk of each running tool, its last 20k characters: a command's live output (web store tools.progress).
+    public var toolOutput: [String: String] = [:]
     public var todos: [Todo] = []
     public var approvals: [ApprovalRequest] = []
     public var questions: [QuestionRequest] = []
@@ -121,7 +125,7 @@ public enum TranscriptReducer {
         return after > 0 ? after : nil
     }
 
-    public static func apply(_ t: Transcript, _ event: EngineEvent) -> Transcript {
+    public static func apply(_ t: Transcript, _ event: EngineEvent, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Transcript {
         var out = t
         switch event {
         // your message took a waiting one's place: the bubble goes in the same copy, so both never show
@@ -143,14 +147,18 @@ public enum TranscriptReducer {
         case .toolStarted(let sid, _, let id, _, _):
             guard sid == t.sessionId else { return t }
             out.runningTools.insert(id)
+            out.toolStarted[id] = t.toolStarted[id] ?? now
         case .toolProgress(let sid, let id, let text):
             guard sid == t.sessionId else { return t }
             out.toolProgress[id] = text
+            out.toolOutput[id] = String(((t.toolOutput[id] ?? "") + text).suffix(20_000))
         case .toolCompleted(let sid, let id, let result):
             guard sid == t.sessionId else { return t }
             out.toolResults[id] = result
             out.runningTools.remove(id)
             out.toolProgress[id] = nil
+            out.toolStarted[id] = nil
+            out.toolOutput[id] = nil
         case .todoUpdated(let sid, let todos):
             guard sid == t.sessionId else { return t }
             out.todos = todos
@@ -170,6 +178,8 @@ public enum TranscriptReducer {
             guard s.id == t.sessionId, s.status == .idle else { return t }
             out.runningTools = []
             out.toolProgress = [:]
+            out.toolStarted = [:]
+            out.toolOutput = [:]
         default:
             return t
         }
@@ -195,6 +205,8 @@ public enum TranscriptReducer {
         for call in gone.content.compactMap(\.toolUse?.id) {
             out.runningTools.remove(call)
             out.toolProgress[call] = nil
+            out.toolStarted[call] = nil
+            out.toolOutput[call] = nil
         }
         return out
     }
