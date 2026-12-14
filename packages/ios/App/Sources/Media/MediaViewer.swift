@@ -30,7 +30,12 @@ final class MediaPresenter {
 
     func open(_ m: MediaBlock) {
         let g = gallery()
-        set = MediaSet(items: g.contains(m) ? g : [m], index: g.firstIndex(of: m) ?? 0, info: info)
+        // a thumbnail or card names the same bytes as its gallery item, maybe without its name
+        if let i = Gallery.index(of: m, in: g) {
+            set = MediaSet(items: g, index: i, info: info)
+        } else {
+            set = MediaSet(items: [m], index: 0, info: info)
+        }
     }
 }
 

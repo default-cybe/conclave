@@ -87,6 +87,8 @@ struct FilesPane: View {
             .padding(14)
         }
         .mediaViewer(viewer, client: client)
+        // the swipe follows the filter: a filtered tab's viewer holds only what it shows
+        .onChange(of: group) { setGallery(files ?? []) }
         // read again as the chat's transcript grows (web FilesTab derives it from the messages)
         .task(id: "\(sessionId)|\(hub.chat(sessionId).transcript.messages.count)") { await load() }
         .refreshable { await load() }
@@ -98,19 +100,23 @@ struct FilesPane: View {
             let list = try await client.files(sessionId)
             files = list
             error = nil
-            // the viewer's swipe: what the pane shows, in its order, but files it cannot show
-            let shown = FileWords.groups(list).flatMap { g in g.files.filter { FileWords.isGridMedia($0.mediaType) } + g.files.filter { !FileWords.isGridMedia($0.mediaType) } }
-                .filter { FileWords.viewKind($0.mediaType, name: $0.name) != .other }
-            let items = shown.map { Self.media($0, sessionId) }
-            viewer.gallery = { items }
-            let byMedia = Dictionary(zip(items, shown), uniquingKeysWith: { a, _ in a })
-            let chat = hub.chat(sessionId)
-            viewer.info = { m in
-                guard let f = byMedia[m] else { return MediaInfo() }
-                return MediaInfo(size: f.size, jump: f.messageId.isEmpty ? nil : { chat.focus = f.messageId })
-            }
+            setGallery(list)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// The viewer's swipe: what the pane shows under the current filter, in its order, but files it cannot show.
+    private func setGallery(_ list: [SessionFile]) {
+        let shown = FileWords.viewerOrder(list, group)
+        let items = shown.map { Self.media($0, sessionId) }
+        viewer.gallery = { items }
+        let byMedia = Dictionary(zip(items, shown), uniquingKeysWith: { a, _ in a })
+        let chat = hub.chat(sessionId)
+        viewer.info = { m in
+            guard let f = byMedia[m] else { return MediaInfo() }
+            // the chat scrolls to the row that draws it (Work.anchor), or says it is not there
+            return MediaInfo(size: f.size, jump: f.messageId.isEmpty ? nil : { chat.focus = f.messageId })
         }
     }
 

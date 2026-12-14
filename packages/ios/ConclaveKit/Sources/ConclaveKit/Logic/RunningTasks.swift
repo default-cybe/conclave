@@ -53,6 +53,20 @@ public enum RunningTasks {
         return parts.isEmpty ? "Starting" : parts.joined(separator: " ")
     }
 
+    /// A run's status after Pause or Resume here: the answer (`now`) holds only while the refreshed
+    /// run still says what it said when tapped (`was`); any other server status wins (another device).
+    public static func status(server: WorkflowRunStatus, local: (was: WorkflowRunStatus, now: WorkflowRunStatus)?) -> WorkflowRunStatus {
+        guard let local, server == local.was else { return server }
+        return local.now
+    }
+
+    /// Each refreshed run: once the server says anything but what it said at the tap, the tap's answer
+    /// is spent, so a later change from another device (even back to the old status) shows.
+    public static func reconcile(_ local: (was: WorkflowRunStatus, now: WorkflowRunStatus)?, server: WorkflowRunStatus) -> (was: WorkflowRunStatus, now: WorkflowRunStatus)? {
+        guard let local, server == local.was else { return nil }
+        return local
+    }
+
     /// The plan strip: "3 of 5" and the step in progress, or nil when there is no plan or it is done.
     public static func plan(_ todos: [Todo]) -> (count: String, now: String, active: Bool)? {
         let done = todos.filter { $0.status == .completed }.count

@@ -147,6 +147,14 @@ public enum ToolRowWords {
         return ("Artifact: " + (s("title") ?? s("id") ?? "untitled"), code, lang == "react" ? "jsx" : lang)
     }
 
+    /// What an open Bash row's terminal shows: the result once it is in, else the live output while it
+    /// runs (web ToolRow Terminal), at most the last 20,000 characters. Nil when there is nothing.
+    public static func terminalOutput(_ result: ToolResultBlock?, running: Bool, progress: String?) -> String? {
+        let text = result?.text ?? (running ? progress : nil)
+        guard let text, !text.isEmpty else { return nil }
+        return String(text.suffix(20_000))
+    }
+
     /// Terminal output as the web shows it: over 40 lines, the first 16 and the last 16 around a
     /// "Show N more lines" (nil in the list).
     public static func terminal(_ output: String, all: Bool) -> (lines: [String?], hidden: Int) {
@@ -270,6 +278,14 @@ public enum GeneratedImages {
             }
         }
         return out
+    }
+
+    /// The names GenerateImage saved in the reply that holds `message` (between the owner's messages
+    /// around it): a ShareFile of one there is that picture, already in its grid (web Reply.tsx replyCalls).
+    public static func madeInReply(_ messages: [Message], message: Message, _ results: [String: ToolResultBlock]) -> Set<String> {
+        let from = SessionActions.asker(messages, before: message.seq)?.seq ?? Int64.min
+        let to = messages.first { $0.seq > message.seq && SessionActions.isOwn($0) }?.seq ?? Int64.max
+        return names(messages.filter { $0.seq > from && $0.seq < to }, results)
     }
 
     static func base(_ p: String) -> String {

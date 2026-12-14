@@ -59,6 +59,17 @@ struct TranscriptCardsTests {
         #expect(FileWords.isGridMedia("video/mp4") && FileWords.isGridMedia("image/png") && !FileWords.isGridMedia("application/pdf"))
     }
 
+    @Test func theFilesViewerSwipesOnlyWhatTheFilterShows() {
+        let files = [SessionFile(key: "a", group: .generated, name: "a.png", mediaType: "image/png"),
+                     SessionFile(key: "p", group: .generated, name: "r.pdf", mediaType: "application/pdf"),
+                     SessionFile(key: "z", group: .generated, name: "x.zip", mediaType: "application/zip"),
+                     SessionFile(key: "b", group: .uploaded, name: "b.mp4", mediaType: "video/mp4")]
+        #expect(FileWords.viewerOrder(files, "all").map(\.key) == ["a", "p", "b"])
+        // a filtered tab: the hidden group is not in the swipe
+        #expect(FileWords.viewerOrder(files, "uploaded").map(\.key) == ["b"])
+        #expect(FileWords.viewerOrder(files, "screenshot").isEmpty)
+    }
+
     @Test func petDoesWhatMostTasksDo() {
         var e1 = Session(id: "1", status: .running); e1.agent = "Explore"
         var e2 = Session(id: "2", status: .running); e2.agent = "web-searcher"

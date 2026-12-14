@@ -33,6 +33,61 @@ public enum Gallery {
         }
         return out
     }
+
+    /// One thing the chat's viewer swipes to, with the size its card knows.
+    public struct Item: Sendable, Hashable {
+        public var media: MediaBlock
+        public var size: Int64?
+
+        public init(media: MediaBlock, size: Int64? = nil) {
+            self.media = media
+            self.size = size
+        }
+    }
+
+    /// Every picture and file of the chat the viewer can show, once, in reading order (web ImageViewer
+    /// gallery with the file cards): pictures and documents in messages, and at each call its pictures,
+    /// the pictures GenerateImage made and the file ShareFile handed over, by name. A ShareFile of a
+    /// generated picture is that picture. `fileURL(toolUseId, image)` names a tool file's bytes.
+    public static func items(_ messages: [Message], toolResults: [String: ToolResultBlock], fileURL: (String, Int?) -> String) -> [Item] {
+        let made = GeneratedImages.names(messages, toolResults)
+        var out: [Item] = []
+        var seen = Set<String>()
+        func add(_ m: MediaBlock, _ size: Int64? = nil) {
+            guard FileWords.viewKind(m.mediaType, name: m.title ?? "") != .other, seen.insert(key(m)).inserted else { return }
+            out.append(Item(media: m, size: size))
+        }
+        for msg in messages where msg.kind != .notice {
+            for b in msg.content {
+                switch b {
+                case .image(let m) where m.data != nil || m.url != nil: add(m)
+                case .document(let m) where m.data != nil || m.url != nil:
+                    var d = m
+                    if d.title?.isEmpty != false { d.title = "Document." + (m.mediaType.split(separator: "/").last.map(String.init) ?? "pdf") }
+                    add(d, m.data.map { Int64($0.count * 3 / 4) })
+                case .toolUse(let u):
+                    let r = toolResults[u.id]
+                    pictures(r).forEach { add($0) }
+                    for p in GeneratedImages.of(u, r) { add(MediaBlock(mediaType: p.mediaType, url: fileURL(p.toolUseId, p.index), title: p.name)) }
+                    if u.name == "ShareFile", let r, !r.isError, let f = r.meta?["file"], let name = f["name"]?.string, !made.contains(GeneratedImages.base(name)) {
+                        let id = r.toolUseId.isEmpty ? (f["toolUseId"]?.string ?? u.id) : r.toolUseId
+                        add(MediaBlock(mediaType: f["mediaType"]?.string ?? "application/octet-stream", url: fileURL(id, nil), title: name),
+                            f["size"]?.number.map { Int64($0) })
+                    }
+                default: break
+                }
+            }
+        }
+        return out
+    }
+
+    /// Where a tapped thumbnail or card sits in the gallery: the same bytes, whatever title it carries.
+    public static func index(of m: MediaBlock, in items: [MediaBlock]) -> Int? {
+        let k = key(m)
+        return items.firstIndex { key($0) == k }
+    }
+
+    static func key(_ m: MediaBlock) -> String { m.url ?? m.data ?? "" }
 }
 
 /// Words for files (Android logic/FileCards.kt, web files/words.ts).
@@ -114,6 +169,13 @@ public enum FileWords {
     /// The viewer bar's second line: "PNG, 14.2 KB, 2 of 5" (web ImageViewer facts).
     public static func viewerFacts(_ mediaType: String, size: Int64?, name: String = "", index: Int, count: Int) -> String {
         [facts(mediaType, size: size, name: name), count > 1 ? "\(index + 1) of \(count)" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// What the Files viewer swipes through: the files the current filter shows, in the pane's order
+    /// (each section's grid, then its rows), but files it cannot show.
+    public static func viewerOrder(_ files: [SessionFile], _ group: String) -> [SessionFile] {
+        filtered(files, group).flatMap { g in g.files.filter { isGridMedia($0.mediaType) } + g.files.filter { !isGridMedia($0.mediaType) } }
+            .filter { viewKind($0.mediaType, name: $0.name) != .other }
     }
 
     /// The Files tab's filter: "all" or a group's raw value (web FilesTab Segmented).

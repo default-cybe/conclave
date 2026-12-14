@@ -101,7 +101,16 @@ struct ChatView: View {
             if let remove { columnBar(session, m, remove: remove) } else { NotesStrip(hub: hub).background(Tone.bg) }
         }
         .mediaViewer(media, client: chat.client)
-        .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
+        .onAppear { [chat] in
+            // one ordered gallery of the chat's pictures and the files the viewer shows, with names and sizes
+            func items() -> [Gallery.Item] {
+                Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults) {
+                    MediaBytes.fileURL(session: chat.sessionId, toolUseId: $0, image: $1)
+                }
+            }
+            media.gallery = { items().map(\.media) }
+            media.info = { m in MediaInfo(size: items().first { $0.media == m }?.size) }
+        }
         .background { copyCodeKey }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -150,12 +159,7 @@ struct ChatView: View {
         .onChange(of: chat.focus) { _, id in
             guard let id, chat.loaded else { return }
             chat.focus = nil
-            Task {
-                if await chat.loadUntil(id) {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    withAnimation { position.scrollTo(id: id, anchor: .center) }
-                }
-            }
+            Task { await reveal(id, animated: true) }
         }
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
@@ -202,10 +206,7 @@ struct ChatView: View {
             // a search hit: page back to its message, then bring it into view
             if let id = chat.focus {
                 chat.focus = nil
-                if await chat.loadUntil(id) {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    position.scrollTo(id: id, anchor: .center)
-                }
+                await reveal(id, animated: false)
             } else if Self.pinned {
                 // the first bottom offset uses the lazy rows' estimates, and the strips over the box
                 // (tasks, comments) arrive later: it ran past the end and left blank space above the
@@ -424,6 +425,19 @@ struct ChatView: View {
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
     }
 
+    /// Pages back to message `id`, then scrolls to the row that draws it: a tool file's message draws
+    /// nothing, so its call's work group or card (Work.anchor). Says so when it is not found.
+    private func reveal(_ id: String, animated: Bool) async {
+        let held = await chat.loadUntil(id)
+        let msgs = chat.transcript.messages
+        guard held, let row = Work.anchor(id, messages: msgs, layout: Work.layout(msgs, hide: FanOut.index(msgs).folded)) else {
+            chat.notice = "Could not find that message in this chat."
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        if animated { withAnimation { position.scrollTo(id: row, anchor: .center) } } else { position.scrollTo(id: row, anchor: .center) }
+    }
+
     private func older() async {
         let anchor = chat.transcript.messages.first?.id
         if await chat.loadOlder(), let anchor { position.scrollTo(id: anchor, anchor: .top) }
@@ -567,7 +581,7 @@ private struct MessageView: View {
         case .toolUse(let u) where u.name == "Workflow":
             WorkflowLine(use: u, result: transcript.toolResults[u.id], runs: fan.runs, since: transcript.toolStarted[u.id])
         case .toolUse(let u) where u.name == "GenerateImage":
-            GeneratedLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), session: message.sessionId, client: client)
+            GeneratedLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), session: message.sessionId, client: client, grid: thumbs)
         case .toolUse(let u):
             ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolOutput[u.id] ?? transcript.toolProgress[u.id],
                      since: transcript.toolStarted[u.id], waiting: transcript.approvals.contains { $0.toolUseId == u.id }, client: client, cwd: cwd)
@@ -584,7 +598,9 @@ private struct MessageView: View {
     /// The calls' pictures as one row of thumbnails, outside the fold (web ToolImages).
     private func pictures(_ calls: [ToolUseBlock]) -> some View {
         let session = message.sessionId
-        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures) {
+        // a picture GenerateImage made in this reply is in its grid: sharing it adds no thumbnail
+        let made = GeneratedImages.madeInReply(transcript.messages, message: message, transcript.toolResults)
+        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures, made: made) {
             MediaBytes.fileURL(session: session, toolUseId: $0, image: nil)
         }
         return ToolThumbRow(thumbs: row, client: client)
@@ -641,6 +657,8 @@ private struct MessageView: View {
         .accessibilityIdentifier("work-group")
         return VStack(alignment: .leading, spacing: 8) {
             fold
+            // generated pictures show under a closed group too (web FileCards ImageGrid)
+            GeneratedGrid(pictures: ToolPictures.generated(calls, results: transcript.toolResults), session: message.sessionId, client: client)
             pictures(calls)
             fileCards(calls)
         }
@@ -834,7 +852,6 @@ struct DiffView: View {
     @State private var commenting: Int?
     @State private var draft = ""
     @Environment(ChatModel.self) private var chat: ChatModel?
-    private var numbers: [Int?] { ToolRowWords.lineNumbers(lines) }
     /// The file whose language colours the lines: the path, else the diff's "+++ b/..." line.
     private var lang: String? {
         path ?? lines.first { $0.kind == .meta && $0.text.hasPrefix("+++ ") }.map { String($0.text.dropFirst(4)) }
@@ -842,11 +859,13 @@ struct DiffView: View {
 
     var body: some View {
         let shown = all ? lines : Array(lines.prefix(200))
+        // once per render, not once per row: each row read them all again (quadratic)
+        let numbers = ToolRowWords.lineNumbers(lines)
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal) {
                 // the tint spans the box: every row as wide as the widest, and at least the box
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l) }
+                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l, numbers.indices.contains(i) ? numbers[i] : nil) }
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.vertical, 6)
@@ -869,15 +888,15 @@ struct DiffView: View {
     }
 
     /// A body line gets a menu with "Comment on this line" when the diff belongs to a chat's file.
-    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine) -> some View {
+    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine, _ no: Int?) -> some View {
         if let path, chat != nil, l.kind == .add || l.kind == .del || l.kind == .context {
-            row(i, l).contextMenu {
+            row(l, no).contextMenu {
                 Button("Comment on this line", systemImage: "text.bubble") { draft = ""; commenting = i }
             }
             .accessibilityAction(named: "Comment on this line") { draft = ""; commenting = i }
             .accessibilityHint(path)
         } else {
-            row(i, l)
+            row(l, no)
         }
     }
 
@@ -888,7 +907,7 @@ struct DiffView: View {
         if let c = LineComments.on(path: path, line: lines[i], number: n[i], text: draft) { chat.addComment(c) }
     }
 
-    private func row(_ i: Int, _ l: DiffLine) -> some View {
+    private func row(_ l: DiffLine, _ number: Int?) -> some View {
         let sign: Color? = l.kind == .add ? Tone.ok : l.kind == .del ? Tone.fault : nil
         let fg = l.kind == .hunk || l.kind == .meta ? Tone.fg3 : Tone.fg
         var text = AttributedString(l.text.isEmpty ? " " : l.text)
@@ -904,7 +923,7 @@ struct DiffView: View {
             }
         }
         // the line's number in fg-3, as the web's diff (Code.tsx lineNo)
-        let no = numbers.indices.contains(i) ? numbers[i].map(String.init) ?? "" : ""
+        let no = number.map(String.init) ?? ""
         var num = AttributedString(no.padding(toLength: max(no.count, 4), withPad: " ", startingAt: 0) + " ")
         num.foregroundColor = Tone.fg3
         return Text(num + text)
@@ -970,8 +989,9 @@ private struct ToolFold: View {
                         Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
                     }
                     CodeBlockView(language: "bash", text: cmd)
-                    if let result, !result.text.isEmpty {
-                        TerminalView(output: String(result.text.suffix(20_000)), fault: status == .failed, exitCode: ToolRowWords.exitCode(result))
+                    // live output in the open terminal until the result replaces it
+                    if let out = ToolRowWords.terminalOutput(result, running: running, progress: progress) {
+                        TerminalView(output: out, fault: status == .failed, exitCode: ToolRowWords.exitCode(result))
                     }
                 } else if let cmd = use.input["command"]?.string {
                     if let d = use.input["description"]?.string, !d.isEmpty {

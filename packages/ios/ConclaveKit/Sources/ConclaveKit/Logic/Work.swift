@@ -86,6 +86,46 @@ public enum Work {
         return out
     }
 
+    /// The row to scroll to for message `id` (Files' Jump to message): a message of only tool results,
+    /// or an assistant message whose calls a stretch started earlier, draws nothing, so its calls'
+    /// owner in `layout` (a work group or a fan-out card), else the message holding the call. Nil when
+    /// neither is loaded.
+    public static func anchor(_ id: String, messages: [Message], layout: [String: [Piece]]) -> String? {
+        guard let m = messages.first(where: { $0.id == id }) else { return nil }
+        if !(layout[m.id] ?? []).isEmpty { return m.id }
+        let ids = m.content.compactMap { b -> String? in
+            switch b {
+            case .toolResult(let r): r.toolUseId
+            case .toolUse(let u): u.id
+            default: nil
+            }
+        }
+        // nothing of a tool, or your words beside results: the message draws itself
+        let own = m.role == .user && m.content.contains { b -> Bool in
+            switch b {
+            case .text: !b.isReminder
+            case .image, .document: true
+            default: false
+            }
+        }
+        if ids.isEmpty || own { return m.id }
+        func holds(_ p: Piece) -> Bool {
+            switch p {
+            case .block(.toolUse(let u)): ids.contains(u.id)
+            case .group(let steps): calls(steps).contains { ids.contains($0.id) }
+            case .fanout(let us): us.contains { ids.contains($0.id) }
+            default: false
+            }
+        }
+        if let owner = messages.first(where: { layout[$0.id]?.contains(where: holds) == true }) { return owner.id }
+        return messages.first { c in
+            c.content.contains { b in
+                guard case .toolUse(let u) = b else { return false }
+                return ids.contains(u.id)
+            }
+        }?.id
+    }
+
     public static func calls(_ steps: [Step]) -> [ToolUseBlock] {
         steps.compactMap { s -> ToolUseBlock? in
             guard case .call(let u) = s else { return nil }

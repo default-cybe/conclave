@@ -59,6 +59,13 @@ public enum AskCards {
         return (["--- a/\(path)", "+++ b/\(path)", "@@ -1,\(o.count) +1,\(n.count) @@"] + o.map { "-" + $0 } + n.map { "+" + $0 }).joined(separator: "\n")
     }
 
+    /// The file an Edit, MultiEdit, Write or NotebookEdit would change, shown above its preview (web
+    /// ApprovalCard "Edit <path>?"): the diff drops its header and a Write shows only the content.
+    public static func target(_ a: ApprovalRequest) -> String? {
+        guard ["Edit", "MultiEdit", "Write", "NotebookEdit"].contains(a.tool) else { return nil }
+        return str(a, "file_path") ?? str(a, "path") ?? str(a, "notebook_path")
+    }
+
     /// What the sunk box shows: the command, else a Write's content, else the summary (web ApprovalCard body).
     public static func body(_ a: ApprovalRequest) -> String {
         str(a, "command") ?? (editDiff(a) == nil ? str(a, "content") : nil) ?? (a.summary.isEmpty ? a.tool : a.summary)
@@ -69,4 +76,28 @@ public enum AskCards {
         guard multi else { return [label] }
         return picked.contains(label) ? picked.subtracting([label]) : picked.union([label])
     }
+}
+
+/// A question card's steps (web QuestionCard): each answer moves to the next question; the last one
+/// sends every answer, once. Taps after that are ignored until `reopen` (the answer did not land).
+public struct QuestionSteps: Sendable, Equatable {
+    public private(set) var step = 0
+    public private(set) var answers: [String: String] = [:]
+    public private(set) var sent = false
+
+    public init() {}
+
+    /// Every answer once the last question has one; nil before that and while sent.
+    public mutating func commit(_ question: String, _ value: String, total: Int) -> [String: String]? {
+        guard !sent else { return nil }
+        answers[question] = value
+        if step < total - 1 {
+            step += 1
+            return nil
+        }
+        sent = true
+        return answers
+    }
+
+    public mutating func reopen() { sent = false }
 }

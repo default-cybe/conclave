@@ -159,11 +159,12 @@ private struct RunPhases: View {
     let openRun: () -> Void
     @State private var open = false
     @State private var calls: [WorkflowCall] = []
-    @State private var status: WorkflowRunStatus?
+    /// The status the run had when Pause or Resume was tapped here, and the answer.
+    @State private var local: (was: WorkflowRunStatus, now: WorkflowRunStatus)?
     @State private var failed: String?
 
     var body: some View {
-        let status = status ?? run.status
+        let status = RunningTasks.status(server: run.status, local: local)
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
                 HStack(spacing: 4) {
@@ -204,12 +205,14 @@ private struct RunPhases: View {
                 Button("Open run", action: openRun).buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
             }
         }
+        // each refreshed run: the server's change (maybe from another device) wins over the tap's answer
+        .onChange(of: run.status) { _, s in local = RunningTasks.reconcile(local, server: s) }
     }
 
     private func pauseOrResume(_ s: WorkflowRunStatus) async {
         do {
             let r = s == .paused ? try await client.resumeWorkflow(run.id) : try await client.pauseWorkflow(run.id)
-            status = r.status
+            local = (run.status, r.status)
             failed = nil
         } catch {
             failed = error.localizedDescription

@@ -44,6 +44,13 @@ struct ApprovalCard: View {
                 .font(.sans(phone ? 13 : 12))
                 .contentTransition(.opacity)
             }
+            // the file it would change, before any approval: the diff below has no header, a Write shows only its content
+            if let path = AskCards.target(request) {
+                Text(path).font(.mono(phone ? 13 : 12.5)).foregroundStyle(Tone.fg2).lineLimit(2).truncationMode(.head)
+                    .textSelection(.enabled).padding(.top, 10)
+                    .accessibilityLabel("File \(path)")
+                    .accessibilityIdentifier("approval-path")
+            }
             if let diff, !diff.isEmpty {
                 DiffView(lines: details ? diff : Array(diff.prefix(8))).padding(.top, 12)
                 if !details, diff.count > 8 {
@@ -139,10 +146,10 @@ struct QuestionCard: View {
     let onAnswer: ([String: String]) async -> Void
     @State private var picked: [Int: Set<String>] = [:]
     @State private var other: [Int: String] = [:]
-    @State private var step = 0
-    @State private var answers: [String: String] = [:]
-    @State private var sent = false
+    @State private var flow = QuestionSteps()
     @Environment(\.horizontalSizeClass) private var sizeClass
+    private var step: Int { flow.step }
+    private var sent: Bool { flow.sent }
 
     var body: some View {
         let phone = Metrics(sizeClass).compact
@@ -174,6 +181,8 @@ struct QuestionCard: View {
                         .padding(.top, 8)
                 }
                 .padding(.bottom, 8)
+                // sent: no second answer from the options or the field
+                .disabled(sent)
                 let value = AskCards.answer(q, picked: picked[i] ?? [], other: other[i] ?? "")
                 Button(sent ? "Sent" : "Send") { if let value { commit(q, value) } }
                     .buttonStyle(CVButton(look: .solid, height: phone ? 48 : 30, radius: phone ? Radius.tile : Radius.r2, size: phone ? 16 : 13, full: phone))
@@ -185,17 +194,15 @@ struct QuestionCard: View {
 
     /// A step's answer: the next question, or after the last, every answer goes.
     private func commit(_ q: Question, _ value: String) {
-        answers[q.question] = value
-        if step < request.questions.count - 1 {
-            withAnimation(.easeOut(duration: 0.15)) { step += 1 }
-            return
-        }
-        sent = true
-        let all = answers
+        var next = flow
+        let all = next.commit(q.question, value, total: request.questions.count)
+        withAnimation(.easeOut(duration: 0.15)) { flow = next }
+        guard let all else { return }
         Task {
             await onAnswer(all)
+            // still here after a while: the answer did not land, so it can be given again
             try? await Task.sleep(for: .seconds(4))
-            sent = false
+            flow.reopen()
         }
     }
 

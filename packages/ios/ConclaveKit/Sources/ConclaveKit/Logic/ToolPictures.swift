@@ -42,10 +42,13 @@ public enum ToolPictures {
     }
 
     /// The row for these calls. `fileURL(toolUseId)` names a shared file's bytes for the media viewer.
-    public static func row(_ calls: [ToolUseBlock], results: [String: ToolResultBlock], tools: Bool, fileURL: (String) -> String) -> [Thumb] {
+    /// `made`: names GenerateImage saved in the reply (GeneratedImages.madeInReply); sharing one adds no thumbnail.
+    public static func row(_ calls: [ToolUseBlock], results: [String: ToolResultBlock], tools: Bool, made: Set<String> = [],
+                           fileURL: (String) -> String) -> [Thumb] {
         var shared: [(src: Source, thumb: Thumb)] = []
         for c in calls where c.name == "ShareFile" {
-            guard let r = results[c.id], sharedPicture(r), let f = r.meta?["file"], let name = f["name"]?.string else { continue }
+            guard let r = results[c.id], sharedPicture(r), let f = r.meta?["file"], let name = f["name"]?.string,
+                  !made.contains(GeneratedImages.base(name)) else { continue }
             let id = f["toolUseId"]?.string ?? c.id
             let src = Source(name, named(c.input))
             if shared.contains(where: { same($0.src, src) }) { continue }
@@ -76,6 +79,11 @@ public enum ToolPictures {
             out.append(s.thumb)
         }
         return out
+    }
+
+    /// The pictures GenerateImage calls made, for one grid under the work, outside any fold (web FileCards ImageGrid).
+    public static func generated(_ calls: [ToolUseBlock], results: [String: ToolResultBlock]) -> [GeneratedImages.Picture] {
+        calls.flatMap { GeneratedImages.of($0, results[$0.id]) }
     }
 
     /// A file as a row matches it: its name lowercased, and its path when known.

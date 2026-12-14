@@ -16,12 +16,14 @@ struct FileCard: View {
     let client: ConclaveClient
     @State private var opener = FileOpener()
     @State private var svg: String?
+    /// The chat's viewer: a file it can show opens there, swiping through the chat's pictures and files.
+    @Environment(\.media) private var presenter
 
     var body: some View {
         let head = title?.isEmpty == false ? title! : name
         VStack(alignment: .leading, spacing: 0) {
             if let svg {
-                Button { Task { await opener.open(media, name: name, client: client) } } label: {
+                Button(action: open) {
                     SVGView(page: svg).frame(height: 240).frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: Radius.r2)).contentShape(Rectangle())
                 }
@@ -32,7 +34,7 @@ struct FileCard: View {
                 .accessibilityIdentifier("file-svg")
             }
             HStack(spacing: 4) {
-                Button { Task { await opener.open(media, name: name, client: client) } } label: {
+                Button(action: open) {
                     HStack(spacing: 12) {
                         Image(systemName: FileIcon.of(mediaType)).font(.system(size: 18)).foregroundStyle(Tone.fg3).frame(width: 22)
                         VStack(alignment: .leading, spacing: 2) {
@@ -65,6 +67,13 @@ struct FileCard: View {
                   Int64(data.count) <= FileWords.svgMax else { return }
             svg = FileWords.svgDocument(data, description: head)
         }
+    }
+
+    private func open() {
+        var m = media
+        if m.title == nil { m.title = name }
+        if let presenter, MediaViewer.kind(m) != .other { presenter.open(m); return }
+        Task { await opener.open(media, name: name, client: client) }
     }
 }
 

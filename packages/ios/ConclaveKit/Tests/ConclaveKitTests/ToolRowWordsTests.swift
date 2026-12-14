@@ -37,6 +37,28 @@ struct ToolRowWordsTests {
         #expect(ToolRowWords.lineNumbers(lines) == [nil, 3, 3, 4])
     }
 
+    @Test func anOpenRunningCommandShowsItsLiveOutput() {
+        #expect(ToolRowWords.terminalOutput(nil, running: true, progress: "building\n") == "building\n")
+        #expect(ToolRowWords.terminalOutput(ToolResultBlock(toolUseId: "b", content: "done"), running: false, progress: "building") == "done")
+        #expect(ToolRowWords.terminalOutput(nil, running: false, progress: "stale") == nil)
+        #expect(ToolRowWords.terminalOutput(nil, running: true, progress: nil) == nil)
+    }
+
+    @Test func pauseHereGivesWayToAnotherDevicesResume() {
+        // paused here: the answer shows while the refreshed run still says running
+        #expect(RunningTasks.status(server: .running, local: (.running, .paused)) == .paused)
+        // another device resumed after the pause landed: the server's word wins
+        #expect(RunningTasks.status(server: .paused, local: (.running, .paused)) == .paused)
+        #expect(RunningTasks.status(server: .running, local: (.paused, .running)) == .running)
+        #expect(RunningTasks.status(server: .done, local: (.running, .paused)) == .done)
+        #expect(RunningTasks.status(server: .running, local: nil) == .running)
+        // paused here, the server says paused, then another device resumes: Pause shows, not Resume
+        var local: (was: WorkflowRunStatus, now: WorkflowRunStatus)? = (.running, .paused)
+        for s in [WorkflowRunStatus.paused, .running] { local = RunningTasks.reconcile(local, server: s) }
+        #expect(local == nil)
+        #expect(RunningTasks.status(server: .running, local: local) == .running)
+    }
+
     @Test func memoryRows() {
         let search = ToolUseBlock(id: "s", name: "MemorySearch", input: ["query": "pnpm"])
         let found = ToolResultBlock(toolUseId: "s", content: "[m1] (fact) The owner uses pnpm\n[m2] Likes short answers")
@@ -56,6 +78,33 @@ struct ToolRowWordsTests {
         #expect(GeneratedImages.of(use, r).map(\.name) == ["a.png"])
         #expect(GeneratedImages.names([Message(id: "m", content: [.toolUse(use)])], ["g": r]) == ["a.png"])
         #expect(GeneratedImages.words(running: false, failed: false, count: 2) == "Made 2 images")
+    }
+
+    @Test func aGeneratedPictureSharedInItsReplyShowsOnceOutsideTheFold() throws {
+        let m = try Wire.decoder().decode([Message].self, from: Data(#"""
+        [{"id":"u0","seq":1,"role":"user","content":[{"type":"text","text":"draw a fox"}]},
+         {"id":"a1","seq":2,"role":"assistant","content":[{"type":"tool_use","id":"g","name":"GenerateImage","input":{}},{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}]},
+         {"id":"a2","seq":3,"role":"assistant","content":[{"type":"tool_use","id":"s","name":"ShareFile","input":{"path":"/out/fox.png"}}]},
+         {"id":"u1","seq":4,"role":"user","content":[{"type":"text","text":"again"}]},
+         {"id":"a3","seq":5,"role":"assistant","content":[{"type":"tool_use","id":"s2","name":"ShareFile","input":{"path":"/out/fox.png"}}]}]
+        """#.utf8))
+        let results = [
+            "g": ToolResultBlock(toolUseId: "g", meta: ["files": [["name": "fox.png", "mediaType": "image/png"]], "images": ["/out/fox.png"]]),
+            "s": ToolResultBlock(toolUseId: "s", meta: ["file": ["name": "fox.png", "mediaType": "image/png"]]),
+            "s2": ToolResultBlock(toolUseId: "s2", meta: ["file": ["name": "fox.png", "mediaType": "image/png"]]),
+        ]
+        let calls = m[1...2].flatMap { $0.content.compactMap { b -> ToolUseBlock? in if case .toolUse(let u) = b { u } else { nil } } }
+        // the group's grid outside the fold holds the picture
+        #expect(ToolPictures.generated(calls, results: results).map(\.name) == ["fox.png"])
+        // the share of it in the same reply adds no second thumbnail, from the group's owner or a later message
+        for owner in [m[1], m[2]] {
+            let made = GeneratedImages.madeInReply(m, message: owner, results)
+            #expect(ToolPictures.row(calls, results: results, tools: true, made: made) { "f:\($0)" }.isEmpty)
+        }
+        // a later reply sharing the same name still shows it
+        let later = GeneratedImages.madeInReply(m, message: m[4], results)
+        let s2 = m[4].content.compactMap { b -> ToolUseBlock? in if case .toolUse(let u) = b { u } else { nil } }
+        #expect(ToolPictures.row(s2, results: results, tools: true, made: later) { "f:\($0)" }.count == 1)
     }
 
     @Test func workflowRow() {

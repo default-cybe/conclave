@@ -152,13 +152,15 @@ struct WorkflowLine: View {
 }
 
 /// A GenerateImage call (web Reply.tsx): "Making an image" while it runs, then "Made 2 images" and
-/// its pictures, read from the result's meta.files.
+/// its pictures, read from the result's meta.files. Inside a work group the group draws the grid
+/// outside its fold (`grid` false).
 struct GeneratedLine: View {
     let use: ToolUseBlock
     let result: ToolResultBlock?
     let running: Bool
     let session: String
     let client: ConclaveClient
+    var grid = true
 
     var body: some View {
         let pics = GeneratedImages.of(use, result)
@@ -166,13 +168,24 @@ struct GeneratedLine: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(GeneratedImages.words(running: running && result == nil, failed: failed, count: pics.count))
                 .font(.sans(13)).foregroundStyle(failed ? Tone.fault : running ? Tone.signal : Tone.fg3)
-            if !pics.isEmpty {
-                ToolThumbRow(thumbs: pics.map { p in
-                    ToolPictures.Thumb(media: MediaBlock(mediaType: p.mediaType, url: MediaBytes.fileURL(session: session, toolUseId: p.toolUseId, image: p.index)),
-                                       caption: p.title)
-                }, client: client)
-            }
+            if grid { GeneratedGrid(pictures: pics, session: session, client: client) }
         }
         .accessibilityIdentifier("generated-images")
+    }
+}
+
+/// The pictures GenerateImage made, as thumbnails that open the viewer.
+struct GeneratedGrid: View {
+    let pictures: [GeneratedImages.Picture]
+    let session: String
+    let client: ConclaveClient
+
+    var body: some View {
+        if !pictures.isEmpty {
+            ToolThumbRow(thumbs: pictures.map { p in
+                ToolPictures.Thumb(media: MediaBlock(mediaType: p.mediaType, url: MediaBytes.fileURL(session: session, toolUseId: p.toolUseId, image: p.index)),
+                                   caption: p.title)
+            }, client: client)
+        }
     }
 }
