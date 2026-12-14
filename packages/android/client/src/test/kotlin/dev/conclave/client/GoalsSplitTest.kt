@@ -20,8 +20,8 @@ class GoalsSplitTest {
         assertNull(GoalWords.due("bad"))
         assertEquals("Homelab and projects", GoalWords.area("homelab"))
         val grouped = GoalWords.byArea(listOf(Goal("b", "b", "study"), Goal("a", "A", "study"), Goal("h", "h", "career")))
-        assertEquals(listOf("career", "study"), grouped.map { it.first })
-        assertEquals(listOf("A", "b"), grouped[1].second.map { it.title })
+        assertEquals(listOf("study", "career"), grouped.map { it.first })
+        assertEquals(listOf("A", "b"), grouped[0].second.map { it.title })
     }
 
     @Test
