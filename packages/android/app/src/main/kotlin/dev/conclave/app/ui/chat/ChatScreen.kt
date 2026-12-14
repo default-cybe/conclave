@@ -315,7 +315,7 @@ fun ChatScreen(
                 val showComputer = coding && s?.parentId == null && Start.showsComputer(devices, repo = s?.repo != null)
                 val command = if (attachments.isEmpty()) Start.commandOf(draft, commands) else null
                 val comments by vm.comments.list.collectAsStateWithLifecycle()
-                val commentsSending by vm.commentsSending.collectAsStateWithLifecycle()
+                val commentsSending by vm.comments.sending.collectAsStateWithLifecycle()
                 val busy = running || waitingOnYou
                 CommentTray(comments, busy, commentsSending, onSend = { vm.sendComments(busy) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
                 ChatComposer(

@@ -467,7 +467,7 @@ fun ChatThreadScreen(
         val sw = s?.chatSettings ?: dev.conclave.client.model.ChatSettings()
         val info = hub.modelInfo(s?.model)
         val comments by vm.comments.list.collectAsStateWithLifecycle()
-        val commentsSending by vm.commentsSending.collectAsStateWithLifecycle()
+        val commentsSending by vm.comments.sending.collectAsStateWithLifecycle()
         dev.conclave.app.ui.chat.CommentTray(comments, running, commentsSending, onSend = { vm.sendComments(running) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
         ChatComposer(
             ComposerModel(

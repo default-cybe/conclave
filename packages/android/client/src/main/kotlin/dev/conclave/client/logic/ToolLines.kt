@@ -146,6 +146,18 @@ object ToolLines {
 
     private val DENIED = Regex("""^denied\b""", RegexOption.IGNORE_CASE)
 
+    /** A finished step's word at the right of its row (web ToolRows): "denied", a command's "exit 2", "failed"; null when it went fine. */
+    fun endWord(step: ToolStep, tool: String): String? {
+        val code = step.exitCode?.takeIf { it != 0 && tool == "Bash" }
+        return when {
+            step.denied -> "denied"
+            // a nonzero exit is an error too (core tools/bash.ts): its code says more than "failed"
+            code != null -> "exit $code"
+            step.failed -> "failed"
+            else -> null
+        }
+    }
+
     /** The last [n] lines of a command's live output, trailing blank lines dropped (web ToolRows tail). */
     fun tail(s: String, n: Int = 8): String = s.trimEnd('\n').lines().takeLast(n).joinToString("\n")
 

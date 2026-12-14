@@ -17,7 +17,7 @@ data class DiffLine(val kind: Kind, val text: String, val oldNo: Int? = null, va
 
 object Diffs {
 
-    private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)""")
+    private val HUNK = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?""")
     private val HUNK_TAIL = Regex("""^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(.*)""")
     // file headers the web drops too (lib/text.ts parseDiff), so they never get a line number
     private val HEADER = Regex("""^(diff |index |new file|deleted file|similarity|rename |old mode|new mode|Index:|=+$)""")
@@ -38,8 +38,9 @@ object Diffs {
             when (l.kind) {
                 DiffLine.Kind.HUNK -> {
                     val m = HUNK.find(l.text)
-                    old = m?.groupValues?.get(1)?.toInt() ?: 1
-                    new = m?.groupValues?.get(2)?.toInt() ?: 1
+                    // a header too big for an Int counts from 1, as one with no numbers
+                    old = m?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    new = m?.groupValues?.get(3)?.toIntOrNull() ?: 1
                     l
                 }
                 DiffLine.Kind.META -> l
@@ -50,19 +51,37 @@ object Diffs {
         }
     }
 
-    fun parse(diff: String): List<DiffLine> = diff.lines().let { lines ->
-        // Drop one trailing empty line from a final newline.
-        if (lines.isNotEmpty() && lines.last().isEmpty()) lines.dropLast(1) else lines
-    }.map { line ->
-        val kind = when {
-            line.startsWith("+++") || line.startsWith("---") -> DiffLine.Kind.META
-            HEADER.containsMatchIn(line) -> DiffLine.Kind.META
-            line.startsWith("@@") -> DiffLine.Kind.HUNK
-            line.startsWith("+") -> DiffLine.Kind.ADD
-            line.startsWith("-") -> DiffLine.Kind.DEL
-            else -> DiffLine.Kind.CONTEXT
+    fun parse(diff: String): List<DiffLine> {
+        // lines the current hunk still holds, from its @@ counts (web parseDiff)
+        var oldLeft = 0L
+        var newLeft = 0L
+        return diff.lines().let { lines ->
+            // Drop one trailing empty line from a final newline.
+            if (lines.isNotEmpty() && lines.last().isEmpty()) lines.dropLast(1) else lines
+        }.map { line ->
+            // inside a hunk, an added "++x" reads "+++x" and a removed "--x" reads "---x": lines, not file headers
+            val body = (newLeft > 0 && line.startsWith("+++")) || (oldLeft > 0 && line.startsWith("---"))
+            val kind = when {
+                body -> if (line.startsWith("+")) DiffLine.Kind.ADD else DiffLine.Kind.DEL
+                line.startsWith("+++") || line.startsWith("---") -> DiffLine.Kind.META
+                HEADER.containsMatchIn(line) -> DiffLine.Kind.META
+                line.startsWith("@@") -> DiffLine.Kind.HUNK
+                line.startsWith("+") -> DiffLine.Kind.ADD
+                line.startsWith("-") -> DiffLine.Kind.DEL
+                else -> DiffLine.Kind.CONTEXT
+            }
+            when (kind) {
+                DiffLine.Kind.HUNK -> HUNK.find(line).let { m ->
+                    oldLeft = if (m == null) 0 else m.groupValues[2].ifEmpty { "1" }.toLongOrNull() ?: 0
+                    newLeft = if (m == null) 0 else m.groupValues[4].ifEmpty { "1" }.toLongOrNull() ?: 0
+                }
+                DiffLine.Kind.ADD -> newLeft--
+                DiffLine.Kind.DEL -> oldLeft--
+                DiffLine.Kind.CONTEXT -> { oldLeft--; newLeft-- }
+                DiffLine.Kind.META -> {}
+            }
+            DiffLine(kind, line)
         }
-        DiffLine(kind, line)
     }
 
     /**

@@ -463,16 +463,14 @@ private fun StepRow(s: ToolStep, use: ToolUseBlock, onClick: () -> Unit) {
         }
         // the state as a word at the right (web ToolRows): the time it runs, waiting on you, denied, failed, a command's exit code
         val since = work.started[use.id]
-        val code = s.exitCode?.takeIf { it != 0 && use.name == "Bash" }
+        val end = ToolLines.endWord(s, use.name)
         when {
             waiting -> StateWord("waiting on you", c.warn)
             s.running && since != null -> {
                 val now by dev.conclave.app.ui.common.rememberNow()
                 StateWord(dev.conclave.client.logic.Format.durationShort(now - since), c.signal)
             }
-            s.denied -> StateWord("denied", c.fg3)
-            s.failed -> StateWord("failed", c.fault)
-            code != null -> StateWord("exit $code", c.fault)
+            end != null -> StateWord(end, if (s.denied) c.fg3 else c.fault)
         }
     }
     // a command that runs: its last 8 lines, live
@@ -530,8 +528,9 @@ private fun ToolSheet(
                     } else {
                         val uri = androidx.compose.ui.platform.LocalUriHandler.current
                         list.forEach { r ->
-                            // a tap opens the page (web: each result is a link)
-                            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { runCatching { uri.openUri(r.url) } }.padding(vertical = 4.dp)) {
+                            // a tap opens the page (web: each result is a link); only a web address, never another app's link
+                            val link = ChatSources.webLink(r.url)
+                            Column(Modifier.fillMaxWidth().then(if (link != null) Modifier.clickable(onClickLabel = "Open") { runCatching { uri.openUri(link) } } else Modifier).padding(vertical = 4.dp)) {
                                 Text(r.title.ifBlank { ChatSources.host(r.url) }, style = ConclaveType.body, color = c.fg)
                                 Text(ChatSources.host(r.url), style = ConclaveType.meta, color = c.fg3)
                             }
@@ -546,7 +545,7 @@ private fun ToolSheet(
                 use.name == "MemoryForget" -> {
                     // the note it retired, struck through, when a search earlier in the chat found it (web Reply.tsx)
                     val work = LocalSessionWork.current
-                    val old = remember(use, work.messages, work.results) { ChatTools.findNote(work.messages, work.results, use.input.string("id")) }
+                    val old = remember(use, result, work.messages, work.results) { ChatTools.retiredNote(work.messages, work.results, use, result) }
                     if (old != null) Text(old, style = ConclaveType.chat, color = c.fg3, textDecoration = TextDecoration.LineThrough)
                     if (result?.isError == true) Output(result)
                 }

@@ -41,8 +41,13 @@ class DraftStore(private val dir: File) {
     fun saveComments(sessionId: String, items: List<LineComment>, gen: Int = generation) =
         write(sessionId, "comments", if (items.isEmpty()) null else ConclaveJson.encodeToString(commentList, items), gen)
 
+    // deleted chats: a save still on its way for one is refused, so it cannot come back
+    private val gone = HashSet<String>() // read and changed only under the lock
+
     /** The chat was deleted. */
+    @Synchronized
     fun clear(sessionId: String) {
+        gone += sessionId
         write(sessionId, "txt", null, generation)
         write(sessionId, "files", null, generation)
         write(sessionId, "comments", null, generation)
@@ -65,7 +70,7 @@ class DraftStore(private val dir: File) {
     private fun write(sessionId: String, ext: String, body: String?, gen: Int) {
         if (gen != generation) return
         val f = file(sessionId, ext)
-        if (body == null) {
+        if (body == null || sessionId in gone) {
             f.delete()
             return
         }

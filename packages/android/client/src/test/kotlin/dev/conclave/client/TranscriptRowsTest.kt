@@ -1,6 +1,12 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.ChatSources
+import dev.conclave.client.logic.ChatTools
 import dev.conclave.client.logic.DiffLine
+import dev.conclave.client.logic.SessionComments
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import dev.conclave.client.logic.Diffs
 import dev.conclave.client.logic.DraftStore
 import dev.conclave.client.logic.Findings
@@ -133,6 +139,103 @@ class TranscriptRowsTest {
         assertEquals("two\n", t.toolProgress["b"])
         t = TranscriptReducer.apply(t, EngineEvent.ToolCompleted("s", "b", ToolResultBlock("b", JsonPrimitive("ok"))))
         assertNull(t.toolStarted["b"])
+    }
+
+    @Test
+    fun aLineThatLooksLikeAFileHeaderInsideAHunkIsALine() {
+        // "++counter" added reads "+++counter"; "--x" removed reads "---x"
+        val lines = Diffs.number(Diffs.parse("--- a/c.c\n+++ b/c.c\n@@ -1,2 +1,2 @@\n----x\n+++counter\n keep\n"))
+        assertEquals(listOf(DiffLine.Kind.META, DiffLine.Kind.META, DiffLine.Kind.HUNK, DiffLine.Kind.DEL, DiffLine.Kind.ADD, DiffLine.Kind.CONTEXT), lines.map { it.kind })
+        assertEquals(listOf(null, null, null, 1, 1, 2), lines.map { it.number })
+        // the next file's headers, once the hunk is done, are headers again
+        val two = Diffs.parse("@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n+c\n")
+        assertEquals(DiffLine.Kind.META, two[3].kind)
+        assertEquals(DiffLine.Kind.META, two[4].kind)
+    }
+
+    @Test
+    fun aHunkHeaderTooBigForAnIntDoesNotThrow() {
+        val lines = Diffs.number(Diffs.parse("@@ -99999999999,1 +99999999999,2 @@\n x\n+y\n"))
+        assertEquals(listOf(null, 1, 2), lines.map { it.number })
+    }
+
+    @Test
+    fun aFailedCommandSaysItsExitCode() {
+        val bash = use("b", "Bash", "command" to "make")
+        // the hub marks a nonzero exit isError (core tools/bash.ts)
+        val exit2 = ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("Exit code 2"), isError = true, meta = ToolResultMeta(exitCode = 2)))
+        assertEquals("exit 2", ToolLines.endWord(exit2, "Bash"))
+        assertEquals("failed", ToolLines.endWord(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("timed out"), isError = true)), "Bash"))
+        assertEquals("denied", ToolLines.endWord(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("Denied"), isError = true)), "Bash"))
+        assertNull(ToolLines.endWord(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("ok"), meta = ToolResultMeta(exitCode = 0))), "Bash"))
+    }
+
+    @Test
+    fun onlyWebLinksOpen() {
+        assertEquals("https://example.com/a", ChatSources.webLink("https://example.com/a"))
+        assertEquals("http://x.org", ChatSources.webLink("http://x.org"))
+        assertNull(ChatSources.webLink("intent://scan/#Intent;scheme=zxing;end"))
+        assertNull(ChatSources.webLink("file:///sdcard/a"))
+        assertNull(ChatSources.webLink("tel:123"))
+        assertNull(ChatSources.webLink("https:///nohost"))
+        assertNull(ChatSources.webLink("javascript:alert(1)"))
+    }
+
+    @Test
+    fun aRetiredNoteIsStruckOnlyOnceItIsRetired() {
+        val search = ToolUseBlock("t1", "MemorySearch", JsonObject(mapOf("query" to JsonPrimitive("x"))))
+        val found = ToolResultBlock("t1", JsonPrimitive("1 memory:\n\n[mm5] (fact, global, 2026-10-01)\nCaddy runs in LXC 101."))
+        val forget = use("f1", "MemoryForget", "id" to "mm5")
+        val msgs = listOf(Message("a1", role = Role.ASSISTANT, content = listOf(search, forget)))
+        val results = mapOf("t1" to found)
+        assertNull(ChatTools.retiredNote(msgs, results, forget, null))
+        assertNull(ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("no such memory"), isError = true)))
+        assertNull(ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("x"), meta = ToolResultMeta(denied = true))))
+        assertEquals("Caddy runs in LXC 101.", ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("Forgot mm5."))))
+    }
+
+    @Test
+    fun aCommentEditedWhileItSendsStays() = runTest {
+        val store = DraftStore(Files.createTempDirectory("send").toFile())
+        val tray = SessionComments(this, store, "s1", StandardTestDispatcher(testScheduler))
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+x", newNo = 1)), "first")
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+y", newNo = 2)), "second")
+        advanceUntilIdle()
+        val (a, b) = tray.list.value
+        val sent = mutableListOf<String>()
+        tray.send { text ->
+            sent += text
+            tray.edit(a.id, "first, reworded")
+        }
+        assertEquals(1, sent.size)
+        assertEquals(listOf(a.id to "first, reworded"), tray.list.value.map { it.id to it.text })
+        assertFalse(tray.list.value.any { it.id == b.id })
+        advanceUntilIdle()
+        assertEquals(listOf("first, reworded"), store.comments("s1").map { it.text })
+    }
+
+    @Test
+    fun aCommentAddedBeforeTheDiskReadKeepsTheSavedOnes() = runTest {
+        val dir = Files.createTempDirectory("order").toFile()
+        val store = DraftStore(dir)
+        store.saveComments("s1", listOf(LineComments.on("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+x", newNo = 1)), "saved", id = "old")!!))
+        // comments added before the disk read: the save after it keeps the restored one
+        val tray = SessionComments(this, store, "s1", StandardTestDispatcher(testScheduler))
+        repeat(3) { tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+x", newNo = 1)), "n$it") }
+        advanceUntilIdle()
+        assertEquals(listOf("saved", "n0", "n1", "n2"), tray.list.value.map { it.text })
+        assertEquals(tray.list.value, store.comments("s1"))
+    }
+
+    @Test
+    fun aDeletedChatsCommentsStayGone() = runTest {
+        val store = DraftStore(Files.createTempDirectory("gone").toFile())
+        val tray = SessionComments(this, store, "s1", StandardTestDispatcher(testScheduler))
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+x", newNo = 1)), "hm")
+        // the chat is deleted while the save is still on its way
+        store.clear("s1")
+        advanceUntilIdle()
+        assertEquals(emptyList(), store.comments("s1"))
     }
 
     @Test
