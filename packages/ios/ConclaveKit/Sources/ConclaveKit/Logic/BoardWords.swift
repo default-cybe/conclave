@@ -25,6 +25,16 @@ public enum BoardWords {
         }
     }
 
+    /// The column `[` (step -1) or `]` (step 1) moves a task to (web TasksPage onKey); nil past either end.
+    public static func step(_ s: TaskStatus, _ by: Int) -> TaskStatus? {
+        let all = TaskStatus.allCases
+        guard let i = all.firstIndex(of: s), all.indices.contains(i + by) else { return nil }
+        return all[i + by]
+    }
+
+    /// The board's hint under the columns (web TasksPage #tasks-keys).
+    public static let keysHint = "Drag a task to another column, or focus it and press [ or ]."
+
     /// Every column in order with its sorted tasks, empty ones too.
     public static func columns(_ tasks: [BoardTask]) -> [BoardColumn] {
         TaskStatus.allCases.map { s in BoardColumn(status: s, tasks: sorted(tasks.filter { $0.status == s }, s)) }

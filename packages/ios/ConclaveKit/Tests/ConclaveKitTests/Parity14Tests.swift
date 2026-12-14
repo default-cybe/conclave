@@ -68,4 +68,38 @@ struct Parity14Tests {
         let b = GithubStartWords.repoBody(repo: "o/r", base: nil, issue: 7, device: "local", agent: "coder")
         #expect(b["issue"]?.number == 7 && b["base"] == nil && b["repo"]?.string == "o/r")
     }
+
+    // #515: [ and ] move a task one column; nothing past either end
+    @Test func boardStep() {
+        #expect(BoardWords.step(.inbox, 1) == .todo)
+        #expect(BoardWords.step(.review, 1) == .done)
+        #expect(BoardWords.step(.done, 1) == nil)
+        #expect(BoardWords.step(.inbox, -1) == nil)
+        #expect(BoardWords.step(.doing, -1) == .todo)
+    }
+
+    // #517: the 3D Timeline matches the web's holo-model (hash, timeX, month ticks, links via the spine)
+    @Test func holoTimeline() throws {
+        #expect(abs(MemoryHolo.hash(0, 1) - 0.7682745542842895) < 1e-12)
+        #expect(abs(MemoryHolo.hash(3, 2) - 0.41508878627792) < 1e-12)
+        #expect(abs(MemoryHolo.hash(1234, 3) - 0.46072635636664927) < 1e-12)
+        let times: [Int64] = [1000, 5000, 9000]
+        #expect(MemoryHolo.timeX(times, 1000) == -900)
+        #expect(MemoryHolo.timeX(times, 9000) == 900)
+        #expect(MemoryHolo.timeX(times, 5000) == 0)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        // 2025-12-15 to 2026-02-02: Jan is the year
+        let ticks = MemoryHolo.monthTicks(1_765_756_800_000, 1_770_000_000_000, calendar: utc).map(\.label)
+        #expect(ticks == ["2026", "Feb 26"])
+        let g = try JSONDecoder().decode(MemoryGraph.self, from: Data(#"{"nodes":[{"id":"a","area":"Work","degree":3,"at":1000},{"id":"b","area":"Work","degree":1,"at":5000},{"id":"c","area":"Home","degree":1,"at":9000},{"id":"d","area":"Home"}],"edges":[[0,1,0],[0,2,0]],"labels":["about"]}"#.utf8))
+        let h = MemoryHolo.timeline(g)
+        #expect(h.timeline && h.areas.count == 2)
+        #expect(h.pos[0].x == -900 && h.pos[2].x == 900)
+        // undated waits just before the start
+        #expect(h.pos[3].x < -970 && h.pos[3].x >= -1010)
+        let cross = MemoryHolo.link(h, g, 0, 2)
+        #expect(cross.count == 9 && abs(cross[4].y) < abs(h.pos[0].y) + abs(h.pos[2].y))
+        #expect(MemoryHolo.link(h, g, 0, 1).count == 2)
+    }
 }
