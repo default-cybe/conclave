@@ -140,11 +140,38 @@ struct FolderChip: View {
     let session: Session
     @State private var browsing = false
 
+    private var computers: [Device] {
+        let member = hub.me?.role == "member"
+        return FolderWords.computers(hub.devices).filter { !member || $0.id != "local" }
+    }
+
+    private var shown: String? {
+        session.cwd.isEmpty || session.cwd == "~" ? nil : ToolSummary.shortPath(session.cwd, segments: 2)
+    }
+
+    private var place: String {
+        guard let d = hub.devices.first(where: { $0.id == session.device }) else { return session.device }
+        return FolderWords.placeName(d)
+    }
+
+    private var spoken: String {
+        let folder: String = shown == nil ? "Choose folder" : "Folder, " + session.cwd
+        return computers.count > 1 ? folder + ", on " + place : folder
+    }
+
+    @ViewBuilder private var chipLabel: some View {
+        let font: Font = shown == nil ? Font.sans(12) : Font.mono(12)
+        let ink: Color = shown == nil ? Tone.fg : Tone.fg2
+        HStack(spacing: 4) {
+            Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Tone.fg3)
+            Text(shown ?? "Choose folder").font(font).foregroundStyle(ink).lineLimit(1).truncationMode(.head)
+            if computers.count > 1 { Text("· " + place).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1) }
+        }
+        .padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
+    }
+
     var body: some View {
-        let computers = FolderWords.computers(hub.devices).filter { hub.me?.role != "member" || $0.id != "local" }
         let devices = computers.count > 1
-        let shown = session.cwd.isEmpty || session.cwd == "~" ? nil : ToolSummary.shortPath(session.cwd, segments: 2)
-        let place = hub.devices.first { $0.id == session.device }.map(FolderWords.placeName) ?? session.device
         Menu {
             Button { browsing = true } label: { Label("Choose folder…", systemImage: "folder") }
             if devices {
@@ -158,15 +185,8 @@ struct FolderChip: View {
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Tone.fg3)
-                Text(shown ?? "Choose folder").font(shown == nil ? Font.sans(12) : Font.mono(12)).foregroundStyle(shown == nil ? Tone.fg : Tone.fg2).lineLimit(1).truncationMode(.head)
-                if devices { Text("· " + place).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1) }
-            }
-            .padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
-        }
-        .accessibilityLabel((shown.map { "Folder, \(session.cwd)" } ?? "Choose folder") + (devices ? ", on \(place)" : ""))
+        } label: { chipLabel }
+        .accessibilityLabel(spoken)
         .accessibilityIdentifier("folder-chip")
         .sheet(isPresented: $browsing) {
             FolderBrowser(client: hub.client, device: session.device, start: session.cwd.isEmpty ? nil : session.cwd) { cwd in
