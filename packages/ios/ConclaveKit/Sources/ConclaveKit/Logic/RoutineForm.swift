@@ -33,20 +33,62 @@ public struct RoutineForm: Sendable, Hashable {
         allow = r.allow.joined(separator: "\n")
         deny = r.deny.joined(separator: "\n")
         precheck = r.precheck ?? ""
-        timeout = r.timeoutMin.map { String(Int($0)) } ?? ""
-        cost = r.maxCostUsd.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
+        timeout = r.timeoutMin.map(Self.plain) ?? ""
+        cost = r.maxCostUsd.map(Self.plain) ?? ""
     }
 
-    /// The fields as the hub reads them: "" clears a field on update (core routines.ts cleanExtra).
-    public var body: JSONObject {
+    /// 15 or 0.5, never cut to a whole number.
+    static func plain(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(v) }
+
+    /// The hub's ceilings for the limits (core routines.ts cleanExtra).
+    static let maxTimeout = 1440.0, maxCost = 1000.0
+
+    /// A limit as typed: nil for empty, a number for "0.5" or a decimal-pad "2,50", .nan when it does not read.
+    static func limit(_ text: String, _ locale: Locale) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { return nil }
+        if let v = Double(t) { return v }
+        let f = NumberFormatter()
+        f.locale = locale
+        f.numberStyle = .decimal
+        return f.number(from: t)?.doubleValue ?? .nan
+    }
+
+    /// Why the limits cannot be saved, nil when they can (the hub takes above 0, at most 1440 min and $1000).
+    public func limitError(locale: Locale = .current) -> String? {
+        for (text, max, word) in [(timeout, Self.maxTimeout, "The timeout"), (cost, Self.maxCost, "The cost limit")] {
+            guard let v = Self.limit(text, locale) else { continue }
+            if !(v > 0 && v <= max) { return "\(word) must be a number above 0 and at most \(Self.plain(max)), or empty for no limit." }
+        }
+        return nil
+    }
+
+    /// The fields as the hub reads them: "" clears a field on update (core routines.ts cleanExtra). A limit
+    /// that does not read is left out, so the hub keeps the old one; Save is off while limitError says why.
+    public func body(locale: Locale = .current) -> JSONObject {
         var o: JSONObject = [
             "mode": .string(mode), "sessionPolicy": .string(sessionPolicy), "enabled": .bool(enabled), "notify": .string(notify),
             "onApproval": .string(onApproval), "timezone": .string(timezone), "model": .string(model),
             "allow": .array(Self.rules(allow).map(JSONValue.string)), "deny": .array(Self.rules(deny).map(JSONValue.string)),
             "precheck": .string(precheck.trimmingCharacters(in: .whitespacesAndNewlines)),
         ]
-        o["timeoutMin"] = Double(timeout).flatMap { $0 > 0 ? JSONValue.number($0) : nil } ?? .string("")
-        o["maxCostUsd"] = Double(cost).flatMap { $0 > 0 ? JSONValue.number($0) : nil } ?? .string("")
+        for (k, text, max) in [("timeoutMin", timeout, Self.maxTimeout), ("maxCostUsd", cost, Self.maxCost)] {
+            guard let v = Self.limit(text, locale) else { o[k] = .string(""); continue }
+            if v > 0 && v <= max { o[k] = .number(v) }
+        }
+        return o
+    }
+
+    /// What Save sends: name, place and schedule with the form's fields. On update a cleared folder or
+    /// model goes as null, which the hub removes ("" would reach the session as the folder or model);
+    /// a new routine leaves them out.
+    public func saveBody(name: String, schedule: String, prompt: String, agent: String, device: String, cwd: String, update: Bool, locale: Locale = .current) -> JSONObject {
+        var o = body(locale: locale)
+        for (k, v) in ["name": name.trimmingCharacters(in: .whitespaces), "schedule": schedule, "prompt": prompt, "agent": agent, "device": device] { o[k] = .string(v) }
+        let folder = cwd.trimmingCharacters(in: .whitespaces)
+        let cleared: JSONValue? = update ? .null : nil
+        o["cwd"] = folder.isEmpty ? cleared : JSONValue.string(folder)
+        o["model"] = model.isEmpty ? cleared : JSONValue.string(model)
         return o
     }
 
@@ -123,15 +165,49 @@ public enum RoutineDay {
         for r in routines where r.enabled {
             let list = (runs[r.id] ?? []).filter { $0.startedAt >= start && $0.startedAt <= now }
             if let every = everyMs(r.schedule), every <= tickMaxMin * 60_000 {
-                for t in occurrencesToday(r.schedule, now: now, anchor: r.nextRunAt ?? r.lastRunAt, calendar: calendar) { out.append(Mark(id: "\(r.id):\(t)", at: t, kind: .tick, name: r.name)) }
+                for t in scheduled(r, now: now, calendar: calendar) { out.append(Mark(id: "\(r.id):\(t)", at: t, kind: .tick, name: r.name)) }
                 for run in list where run.status == "error" { out.append(Mark(id: run.id, at: run.startedAt, kind: .failed, name: r.name)) }
                 continue
             }
             for run in list { out.append(Mark(id: run.id, at: run.startedAt, kind: run.status == "error" ? .failed : run.status == "running" ? .running : .done, name: r.name)) }
             if runs[r.id] == nil, let t = r.lastRunAt, t >= start, t <= now { out.append(Mark(id: "\(r.id):last", at: t, kind: .done, name: r.name)) }
-            for t in occurrencesToday(r.schedule, now: now, anchor: r.nextRunAt, calendar: calendar) where t > now { out.append(Mark(id: "\(r.id):\(t)", at: t, kind: .scheduled, name: r.name)) }
+            for t in scheduled(r, now: now, calendar: calendar) where t > now { out.append(Mark(id: "\(r.id):\(t)", at: t, kind: .scheduled, name: r.name)) }
         }
         return out.sorted { $0.at < $1.at }
+    }
+
+    /// A routine's times on the local day of `now`. Cron and @once read in the routine's own zone (its
+    /// day can start on the day before or after this one); @every follows its last or next run.
+    public static func scheduled(_ r: Routine, now: Int64, calendar: Calendar = .current) -> [Int64] {
+        if everyMs(r.schedule) != nil { return occurrencesToday(r.schedule, now: now, anchor: r.nextRunAt ?? r.lastRunAt, calendar: calendar) }
+        guard let tz = r.timezone.flatMap(TimeZone.init(identifier:)), tz != calendar.timeZone else {
+            return occurrencesToday(r.schedule, now: now, anchor: r.nextRunAt, calendar: calendar)
+        }
+        var zoned = calendar
+        zoned.timeZone = tz
+        let start = dayStart(now, calendar), end = start + 86_400_000
+        // the local day overlaps at most two of the zone's days: the ones holding its first and last ms
+        return Set([start, end - 1].flatMap { occurrencesToday(r.schedule, now: $0, calendar: zoned) }).filter { $0 >= start && $0 < end }.sorted()
+    }
+
+    /// When a routine's runs were last read, and what the routine looked like then.
+    public struct RunsRead: Sendable, Hashable {
+        public var stamp: String
+        public var at: Int64
+        public init(stamp: String, at: Int64) { self.stamp = stamp; self.at = at }
+    }
+
+    /// What changes when a routine runs or is edited.
+    public static func stamp(_ r: Routine) -> String { "\(r.lastRunAt ?? 0) \(r.nextRunAt ?? 0) \(r.enabled) \(r.timezone ?? "") \(r.schedule)" }
+
+    /// The routines whose runs to read again (web loadRuns on each run event): never read, changed since,
+    /// a run still running, or a scheduled time passed since the last read.
+    public static func runsToLoad(_ routines: [Routine], runs: [String: [RoutineRun]], read: [String: RunsRead], now: Int64, calendar: Calendar = .current) -> [String] {
+        routines.filter { r in
+            guard let seen = read[r.id], seen.stamp == stamp(r) else { return true }
+            if runs[r.id]?.contains(where: { $0.status == "running" }) == true { return true }
+            return r.enabled && scheduled(r, now: now, calendar: calendar).contains { $0 > seen.at && $0 <= now }
+        }.map(\.id)
     }
 
     static func dayStart(_ now: Int64, _ calendar: Calendar) -> Int64 {

@@ -176,6 +176,8 @@ private struct CanvasGraphView: View {
     @State private var asking = false
     @State private var askText = ""
     @State private var askBusy = false
+    /// The failed block last tapped: its Re-run and Ask the agent show, not only the first one's.
+    @State private var failedPick: String?
     /// Select: blocks picked for Copy or Delete (web canvas multi-select).
     @State private var selecting = false
     @State private var picked: Set<String> = []
@@ -237,7 +239,7 @@ private struct CanvasGraphView: View {
                     Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(6)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
                 }
-                if let f = CanvasWords.firstFailed(g, runs) { failedCard(f.node, f.run) }
+                if let f = CanvasWords.firstFailed(g, runs, selected: failedPick) { failedCard(f.node, f.run) }
                 if file.isProgram, g.nodes.isEmpty, g.error == nil { EmptyLine(text: "No blocks yet. Add one to start.") }
                 ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
                     CardSection(title: s.0 ?? "Start") {
@@ -251,6 +253,10 @@ private struct CanvasGraphView: View {
                                 // a workflow's step opens: add a step below, remove it; an agent step also edits
                                 Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
+                            } else if runs[n.id]?.state == "failed" {
+                                // a failed block of a run picks the card's block
+                                Button { failedPick = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("failed-\(n.id)")
                             } else {
                                 block(n, runs[n.id])
                             }
@@ -397,7 +403,7 @@ private struct CanvasGraphView: View {
     }
 
     private func tapBlock(_ id: String) {
-        guard selecting else { editing = id; return }
+        guard selecting else { failedPick = id; editing = id; return }
         if picked.contains(id) { picked.remove(id) } else { picked.insert(id) }
     }
 

@@ -101,5 +101,8 @@ extension ConclaveClient {
         return try await send("POST", ["api", "workflows", "runs", runId, "findings", findingId], JSONValue.object(body))
     }
 
-    public func previewSchedule(_ schedule: String) async throws -> SchedulePreview { try await get(["api", "routines", "preview"], query: [("schedule", schedule)]) }
+    /// The next runs as the hub reads the line; `timezone` "" is the hub's zone.
+    public func previewSchedule(_ schedule: String, timezone: String = "") async throws -> SchedulePreview {
+        try await get(["api", "routines", "preview"], query: [("schedule", schedule), ("timezone", timezone.isEmpty ? nil : timezone)])
+    }
 }

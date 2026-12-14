@@ -104,6 +104,12 @@ public enum FolderWords {
         projectOf(projects, device: device, trim(abs))?.project.name
     }
 
+    /// Add and select's project name: the typed one, only while the folder is in no project yet.
+    public static func addProjectName(_ adding: String?, projects: [Project], device: String, _ abs: String) -> String? {
+        guard let n = adding?.trimmingCharacters(in: .whitespaces), !n.isEmpty, projectName(projects, device: device, abs) == nil else { return nil }
+        return n
+    }
+
     /// The project whose folder on the device holds `abs`, the deepest one, and the path inside it.
     static func projectOf(_ projects: [Project], device: String, _ abs: String) -> (project: Project, rel: String)? {
         var best: (project: Project, rel: String, depth: Int)?

@@ -89,6 +89,51 @@ public enum GithubStartWords {
     }
 }
 
+/// The GitHub start's picks (web RepoPicker and IssuePicker): the repository, its branches and open
+/// issues as they load, the branch to start from and the issue.
+public struct RepoChoice: Sendable, Hashable {
+    public var repo: GithubRepo?
+    public var branches: [String] = []
+    public var base: String?
+    public var issues: [GithubIssue] = []
+    public var issue: GithubIssue?
+
+    public init() {}
+
+    /// Another repository (or none): the old one's lists, branch and issue go at once. The same one
+    /// again keeps them, as its lists do not load again.
+    public mutating func pick(_ r: GithubRepo?) {
+        guard r?.fullName != repo?.fullName else { return }
+        repo = r
+        branches = []
+        issues = []
+        base = nil
+        issue = nil
+    }
+
+    /// The lists for `repo` arrived; an answer for a repository no longer picked is dropped. A pasted
+    /// issue gets its title once the list knows it.
+    public mutating func loaded(_ repo: String, branches b: [String]? = nil, issues i: [GithubIssue]? = nil) {
+        guard self.repo?.fullName == repo else { return }
+        if let b { branches = b }
+        if let i {
+            issues = i
+            if let n = issue?.number, let known = i.first(where: { $0.number == n }) { issue = known }
+        }
+    }
+
+    /// An issue link picks its repository (the token's own entry when listed) and the issue; false
+    /// when the text is not a link.
+    @discardableResult
+    public mutating func paste(_ text: String, repos: [GithubRepo]) -> Bool {
+        guard let link = GithubStartWords.issueLink(text) else { return false }
+        let name = link.repo.lowercased()
+        if repo?.fullName.lowercased() != name { pick(repos.first { $0.fullName.lowercased() == name } ?? GithubRepo(fullName: link.repo)) }
+        issue = issues.first { $0.number == link.number } ?? GithubIssue(number: link.number)
+        return true
+    }
+}
+
 extension ConclaveClient {
     public func githubRepos(_ q: String = "") async throws -> [GithubRepo] {
         try await get(["api", "github", "repos"], query: [("q", q.isEmpty ? nil : q)])

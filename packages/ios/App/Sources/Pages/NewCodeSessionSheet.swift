@@ -21,11 +21,9 @@ struct NewCodeSessionSheet: View {
     @State private var startError: String?
     /// Code from GitHub (web RepoPicker): the repository, its branch and an open issue; no folder then.
     @State private var repos: [GithubRepo]?
-    @State private var repo: GithubRepo?
-    @State private var branches: [String] = []
-    @State private var base: String?
-    @State private var issues: [GithubIssue] = []
-    @State private var issue: GithubIssue?
+    @State private var gh = RepoChoice()
+    /// An issue link as it is pasted; one that reads picks its repository and the issue.
+    @State private var link = ""
     /// Run in a worktree (web SessionStart): offered when the folder is in a git repository.
     @State private var git: FolderGit?
     @State private var worktree = false
@@ -67,7 +65,7 @@ struct NewCodeSessionSheet: View {
                     }
                 }
                 if mode != .security { githubSection }
-                if repo == nil {
+                if gh.repo == nil {
                 VStack(alignment: .leading, spacing: 10) {
                     searchField
                     CardSection(title: searching ? "Folders" : "Recent", note: rows.isEmpty ? (searching ? "No folder matches." : "No recent folders on this computer.") : nil) {
@@ -103,6 +101,14 @@ struct NewCodeSessionSheet: View {
         .task { await hub.loadAgents() }
         .task { projects = (try? await hub.client.projects()) ?? [] }
         .task { if mode != .security { repos = try? await hub.client.githubRepos() } }
+        // the picked repository's branches and issues; a late answer for another one is dropped
+        .task(id: gh.repo?.fullName) {
+            guard let name = gh.repo?.fullName else { return }
+            let branches = try? await hub.client.githubBranches(name).branches
+            gh.loaded(name, branches: branches)
+            let issues = try? await hub.client.githubIssues(name)
+            gh.loaded(name, issues: issues)
+        }
         // a folder belongs to its computer
         .onChange(of: device) { cwd = nil }
         .task(id: "\(device)\n\(cwd ?? "")") {
@@ -145,40 +151,40 @@ struct NewCodeSessionSheet: View {
     /// web SessionStart's GitHub repository, Start from and Issue rows. A miss (no token) leaves it out.
     @ViewBuilder private var githubSection: some View {
         if let repos, !repos.isEmpty {
-            CardSection(title: "GitHub repository", note: repo == nil ? nil : "The session starts in a new worktree of it on its own branch.") {
+            CardSection(title: "GitHub repository", note: gh.repo == nil ? nil : "The session starts in a new worktree of it on its own branch.") {
                 CardRow(label: "Repository") {
-                    Menu(repo?.fullName ?? "None") {
-                        Button("None") { repo = nil; issue = nil }
-                        ForEach(repos) { r in Button(r.fullName) { Task { await pickRepo(r) } } }
+                    Menu(gh.repo?.fullName ?? "None") {
+                        Button("None") { gh.pick(nil) }
+                        ForEach(repos) { r in Button(r.fullName) { gh.pick(r) } }
                     }
                     .font(.sans(13.5, .medium)).accessibilityIdentifier("repo-pick")
                 }
-                if let repo {
+                // web RepoPicker: a pasted issue link picks the repository and the issue together
+                CardRow(label: "Issue link") {
+                    TextField("Paste an issue link", text: $link)
+                        .font(.sans(13.5)).multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: link) { if gh.paste(link, repos: repos) { link = "" } }
+                        .accessibilityIdentifier("issue-link")
+                }
+                if let repo = gh.repo {
                     CardRow(label: "Start from") {
-                        Menu(base ?? repo.defaultBranch) {
-                            ForEach(branches, id: \.self) { b in Button(b) { base = b } }
+                        Menu(gh.base ?? repo.defaultBranch) {
+                            ForEach(gh.branches, id: \.self) { b in Button(b) { gh.base = b } }
                         }
                         .font(.mono(12.5))
                     }
                     CardRow(label: "Issue") {
-                        Menu(issue.map(GithubStartWords.issueLine) ?? (issues.isEmpty ? "No open issues." : "None")) {
-                            Button("None") { issue = nil }
-                            ForEach(issues) { i in Button(GithubStartWords.issueLine(i)) { issue = i } }
+                        Menu(gh.issue.map(GithubStartWords.issueLine) ?? (gh.issues.isEmpty ? "No open issues." : "None")) {
+                            Button("None") { gh.issue = nil }
+                            ForEach(gh.issues) { i in Button(GithubStartWords.issueLine(i)) { gh.issue = i } }
                         }
-                        .font(.sans(13.5)).lineLimit(1).disabled(issues.isEmpty)
+                        .font(.sans(13.5)).lineLimit(1).disabled(gh.issues.isEmpty && gh.issue == nil)
                         .accessibilityIdentifier("issue-pick")
                     }
                 }
             }
         }
-    }
-
-    private func pickRepo(_ r: GithubRepo) async {
-        repo = r
-        base = nil
-        issue = nil
-        branches = (try? await hub.client.githubBranches(r.fullName).branches) ?? []
-        issues = (try? await hub.client.githubIssues(r.fullName)) ?? []
     }
 
     private var searchField: some View {
@@ -227,8 +233,8 @@ struct NewCodeSessionSheet: View {
         startError = nil
         do {
             let s: Session
-            if let repo {
-                s = try await hub.client.createRepoSession(repo: repo.fullName, base: base, issue: issue?.number, device: device, agent: picked)
+            if let repo = gh.repo {
+                s = try await hub.client.createRepoSession(repo: repo.fullName, base: gh.base, issue: gh.issue?.number, device: device, agent: picked)
             } else if worktree, git?.git == true, let cwd {
                 s = try await hub.client.createWorktreeSession(folder: cwd, device: device, agent: picked)
             } else {
@@ -336,6 +342,8 @@ struct FolderBrowser: View {
         }
         .background(Tone.bg.ignoresSafeArea())
         .task(id: "\(path ?? "")\n\(tick)") { await load() }
+        // a name typed for one folder is not the next folder's
+        .onChange(of: path) { adding = nil; newName = nil; failed = nil }
         .task(id: "identify \(path ?? "")") { await identify() }
         .task { if choice == nil { projects = (try? await client.projects()) ?? [] } }
     }
@@ -391,7 +399,7 @@ struct FolderBrowser: View {
 
     private func select() async {
         guard let path else { return }
-        if let name = adding?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+        if let name = FolderWords.addProjectName(adding, projects: projects, device: device, path) {
             busy = "add"
             defer { busy = nil }
             do { _ = try await client.addProject(device: device, path: path, name: name) } catch {

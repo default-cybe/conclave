@@ -125,6 +125,7 @@ private struct RoutineDayAxis: View {
     let routines: [Routine]
     /// each routine's runs (web loadRuns), so today's failed and running runs show too
     @State private var runs: [String: [RoutineRun]] = [:]
+    @State private var read: [String: RoutineDay.RunsRead] = [:]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
@@ -166,9 +167,16 @@ private struct RoutineDayAxis: View {
             .accessibilityLabel("Routines today: \(marks.filter { $0.kind != .tick }.count) runs")
             .accessibilityIdentifier("routines-today")
         }
-        .task(id: routines.map(\.id)) {
-            for r in routines where runs[r.id] == nil {
-                if let list = try? await hub.client.routineRuns(r.id) { runs[r.id] = list }
+        // read again when a routine changes, while a run runs, and once a scheduled time has passed
+        .task(id: routines.map { $0.id + " " + RoutineDay.stamp($0) }) {
+            while !Task.isCancelled {
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                for id in RoutineDay.runsToLoad(routines, runs: runs, read: read, now: now) {
+                    guard let list = try? await hub.client.routineRuns(id), let r = routines.first(where: { $0.id == id }) else { continue }
+                    runs[id] = list
+                    read[id] = RoutineDay.RunsRead(stamp: RoutineDay.stamp(r), at: now)
+                }
+                try? await Task.sleep(for: .seconds(60))
             }
         }
     }
@@ -393,18 +401,18 @@ private struct RoutineEditor: View {
                 if let error { Text(error).font(.sans(13)).foregroundStyle(Tone.fault) }
                 Button(saving ? "Saving…" : "Save") { Task { await save() } }
                     .buttonStyle(CVButton(look: .solid, height: 40, full: true))
-                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || prompt.trimmingCharacters(in: .whitespaces).isEmpty || preview?.error != nil)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || prompt.trimmingCharacters(in: .whitespaces).isEmpty || preview?.error != nil || form.limitError() != nil)
                     .accessibilityIdentifier("routine-save")
             }
             .padding(24).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(Tone.bg.ignoresSafeArea())
         .onAppear(perform: fill)
-        // the hub reads the line (300 ms after the last change)
-        .task(id: expr) {
+        // the hub reads the line in the picked zone (300 ms after the last change)
+        .task(id: expr + "\n" + form.timezone) {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, !expr.isEmpty else { return }
-            preview = try? await hub.client.previewSchedule(expr)
+            preview = try? await hub.client.previewSchedule(expr, timezone: form.timezone)
         }
         .task { if hub.models.isEmpty { await hub.loadModels() } }
         .sheet(isPresented: $browsing) {
@@ -475,7 +483,7 @@ private struct RoutineEditor: View {
         }
         labeled("Limits", "The run stops when it takes longer or costs more. Empty means no limit.") {
             HStack(spacing: 10) {
-                TextField("No limit", text: $form.timeout).keyboardType(.numberPad).font(.sans(14)).frame(width: 90)
+                TextField("No limit", text: $form.timeout).keyboardType(.decimalPad).font(.sans(14)).frame(width: 90)
                     .accessibilityLabel("Timeout in minutes")
                 Text("min").font(.sans(13)).foregroundStyle(Tone.fg3)
                 Text("$").font(.sans(13)).foregroundStyle(Tone.fg3).padding(.leading, 12)
@@ -483,6 +491,7 @@ private struct RoutineEditor: View {
                     .accessibilityLabel("Cost limit in dollars")
             }
         }
+        if let e = form.limitError() { Text(e).font(.sans(12.5)).foregroundStyle(Tone.fault) }
         if let r = routine {
             labeled("Webhook", "A POST to this address runs the routine now. The request body is added to the prompt.") {
                 Text(RoutineForm.webhook(r, hub: hub.client.baseURL)).font(.mono(12)).textSelection(.enabled)
@@ -570,25 +579,16 @@ private struct RoutineEditor: View {
 
     private func save() async {
         saving = true
-        let folder = cwd.trimmingCharacters(in: .whitespaces)
-        let input = RoutineInput(name: name.trimmingCharacters(in: .whitespaces), schedule: expr, prompt: prompt, agent: agent,
-                                 device: device, cwd: folder.isEmpty ? nil : folder)
         do {
             let r: Routine
-            // the form's fields on top; "" clears a field on update
-            var edits = form.body
-            for (k, v) in ["name": input.name ?? "", "schedule": expr, "prompt": prompt, "agent": agent, "device": device] { edits[k] = .string(v) }
-            // an empty model or folder is left out, as the web does: the hub would pass "" on to the session
-            if !folder.isEmpty { edits["cwd"] = .string(folder) }
-            if form.model.isEmpty { edits["model"] = nil }
+            // "" clears a field on update; a cleared folder or model goes as null
+            var edits = form.saveBody(name: name, schedule: expr, prompt: prompt, agent: agent, device: device, cwd: cwd, update: routine != nil)
             if let routine {
                 r = try await hub.client.updateRoutine(routine.id, edits)
             } else if let template {
                 // the template's own fields (template id and the rest) go along, the edits on top
-                if folder.isEmpty { edits["cwd"] = nil }
                 r = try await hub.client.createRoutine(template.input(edits))
             } else {
-                if folder.isEmpty { edits["cwd"] = nil }
                 for k in ["timezone", "model", "precheck", "timeoutMin", "maxCostUsd"] where edits[k] == .string("") { edits[k] = nil }
                 r = try await hub.client.createRoutine(edits)
             }

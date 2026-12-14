@@ -289,7 +289,7 @@ struct SidebarView: View {
         .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: searching)
     }
 
-    private var owner: Bool { hub.me?.isMember != true }
+    private var owner: Bool { Me.isOwner(hub.me) }
     private var meetingsOn: Bool { hub.me?.modeOn("meetings") != false }
 
     private var meetingsRow: some View {
@@ -343,7 +343,7 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
             .contextMenu {
-                if g.key.hasPrefix("p:"), hub.me?.isMember != true {
+                if g.key.hasPrefix("p:"), Me.isOwner(hub.me) {
                     Button { shareProject = SideProject(id: String(g.key.dropFirst(2)), name: title) } label: { Label("Share with friends", systemImage: "person.2") }
                 }
             }
@@ -595,7 +595,7 @@ private struct AccountRow: View {
                 Link(destination: URL(string: "https://conclave.dymnitguys.com/details.html")!) { Label("Get help", systemImage: "questionmark.circle") }
                 Link(destination: URL(string: "https://github.com/default-cybe/conclave/releases")!) { Label("What's new", systemImage: "sparkles") }
                 // the hub's logs are the owner's (web AccountMenu): Settings > Logs has Download logs
-                if hub.me?.isMember != true {
+                if Me.isOwner(hub.me) {
                     Button { page = .logs } label: { Label("Report a problem", systemImage: "exclamationmark.bubble") }
                 }
             }

@@ -229,6 +229,9 @@ public struct Me: Sendable, Hashable, Codable {
 
     public var isMember: Bool { role == "member" }
 
+    /// The owner's menus and pages show only once /api/me says owner; unknown is not the owner.
+    public static func isOwner(_ me: Me?) -> Bool { me?.isMember == false }
+
     /// The person's own name (core/client/people.ts shownName): a display name set apart from the
     /// sign-in name, else the sign-in name capitalised; nil for the owner still called "owner".
     public var personName: String? {

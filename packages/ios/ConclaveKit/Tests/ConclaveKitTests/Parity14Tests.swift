@@ -121,7 +121,7 @@ struct Parity14Tests {
         var g = f
         g.allow = " a \n\na\nb "
         g.cost = ""
-        let b = g.body
+        let b = g.body()
         #expect(b["allow"] == .array([.string("a"), .string("b")]))
         #expect(b["maxCostUsd"] == .string("") && b["timeoutMin"] == .number(15))
         #expect(RoutineForm.sessions(watch: true).count == 2 && RoutineForm.sessions(watch: false).last?.label == "Post into the Assistant chat")
@@ -150,6 +150,7 @@ struct Parity14Tests {
         #expect(RoutineDay.marks([r], runs: ["r1": [run]], now: now, calendar: cal).map(\.kind) == [.failed, .scheduled])
         var t = r
         t.schedule = "@every 1h"
-        #expect(RoutineDay.marks([t], now: now, calendar: cal).allSatisfy { $0.kind == .tick })
+        let ticks = RoutineDay.marks([t], now: now, calendar: cal)
+        #expect(ticks.count == 24 && ticks.allSatisfy { $0.kind == .tick })
     }
 }

@@ -26,6 +26,14 @@ struct LogsView: View {
             }
         }
         .task { await load() }
+        // the zip lives only while the page is open
+        .onDisappear { drop() }
+    }
+
+    /// Removes the last zip and its folder.
+    private func drop() {
+        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        file = nil
     }
 
     @ViewBuilder private func sections(_ s: LogsStatus) -> some View {
@@ -99,7 +107,11 @@ struct LogsView: View {
         defer { busy = nil }
         do {
             let r = try await hub.client.exportLogs(days: days)
-            let url = FileManager.default.temporaryDirectory.appending(path: r.name)
+            drop()
+            // a folder of its own in tmp, so the name the hub gives cannot reach another file
+            let dir = FileManager.default.temporaryDirectory.appending(path: "logs-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appending(path: r.name)
             try r.data.write(to: url, options: [.atomic, .completeFileProtection])
             file = url
             show("Logs saved. Save them to Files or send them.", fault: false)

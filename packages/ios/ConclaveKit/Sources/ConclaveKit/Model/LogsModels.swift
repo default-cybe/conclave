@@ -84,7 +84,9 @@ public enum LogsWords {
     public static func fileName(_ disposition: String?) -> String {
         guard let d = disposition, let r = d.range(of: #"filename="?([^";]+)"?"#, options: .regularExpression) else { return "conclave-logs.zip" }
         let part = d[r].replacingOccurrences(of: "filename=", with: "").replacingOccurrences(of: "\"", with: "")
-        return part.isEmpty ? "conclave-logs.zip" : part
+        // the hub names the file: its last part only, plain characters, so it cannot point out of the folder
+        let last = part.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        return last.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$"#, options: .regularExpression) == nil ? "conclave-logs.zip" : last
     }
 }
 

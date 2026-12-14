@@ -235,8 +235,10 @@ public enum CanvasWords {
         "With " + [file, label ?? "", error ? "the last error" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    /// The first failed block in the file's order, for its Re-run and Ask the agent.
-    public static func firstFailed(_ g: WorkflowGraph, _ runs: [String: NodeRun]) -> (node: GraphNode, run: NodeRun)? {
+    /// The failed block whose Re-run and Ask the agent show: the tapped one when it failed, else the
+    /// first failed one in the file's order.
+    public static func firstFailed(_ g: WorkflowGraph, _ runs: [String: NodeRun], selected: String? = nil) -> (node: GraphNode, run: NodeRun)? {
+        if let id = selected, let n = g.nodes.first(where: { $0.id == id }), let r = runs[id], r.state == "failed" { return (n, r) }
         for n in g.nodes { if let r = runs[n.id], r.state == "failed" { return (n, r) } }
         return nil
     }

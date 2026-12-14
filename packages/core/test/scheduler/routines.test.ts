@@ -106,6 +106,16 @@ describe('Routines', () => {
 
   const base = { name: 'Brief', prompt: 'Do the thing', schedule: '30 7 * * 1-5', timezone: 'Europe/Berlin' };
 
+  // the iPad editor's Default model and cleared folder send null: both are gone after a reload
+  test('update with a null folder and model clears them', () => {
+    const { routines } = mk();
+    const r = routines.create({ ...base, cwd: '/w', model: 'openai/gpt' });
+    routines.update(r.id, { cwd: null, model: null } as never);
+    const back = routines.get(r.id)!;
+    expect(back.cwd ?? undefined).toBeUndefined();
+    expect(back.model ?? undefined).toBeUndefined();
+  });
+
   test('create schedules exactly one pending job and a webhook secret', () => {
     const { routines, repos } = mk();
     const r = routines.create(base);
