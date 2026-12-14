@@ -304,7 +304,9 @@ for t in light dark; do
   # the composer send path (#465, #468): a reply while the session waits queues with Edit; Edit puts it back
   # in the box; Ask aside turns the box into /btw. Never sent, and the box is emptied after
   if await_text "Reply, sent after you answer" 10 tap; then
-    adb shell input text 'also%srun%slint' && sleep 1
+    # the keyboard must be up before the words, or they go nowhere
+    sleep 3
+    adb shell input text 'also%srun%slint' && sleep 2
     await_text Send 10 tap && await_text Edit 15 && sleep 1 && shot "queued-$t.png" || true
     await_text Edit 5 tap && await_text "also run lint" 10 && sleep 1 && shot "queue-edit-$t.png" || true
     await_text "Ask aside" 10 tap && await_text "/btw*" 10 tap && sleep 1 && shot "aside-$t.png" || true
@@ -315,8 +317,15 @@ for t in light dark; do
   fi
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
-  # the chat is shared with Alice's project: Just talk on, then off again (#469)
-  await_text "Just talk" 15 tap && sleep 1 && shot "just-talk-$t.png" && await_text "Just talk" 5 tap || true
+  # Riley joins the chat (a shared chat): Just talk on, then off again, and Riley leaves (#469)
+  riley=$(curl -fsS -H "authorization: Bearer $token" "$hub/api/people" | python3 -c 'import json,sys; print(next((p["id"] for p in json.load(sys.stdin) if p["name"] == "riley"), ""))' || true)
+  if [ -n "$riley" ] && curl -fsS -X POST -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"party\":\"account:$riley\"}" "$hub/api/sessions/$chat/participants" >/dev/null; then
+    # the chat reads its people when it opens: a fresh start opens it again
+    adb shell am force-stop "$pkg"
+    open_link "conclave://chat/$chat" 8
+    await_text "Just talk" 20 tap && sleep 1 && shot "just-talk-$t.png" && await_text "Just talk" 5 tap || true
+    curl -fsS -X DELETE -H "authorization: Bearer $token" "$hub/api/sessions/$chat/participants/$riley" >/dev/null || true
+  fi
   # the Code session's message sheet has Edit for your own message (#467)
   open_link "conclave://session/$fix" && await_text "After login*" 15 tap && await_text "Rewind to here" 10 && sleep 1 && shot "message-sheet-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 1
