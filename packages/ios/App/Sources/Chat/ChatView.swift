@@ -513,11 +513,9 @@ private struct MessageView: View {
             WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
         case .toolUse(let u):
             ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client, cwd: cwd)
-            if thumbs { pictures([u]) }
-            // a file the tool handed over shows as its card, outside the fold (Android FileCards); a picture is a thumbnail
-            if let f = SharedFile(transcript.toolResults[u.id]), !ToolPictures.sharedPicture(transcript.toolResults[u.id]) {
-                FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
-                         media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
+            if thumbs {
+                pictures([u])
+                fileCards([u])
             }
         case .image(let m): PictureView(media: m, client: client)
         case .document(let m): DocumentCard(media: m, client: client)
@@ -532,6 +530,16 @@ private struct MessageView: View {
             MediaBytes.fileURL(session: session, toolUseId: $0, image: nil)
         }
         return ToolThumbRow(thumbs: row, client: client)
+    }
+
+    /// The files the calls handed over as cards, outside the fold (Android FileCardsView, web FileCards); a picture is a thumbnail.
+    private func fileCards(_ calls: [ToolUseBlock]) -> some View {
+        ForEach(ToolPictures.cards(calls, results: transcript.toolResults), id: \.self) { id in
+            if let f = SharedFile(transcript.toolResults[id]) {
+                FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
+                         media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
+            }
+        }
     }
 
     private func updated(_ n: FanOut.Notice) -> some View {
@@ -572,6 +580,7 @@ private struct MessageView: View {
         return VStack(alignment: .leading, spacing: 8) {
             fold
             pictures(calls)
+            fileCards(calls)
         }
     }
 
