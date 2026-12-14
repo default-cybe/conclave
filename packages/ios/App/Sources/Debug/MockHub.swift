@@ -850,7 +850,7 @@ enum MockHub {
            {"type":"tool_use","id":"t3","name":"Grep","input":{"pattern":"TranscriptReducer","path":"packages/ios"}},
            {"type":"tool_use","id":"t4","name":"Edit","input":{"file_path":"packages/ios/App/Sources/Chat/ChatView.swift","old_string":"ForEach(blocks) { ToolFold($0) }","new_string":"ForEach(pieces) { piece in\\n    row(piece)\\n}"}},
            {"type":"tool_use","id":"t9","name":"ShareFile","input":{"path":"ipad-plan.pdf"}},
-           {"type":"text","text":"\(answer)"}]},
+           {"type":"text","text":"\(answer)"}],"usage":{"inputTokens":18000,"outputTokens":1220,"ttftMs":1400,"streamMs":21400}},
          {"id":"m3","sessionId":"s1","seq":3,"role":"user","content":[{"type":"tool_result","toolUseId":"t1","content":"\(longListing)"},{"type":"tool_result","toolUseId":"t2","content":"620 lines"},{"type":"tool_result","toolUseId":"t3","content":"4 files"},
            {"type":"tool_result","toolUseId":"t4","content":"The file was updated.","meta":{"diff":"@@ -266,4 +266,6 @@ struct MessageView\\n         VStack(alignment: .leading, spacing: 10) {\\n-            ForEach(blocks) { ToolFold($0) }\\n+            ForEach(pieces) { piece in\\n+                row(piece)\\n+            }\\n             if actions.row { turnRow }\\n"}},
            {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}}]},

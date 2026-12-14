@@ -496,7 +496,20 @@ function startModel(repo: string) {
       const chunks = sseEvents(step, id, usage);
       const enc = new TextEncoder();
       const headers = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' };
-      if (!step.hold) return new Response(chunks.join(''), { headers });
+      // chores answer at once; an agent reply ends 1.5 s after its first token, so the apps show a real tok/s on it
+      if (!step.hold && !body.tools?.length) return new Response(chunks.join(''), { headers });
+      if (!step.hold) {
+        const tail = chunks.splice(-2);
+        const paced = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            for (const c of chunks) controller.enqueue(enc.encode(c));
+            await Bun.sleep(1_500);
+            for (const c of tail) controller.enqueue(enc.encode(c));
+            controller.close();
+          },
+        });
+        return new Response(paced, { headers });
+      }
       // still working: the start of the answer, then pings so the hub's idle timer never fires
       let timer: ReturnType<typeof setInterval> | undefined;
       let end: (() => void) | undefined;

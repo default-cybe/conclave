@@ -38,6 +38,8 @@ import { MapsCards, MapsLine } from '@/features/maps/MapsCard';
 import { FileCards, FileLine, ImageGrid } from '@/features/files/FileCard';
 import { pictureRow, pictureRows, ToolImages } from '@/features/chat/ToolImages';
 import { useUi } from '@/store/ui';
+import { rateWords, turnSpeed } from '@/lib/speed';
+import { LiveSpeed, TurnSpeedText } from '@/features/chat/Speed';
 import { generatedCards, generatedNames } from '@/features/files/words';
 import { WatchCards, WatchLine } from '@/features/watches/WatchCards';
 import { mapsWorkingWords } from '@/features/maps/words';
@@ -548,6 +550,7 @@ export const Reply = memo(function Reply({ reply, session, isLast, live, phase, 
       {(live ? isLast : !!last || !!held) && (
         <ReplyFoot copyOnly={!!starter || guest} reply={reply} session={session} text={text} mark={foot} via={onYou && phase === 'tool' ? 'tool' : undefined} live={live} held={held} isLast={isLast} after={after} menuOpen={menuOpen} setMenuOpen={setMenuOpen} extra={extraAction}>
           {live && <FootStatus waiting={phase === 'waiting' && !placeholder} onYou={!!onYou} startedAt={startedAt} step={shownStep} />}
+          {live && !onYou && <LiveSpeed sessionId={session.id} className="tx-12.5 phone:tx-13.5" />}
         </ReplyFoot>
       )}
     </div>
@@ -654,6 +657,10 @@ function ReplyFoot({
   const source = fromImport && !model ? importedSourceName(session) : undefined;
   const suggestsSession = /continue as a session/i.test(text);
   const user = copyOnly ? undefined : reply.user;
+  // phones: the speed and its detail in the actions sheet's title (no hover there)
+  const showSpeed = useUi((s) => s.showSpeed);
+  const speed = mobile && showSpeed && !live ? turnSpeed(reply.messages) : undefined;
+  const speedWords = speed && rateWords(speed.rate) ? `${rateWords(speed.rate)} (${speed.detail})` : '';
 
   const retry = async (withModel?: string) => {
     if (!user) return;
@@ -735,11 +742,12 @@ function ReplyFoot({
           {/* a narrow column (a preview open beside it) keeps the actions and drops the model and time */}
           <span className={cn('ml-auto flex shrink-0 items-center gap-2 pl-3 text-[12px] text-fg-3 @max-[640px]:hidden phone:text-[13px]', !isLast && REVEAL, mobile && 'hidden')}>
             {source ? <span>{source}</span> : <ModelName model={model} size={13} />}
+            <TurnSpeedText messages={reply.messages} />
             <span className="num">{fromImport ? dayTime(last.createdAt) : hhmm(last.createdAt)}</span>
           </span>
         </>
       )}
-      <Popover anchor={moreRef} open={menuOpen} onClose={() => setMenuOpen(false)} placement="bottom-start" width={230} label="Reply actions" sheetTitle={mobile && last ? `${modelName(model)}, ${hhmm(last.createdAt)}` : undefined}>
+      <Popover anchor={moreRef} open={menuOpen} onClose={() => setMenuOpen(false)} placement="bottom-start" width={230} label="Reply actions" sheetTitle={mobile && last ? [modelName(model), speedWords, hhmm(last.createdAt)].filter(Boolean).join(', ') : undefined}>
         <MenuList items={menuItems} onDone={() => setMenuOpen(false)} label="Reply actions" />
       </Popover>
       <Popover anchor={pick === 'ask' && !mobile ? askRef : moreRef} open={!!pick} onClose={() => setPick(null)} placement="bottom-start" width={380} label={pick === 'ask' ? 'Ask another model' : 'Retry with'} sheetTitle={pick === 'ask' ? 'Ask another model' : 'Retry with'}>

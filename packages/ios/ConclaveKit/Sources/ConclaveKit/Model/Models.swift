@@ -22,6 +22,9 @@ public struct Usage: Sendable, Hashable, Codable {
     public var costUsd: Double?
     /// What the call is worth at API prices; more than costUsd when a plan served it.
     public var apiValueUsd: Double?
+    /// ms from the request to the first streamed token, and to the call's last event (Speed).
+    public var ttftMs: Double?
+    public var streamMs: Double?
 }
 
 public struct Message: Sendable, Hashable, Codable, Identifiable {
@@ -88,6 +91,8 @@ extension Usage {
         reasoningTokens = try c.opt(.reasoningTokens)
         costUsd = try c.opt(.costUsd)
         apiValueUsd = try c.opt(.apiValueUsd)
+        ttftMs = try c.opt(.ttftMs)
+        streamMs = try c.opt(.streamMs)
     }
 }
 

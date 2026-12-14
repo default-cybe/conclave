@@ -75,7 +75,7 @@ struct ChatView: View {
                     StopCardView(card: card, hub: hub, chat: chat, session: session)
                 }
                 // what the session does now (Android SessionLiveLine); a chat has no tools, so it is for sessions
-                if session.map({ !$0.isChat }) ?? false { LiveLine(session: session, transcript: t).id("live-line") }
+                if session.map({ !$0.isChat }) ?? false { LiveLine(session: session, transcript: t, speed: chat.speed).id("live-line") }
                 // the end, a row to scroll to: the stack's spacing above it is the bottom margin
                 Color.clear.frame(height: 0).id(Self.endId)
               }
@@ -436,6 +436,8 @@ private struct MessageView: View {
     var cwd: String?
     /// Settings > Appearance: the tools' pictures in the transcript (shared pictures always show).
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
+    /// Settings > Appearance: the finished reply's exact tok/s on its row.
+    @AppStorage(Speed.settingKey) private var showSpeed = true
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -612,6 +614,8 @@ private struct MessageView: View {
     /// Under a finished turn, as Android's icon row: Copy the turn's words, Retry the last one.
     private var turnRow: some View {
         let side: CGFloat = Metrics(sizeClass).compact ? 44 : 28
+        let speed = showSpeed ? Speed.turn(transcript.messages, end: message) : nil
+        let w = speed.map { Speed.rateWords($0.rate) } ?? ""
         return HStack(spacing: 2) {
             Button { copy(actions.turnText()) } label: {
                 Image(systemName: "doc.on.doc").frame(width: side, height: side).contentShape(Rectangle())
@@ -624,6 +628,14 @@ private struct MessageView: View {
                 }
                 .accessibilityLabel("Retry")
                 .accessibilityIdentifier("turn-retry")
+            }
+            // the exact figure from the hub's usage, never the live estimate
+            if let s = speed, !w.isEmpty {
+                Text(w).font(.sans(12)).padding(.leading, 6)
+                    .help(s.tooltip)
+                    .contextMenu { Text(s.tooltip) }
+                    .accessibilityLabel(w + ", " + s.tooltip)
+                    .accessibilityIdentifier("turn-speed")
             }
         }
         .buttonStyle(QuietPress(radius: Radius.r1))

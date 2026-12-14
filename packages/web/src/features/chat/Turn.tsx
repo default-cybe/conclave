@@ -37,6 +37,7 @@ import { thoughtTime } from '@/lib/toolLine';
 import { COMPOSE_EVENT, SHAPED_CALL, msgText, readDismissed, writeDismissed, type ComposeDetail } from './util';
 import { storedWord } from './Pending';
 import { senderName } from './shared';
+import { TurnSpeedText } from './Speed';
 import { Attachments, chipsOf, filesOf, imagesOf, receiptsOf, userWords } from '@/features/conversation/UserMessage';
 
 // ---------------------------------------------------------------------------
@@ -246,7 +247,9 @@ export const AssistantTurn = memo(function AssistantTurn({ messages, session, st
               </span>
             </span>
           ) : (
-            <Speaker agent={first.agent ?? session.agent} model={first.model ?? session.model} />
+            <Speaker agent={first.agent ?? session.agent} model={first.model ?? session.model}>
+              {!isStreaming && <TurnSpeedText messages={messages} className="ml-2 shrink-0 font-normal text-fg-3" />}
+            </Speaker>
           )}
         </AuthorLine>
       </LogRow>

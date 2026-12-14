@@ -510,6 +510,14 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "345K of 1M")
         }
     }
+    /// Generation speed: s2 running with "· 42 tok/s" on its live line (`-liveSpeed` feeds the estimate).
+    /// The finished reply's exact "61 tok/s" (1220 tokens in 20 s, MockHub) shows under s1's m2 in the answer shot.
+    @MainActor func testLiveSpeedLight() throws {
+        try page("livespeed", "light", ["-openChat", "s2", "-emptyComposer", "-liveSpeed"]) { Self.text($0, "tok/s") }
+    }
+    @MainActor func testLiveSpeedDark() throws {
+        try page("livespeed", "dark", ["-openChat", "s2", "-emptyComposer", "-liveSpeed"]) { Self.text($0, "tok/s") }
+    }
     /// The context panel itself, opened by `-openContext` (no tap): its picture on iPad and iPhone.
     @MainActor func testContextPanelLight() throws {
         try page("contextpanel", "light", ["-openChat", "s1", "-emptyComposer", "-openContext"]) { Self.text($0, "345K of 1M") }
