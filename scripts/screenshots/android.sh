@@ -288,9 +288,11 @@ for t in light dark; do
   for page in Goals "Side by side" Providers Subscriptions Defaults; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
     # a goal's detail: the progress log and its subgoals with Complete and Reopen (demo-hub's Run a 10k)
-    if [ "$page" = Goals ] && await_text "Run a 10k" 15 tap && await_text Progress 15; then
-      sleep 2 && shot "goal-$t.png"
-      adb shell input keyevent KEYCODE_BACK && sleep 2
+    if [ "$page" = Goals ]; then
+      sleep 2 && await_text "Run a 10k" 15 tap && await_text Progress 25 && sleep 2 && shot "goal-$t.png"
+      # the sheet, open late or at once, closes first, so the next Back leaves Goals
+      sleep 2
+      if dump && find_text "Delete goal" >/dev/null; then adb shell input keyevent KEYCODE_BACK && sleep 2; fi
     fi
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
