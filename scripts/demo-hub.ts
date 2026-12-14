@@ -994,6 +994,11 @@ async function runHub(root: string): Promise<void> {
   // two hours ahead, so Home shows it as next and never as missed
   const at = (new Date().getHours() + 2) % 24;
   await api.createRoutine({ name: 'PR check', schedule: `0 ${at} * * *`, prompt: 'Check open PRs on fernway-web and the CI runs since the last check. Tell me what needs me.', cwd: repo, device: mac });
+  // a few tasks, so the Tasks pages show filters, priorities and due words
+  await api.createTask({ title: 'Write the demo script', status: 'todo', priority: 2, project: 'fernway-web', labels: ['demo'], due: Date.now() + 26 * 3600_000 });
+  await api.createTask({ title: 'Review the billing PR', status: 'review', priority: 3, project: 'fernway-web', agent: 'reviewer' });
+  await api.createTask({ title: 'Fix the login redirect', status: 'doing', priority: 1, project: 'fernway-web', labels: ['auth'], agent: 'coder' });
+  await api.createTask({ title: 'Plan next week', status: 'inbox', labels: ['planning'] });
 
   // (a) a finished coding session with a diff and a test run
   const fix = await api.createSession({

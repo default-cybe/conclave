@@ -323,6 +323,17 @@ for t in light dark; do
   fi
   open_link "conclave://memory-map?view=clusters" && await_text Clusters 20 && sleep 3 && shot "memory-map-3d-$t.png"
   open_link "conclave://memory-map?view=timeline" && await_text Timeline 20 && sleep 3 && shot "memory-map-timeline-$t.png"
+  # Routines: the list with its day axis, then the demo routine's editor; Tasks: the list, then a task's sheet
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  await_text Menu 30 && panel Routines && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
+  await_text "PR check" 10 tap && sleep 3 && shot "routine-editor-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  await_text Menu 30 && panel Tasks && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
+  await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 2
 done
 
 # Home with nothing waiting: the question answered and the push denied on the hub
