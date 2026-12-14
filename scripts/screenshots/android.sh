@@ -293,6 +293,12 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the session panel (title, then Details in the sheet): its cards, then the Files tab
+  if await_text "Fix login redirect" 15 tap && await_text Details 10 tap && await_text Environment 20; then
+    sleep 2 && shot "session-panel-$t.png"
+    await_text Files 10 tap && sleep 3 && shot "session-files-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  fi
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do

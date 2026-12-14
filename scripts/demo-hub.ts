@@ -341,7 +341,23 @@ function scenarios(repo: string): Scenario[] {
       match: 'Push fix/login so I can open a PR',
       steps: [
         { blocks: [{ text: 'Checking what is on the branch first.' }, { tool: 'Bash', input: { command: 'git log --oneline -3', description: 'Show the last commits' } }] },
-        { blocks: [{ text: 'Two commits ahead of main. Pushing the branch now.' }, { tool: 'Bash', input: { command: 'git push origin fix/login', description: 'Push fix/login' } }] },
+        {
+          blocks: [
+            { text: 'Two commits ahead of main. Pushing the branch now.' },
+            // a plan left open, so the screenshots show the todo strip above the composer
+            {
+              tool: 'TodoWrite',
+              input: {
+                todos: [
+                  { content: 'Check the commits on fix/login', activeForm: 'Checking the commits on fix/login', status: 'completed' },
+                  { content: 'Push fix/login', activeForm: 'Pushing fix/login', status: 'in_progress' },
+                  { content: 'Open the pull request', activeForm: 'Opening the pull request', status: 'pending' },
+                ],
+              },
+            },
+            { tool: 'Bash', input: { command: 'git push origin fix/login', description: 'Push fix/login' } },
+          ],
+        },
         { blocks: [{ text: 'Pushed. Open the PR from fix/login when you are ready.' }] },
       ],
     },
