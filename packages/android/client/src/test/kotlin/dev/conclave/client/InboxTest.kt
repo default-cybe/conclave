@@ -1,6 +1,9 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.ApprovalChoice
+import dev.conclave.client.logic.ApprovalFlow
 import dev.conclave.client.logic.HubLine
+import dev.conclave.client.logic.QuestionFlow
 import dev.conclave.client.logic.Inbox
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionKind
@@ -13,7 +16,9 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -45,6 +50,62 @@ class InboxTest {
         assertNull(Inbox.approvalDiff(buildJsonObject { put("command", "ls") }))
         assertNull(Inbox.approvalDiff(buildJsonObject { put("old_string", ""); put("new_string", "") }))
         assertNull(Inbox.approvalDiff(null))
+    }
+
+    @Test
+    fun aWriteShowsItsWholeFileAsAdded() {
+        val write = buildJsonObject {
+            put("file_path", "notes.md")
+            put("content", "# Notes\nhi")
+        }
+        assertEquals("--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+# Notes\n+hi", Inbox.approvalDiff(write))
+        // an explicit diff still wins over the content
+        assertEquals("@@ x @@", Inbox.approvalDiff(buildJsonObject { put("diff", "@@ x @@"); put("content", "a") }))
+    }
+
+    @Test
+    fun twoQuestionsSendBothAnswersOnce() {
+        var f = QuestionFlow(total = 2)
+        val (afterFirst, none) = f.answer("Which day?", "Monday")
+        assertNull(none)
+        f = afterFirst.pick("Docs").pick("Tests")
+        assertEquals(1, f.step)
+        val (sending, sent) = f.answer("Which parts?", "Docs, Tests")
+        assertEquals(mapOf("Which day?" to "Monday", "Which parts?" to "Docs, Tests"), sent)
+        // a second tap while it is on its way sends nothing, however long it takes
+        assertNull(sending.answer("Which parts?", "Docs, Tests").second)
+        assertNull(sending.pick("Code").let { it.answer("Which parts?", "Code").second })
+    }
+
+    @Test
+    fun aFailedSendKeepsTheLastStepToSendAgain() {
+        val (sending, _) = QuestionFlow(total = 1).type("later").pick("Docs").answer("Q", "later")
+        val failed = sending.settled(ok = false)
+        assertFalse(failed.sending)
+        assertEquals("later", failed.reply)
+        assertEquals(listOf("Docs"), failed.picked)
+        assertEquals(mapOf("Q" to "later"), failed.answer("Q", "later").second)
+        // it went through: it stays sent while it leaves
+        assertTrue(sending.settled(ok = true).sending)
+    }
+
+    @Test
+    fun approvalSendsOnceAndCancellingAlwaysSendsNothing() {
+        val asked = ApprovalFlow().askAlways()
+        assertTrue(asked.confirmingAlways)
+        assertNull(asked.decided)
+        val cancelled = asked.cancelAlways()
+        assertEquals(ApprovalFlow(), cancelled)
+        val (always, send) = asked.confirmAlways()
+        assertTrue(send)
+        assertEquals(ApprovalChoice.ALWAYS, always.decided)
+        assertFalse(always.confirmingAlways)
+        // pending: nothing else sends, and Always cannot open
+        assertFalse(always.decide(ApprovalChoice.DENY).second)
+        assertFalse(always.askAlways().confirmingAlways)
+        // failed: ready again; went through: still confirmed
+        assertNull(always.settled(ok = false).decided)
+        assertEquals(ApprovalChoice.ALWAYS, always.settled(ok = true).decided)
     }
 
     @Test

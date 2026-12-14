@@ -212,9 +212,9 @@ private fun ViewerBar(item: ViewerItem, position: String?, onBack: () -> Unit, m
         val send = Intent(Intent.ACTION_SEND).setType(card.mediaType).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(send, "Share file"))
     }
-    // a content URI from the cache copy: the app that pastes is granted read access by the clipboard
+    // a content URI to a snapshot of its own: the app that pastes is granted read access by the clipboard
     fun copy() = run(item, "Could not copy the picture.", if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) "Copied the picture" else null) { bytes ->
-        val uri = sharedUri(context, item, bytes)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", clipCopy(context, item, bytes))
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(context.contentResolver, card.name, uri))
     }
     // the escape hatch: the app the phone has for this type, as the card's Open did before
@@ -284,6 +284,21 @@ private suspend fun cacheCopy(context: Context, item: ViewerItem, bytes: ByteArr
     val folder = FileCards.cacheFolder(item.card) + (item.card.image?.let { "_$it" } ?: "")
     val dir = File(File(context.cacheDir, "shared"), folder).apply { mkdirs() }
     File(dir, FileCards.cacheName(item.card)).apply { writeBytes(bytes) }
+}
+
+/**
+ * Copy picture's snapshot: a new folder each time (Media.clipPath), written
+ * once and read-only, so no later copy or share rewrites bytes a pasting app
+ * holds a grant to. The clipboard holds one clip: older snapshots go.
+ */
+private suspend fun clipCopy(context: Context, item: ViewerItem, bytes: ByteArray): File = withContext(Dispatchers.IO) {
+    val shared = File(context.cacheDir, "shared")
+    File(shared, Media.CLIP_DIR).deleteRecursively()
+    File(shared, Media.clipPath(item.card, java.util.UUID.randomUUID().toString())).apply {
+        parentFile?.mkdirs()
+        writeBytes(bytes)
+        setReadOnly()
+    }
 }
 
 private suspend fun sharedUri(context: Context, item: ViewerItem, bytes: ByteArray): Uri =
@@ -442,9 +457,9 @@ private fun SvgPage(bytes: ByteArray, name: String) {
 
 /**
  * A video: the platform's VideoView with its MediaController (the app has
- * no media library), from the cache copy. It plays while its page is the
- * one on screen and pauses when it leaves. [audio] has no picture: a strip
- * with the name and the controls kept up.
+ * no media library), from the cache copy. A video plays while its page is
+ * the one on screen and pauses when it leaves. [audio] has no picture: a
+ * strip with the name and the controls kept up on its page; it waits for Play.
  */
 @Composable
 private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: Boolean, audio: Boolean = false) {
@@ -455,10 +470,13 @@ private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: 
     var failed by remember(item.key) { mutableStateOf(false) }
     var view by remember { mutableStateOf<VideoView?>(null) }
     val controls = remember { MediaController(context) }
+    // the prepared listener runs later: it reads whether this page is the one on screen then
+    val onScreen by rememberUpdatedState(active)
     LaunchedEffect(view, active) {
         val v = view ?: return@LaunchedEffect
         if (active) {
-            v.start()
+            // audio waits for Play, as the web's audio element
+            if (Media.autoplay(item.kind)) v.start()
             if (audio && v.isAttachedToWindow) controls.show(0)
         } else {
             v.pause()
@@ -477,7 +495,7 @@ private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: 
                     setMediaController(controls)
                     setOnErrorListener { _, _, _ -> failed = true; true }
                     // nothing to look at: the play bar stays up, as the web's audio element
-                    if (audio) setOnPreparedListener { if (isAttachedToWindow) controls.show(0) }
+                    if (audio) setOnPreparedListener { if (onScreen && isAttachedToWindow) controls.show(0) }
                     setVideoURI(Uri.fromFile(path))
                     view = this
                 }

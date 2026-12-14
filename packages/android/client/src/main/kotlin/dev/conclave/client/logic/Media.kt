@@ -90,6 +90,19 @@ object Media {
     /** A picture the viewer's Copy picture puts on the clipboard (the web copies image kinds). */
     fun copyable(kind: MediaKind?): Boolean = kind == MediaKind.IMAGE || kind == MediaKind.ANIMATED
 
+    /** A video plays when its page settles; audio waits for Play, as the web's audio element. */
+    fun autoplay(kind: MediaKind?): Boolean = kind == MediaKind.VIDEO
+
+    /** Folder of the viewer's clipboard snapshots, under the cache's shared/ folder. The dot keeps it apart from every cacheFolder. */
+    const val CLIP_DIR = ".clip"
+
+    /**
+     * Where a Copy picture snapshot goes, relative to the cache's shared/
+     * folder: its own [token] folder, never the share copy, so a later copy
+     * or share cannot change the bytes another app was granted.
+     */
+    fun clipPath(c: FileCardData, token: String): String = "$CLIP_DIR/$token/${FileCards.cacheName(c)}"
+
     /**
      * What the pager swipes through when [tapped] is opened: the viewable
      * files of the same message, in order, and where [tapped] is in them.

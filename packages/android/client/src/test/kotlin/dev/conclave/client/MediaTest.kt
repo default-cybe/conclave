@@ -52,6 +52,25 @@ class MediaTest {
         assertFalse(Media.copyable(null))
     }
 
+    @Test
+    fun audioWaitsForPlay() {
+        assertTrue(Media.autoplay(MediaKind.VIDEO))
+        assertFalse(Media.autoplay(MediaKind.AUDIO))
+        assertFalse(Media.autoplay(null))
+    }
+
+    @Test
+    fun eachClipboardCopyHasItsOwnFile() {
+        val c = FileCardData("toolu_1", "shot.png", "image/png", 10, image = 0)
+        val a = Media.clipPath(c, "t1")
+        val b = Media.clipPath(c, "t2")
+        assertTrue(a != b)
+        assertEquals(".clip/t1/shot.png", a)
+        // never the share copy's folder, which a later share rewrites
+        assertFalse(a.startsWith(FileCards.cacheFolder(c) + "/"))
+        assertFalse(FileCards.cacheFolder(FileCardData(".clip", "x.png", "image/png", 1)).startsWith(Media.CLIP_DIR))
+    }
+
     private fun card(id: String, type: String, name: String, image: Int? = null) = FileCardData(id, name, type, 10, image = image)
 
     @Test

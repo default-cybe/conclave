@@ -423,13 +423,13 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(questionRows, key = { "q:" + it.key }) { e ->
-                                QuestionPrompt(e.item, onAnswer = { vm.answer(e.item.id, it) }, modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp), viewing = sessionId)
+                                QuestionPrompt(e.item, onAnswer = { vm.answer(e.item.id, it).await() }, modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp), viewing = sessionId)
                             }
                             items(approvalRows, key = { "a:" + it.key }) { e ->
                                 val a = e.item
                                 ApprovalPrompt(
                                     a,
-                                    onDecide = { vm.resolveApproval(a.id, it) },
+                                    onDecide = { vm.resolveApproval(a.id, it).await() },
                                     cwd = session?.cwd,
                                     onConfirm = approvalHold::confirm,
                                     modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),

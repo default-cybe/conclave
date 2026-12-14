@@ -47,11 +47,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,7 +79,10 @@ import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.LocalExtraColors
+import dev.conclave.client.logic.ApprovalChoice
+import dev.conclave.client.logic.ApprovalFlow
 import dev.conclave.client.logic.Asks
+import dev.conclave.client.logic.QuestionFlow
 import dev.conclave.client.logic.Diffs
 import dev.conclave.client.logic.Paths
 import dev.conclave.client.logic.Inbox
@@ -90,7 +92,7 @@ import dev.conclave.client.model.QuestionRequest
 import dev.conclave.client.model.Todo
 import dev.conclave.client.model.TodoStatus
 import dev.conclave.client.motion.Gap
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -117,7 +119,8 @@ private val PromptShape = RoundedCornerShape(20.dp)
 @Composable
 fun ApprovalPrompt(
     approval: ApprovalRequest,
-    onDecide: (ApprovalResponse) -> Unit,
+    /** Sends the answer; returns when the request finished, false when it failed. */
+    onDecide: suspend (ApprovalResponse) -> Boolean,
     modifier: Modifier = Modifier,
     /** The session's folder, so a file reads relative to it. */
     cwd: String? = null,
@@ -130,32 +133,28 @@ fun ApprovalPrompt(
     val reduced = reducedMotion()
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
-    var confirmAlways by remember { mutableStateOf(false) }
     var changes by remember { mutableStateOf(false) }
     val now by rememberNow(1_000)
-    var decided by remember(approval.id) { mutableStateOf<Decision?>(null) }
-    // still here well after the decision (the hub refused it): ready to decide again
-    LaunchedEffect(decided) {
-        if (decided != null) {
-            delay(4_000)
-            decided = null
-        }
-    }
+    val scope = rememberCoroutineScope()
+    var flow by remember(approval.id) { mutableStateOf(ApprovalFlow()) }
+    val decided = flow.decided
+    val confirmAlways = flow.confirmingAlways
     val edge by animateColorAsState(
         when (decided) {
             null -> c.rule2
-            Decision.DENY -> c.fg3
+            ApprovalChoice.DENY -> c.fg3
             else -> c.ok
         },
         tween(if (reduced) 0 else Gap.CONFIRM_MS, easing = Motion.Ease),
         label = "approval-edge",
     )
-    fun decide(d: Decision, r: ApprovalResponse) {
-        if (decided != null) return
-        decided = d
+    fun send(next: Pair<ApprovalFlow, Boolean>, r: ApprovalResponse) {
+        flow = next.first
+        if (!next.second) return
         onConfirm(approval.id)
-        onDecide(r)
+        scope.launch { flow = flow.settled(onDecide(r)) }
     }
+    fun decide(d: ApprovalChoice, r: ApprovalResponse) = send(flow.decide(d), r)
     val title = remember(approval.tool, approval.summary, approval.input) { Inbox.approvalTitle(approval.tool, approval.summary, approval.input) }
     val subject = remember(approval.tool, approval.summary, approval.input, cwd) { Inbox.approvalSubject(approval.tool, approval.summary, approval.input, cwd) }
     val (_, line) = remember(approval.tool, approval.summary, approval.input) { Inbox.approvalLines(approval.tool, approval.summary, approval.input) }
@@ -185,7 +184,7 @@ fun ApprovalPrompt(
                         if (wider) {
                             DropdownMenuItem(text = { Text("Always allow…") }, enabled = decided == null, onClick = {
                                 menu = false
-                                confirmAlways = true
+                                flow = flow.askAlways()
                             })
                         }
                         DropdownMenuItem(text = { Text(if (details) "Hide details" else "Details") }, onClick = {
@@ -217,27 +216,27 @@ fun ApprovalPrompt(
             val open = decided == null
             Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { decide(Decision.ONCE, ApprovalResponse.allowOnce()) },
-                    enabled = open || decided == Decision.ONCE,
+                    onClick = { decide(ApprovalChoice.ONCE, ApprovalResponse.allowOnce()) },
+                    enabled = open || decided == ApprovalChoice.ONCE,
                     colors = solidButtonColors(),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) { Confirmed(decided == Decision.ONCE || decided == Decision.ALWAYS, "Allow once", if (decided == Decision.ALWAYS) "Always allowed" else "Allowed") }
+                ) { Confirmed(decided == ApprovalChoice.ONCE || decided == ApprovalChoice.ALWAYS, "Allow once", if (decided == ApprovalChoice.ALWAYS) "Always allowed" else "Allowed") }
                 if (wider) {
                     OutlinedButton(
-                        onClick = { decide(Decision.SESSION, ApprovalResponse.allowSession()) },
-                        enabled = open || decided == Decision.SESSION,
+                        onClick = { decide(ApprovalChoice.SESSION, ApprovalResponse.allowSession()) },
+                        enabled = open || decided == ApprovalChoice.SESSION,
                         colors = outlineButtonColors(),
                         border = outlineButtonBorder(),
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) { Confirmed(decided == Decision.SESSION, Asks.sessionLabel(approval), Asks.sessionDone(approval)) }
+                    ) { Confirmed(decided == ApprovalChoice.SESSION, Asks.sessionLabel(approval), Asks.sessionDone(approval)) }
                 }
                 OutlinedButton(
-                    onClick = { decide(Decision.DENY, ApprovalResponse.deny()) },
-                    enabled = open || decided == Decision.DENY,
+                    onClick = { decide(ApprovalChoice.DENY, ApprovalResponse.deny()) },
+                    enabled = open || decided == ApprovalChoice.DENY,
                     colors = outlineButtonColors(),
                     border = outlineButtonBorder(),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) { Confirmed(decided == Decision.DENY, "Deny", "Denied") }
+                ) { Confirmed(decided == ApprovalChoice.DENY, "Deny", "Denied") }
             }
         }
     }
@@ -246,11 +245,8 @@ fun ApprovalPrompt(
             title = "Always allow this?",
             text = "Conclave saves this rule to the hub's permissions and stops asking when a session matches it.",
             confirmLabel = "Always allow",
-            onConfirm = {
-                confirmAlways = false
-                decide(Decision.ALWAYS, ApprovalResponse.allowAlways(approval.suggestedRule))
-            },
-            onDismiss = { confirmAlways = false },
+            onConfirm = { send(flow.confirmAlways(), ApprovalResponse.allowAlways(approval.suggestedRule)) },
+            onDismiss = { flow = flow.cancelAlways() },
         ) {
             CodeBox(Inbox.alwaysRule(approval.tool, approval.suggestedRule), modifier = Modifier.padding(top = 12.dp))
             Text("Remove it later in Settings, Permissions.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 12.dp))
@@ -271,8 +267,6 @@ fun ApprovalPrompt(
 private fun AskFromLine(text: String) {
     Text(text, style = ConclaveType.meta, color = Conclave.colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
 }
-
-private enum class Decision { ONCE, SESSION, ALWAYS, DENY }
 
 /** A decision's label that swaps to its confirmed words with a check (Swap, 120ms). */
 @Composable
@@ -297,37 +291,24 @@ private fun Confirmed(on: Boolean, label: String, done: String, color: Color = C
 @Composable
 fun QuestionPrompt(
     request: QuestionRequest,
-    onAnswer: (Map<String, String>) -> Unit,
+    /** Sends the answers; returns when the request finished, false when it failed. */
+    onAnswer: suspend (Map<String, String>) -> Boolean,
     modifier: Modifier = Modifier,
     /** The conversation the prompt shows in: a subagent's question there says who asks, above it. */
     viewing: String? = null,
 ) {
-    var step by remember(request.id) { mutableIntStateOf(0) }
-    var answers by remember(request.id) { mutableStateOf(emptyMap<String, String>()) }
-    var multi by remember(request.id) { mutableStateOf(emptyList<String>()) }
-    var reply by remember(request.id) { mutableStateOf("") }
-    var busy by remember(request.id) { mutableStateOf(false) }
-    // still here well after Send (the hub refused it): ready to answer again
-    LaunchedEffect(busy) {
-        if (busy) {
-            delay(4_000)
-            busy = false
-        }
-    }
+    val scope = rememberCoroutineScope()
+    var flow by remember(request.id) { mutableStateOf(QuestionFlow(request.questions.size)) }
+    val step = flow.step
+    val multi = flow.picked
+    val reply = flow.reply
+    val busy = flow.sending
     val q = request.questions.getOrNull(step) ?: return
     val total = request.questions.size
     fun commit(value: String) {
-        if (busy) return
-        val next = answers + (q.question to value)
-        answers = next
-        multi = emptyList()
-        reply = ""
-        if (step < total - 1) {
-            step += 1
-            return
-        }
-        busy = true
-        onAnswer(next)
+        val (next, send) = flow.answer(q.question, value)
+        flow = next
+        if (send != null) scope.launch { flow = flow.settled(onAnswer(send)) }
     }
     val c = Conclave.colors
     val from = viewing?.let { Asks.fromLine(request, it) }
@@ -357,7 +338,7 @@ fun QuestionPrompt(
                         .border(1.dp, if (on) c.fg else c.rule2, RoundedCornerShape(12.dp))
                         .selectable(selected = on, enabled = !busy, role = if (q.multiSelect) Role.Checkbox else Role.Button, onClick = {
                             if (q.multiSelect) {
-                                multi = if (on) multi - opt.label else multi + opt.label
+                                flow = flow.pick(opt.label)
                             } else {
                                 commit(opt.label)
                             }
@@ -383,7 +364,7 @@ fun QuestionPrompt(
             val canSend = reply.isNotBlank() && !busy
             OutlinedTextField(
                 value = reply,
-                onValueChange = { reply = it },
+                onValueChange = { flow = flow.type(it) },
                 placeholder = { Text("Other answer") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

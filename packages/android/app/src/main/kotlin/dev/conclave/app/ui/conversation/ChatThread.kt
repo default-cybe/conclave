@@ -362,13 +362,13 @@ fun ChatThreadScreen(
                                 is Row2.Bottom -> Spacer(Modifier.height(12.dp))
                                 is Row2.Question -> QuestionPrompt(
                                     row.e.item,
-                                    onAnswer = { vm.answer(row.e.item.id, it) },
+                                    onAnswer = { vm.answer(row.e.item.id, it).await() },
                                     modifier = gapItem().gapRow(row.e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),
                                     viewing = sessionId,
                                 )
                                 is Row2.Approval -> ApprovalPrompt(
                                     row.e.item,
-                                    onDecide = { vm.resolveApproval(row.e.item.id, it) },
+                                    onDecide = { vm.resolveApproval(row.e.item.id, it).await() },
                                     onConfirm = approvalHold::confirm,
                                     modifier = gapItem().gapRow(row.e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),
                                     viewing = sessionId,

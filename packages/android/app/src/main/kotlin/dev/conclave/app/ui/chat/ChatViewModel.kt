@@ -355,13 +355,14 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     fun stop() = action { hub.api { it.abort(sessionId) } }
 
-    fun resolveApproval(id: String, response: ApprovalResponse) = action {
+    /** Whether it went through; false (said why) when the request failed and the prompt stays. */
+    fun resolveApproval(id: String, response: ApprovalResponse) = attempt {
         val taken = hub.resolveApproval(id, response)
         transcript.update { t -> t.copy(approvals = t.approvals.filterNot { it.id == id }) }
         if (!taken) say(EXPIRED)
     }
 
-    fun answer(questionId: String, answers: Map<String, String>) = action {
+    fun answer(questionId: String, answers: Map<String, String>) = attempt {
         val taken = hub.answerQuestion(questionId, answers)
         transcript.update { t -> t.copy(questions = t.questions.filterNot { it.id == questionId }) }
         if (!taken) say(EXPIRED)
