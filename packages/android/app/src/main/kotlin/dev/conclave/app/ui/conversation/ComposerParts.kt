@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -417,7 +418,10 @@ private fun FactRow(name: String, value: String) {
 private fun MenuBox(label: String, content: @Composable () -> Unit) {
     val c = Conclave.colors
     val shape = RoundedCornerShape(16.dp)
-    val max = (LocalConfiguration.current.screenHeightDp * 0.48f).dp
+    // half of what the keyboard leaves, so a long list never runs under the top bar
+    val density = LocalDensity.current
+    val ime = with(density) { androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density).toDp() }
+    val max = (LocalConfiguration.current.screenHeightDp.dp - ime) * 0.48f
     Column(
         Modifier
             .fillMaxWidth()
