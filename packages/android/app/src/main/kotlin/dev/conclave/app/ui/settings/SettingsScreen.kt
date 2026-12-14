@@ -104,6 +104,7 @@ enum class SettingsPage(val label: String) {
     SESSIONS("Sessions"),
     TASKS("Tasks"),
     ROUTINES("Routines"),
+    GOALS("Goals"),
     WORKFLOWS("Workflows"),
     AGENTS("Agents"),
     MEMORY("Memory"),
@@ -113,14 +114,15 @@ enum class SettingsPage(val label: String) {
     USAGE("Usage"),
     DEVICES("Devices"),
     MAP("Map"),
+    SPLIT("Side by side"),
 }
 
 /** The sections of pages at the top of Settings, under quiet headings, in this order. Devices is under Hub; Agents and Map under Advanced (the web's More, Advanced). */
 private val PAGE_SECTIONS = listOf(
     "Conversations" to listOf(SettingsPage.INBOX, SettingsPage.CHATS, SettingsPage.SESSIONS),
-    "Automation" to listOf(SettingsPage.TASKS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
+    "Automation" to listOf(SettingsPage.TASKS, SettingsPage.GOALS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
     "Memory and usage" to listOf(SettingsPage.MEMORY, SettingsPage.REFLECT, SettingsPage.IMPORT, SettingsPage.USAGE),
-    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP),
+    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP, SettingsPage.SPLIT),
 )
 
 /**

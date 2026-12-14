@@ -164,6 +164,8 @@ fun ChatScreen(
     onOpenFriend: ((String) -> Unit)? = null,
     onOpenShare: ((String) -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
+    /** Side by side in the session menu; null (a Side by side column itself) leaves it out. */
+    onOpenSplit: (() -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -542,6 +544,13 @@ fun ChatScreen(
                 add(SheetAction("Rename", onClick = then { renaming = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
                 if (!running) add(SheetAction("Compact", onClick = then { vm.runCommand("/compact") }))
+                // web Side by side: watch it next to others (sessions only, not chats)
+                if (!s.isChat && onOpenSplit != null) {
+                    add(SheetAction("Side by side", onClick = then {
+                        hub.saveSplit(dev.conclave.client.logic.Split.add(dev.conclave.client.logic.Split.shown(hub.me.value?.preferences?.splitView, hub.sessions.value), s.id))
+                        onOpenSplit()
+                    }))
+                }
                 add(SheetAction("Checkpoints", onClick = then { checkpoints = true }))
                 add(SheetAction("Connectors", onClick = then { connectorsOpen = true }))
                 // Security sessions once a lane is set (web LaneChip)

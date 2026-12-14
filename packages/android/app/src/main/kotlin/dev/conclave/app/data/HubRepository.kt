@@ -747,6 +747,23 @@ class HubRepository(
         }
     }
 
+    /** Side by side: at once on screen, then on the hub (PATCH /api/me splitView); a refusal puts the old list back (web saveSplit). */
+    fun saveSplit(ids: List<String>) {
+        val m = me.value ?: return
+        val before = m.preferences.splitView
+        me.value = m.copy(preferences = m.preferences.copy(splitView = ids))
+        scope.launch {
+            try {
+                api { it.updateMe(MePatch(splitView = ids)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                me.value?.let { now -> me.value = now.copy(preferences = now.preferences.copy(splitView = before)) }
+                lastError.value = e.message ?: "Could not save Side by side"
+            }
+        }
+    }
+
     /** What the hub knows about a model ref, or null. */
     fun modelInfo(ref: String?): ModelInfo? =
         if (ref.isNullOrBlank()) null else models.value.flatMap { it.models }.firstOrNull { it.fullRef == ref }
