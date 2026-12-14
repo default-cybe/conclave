@@ -68,7 +68,8 @@ struct RunningTasksLine: View {
             let waiting = items.contains(where: \.waiting)
             Button { shown = true } label: {
                 HStack(spacing: 6) {
-                    Circle().fill(waiting ? Tone.warn : Tone.signal).frame(width: 6, height: 6)
+                    // the pet does what most of the jobs do (web RunningTasks, CHAT-AND-MOTION 1.11)
+                    Pet(pose: PetPose.forTasks(items), size: 24).padding(.vertical, -4)
                     Text(RunningTasks.line(items))
                     Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
                     Spacer(minLength: 0)
@@ -118,6 +119,24 @@ struct RunningTasksLine: View {
                 if let started, started > 0 { Ticker(since: started).font(.sans(12)).foregroundStyle(Tone.signal) }
             }
             Text(note(item)).font(.sans(compact ? 14 : 12.5)).foregroundStyle(item.waiting ? Tone.warn : Tone.fg3)
+            // a run's phases, the busy one marked (web RunningTasks WorkflowTask, opened)
+            if case .workflow(let r) = item, !r.phases.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(r.phases.enumerated()), id: \.offset) { i, p in
+                        HStack(spacing: 8) {
+                            Text("\(i + 1)").font(.mono(11)).foregroundStyle(Tone.fg3).frame(width: 18, alignment: .leading)
+                            Text(p.title).foregroundStyle(i < r.phaseIndex ? Tone.fg3 : Tone.fg).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(i < r.phaseIndex ? "done" : i == r.phaseIndex ? "now" : "")
+                                .foregroundStyle(i == r.phaseIndex ? Tone.signal : Tone.fg3)
+                        }
+                        .font(.sans(compact ? 13.5 : 12))
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Tone.rule).frame(width: 1) }
+                .accessibilityIdentifier("task-phases")
+            }
             // Pause or Resume and Stop inline, as the web RunningTasks rows
             HStack(spacing: 8) {
                 switch item {
@@ -154,7 +173,8 @@ struct RunningTasksLine: View {
 
     private func note(_ item: RunningTasks.Item) -> String {
         switch item {
-        case .subagent(let s): item.waiting ? "Waiting on you" : (s.model.isEmpty ? "Working" : "Working, " + ModelRefs.displayName(s.model))
+        case .subagent(let s): item.waiting ? "Waiting on you" : s.status == .paused ? "Paused" : s.status == .waitingReset ? "Waiting for the limit"
+            : (s.model.isEmpty ? "Working" : "Working, " + ModelRefs.displayName(s.model))
         case .workflow(let r): RunningTasks.whereRun(r)
         }
     }

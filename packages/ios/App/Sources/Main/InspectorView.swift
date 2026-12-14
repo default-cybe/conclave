@@ -71,7 +71,7 @@ struct FilesPane: View {
                     ForEach(groups.filter { only == nil || $0.title == only }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(g.title).font(.sans(12, .medium)).foregroundStyle(Tone.fg3)
-                            let pics = g.files.filter { FileWords.isPicture($0.mediaType) }
+                            let pics = g.files.filter(Self.tile)
                             if !pics.isEmpty {
                                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                                     ForEach(pics) { f in
@@ -80,7 +80,7 @@ struct FilesPane: View {
                                     }
                                 }
                             }
-                            ForEach(g.files.filter { !FileWords.isPicture($0.mediaType) }) { f in FileRow(file: f, media: media(f), client: client) }
+                            ForEach(g.files.filter { !Self.tile($0) }) { f in FileRow(file: f, media: media(f), client: client) }
                         }
                     }
                 } else if let error {
@@ -102,12 +102,14 @@ struct FilesPane: View {
             let list = try await client.files(sessionId)
             files = list
             error = nil
-            let pics = list.filter { FileWords.isPicture($0.mediaType) }.map { Self.media($0, sessionId) }
+            let pics = list.filter(Self.tile).map { Self.media($0, sessionId) }
             viewer.gallery = { pics }
         } catch {
             self.error = error.localizedDescription
         }
     }
+
+    private static func tile(_ f: SessionFile) -> Bool { FileWords.isTile(f.mediaType) }
 
     /// Where a file's bytes are: a tool's file route, else its block (and part) of the transcript.
     private func media(_ f: SessionFile) -> MediaBlock { Self.media(f, sessionId) }
