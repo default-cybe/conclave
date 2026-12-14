@@ -16,7 +16,7 @@ import { useLocation } from 'wouter';
 import { MoreHorizontal } from 'lucide-react';
 import type { ContentBlock, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, toolResultsFor, upsertSession, useHub } from '@/store/store';
+import { attempt, rewoundTo, toolResultsFor, upsertSession, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { hhmm } from '@/lib/format';
 import { useCoarsePointer, useCopy, useIsMobile } from '@/lib/hooks';
@@ -67,7 +67,7 @@ export const UserMessage = memo(function UserMessage({ message, session, enter }
     // the hub keeps messages up to the seq it is given: drop this message and what follows
     const s = await attempt(() => api().rewind(session.id, message.seq - 1));
     if (s) {
-      upsertSession(s);
+      rewoundTo(s, message.seq - 1);
       window.dispatchEvent(new CustomEvent<ComposeDetail>(COMPOSE_EVENT, { detail: { text, sessionId: session.id } }));
     }
   };
@@ -403,7 +403,7 @@ function TurnActions({ session, last, text }: { session: Session; last: Message;
         busy="Rewinding"
         onConfirm={async () => {
           const s = await attempt(() => api().rewind(session.id, last.seq, files));
-          if (s) upsertSession(s);
+          if (s) rewoundTo(s, last.seq);
         }}
       >
         <Checkbox className="mt-3" checked={files} onChange={setFiles} label="Restore files too" description="Undo file changes made after this turn." />

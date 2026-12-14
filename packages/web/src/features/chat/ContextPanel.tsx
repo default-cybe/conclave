@@ -25,7 +25,7 @@ import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import type { McpServerConfig } from '@conclave/core/config/schema';
 import type { Checkpoint, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadCheckpoints, loadShells, memberNow, upsertSession, useHub } from '@/store/store';
+import { attempt, loadCheckpoints, loadShells, memberNow, rewoundTo, upsertSession, useHub } from '@/store/store';
 import { setCardOpen, useUi } from '@/store/ui';
 import { useLoad } from '@/lib/hooks';
 import { cn, parseDiff, type DiffFile } from '@/lib/text';
@@ -583,7 +583,7 @@ function ChangesCard({ session }: { session: Session }) {
           if (!restore) return;
           // keeps the prompt the checkpoint was taken at; with files, the hub restores this checkpoint
           const s = await attempt(() => api().rewind(session.id, restore.seq, restoreFiles), restoreFiles ? 'Restored the session and its files.' : 'Restored the session.');
-          if (s) upsertSession(s);
+          if (s) rewoundTo(s, restore.seq);
         }}
       >
         <Checkbox className="mt-3" checked={restoreFiles} onChange={setRestoreFiles} label="Restore files too" description={`Put the ${restore?.files ?? 0 ? `${restore?.files} changed files` : 'files'} back as they were.`} />
