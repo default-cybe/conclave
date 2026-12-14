@@ -293,6 +293,13 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the session's "/" menu (sections, the more row), "@" files and the /design sheet (#461, #462, #470)
+  open_link "conclave://session/$fix" && await_text "Type / for commands" 15 tap && sleep 1 \
+    && adb shell input text / && await_text /btw 10 && shot "slash-session-$t.png" \
+    && adb shell input keyevent KEYCODE_DEL && adb shell input text @ && sleep 4 && shot "at-files-$t.png" \
+    && adb shell input keyevent KEYCODE_DEL && adb shell input text /desig && await_text /design 10 tap \
+    && await_text "Design direction" 10 && sleep 1 && shot "design-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && adb shell input keyevent KEYCODE_BACK && sleep 1
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do
@@ -303,6 +310,9 @@ for t in light dark; do
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
+  # a chat's own "/" menu, then its skills
+  await_text "Reply, or type / for commands" 15 tap && sleep 1 && adb shell input text / && await_text /rewind 10 && shot "slash-chat-$t.png" || true
+  adb shell input keyevent KEYCODE_DEL && adb shell input keyevent KEYCODE_BACK && sleep 1
   # Usage: limits first, then spend below the fold (#417)
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
