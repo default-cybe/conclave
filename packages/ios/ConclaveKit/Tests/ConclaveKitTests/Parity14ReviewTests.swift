@@ -125,15 +125,18 @@ struct Parity14ReviewTests {
     @Test func pastedIssueLink() {
         var g = RepoChoice()
         let repos = [GithubRepo(fullName: "Default-Cybe/Conclave", defaultBranch: "main")]
-        #expect(!g.paste("not a link", repos: repos))
-        #expect(g.paste("https://github.com/default-cybe/conclave/issues/505", repos: repos))
+        let bad = g.paste("not a link", repos: repos)
+        #expect(!bad)
+        let ok = g.paste("https://github.com/default-cybe/conclave/issues/505", repos: repos)
+        #expect(ok)
         #expect(g.repo?.fullName == "Default-Cybe/Conclave" && g.issue?.number == 505)
         g.loaded("Default-Cybe/Conclave", issues: [GithubIssue(number: 505, title: "Code session start options")])
         #expect(g.issue?.title == "Code session start options")
         let body = GithubStartWords.repoBody(repo: g.repo!.fullName, base: g.base, issue: g.issue?.number, device: "local", agent: "coder")
         #expect(body["issue"]?.number == 505 && body["repo"]?.string == "Default-Cybe/Conclave")
         // a link of a repository the token does not list still picks it
-        #expect(g.paste("https://github.com/x/y/issues/2", repos: repos))
+        let other = g.paste("https://github.com/x/y/issues/2", repos: repos)
+        #expect(other)
         #expect(g.repo?.fullName == "x/y" && g.issue?.number == 2)
     }
 
