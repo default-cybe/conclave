@@ -84,6 +84,7 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.TaskBoard
+import dev.conclave.client.logic.TaskSaves
 import dev.conclave.client.model.CreateSessionInput
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.StartTaskInput
@@ -126,23 +127,13 @@ class TasksViewModel(hub: HubRepository) : HubViewModel(hub) {
 
     fun setStatus(t: Task, status: TaskStatus) = commit(t, TaskInput(status = status))
 
+    private val saves = TaskSaves { id, p -> hub.api { it.updateTask(id, p) }.also(::upsert) }
+
     /** Saves a change at once and shows it before the hub answers; a failure puts the task back. */
     fun commit(t: Task, patch: TaskInput) = action {
-        upsert(
-            t.copy(
-                title = patch.title ?: t.title,
-                description = patch.description ?: t.description,
-                status = patch.status ?: t.status,
-                priority = patch.priority ?: t.priority,
-                agent = patch.agent ?: t.agent,
-                project = patch.project ?: t.project,
-                due = patch.due ?: t.due,
-                labels = patch.labels ?: t.labels,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        upsert(TaskBoard.apply(t, patch))
         try {
-            upsert(hub.api { it.updateTask(t.id, patch) })
+            saves.save(t.id, patch)
         } catch (e: Exception) {
             upsert(t)
             throw e
@@ -161,13 +152,22 @@ class TasksViewModel(hub: HubRepository) : HubViewModel(hub) {
         onDone()
     }
 
-    fun start(t: Task, agent: String, model: String?, device: String?, onStarted: (String) -> Unit) = action {
-        val s = hub.api { it.startTask(t.id, StartTaskInput(agent = agent, model = model, device = device)) }
-        upsertSession(s)
-        onStarted(s.id)
+    private fun latest(t: Task) = hub.tasks.value.firstOrNull { it.id == t.id } ?: t
+
+    /** Saves [edits] (the typed text) first, so the hub starts from the text on screen. */
+    fun start(t: Task, edits: (Task) -> TaskInput?, agent: String, model: String?, device: String?, onStarted: (String) -> Unit) = action {
+        saves.launch({ latest(t) }, edits) { cur ->
+            val s = hub.api { it.startTask(cur.id, StartTaskInput(agent = agent, model = model, device = device)) }
+            upsertSession(s)
+            onStarted(s.id)
+        }
     }
 
-    fun review(t: Task, model: String, device: String?, onStarted: (String) -> Unit) = action {
+    fun review(t: Task, edits: (Task) -> TaskInput?, model: String, device: String?, onStarted: (String) -> Unit) = action {
+        saves.launch({ latest(t) }, edits) { cur -> reviewNow(cur, model, device, onStarted) }
+    }
+
+    private suspend fun reviewNow(t: Task, model: String, device: String?, onStarted: (String) -> Unit) {
         val s = hub.api {
             it.createSession(
                 CreateSessionInput(agent = "reviewer", model = model, device = device, taskId = t.id, title = "Review: ${t.title}", prompt = TaskBoard.reviewPrompt(t)),
@@ -386,18 +386,10 @@ private fun TaskSheet(task: Task, linked: List<Session>, vm: TasksViewModel, onD
     LaunchedEffect(task.labels) { labels = task.labels.joinToString(", ") }
 
     val latest by rememberUpdatedState(task)
-    // typed text not saved yet; an empty project is left as it is (the hub keeps a missing field)
-    fun pending(): TaskInput? {
-        val t = latest
-        val newTitle = title.trim().takeIf { it.isNotEmpty() && it != t.title }
-        val newDesc = description.takeIf { it != t.description }
-        val ls = TaskBoard.labels(labels).takeIf { it != t.labels }
-        val p = project.trim().takeIf { it.isNotEmpty() && it != t.project }
-        if (newTitle == null && newDesc == null && ls == null && p == null) return null
-        return TaskInput(title = newTitle, description = newDesc, labels = ls, project = p)
-    }
+    // typed text not saved yet; a cleared project goes as ""
+    fun pending(t: Task): TaskInput? = TaskBoard.edits(t, title, description, labels, project)
     fun save() {
-        pending()?.let { vm.commit(latest, it) }
+        pending(latest)?.let { vm.commit(latest, it) }
     }
     // save typed text when the sheet closes
     DisposableEffect(task.id) { onDispose { save() } }
@@ -475,6 +467,7 @@ private fun TaskSheet(task: Task, linked: List<Session>, vm: TasksViewModel, onD
                     TextButton(onClick = { pickDate = true }) {
                         Text(task.due?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).format(DUE_FORMAT) } ?: "None")
                     }
+                    if ((task.due ?: 0L) > 0L) TextButton(onClick = { vm.commit(task, TaskInput(due = 0)) }) { Text("Clear") }
                     TaskBoard.dueWords(task.due, task.status == TaskStatus.DONE)?.let { Text(it.text, style = ConclaveType.meta, color = toneColor(it.tone)) }
                 }
             }
@@ -512,7 +505,7 @@ private fun TaskSheet(task: Task, linked: List<Session>, vm: TasksViewModel, onD
                 Pick("On ${devices.firstOrNull { it.id == shownDevice }?.name ?: shownDevice}", devices.map { it.id to it.name }) { device = it }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.start(task, agent, model, device, onOpenChat) }, modifier = Modifier.weight(1f)) { Text("Start session") }
+                Button(onClick = { vm.start(task, ::pending, agent, model, device, onOpenChat) }, modifier = Modifier.weight(1f)) { Text("Start session") }
                 OutlinedButton(onClick = { reviewOpen = true }) { Text("Review with a model") }
             }
             Spacer(Modifier.height(12.dp))
@@ -528,7 +521,7 @@ private fun TaskSheet(task: Task, linked: List<Session>, vm: TasksViewModel, onD
     if (reviewOpen) {
         ModelPickerSheet(title = "Review with", groups = models, current = null, onPick = {
             reviewOpen = false
-            vm.review(task, it, device, onOpenChat)
+            vm.review(task, ::pending, it, device, onOpenChat)
         }, onDismiss = { reviewOpen = false })
     }
     if (confirm) {

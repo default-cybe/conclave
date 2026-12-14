@@ -291,7 +291,8 @@ data class Routine(
     /** deny or wait: what a scheduled run does when a call needs approval. */
     val onApproval: String? = null,
     val precheck: String? = null,
-    val timeoutMin: Int? = null,
+    /** Minutes; the hub takes any number above 0, such as 0.5. */
+    val timeoutMin: Double? = null,
     val maxCostUsd: Double? = null,
     /** The suggestion it was made from (Suggested routines). */
     val suggestion: String? = null,

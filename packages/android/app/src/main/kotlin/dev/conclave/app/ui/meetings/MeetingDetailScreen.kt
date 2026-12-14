@@ -79,6 +79,7 @@ import dev.conclave.client.cancelPrep
 import dev.conclave.client.deleteMeeting
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Meetings
+import dev.conclave.client.logic.PrepExtras
 import dev.conclave.client.meeting
 import dev.conclave.client.meetingNotes
 import dev.conclave.client.meetingPrep
@@ -119,6 +120,8 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     val moved = MutableStateFlow<Long?>(null)
     val presets = MutableStateFlow<List<SteeringPreset>>(emptyList())
     val error = MutableStateFlow<String?>(null)
+    /** "Also include chats": its writes in order, before Prepare. */
+    private val extras = PrepExtras { ids -> hub.api { it.prepExtra(id, ids) } }
 
     init {
         load()
@@ -207,18 +210,29 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     /** "Also include chats": the ticked list goes to the hub at once (web ExtraChats). */
     fun setExtra(ids: List<String>) {
         prep.value = prep.value?.copy(extra = ids)
-        action { hub.api { it.prepExtra(id, ids) } }
+        action {
+            try {
+                extras.set(ids)
+            } catch (e: Exception) {
+                // the ticks go back to what the hub has
+                prep.value = prep.value?.copy(extra = extras.confirmed)
+                throw e
+            }
+        }
     }
 
     suspend fun findChats(q: String) = runCatching { hub.api { it.listSessions(kind = SessionKind.CHAT, search = q, limit = 8) } }.getOrElse { emptyList() }
 
     // a 0.4.51 hub has no prep route: the tab says it cannot prepare there
     private fun loadPrep() {
-        viewModelScope.launch { prep.value = runCatching { hub.api { it.meetingPrep(id) } }.getOrElse { PrepView(state = "none", error = errorText(it)) } }
+        viewModelScope.launch {
+            prep.value = runCatching { hub.api { it.meetingPrep(id) } }.onSuccess { extras.confirmed = it.extra }.getOrElse { PrepView(state = "none", error = errorText(it)) }
+        }
     }
 
     fun prepare(approve: Boolean = false) = action {
-        hub.api { it.startPrep(id, approve) }
+        // after every tick in "Also include chats" reached the hub
+        extras.after { hub.api { it.startPrep(id, approve) } }
         prep.value = (prep.value ?: PrepView()).copy(state = "queued", error = null)
     }
 

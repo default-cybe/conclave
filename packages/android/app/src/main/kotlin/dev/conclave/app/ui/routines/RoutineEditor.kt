@@ -144,7 +144,9 @@ fun RoutineEditorDialog(
     }
     val agent = agents.firstOrNull { it.name == d.agent }
     val missing = listOfNotNull("a name".takeIf { d.name.isBlank() }, "a prompt".takeIf { d.prompt.isBlank() })
-    val blocked = missing.isNotEmpty() || scheduleError != null
+    // "1..5" is not a limit: sending it as null would drop the cap
+    val limitError = d.limitError()
+    val blocked = missing.isNotEmpty() || scheduleError != null || limitError != null
 
     LaunchedEffect(saveNow) {
         if (saveNow == 0) return@LaunchedEffect
@@ -164,7 +166,7 @@ fun RoutineEditorDialog(
 
     val note = when {
         saving -> "Saving"
-        tried && blocked -> if (missing.isNotEmpty()) "Add ${missing.joinToString(" and ")} to save." else "Fix the schedule to save."
+        tried && blocked -> if (missing.isNotEmpty()) "Add ${missing.joinToString(" and ")} to save." else limitError?.takeIf { scheduleError == null } ?: "Fix the schedule to save."
         dirty -> "Unsaved changes."
         routine != null -> if (routine.enabled && routine.nextRunAt != null) "Saved. Next run ${Schedules.nextWords(routine.nextRunAt, System.currentTimeMillis())}${if (Schedules.otherZone(routine.timezone) != null) " your time" else ""}." else "Saved. Paused, so nothing is scheduled."
         else -> ""
@@ -277,7 +279,7 @@ fun RoutineEditorDialog(
                     }
                     Field("Limits", "The run stops when it takes longer or costs more. Empty means no limit.") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(d.timeoutText, { d = d.copy(timeoutText = it.filter(Char::isDigit)) }, Modifier.weight(1f), singleLine = true, suffix = { Text("min") }, placeholder = { Text("No limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                            OutlinedTextField(d.timeoutText, { d = d.copy(timeoutText = it.filter { c -> c.isDigit() || c == '.' }) }, Modifier.weight(1f), singleLine = true, suffix = { Text("min") }, placeholder = { Text("No limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                             OutlinedTextField(d.costText, { d = d.copy(costText = it.filter { c -> c.isDigit() || c == '.' }) }, Modifier.weight(1f), singleLine = true, prefix = { Text("$") }, placeholder = { Text("No limit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                         }
                     }

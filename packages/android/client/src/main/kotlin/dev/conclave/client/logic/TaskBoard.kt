@@ -125,12 +125,12 @@ object TaskBoard {
     /** "homelab, uni" in the Labels field back to a list. */
     fun labels(text: String): List<String> = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-    /** The sheet's typed text not saved yet as a PATCH, or null when nothing changed. */
+    /** The sheet's typed text not saved yet as a PATCH, or null when nothing changed. A cleared project goes as "": the hub keeps a missing field. */
     fun edits(t: Task, title: String, description: String, labels: String, project: String): TaskInput? {
         val newTitle = title.trim().takeIf { it.isNotEmpty() && it != t.title }
         val newDesc = description.takeIf { it != t.description }
         val ls = this.labels(labels).takeIf { it != t.labels }
-        val p = project.trim().takeIf { it.isNotEmpty() && it != t.project }
+        val p = project.trim().takeIf { it != t.project.orEmpty() }
         if (newTitle == null && newDesc == null && ls == null && p == null) return null
         return TaskInput(title = newTitle, description = newDesc, labels = ls, project = p)
     }
@@ -142,8 +142,9 @@ object TaskBoard {
         status = patch.status ?: t.status,
         priority = patch.priority ?: t.priority,
         agent = patch.agent ?: t.agent,
-        project = patch.project ?: t.project,
-        due = patch.due ?: t.due,
+        // "" and 0 clear them, as on the hub
+        project = if (patch.project != null) patch.project.ifEmpty { null } else t.project,
+        due = if (patch.due != null) patch.due.takeIf { it > 0 } else t.due,
         labels = patch.labels ?: t.labels,
         updatedAt = now,
     )
