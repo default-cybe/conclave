@@ -33,7 +33,7 @@ struct RoutinesView: View {
                 if routines.isEmpty {
                     EmptyLine(text: "No routines. Scheduled prompts (morning brief, nightly checks) appear here.")
                 } else {
-                    RoutineDayAxis(routines: routines)
+                    RoutineDayAxis(hub: hub, routines: routines)
                     if !watches.isEmpty { watchSection(routines) }
                     CardSection(title: "Scheduled") {
                         ForEach(routines.sorted { $0.name.lowercased() < $1.name.lowercased() }) { r in
@@ -121,12 +121,15 @@ struct RoutinesView: View {
 /// Today on a 24 hour axis (web DayAxis): ticks every three hours, labels at 00 06 12 18 24, today's
 /// runs filled, the next ones hollow, the now line in signal.
 private struct RoutineDayAxis: View {
+    let hub: HubModel
     let routines: [Routine]
+    /// each routine's runs (web loadRuns), so today's failed and running runs show too
+    @State private var runs: [String: [RoutineRun]] = [:]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
             let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
-            let marks = RoutineDay.marks(routines, now: now)
+            let marks = RoutineDay.marks(routines, runs: runs, now: now)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Today").font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3).accessibilityAddTraits(.isHeader)
                 GeometryReader { geo in
@@ -137,10 +140,15 @@ private struct RoutineDayAxis: View {
                             Rectangle().fill(Tone.rule2).frame(width: 1, height: i % 2 == 0 ? 5 : 3).offset(x: w * Double(i) / 8 - 0.5, y: 1)
                         }
                         ForEach(marks) { m in
-                            Circle().fill(m.scheduled ? Tone.bg : Tone.fg2)
-                                .overlay { if m.scheduled { Circle().stroke(Tone.fg3, lineWidth: 1) } }
-                                .frame(width: 6, height: 6)
-                                .offset(x: w * RoutineDay.fraction(m.at, now: now) - 3)
+                            if m.kind == .tick {
+                                Rectangle().fill(Tone.fg4).frame(width: 2, height: 2)
+                                    .offset(x: w * RoutineDay.fraction(m.at, now: now) - 1, y: -5)
+                            } else {
+                                Circle().fill(Self.fill(m.kind))
+                                    .overlay { if m.kind == .scheduled { Circle().stroke(Tone.fg3, lineWidth: 1) } }
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: w * RoutineDay.fraction(m.at, now: now) - 3)
+                            }
                         }
                         Rectangle().fill(Tone.signal).frame(width: 1, height: 16).offset(x: w * RoutineDay.fraction(now, now: now) - 0.5)
                     }
@@ -155,8 +163,22 @@ private struct RoutineDayAxis: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Routines today: \(marks.count) runs")
+            .accessibilityLabel("Routines today: \(marks.filter { $0.kind != .tick }.count) runs")
             .accessibilityIdentifier("routines-today")
+        }
+        .task(id: routines.map(\.id)) {
+            for r in routines where runs[r.id] == nil {
+                if let list = try? await hub.client.routineRuns(r.id) { runs[r.id] = list }
+            }
+        }
+    }
+
+    private static func fill(_ k: RoutineDay.Kind) -> Color {
+        switch k {
+        case .done: Tone.fg2
+        case .failed: Tone.fault
+        case .running: Tone.signal
+        case .scheduled, .tick: Tone.bg
         }
     }
 }

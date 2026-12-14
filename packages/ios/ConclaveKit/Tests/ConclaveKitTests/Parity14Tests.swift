@@ -126,12 +126,30 @@ struct Parity14Tests {
         #expect(b["maxCostUsd"] == .string("") && b["timeoutMin"] == .number(15))
         #expect(RoutineForm.sessions(watch: true).count == 2 && RoutineForm.sessions(watch: false).last?.label == "Post into the Assistant chat")
         #expect(RoutineForm.webhook(r, hub: "https://h/") == "curl -X POST 'https://h/api/routines/r1/trigger?secret=s'")
-        let now: Int64 = 1_765_800_000_000
-        var a = r
-        a.enabled = true
-        a.lastRunAt = now - 1000
-        a.nextRunAt = now + 1000
-        let m = RoutineDay.marks([a], now: now)
-        #expect(m.count == 2 && !m[0].scheduled && m[1].scheduled)
+    }
+
+    // #514: the day axis expands the schedule like the web's lib/schedule.ts occurrencesToday and DayAxis dayMarks
+    @Test func routineDay() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let start: Int64 = 1_765_756_800_000 // 2025-12-15 00:00 UTC, a Monday
+        let h: Int64 = 3_600_000
+        #expect(RoutineDay.occurrencesToday("0 9,17 * * 1-5", now: start + 12 * h, calendar: cal) == [start + 9 * h, start + 17 * h])
+        #expect(RoutineDay.occurrencesToday("0 9 * * 0,6", now: start + 12 * h, calendar: cal).isEmpty)
+        #expect(RoutineDay.occurrencesToday("*/30 8 * * 7-7", now: start, calendar: cal).isEmpty)
+        #expect(RoutineDay.occurrencesToday("15 */6 * * *", now: start, calendar: cal) == [0, 6, 12, 18].map { start + $0 * h + 15 * 60_000 })
+        #expect(RoutineDay.occurrencesToday("@every 6h", now: start, anchor: start + 2 * h, calendar: cal) == [2, 8, 14, 20].map { start + $0 * h })
+        #expect(RoutineDay.occurrencesToday("@once 2025-12-15T09:30", now: start, calendar: cal) == [start + 9 * h + 30 * 60_000])
+        #expect(RoutineDay.occurrencesToday("bad", now: start, calendar: cal).isEmpty && RoutineDay.everyMs("@every 30m") == 1_800_000)
+
+        let r = try JSONDecoder().decode(Routine.self, from: Data(#"{"id":"r1","name":"N","schedule":"0 9,17 * * *","enabled":true,"lastRunAt":1765789200000}"#.utf8))
+        let now = start + 12 * h
+        // runs not loaded: the last run (09:00) filled, 17:00 hollow
+        #expect(RoutineDay.marks([r], now: now, calendar: cal).map(\.kind) == [.done, .scheduled])
+        let run = try JSONDecoder().decode(RoutineRun.self, from: Data(#"{"id":"x","status":"error","startedAt":1765789200000}"#.utf8))
+        #expect(RoutineDay.marks([r], runs: ["r1": [run]], now: now, calendar: cal).map(\.kind) == [.failed, .scheduled])
+        var t = r
+        t.schedule = "@every 1h"
+        #expect(RoutineDay.marks([t], now: now, calendar: cal).allSatisfy { $0.kind == .tick })
     }
 }
