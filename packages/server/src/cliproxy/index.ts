@@ -416,6 +416,8 @@ export class CliproxyManager {
   private priorityRun?: Promise<void>;
   private parkRun?: Promise<void>;
   private parkQueue: Promise<unknown> = Promise.resolve();
+  /** A park was lifted: the next credentials read re-reads those plans' models now. */
+  private lifted = false;
   /** A saved reset being used: one at a time. */
   private resetRun?: Promise<string>;
   /** When the hub last used a saved reset by itself: everything is read again after it before another. */
@@ -1163,6 +1165,13 @@ export class CliproxyManager {
     this.notOnSig = sig;
     // an account that left (or was paused) takes the models only its own list had
     if (notOnChanged || this.allModels().map((m) => m.id).join('\n') !== before) this.applyProvider();
+    // a plan back from a park (reset, Try now, Resume, sign-in, fresh read): its models and prefix now, not at the next 10 minute read
+    if (this.lifted) {
+      this.lifted = false;
+      void this.refreshModels()
+        .then(() => this.applyProvider())
+        .catch((err) => log.debug(`models after a park: ${(err as Error).message}`));
+    }
   }
 
   /** A model cooldown CLIProxyAPI put on one credential because the plan cannot run the model: that plan stops offering it. */
@@ -2192,6 +2201,7 @@ export class CliproxyManager {
         try {
           if (c.disabled) await mgmt.setFields(c.name, { disabled: false });
           delete parked[c.name];
+          this.liftModels(c.name);
           changed = true;
           log.info(`${this.planName(c)} is back in CLIProxyAPI: ${why}`);
         } catch (err) {
@@ -2227,6 +2237,15 @@ export class CliproxyManager {
     if (!(name in p)) return;
     delete p[name];
     this.saveParked(p);
+    this.liftModels(name);
+  }
+
+  /** Its models are due: read at the next credentials read (a parked plan listed none, or an old prefix). */
+  private liftModels(name: string): void {
+    const s = this.cred(name);
+    s.modelsAt = 0;
+    s.ownAt = 0;
+    this.lifted = true;
   }
 
   /** Read everything now: credentials, every account's plan usage and models. For the Refresh button. */

@@ -1292,6 +1292,19 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     await Bun.sleep(800);
     expect(name in parked()).toBe(false);
   }, 30_000);
+
+  test('Try now on a parked plan reads its models again at once, without a refresh (the live andrew case)', async () => {
+    const name = 'codex-back@example.test.json';
+    write(name, { type: 'codex', email: 'back@example.test', plan_type: 'plus', prefix: 'back', ...usageAt(0) });
+    await until(() => models().includes('back/gpt-6.1-sol'), 8000, 'back models listed');
+    await park(name);
+    // while parked CLIProxyAPI lists nothing for it, so the hub cannot learn what changed
+    write(name, { ...read(name), extra_models: ['gpt-6.2-new'] });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    expect(models()).not.toContain('back/gpt-6.2-new');
+    expect((await hub.api('/api/accounts/codex-back@example.test/try', { method: 'POST' })).status).toBe(200);
+    await until(() => models().includes('back/gpt-6.2-new'), 5000, 'models read again after Try now');
+  }, 30_000);
 });
 
 describe('two ChatGPT plans of one email (private and workspace) keep their own models', () => {
