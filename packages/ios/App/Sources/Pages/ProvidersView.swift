@@ -234,6 +234,10 @@ struct SubscriptionsView: View {
                 // the owner's: mode, external address and keys, models, version (web SubscriptionsSection)
                 if hub.me?.isMember != true {
                     SubscriptionsSetup(hub: hub, status: Binding(get: { status ?? s }, set: { status = $0 }), line: $line)
+                    if s.mode == "builtin" {
+                        FindModels(hub: hub, line: $line)
+                        ManualModels(hub: hub, line: $line)
+                    }
                 }
             } else if error == nil {
                 LoadingLine()

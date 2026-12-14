@@ -64,13 +64,11 @@ struct SettingsView: View {
             }
             CardSection(title: "Models and plans") {
                 if me?.isMember == false {
-                    link("Providers", "API keys for Anthropic, OpenAI, Z.ai and others", .providers)
-                    link("Subscriptions", "Sign in to a Claude, ChatGPT or Gemini plan instead of a key", .subscriptions)
-                    link("Plan order and limits", "Which plan or key takes a call, and what happens at a limit", .accounts)
+                    link("Accounts", "Plans and API keys: limits, resets, health, models, CLIProxyAPI and model API keys", .accounts)
                     link("Gateway keys", "Let CLIs on other machines use the hub's models", .gateway)
                 } else if me?.isMember == true {
                     // a member's own plans (web member-plans.tsx): the same page, on their own CLIProxyAPI
-                    link("Your plans", "Sign in to your own Claude, ChatGPT or Gemini plan", .subscriptions)
+                    link("Accounts", "Your own plans: sign in, usage and order", .accounts)
                 }
                 link("Usage fallback", "Which model takes over when one is at its limit on every account", .limitfallback)
                 link("Secrets", "Tokens MCP servers use by name", .secrets)

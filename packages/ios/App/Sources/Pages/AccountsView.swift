@@ -1,16 +1,21 @@
 import ConclaveKit
 import SwiftUI
 
-/// Settings > Plan order and limits (web settings/accounts.tsx): each vendor's accounts in the order
-/// calls take them, the first first; the next takes over when one is at a limit, resting or paused.
-/// Move up or down, Pause or Resume, Try now, "Use when a model refuses", Remove a gone sign-in.
-/// A plan row also has its short name and, on a plan with a 5-hour window, the window starter.
-/// An API key has a money budget; any row can be renamed. Per model orders sit under the vendors'.
-/// Owner only.
+/// Settings > Accounts (web settings/accounts/AccountsPage.tsx, SPEC §8): one page for every plan and
+/// API-key account, drawn from GET /api/accounts/overview. The summary, Check now and the open health
+/// alerts; rows to Sign in, models and CLIProxyAPI and to API keys; then each vendor's accounts in the
+/// order calls take them, with their usage, models and saved resets. Move up or down, Pause or Resume,
+/// Try now, "Use when a model refuses", Remove a gone sign-in. A plan row also has its short name and,
+/// on a plan with a 5-hour window, the window starter. An API key has a money budget; any row can be
+/// renamed. Per model orders sit under the vendors'; the owner's model API keys close the page.
+/// A member sees their own plans and order.
 struct AccountsView: View {
     let hub: HubModel
+    let page: (SidePage) -> Void
     let back: () -> Void
     @State private var status: AccountsStatus?
+    @State private var overview: AccountsOverview?
+    @State private var resetFor: PlanAccount?
     @State private var busy: String?
     @State private var line: String?
     @State private var error: String?
@@ -26,8 +31,12 @@ struct AccountsView: View {
     @State private var renameText = ""
 
     var body: some View {
-        Page(title: "Plan order and limits", sub: "Which plan or key takes a call") {
+        Page(title: "Accounts", sub: overview.map { AccountWords.summaryLine($0.summary) } ?? "Plans and API keys") {
             HStack(spacing: 8) {
+                if !member {
+                    Button(busy == "health" ? "Checking" : "Check now") { Task { await check() } }
+                        .buttonStyle(CVButton(look: .quiet, height: 32)).disabled(busy != nil).accessibilityIdentifier("accounts-check")
+                }
                 Button(busy == "refresh" ? "Reading" : "Refresh") { Task { await run("refresh", nil) { try await hub.client.refreshAccounts() } } }
                     .buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy != nil)
                 SettingsBack(back: back)
@@ -35,6 +44,20 @@ struct AccountsView: View {
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+            if let o = overview, !o.alerts.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(o.alerts) { a in
+                        Text(a.title).font(.sans(13.5)).foregroundStyle(a.reason == "tos" || a.reason == "signin" ? Tone.fault : Tone.warn).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .combine).accessibilityLabel("Open problems")
+            }
+            CardSection(title: "Add and set up") {
+                link(member ? "Sign in" : "Sign in, models and CLIProxyAPI", overview?.cliproxy.map(AccountWords.cliproxyLine) ?? "Sign in to a Claude, ChatGPT or Gemini plan", .subscriptions)
+                if !member {
+                    link("API keys", overview.map { o in let n = o.providerKeys.reduce(0) { $0 + $1.keys.count }; return n == 1 ? "1 key" : "\(n) keys" } ?? "Anthropic, OpenAI, Z.ai and others", .providers)
+                }
+            }
             if let s = status {
                 if !s.management { Text("CLIProxyAPI's management does not answer, so pausing, Try now and the order wait until it does.").font(.sans(13)).foregroundStyle(Tone.warn) }
                 let groups = AccountWords.vendorOrders(s)
@@ -45,11 +68,18 @@ struct AccountsView: View {
                     }
                 }
                 perModel(s)
+                if let keys = overview?.apiKeys { ModelApiKeys(hub: hub, keys: keys) { Task { await loadOverview() } } }
             } else if error == nil {
                 LoadingLine()
             }
         }
         .task { await load() }
+        .alert("Use a saved reset on \(resetFor?.label ?? "")?", isPresented: Binding(get: { resetFor != nil }, set: { if !$0 { resetFor = nil } }), presenting: resetFor) { a in
+            Button("Use reset") { Task { await useReset(a) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { a in
+            Text(AccountWords.resetAsk(a, now: Int64(Date().timeIntervalSince1970 * 1000)))
+        }
         .alert("Window starter", isPresented: Binding(get: { noting != nil }, set: { if !$0 { noting = nil } }), presenting: noting) { a in
             Button("Turn on") { noted = true; Task { await starter(a, ["enabled": .bool(true)], "Window starter is on for \(a.label).") } }
             Button("Cancel", role: .cancel) {}
@@ -89,6 +119,112 @@ struct AccountsView: View {
                 .accessibilityIdentifier("accounts-add-model").disabled(busy != nil)
             }
         }
+    }
+
+    private var member: Bool { hub.me?.isMember == true }
+
+    private func link(_ label: String, _ detail: String, _ to: SidePage) -> some View {
+        Button { page(to) } label: {
+            CardRow(label: label, detail: detail) { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tone.fg3) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(QuietPress(radius: 0))
+        .accessibilityIdentifier("accounts-\(to.rawValue)")
+    }
+
+    /// Usage per window, the models it reaches, cooldowns and saved resets (web accounts.tsx row body).
+    @ViewBuilder private func usage(_ a: PlanAccount) -> some View {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let wins = AccountWords.rowWindows(a.windows)
+        if !wins.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(wins, id: \.name) { w in meter(w, now: now) }
+            }
+            .frame(maxWidth: 420, alignment: .leading)
+        }
+        if !a.models.isEmpty {
+            Text("Models: " + a.models.map(\.name).joined(separator: ", ")).font(.sans(12)).foregroundStyle(Tone.fg3)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("accounts-models-\(a.id)")
+        }
+        if let e = a.modelError { Text("Could not read its models: \(e)").font(.sans(12)).foregroundStyle(Tone.warn).fixedSize(horizontal: false, vertical: true) }
+        ForEach(a.cooldowns.filter { $0.until > now }, id: \.self) { c in
+            Text("Resting\(c.model.map { " on \($0)" } ?? "") until \(AccountWords.when(c.until, now: now)): \(c.reason)").font(.sans(12)).foregroundStyle(Tone.warn)
+        }
+        if let r = AccountWords.resetLine(a.resets, now: now) {
+            HStack(spacing: 10) {
+                Text(r.text).font(.sans(12)).foregroundStyle(r.warn ? Tone.warn : Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                if r.use {
+                    Button(a.resets?.busy == true ? "Using" : a.resets?.pending == true ? "Checking the last reset" : "Use…") { resetFor = a }
+                        .buttonStyle(CVButton(look: .outline, height: 28, size: 12.5)).disabled(busy != nil || a.resets?.busy == true)
+                }
+                if let l = a.resets?.link, a.resets?.how == "link" || a.resets?.error != nil, let u = URL(string: l) {
+                    Link("Open \(a.vendor == "anthropic" ? "Claude" : "ChatGPT") usage", destination: u).font(.sans(12.5)).foregroundStyle(Tone.fg2)
+                }
+            }
+            if let auto = a.resets?.auto, a.resets?.how == "api" {
+                Toggle(isOn: Binding(get: { auto }, set: { v in Task { await setAutoResets(v) } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Use saved ChatGPT resets automatically").font(.sans(13)).foregroundStyle(Tone.fg)
+                        Text("Only when every ChatGPT plan is blocked 2 hours or more. You get a notice each time.").font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Tone.signal).disabled(busy != nil)
+            }
+        }
+    }
+
+    private func meter(_ w: LimitWindow, now: Int64) -> some View {
+        let pct = UsageWords.used(w)
+        let lvl = UsageWords.level(pct)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(UsageWords.windowLabel(w.name)).font(.sans(12)).foregroundStyle(Tone.fg2)
+                Spacer(minLength: 6)
+                Text([UsageWords.balance(w) ?? pct.map { "\($0)% used" }, UsageWords.reset(w, now: now)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.mono(11.5)).foregroundStyle(Tone.fg3)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Tone.rule)
+                    Capsule().fill(lvl == .fault ? Tone.fault : lvl == .warn ? Tone.warn : Tone.signal).frame(width: g.size.width * CGFloat(min(100, pct ?? 0)) / 100)
+                }
+            }
+            .frame(height: 4)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func useReset(_ a: PlanAccount) async {
+        let credit = a.resets?.credits.first { ($0.expiresAt ?? .max) > Int64(Date().timeIntervalSince1970 * 1000) }?.id
+        await run(a.id, nil) { try await hub.client.useAccountReset(a.id, credit: credit) }
+        let after = status?.accounts.first { $0.id == a.id }?.resets
+        line = after?.error ?? "\(a.label): saved reset \(after?.last.map { AccountWords.resetCode($0.code) } ?? "used")."
+    }
+
+    private func setAutoResets(_ v: Bool) async {
+        do {
+            try await hub.client.patchConfig(.object(["models": .object(["cliproxy": .object(["autoResets": .bool(v)])])]))
+            await load()
+        } catch {
+            line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func check() async {
+        busy = "health"
+        defer { busy = nil }
+        do {
+            let r = try await hub.client.checkAccountHealth()
+            let bad = r.checked.filter { !$0.ok }.count
+            line = r.note ?? (r.checked.isEmpty ? "Every plan looks healthy. Nothing was called." : "\(r.checked.count) checked, \(bad) failing.")
+            await loadOverview()
+        } catch {
+            line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func loadOverview() async {
+        if let o = try? await hub.client.accountsOverview() { overview = o }
     }
 
     private func starter(_ a: PlanAccount, _ patch: JSONObject, _ done: String?) async {
@@ -152,7 +288,8 @@ struct AccountsView: View {
     private func row(_ a: PlanAccount, rank: Int, order: [String], vendor: String, match: String? = nil) -> some View {
         let w = AccountWords.state(a.enabled ? a.state : "paused")
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let window = a.windows.compactMap { win in UsageWords.used(win).map { (win, $0) } }.max { $0.1 < $1.1 }
+        // the vendor's list shows each window as a meter; a per model order keeps the fullest in words
+        let window = match == nil ? nil : a.windows.compactMap { win in UsageWords.used(win).map { (win, $0) } }.max { $0.1 < $1.1 }
         let money = a.kind == "api" && (a.subscription ?? "").isEmpty ? AccountWords.budgetLine(a.budget) : nil
         let sub = [a.plan ?? (a.kind == "api" ? "API key" : nil), money, a.email, a.detail, window.map { "\($0.0.name) \($0.1)% used" + (UsageWords.reset($0.0, now: now).map { ", " + $0 } ?? "") }]
             .compactMap { $0 }.joined(separator: ". ")
@@ -160,8 +297,11 @@ struct AccountsView: View {
         // left them a column a word wide
         return VStack(alignment: .leading, spacing: 8) {
             head(a, rank: rank, order: order, vendor: vendor, match: match, w: w, sub: sub)
-            // a per model order repeats the plan: its starter and short name stay in the vendor's list
-            if match == nil { extras(a).padding(.leading, 26) }
+            // a per model order repeats the plan: its usage, starter and short name stay in the vendor's list
+            if match == nil {
+                VStack(alignment: .leading, spacing: 8) { usage(a) }.padding(.leading, 26)
+                extras(a).padding(.leading, 26)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -202,7 +342,9 @@ struct AccountsView: View {
 
     private func load() async {
         do {
-            status = try await hub.client.accounts()
+            let o = try await hub.client.accountsOverview()
+            overview = o
+            status = o.accounts
             error = nil
         } catch {
             if error is CancellationError { return }
@@ -222,6 +364,8 @@ struct AccountsView: View {
         do {
             status = try await op()
             line = done
+            // the summary and alerts follow the plans
+            await loadOverview()
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

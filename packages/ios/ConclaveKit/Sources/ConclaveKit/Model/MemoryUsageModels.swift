@@ -89,6 +89,8 @@ public struct LimitWindow: Sendable, Hashable, Codable {
     public var remaining: Double?
     public var limit: Double?
     public var resetsAt: Int64?
+    /// rate or extra: not a plan window (Accounts leaves those out).
+    public var kind: String?
 
     public init(name: String = "", usedPercent: Double? = nil, remaining: Double? = nil, limit: Double? = nil, resetsAt: Int64? = nil) {
         self.name = name
@@ -105,6 +107,7 @@ public struct LimitWindow: Sendable, Hashable, Codable {
         remaining = try? c.opt(.remaining)
         limit = try? c.opt(.limit)
         resetsAt = try? c.opt(.resetsAt)
+        kind = try? c.opt(.kind)
     }
 }
 
