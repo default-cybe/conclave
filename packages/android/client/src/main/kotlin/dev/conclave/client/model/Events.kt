@@ -290,6 +290,11 @@ sealed class EngineEvent {
     @SerialName("friend.share")
     data class FriendShare(val change: String = "", val share: ReceivedShareDto) : EngineEvent()
 
+    /** A computer's offer to import its past chats opened ([offer]) or closed (none). */
+    @Serializable
+    @SerialName("import.offer")
+    data class ImportOfferChanged(val device: String = "", val offer: ImportOffer? = null) : EngineEvent()
+
     /** A share this hub sent: sent, updated, accepted, revoked or failed. */
     @Serializable
     @SerialName("friend.share.sent")
