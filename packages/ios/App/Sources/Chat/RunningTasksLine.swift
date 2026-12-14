@@ -118,13 +118,31 @@ struct RunningTasksLine: View {
                 if let started, started > 0 { Ticker(since: started).font(.sans(12)).foregroundStyle(Tone.signal) }
             }
             Text(note(item)).font(.sans(compact ? 14 : 12.5)).foregroundStyle(item.waiting ? Tone.warn : Tone.fg3)
-            switch item {
-            case .subagent(let s):
-                if let open { Button("Open session") { shown = false; open(s.id) }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28)) }
-            case .workflow(let r):
-                Button("Open run") { shown = false; run = r.id }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+            // Pause or Resume and Stop inline, as the web RunningTasks rows
+            HStack(spacing: 8) {
+                switch item {
+                case .subagent(let s):
+                    if let open { Button("Open session") { shown = false; open(s.id) }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28)) }
+                    if s.status != .waitingReset {
+                        control(s.status == .paused ? "Resume" : "Pause", compact) { c in _ = try await (s.status == .paused ? c.resumeSession(s.id) : c.pauseSession(s.id)) }
+                    }
+                    control("Stop", compact) { c in try await c.abort(s.id) }
+                case .workflow(let r):
+                    Button("Open run") { shown = false; run = r.id }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+                    if r.status == .running || r.status == .paused {
+                        control(r.status == .paused ? "Resume" : "Pause", compact) { c in _ = try await (r.status == .paused ? c.resumeWorkflow(r.id) : c.pauseWorkflow(r.id)) }
+                    }
+                    control("Stop", compact) { c in _ = try await c.stopWorkflow(r.id) }
+                }
             }
         }
+    }
+
+    private func control(_ label: String, _ compact: Bool, _ act: @escaping @Sendable (ConclaveClient) async throws -> Void) -> some View {
+        let client = hub.client
+        return Button(label) { Task { try? await act(client) } }
+            .buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+            .accessibilityIdentifier("task-" + label.lowercased())
     }
 
     private func title(_ item: RunningTasks.Item) -> String {
