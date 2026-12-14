@@ -3,6 +3,7 @@ package dev.conclave.client.logic
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.Task
+import dev.conclave.client.model.TaskInput
 import dev.conclave.client.model.TaskStatus
 import java.time.Instant
 import java.time.ZoneId
@@ -123,6 +124,29 @@ object TaskBoard {
 
     /** "homelab, uni" in the Labels field back to a list. */
     fun labels(text: String): List<String> = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** The sheet's typed text not saved yet as a PATCH, or null when nothing changed. */
+    fun edits(t: Task, title: String, description: String, labels: String, project: String): TaskInput? {
+        val newTitle = title.trim().takeIf { it.isNotEmpty() && it != t.title }
+        val newDesc = description.takeIf { it != t.description }
+        val ls = this.labels(labels).takeIf { it != t.labels }
+        val p = project.trim().takeIf { it.isNotEmpty() && it != t.project }
+        if (newTitle == null && newDesc == null && ls == null && p == null) return null
+        return TaskInput(title = newTitle, description = newDesc, labels = ls, project = p)
+    }
+
+    /** [t] with [patch] applied, shown before the hub answers. */
+    fun apply(t: Task, patch: TaskInput, now: Long = System.currentTimeMillis()): Task = t.copy(
+        title = patch.title ?: t.title,
+        description = patch.description ?: t.description,
+        status = patch.status ?: t.status,
+        priority = patch.priority ?: t.priority,
+        agent = patch.agent ?: t.agent,
+        project = patch.project ?: t.project,
+        due = patch.due ?: t.due,
+        labels = patch.labels ?: t.labels,
+        updatedAt = now,
+    )
 
     /** The most important linked session first: waiting on you, then running, then the rest by recency. */
     fun liveSession(list: List<Session>): Session? {
