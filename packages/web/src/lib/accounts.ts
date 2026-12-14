@@ -11,7 +11,7 @@ import type { LimitFallbackConfig, RefusalFallbackConfig } from '@conclave/core/
 import { parseRefusalEntries } from '@conclave/core/session/refusal-entries';
 import { suggestPrefixes } from '@conclave/core/accounts/prefix';
 import { modelBase } from '@conclave/core/providers/model-id';
-import { annotateWindow, governing, windowFull } from '@conclave/core/accounts/windows';
+import { annotateWindow, governing, tightestWindow, windowFull } from '@conclave/core/accounts/windows';
 import type { LogoId } from '@/components/logo';
 import { api } from './api';
 import { useHub } from '@/store/store';
@@ -169,6 +169,10 @@ export interface SessionPlan {
   reason: PlanReason;
   /** The other plans and keys that serve this model, in the owner's order for it. */
   others: AccountDto[];
+  /** `current` can take a call for this model now. */
+  ready: boolean;
+  /** The first other plan or key ready for it: where calls go when `current` runs out. */
+  next?: AccountDto;
 }
 
 /** The gateway whose ids carry a plan's short name (as ModelPicker's PLAN_GATEWAY). */
@@ -191,7 +195,11 @@ const globTest = (glob: string, s: string) => new RegExp(`^${glob.trim().split('
 export function sessionPlan(model: string | undefined, meta: Record<string, unknown> | undefined, defaultModel: string | undefined, status: Pick<AccountsStatus, 'accounts' | 'routes'> | undefined, now = Date.now()): SessionPlan | undefined {
   const here = model && status ? routeOf(model, status, now) : undefined;
   if (!model || !status || !here) return undefined;
-  const { current, pinned, ordered } = here;
+  const { pinned, ordered, ready } = here;
+  // the plan the hub keeps the session on (meta.boundAccount, its sticky pick) while it can still take the call; else the order's first ready
+  const bound = meta?.boundAccount as { model?: string; account?: string } | undefined;
+  const held = !pinned && bound?.model === model ? ordered.find((a) => a.id === bound.account && ready(a)) : undefined;
+  const current = held ?? here.current;
   const lf = meta?.limitFallback as { from?: string; to?: string } | undefined;
   const ls = meta?.limitSwitch as { from?: string; to?: string } | undefined;
   // the plan it left: the one a prefix or key names, else (a bare ref, the owner's usual pick) the first plan in the order not ready for it, else the first
@@ -205,7 +213,58 @@ export function sessionPlan(model: string | undefined, meta: Record<string, unkn
         : defaultModel && defaultModel !== model
           ? { kind: 'picked' }
           : { kind: 'default' };
-  return { current, pinned, reason, others: ordered.filter((a) => a !== current) };
+  const others = ordered.filter((a) => a !== current);
+  const next = others.find(ready);
+  return { current, pinned, reason, others, ready: !!current && ready(current), ...(next ? { next } : {}) };
+}
+
+/** One plan or key a chat runs on: the model it serves, why it is in use, and its fullest window for that model. */
+export interface PlanUse {
+  a: AccountDto;
+  model: string;
+  /** chat: the conversation's model. agent: a subagent, Delegate job or workflow agent it started. next: where calls go when a plan runs out. */
+  role: 'chat' | 'agent' | 'next';
+  window?: LimitWindow;
+  /** It can take a call for its model now. */
+  ready: boolean;
+  /** The plan the router moves to when this one runs out. */
+  next?: AccountDto;
+}
+
+/** A model family (vendor) a chat uses, with its plans in use and the fullest of them. */
+export interface ChatFamily {
+  vendor: string;
+  vendorName: string;
+  uses: PlanUse[];
+  /** The fullest window among the plans in use now (not the ones next in line). */
+  tight?: PlanUse;
+}
+
+/**
+ * Every plan or key a chat is using or will use next, grouped by vendor (#418):
+ * the chat's model, the models of the agents it started, and each one's next
+ * ready plan, in that order. A model no plan or key stands behind adds nothing.
+ */
+export function chatFamilies(models: Array<{ model: string; role: 'chat' | 'agent' | 'next'; /** An agent's own session meta (its bound plan). */ meta?: Record<string, unknown> }>, meta: Record<string, unknown> | undefined, defaultModel: string | undefined, status: Pick<AccountsStatus, 'accounts' | 'routes'> | undefined, now = Date.now()): ChatFamily[] {
+  const fams = new Map<string, ChatFamily>();
+  const add = (u: PlanUse) => {
+    const f = fams.get(u.a.vendor) ?? { vendor: u.a.vendor, vendorName: u.a.vendorName, uses: [] };
+    fams.set(u.a.vendor, f);
+    const same = f.uses.find((x) => x.a.id === u.a.id);
+    // one line per plan: the model that fills it most, and the first reason it is in use
+    if (!same) f.uses.push(u);
+    else if ((u.window?.usedPercent ?? -1) > (same.window?.usedPercent ?? -1)) Object.assign(same, { model: u.model, window: u.window, ready: u.ready, next: u.next });
+  };
+  for (const m of models) {
+    const plan = sessionPlan(m.model, m.role === 'chat' ? meta : m.meta, defaultModel, status, now);
+    if (!plan?.current) continue;
+    const bare = bareId(m.model);
+    const tight = (a: AccountDto) => tightestWindow(rowWindows(a), bare);
+    add({ a: plan.current, model: m.model, role: m.role, window: tight(plan.current), ready: plan.ready, ...(plan.next ? { next: plan.next } : {}) });
+    if (plan.next) add({ a: plan.next, model: m.model, role: 'next', window: tight(plan.next), ready: true });
+  }
+  for (const f of fams.values()) f.tight = f.uses.filter((u) => u.role !== 'next' && u.window).sort((x, y) => (y.window!.usedPercent ?? 0) - (x.window!.usedPercent ?? 0))[0];
+  return [...fams.values()];
 }
 
 /** core accountFor for one model ref, with the plans and keys that serve it in order; undefined when none stands behind it. */

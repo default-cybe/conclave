@@ -1,5 +1,5 @@
 import type { ContentBlock, ImageBlock, StopReason, Usage } from '../types';
-import { BaseProvider, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, wantsThinking } from './common';
+import { BaseProvider, capImageBytes, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, wantsThinking } from './common';
 import { classifyStreamError, parseRateLimitHeaders } from './errors';
 import { hostOf, openStream, trimSlash } from './http';
 import { OPENAI_DEFAULT_BASE, listOpenAIModels, openaiEmbed, openaiGenerateImage, openaiHeaders, openaiUsage } from './openai-shared';
@@ -54,7 +54,8 @@ function userPart(b: ContentBlock): Wire | undefined {
 /** Conversation as Responses input items. Encrypted reasoning is replayed only for the model that produced it. */
 export function responsesInput(req: ChatRequest, names: ToolNameMap, vision = true): Wire[] {
   const items: Wire[] = [];
-  for (const m of req.messages) {
+  const wire = capImageBytes(req.messages.map((m) => (m.role === 'user' ? documentsForWire(m.content, true, vision) : m.content)));
+  for (const [i, m] of req.messages.entries()) {
     if (m.role === 'assistant') {
       let text: string[] = [];
       const flush = () => {
@@ -80,7 +81,7 @@ export function responsesInput(req: ChatRequest, names: ToolNameMap, vision = tr
     }
 
     const parts: Wire[] = [];
-    for (const b of documentsForWire(m.content, true, vision)) {
+    for (const b of wire[i]) {
       if (b.type === 'tool_result') {
         // images and PDFs ride in the output itself, tied to their call; a later user message reads as unrelated
         const media = toolResultMedia(b)
@@ -313,9 +314,9 @@ export class OpenAIResponsesProvider extends BaseProvider {
   async *stream(req: ChatRequest): AsyncGenerator<StreamEvent> {
     const names = new ToolNameMap();
     const body = { ...this.buildBody(req, names), stream: true };
-    const res = await openStream(`${this.baseUrl}/responses`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal));
+    const res = await openStream(`${this.baseUrl}/responses`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal, req.onHeaders));
     const state = new ResponsesStream(this.id, req.model, names, res.headers);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(data);
     }
     yield* state.finish();

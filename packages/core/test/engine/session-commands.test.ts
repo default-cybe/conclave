@@ -12,6 +12,7 @@ import { SUMMARY_HEADINGS } from '../../src/session/prompt';
 import { checkMcpOff, mcpOff, sessionAllowsServerTool } from '../../src/session/connectors';
 import { splitMessages } from '../../src/session/context-usage';
 import type { Message } from '../../src/types';
+import { INIT_PROMPT } from '../../src/extensions/builtin-commands';
 
 let t: TestEngine | undefined;
 afterEach(async () => {
@@ -47,13 +48,58 @@ describe('a skill typed as /<name> args', () => {
     expect(t.requests.at(-1)).toContain('Call the Skill tool with skill');
   });
 
-  test('a session in Chat mode, or an agent without the Skill tool, says why it cannot run', async () => {
-    t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+  test('a session in Chat mode (no tools) gets the skill loaded into the turn, as the Skill tool would return it', async () => {
+    t = await startTestEngine({ script: [[{ text: 'following it' }]] });
     skill(t.cwd, 'release-notes');
     const chat = await t.engine.createSession({ title: 'c', cwd: t.cwd, mode: 'chat' });
-    expect((await t.engine.command(chat.id, '/release-notes')).output).toContain('Switch this session to Agent mode');
+    expect((await t.engine.command(chat.id, '/release-notes since v0.1')).output).toBeUndefined();
+    await t.engine.runnerFor(chat.id).waitIdle();
+    const texts = lastUser(t.engine.getMessages(chat.id))
+      .content.filter((b) => b.type === 'text')
+      .map((b) => (b as { text: string }).text);
+    expect(texts[0]).toBe('/release-notes since v0.1');
+    const loaded = texts.find((x) => x.includes('<skill name="release-notes">'));
+    expect(loaded).toContain('Read the git log since the last tag');
+    expect(loaded).toContain('ARGUMENTS: since v0.1');
+    expect(loaded).not.toContain('Call the Skill tool');
+    // a Chat-mode turn has no tools, so the mock counts it as a chore request
+    expect(t.chores.some((b) => b.includes('<skill name=\\"release-notes\\">'))).toBe(true);
     const plain = await t.engine.createSession({ title: 'p', cwd: t.cwd });
     expect((await t.engine.command(plain.id, '/no-such-thing')).output).toBe('Unknown command: /no-such-thing');
+  });
+
+  test('a Chat page chat (its agent has no Skill tool) gets the skill loaded too', async () => {
+    t = await startTestEngine({ script: [[{ text: 'following it' }]] });
+    skill(t.cwd, 'release-notes');
+    const chat = await t.engine.createSession({ title: 'c', cwd: t.cwd, kind: 'chat' });
+    expect((await t.engine.command(chat.id, '/release-notes')).output).toBeUndefined();
+    await t.engine.runnerFor(chat.id).waitIdle();
+    const texts = lastUser(t.engine.getMessages(chat.id)).content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text);
+    expect(texts.some((x) => x.includes('<skill name="release-notes">'))).toBe(true);
+  });
+
+  test('an agent that disallows Skill says why it cannot run', async () => {
+    t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    skill(t.cwd, 'release-notes');
+    const dir = join(t.cwd, '.conclave', 'agents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'noskill.md'), `---\nname: noskill\ndescription: No skills\ndisallowedTools: [Skill]\n---\nHi.\n`);
+    t.engine.extensions.reload();
+    const s = await t.engine.createSession({ title: 'n', cwd: t.cwd, agent: 'noskill' });
+    expect((await t.engine.command(s.id, '/release-notes')).output).toContain('does not load skills');
+  });
+});
+
+describe('/init on the hub', () => {
+  test('sends the AGENTS.md prompt as a turn; a chat says it needs tools', async () => {
+    t = await startTestEngine({ script: [[{ text: 'writing it' }]] });
+    const s = await t.engine.createSession({ title: 's', cwd: t.cwd });
+    expect((await t.engine.command(s.id, '/init')).output).toBeUndefined();
+    await t.engine.runnerFor(s.id).waitIdle();
+    const text = lastUser(t.engine.getMessages(s.id)).content.find((b) => b.type === 'text') as { text: string };
+    expect(text.text).toBe(INIT_PROMPT);
+    const chat = await t.engine.createSession({ title: 'c', cwd: t.cwd, mode: 'chat' });
+    expect((await t.engine.command(chat.id, '/init')).output).toContain('Agent mode');
   });
 });
 

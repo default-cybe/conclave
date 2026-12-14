@@ -8,6 +8,7 @@ import { regionTokens } from './compaction';
 import { SWITCH_BRIEF_AT } from '../modes/switch-math';
 import { logger } from '../util/log';
 import { accountsOf } from '../accounts/attached';
+import { adaptiveOn } from '../limits/attached';
 import { OWNER_ID, isMember } from '../people/context';
 import { splitAccount } from '../providers/split';
 import { refusalPlan, shortModelName, targetFor, usable } from './refusal-fallback';
@@ -18,6 +19,10 @@ import { forgetFallbackNotice } from './stream';
 import { PLAN_PROVIDER, entryServes } from '../people/plans';
 import type { AgentDef } from '../extensions/types';
 import type { AccountDto } from '../client/accounts';
+import { modelPin } from './model-pin';
+import { mayOverflow, modelName, pickOverflow, overflowNotice, type ModelSource } from '../limits/overflow';
+import { tierOf } from '../extensions/model-ref';
+import { hardwareKeySkipWords, retiredAlias } from '../providers/access-programs';
 
 const log = logger('limits');
 
@@ -128,8 +133,21 @@ export function nextAccount(engine: Engine, sessionId: string, modelRef: string,
  * off still gets no other model. An effort variant at its limit (Antigravity's
  * claude-opus-5-5-high) first gets the model itself on the owner's other plans
  * and keys, even for that agent: it is the same model, as in nextAccount.
+ * A Daybreak entry on a plan that needs a hardware-key sign-in is passed
+ * over; `onSkip` gets the one-line notice naming the model used instead.
  */
-export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: Pick<AgentDef, 'refusalFallback'>): string | undefined {
+export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: Pick<AgentDef, 'refusalFallback'>, onSkip?: (notice: string) => void): string | undefined {
+  const skipped: Array<{ plan: string; ref: string }> = [];
+  const out = pickLimitFallback(engine, accountId, modelRef, tried, agent, (ref) => {
+    const plan = engine.hardwareKeyBlocked?.(ref);
+    if (plan) skipped.push({ plan, ref });
+    return !!plan;
+  });
+  if (out) for (const s of skipped) onSkip?.(hardwareKeySkipWords(s.plan, out, retiredAlias(s.ref)?.cyber));
+  return out;
+}
+
+function pickLimitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[], agent: Pick<AgentDef, 'refusalFallback'> | undefined, blocked: (ref: string) => boolean): string | undefined {
   const cfg = engine.config.get();
   const member = isMember(accountId) ? accountId! : undefined;
   let resolved;
@@ -150,7 +168,7 @@ export function limitFallback(engine: Engine, accountId: string | undefined, mod
     cfg.limits.fallbacks[resolved.provider] ??
     [];
   // a member gets only an entry they can call: their own keys and plans, or a hub key granted to them
-  const configured = fallbacks.find((fb) => fb !== modelRef && !tried.includes(fb) && (member ? memberCanUse(engine, member, fb) : engine.isUsable(fb) && !engine.providers.resolve(fb).acp));
+  const configured = fallbacks.find((fb) => fb !== modelRef && !tried.includes(fb) && (member ? memberCanUse(engine, member, fb) : engine.isUsable(fb) && !engine.providers.resolve(fb).acp && !blocked(fb)));
   if (configured) return configured;
   if (member) return memberLimitFallback(engine, member, modelRef, prefix, bare, tried, agent);
   const accounts = accountsOf(engine);
@@ -171,7 +189,7 @@ export function limitFallback(engine: Engine, accountId: string | undefined, mod
     const t = targetFor(engine, entries[i], i);
     if (!t || !usable(engine, session, t)) continue;
     const model = t.pin ? bareModel(t.pin.model) : bareOf(engine, t.ref);
-    if (!model || skip.has(model) || tried.includes(t.ref)) continue;
+    if (!model || skip.has(model) || tried.includes(t.ref) || blocked(t.ref)) continue;
     if (accounts) {
       // a plan or key that is paused or at a limit: an entry pinned to it is skipped, and so is a loose one when none of its vendor's is ready
       const ready = accounts.readyAccounts(model);
@@ -272,6 +290,25 @@ function atLimitFor(bare: string, prefix: string | undefined, current: string | 
   return (a) => (prefix ? a.id === current : a.kind === 'subscription' && ownModel((a.models ?? []).map((m) => m.id), bare, true) !== undefined);
 }
 
+/** The waiting notice's meta: the provider and the plan or key it waits on, so a client finds the limit by provider:account (limitKey). */
+function limitMeta(engine: Engine, sessionId: string, ref: string, resetsAt: number): Record<string, unknown> {
+  const meta: Record<string, unknown> = { type: 'limit', resetsAt };
+  try {
+    const session = engine.getSession(sessionId)!;
+    const r = engine.registryFor(session).resolve(ref);
+    meta.provider = r.provider;
+    // the owner's accounts only: a member's session never names one of them. Not accountFor: the limit has just
+    // blocked the plan, so it would pick (and stick) another; the prefix names it, else the plan the session ran on
+    const prefix = r.model.lastIndexOf('/') > 0 ? r.model.slice(0, r.model.lastIndexOf('/')) : undefined;
+    const bound = session.meta?.boundAccount as { model?: string; account?: string } | undefined;
+    const account = isMember(session.accountId) ? undefined : prefix ? accountsOf(engine)?.status().accounts.find((a) => a.prefix === prefix)?.id : bound?.model === ref ? bound.account : undefined;
+    if (account) meta.account = account;
+  } catch {
+    // a ref the registry no longer resolves: the client falls back to the notice text
+  }
+  return meta;
+}
+
 /** A ref's model id without provider or account prefix, in the account's registry (the owner's when left out); '' when it does not resolve. */
 function bareOf(engine: Engine, ref: string, accountId?: string): string {
   try {
@@ -333,8 +370,31 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
     return { fallback: next.ref };
   }
 
-  const fallback = (() => {
-    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined);
+  // #419: a named or pinned model never moves to another model (Same model for all work, a Delegate's pinnedModel, a model
+  // the call named): only another plan for the same model (above), else it parks. workflows.adaptive false keeps 0.4.116's
+  // behaviour exactly: the usage fallback list applies to every model, pinned or not
+  const source = session?.meta?.modelSource as ModelSource | undefined;
+  const pinned = adaptiveOn(engine.config.get()) && !!session && (!!modelPin(engine, session) || !!session.meta?.pinnedModel || source === 'explicit' || source === 'pin');
+  // a tier agent at its usage limit: the same tier in another family, back after the reset (switchBackModel reads limitFallback)
+  const parent = session?.parentId ? engine.repos.sessions.get(session.parentId) : undefined;
+  const tier = tierOf(typeof session?.meta?.askedModel === 'string' ? session.meta.askedModel : undefined);
+  if (!pinned && session && parent && tier && (err.kind === 'quota' || (resetAt ?? 0) - Date.now() > 120_000) && mayOverflow(engine, { source, parent })) {
+    const pick = await pickOverflow(engine, { parentSessionId: parent.id, primary: modelRef, tier, quota: true, exclude: tried, needs: { promptTokens: chatTokens() } }).catch(() => undefined);
+    if (pick) {
+      try {
+        engine.updateSession(sessionId, { model: pick.model });
+        engine.patchMeta(sessionId, { limitFallback: { from: modelRef, to: pick.model, at: Date.now(), ...(resetAt ? { until: resetAt } : {}) }, overflow: pick.record });
+      } catch (e) {
+        log.warn(`${sessionId}: could not keep ${pick.model}: ${(e as Error).message}`);
+      }
+      engine.notice(sessionId, overflowNotice(pick.record), 'warning');
+      log.info(`${sessionId}: ${modelRef} hit its limit; same tier on ${modelName(pick.model)}`);
+      return { fallback: pick.model };
+    }
+  }
+
+  const fallback = pinned ? undefined : (() => {
+    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
     if (!f) return undefined;
     const check = checkFallback(engine, session, f, chatTokens(), undefined, true);
     if (!check.ok) {
@@ -402,7 +462,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   engine.parkForReset(sessionId, resetAt);
   engine.scheduler.enqueue('session.resume', resetAt + 2000, { sessionId, modelRef }, `resume:${sessionId}`);
   const why = fallback ? ` It waits instead of switching to ${fallback}, which would read the whole chat again.` : '';
-  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning');
+  engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning', undefined, limitMeta(engine, sessionId, modelRef, resetAt));
   engine.notifyEvent('limitReset', {
     title: 'Usage limit reached',
     body: `${providerWords(engine, sessionId, modelRef)} is rate limited. Conclave will resume this session when it resets.`,

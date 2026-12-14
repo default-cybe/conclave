@@ -10,8 +10,13 @@ export type Density = 'comfortable' | 'compact';
 export type MotionPref = 'system' | 'reduce' | 'full';
 /** Group by: date is Recent (time, and on the desktop list the state groups). */
 export type ListGroup = 'date' | 'project' | 'agent' | 'task' | 'device';
-/** Group by for the sidebar's Code sessions (desktop sidebar and phone drawer). Chats and the assistant's go by time. */
+/** Group by for the sidebar (desktop sidebar and phone drawer). The assistant's are its home thread and History. */
 export type SideGroup = 'project' | 'device' | 'time';
+/** Sort by and Show in the sidebar (lib/sidebar.ts SideSort and SideShow). */
+export type SideSortPref = 'activity' | 'created' | 'name';
+export type SideShowPref = 'all' | 'unread' | 'active' | 'pinned';
+/** All conversations' Sort by. */
+export type ListSort = SideSortPref;
 
 interface Prefs {
   theme: Theme;
@@ -30,8 +35,15 @@ interface Prefs {
   /** The same column in Chat: its own choice, closed until opened (sessions keep theirs open). */
   chatContextOpen: boolean;
   juryLayout: 'tabs' | 'columns';
-  /** The sidebar's Code sessions: by project, device or time. */
+  /** The sidebar's Sort and group, kept for Chat apart from the other modes (as on the iPad). */
   sideGroup: SideGroup;
+  sideGroupChat: SideGroup;
+  sideSort: SideSortPref;
+  sideSortChat: SideSortPref;
+  sideShow: SideShowPref;
+  sideShowChat: SideShowPref;
+  /** All conversations' Sort by. */
+  listSort: ListSort;
   /** Sidebar groups folded shut, by group key ("p:prj_x"). */
   foldedGroups: string[];
   /** The session panel's cards that are open, by card id. */
@@ -90,6 +102,13 @@ function loadPrefs(): Prefs {
     chatContextOpen: false,
     juryLayout: 'columns',
     sideGroup: 'project',
+    // chats went by time before; that stays their default
+    sideGroupChat: 'time',
+    sideSort: 'activity',
+    sideSortChat: 'activity',
+    sideShow: 'all',
+    sideShowChat: 'all',
+    listSort: 'activity',
     foldedGroups: [],
     // the panel starts as one row per card, as Settings does; a card opens with a click
     cards: {},
@@ -129,11 +148,11 @@ export const useUi = create<UiState>((set) => ({
 
 // persist prefs on change
 useUi.subscribe((s, prev) => {
-  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'foldedGroups', 'cards'];
+  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'sideGroupChat', 'sideSort', 'sideSortChat', 'sideShow', 'sideShowChat', 'listSort', 'foldedGroups', 'cards'];
   if (!keys.some((k) => s[k] !== prev[k])) return;
   try {
-    const { theme, logos, density, motion, textSize, toolImages, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, foldedGroups, cards } = s;
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, foldedGroups, cards }));
+    const { theme, logos, density, motion, textSize, toolImages, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards } = s;
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards }));
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ theme, logos, density, motion, textSize, toolImages }));
   } catch {
     /* private mode: keep it in memory */

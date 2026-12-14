@@ -1,7 +1,7 @@
 import type { LimitWindow } from '../types';
 import { parseDuration } from '../util/text';
 import { ProviderError, type ProviderErrorCode, type ProviderErrorKind } from './types';
-import { accessProgramError } from './access-programs';
+import { accessProgramError, isHardwareKeyError } from './access-programs';
 
 export type HeaderSource = Headers | Record<string, string | undefined> | undefined;
 
@@ -394,7 +394,7 @@ function exhaustedReset(headers: HeaderSource, now: number): number | undefined 
 // ---------------------------------------------------------------------------
 
 const CONTEXT_RE =
-  /prompt is too long|context[ _-]?(length|window)|maximum context|context_length_exceeded|too many (input )?tokens|input is too long|input token count.*exceeds|exceeds the maximum (number of )?tokens|reduce the length|token limit|maximum allowed (input )?tokens|model_context_window_exceeded|request too large for model/i;
+  /prompt is too long|context[ _-]?(length|window)|maximum context|context_length_exceeded|too many (input )?tokens|input is too long|input token count.*exceeds|exceeds the maximum (number of )?tokens|reduce the length|token limit|maximum allowed (input )?tokens|model_context_window_exceeded|request too large for model|message size .* exceeds|request_too_large|request exceeds the maximum size/i;
 
 const QUOTA_RE =
   /insufficient[_ ]quota|exceeded your current quota|credit balance is too low|billing|out of credits|insufficient (balance|credits|funds)|account (is )?in arrears|quota (has been )?exhausted|usage limit (reached|exceeded)|weekly limit|monthly limit|daily limit|plan (has )?expired|subscription (has )?expired|spend limit/i;
@@ -428,6 +428,8 @@ function kindFromType(type: string | undefined): ProviderErrorKind | undefined {
     case 'UNAVAILABLE':
       return 'overloaded';
     case 'context_length_exceeded':
+    // 413: the whole request is over the byte limit; the runner's compaction shrinks it like a long context
+    case 'request_too_large':
       return 'context_length';
     default:
       return undefined;
@@ -477,6 +479,7 @@ export function classifyHttpError(
   const typeKind = kindFromType(info.type) ?? kindFromType(info.code) ?? kindFromType(info.status);
   const zcode = zaiCode(info);
   const spendCap = isSpendCapError(status, bodyText);
+  const signIn = !spendCap && !zcode && isSignInMissingText(message);
 
   let kind: ProviderErrorKind;
   // a spend cap is a quota: retrying in seconds cannot help, another account can
@@ -484,6 +487,8 @@ export function classifyHttpError(
   else if (zcode) kind = ZAI_CODES[zcode];
   else if (status === 401 || status === 403) kind = 'auth';
   else if (status === 402) kind = 'quota';
+  // CLIProxyAPI's 503 when no signed-in credential is left for the model (an expired or missing plan login): not a busy server
+  else if (signIn) kind = 'auth';
   else if (status === 529 || status === 503) kind = 'overloaded';
   // Gemini says "exceeded your current quota" for per-minute limits too; the details decide.
   else if (status === 429 && info.status === 'RESOURCE_EXHAUSTED') kind = 'rate_limit';
@@ -491,7 +496,7 @@ export function classifyHttpError(
     if (typeKind === 'rate_limit' || typeKind === 'overloaded') kind = typeKind;
     else kind = typeKind === 'quota' || QUOTA_RE.test(message) ? 'quota' : 'rate_limit';
   }
-  else if (typeKind === 'context_length' || CONTEXT_RE.test(message)) kind = 'context_length';
+  else if (status === 413 || typeKind === 'context_length' || CONTEXT_RE.test(message)) kind = 'context_length';
   else if (typeKind === 'quota' || (status === 400 && /credit balance is too low/i.test(message))) kind = 'quota';
   else if (typeKind) kind = typeKind;
   else if (status === 408) kind = 'network';
@@ -501,6 +506,9 @@ export function classifyHttpError(
   // a Cyber access program ChatGPT refused (providers/access-programs.ts): the request's choice, not the account, so no fallback to another account
   const program = accessProgramError(info.code, message);
   if (program) kind = 'bad_request';
+  // Daybreak on a sign-in without the account's hardware key: the account's sign-in, not a refusal and not a blip, so no retry on it
+  const hardwareKey = !!program && isHardwareKeyError(info.code, message);
+  if (hardwareKey) kind = 'auth';
   // a picture the API could not decode: the request's content, never a limit, a refusal or the server, so no wait and no other account
   const badImage = isUnreadableImageText(`${message} ${info.code ?? ''} ${info.type ?? ''}`);
   if (badImage) kind = 'bad_request';
@@ -513,7 +521,7 @@ export function classifyHttpError(
 
   let retryAfterMs = parseRetryAfter(headers, now);
   let resetAt: number | undefined;
-  let code: ProviderErrorCode | undefined = spendCap ? 'spend_cap' : badImage ? 'image_unreadable' : badPdf ? 'pdf_unreadable' : bound ? 'thinking_bound' : undefined;
+  let code: ProviderErrorCode | undefined = spendCap ? 'spend_cap' : hardwareKey ? 'hardware_key' : signIn ? 'sign_in' : badImage ? 'image_unreadable' : badPdf ? 'pdf_unreadable' : bound ? 'thinking_bound' : undefined;
 
   if (kind === 'rate_limit' || kind === 'quota' || kind === 'overloaded') {
     const gem = geminiRetry(info);
@@ -585,12 +593,48 @@ export function classifyHttpError(
   });
 }
 
+/** CLIProxyAPI's "auth_unavailable: no auth available (providers=claude, model=...)": no signed-in credential for the model, e.g. an expired plan login. */
+const SIGN_IN_MISSING_RE = /\bauth_unavailable\b|no auth available/i;
+
+export function isSignInMissingText(text: string): boolean {
+  return SIGN_IN_MISSING_RE.test(text);
+}
+
+/** A 400 that says the asked output (max_tokens and its names) is above the model's maximum. */
+const OUTPUT_FIELD_RE = /max_tokens|max_output_tokens|max_completion_tokens|maxOutputTokens|output tokens|completion tokens/i;
+const TOO_LARGE_RE = /too large|exceed|maximum|at most|valid range|supported range|> ?\d/i;
+/** Input plus output over the context window: compaction's job, not a smaller output cap. */
+const CONTEXT_LIMIT_RE = /context (limit|length|window)|prompt is too long/i;
+/** Where each vendor states the limit, most specific first. Gemini's "(exclusive)" bound is one past it. */
+const LIMIT_RES: Array<[RegExp, number]> = [
+  [/> ?(\d+), which is the maximum/i, 0], // Anthropic: "max_tokens: 128000 > 64000, which is the maximum allowed number of output tokens"
+  [/supports at most (\d+)/i, 0], // OpenAI: "This model supports at most 32768 completion tokens"
+  [/to (\d+) \(exclusive\)/i, -1], // Gemini: "the supported range is from 1 (inclusive) to 65537 (exclusive)"
+  [/\[\s*1\s*,\s*(\d+)\s*\]/, 0], // DeepSeek: "the valid range of max_tokens is [1, 8192]"
+  [/(?:maximum|at most|up to|less than or equal to|<=|≤)\D{0,40}?(\d{4,})/i, 0],
+];
+
+/**
+ * The output limit a 400 states when the request asked for more than the
+ * model allows: the number it names, else the old fixed 32K. Undefined when the
+ * error is about something else.
+ */
+export function statedOutputLimit(text: string): number | undefined {
+  if (!OUTPUT_FIELD_RE.test(text) || !TOO_LARGE_RE.test(text) || CONTEXT_LIMIT_RE.test(text)) return undefined;
+  for (const [re, shift] of LIMIT_RES) {
+    const n = Number(text.match(re)?.[1]) + shift;
+    if (Number.isSafeInteger(n) && n > 0) return n;
+  }
+  return 32_000;
+}
+
 /**
  * Anthropic's "Could not process image" (and "Image does not match the provided media type"), OpenAI's "Invalid image" and image_parse_error.
  * Also Anthropic's "image dimensions exceed max allowed size: 8000 pixels" and "... for many-image requests: 3000 pixels" (direct or through
  * CLIProxyAPI) for a picture whose size the wire cap could not read (common.ts capImageSizes): each drop takes one image out of the history.
+ * And "image exceeds 10 MB maximum" for one over a route's byte limit (common.ts capImageBytes).
  */
-const UNREADABLE_IMAGE_RE = /could not process image|image does not match the provided media type|invalid[ _]image|image_parse_error|image dimensions exceed max allowed size/i;
+const UNREADABLE_IMAGE_RE = /could not process image|image does not match the provided media type|invalid[ _]image|image_parse_error|image dimensions exceed max allowed size|image exceeds .*maximum/i;
 
 export function isUnreadableImageText(text: string): boolean {
   return UNREADABLE_IMAGE_RE.test(text);

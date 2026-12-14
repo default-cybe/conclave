@@ -50,7 +50,13 @@ describe('config and the management client', () => {
   test('renderConfig writes the routing section: fill-first, session affinity, rebind on quota only', () => {
     const yaml = renderConfig({ port: 41001, managementHash: '$2b$10$abcdefghijklmnopqrstuuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012', clientKey: 'cpk-client', authDir: '/data/cliproxy/auth' });
     const parsed = Bun.YAML.parse(yaml) as any;
-    expect(parsed.routing).toEqual({ strategy: 'fill-first', 'session-affinity': true, 'session-affinity-rebind-on': 'quota' });
+    expect(parsed.routing).toEqual({
+      strategy: 'fill-first',
+      'session-affinity': true,
+      'session-affinity-rebind-on': 'quota',
+      // short limits are CLIProxyAPI's own retries, waiting out a per-minute 429's Retry-After (about 60 s); the hub adds one safety retry
+      retry: { 'request-retry': 3, 'max-retry-interval': 90 },
+    });
   });
 
   /** A Management over a fetch that answers from a table and records each request. */
@@ -210,6 +216,8 @@ describe('config and the management client', () => {
       'GET https://api.anthropic.com/api/oauth/usage',
       'GET https://api.anthropic.com/api/oauth/profile',
       'GET https://chatgpt.com/backend-api/wham/usage',
+      'GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits',
+      'POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume',
       `GET https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`,
       'POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist',
       'POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary',
@@ -279,7 +287,7 @@ describe('accounts on the hub', () => {
     proc = Bun.spawn([process.execPath, FAKE, '-config', join(dir, 'config.yaml')], { env: { ...process.env, FAKE_CPA_VERSION: '8.0.32', FAKE_CPA_MGMT_LOG: mgmtLog, FAKE_CPA_LOG: callLog }, stdout: 'ignore', stderr: 'ignore' });
     await until(() => fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false), 5000, 'the fake');
     // an Anthropic API key (made up; nothing calls it) is the last account
-    hub = startHub({ cliproxy: { credentialsMs: 200, usageMs: [60_000, 60_000], random: () => 0 } });
+    hub = startHub({ cliproxy: { credentialsMs: 200, usageMs: [60_000, 60_000], random: () => 0, fetch: ((input, init) => String(input) === 'https://api.github.com/repos/openai/codex/releases/latest' ? Promise.resolve(Response.json({ tag_name: `rust-v${CODEX_CLIENT_VERSION}` })) : fetch(input, init)) as typeof fetch } });
     hub.engine.config.setSecret('providers', 'anthropic', 'test-key-not-real');
     hub.engine.bus.on((e) => events.push(JSON.stringify(e)));
     const put = await api('/api/subscriptions', { method: 'PUT', json: { mode: 'external', url: `http://127.0.0.1:${port}`, key: 'ext-client-key', managementKey: 'ext-mgmt-key' } });
@@ -330,6 +338,92 @@ describe('accounts on the hub', () => {
     // per-account limit states for the Usage page
     const limits = (await api('/api/limits')).body as Array<{ provider: string; account?: string }>;
     expect(limits.filter((l) => l.provider === 'cliproxy').map((l) => l.account).sort()).toEqual(['claude-one@example.test', 'claude-two@example.test', 'codex-me@example.test']);
+  });
+
+  test('a saved ChatGPT reset: a failed use falls back to the link and keeps its redeem id; the retry sends the same id', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    // Claude: a link to its usage page, never a call
+    expect((await status()).accounts.find((a) => a.id === 'claude-one@example.test')?.resets).toMatchObject({ how: 'link', link: 'https://claude.ai/settings/usage' });
+    expect((await status()).accounts.find((a) => a.id === id)?.resets).toMatchObject({ how: 'api' });
+    // the fake answers 599: unexpected, so the ChatGPT page is the way
+    const failed = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(failed.status).toBe(200);
+    // no clear answer: pending, so Use resends it ("Checking the last reset"), and the error offers the ChatGPT page
+    expect(failed.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'api', pending: true, link: 'https://chatgpt.com/codex/settings/usage', error: expect.stringContaining('ChatGPT usage page'), last: { code: 'failed' } });
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    // the ChatGPT answer was lost both times: the same redeem id went twice, and nothing else is in the body
+    write(file, { ...read(file), reset_code: 'already_redeemed' });
+    const ok = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(ok.body.accounts.find((a: { id: string }) => a.id === id).resets).toMatchObject({ how: 'api', last: { code: 'already_redeemed' } });
+    const sent = consumes().map((c) => JSON.parse(c.data));
+    expect(sent).toHaveLength(3);
+    for (const b of sent) expect(Object.keys(b)).toEqual(['redeem_request_id']);
+    expect(new Set(sent.map((b) => b.redeem_request_id)).size).toBe(1);
+    expect(consumes().every((c) => c.method === 'POST' && c.authorization === 'Bearer $TOKEN$' && c.headers.includes('Chatgpt-Account-Id'))).toBe(true);
+    // settled: the next use gets a new id
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    expect(JSON.parse(consumes().at(-1)!.data).redeem_request_id).not.toBe(sent[0].redeem_request_id);
+    // an audit line per attempt; a bad credit id never leaves the hub
+    expect(hub.engine.repos.audit.list({ limit: 50 }).filter((a) => a.action === 'accounts.reset').map((a) => a.detail)).toContain('me@example.test: failed, ChatGPT answered 599, same redeem id as the last try');
+    expect((await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'x"}' } })).status).toBe(400);
+    expect((await api('/api/accounts/claude-one%40example.test/reset', { method: 'POST', json: {} })).status).toBe(400);
+    const { reset_code: _, ...rest } = read(file);
+    write(file, rest);
+  });
+
+  test('a use that timed out after ChatGPT spent it: the list then shows only c2, and the retry resends c1 with the same redeem id', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    const before = consumes().length;
+    write(file, { ...read(file), reset_credits: ['c1', 'c2'], reset_lost: true });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.credits?.length === 2, 8000, 'the list of two');
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'c1' } });
+    // ChatGPT spent c1; the fresh list has c2 only
+    const after = await until(async () => {
+      const r = (await status()).accounts.find((a) => a.id === id)?.resets;
+      return r?.credits?.length === 1 ? r : undefined;
+    }, 8000, 'the list without c1');
+    expect(after).toMatchObject({ pending: true, credits: [{ id: 'c2' }] });
+    // the owner presses "Checking the last reset": the UI names c2, the hub resends c1 and the same id
+    write(file, { ...read(file), reset_lost: false, reset_code: 'already_redeemed' });
+    const ok = await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'c2' } });
+    const sent = consumes().slice(before).map((c) => JSON.parse(c.data));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0].credit_id).toBe('c1');
+    expect(read(file).reset_credits).toEqual(['c2']);
+    expect(ok.body.accounts.find((a: { id: string }) => a.id === id).resets.pending).toBeUndefined();
+    const { reset_code: _a, reset_lost: _b, reset_credits: _c, ...rest } = read(file);
+    write(file, rest);
+  });
+
+  test('auto: the owner switch off spends nothing; on, a plan full for 3 days spends one by itself, with an audit line', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume'));
+    const full = { rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_after_seconds: 3 * 86_400 } } };
+    expect((await status()).accounts.find((a) => a.id === id)?.resets?.auto).toBe(true);
+    expect((await api('/api/config', { method: 'PATCH', json: { models: { cliproxy: { autoResets: false } } } })).status).toBe(200);
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.auto === false, 4000, 'the switch off');
+    write(file, { ...read(file), usage: full, reset_credits: ['c9'], reset_code: 'reset' });
+    const before = consumes().length;
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.state === 'limited', 8000, 'the plan full');
+    await Bun.sleep(400);
+    expect(consumes().length).toBe(before);
+    // on: the next read spends one
+    await api('/api/config', { method: 'PATCH', json: { models: { cliproxy: { autoResets: true } } } });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => consumes().length > before, 8000, 'the auto use');
+    expect(JSON.parse(consumes().at(-1)!.data).credit_id).toBe('c9');
+    await until(() => hub.engine.repos.audit.list({ limit: 50 }).some((a) => a.action === 'accounts.reset' && a.detail.includes('used by itself')), 4000, 'the audit line');
+    await until(async () => (await status()).accounts.find((a) => a.id === id)?.resets?.last?.auto === true, 4000, 'last by itself');
+    const { reset_code: _a, reset_credits: _c, usage: _u, ...rest } = read(file);
+    write(file, rest);
   });
 
   test('a model only the ChatGPT plan itself lists ("gpt-6.2-nova") stays out with an external CLIProxyAPI: it would refuse it', async () => {
@@ -967,6 +1061,177 @@ describe('builtin: a ChatGPT plan\'s own models reach CLIProxyAPI through its ca
     expect(saved()['claude-neu@example.test.json']).toBeUndefined();
     expect(svc.readyAccounts('claude-mythos-5-1').map((a) => a.id)).toContain('claude-neu@example.test');
   }, 40_000);
+
+  test('Daybreak without the hardware key: the plan is marked and told once by its name, no token; a day or a new sign in clears it', async () => {
+    const svc = accountsOf(hub.engine)!;
+    const id = 'codex-you@example.test';
+    const cred = 'codex-you@example.test.json';
+    const notes: Array<{ title: string; body?: string; link?: string }> = [];
+    const spy = spyOn(hub.engine, 'notifyEvent').mockImplementation((_kind, n) => void notes.push(n));
+    const saved = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.hardwareKey', {});
+    const row = async () => ((await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus).accounts.find((a) => a.name === cred);
+    const signIn = async () => {
+      const start = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'codex' } });
+      const s = (await start.json()) as { state: string; callbackHost: string };
+      const done = await hub.api(`/api/subscriptions/signin/${s.state}/callback`, { method: 'POST', json: { url: `http://${s.callbackHost}/auth/callback?code=ok:you@example.test&state=${s.state}` } });
+      expect(((await done.json()) as { status: string }).status).toBe('ok');
+    };
+    try {
+      svc.noteHardwareKey(id);
+      svc.noteHardwareKey(id);
+      expect(svc.needsHardwareKey(id)).toBe(true);
+      expect(svc.needsHardwareKey('codex-me@example.test')).toBe(false);
+      expect(Object.keys(saved())).toEqual([cred]);
+      // once, with the name the owner gave the plan (renamed above), and a link to Subscriptions
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/subscriptions' });
+      expect(notes[0].body).toStartWith('ChatGPT Pro is approved for Daybreak Blue, but its sign-in did not use your hardware key.');
+      expect(JSON.stringify(notes)).not.toContain('SECRET');
+      expect((await row())?.hardwareKey).toBe(true);
+
+      // a day later with no new sign in: a one-off error does not hold forever
+      const real = Date.now;
+      const clock = spyOn(Date, 'now').mockImplementation(() => real() + 25 * 3600_000);
+      try {
+        await until(async () => (await hub.api('/api/accounts/refresh', { method: 'POST' }), !svc.needsHardwareKey(id)), 20_000, 'lapsed after a day');
+      } finally {
+        clock.mockRestore();
+      }
+      expect(saved()[cred]).toBeUndefined();
+      expect((await row())?.hardwareKey).toBeUndefined();
+
+      // marked again: a new sign in clears it at once
+      svc.noteHardwareKey(id);
+      expect(svc.needsHardwareKey(id)).toBe(true);
+      expect(notes).toHaveLength(2);
+      await signIn();
+      await until(() => !svc.needsHardwareKey(id), 8000, 'cleared by the sign in');
+      expect(saved()[cred]).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  }, 40_000);
+});
+
+describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled', () => {
+  const dir = mkdtempSync(join(scratch, 'park-'));
+  const mgmtLog = join(dir, 'mgmt.jsonl');
+  const wrapper = join(dir, 'cli-proxy-api');
+  let hub: TestHub;
+  const mgmtCalls = () => (existsSync(mgmtLog) ? readFileSync(mgmtLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const authDir = () => join(hub.engine.home, 'cliproxy', 'auth');
+  const write = (name: string, acct: Record<string, unknown>) => writeFileSync(join(authDir(), name), JSON.stringify({ access_token: 'at-fake-SECRET', refresh_token: 'rt-fake-SECRET', ...acct }));
+  const read = (name: string) => JSON.parse(readFileSync(join(authDir(), name), 'utf8'));
+  const parked = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.parked', {});
+  const disables = (name: string) => mgmtCalls().filter((c) => c.path === 'fields' && c.name === name && 'disabled' in c.fields);
+  const cooldown = (ms: number) => [{ scope: 'credential', reason: 'quota', retry_at: new Date(Date.now() + ms).toISOString() }];
+  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals). */
+  const full = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
+
+  beforeAll(async () => {
+    writeFileSync(wrapper, `#!/bin/sh\nFAKE_CPA_MGMT_LOG='${mgmtLog}' exec '${process.execPath}' '${FAKE}' "$@"\n`);
+    chmodSync(wrapper, 0o755);
+    hub = startHub({ cliproxy: { credentialsMs: 200, usageMs: [60_000, 60_000], random: () => 0, readyTimeoutMs: 15_000 } }, { models: { cliproxy: { mode: 'builtin', binary: wrapper } } } as any);
+    // a crash left one account parked past its reset, and the owner paused another
+    hub.engine.repos.kv.set('cliproxy.parked', { 'codex-crash@example.test.json': Date.now() - 60_000 });
+    await until(async () => ((await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus).state === 'on', 15_000, 'the hub to run the fake');
+    write('codex-crash@example.test.json', { type: 'codex', email: 'crash@example.test', plan_type: 'plus', disabled: true });
+    write('codex-owner@example.test.json', { type: 'codex', email: 'owner@example.test', plan_type: 'plus', disabled: true });
+    write('codex-long@example.test.json', { type: 'codex', email: 'long@example.test', plan_type: 'plus' });
+    write('codex-short@example.test.json', { type: 'codex', email: 'short@example.test', plan_type: 'plus' });
+    write('codex-race@example.test.json', { type: 'codex', email: 'race@example.test', plan_type: 'plus' });
+    write('codex-slow@example.test.json', { type: 'codex', email: 'slow@example.test', plan_type: 'plus' });
+  }, 30_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+  });
+
+  test('restart reconcile: a parked account whose block passed is enabled again; one the owner paused stays paused', async () => {
+    // the record is saved just after CLIProxyAPI is told
+    await until(() => read('codex-crash@example.test.json').disabled === false && !('codex-crash@example.test.json' in parked()), 8000, 'the crashed park undone');
+    expect(read('codex-owner@example.test.json').disabled).toBe(true);
+    expect(disables('codex-owner@example.test.json')).toEqual([]);
+  }, 15_000);
+
+  test("a full 5h window sets disabled and enables it at the reset; CLIProxyAPI's own cooldown after short 429s leaves it alone", async () => {
+    await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.filter((a) => a.models.length).length >= 5, 8000, 'models read');
+    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
+    // repeated short 429s: CLIProxyAPI cools the account down for hours (#313), which is not a usage window
+    write('codex-short@example.test.json', { ...read('codex-short@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
+    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'the long block parked');
+    expect(parked()['codex-long@example.test.json']).toBeGreaterThan(Date.now() + 3600_000);
+    // parked shows as limited with its reset, not as paused by the owner
+    const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
+    expect(st.accounts.find((a) => a.id === 'codex-long@example.test')).toMatchObject({ enabled: true, state: 'limited' });
+    // a few more reads: the short cooldown stays CLIProxyAPI's own
+    await Bun.sleep(800);
+    expect(read('codex-short@example.test.json').disabled).toBeFalsy();
+    expect(disables('codex-short@example.test.json')).toEqual([]);
+
+    // the reset passes (the hub's clock moves on): it is enabled again and the record goes
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 3 * 3600_000);
+    try {
+      await until(() => read('codex-long@example.test.json').disabled === false && !('codex-long@example.test.json' in parked()), 8000, 'enabled at the reset');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(disables('codex-long@example.test.json').map((c) => c.fields.disabled)).toEqual([true, false]);
+  }, 30_000);
+
+  test("the owner's pause of a parked account wins: it stays disabled and leaves the record", async () => {
+    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
+    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'parked again');
+    const r = await hub.api('/api/accounts/codex-long@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
+    expect(r.status).toBe(200);
+    expect(parked()['codex-long@example.test.json']).toBeUndefined();
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 3 * 3600_000);
+    try {
+      await Bun.sleep(800);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(read('codex-long@example.test.json').disabled).toBe(true);
+  }, 20_000);
+
+  test('a pause made while a sync awaits CLIProxyAPI stays paused through the reset', async () => {
+    // usage read under the earlier tests' moved clock would outrank the signals below: read it again now
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    write('codex-race@example.test.json', { ...read('codex-race@example.test.json'), signals: full(2 * 3600_000) });
+    await until(() => read('codex-race@example.test.json').disabled === true && 'codex-race@example.test.json' in parked(), 8000, 'race parked');
+    // the next sync parks a slow account: it holds a copy of the record while CLIProxyAPI answers
+    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), signals: full(2 * 3600_000), fields_delay_ms: 1500 });
+    await until(() => 'codex-slow@example.test.json' in parked(), 8000, 'the slow sync started');
+    const r = await hub.api('/api/accounts/codex-race@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
+    expect(r.status).toBe(200);
+    await until(() => read('codex-slow@example.test.json').disabled === true, 8000, 'the slow sync done');
+    await Bun.sleep(400);
+    expect(parked()['codex-race@example.test.json']).toBeUndefined();
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 3 * 3600_000);
+    try {
+      await until(() => !('codex-slow@example.test.json' in parked()), 8000, 'the reset passed');
+      await Bun.sleep(400);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(read('codex-race@example.test.json').disabled).toBe(true);
+    expect(disables('codex-race@example.test.json').map((c) => c.fields.disabled)).toEqual([true, true]);
+  }, 30_000);
+
+  test('a saved reset used on a parked plan enables it now, not at the old reset', async () => {
+    const name = 'codex-redeem@example.test.json';
+    const usage = { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18_000, reset_after_seconds: 7200 } } };
+    write(name, { type: 'codex', email: 'redeem@example.test', plan_type: 'pro', usage, reset_credits: ['cr-1'], reset_code: 'reset' });
+    await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.some((a) => a.id === 'codex-redeem@example.test'), 8000, 'listed');
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => read(name).disabled === true && name in parked(), 8000, 'the full window parked');
+    const r = await hub.api('/api/accounts/codex-redeem@example.test/reset', { method: 'POST', body: JSON.stringify({}), headers: { 'content-type': 'application/json' } });
+    expect(r.status).toBe(200);
+    await until(() => read(name).disabled === false && !(name in parked()), 8000, 'enabled after the reset');
+  }, 30_000);
 });
 
 void appendFileSync;

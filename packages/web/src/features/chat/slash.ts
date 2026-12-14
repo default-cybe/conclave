@@ -6,8 +6,9 @@
  * /memory, /context, /cost, /status, /resume, /help) open a sheet over the
  * session; the others run, or wait for their arguments.
  *
- * A session in Chat mode (no tools) keeps a smaller set: no coding
- * commands and no skills. This file is logic only; Composer.tsx draws it.
+ * A session in Chat mode (no tools) keeps a smaller set of commands, and
+ * its skills too: with no Skill tool the hub loads the skill into the turn.
+ * This file is logic only; Composer.tsx draws it.
  */
 import type { AgentDef, CommandDef, SkillDef } from '@conclave/core/extensions/types';
 import { fuzzy } from '@/lib/text';
@@ -35,9 +36,9 @@ export interface SlashItem {
 }
 
 /** The commands a bare "/" lists first, so skills show without scrolling. The rest are one row away. */
-export const TOP_COMMANDS = ['clear', 'compact', 'context', 'help', 'mcp', 'model', 'permissions', 'resume'];
+export const TOP_COMMANDS = ['btw', 'clear', 'compact', 'context', 'help', 'mcp', 'model', 'permissions', 'resume'];
 /** Phones have room for fewer before the skills. */
-export const PHONE_TOP_COMMANDS = ['compact', 'context', 'help', 'mcp', 'model'];
+export const PHONE_TOP_COMMANDS = ['btw', 'compact', 'context', 'help', 'mcp', 'model'];
 
 /**
  * What the menu lists for what follows "/". Typing searches everything. A
@@ -118,6 +119,17 @@ export function builtinCommands(mode: SlashMode): SlashItem[] {
   return BUILTINS.filter((b) => b.modes.includes(mode)).map(({ modes: _m, ...b }) => ({ ...b, section: 'commands' as const }));
 }
 
+/**
+ * The commands of a chat's "/" menu (ChatComposer.tsx runs them): the Chat-mode
+ * set without the sheets a chat has no place for; /cost and /status open the
+ * context ring, /model the model picker.
+ */
+export const CHAT_COMMAND_NAMES = ['btw', 'compact', 'cost', 'export', 'fork', 'model', 'new', 'rewind', 'status'];
+const CHAT_WORDS: Record<string, string> = { new: 'Start a new chat', fork: 'Branch this chat from the last reply', cost: 'Tokens, cost and context of this chat', status: 'Model, plan and context of this chat', export: 'Download this chat' };
+export const CHAT_COMMANDS: SlashItem[] = builtinCommands('chat')
+  .filter((c) => CHAT_COMMAND_NAMES.includes(c.name))
+  .map(({ sheet: _s, ...c }) => ({ ...c, description: CHAT_WORDS[c.name] ?? c.description }));
+
 /** The mode of the "/" menu for a session: Chat mode (no tools) gets the small set. */
 export function slashMode(s: { mode: string; kind?: string }): SlashMode {
   return s.mode === 'chat' || s.kind === 'chat' ? 'chat' : 'code';
@@ -131,8 +143,21 @@ export function agentHasSkills(agent: Pick<AgentDef, 'tools' | 'disallowedTools'
 }
 
 /**
- * Every item of the menu, in sections. Skills come only in Code mode and
- * only when the agent has the Skill tool. As on the hub (engine/commands.ts),
+ * The skills of the menu. Code mode lists them when the agent has the Skill
+ * tool; Chat mode (and the Chat page) whenever the agent does not disallow
+ * Skill, as the hub loads them into the turn there (engine/commands.ts).
+ */
+export function skillItems(mode: SlashMode, skills: Array<Pick<SkillDef, 'name' | 'description' | 'source' | 'plugin'>>, agent: Pick<AgentDef, 'tools' | 'disallowedTools'> | undefined, taken: Set<string> = new Set()): SlashItem[] {
+  const ok = mode === 'code' ? agentHasSkills(agent) : !agent?.disallowedTools?.includes('Skill');
+  if (!ok) return [];
+  return skills
+    .filter((k) => !taken.has(k.name))
+    .map((k) => ({ name: k.name, description: k.description, arg: '[args]', section: 'skills' as const, source: k.plugin ?? (k.source === 'user' ? undefined : k.source) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Every item of the menu, in sections (skills: skillItems). As on the hub (engine/commands.ts),
  * a built-in wins over a custom command of the same name, and a custom
  * command over a skill.
  */
@@ -144,14 +169,7 @@ export function slashItems(input: { mode: SlashMode; skills: Array<Pick<SkillDef
     .map((c) => ({ name: c.name, description: c.description ?? '', ...(c.argumentHint ? { arg: c.argumentHint } : {}), section: 'custom' as const, source: c.plugin ?? c.source }))
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const c of custom) taken.add(c.name);
-  const skills: SlashItem[] =
-    input.mode === 'code' && agentHasSkills(input.agent)
-      ? input.skills
-          .filter((k) => !taken.has(k.name))
-          .map((k) => ({ name: k.name, description: k.description, arg: '[args]', section: 'skills' as const, source: k.plugin ?? (k.source === 'user' ? undefined : k.source) }))
-          .sort((a, b) => a.name.localeCompare(b.name))
-      : [];
-  return [...builtins, ...skills, ...custom];
+  return [...builtins, ...skillItems(input.mode, input.skills, input.agent, taken), ...custom];
 }
 
 /** Items that match what follows "/", best match first in each section; the sections keep their order. */
@@ -207,13 +225,5 @@ export function sectionsOf(items: SlashItem[]): Array<{ section: SlashSection; l
   return out;
 }
 
-/** The prompt /init sends: Claude Code's /init, for AGENTS.md (Conclave, Codex and OpenCode read it; Claude Code reads CLAUDE.md). */
-export const INIT_PROMPT = `Look through this project and write an AGENTS.md at its root for coding agents that work here later. Keep it short and factual:
-
-- what the project is, in two sentences
-- how to install, build, run and test it (the exact commands)
-- the layout: the main folders and what lives in each
-- conventions the code follows that are not obvious from one file
-- anything that breaks easily
-
-If an AGENTS.md or CLAUDE.md is already there, improve it instead of starting over. Do not invent commands; run them to check.`;
+/** The prompt /init sends; the hub keeps the one copy, so /init typed on Android sends the same words. */
+export { INIT_PROMPT } from '@conclave/core/extensions/builtin-commands';

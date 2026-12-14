@@ -105,6 +105,10 @@ export interface ChatRequest {
   /** Stable key for provider-side prompt cache routing (OpenAI prompt_cache_key). */
   cacheKey?: string;
   signal?: AbortSignal;
+  /** Local stream diagnostics; never sent on the wire. */
+  onHeaders?: () => void;
+  /** Per-request stream silence limit; absent keeps the provider default. */
+  idleTimeoutMs?: number;
   /** Opaque ids for provider metadata (Anthropic metadata.user_id). */
   userId?: string;
   /** The conversation, for gateways that keep one conversation on one account (sent as ProviderConfig.sessionHeader). */
@@ -157,7 +161,7 @@ export type ProviderErrorKind =
   | 'server'
   | 'unknown';
 
-export type ProviderErrorCode = 'spend_cap' | 'budget' | 'access' | 'fallback_policy' | 'image_unreadable' | 'pdf_unreadable' | 'thinking_bound' | 'short_limit' | 'plan_window';
+export type ProviderErrorCode = 'spend_cap' | 'budget' | 'access' | 'fallback_policy' | 'image_unreadable' | 'pdf_unreadable' | 'thinking_bound' | 'short_limit' | 'plan_window' | 'sign_in' | 'hardware_key';
 
 export class ProviderError extends Error {
   kind: ProviderErrorKind;

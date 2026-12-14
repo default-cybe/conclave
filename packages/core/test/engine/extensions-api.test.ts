@@ -74,7 +74,8 @@ describe('overview, inventory, sources', () => {
     // 12 general agents, the 12 specialists (ROUND-IMPORT-PATHS-WORKFLOWS.md 4.3), the email agent (Calendar and mail) and the 9 sec-* roles (SECURITY-MODE.md 2.2)
     expect(src.find((s) => s.id === 'builtin')!.counts.agents).toBe(34);
     expect(src.find((s) => s.id === 'claude')).toMatchObject({ on: true, toggle: 'claudeCode', counts: { agents: 2 } });
-    expect(src.find((s) => s.id === 'codex')!.on).toBe(false);
+    // Codex skills read by default (prompts and agent roles still need compat.codex: true)
+    expect(src.find((s) => s.id === 'codex')!.on).toBe(true);
   });
 });
 

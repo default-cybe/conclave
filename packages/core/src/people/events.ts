@@ -13,6 +13,7 @@ export const HUB_WIDE_EVENTS = new Set<EngineEvent['type']>(['remote.updated', '
 /** Events that are the owner's: hub settings, provider accounts, friends. */
 const OWNER_EVENTS = new Set<EngineEvent['type']>([
   'limit.updated',
+  'routes.updated',
   'subscriptions.updated',
   'accounts.updated',
   'friend.updated',

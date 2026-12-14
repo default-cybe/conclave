@@ -85,6 +85,8 @@ const limited = (headers: Record<string, string> = {}, body = shortBody) => new 
 const script = new Map<string, number>();
 const hits = new Map<string, number>();
 let headersFor: (model: string) => Record<string, string> = () => ({});
+/** A reply in place of the script's (an auth_unavailable 503). */
+let replyFor: (model: string) => Response | undefined = () => undefined;
 let keyCalls = 0;
 
 const cpa = Bun.serve({
@@ -94,6 +96,8 @@ const cpa = Bun.serve({
     const model = String(body.model ?? '');
     const n = (hits.get(model) ?? 0) + 1;
     hits.set(model, n);
+    const own = replyFor(model);
+    if (own) return own;
     if (n <= (script.get(model) ?? 0)) return limited(headersFor(model));
     return sse(`from the plan: ${model}`);
   },
@@ -123,7 +127,6 @@ let engine: Engine;
 let home: string;
 let cwd: string;
 const notices: string[] = [];
-const cleared: string[] = [];
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), 'conclave-short-limit-'));
@@ -152,15 +155,13 @@ beforeAll(async () => {
       limits: { maxRetries: 4, autoResume: true, fallbacks: {}, resumePrompt: 'go on' },
     } as never,
   });
-  accountsOf(engine)!.setReader(async (id, o) => {
-    if (o.clearCooldown) cleared.push(id);
-  });
   engine.bus.on((e) => {
     if (e.type === 'notice') notices.push(e.notice.body);
   });
   // short retries in tests: about a second and a half in all
   shortLimitTiming.budgetMs = 1500;
   shortLimitTiming.baseMs = 100;
+  shortLimitTiming.cpaOnceMs = 300;
 });
 
 afterAll(async () => {
@@ -175,8 +176,8 @@ beforeEach(() => {
   script.clear();
   hits.clear();
   notices.length = 0;
-  cleared.length = 0;
   headersFor = () => ({});
+  replyFor = () => undefined;
   accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 40), oauth('7d', 30)])] });
 });
 
@@ -185,26 +186,40 @@ const call = (model: string, sessionId?: string) =>
 
 const text = (r: Awaited<ReturnType<typeof call>>) => r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 
+// One cooldown authority: CLIProxyAPI retries a per-minute limit itself (cliproxy/config.ts request-retry); the hub tries once more after its Retry-After only
 describe('a per-minute limit on the call', () => {
   // first: the hint is said at most every 15 minutes per account, and later tests hit the same plan
   test('two sessions on one plan hitting it together get one hint to run fewer at once', async () => {
     const a = await engine.createSession({ cwd, title: 'a' });
     const b = await engine.createSession({ cwd, title: 'b' });
     script.set('claude-opus-5-5', 2);
-    await Promise.all([call('claude-opus-5-5', a.id), call('claude-opus-5-5', b.id)]);
+    await Promise.allSettled([call('claude-opus-5-5', a.id), call('claude-opus-5-5', b.id)]);
     expect(notices.filter((n) => /Running fewer heavy sessions at once/.test(n))).toHaveLength(1);
   });
 
-  test("Anthropic's short 429 retries in place and then answers, with a clear notice", async () => {
+  test('a short 429 with Retry-After 60 that CLIProxyAPI gave up on: the hub retries once after it (capped) and the turn answers', async () => {
     const s = await engine.createSession({ cwd, title: 'short' });
-    script.set('claude-opus-5-5', 2);
-    const r = await call('claude-opus-5-5', s.id);
-    expect(text(r)).toContain('from the plan');
-    expect(hits.get('claude-opus-5-5')).toBe(3);
-    expect(notices.some((n) => /^Claude rate limit \(too many requests per minute on .+\)\. Retrying in \d+s/.test(n))).toBe(true);
-    expect(notices.some((n) => /Usage limit reached/i.test(n))).toBe(false);
-    // CLIProxyAPI's cooldown on the account is cleared before each retry
-    expect(cleared).toContain('claude-jinx');
+    const cleared: string[] = [];
+    accountsOf(engine)!.setReader(async (id) => void cleared.push(id));
+    try {
+      script.set('claude-opus-5-5', 1);
+      headersFor = () => ({ 'retry-after': '60' });
+      const started = Date.now();
+      const r = await call('claude-opus-5-5', s.id);
+      expect(text(r)).toContain('from the plan');
+      expect(hits.get('claude-opus-5-5')).toBe(2);
+      // the wait is the Retry-After, capped (90 s live, shortened here)
+      expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+      expect(notices.some((n) => /^Claude rate limit \(too many requests per minute on .+\)\. Retrying in \d+s/.test(n))).toBe(true);
+      expect(notices.some((n) => /Usage limit reached/i.test(n))).toBe(false);
+      // nothing reads or clears the account: CLIProxyAPI owns the short block
+      expect(cleared).toEqual([]);
+      // CLIProxyAPI's own cooldown after the 429s, for hours (#313): the hub does not park the plan for it
+      accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now(), credentials: [{ ...cred([oauth('5h', 40), oauth('7d', 30)]), cooldowns: [{ reason: 'quota', until: Date.now() + 4 * 3_600_000 }] }] });
+      expect(accountsOf(engine)!.gatewayBlocks().size).toBe(0);
+    } finally {
+      accountsOf(engine)!.setReader(undefined);
+    }
   });
 
   test('unified-reset 4h away but the OAuth usage has room: no park, the call retries and answers', async () => {
@@ -224,11 +239,10 @@ describe('a per-minute limit on the call', () => {
     expect(hits.get('claude-opus-5-5')).toBe(1);
   });
 
-  test('a full Fable window parks a Fable call only; an Opus call on the same plan retries and answers', async () => {
+  test('a full Fable window parks a Fable call only; an Opus call on the same plan answers', async () => {
     const fableReset = Date.now() + 4 * 3_600_000;
     accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 40), oauth('7d', 30), oauth('7d fable', 100, fableReset)])] });
     script.set('claude-fable-5-1', Infinity);
-    script.set('claude-opus-5-5', 1);
     const fable = (await call('claude-fable-5-1').catch((e) => e)) as ProviderError;
     expect([fable.kind, fable.code, fable.resetAt]).toEqual(['quota', 'plan_window', fableReset]);
     const opus = await call('claude-opus-5-5');
@@ -240,9 +254,10 @@ describe('a per-minute limit on the call', () => {
     script.set('claude-fable-5-1', Infinity);
     const err = (await call('claude-fable-5-1', s.id).catch((e) => e)) as ProviderError;
     expect(err.code).toBe('short_limit');
-    expect(err.message).toMatch(/^Stopped: still rate limited after \d+ minutes?\. Send again or wait a minute\.$/);
+    expect(err.message).toMatch(/^Stopped: still rate limited after CLIProxyAPI's retries\. Send again or wait a minute\.$/);
     expect(err.resetAt).toBeUndefined();
-    expect(hits.get('claude-fable-5-1')!).toBeGreaterThan(2);
+    // CLIProxyAPI's retries, then the hub's one more
+    expect(hits.get('claude-fable-5-1')).toBe(2);
   }, 10_000);
 
   test('a whole turn that stays rate limited ends with the stop notice, not a park', async () => {
@@ -268,6 +283,43 @@ describe('a per-minute limit on the call', () => {
       engine.config.update({ providers: { anthropic: { enabled: false } }, models: { accounts: [] } } as never);
     }
   }, 10_000);
+});
+
+/** CLIProxyAPI when the plan's login for the model expired or is gone (sdk/cliproxy/auth/conductor.go). */
+const AUTH_UNAVAILABLE = 'auth_unavailable: no auth available (providers=claude, model=claude-opus-5-5; last upstream error: token expired)';
+const noAuth = () => new Response(JSON.stringify({ error: { type: 'api_error', message: AUTH_UNAVAILABLE } }), { status: 503, headers: { 'content-type': 'application/json' } });
+
+describe('an expired plan sign-in (auth_unavailable)', () => {
+  test('classified as a sign-in problem, not overloaded', () => {
+    const e = classifyHttpError('cliproxy', 503, {}, JSON.stringify({ error: { type: 'api_error', message: AUTH_UNAVAILABLE } }), NOW);
+    expect([e.kind, e.code, e.retryable]).toEqual(['auth', 'sign_in', false]);
+    // a plain 503 is still a busy server
+    expect(classifyHttpError('cliproxy', 503, {}, JSON.stringify({ error: { type: 'api_error', message: 'upstream busy' } }), NOW).kind).toBe('overloaded');
+  });
+
+  test('no retries, and a clear message naming the plan and where to sign in', async () => {
+    replyFor = (m) => (m === 'claude-opus-5-5' ? noAuth() : undefined);
+    const err = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
+    expect([err.kind, err.code]).toEqual(['auth', 'sign_in']);
+    expect(err.message).toMatch(/^Claude sign-in for .+ expired or is missing\. Sign in again in Settings > Models > Subscriptions\./);
+    expect(hits.get('claude-opus-5-5')).toBe(1);
+  });
+
+  test('with an API key for the model, the call fails over at once with the notice', async () => {
+    engine.config.update({ providers: { anthropic: { enabled: true } }, models: { accounts: [{ id: 'api-anthropic', vendor: 'anthropic', kind: 'api', provider: 'anthropic' }] } } as never);
+    try {
+      replyFor = (m) => (m === 'claude-opus-5-5' ? noAuth() : undefined);
+      const s = await engine.createSession({ cwd, title: 'signin' });
+      const before = keyCalls;
+      const r = await call('claude-opus-5-5', s.id);
+      expect(text(r)).toBe('from the key');
+      expect(keyCalls).toBe(before + 1);
+      expect(hits.get('claude-opus-5-5')).toBe(1);
+      expect(notices.some((n) => /^Claude sign-in for .+ expired or is missing\. Sign in again in Settings > Models > Subscriptions\. Using .+ for this call\.$/.test(n))).toBe(true);
+    } finally {
+      engine.config.update({ providers: { anthropic: { enabled: false } }, models: { accounts: [] } } as never);
+    }
+  });
 });
 
 describe('memory extraction', () => {

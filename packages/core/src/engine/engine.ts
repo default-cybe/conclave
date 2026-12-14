@@ -58,6 +58,7 @@ import type {
   ToolCheckResult,
   ToolDetail,
   ToolInfo,
+  UsageByChat,
   UsageSummary,
 } from '../client';
 import type { BusyWorkDto } from '../client/updates';
@@ -103,6 +104,7 @@ import { noFolderLine, type FolderCheckDto } from '../machine/folder-check';
 import { checkMcpOff, mcpOff, sessionAllowsServerTool } from '../session/connectors';
 import { projectsOf } from '../projects/attached';
 import { workflowsOf } from '../workflows/attached';
+import { detachRoutes } from '../limits/attached';
 import { askOrigin } from './ask-origin';
 import { alertsOf } from '../alerts/attached';
 import { buildSystemPrompt, isClaudeModel, type PromptParts } from '../session/prompt';
@@ -116,7 +118,8 @@ import { meetingsOf } from '../meeting/index';
 import { friendShareOf, narrowsTools } from '../session/friend-share';
 import { takesEffort } from '../providers/anthropic';
 import { clampEffort, type Effort, type EffortSetting } from '../providers/effort';
-import { retiredAlias } from '../providers/access-programs';
+import { retiredAlias, type CyberProgram } from '../providers/access-programs';
+import { splitAccount } from '../providers/split';
 import { activeMessages, activeStored, isReminder, renderTranscript } from '../session/transcript';
 import { exportSession as exportShared, type ExportResult } from '../session/share';
 import { readPastSession, searchPastSessions, type PastRead, type PastSessionHit, type PastSessionQuery } from '../session/search';
@@ -622,7 +625,9 @@ export class Engine implements EngineApi {
     // incognito (session/incognito.ts): asked for, or under an incognito parent; a meeting never is
     const incognito = input.kind !== 'meeting' && (input.incognito === true || (!!input.parentId && !!this.repos.sessions.get(input.parentId)?.incognito));
     // an incognito session reads memory and saves nothing unless the request says otherwise ("Use only")
-    const chatInput = incognito && (input.chat as Record<string, unknown> | undefined)?.memorySave === undefined ? { ...(input.chat ?? {}), memorySave: false } : input.chat;
+    let chatInput = incognito && (input.chat as Record<string, unknown> | undefined)?.memorySave === undefined ? { ...(input.chat ?? {}), memorySave: false } : input.chat;
+    // Settings > Defaults, Same model for all work: the owner's new top-level chats and sessions start pinned unless the start says otherwise
+    if (opts.byPerson && !isMember(acct) && !input.parentId && cfg.models?.sameModel === true && (chatInput as Record<string, unknown> | undefined)?.sameModel === undefined) chatInput = { ...(chatInput ?? {}), sameModel: true };
     let chat;
     try {
       // an agent session may carry chat.thinking (its effort switch) and chat.memory (off leaves no trace); web search is a chat switch
@@ -642,6 +647,8 @@ export class Engine implements EngineApi {
     // an agent's tier word (fast, smart, deep) resolves against the default model (extensions/agent-model.ts)
     const defaultModel = prefs.defaultModel ?? cfg.defaultModel;
     const model = input.model ?? (def?.model ? agentModelRef(this, def.model, defaultModel).model : defaultModel);
+    // a member pins only to a model their account may use, as updateSession checks (session/model-pin.ts)
+    if (opts.byPerson && chat?.sameModel && isMember(acct) && !memberCanUse(this, acct, model)) throw new EngineError(400, `Same model for all work needs a model your account may use; ${model} is not one.`);
     // the hub's default device applies only while it is connected; otherwise the session runs on the hub (a member's never uses the owner's)
     // a member's own default device is one of theirs (people/member-defaults.ts), checked again here in case it was unpaired
     const dflt = isMember(acct) ? prefs.defaultDevice : cfg.defaultDevice;
@@ -1593,7 +1600,10 @@ export class Engine implements EngineApi {
     return new Promise<Record<string, string>>((resolve) => {
       this.questions.set(req.id, { req, resolve });
       signal.addEventListener('abort', () => {
-        if (this.questions.delete(req.id)) resolve({});
+        if (!this.questions.delete(req.id)) return;
+        // the turn was stopped or interrupted: clients drop the card, as when it is answered
+        this.bus.emit({ type: 'question.answered', id: req.id, sessionId });
+        resolve({});
       }, { once: true });
     }).then((a) => {
       if (this.repos.sessions.get(sessionId)?.status === 'waiting_input') this.setStatus(sessionId, 'running');
@@ -1940,6 +1950,9 @@ export class Engine implements EngineApi {
   usageSummary(q: { from?: number; to?: number; tzOffset?: number; accountId?: string }): UsageSummary {
     return this.usage.summary(q);
   }
+  usageByChat(q: { from?: number; to?: number; accountId?: string; models?: string[]; account?: string }): UsageByChat {
+    return this.usage.byChat(q);
+  }
   usageRecent(limit: number, accountId?: string): UsageRecord[] {
     return this.usage.recent(limit, accountId);
   }
@@ -2124,6 +2137,8 @@ export class Engine implements EngineApi {
     await this.deps.memoryConnections?.close().catch(() => {});
     await this.deps.mcp?.shutdown().catch(() => {});
     this.providers.dispose?.();
+    // learned route limits are written before the hub stops
+    detachRoutes(this);
   }
 
   // -------------------------------------------------------------------------
@@ -2808,6 +2823,25 @@ export class Engine implements EngineApi {
   accessProgramsFor(info: ModelInfo, session?: Session): ChatRequest['accessPrograms'] {
     const asked = (session?.model ? retiredAlias(session.model)?.cyber : undefined) ?? session?.chat?.cyber;
     return asked && info.cyber?.includes(asked) ? { cyber: asked } : undefined;
+  }
+
+  /**
+   * The plan's name when a Daybreak ref (an alias, or `cyber` asked) runs on a
+   * ChatGPT plan marked as needing a hardware-key sign-in (accounts/service.ts
+   * needsHardwareKey), else undefined. Only a ref that names its plan (a
+   * prefix) is known; a bare id finds out on the wire.
+   */
+  hardwareKeyBlocked(ref: string, cyber?: CyberProgram): string | undefined {
+    const program = retiredAlias(ref)?.cyber ?? cyber;
+    const accounts = accountsOf(this);
+    if (!program || program === 'standard' || !accounts) return undefined;
+    try {
+      const r = this.providers.resolve(ref);
+      const id = splitAccount(r.model).account ? accounts.accountFor(r.provider, r.model) : undefined;
+      return id && accounts.needsHardwareKey(id) ? (accounts.account(id)?.label ?? id) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

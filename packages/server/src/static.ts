@@ -40,6 +40,8 @@ export const CSP = [
   "media-src 'self' blob: data:",
   "connect-src 'self' ws: wss:",
   "worker-src 'self' blob:",
+  // the media viewer shows a PDF from a blob: URL in an iframe; without this default-src blocks it
+  "frame-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

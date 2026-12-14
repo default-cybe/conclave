@@ -4,6 +4,8 @@
  */
 import type { Context, Hono } from 'hono';
 import QRCode from 'qrcode';
+import { KeyListError } from '@conclave/core/providers/key-pool.ts';
+import { editProviderKeys, providerKeyDtos, type ProviderKeysUpdate } from '@conclave/core/providers/pooled.ts';
 import type { ApprovalResponse, MemoryKind, MemoryScope, RoutineRun, Session, Task } from '@conclave/core/types.ts';
 import type {
   AppDto,
@@ -19,9 +21,10 @@ import type {
 import type { SessionFilter } from '@conclave/core/storage/repos.ts';
 import type { RoutineInput } from '@conclave/core/scheduler/types.ts';
 import type { AgentDef } from '@conclave/core/extensions/types.ts';
+import { builtinCommands } from '@conclave/core/extensions/builtin-commands.ts';
 import { rolesProblem } from '@conclave/core/security/roles.ts';
 import type { MemoryInput } from '@conclave/core/memory/types.ts';
-import { deepMerge, SECRET_NAME, workflowsProblem } from '@conclave/core/config/index.ts';
+import { deepMerge, SECRET_NAME, workflowsProblem, configPatchProblem } from '@conclave/core/config/index.ts';
 import { browserConfigProblems } from '@conclave/core/browser/engine.ts';
 import { buildBundle } from '@conclave/core/session/share.ts';
 import { trimMessage } from '@conclave/core/session/trim.ts';
@@ -41,6 +44,7 @@ import { PeopleError } from '@conclave/core/people/store.ts';
 import { hasPeople, sharedSessionView } from '@conclave/core/people/shared-chats.ts';
 import { shownName } from '@conclave/core/client/people.ts';
 import { chatParticipants } from './route-policy';
+import { ownerKeyFields } from './gateway/keyPolicy';
 import type { AccountRef } from '@conclave/core/client/people.ts';
 import { accountRoutines } from '@conclave/core/people/scoped.ts';
 import { checkAgentAllowed, accountOf, memberConfig, ownerOnly as adminOnly } from './scope';
@@ -798,6 +802,31 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     return c.json(await engine.testProvider(id));
   });
 
+  // the hub's keys for one provider in order (core providers/pooled.ts): labels, last 4 characters and states, never a key
+  const providerKeys = async (c: Context<HonoEnv>, edit?: (id: string) => Promise<string>) => {
+    const id = c.req.param('provider')!;
+    if (!engine.config.get().providers[id]) throw notFound(`unknown provider ${id}`);
+    if (edit) {
+      try {
+        audit(c, 'provider.keys', `${id} ${await edit(id)}`);
+      } catch (err) {
+        if (err instanceof KeyListError) throw badRequest(err.message);
+        throw err;
+      }
+      engine.bus.emit({ type: 'config.updated' });
+    }
+    return c.json({ keys: providerKeyDtos(engine.providersFor(undefined).keyPool(), id) });
+  };
+  app.get('/api/providers/:provider/keys', (c) => providerKeys(c));
+  app.on(['PUT', 'PATCH'], '/api/providers/:provider/keys', (c) =>
+    providerKeys(c, async (id) => {
+      const body = await readJson<ProviderKeysUpdate>(c);
+      const reg = engine.providersFor(undefined);
+      editProviderKeys(reg.keySlots(), reg.keyMeta, id, body);
+      return 'order' in body ? 'reordered' : !('key' in body) ? 'relabelled' : body.key ? (body.add ? 'added' : 'set') : 'removed';
+    }),
+  );
+
   // Settings > Providers > Custom provider: { type, baseUrl, apiKey } probed as typed, nothing saved (provider-probe.ts)
   app.post('/api/providers/probe', async (c) => c.json(await probeModels(await readJson(c))));
   app.post('/api/providers/probe-model', async (c) => c.json(await probeModel(await readJson(c))));
@@ -848,7 +877,14 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
 
   // a member sees the skills and commands that ship, plugin ones and their own, never the owner's or another member's
   app.get('/api/skills', (c) => c.json(engine.skillsFor(accountOf(c))));
-  app.get('/api/commands', (c) => c.json(engine.commandsFor(accountOf(c))));
+  // ?builtins=1: the hub's own commands first (source builtin), for a client with no list of its own (Android); a built-in wins a name
+  app.get('/api/commands', (c) => {
+    const custom = engine.commandsFor(accountOf(c));
+    if (qBool(c.req.query('builtins')) !== true) return c.json(custom);
+    const builtins = builtinCommands();
+    const taken = new Set(builtins.map((b) => b.name));
+    return c.json([...builtins, ...custom.filter((x) => !taken.has(x.name))]);
+  });
   app.get('/api/mcp', (c) => c.json(engine.mcpStatus()));
   app.get('/api/plugins', (c) => c.json(engine.extensions.plugins()));
 
@@ -1094,6 +1130,12 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     const q = c.req.query();
     return c.json(engine.usageSummary({ from: qNum(q.from), to: qNum(q.to), tzOffset: qNum(q.tzOffset), accountId: accountOf(c) }));
   });
+  // the caller's own chats only (accountOf), like /api/usage
+  app.get('/api/usage/chats', (c) => {
+    const q = c.req.query();
+    const models = (q.models ?? '').split(',').filter(Boolean).slice(0, 200);
+    return c.json(engine.usageByChat({ from: qNum(q.from), to: qNum(q.to), accountId: accountOf(c), ...(models.length ? { models } : {}), ...(q.account ? { account: q.account } : {}) }));
+  });
   // SQLite reads a negative LIMIT as no limit at all
   app.get('/api/usage/recent', (c) => c.json(engine.usageRecent(Math.max(0, Math.min(1000, qNum(c.req.query('limit')) ?? 100)), accountOf(c))));
   // the hub's limits: a member sees those of the hub keys they may use
@@ -1202,22 +1244,45 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
 
   // ----- gateway keys --------------------------------------------------------
 
-  app.get('/api/gateway/keys', (c) => c.json(engine.repos.gatewayKeys.list() satisfies GatewayKeyDto[]));
+  // job keys are Conclave's own (gateway/jobKeys.ts): never listed, made or changed here; expired keys stay 7 days, greyed
+  const ownerKeyInput = (body: Record<string, unknown>, remoteOn: boolean) => {
+    try {
+      return ownerKeyFields(body, remoteOn);
+    } catch (err) {
+      throw badRequest((err as Error).message);
+    }
+  };
+  const shownKeys = () => engine.repos.gatewayKeys.list().filter((k) => k.kind !== 'job' && !(k.expiresAt && k.expiresAt < Date.now() - 7 * 86_400_000));
+
+  app.get('/api/gateway/keys', (c) => c.json(shownKeys() satisfies GatewayKeyDto[]));
 
   app.post('/api/gateway/keys', async (c) => {
-    const body = await readJson<{ name?: unknown; device?: unknown; agent?: unknown }>(c);
+    const body = await readJson<{ name?: unknown; device?: unknown; agent?: unknown; kind?: unknown }>(c);
     const created = ctx.auth.createGatewayKey({
       name: requireString(body.name, 'name'),
       device: typeof body.device === 'string' ? body.device : undefined,
       agent: typeof body.agent === 'string' ? body.agent : undefined,
+      ...(body.kind === undefined ? {} : ownerKeyInput(body, ctx.remote.mode() !== 'off')),
     });
-    audit(c, 'gateway.key.create', `${created.name} (${created.prefix})`);
+    audit(c, 'gateway.key.create', `${created.name} (${created.prefix})${created.kind ? ` ${created.kind}` : ''}`);
     return c.json(created satisfies GatewayKeyDto & { key: string });
+  });
+
+  app.patch('/api/gateway/keys/:id', async (c) => {
+    const id = c.req.param('id');
+    const k = shownKeys().find((x) => x.id === id);
+    if (!k) throw notFound('unknown gateway key');
+    const body = await readJson<{ paused?: unknown }>(c);
+    if (typeof body.paused !== 'boolean') throw badRequest('paused must be true or false');
+    if (!k.kind) throw badRequest('only model API keys can be paused');
+    engine.repos.gatewayKeys.setPaused(id, body.paused);
+    audit(c, body.paused ? 'gateway.key.pause' : 'gateway.key.resume', id);
+    return c.json(engine.repos.gatewayKeys.get(id) satisfies GatewayKeyDto | undefined);
   });
 
   app.delete('/api/gateway/keys/:id', (c) => {
     const id = c.req.param('id');
-    if (!engine.repos.gatewayKeys.list().some((k) => k.id === id)) throw notFound('unknown gateway key');
+    if (!shownKeys().some((k) => k.id === id)) throw notFound('unknown gateway key');
     engine.repos.gatewayKeys.revoke(id);
     audit(c, 'gateway.key.revoke', id);
     return c.json(ok);
@@ -1259,6 +1324,9 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     // Settings > Advanced > Workflows and subagents, and `conclave config set workflows.*`
     const badWorkflows = workflowsProblem(patch.workflows);
     if (badWorkflows) throw badRequest(badWorkflows);
+    // every number, choice and model ref the apps' Settings write (core config/schema.ts CONFIG_NUMBERS)
+    const badSetting = configPatchProblem(patch);
+    if (badSetting) throw badRequest(badSetting);
     const badProvider = providerPatchProblem(patch.providers, engine.config.get().providers, (s) => engine.config.expand(s));
     if (badProvider) throw badRequest(badProvider);
     const removed = removedProviders(patch.providers);
@@ -1300,7 +1368,10 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     if (kind === 'values' && body.value && !SECRET_NAME.test(key) && !engine.config.secretNames().values.includes(key)) {
       throw badRequest('A secret name is 1 to 64 lowercase letters, digits, dots, dashes and underscores.');
     }
-    engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
+    const reg = engine.providersFor(undefined);
+    // removing a provider's key 1 (CLI, Android, onboarding) moves the others up instead of stranding <id>#2 behind an empty slot
+    if (kind === 'providers' && !body.value && !key.includes('#') && reg.keyPool().list(key).length > 1) editProviderKeys(reg.keySlots(), reg.keyMeta, key, { key: null, index: 0 });
+    else engine.config.setSecret(kind, key, (body.value as string | null) ?? undefined);
     engine.bus.emit({ type: 'config.updated' });
     audit(c, 'secret.set', `${kind}.${key}${body.value ? '' : ' (removed)'}`);
     return c.json(ok);

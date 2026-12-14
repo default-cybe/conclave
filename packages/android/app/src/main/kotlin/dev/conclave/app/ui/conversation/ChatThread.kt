@@ -193,6 +193,7 @@ fun ChatThreadScreen(
     val me by hub.me.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val groups by hub.models.collectAsStateWithLifecycle()
+    val allSessions by hub.sessions.collectAsStateWithLifecycle()
     val c = Conclave.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -323,9 +324,10 @@ fun ChatThreadScreen(
     val listState = rememberLazyListState()
     OlderOnTop(listState, vm::loadOlder)
     val reduced = reducedMotion()
-    // sending brings you back to the bottom
-    LaunchedEffect(pending?.at) {
-        if (pending != null) {
+    // sending brings you back to the bottom, a message queued behind a running reply too (its id is the newest last)
+    val newestQueued = queued.lastOrNull()?.id
+    LaunchedEffect(pending?.at, newestQueued) {
+        if (pending != null || newestQueued != null) {
             if (reduced) listState.scrollToItem(0) else listState.animateScrollToItem(0)
         }
     }
@@ -487,7 +489,7 @@ fun ChatThreadScreen(
                 // the quiet row: no device or folder in a chat, the model with its effort, Options (memory) and the ring at the right
                 context = ContextUse.of(live.messages, s, info),
                 onUsage = onOpenUsage,
-                options = { turn -> OptionsChip(memory = if (s != null && !s.isIncognito) MemoryOption(memoryModeOf(sw), onChange = vm::setMemory) else null, turn = turn) },
+                options = { turn -> OptionsChip(memory = if (s != null && !s.isIncognito) MemoryOption(memoryModeOf(sw), onChange = vm::setMemory) else null, turn = turn, web = WebOption(sw.webSearch, vm::setWeb)) },
                 plus = { _ -> SwitchRow("Search the web", WEB_HELP, sw.webSearch, vm::setWeb) },
                 running = running,
                 busy = false,
@@ -503,6 +505,8 @@ fun ChatThreadScreen(
                 placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply",
                 onSend = vm::send,
                 onStop = vm::stop,
+                // subagents, Delegate jobs and workflow agents the app knows of: their families join the limits chip
+                planModels = s?.let { p -> allSessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
             ),
             groups = groups,
             onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
@@ -528,6 +532,7 @@ fun ChatThreadScreen(
                 if (s.status == SessionStatus.PAUSED || (s.status == SessionStatus.IDLE && stoppedTurn)) add(SheetAction("Resume", onClick = then { vm.resume() }))
                 add(SheetAction("Rename", onClick = then { renaming = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
+                if (!running) add(SheetAction("Compact", onClick = then { vm.compact() }))
                 if (ShareWords.canSend(s)) add(SheetAction("Send to friend", onClick = then { sendingToFriend = true }))
                 add(SheetAction("Archive", onClick = then { vm.archive(onDone = onNewChat) }))
                 add(SheetAction("Move to Code", onClick = then { continuing = true }))

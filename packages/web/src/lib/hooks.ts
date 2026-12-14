@@ -39,6 +39,28 @@ export function useBreakpoint(): Breakpoint {
   return phone ? 'phone' : tablet ? 'tablet' : wide ? 'wide' : 'desktop';
 }
 export const useCoarsePointer = () => useMedia('(pointer: coarse)');
+
+/** Whether a scroll box has more above and below, for the `fade-t` and `fade-b` soft edges. `dep` re-measures when the content changes. */
+export function useScrollEdges(ref: React.RefObject<HTMLElement | null>, dep?: unknown): { top: boolean; bottom: boolean; onScroll: () => void } {
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    // 1px slack: zoom and fractional heights leave a hair of scroll at the ends
+    const top = el.scrollTop > 1;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setEdges((e) => (e.top === top && e.bottom === bottom ? e : { top, bottom }));
+  };
+  useEffect(() => {
+    measure();
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [dep]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...edges, onScroll: measure };
+}
 /** System reduced motion or Appearance > Reduce motion (one hook for both; see components/motion). */
 export { useReducedMotion } from '@/components/motion/useReducedMotion';
 

@@ -25,10 +25,11 @@ import { useLocation } from 'wouter';
 import type { Attachment } from '@conclave/core/client';
 import type { CyberProgram } from '@conclave/core/providers/access-programs';
 import type { Session } from '@conclave/core/types';
-import { askBtw, useHub } from '@/store/store';
+import { askBtw, attempt, toast, useHub } from '@/store/store';
+import { api } from '@/lib/api';
 import { onPasteFiles } from '@/lib/pasteFiles';
 import { BtwCards } from '@/features/chat/Pending';
-import { btwQuestion } from '@/features/chat/slash';
+import { btwQuestion, CHAT_COMMAND_NAMES, CHAT_COMMANDS, findSlash, skillItems } from '@/features/chat/slash';
 import { cn, fuzzyFilter } from '@/lib/text';
 import { useIsMobile } from '@/lib/hooks';
 import { effortForModel, effortOf, type EffortSetting } from '@/lib/effort';
@@ -36,12 +37,16 @@ import { Kbd } from '@/components/ui/Kbd';
 import type { MenuItem } from '@/components/ui/Overlay';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Rim, SendStopButton, type RimState } from '@/components/motion';
-import { isReminder } from '@/features/chat/util';
+import { downloadExport, isReminder } from '@/features/chat/util';
 import { useDraft } from '@/features/chat/useDraft';
+import { announceSent } from '@/features/chat/window';
+import { recall, RECALL_IDLE, sentTexts } from '@/features/chat/recall';
 import { canDictate, DictateButton } from './Dictate';
-import { AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, type EffortFollow } from './ComposerParts';
+import { PlanChips } from './PlanChips';
+import { LimitHeadsUp } from '@/features/chat/Notices';
+import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, type EffortFollow } from './ComposerParts';
 import { AddButton, fitField, PHONE_FIELD, PhoneBox, PhoneSend, sizeField } from './PhoneBox';
-import { patchChat, sendTo, startChat, stopChat, type Outgoing } from './actions';
+import { branchChat, compactChat, patchChat, rewindLast, sendTo, startChat, stopChat, type Outgoing } from './actions';
 import { DEFAULTS_EVENT, readDefaults, saveDefaults, setEditing, setRestore, useChatUi, type Thinking } from './state';
 import { useSharedChat } from '@/features/chat/shared';
 import { ModelName } from '@/components/logo';
@@ -67,6 +72,8 @@ export interface SlashCommand {
   name: string;
   description?: string;
   argumentHint?: string;
+  /** A skill: picking it waits for its arguments; sending runs it on the hub. */
+  skill?: boolean;
 }
 
 /**
@@ -89,6 +96,9 @@ export interface ComposerTarget {
   /** Cyber access for a ChatGPT plan model (session.chat.cyber at the start); offered where the model takes one. */
   cyber?: CyberProgram;
   onCyber?: (v: CyberProgram | undefined) => void;
+  /** Same model for all work at the start (chat.sameModel), held for this one session. */
+  sameModel?: boolean;
+  onSameModel?: (on: boolean) => void;
   /** "+" after Attach files: the add-ons (a GitHub repository, a worktree, a design direction). */
   plus?: MenuItem[];
   /** The Options chip after the model: style, agent, memory (ComposerParts.tsx OptionsChip). */
@@ -127,7 +137,11 @@ const fileDrafts = new Map<string, FileItem[]>();
  */
 let focusUntil = 0;
 
-const WEB_HELP = 'Look things up and cite sources';
+/** A chat's slash menu, as the hub's commands list it (slash.ts CHAT_COMMANDS). */
+const CHAT_MENU: SlashCommand[] = CHAT_COMMANDS.map((c) => ({ name: c.name, description: c.description, argumentHint: c.arg }));
+
+/** Click a chip of the quiet row (the model picker, the context ring) for a command that opens it. */
+const openChip = (chip: string) => document.querySelector<HTMLButtonElement>(`[data-chip="${chip}"]`)?.click();
 
 /** The switches of a chat, or of the next new chat (the last ones used on this device). */
 function useSwitches(session: Session | undefined): [Switches, (p: Partial<Switches>) => void] {
@@ -199,14 +213,21 @@ export function ChatComposer({
   const shownId = useRef(chatId);
   shownId.current = chatId;
   const [busy, setBusy] = useState(false);
+  // Up and Down walk what you sent in this chat (recall.ts)
+  const walk = useRef(RECALL_IDLE);
   const box = useRef<HTMLTextAreaElement>(null);
   const mobile = useIsMobile();
   const [, navigate] = useLocation();
   const [sw, change] = useSwitches(session);
-  // Same model for all work: a switch of this chat only, never a default for the next one
-  const same = session ? { sameModel: !!session.chat?.sameModel, onSameModel: (on: boolean) => void patchChat(session.id, { chat: { sameModel: on } }) } : {};
+  // Same model for all work: a switch of this chat only, never a default for the next one; a new chat holds it until the first send
+  const [heldSame, setHeldSame] = useState(false);
+  const same = session
+    ? { sameModel: !!session.chat?.sameModel, onSameModel: (on: boolean) => void patchChat(session.id, { chat: { sameModel: on } }) }
+    : target
+      ? { sameModel: target.sameModel, onSameModel: target.onSameModel }
+      : { sameModel: heldSame, onSameModel: setHeldSame };
   // the switches that go with the model, in Options (design review #7)
-  const turn = target ? { model: target.model, cyber: target.cyber, onCyber: target.onCyber } : { model: sw.model, cyber: sw.cyber, onCyber: (v: CyberProgram | undefined) => change({ cyber: v }), ...same };
+  const turn = target ? { model: target.model, cyber: target.cyber, onCyber: target.onCyber, ...same } : { model: sw.model, cyber: sw.cyber, onCyber: (v: CyberProgram | undefined) => change({ cyber: v }), ...same };
   // a new chat's Incognito (the toggle at the top right) and memory setting; incognito is not kept for the next one
   const [priv, setMemory] = usePrivacy(sw.memory ? 'save' : 'off');
   const setPrivacy = (m: MemoryMode) => {
@@ -234,6 +255,7 @@ export function ChatComposer({
   useEffect(() => {
     setText(drafts.get(chatId) ?? '');
     setFiles([]);
+    walk.current = RECALL_IDLE;
   }, [chatId]);
   useEffect(() => {
     drafts.set(chatId, text);
@@ -278,10 +300,20 @@ export function ChatComposer({
     el.style.overflowY = content > max + 1 ? 'auto' : 'hidden';
   }, [text, mobile, minRows]);
 
-  // "/" and part of a name lists the hub's commands (Session mode on Home): arrows, Enter or Tab, Esc
+  // "/" and part of a name lists the hub's commands (Session mode on Home), or a chat's own: arrows, Enter or Tab, Esc
   const listId = useId();
-  const query = target?.commands ? /^\/(\S*)$/.exec(text)?.[1] : undefined;
-  const commands = useMemo(() => (query !== undefined && target?.commands ? fuzzyFilter(target.commands, query, (c) => c.name).slice(0, 8) : []), [query, target?.commands]);
+  // the skills the chat's agent can load (the hub puts one into the turn, engine/commands.ts); a new chat gets them too
+  const allSkills = useHub((s) => s.skills);
+  const chatAgent = useHub((s) => s.agents.find((a) => a.name === (session?.agent ?? 'chat')));
+  const skillMenu = useMemo<SlashCommand[]>(
+    () => (target || mine ? [] : skillItems('chat', allSkills, chatAgent, new Set(CHAT_COMMAND_NAMES)).map((k) => ({ name: k.name, description: k.description, argumentHint: k.arg, skill: true }))),
+    [target, mine, allSkills, chatAgent],
+  );
+  // a chat's commands act on the chat, so only its owner gets them, once it exists
+  const menuCommands = useMemo(() => (target ? target.commands : mine ? undefined : [...(session ? CHAT_MENU : []), ...skillMenu]), [target, mine, session, skillMenu]);
+  const query = menuCommands?.length ? /^\/(\S*)$/.exec(text)?.[1] : undefined;
+  // a chat lists every match (the list scrolls), so the skills show under the commands
+  const commands = useMemo(() => (query !== undefined && menuCommands ? fuzzyFilter(menuCommands, query, (c) => c.name).slice(0, target ? 8 : 200) : []), [query, menuCommands, target]);
   const [sel, setSel] = useState(0);
   const [menuOff, setMenuOff] = useState(false);
   const menuOpen = commands.length > 0 && !menuOff;
@@ -289,12 +321,45 @@ export function ChatComposer({
     setSel(0);
     setMenuOff(false);
   }, [query]);
+  // the list scrolls once skills are in it: keep the arrowed row in view
+  useEffect(() => {
+    if (menuOpen) document.getElementById(`${listId}-${sel}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [sel, menuOpen, listId]);
   const pickCommand = (i: number) => {
     const c = commands[i];
     if (!c) return;
-    setText(`/${c.name} `);
     setMenuOff(true);
     box.current?.focus();
+    // a chat's command that needs nothing more runs at once; one that needs words, or a skill, waits for them
+    if (!target && !c.skill && !c.argumentHint?.startsWith('<')) {
+      setText('');
+      return void runChatCommand(c.name, '');
+    }
+    setText(`/${c.name} `);
+  };
+
+  /** A chat's built-in command (slash.ts CHAT_COMMANDS), with what followed its name. */
+  const runChatCommand = async (name: string, arg: string): Promise<unknown> => {
+    if (!session) return;
+    switch (name) {
+      case 'btw':
+        return arg ? askBtw(session.id, arg) : setText('/btw ');
+      case 'compact':
+        return compactChat(session.id, arg);
+      case 'rewind':
+        return rewindLast(session);
+      case 'fork':
+        return branchChat(session, undefined, navigate);
+      case 'export':
+        return downloadExport(session, arg === 'json' ? 'json' : 'md');
+      case 'new':
+        return navigate('/chat');
+      case 'model':
+        return arg ? change({ model: arg }) : openChip('model');
+      case 'cost':
+      case 'status':
+        return openChip('context');
+    }
   };
 
   const addFiles = async (list: FileList | File[]) => {
@@ -324,6 +389,24 @@ export function ChatComposer({
       setText('');
       return void askBtw(session.id, btw);
     }
+    // a chat's own command runs here instead of going to the model as text; any other "/..." is a message
+    const cmd = !target && session && !mine && !files.length ? /^\/(\S+)\s*([\s\S]*)$/.exec(out.text) : null;
+    const known = cmd ? findSlash(CHAT_COMMANDS, cmd[1]) : undefined;
+    if (cmd && known) {
+      setText('');
+      return void runChatCommand(known.name, cmd[2].trim());
+    }
+    // /<skill> args: the hub loads the skill into this turn (engine/commands.ts runSkill)
+    const skill = !target && !mine && !files.length ? /^\/(\S+)/.exec(out.text)?.[1] : undefined;
+    const isSkill = !!skill && skillMenu.some((k) => k.name.toLowerCase() === skill.toLowerCase());
+    if (isSkill && session) {
+      setText('');
+      clearDraft();
+      announceSent(session.id);
+      const r = await attempt(() => api().command(session.id, out.text));
+      if (r?.output) toast({ title: `/${skill}`, body: r.output, level: 'info' });
+      return;
+    }
     if (target?.prepare && !target.prepare(out)) return;
     // the composer clears in the same frame; a refusal puts the text back
     if (document.activeElement === box.current) focusUntil = Date.now() + 1500;
@@ -340,7 +423,7 @@ export function ChatComposer({
         ? await target.send(out)
         : session
           ? await sendTo(mine ? { ...session, status: 'idle' } : session, shared && justTalk ? { ...out, justTalk: true } : out)
-          : await startChat(out, { model: sw.model, incognito: priv.incognito, chat: { webSearch: sw.webSearch, ...memoryChat(priv.memory), ...(sw.thinking ? { thinking: sw.thinking } : {}), ...(sw.cyber ? { cyber: sw.cyber } : {}) } }, navigate);
+          : await startChat(out, { command: isSkill, model: sw.model, incognito: priv.incognito, chat: { webSearch: sw.webSearch, ...memoryChat(priv.memory), ...(sw.thinking ? { thinking: sw.thinking } : {}), ...(sw.cyber ? { cyber: sw.cyber } : {}), ...(heldSame ? { sameModel: true } : {}) } }, navigate);
     } finally {
       // a throw must not leave the toggle hidden
       if (!session) firstSend(ok);
@@ -415,13 +498,26 @@ export function ChatComposer({
       box.current?.blur();
       return;
     }
-    if (e.key === 'ArrowUp' && !text && !files.length && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    // Shift+Up on an empty box edits your last message; Up and Down walk what you sent (recall.ts)
+    if (e.key === 'ArrowUp' && e.shiftKey && !text && !files.length && !e.metaKey && !e.ctrlKey) {
       if (editLast()) e.preventDefault();
+      return;
+    }
+    if (session && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !menuOpen && !files.length && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const el = e.currentTarget;
+      const r = recall(e.key === 'ArrowUp' ? 'up' : 'down', sentTexts(useHub.getState().messages[session.id]), walk.current, { text, start: el.selectionStart, end: el.selectionEnd });
+      if (r) {
+        e.preventDefault();
+        walk.current = r.state;
+        setText(r.text);
+        requestAnimationFrame(() => box.current?.setSelectionRange(r.text.length, r.text.length));
+      }
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       if (mobile && !(e.metaKey || e.ctrlKey)) return; // phones: Enter is a new line, Send sends
       e.preventDefault();
+      walk.current = RECALL_IDLE;
       void send();
     }
   };
@@ -433,7 +529,7 @@ export function ChatComposer({
   // a limit has no light (spec 1.3): the reply's grey stub and its countdown say it
   const rim: RimState = onYou ? 'waiting' : running || busy ? 'live' : status === 'error' ? 'failed' : status === 'waiting_reset' ? 'idle' : session ? 'done' : 'idle';
 
-  const placeholder = placeholderProp ?? target?.placeholder ?? (!session ? 'Ask anything' : shared && justTalk ? 'Message everyone, no AI reply' : running ? 'Reply, it will be sent when this one finishes' : 'Reply');
+  const placeholder = placeholderProp ?? target?.placeholder ?? (!session ? 'Ask anything, or type / for skills' : shared && justTalk ? 'Message everyone, no AI reply' : running ? 'Reply, it will be sent when this one finishes' : mine ? 'Reply' : 'Reply, or type / for commands');
   // "Just talk": your words go to the others and start no AI turn (SHARED-WITH-MEMBERS.md 10.1)
   const talk = shared && (
     <Tooltip content={justTalk ? 'On: sends to everyone, no AI reply' : 'Send to everyone without an AI reply'}>
@@ -469,15 +565,22 @@ export function ChatComposer({
         {target?.note}
       </div>
     ) : null;
+  // while a reply runs: ask something on the side, the running reply never sees it (/btw)
+  const askAside = running && session && !target && !mine && !btwQuestion(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />;
   const commandList = menuOpen && (
     <ul
       id={listId}
       role="listbox"
       aria-label="Commands"
-      // phones: above the box, so the keyboard does not cover it
-      className={cn('absolute left-0 z-30 w-[min(420px,100%)] rounded-[var(--r-2)] border border-rule-2 bg-raise p-1 shadow-[var(--shadow-pop)] anim-pop', mobile ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]')}
+      // phones and an open chat (its box sits at the bottom): above the box, so the keyboard or the window edge does not cover it
+      className={cn('absolute left-0 z-30 max-h-[min(440px,52vh)] w-[min(420px,100%)] overflow-y-auto rounded-[var(--r-2)] border border-rule-2 bg-raise p-1 shadow-[var(--shadow-pop)] anim-pop phone:max-h-[48dvh]', mobile || !target ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]')}
     >
-      {commands.map((c, i) => (
+      {commands.map((c, i) => [
+        c.skill && !commands[i - 1]?.skill && (
+          <li key="skills-heading" role="presentation" className={cn('px-2 pb-1 text-[12px] font-medium text-fg-3 phone:text-[13px]', i === 0 ? 'pt-1' : 'mt-1 border-t border-rule pt-2')}>
+            Skills
+          </li>
+        ),
         <li
           key={c.name}
           id={`${listId}-${i}`}
@@ -493,8 +596,8 @@ export function ChatComposer({
           <span className="mono shrink-0 text-fg">/{c.name}</span>
           {c.argumentHint && <span className="mono shrink-0 text-fg-3">{c.argumentHint}</span>}
           <span className="min-w-0 truncate text-fg-3">{c.description}</span>
-        </li>
-      ))}
+        </li>,
+      ])}
     </ul>
   );
   const field = (className: string) => (
@@ -504,7 +607,7 @@ export function ChatComposer({
       rows={1}
       value={text}
       aria-label="Message"
-      aria-autocomplete={target?.commands ? 'list' : undefined}
+      aria-autocomplete={menuCommands ? 'list' : undefined}
       aria-controls={menuOpen ? listId : undefined}
       aria-activedescendant={menuOpen ? `${listId}-${sel}` : undefined}
       onChange={(e) => setText(e.target.value)}
@@ -516,8 +619,8 @@ export function ChatComposer({
     />
   );
 
-  // "+" holds the files and what a chat adds (web search) or the target's add-ons; memory, agent and style are in Options
-  const plus: MenuItem[] = target ? (target.plus ?? []) : [{ label: 'Search the web', detail: WEB_HELP, checked: sw.webSearch, keep: true, onSelect: () => change({ webSearch: !sw.webSearch }) }];
+  // "+" holds the files or the target's add-ons; web search, memory, agent and style are in Options, so "No web" shows on the chip
+  const plus: MenuItem[] = target ? (target.plus ?? []) : [];
   // a new chat's memory is the toggle's while incognito (the header holds it); a chat's is its own switches
   const memoryMode: MemoryMode = session ? memoryModeOf(session.chat) : priv.memory;
   const pickMemory = (m: MemoryMode) => {
@@ -526,16 +629,17 @@ export function ChatComposer({
     void patchChat(session.id, { chat: memoryPatch(m) });
   };
   // a target that has no chips of its own (an Assistant start) still offers Cyber access where the model takes it
-  const chips = target ? (target.chips || <OptionsChip turn={turn} />) : <OptionsChip memory={!session && priv.incognito ? undefined : { value: memoryMode, onChange: pickMemory }} turn={turn} />;
+  const chips = target ? (target.chips || <OptionsChip turn={turn} />) : <OptionsChip web={{ on: sw.webSearch, onChange: (on) => change({ webSearch: on }) }} memory={!session && priv.incognito ? undefined : { value: memoryMode, onChange: pickMemory }} turn={turn} />;
   const modelEffort = target ? (
-    <ModelEffort model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} />
+    <ModelEffort model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   ) : (
-    <ModelEffort session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!session?.chat?.sameModel} />
+    <ModelEffort session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   );
   const right = mine ? (
     seatModel
   ) : (
     <>
+      <PlanChips session={session} model={target ? target.model : sw.model} />
       {modelEffort}
       {chips}
       <ContextRing session={session} model={target ? target.model : sw.model} />
@@ -545,6 +649,7 @@ export function ChatComposer({
   if (mobile)
     return (
       <div className="w-full px-3 pt-1 pb-2">
+        <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
         <div className="relative">
           {commandList}
           {session && <BtwCards sessionId={session.id} />}
@@ -566,6 +671,7 @@ export function ChatComposer({
 
   return (
     <div className="mx-auto w-full max-w-[784px] px-8 pb-3 phone:px-4 phone:pb-3">
+      <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
       <div className="relative">
         {commandList}
         {session && <BtwCards sessionId={session.id} />}
@@ -577,6 +683,7 @@ export function ChatComposer({
             {!mine && <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />}
             {talk}
             <span className="flex-1" />
+            {askAside}
             {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
             <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
               <SendStopButton

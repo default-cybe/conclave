@@ -6,7 +6,8 @@ import { defuseFrameworkTags } from '../session/untrusted';
 import { isHeadless } from '../session/runner';
 import { clampInt, fail, outputBudget, truncateMiddleOut } from './util';
 import { KEEPS, KIND_NAMES, reduceOutput } from './compress';
-import { HEAVY_COMMANDS_DEFAULT, HEAVY_WAIT_NOTE, heavyGate, isHeavyCommand } from './heavy-gate';
+import { HEAVY_COMMANDS_DEFAULT, HEAVY_WAIT_NOTE, agentCommandGate, heavyGate, isHeavyCommand } from './heavy-gate';
+import { agentCommandsDefault } from '../limits/host';
 import { isCmd } from '../machine/local';
 import type { MachineInfo } from '../types';
 
@@ -214,6 +215,49 @@ function gatedHere(input: BashInput, ctx: ToolContext): boolean {
   return ctx.machine.id === 'local' && isHeavyCommand(input.command);
 }
 
+export const AGENT_WAIT_NOTE = 'Waiting for other agent commands on the hub to finish.';
+
+/**
+ * Local agent commands at once on the hub (server.agentCommands, #419): 0 turns
+ * the line off, as does workflows.adaptive false. Paired devices never wait.
+ */
+function agentCap(ctx: ToolContext): number {
+  const cfg = ctx.host.config();
+  if (ctx.machine.id !== 'local' || cfg.workflows?.adaptive === false) return 0;
+  const v = cfg.server.agentCommands;
+  return v === undefined || v === null ? agentCommandsDefault() : Math.max(0, v);
+}
+
+/** Wait for an agent command slot; the owner's own turn goes first in line. */
+async function runAgentGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
+  const cap = agentCap(ctx);
+  const inner = () => (gatedHere(input, ctx) ? runGated(input, ctx) : runForeground(input, ctx));
+  if (!cap) return inner();
+  const owner = ctx.depth === 0 && !isHeadless(ctx.session, ctx.session.mode, ctx.depth);
+  let release: () => void;
+  try {
+    release = await agentCommandGate.acquire(
+      cap,
+      ctx.signal,
+      () => {
+        try {
+          ctx.progress(`${AGENT_WAIT_NOTE}\n`);
+        } catch {
+          /* UI listener errors are not the command's problem */
+        }
+      },
+      owner,
+    );
+  } catch {
+    return { content: `${AGENT_WAIT_NOTE}\n\nCommand was interrupted before it started.`, isError: true };
+  }
+  try {
+    return await inner();
+  } finally {
+    release();
+  }
+}
+
 async function runGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
   let waited = false;
   let release: () => void;
@@ -286,6 +330,7 @@ function runBackground(input: BashInput, ctx: ToolContext, moved = false): ToolO
     });
     // counted while it runs so a foreground suite waits for it, but never made to wait itself
     if (gatedHere(input, ctx)) void shell.done.finally(heavyGate.hold());
+    if (agentCap(ctx)) void shell.done.finally(agentCommandGate.hold());
     return {
       content: `Command running in background with id ${shell.info.id}. Use BashOutput with bash_id "${shell.info.id}" to read its output and KillShell to stop it.`,
       meta: { shellId: shell.info.id, background: true },
@@ -329,6 +374,6 @@ export const BashTool: Tool<BashInput> = {
       if (started.isError) return started;
       return { ...started, content: `Note: this command only waits, so it was moved to the background to keep the chat free for queued messages.\n${started.content}` };
     }
-    return gatedHere(input, ctx) ? runGated(input, ctx) : runForeground(input, ctx);
+    return runAgentGated(input, ctx);
   },
 };

@@ -1,5 +1,28 @@
 import { describe, expect, test } from 'bun:test';
-import { CLAUDE_SECTION, claudeExtras, withExtras, type Catalog } from '../src/cliproxy/catalog';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CLAUDE_SECTION, claudeExtras, withExtras, writeCatalog, type Catalog } from '../src/cliproxy/catalog';
+
+// Reload gate rejected by source review, not a runtime integration claim:
+// router-for-me/CLIProxyAPI@v8.0.32:internal/registry/catalog_sources.go:33-67
+// router-for-me/CLIProxyAPI@v8.0.64:internal/registry/catalog_sources.go:45-80
+// Both internal/registry/model_updater.go:16-17 set the 3-hour interval.
+// configure() returns on the same source; no file watcher reloads rewritten bytes.
+test('rejected same-path reload keeps hash paths and PUT fallback without deleting the active catalog', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-gate-'));
+  try {
+    const old = writeCatalog(dir, { claude: [{ id: 'old' }] });
+    const next = writeCatalog(dir, { claude: [{ id: 'new' }] });
+    expect(next).not.toBe(old);
+    expect(JSON.parse(readFileSync(old, 'utf8')).claude[0].id).toBe('old');
+    const source = readFileSync(new URL('../src/cliproxy/index.ts', import.meta.url), 'utf8');
+    expect(source).toContain('await mgmt.setCatalog(path)');
+    expect(readFileSync(new URL('../src/cliproxy/management.ts', import.meta.url), 'utf8')).toContain("'PUT', '/v8/management/config/models/catalog'");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // CLIProxyAPI 8.0.57's claude section (internal/registry/models/models.json), the ids only
 const CPA_CLAUDE = [

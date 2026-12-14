@@ -45,6 +45,8 @@ fn main() {
             "save_download",
             "reveal_download",
             "open_download",
+            // an https page in the system browser after an await (main.rs open_link)
+            "open_link",
             // Dock bounce / taskbar flash and badge while an approval waits (main.rs attention)
             "attention",
             // the native folder picker, only for this computer's own device (main.rs pick_folder)

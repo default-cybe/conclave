@@ -88,10 +88,14 @@ export interface AccountDto {
   windows: LimitWindow[];
   /** Models this account reaches, each with the vendor a per model order files it under (none for an id the hub cannot place). */
   models: Array<{ id: string; name: string; vendor?: string }>;
+  /** Model discovery failed; the last good list stays usable. */
+  modelError?: string;
   /** The plan's short name: CLIProxyAPI's prefix for its model ids (neu/claude-opus-5-5). Set with PUT /api/accounts/:id/prefix. */
   prefix?: string;
   /** "Use when a model refuses": a refused reply is tried again on this plan or key first, same model (session/refusal-fallback.ts). */
   refusal?: boolean;
+  /** A ChatGPT plan whose sign-in did not use the account's hardware key: Daybreak on it is skipped until it is signed in again. */
+  hardwareKey?: boolean;
   /** subscription: the priority CLIProxyAPI has for it (higher is used first). */
   priority?: number;
   /** api: its budget and the spend in the current period. */
@@ -106,6 +110,50 @@ export interface AccountDto {
   gone?: boolean;
   /** subscription: the window starter, its settings and what it is doing. */
   starter?: StarterDto;
+  /** subscription: its saved limit resets (core/src/accounts/resets.ts). */
+  resets?: ResetsDto;
+}
+
+/** One saved ChatGPT reset, as wham/rate-limit-reset-credits lists it. */
+export interface ResetCredit {
+  id: string;
+  title?: string;
+  expiresAt?: number;
+}
+
+/**
+ * A plan's saved limit resets. api: Conclave reads them and can use one
+ * (ChatGPT, POST /api/accounts/:id/reset). link: use them on the vendor's
+ * own page (Claude, or ChatGPT when a use failed); none: only in the
+ * vendor's app (Antigravity).
+ */
+export interface ResetsDto {
+  how: 'api' | 'link' | 'none';
+  /** The vendor page where the owner uses them by hand. */
+  link?: string;
+  /** api: how many are left; undefined until read. */
+  available?: number;
+  /** api: the usable ones, soonest expiry first. */
+  credits?: ResetCredit[];
+  /** Words for the row: "Use it in the Antigravity app." */
+  note?: string;
+  /** The last read or use failed: why. The link is the way now. */
+  error?: string;
+  /** A use is running. */
+  busy?: boolean;
+  /** An earlier use has no confirmed answer yet: Use resends it unchanged, auto skips the plan. */
+  pending?: boolean;
+  /** The owner's switch "Use saved ChatGPT resets automatically" (config models.cliproxy.autoResets); absent on a member's hub. */
+  auto?: boolean;
+  /** The last use: when, its answer (reset, nothing_to_reset, no_credit, already_redeemed, failed) and whether the hub did it by itself. */
+  last?: { at: number; code: string; auto?: boolean };
+  /** The warning the approval card shows. */
+  warning?: string;
+}
+
+/** POST /api/accounts/:id/reset: use one saved reset (ChatGPT). Without creditId, the one that expires first. */
+export interface AccountResetInput {
+  creditId?: string;
 }
 
 export interface AccountRouteDto {

@@ -8,7 +8,7 @@
  * OAuth read, and response headers (the engine calls setLimit for those).
  */
 import type { LimitState, Usage, UsageRecord } from '../types';
-import type { UsageSummary } from '../client';
+import type { ChatUsageDto, ChatUsageRowDto, UsageByChat, UsageSummary } from '../client';
 import type { Machine } from '../machine/types';
 import type { Repos, UnvaluedGroup, UsageBucket, UsageDimension, UsageQuery } from '../storage/repos';
 import type { EventBus } from '../util/bus';
@@ -57,6 +57,69 @@ export interface RefreshReport {
 }
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * Usage by chat: the range's calls grouped by session, model and account, each
+ * session walked up its parent_id chain to its top-level chat. The range
+ * comes from usage_ts. The root and child sessions must be the caller's
+ * ($acct), so a member never sees another person's title.
+ */
+const BY_CHAT_SQL = `
+WITH RECURSIVE
+  g AS (
+    SELECT session_id AS sid, model, COALESCE(account, '') AS acc,
+      SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
+    FROM usage INDEXED BY usage_ts
+    WHERE ts >= $from AND ts < $to AND ($acct IS NULL OR account_id = $acct)
+      AND ($models IS NULL OR model IN (SELECT value FROM json_each($models)))
+      AND ($plan IS NULL OR account = $plan)
+    GROUP BY session_id, model, account
+  ),
+  up(id, at, parent, depth) AS (
+    SELECT s.id, s.id, s.parent_id, 0 FROM sessions s WHERE s.id IN (SELECT sid FROM g)
+    UNION ALL
+    SELECT up.id, p.id, p.parent_id, up.depth + 1 FROM up JOIN sessions p ON p.id = up.parent WHERE up.depth < 16
+  ),
+  roots(id, root, depth) AS (SELECT id, at, MAX(depth) FROM up GROUP BY id)
+SELECT g.*, rs.id AS rootId, rs.title AS rootTitle, COALESCE(rs.incognito, 0) AS incognito, cs.title AS title, COALESCE(cs.incognito, 0) AS childIncognito
+FROM g
+LEFT JOIN roots r ON r.id = g.sid
+LEFT JOIN sessions rs ON rs.id = r.root AND ($acct IS NULL OR rs.account_id = $acct)
+LEFT JOIN sessions cs ON cs.id = g.sid AND ($acct IS NULL OR cs.account_id = $acct)`;
+
+interface ByChatRow {
+  sid: string | null;
+  model: string;
+  acc: string;
+  tin: number;
+  tout: number;
+  cost: number;
+  calls: number;
+  last: number;
+  rootId: string | null;
+  rootTitle: string | null;
+  incognito: number;
+  title: string | null;
+  childIncognito: number;
+}
+
+/** A usage row being summed, with its models as a map until it is sent. */
+type Sum = Omit<ChatUsageRowDto, 'models'> & { models: Map<string, number> };
+
+const newSum = (title: string, id?: string): Sum => ({ ...(id ? { id } : {}), title, inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0, lastTs: 0, models: new Map() });
+
+function addTo(s: Sum, r: ByChatRow): void {
+  s.inputTokens += r.tin;
+  s.outputTokens += r.tout;
+  s.costUsd += r.cost;
+  s.calls += r.calls;
+  s.lastTs = Math.max(s.lastTs, r.last);
+  s.models.set(r.model, (s.models.get(r.model) ?? 0) + r.tin + r.tout);
+}
+
+const ranked = (m: Map<string, number>) => [...m].map(([key, tokens]) => ({ key, tokens })).sort((a, b) => b.tokens - a.tokens);
+const tokensOf = (s: { inputTokens: number; outputTokens: number }) => s.inputTokens + s.outputTokens;
+const rowOf = ({ models, costUsd, ...s }: Sum): ChatUsageRowDto => ({ ...s, costUsd: round6(costUsd), models: ranked(models) });
 
 /** What plans saved: the API value of the calls less what was billed (equal for keys, so only plans count). */
 export function savedOf(b: { costUsd: number; apiValueUsd?: number }): number {
@@ -192,6 +255,9 @@ export class UsageService {
       bySource: this.valued('source', usage.aggregate('source', range), range),
       byPurpose: this.valued('purpose', usage.aggregate('purpose', range), range),
       byAccount: this.valued('account', usage.aggregate('account', range), range),
+      // hourly columns for Today on Usage; longer ranges chart by day
+      ...(to - from <= 2 * DAY ? { byHour: this.valued('hour', usage.aggregate('hour', range, tz), range, tz) } : {}),
+      byDevice: this.valued('device', usage.aggregate('device', range), range),
       cacheHitRate: denom > 0 ? totals.cacheReadTokens / denom : 0,
       cacheSavingsUsd: this.cacheSavings(from, to, q.accountId),
       savedUsd: savedOf(totals),
@@ -236,6 +302,51 @@ export class UsageService {
   sessionSaved(sessionId: string): number {
     const q = { sessionId };
     return savedOf(this.valued('total', [this.repos.usage.totals(q)], q)[0]);
+  }
+
+  /**
+   * Top-level chats by tokens (input plus output) in a range, each with its
+   * subagents, workflow steps and delegated sessions rolled in. Incognito
+   * chats are one line with no title; calls with no chat another.
+   * models: exact model names; account: a plan or key account id.
+   */
+  byChat(q: { from?: number; to?: number; accountId?: string; models?: string[]; account?: string } = {}): UsageByChat {
+    const to = q.to ?? Date.now();
+    const from = q.from ?? to - 30 * DAY;
+    const rows = this.repos.db
+      .query(BY_CHAT_SQL)
+      .all({ from, to, acct: q.accountId ?? null, models: q.models?.length ? JSON.stringify(q.models) : null, plan: q.account ?? null } as any) as ByChatRow[];
+    const chats = new Map<string, { sum: Sum; kind: ChatUsageDto['kind']; accounts: Map<string, number>; kids: Map<string, Sum> }>();
+    let totalTokens = 0;
+    for (const r of rows) {
+      totalTokens += r.tin + r.tout;
+      const kind: ChatUsageDto['kind'] = !r.rootId ? 'other' : r.incognito ? 'incognito' : 'chat';
+      const key = kind === 'chat' ? r.rootId! : kind;
+      let c = chats.get(key);
+      if (!c) {
+        const title = kind === 'chat' ? r.rootTitle || 'Untitled chat' : kind === 'incognito' ? 'Incognito' : 'Not in a chat';
+        c = { sum: newSum(title, kind === 'chat' ? key : undefined), kind, accounts: new Map(), kids: new Map() };
+        chats.set(key, c);
+      }
+      addTo(c.sum, r);
+      c.accounts.set(r.acc, (c.accounts.get(r.acc) ?? 0) + r.tin + r.tout);
+      if (!r.sid) continue;
+      let kid = c.kids.get(r.sid);
+      if (!kid) c.kids.set(r.sid, (kid = newSum(r.childIncognito ? 'Incognito' : r.title || 'Untitled session', r.sid)));
+      addTo(kid, r);
+    }
+    const list = [...chats.values()]
+      .map(({ sum, kind, accounts, kids }): ChatUsageDto => ({
+        ...rowOf(sum),
+        kind,
+        accounts: ranked(accounts),
+        // an incognito tree or calls with no chat list no sessions
+        children: kind === 'chat' ? [...kids.values()].sort((a, b) => tokensOf(b) - tokensOf(a)).slice(0, 8).map(rowOf) : [],
+        // calls with no chat are not sessions of one chat
+        sessions: kind === 'other' ? 0 : kids.size,
+      }))
+      .sort((a, b) => tokensOf(b) - tokensOf(a) || b.lastTs - a.lastTs);
+    return { from, to, totalTokens, chats: list.slice(0, 50) };
   }
 
   /** USD saved by cache reads: cacheReadTokens * (input price - cache read price), per model. */

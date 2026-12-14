@@ -9,7 +9,14 @@
  *
  *   GET    /api/subscriptions                          status (local: this request came from the hub's own computer)
  *   PUT    /api/subscriptions                          { mode?, url?, key?, managementKey? }; a member: { mode: 'builtin' } only
- *   POST   /api/subscriptions/update                   install the newer pinned CLIProxyAPI, roll back when it does not start
+ *   GET    /api/cliproxy/update                        self-update state (cliproxy/updater.ts)
+ *   POST   /api/cliproxy/update                        { tag? } install a newer stable release now, roll back when a check fails
+ *   POST   /api/cliproxy/rollback                      put the copy before the last update back
+ *   PUT    /api/cliproxy/update/channel                { channel: stable|off, trust? }
+ *   GET    /api/models/discover                        Find new models: the last run (cliproxy/discover.ts)
+ *   POST   /api/models/discover                        run it now: refresh, diff, probe, research the gaps
+ *   POST   /api/models/discover/:id/update             install the CLIProxyAPI release the research named (the updater)
+ *   POST   /api/models/discover/:id/wait               the 3-hourly run checks it again
  *   POST   /api/subscriptions/signin                   { provider } -> { state, url, flow, userCode?, caught }
  *   GET    /api/subscriptions/signin/:state            wait, ok, error, cancelled
  *   POST   /api/subscriptions/signin/:state/callback   { url } the address from the browser bar
@@ -30,6 +37,11 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
   const audit = auditFor(engine);
   // the caller's plans: the hub's for the owner, their own for a member
   const mine = (c: Parameters<typeof accountOf>[0]) => plansFor(ctx, accountOf(c));
+
+  // Owner-only in route-policy.ts; never route these through member plans.
+  app.get('/api/subscriptions/models/extra', (c) => c.json(cliproxy.modelExtras()));
+  app.post('/api/subscriptions/models/extra', async (c) => c.json(await cliproxy.addModelExtra(await readJson(c))));
+  app.delete('/api/subscriptions/models/extra/:vendor/:id', async (c) => c.json(await cliproxy.removeModelExtra(c.req.param('vendor'), c.req.param('id'))));
 
   app.get('/api/subscriptions', (c) => {
     const { member } = mine(c);
@@ -56,7 +68,30 @@ export function registerSubscriptionRoutes(app: Hono<HonoEnv>, ctx: ServerContex
     return c.json({ ...status, local: isDirectLocal(c) });
   });
 
-  app.post('/api/subscriptions/update', async (c) => c.json({ ...(await cliproxy.update(actorOf(c))), local: isDirectLocal(c) }));
+  // Owner-only in route-policy.ts: the hub's CLIProxyAPI program, shared with members
+  app.get('/api/cliproxy/update', (c) => c.json(cliproxy.updateStatus() ?? null));
+  app.post('/api/cliproxy/update', async (c) => {
+    const body = await readJson<{ tag?: unknown }>(c).catch(() => ({}) as { tag?: unknown });
+    return c.json({ ...(await cliproxy.update(actorOf(c), body.tag)), local: isDirectLocal(c) });
+  });
+  app.post('/api/cliproxy/rollback', async (c) => c.json({ ...(await cliproxy.rollbackNow(actorOf(c))), local: isDirectLocal(c) }));
+  app.put('/api/cliproxy/update/channel', async (c) => {
+    const body = await readJson<{ channel?: unknown; trust?: unknown }>(c);
+    const st = cliproxy.setChannel(body);
+    audit(c, 'subscriptions.update', `channel ${body.channel}${body.trust !== undefined ? `, trust ${body.trust}` : ''}`);
+    return c.json(st);
+  });
+
+  // Owner-only in route-policy.ts: probes spend the owner's plans
+  app.get('/api/models/discover', (c) => c.json(cliproxy.discovery()));
+  app.post('/api/models/discover', async (c) => c.json(await cliproxy.discover(true)));
+  // { confirm: true } installs a release that fails the automatic gates, after the owner saw why
+  app.post('/api/models/discover/:id/update', async (c) => {
+    const body = await readJson<{ confirm?: unknown }>(c).catch(() => ({}) as { confirm?: unknown });
+    const r = await cliproxy.updateForModel(actorOf(c), c.req.param('id'), body.confirm === true);
+    return c.json('confirm' in r ? r : { ...r, local: isDirectLocal(c) });
+  });
+  app.post('/api/models/discover/:id/wait', (c) => c.json(cliproxy.waitForModel(c.req.param('id'))));
 
   app.post('/api/subscriptions/signin', async (c) => {
     const body = await readJson<{ provider?: unknown }>(c);

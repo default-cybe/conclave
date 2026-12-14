@@ -887,6 +887,10 @@ async function runHub(root: string): Promise<void> {
         models: { tiers: { fast: 'anthropic/claude-haiku-5-5', smart: 'anthropic/claude-sonnet-5-5', deep: 'anthropic/claude-opus-5-5' } },
         permissions: { mode: 'default', allow: ['Bash(bun test:*)', 'Bash(git log:*)', 'Bash(git status:*)', 'Bash(perl -pi:*)', 'Bash(git commit:*)'], deny: [], ask: [], additionalDirectories: [] },
         github: { apiUrl: github.apiUrl, gitUrl: github.httpGitUrl, pollSeconds: 0 },
+        // the workflow run's last agent waits on purpose (a held reply); the stuck watchdog would stop it after 5 minutes
+        limits: { stuck: { minutes: 0 } },
+        // no look at GitHub's newest release: its "is ready" notice would cover the screenshots
+        updates: { auto: false, check: false },
         server: { token, remote: { lan: true } },
         ui: { theme: 'system', onboarded: true, name: 'Sam' },
       },
@@ -931,7 +935,8 @@ async function runHub(root: string): Promise<void> {
   const mac = reg.deviceId;
   await api.setPassword(password);
   // the owner's name on the hub, which the apps show and the login asks for once Riley is added
-  await api.updateMe({ name: 'sam' });
+  // Canvas on: a fresh hub's owner starts with it off (NEW_ACCOUNT_MODES), and the demo shows it
+  await api.updateMe({ name: 'sam', modes: { canvas: true } });
   await waitFor(
     'MacBook to come online',
     async () => (await api.devices()).find((d) => d.id === mac)?.online,
@@ -1079,6 +1084,31 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
 
   // (j) a calendar, and two focus blocks the assistant proposed for tomorrow, waiting on Today
   const calendar = await seedCalendar(api, sessionState);
+
+  // (k) limits for Usage (#417): two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour
+  // limit and ChatGPT at its weekly one. The chats run on the fake model, which no account lists (its base URL is
+  // local), so they show no limit chip: the web mock's ?limits= shows those. The finished login fix is put on
+  // the full ChatGPT plan afterwards, so the phone composer shows the red limits chip beside the folder and model
+  const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
+  const readAt = Date.now();
+  const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: readAt + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: readAt - 60_000 });
+  const plans = {
+    provider: 'cliproxy',
+    management: true,
+    refreshedAt: readAt,
+    credentials: [
+      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: readAt - 60_000 },
+      { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: readAt + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: readAt - 60_000 },
+    ],
+  };
+  const accounts = accountsOf(engine);
+  accounts?.setCliproxy(plans);
+  // the hub's CLIProxyAPI is off here, so any later config change clears the plans (feedAccounts); put them back.
+  // A second identical set is a no-op, so this cannot loop
+  accounts?.onChange(() => accounts.setCliproxy(plans));
+  // only the stored ref and mode change: the session has finished, so nothing runs on it. Bypass gives the
+  // composer's widest left side (the red Bypass chip, the folder and the device)
+  engine.updateSession(fix.id, { model: 'cliproxy/sam-gpt/gpt-6.1-sol', permissionMode: 'bypass' }, { quiet: true });
 
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));

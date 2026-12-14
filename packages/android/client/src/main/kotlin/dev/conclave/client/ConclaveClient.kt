@@ -1,5 +1,6 @@
 package dev.conclave.client
 
+import dev.conclave.client.model.AccountsStatus
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.AppDto
 import dev.conclave.client.model.ApprovalRequest
@@ -83,6 +84,7 @@ import dev.conclave.client.model.TaskStatus
 import dev.conclave.client.model.Todo
 import dev.conclave.client.model.ToolResultBlock
 import dev.conclave.client.model.ToolInfo
+import dev.conclave.client.model.UsageByChat
 import dev.conclave.client.model.UsageRecord
 import dev.conclave.client.model.UsageSummary
 import kotlinx.coroutines.CancellationException
@@ -665,7 +667,8 @@ class ConclaveClient(
 
     suspend fun skills(): List<SkillDef> = get(p("api", "skills"), ListSerializer(SkillDef.serializer()))
 
-    suspend fun commands(): List<CommandDef> = get(p("api", "commands"), ListSerializer(CommandDef.serializer()))
+    /** The hub's built-in commands first (/compact, /init, /clear, /export...), then the custom ones; an older hub sends only the custom ones. */
+    suspend fun commands(): List<CommandDef> = get(p("api", "commands"), ListSerializer(CommandDef.serializer()), mapOf("builtins" to 1))
 
     suspend fun tools(): List<ToolInfo> = get(p("api", "tools"), ListSerializer(ToolInfo.serializer()))
 
@@ -764,12 +767,19 @@ class ConclaveClient(
     suspend fun usage(from: Long? = null, to: Long? = null, tzOffset: Int? = null): UsageSummary =
         get(p("api", "usage"), UsageSummary.serializer(), mapOf("from" to from, "to" to to, "tzOffset" to tzOffset))
 
+    /** Chats by tokens; [models] (exact model names) or [account] (a plan or key account id) narrow it. */
+    suspend fun usageByChat(from: Long? = null, to: Long? = null, models: List<String>? = null, account: String? = null): UsageByChat =
+        get(p("api", "usage", "chats"), UsageByChat.serializer(), mapOf("from" to from, "to" to to, "models" to models?.takeIf { it.isNotEmpty() }?.joinToString(","), "account" to account))
+
     suspend fun usageRecent(limit: Int = 100): List<UsageRecord> =
         get(p("api", "usage", "recent"), ListSerializer(UsageRecord.serializer()), mapOf("limit" to limit))
 
     suspend fun limits(): List<LimitState> = get(p("api", "limits"), ListSerializer(LimitState.serializer()))
 
     suspend fun refreshLimits(): List<LimitState> = sendJson("POST", p("api", "limits", "refresh"), null, ListSerializer(LimitState.serializer()))
+
+    /** Plans and keys, their route order and which one takes each vendor's next call. */
+    suspend fun accounts(): AccountsStatus = get(p("api", "accounts"), AccountsStatus.serializer())
 
     // ---------------------------------------------------------------- devices
 
@@ -824,6 +834,13 @@ class ConclaveClient(
     suspend fun config(): ConfigResponse = get(p("api", "config"), ConfigResponse.serializer())
 
     suspend fun updateConfig(patch: JsonObject) = sendUnit("PATCH", p("api", "config"), patch)
+
+    /** GET /api/update (owner only): the running hub, the newest release and `available` (core client UpdateStatusDto). */
+    suspend fun hubUpdate(): JsonObject = get(p("api", "update"), JsonObject.serializer())
+
+    /** POST /api/update/apply (owner only): install [version] now; the hub restarts on its own. */
+    suspend fun applyHubUpdate(version: String): JsonObject =
+        sendJson("POST", p("api", "update", "apply"), buildJsonObject { put("version", version) }, JsonObject.serializer())
 
     suspend fun notifyChannels(): List<NotifyChannel> = get(p("api", "notify", "channels"), ListSerializer(NotifyChannel.serializer()))
 

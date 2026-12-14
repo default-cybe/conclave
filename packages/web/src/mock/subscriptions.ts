@@ -9,7 +9,7 @@
  * page asks for the address from the browser bar, as on a phone or another
  * computer. ?subext=1: the busy hub uses an external CLIProxyAPI.
  */
-import type { ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
+import type { CpaUpdateState, ModelDiscovery, ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
 import type { MockCtx } from './index';
 
 const PROVIDERS: Array<Omit<SubscriptionProviderDto, 'accounts'>> = [
@@ -83,6 +83,25 @@ export function registerSubscriptions(ctx: MockCtx) {
   const sessions = new Map<string, Session>();
   /** Models an account's own list adds on Refresh models (core: credentials/models): a model the ChatGPT plan lists before CLIProxyAPI's catalog does. */
   const extra: Record<string, Array<[string, string]>> = {};
+  const templates: Array<Omit<SubscriptionModelExtra, 'like'>> = [
+    { id: 'gpt-6-astra', vendor: 'codex-pro', name: 'GPT-6 Astra', contextWindow: 400_000, vision: true, reasoning: true, tools: false },
+    { id: 'gpt-6-luna', vendor: 'codex-pro', name: 'GPT-6 Luna', contextWindow: 200_000, vision: false, reasoning: true, tools: false },
+    { id: 'claude-opus-5-5', vendor: 'claude', name: 'Claude Opus 5.5', contextWindow: 1_000_000, vision: true, reasoning: true, tools: false },
+  ];
+  let handModels: SubscriptionModelExtra[] = ctx.FRESH ? [] : [
+    { id: 'gpt-6.3-astra', vendor: 'codex-pro', like: 'gpt-6-astra', name: 'GPT-6.3 Astra', contextWindow: 400_000, vision: true, reasoning: true, tools: false },
+  ];
+  const modelState = () => ({ extras: handModels, templates, existingIds: [...new Set([...Object.values(MODELS).flat().map(([id]) => id), ...Object.values(extra).flat().map(([id]) => id), ...templates.map((m) => m.id), ...handModels.map((m) => m.id)])] });
+  const checkedModel = (body: unknown): SubscriptionModelExtra => {
+    if (mode !== 'builtin') fail(409, 'Models can only be added to CLIProxyAPI running on this hub.');
+    const m = body as SubscriptionModelExtra;
+    const t = templates.find((t) => t.vendor === m?.vendor && t.id === m?.like);
+    if (!t || !/^(?=.{1,128}$)[a-zA-Z0-9][a-zA-Z0-9._:-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)*$/.test(m?.id ?? '')) fail(400, 'Enter a model id and choose a catalog template.');
+    if (modelState().existingIds.includes(m.id)) fail(409, 'That model id already exists.');
+    if ((['vision', 'reasoning'] as const).some((f) => m[f] && !t![f])) fail(400, 'Capabilities cannot exceed the copied model.');
+    if (m.contextWindow !== undefined && (!Number.isSafeInteger(m.contextWindow) || m.contextWindow <= 0 || !t!.contextWindow || m.contextWindow > t!.contextWindow)) fail(400, 'Context size cannot exceed the copied model.');
+    return m;
+  };
 
   const dto = (a: Acct): SubscriptionAccountDto => ({ name: a.name, provider: a.provider, providerName: PROVIDERS.find((p) => p.id === a.provider)?.name ?? a.provider, label: a.label, state: a.state, detail: a.detail, canRefresh: true, updatedAt: a.updatedAt });
 
@@ -92,7 +111,7 @@ export function registerSubscriptions(ctx: MockCtx) {
       const key = a.prefix ?? '';
       const g = by.get(key) ?? { account: key, label: key || 'Main accounts', models: [] };
       by.set(key, g);
-      for (const [id, name] of [...(MODELS[a.provider] ?? []), ...(extra[a.provider] ?? [])]) {
+      for (const [id, name] of [...(MODELS[a.provider] ?? []), ...(extra[a.provider] ?? []), ...handModels.filter((m) => m.vendor === (a.provider === 'codex' ? 'codex-pro' : a.provider)).map((m): [string, string] => [m.id, m.name ?? m.id])]) {
         const full = a.prefix ? `${a.prefix}/${id}` : id;
         if (g.models.some((m) => m.id === full)) continue;
         g.models.push({ id: full, ref: `cliproxy/${full}`, name: a.prefix ? `${name}, ${a.prefix}` : name, wire: id.startsWith('claude') ? 'anthropic' : 'openai' });
@@ -102,6 +121,8 @@ export function registerSubscriptions(ctx: MockCtx) {
   };
 
   const management = () => state === 'on' && (mode === 'builtin' || (mode === 'external' && extMgmt));
+  // the self-update (server cliproxy/updater.ts)
+  let upd: CpaUpdateState = { channel: 'stable', trusted: false, running: '8.0.64', candidate: { tag: 'v8.1.23', publishedAt: Date.now() - 3 * 86_400_000, url: 'https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.23', major: false }, phase: 'idle', badTags: [], lastCheck: Date.now() - 2 * 3_600_000, canRollback: false };
 
   const status = (): SubscriptionsStatus => ({
     mode,
@@ -113,6 +134,7 @@ export function registerSubscriptions(ctx: MockCtx) {
     version: mode === 'off' ? undefined : mode === 'external' ? '8.1.0' : installed ? '8.0.64' : undefined,
     binary: mode === 'builtin' && installed ? { path: '/home/kai/.conclave/bin/cli-proxy-api', version: '8.0.64', managed: true, verified: true, sha256: '5b61275d231d7e06c55b2ffcdcd78cddb2e67d4bca773139fdaca6693fa24cc3' } : undefined,
     pinned: { version: '8.0.64', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' },
+    updater: mode === 'builtin' && installed ? upd : undefined,
     external: mode === 'external' ? { url, key: extKey, managementKey: extMgmt } : undefined,
     management: management(),
     managementNote: mode === 'external' && !extMgmt ? 'Add its management key to sign in and see the accounts from here. Models work without it.' : undefined,
@@ -147,6 +169,54 @@ export function registerSubscriptions(ctx: MockCtx) {
   };
 
   on('GET', '/api/subscriptions', () => ({ ...status(), local }));
+  on('GET', '/api/subscriptions/models/extra', modelState);
+  on('POST', '/api/subscriptions/models/extra', async ({ body }) => {
+    const m = checkedModel(body);
+    await sleep(600);
+    if (/unsupported|missing/.test(m.id)) fail(400, 'This model is not available on your plan. Check the model id or try another route.');
+    const t = templates.find((t) => t.vendor === m.vendor && t.id === m.like)!;
+    handModels.push({ ...t, ...m });
+    publish();
+    emit({ type: 'models.updated' });
+    return modelState();
+  });
+  on('DELETE', '/api/subscriptions/models/extra/:vendor/:id', ({ params }) => {
+    if (mode !== 'builtin') fail(409, 'Hand entries belong to CLIProxyAPI on this hub.');
+    handModels = handModels.filter((m) => m.vendor !== params[0] || m.id !== params[1]);
+    publish();
+    emit({ type: 'models.updated' });
+    return modelState();
+  });
+
+  // Find new models (server cliproxy/discover.ts)
+  const t0 = Date.now();
+  let found: ModelDiscovery = { findings: [], gone: [], probes: 0 };
+  on('GET', '/api/models/discover', () => found);
+  on('POST', '/api/models/discover', async () => {
+    await sleep(900);
+    found = {
+      at: Date.now(),
+      probes: 4,
+      gone: [],
+      findings: [
+        { id: 'gpt-6.4-astra', account: 'me@example.com', vendor: 'codex-pro', probe: 'ok', firstSeen: t0, checkedAt: Date.now() },
+        { id: 'gpt-6.5-preview', account: 'me@example.com', vendor: 'codex-pro', probe: 'catalog_gap', firstSeen: t0, checkedAt: Date.now(), research: { verdict: 'update-cpa', tag: 'v8.1.23', summary: 'CLIProxyAPI v8.1.23 adds gpt-6.5-preview to the Codex catalog.', evidence: ['https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.23'], by: 'model' } },
+        { id: 'claude-opus-5-6', account: 'work@example.com', vendor: 'claude', probe: 'needs_newer_cpa', firstSeen: t0, checkedAt: Date.now(), research: { verdict: 'wait', summary: 'An open pull request adds the new request shape. No release has it yet.', evidence: ['https://github.com/router-for-me/CLIProxyAPI/pull/9021'], by: 'model' } },
+        { id: 'gpt-6.4-max', account: 'me@example.com', vendor: 'codex-pro', probe: 'not_on_plan', firstSeen: t0, checkedAt: Date.now() },
+      ],
+    };
+    return found;
+  });
+  on('POST', '/api/models/discover/:id/update', async () => {
+    await sleep(900);
+    upd = { ...upd, running: '8.1.23', candidate: undefined, phase: 'watching', canRollback: true };
+    publish();
+    return { ...status(), version: '8.1.23', local };
+  });
+  on('POST', '/api/models/discover/:id/wait', ({ params }) => {
+    found = { ...found, findings: found.findings.map((f) => (f.id === params[0] ? { ...f, waiting: true } : f)) };
+    return found;
+  });
 
   on('PUT', '/api/subscriptions', async ({ body }) => {
     const b = (body ?? {}) as SubscriptionsSettingsInput;
@@ -174,7 +244,26 @@ export function registerSubscriptions(ctx: MockCtx) {
     return { ...status(), local };
   });
 
-  on('POST', '/api/subscriptions/update', () => fail(409, 'CLIProxyAPI 8.0.64 is the newest version this hub knows. A Conclave update brings newer ones.'));
+  on('GET', '/api/cliproxy/update', () => upd);
+  on('PUT', '/api/cliproxy/update/channel', ({ body }) => {
+    const b = (body ?? {}) as { channel?: string; trust?: boolean };
+    if (b.channel !== 'stable' && b.channel !== 'off') return fail(400, 'channel must be stable or off');
+    upd = { ...upd, channel: b.channel, trusted: b.trust ?? upd.trusted };
+    publish();
+    return upd;
+  });
+  on('POST', '/api/cliproxy/update', async () => {
+    if (!upd.candidate) fail(409, 'CLIProxyAPI 8.1.23 is already this version or newer.');
+    await sleep(900);
+    upd = { ...upd, running: '8.1.23', candidate: undefined, phase: 'watching', canRollback: true };
+    publish();
+    return { ...status(), version: '8.1.23', local };
+  });
+  on('POST', '/api/cliproxy/rollback', () => {
+    upd = { ...upd, running: '8.0.64', phase: 'rolledback', badTags: ['v8.1.23'], canRollback: false };
+    publish();
+    return { ...status(), local };
+  });
 
   on('POST', '/api/subscriptions/signin', ({ body }) => {
     if (mode === 'off') fail(409, 'Subscriptions are off. Run CLIProxyAPI on the hub, or connect the one you run, first.');

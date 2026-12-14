@@ -25,6 +25,7 @@ import { longSession, longTurns } from './long';
 // inline: a tool picture's url must be data:, blob: or http(s) to draw (chat/ToolImages.tsx)
 import shotLogin from './images/shot-login.png?inline';
 import shotDashboard from './images/shot-dashboard.png?inline';
+import { LIMITS } from './accounts';
 
 export const NOW = Date.now();
 const MIN = 60_000;
@@ -320,7 +321,8 @@ export const sessions: Session[] = [
   session({ id: 's_mail_email', title: 'Find the Lisbon booking mail', agent: 'email', model: 'google/gemini-3-flash', parentId: 's_mail', status: 'waiting_approval', tags: ['subagent'], meta: { subagent: true, untrusted: true }, createdAt: ago(3 * MIN), updatedAt: ago(MIN), stats: stats(3, 6_100, 240, 0, 0.01) }),
   // delegated work (Delegate, docs/DESIGN.md 43): the Capstone chat (mock/chat.ts) and the Lisbon assistant chat handed jobs on; they list under Delegated work
   session({ id: 's_dlg_names', title: 'Find names in the capstone PDFs', agent: 'explore', model: 'anthropic/claude-haiku-5-5', parentId: 'c_capstone', permissionMode: 'plan', device: 'arch-desktop', cwd: '/home/kai/uni/capstone', tags: ['subagent', 'delegated'], meta: { subagent: true, delegate: { to: 'code', device: 'arch-desktop', deviceName: 'arch-desktop', folder: '/home/kai/uni/capstone', readOnly: true, permissionMode: 'plan', toolUseId: 'tu_dlg_names' }, doneAt: ago(22 * MIN) }, createdAt: ago(25 * MIN), updatedAt: ago(22 * MIN), stats: stats(4, 21_000, 700, 9_000, 0.01) }),
-  session({ id: 's_dlg_mail', title: 'Draft the reply to Dr. Moore', agent: 'assistant', model: 'anthropic/claude-sonnet-5-5', parentId: 'c_capstone', status: 'running', cwd: '/root', tags: ['subagent', 'delegated'], meta: { subagent: true, delegate: { to: 'assistant', device: 'local', deviceName: 'madx', folder: '/root', readOnly: false, permissionMode: 'default', toolUseId: 'tu_dlg_mail' }, background: { parentId: 'c_capstone', state: 'running', startedAt: ago(6 * MIN) } }, createdAt: ago(6 * MIN), updatedAt: ago(20_000), stats: stats(2, 8_000, 300, 0, 0.02) }),
+  // ?limits=two or near: a job on another family, so the chat uses two (mock/accounts.ts LIMITS)
+  session({ id: 's_dlg_mail', title: 'Draft the reply to Dr. Moore', agent: 'assistant', model: LIMITS === 'two' || LIMITS === 'near' ? 'cliproxy/gpt-6.1-sol' : 'anthropic/claude-sonnet-5-5', parentId: 'c_capstone', status: 'running', cwd: '/root', tags: ['subagent', 'delegated'], meta: { subagent: true, delegate: { to: 'assistant', device: 'local', deviceName: 'madx', folder: '/root', readOnly: false, permissionMode: 'default', toolUseId: 'tu_dlg_mail' }, background: { parentId: 'c_capstone', state: 'running', startedAt: ago(6 * MIN) } }, createdAt: ago(6 * MIN), updatedAt: ago(20_000), stats: stats(2, 8_000, 300, 0, 0.02) }),
   session({ id: 's_dlg_pdf', title: 'Find the booking PDF in Downloads', agent: 'explore', model: 'anthropic/claude-haiku-5-5', parentId: 's_mail', permissionMode: 'plan', device: 'macbook', cwd: '/Users/kai/Downloads', tags: ['subagent', 'delegated'], meta: { subagent: true, delegate: { to: 'code', device: 'macbook', deviceName: 'macbook', folder: '/Users/kai/Downloads', readOnly: true, permissionMode: 'plan', toolUseId: 'tu_dlg_pdf' } }, createdAt: ago(10 * HOUR), updatedAt: ago(10 * HOUR - 2 * MIN), stats: stats(4, 12_000, 400, 5_000, 0.01) }),
   session({ id: 's_jury', title: 'Reverse proxy for the Proxmox homelab', agent: 'assistant', model: 'anthropic/claude-sonnet-5-5', mode: 'jury', createdAt: ago(2 * HOUR), updatedAt: ago(96 * MIN), tags: ['homelab'], modeConfig: { jury: { jurors: ['anthropic/claude-opus-5-5', 'openai/gpt-5.5', 'zai/glm-5', 'google/gemini-3-pro', 'openrouter/deepseek/deepseek-v4'], judge: 'anthropic/claude-sonnet-5-5', strategy: 'synthesize', anonymize: true, jurorTools: 'none' } }, meta: { verdict: '**Use Caddy.** Three of four jurors chose it and the fourth (Traefik) conceded its main advantage, label discovery, does not apply to LXC.' }, stats: stats(6, 22_000, 6_100, 0, 0.19) }),
   session({ id: 's_arch', title: 'Suspend broken after kernel 6.17', agent: 'sysadmin', model: 'claude-code/opus', status: 'waiting_reset', resumeAt: NOW + 83 * MIN, device: 'arch-desktop', cwd: '~', createdAt: ago(3 * HOUR), updatedAt: ago(37 * MIN), stats: stats(9, 0, 0, 0, 0) }),
@@ -862,6 +864,11 @@ if (LONG) {
   sessions.unshift(l.session);
   transcripts[l.session.id] = l.messages;
 }
+// ?longcmd=1: s_os (running, no mock script) runs a Bash call with a long command, for the live line's ellipsis
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('longcmd')) {
+  const cmd = "cd /Users/kai/code/conclave/packages/desktop && xcodebuild build -project Conclave.xcodeproj -configuration Debug -destination 'platform=macOS' -derivedDataPath /tmp/conclave-derived CODE_SIGNING_ALLOWED=NO | xcpretty";
+  transcripts.s_os?.push(msg('s_os', 'assistant', [{ type: 'tool_use', id: 'tu_longcmd', name: 'Bash', input: { command: cmd, description: 'Build the macOS app' } }], { model: 'codex/gpt-5.5', agent: 'tutor' }, ago(5_000)));
+}
 
 export const todos: Record<string, Todo[]> = {
   s_auth: [
@@ -983,7 +990,7 @@ export const tasks: Task[] = [
 ];
 
 export const routines: Routine[] = [
-  { id: 'r_brief', name: 'Morning brief', schedule: '0 8 * * 1-5', timezone: 'Europe/Berlin', agent: 'researcher', model: 'google/gemini-3-flash', mode: 'agent', prompt: 'Summarize security news relevant to my stack, my deadlines this week, and anything new in Proxmox or Arch.', enabled: true, sessionPolicy: 'new', notify: 'always', lastRunAt: ago(DAY + 6 * HOUR), nextRunAt: NOW + 17 * HOUR, createdAt: ago(30 * DAY), updatedAt: ago(DAY) },
+  { id: 'r_brief', name: 'Morning brief', template: 'morning-brief', schedule: '0 8 * * 1-5', timezone: 'Europe/Berlin', agent: 'researcher', model: 'google/gemini-3-flash', mode: 'agent', prompt: 'Summarize security news relevant to my stack, my deadlines this week, and anything new in Proxmox or Arch.', enabled: true, sessionPolicy: 'new', notify: 'always', lastRunAt: ago(DAY + 6 * HOUR), nextRunAt: NOW + 17 * HOUR, createdAt: ago(30 * DAY), updatedAt: ago(DAY) },
   { id: 'r_backup', name: 'PBS backup check', schedule: '30 6 * * *', agent: 'sysadmin', model: 'claude-code/sonnet', mode: 'agent', device: 'pve', cwd: '/root/scripts', prompt: 'Verify the latest PBS snapshot of every LXC and report anything older than 26 hours.', enabled: true, sessionPolicy: 'reuse', sessionId: 's_backup', notify: 'on_error', webhookSecret: 'whsec_8c1f', lastRunAt: ago(52 * MIN), nextRunAt: NOW + 22 * HOUR, createdAt: ago(20 * DAY), updatedAt: ago(2 * DAY) },
   { id: 'r_librarian', name: 'Nightly librarian', schedule: '15 3 * * *', agent: 'librarian', mode: 'agent', prompt: 'Merge duplicate memories, expire stale facts, write episode summaries for yesterday.', enabled: true, sessionPolicy: 'new', notify: 'never', lastRunAt: ago(9 * HOUR), nextRunAt: NOW + 15 * HOUR, createdAt: ago(25 * DAY), updatedAt: ago(5 * DAY) },
   { id: 'r_cve', name: 'CVE watch', schedule: '@every 2h', agent: 'researcher', model: 'google/gemini-3-flash', mode: 'agent', prompt: 'Check NVD and oss-security for new CVEs affecting OpenSSH, the Linux kernel, Proxmox, Caddy or Vaultwarden. Only notify if something is new.', enabled: true, sessionPolicy: 'reuse', notify: 'always', lastRunAt: ago(70 * MIN), nextRunAt: NOW + 50 * MIN, createdAt: ago(12 * DAY), updatedAt: ago(3 * DAY) },
@@ -1168,6 +1175,10 @@ export const gatewayKeys: GatewayKeyDto[] = [
   { id: 'gk1', name: 'arch-desktop claude-code', prefix: 'cgw_7Hq2', device: 'arch-desktop', createdAt: ago(40 * DAY), lastUsedAt: ago(4 * MIN), revoked: false },
   { id: 'gk2', name: 'macbook codex', prefix: 'cgw_kP90', device: 'macbook', createdAt: ago(21 * DAY), lastUsedAt: ago(3 * HOUR), revoked: false },
   { id: 'gk3', name: 'old laptop', prefix: 'cgw_Zz01', createdAt: ago(80 * DAY), lastUsedAt: ago(60 * DAY), revoked: true },
+  // model API keys (owner kind)
+  { id: 'gk4', name: 'notebook-scrape', prefix: 'cgw_nB3x', kind: 'owner', createdAt: ago(6 * HOUR), lastUsedAt: ago(9 * MIN), revoked: false, expiresAt: ago(-18 * HOUR), models: ['cliproxy/personal-claude/claude-opus-5-5'], network: ['tailscale'], maxRequests: 500, usedRequests: 212, usedTokens: 1_840_000, budgetPeriod: 'day' },
+  { id: 'gk5', name: 'n8n', prefix: 'cgw_q81L', kind: 'owner', createdAt: ago(12 * DAY), lastUsedAt: ago(2 * HOUR), revoked: false, network: ['tailscale', 'lan'], maxTokens: 2_000_000, usedTokens: 412_000, usedRequests: 88, budgetPeriod: 'week', maxWindowShare: 0.2, paused: true },
+  { id: 'gk6', name: 'weekend test', prefix: 'cgw_tT77', kind: 'owner', createdAt: ago(9 * DAY), revoked: false, expiresAt: ago(2 * DAY), network: ['tailscale', 'lan'], usedRequests: 14, usedTokens: 52_000 },
 ];
 
 export const audit: AuditEntry[] = [

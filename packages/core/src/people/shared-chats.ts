@@ -250,6 +250,11 @@ export function messageAccount(m: Pick<Message, 'sender'>, owner = OWNER_ID): st
 export function sharedSessionView(s: Session, caller: string): Session {
   if (s.accountId === caller) return s;
   const { cwd: _c, device: _d, permissionMode: _p, modeConfig: _m, stats: _s, ultra: _u, chat: _ch, ...rest } = s;
+  // the owner's plan the chat runs on (session/stream.ts keepBound) is the owner's to see
+  if (rest.meta && 'boundAccount' in rest.meta) {
+    const { boundAccount: _b, ...meta } = rest.meta;
+    return { ...rest, meta } as Session;
+  }
   return rest as Session;
 }
 

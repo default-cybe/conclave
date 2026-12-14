@@ -164,7 +164,7 @@ export function createServer(opts: ServerOptions): ConclaveServer {
     auth,
     clients,
     daemons,
-    gateway: new Gateway({ engine, auth, ...opts.gateway }),
+    gateway: new Gateway({ engine, auth, remoteOn: () => remote.mode() !== 'off', ...opts.gateway }),
     otlp: new OtlpIngest(),
     actionSecret,
     identity,
@@ -185,6 +185,8 @@ export function createServer(opts: ServerOptions): ConclaveServer {
   clients.onPresence = (id) => announceApp(ctx, id);
   // a member's cliproxy calls go to their own CLIProxyAPI first (people/plans.ts)
   engine.access.setPlans(ctx.memberPlans);
+  // members run the owner's CLIProxyAPI program: they move after its update passed the watch, or went back
+  ctx.cliproxy.restartMembers = () => ctx.memberPlans.restartAll();
   // how the last update went, and the daily check (off under bun test)
   ctx.updates.start();
   // one warn line whenever the event loop stalls, so the cause shows in the log (optimisation review 2026-11-01, fix 3)
@@ -400,7 +402,7 @@ export function createServer(opts: ServerOptions): ConclaveServer {
     // a call that arrived through a tunnel or proxy from the internet may not relay without a gateway key
     const ip = clientIp(c);
     const remoteCall = ip !== 'local' && !isLocalPeer(ip);
-    return ctx.gateway.handle(c.req.raw, { type, provider: type ? undefined : c.req.param('provider'), path: rest || '/', remote: remoteCall });
+    return ctx.gateway.handle(c.req.raw, { type, provider: type ? undefined : c.req.param('provider'), path: rest || '/', remote: remoteCall, peer: peerAddress(c), forwarded: ip });
   };
   for (const type of ['anthropic', 'openai', 'gemini'] as const) {
     app.all(`/gw/${type}/*`, gw(type, () => `/gw/${type}`));

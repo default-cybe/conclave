@@ -12,7 +12,8 @@
  * worktree call runs live, later ones run live too, and a kept branch is
  * checked before its answer is replayed.
  */
-import { posix } from 'node:path';
+import { win32 } from 'node:path';
+import { pathFor } from '../github/git';
 import type { Engine } from '../engine/engine';
 import type { Session } from '../types';
 import type { Tool } from '../tools/types';
@@ -28,7 +29,9 @@ import { Sandbox, SandboxError } from './sandbox';
 import { preludeSource } from './prelude';
 import { callDto, callKey, runDto, sha256, type CallRow, type RunRow } from './store';
 import { keyParts, panelModels, readAgentSpec, runStep, type AgentSpec, type StepState } from './agents';
-import { DEFAULTS, Semaphore, count } from './limits';
+import { DEFAULTS, LEGACY, Semaphore, count } from './limits';
+import { hostOf, routesOf } from '../limits/attached';
+import type { RunControls, RunWait, WorkflowRun } from '../client/workflows';
 import { branchCommit, codeFingerprint, createWorktree, finishWorktree, repoInfo, shq, syncthingMarkerAbove, withDetached, worktreePath, type Worktree } from './worktrees';
 import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
@@ -37,12 +40,27 @@ import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { grantsOf } from '../security/grants';
 import { egressEnv } from '../session/egress';
+import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
+import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
 import type { BrowserManager } from '../browser/manager';
 import { outputsDir } from '../files/share';
 import { ledgerFence, ledgerId, mergeLedger } from './ledger';
 
 const log = logger('workflow-run');
+
+/** path is root or under it, in the device's path module; git for Windows prints C:/x for C:\x, and another drive is never under root. */
+function within(root: string, path: string): boolean {
+  const P = pathFor(root);
+  const rel = P.relative(root, path);
+  return !rel.startsWith('..') && !P.isAbsolute(rel);
+}
+
+/** cwd's place in a checkout at path of the repository at root; the checkout itself when cwd is outside root. */
+function inCheckout(root: string, cwd: string, path: string): string {
+  const rel = pathFor(root).relative(root, cwd);
+  return rel && within(root, cwd) ? pathFor(path).join(path, rel) : path;
+}
 
 export interface RunStartOptions {
   /** Answers from an earlier attempt, by key#occurrence. */
@@ -123,8 +141,7 @@ export class LiveRun {
     opts: RunStartOptions = {},
   ) {
     this.cache = opts.cache ?? new Map();
-    const cfg = svc.engine.config.get().workflows ?? {};
-    this.semaphore = new Semaphore(Math.min(DEFAULTS.maxConcurrency, Math.max(1, cfg.concurrency ?? DEFAULTS.concurrency)));
+    this.semaphore = new Semaphore(this.runLimit());
     this.done = new Promise((r) => (this.resolveDone = r));
     this.logN = svc.store.logCount(row.id);
   }
@@ -135,6 +152,23 @@ export class LiveRun {
 
   get id(): string {
     return this.row.id;
+  }
+
+  /**
+   * Live agents at once in this run (#419): the run's own "At once", else
+   * workflows.concurrency, else no cap. With workflows.adaptive false the
+   * fixed cap of 0.4.116 (default 8, at most 16).
+   */
+  runLimit(): number {
+    if (!this.svc.adaptive()) return Math.max(1, this.svc.legacyLimit('concurrency'));
+    const own = (this.row.meta as { concurrency?: unknown } | undefined)?.concurrency;
+    const v = typeof own === 'number' && own >= 1 ? own : this.svc.engine.config.get().workflows?.concurrency;
+    return v && v >= 1 ? Math.min(v, DEFAULTS.maxConcurrency) : Number.MAX_SAFE_INTEGER;
+  }
+
+  /** Config or the run's own setting changed: the run cap follows at once. */
+  resizeRun(): void {
+    this.semaphore.setLimit(this.runLimit());
   }
 
   private get maxAgents(): number {
@@ -180,7 +214,66 @@ export class LiveRun {
   }
 
   emitRun(): void {
-    this.engine.bus.emit({ type: 'workflow.run', run: runDto(this.row, [...this.calls.values()]) });
+    this.engine.bus.emit({ type: 'workflow.run', run: this.dto() });
+  }
+
+  /** The run as the clients see it, with its calls waiting on a route now (#419). */
+  dto(): WorkflowRun {
+    const dto = runDto(this.row, [...this.calls.values()]);
+    const waits = this.waitsNow();
+    return waits.length ? { ...dto, waits } : dto;
+  }
+
+  /** Calls waiting on a route gate (session/stream.ts onWait), by seq. */
+  private routeWaits = new Map<number, { key: string; label: string }>();
+  private waitTicker?: ReturnType<typeof setInterval>;
+
+  /** A call's model request waits on a route: the run view says where and how far back, every 2 s while it waits. */
+  noteRouteWait(seq: number, key: string, label: string): void {
+    this.routeWaits.set(seq, { key, label });
+    if (!this.waitTicker) {
+      this.waitTicker = setInterval(() => (this.routeWaits.size ? this.emitRun() : this.stopWaitTicker()), 2000);
+      (this.waitTicker as { unref?: () => void }).unref?.();
+    }
+    this.emitRun();
+  }
+
+  /** The request got its slot, or gave up. */
+  clearRouteWait(seq: number): void {
+    if (this.routeWaits.delete(seq)) this.emitRun();
+  }
+
+  private stopWaitTicker(): void {
+    if (this.waitTicker) clearInterval(this.waitTicker);
+    this.waitTicker = undefined;
+  }
+
+  private waitsNow(): RunWait[] {
+    const gates = routesOf(this.engine);
+    const now = Date.now();
+    const out: RunWait[] = [];
+    for (const [seq, w] of this.routeWaits) {
+      const r = gates?.peek(w.key);
+      const ahead = r?.ahead(`${this.row.id}#${seq}`);
+      if (!r || ahead === undefined) continue; // granted or gone: the next clear drops it
+      out.push({ seq, route: w.key, label: r.label || w.label, ahead, ...(r.pauseUntil > now ? { pauseMs: r.pauseUntil - now } : {}) });
+    }
+    return out.sort((a, b) => a.seq - b.seq);
+  }
+
+  /** The owner changed this run's controls in the run view (#419): kept in its meta, live at once. */
+  setControls(c: RunControls): void {
+    const meta: Record<string, unknown> = { ...(this.row.meta ?? {}) };
+    for (const k of ['overflow', 'priority', 'concurrency'] as const) {
+      if (!(k in c)) continue;
+      const v = c[k];
+      if (v === undefined || v === null) delete meta[k];
+      else meta[k] = v;
+    }
+    this.row = { ...this.row, meta: meta as RunRow['meta'] };
+    this.svc.store.updateRun(this.row);
+    this.resizeRun();
+    this.emitRun();
   }
 
   private emitCall(c: CallRow): void {
@@ -418,7 +511,10 @@ export class LiveRun {
     const spec = readAgentSpec(prompt, rawOpts);
     if (this.agentCount >= this.maxAgents) throw new Error(`Workflow agent() call cap reached (${this.maxAgents} agents in this run)`);
     // a relative or ~ folder is the run's, on its device
-    if (spec.conclave?.cwd) spec.conclave.cwd = posix.normalize(this.machineFor(spec).resolve(spec.conclave.cwd, this.row.cwd));
+    if (spec.conclave?.cwd) {
+      const abs = this.machineFor(spec).resolve(spec.conclave.cwd, this.row.cwd);
+      spec.conclave.cwd = pathFor(abs).normalize(abs);
+    }
     if (this.row.scoped && spec.conclave) await this.scopeOf(spec.conclave);
     if (this.overBudget()) {
       this.budgetHit = true;
@@ -526,13 +622,13 @@ export class LiveRun {
     const repo = await repoInfo(machine, this.row.cwd);
     if (!repo) throw new Error(`${this.row.cwd} is not a git repository`);
     const home = (await this.engine.machineHome(machine)) ?? '/tmp';
-    const path = posix.join(posix.dirname(worktreePath(home, repo.root, this.id, seq)), `${this.id}-view-${seq}`);
-    if (await syncthingMarkerAbove(machine, posix.dirname(path))) throw new Error('refusing to check out under a Syncthing folder');
+    const P = pathFor(home);
+    const path = P.join(P.dirname(worktreePath(home, repo.root, this.id, seq)), `${this.id}-view-${seq}`);
+    if (await syncthingMarkerAbove(machine, P.dirname(path))) throw new Error('refusing to check out under a Syncthing folder');
     await machine.exec(`git worktree remove --force ${shq(path)} 2>/dev/null; git worktree add --detach ${shq(path)} ${shq(call.worktreeCommit)}`, { cwd: repo.root, timeoutMs: 120_000 });
     if (!(await machine.stat(path))) throw new Error(`could not check out ${call.worktreeCommit}`);
     this.views.set(seq, path);
-    const rel = posix.relative(repo.root, this.row.cwd);
-    return rel && !rel.startsWith('..') ? posix.join(path, rel) : path;
+    return inCheckout(repo.root, this.row.cwd, path);
   }
 
   private async diffOf(seq: number): Promise<string> {
@@ -584,18 +680,35 @@ export class LiveRun {
     const releases: Array<() => void> = [];
     let worktree: Worktree | undefined;
     let wtRelease: (() => void) | undefined;
+    const queuedAt = Date.now();
     try {
       await this.gate(callController.signal);
-      // caps: per run, across the hub, per provider; each logs once when it makes a call wait
-      if (this.semaphore.full) this.logCap('run', `concurrency cap: ${this.semaphore.inUse} calls in flight, more wait (workflows.concurrency)`);
-      releases.push(await this.semaphore.acquire(callController.signal));
+      // caps: per run (only when set), live agents across the hub; each logs once when it makes a call wait
+      const adaptive = this.svc.adaptive();
       const hub = this.svc.hubSemaphore;
-      if (hub.full) this.logCap('hub', `hub cap: ${this.engine.config.get().workflows?.hubMax ?? DEFAULTS.hubMax} workflow calls in flight across the hub, more wait (workflows.hubMax)`);
-      releases.push(await hub.acquire(callController.signal));
-      const provider = this.providerOf(spec);
-      const ps = this.svc.providerSemaphores.get(provider);
-      if (ps.full) this.logCap(`provider:${provider}`, `provider cap: ${provider} has the most calls in flight it may have, more wait (workflows.perProvider)`);
-      releases.push(await ps.acquire(callController.signal));
+      const takeSlots = async () => {
+        if (this.semaphore.full) this.logCap('run', `concurrency cap: ${this.semaphore.inUse} calls in flight, more wait (workflows.concurrency)`);
+        const run = await this.semaphore.acquire(callController.signal);
+        if (hub.full) this.logCap('hub', `hub cap: ${this.svc.hubLimit()} workflow calls in flight across the hub, more wait (workflows.hubMax)`);
+        try {
+          return [run, await hub.acquire(callController.signal)];
+        } catch (err) {
+          run();
+          throw err;
+        }
+      };
+      let slots = await takeSlots();
+      releases.push(() => slots.forEach((r) => r()));
+      if (adaptive) {
+        // the hub's CPU and memory (limits/host.ts): a new agent waits while the hub is busy; requests are gated per route in stream.ts
+        await hostOf(this.engine)?.admit(this.unattended() ? 3 : 2, callController.signal, (words) => this.logCap('host', words));
+      } else {
+        // workflows.adaptive false: the fixed per-provider cap of 0.4.116
+        const provider = this.providerOf(spec);
+        const ps = this.svc.providerSemaphores.get(provider);
+        if (ps.full) this.logCap(`provider:${provider}`, `provider cap: ${provider} has the most calls in flight it may have, more wait (workflows.perProvider)`);
+        releases.push(await ps.acquire(callController.signal));
+      }
       await this.gate(callController.signal);
 
       let device = spec.conclave?.device ?? this.row.device;
@@ -616,8 +729,7 @@ export class LiveRun {
           else this.log(`worktreeFrom ${from}: that call kept no commit; starting from HEAD`);
         }
         worktree = await createWorktree(machine, { home, root: repo.root, base, runId: this.id, seq: c.seq });
-        const rel = posix.relative(repo.root, cwd);
-        cwd = rel && !rel.startsWith('..') ? posix.join(worktree.path, rel) : worktree.path;
+        cwd = inCheckout(repo.root, cwd, worktree.path);
         this.saveCall({ ...this.calls.get(c.seq)!, worktreePath: worktree.path, worktreeBranch: worktree.branch, worktreeBase: base, worktreeState: 'live' });
         const fromScript = spec.conclave?.worktreeSetup;
         const setup = fromScript ?? (await this.svc.worktreeSetup(machine, repo.root));
@@ -659,10 +771,17 @@ export class LiveRun {
           ...(continueChild ? { continueChild, ...(resumeOnly ? { resumeOnly } : {}) } : {}),
           ...(this.row.meta?.permissions ? { rules: this.row.meta.permissions } : {}),
           failedHarnesses: this.failedHarnesses,
+          ...(typeof this.row.meta?.overflow === 'boolean' ? { overflow: this.row.meta.overflow } : {}),
         });
+        if (out.overflow && !continueChild) this.log(`${c.label ?? `agent ${c.seq}`}: ${out.overflow.fromLabel ?? out.overflow.from} ${out.overflow.reason}; runs on ${out.overflow.to} (same tier)`);
         for (const n of out.notes) this.logCap(`note:${n}`, n);
         const child = out.childSessionId ? this.engine.getSession(out.childSessionId) : undefined;
-        const cur = { ...this.calls.get(c.seq)!, ...(out.childSessionId ? { childSessionId: out.childSessionId } : {}) };
+        const cur: CallRow = { ...this.calls.get(c.seq)!, ...(out.childSessionId ? { childSessionId: out.childSessionId } : {}) };
+        // #419: what the call asked for, where it came from, and the family it moved to; kept from the first attempt
+        if (out.askedModel && !cur.askedModel) cur.askedModel = out.askedModel;
+        if (out.modelSource && !cur.modelSource) cur.modelSource = out.modelSource;
+        if (out.overflow && !cur.overflow) cur.overflow = out.overflow;
+        if (cur.queueMs === undefined && cur.startedAt) cur.queueMs = Math.max(0, cur.startedAt - queuedAt);
         if (child) {
           cur.inputTokens = child.stats.inputTokens;
           cur.outputTokens = child.stats.outputTokens;
@@ -681,8 +800,14 @@ export class LiveRun {
           // a usage limit: the call waits for the reset, the run shows waiting_reset
           this.saveCall({ ...cur, state: 'parked', error: `usage limit; runs again at ${new Date(out.parkedUntil).toISOString()}` });
           this.svc.parkRun(this, out.parkedUntil);
+          // a parked call holds no run or hub slot while it waits (#419): the run's other calls go on
+          if (adaptive) slots.forEach((r) => r());
           await new Promise<void>((resolve) => this.parkWaiters.set(c.seq, resolve));
           this.parkWaiters.delete(c.seq);
+          if (adaptive) {
+            slots = [];
+            if (!this.controller.signal.aborted && !this.skipped.has(c.seq)) slots = await takeSlots();
+          }
           if (!this.parkWaiters.size && (this.row.status === 'waiting_reset')) this.setStatus(this.paused ? 'paused' : 'running', { resumeAt: undefined });
           if (this.skipped.has(c.seq)) {
             this.saveCall({ ...this.calls.get(c.seq)!, state: 'skipped', error: this.skipped.get(c.seq) ?? SKIPPED_BY_OWNER, finishedAt: Date.now() });
@@ -802,8 +927,9 @@ export class LiveRun {
       } else {
         // a finding cites a file of the project: inside the repository (or the run folder outside git), at most 5 MB
         const root = repo?.root ?? this.row.cwd;
-        const candidates = file.startsWith('/') ? [posix.normalize(file)] : [...new Set([posix.join(this.row.cwd, file), posix.join(root, file)])];
-        const inside = candidates.filter((c) => c === root || c.startsWith(root.endsWith('/') ? root : `${root}/`));
+        const P = pathFor(root);
+        const candidates = P.isAbsolute(file) ? [P.normalize(file)] : [...new Set([P.join(this.row.cwd, file), P.join(root, file)])];
+        const inside = candidates.filter((c) => within(root, c));
         if (!inside.length) return { ok: false, reason: `the file is outside ${root}` };
         let found: string | undefined;
         for (const c of inside) {
@@ -880,16 +1006,22 @@ export class LiveRun {
     return v?.permissionDecision === 'ask' ? (v.reason ?? 'Scope guard') : undefined;
   }
 
-  private async execOn(command: string, opts: { cwd?: string; timeoutMs?: number; worktree?: number }, signal: AbortSignal): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  private async execOn(command: string, opts: { cwd?: string; timeoutMs?: number; worktree?: number; modelKey?: boolean }, signal: AbortSignal): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
     const machine = this.machineFor();
     const timeoutMs = Math.min(Math.max(1000, opts.timeoutMs ?? 10 * 60_000), 60 * 60_000);
     const run = async (cwd: string) => {
       await this.permitExec(command, cwd, signal);
       // a Security mode run's commands (the validator's oracle) go out through the hunt's egress gateway (session/egress.ts)
       const session = this.sessionOf();
-      const env = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      const egress = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      // a job key only for a script that asks for one: lib.exec(cmd, { modelKey: true })
+      const keyEnv = opts.modelKey ? this.jobKeyEnv(machine.id) : undefined;
+      const env = egress || keyEnv ? { ...keyEnv, ...egress } : undefined;
       const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}) });
-      return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut };
+      // an echoed key never reaches the script, the journal or the transcript
+      const secret = keyEnv?.OPENAI_API_KEY;
+      const hide = (s: string) => (secret ? s.split(secret).join('cgw_[redacted]') : s);
+      return { exitCode: r.exitCode, stdout: hide(r.stdout), stderr: hide(r.stderr), timedOut: r.timedOut };
     };
     if (opts.worktree !== undefined) {
       const call = this.calls.get(opts.worktree);
@@ -897,14 +1029,40 @@ export class LiveRun {
       const repo = await repoInfo(machine, this.row.cwd);
       if (!repo) throw new Error('not a git repository');
       const home = (await this.engine.machineHome(machine)) ?? '/tmp';
-      return withDetached(machine, { home, root: repo.root, commit: call.worktreeCommit, tag: `${this.id}-${opts.worktree}-${sha256(command).slice(0, 8)}` }, (path) => {
-        const rel = posix.relative(repo.root, this.row.cwd);
-        return run(rel && !rel.startsWith('..') ? posix.join(path, rel) : path);
-      });
+      return withDetached(machine, { home, root: repo.root, commit: call.worktreeCommit, tag: `${this.id}-${opts.worktree}-${sha256(command).slice(0, 8)}` }, (path) => run(inCheckout(repo.root, this.row.cwd, path)));
     }
     // through machine.resolve, as agent cwds are: ~ expands, relative paths join the run's folder
-    const cwd = opts.cwd ? posix.normalize(machine.resolve(opts.cwd, this.row.cwd)) : this.row.cwd;
+    const abs = opts.cwd ? machine.resolve(opts.cwd, this.row.cwd) : undefined;
+    const cwd = abs ? pathFor(abs).normalize(abs) : this.row.cwd;
     return run(cwd);
+  }
+
+  private jobKey?: Record<string, string>;
+
+  /**
+   * A lib.exec script on the hub gets a job key (gateway/jobKeys.ts) for the
+   * run's model, so a script that calls a model (curl, an SDK, opencode run)
+   * goes through the gateway on the run's plan. Minted once per run, revoked
+   * when the run ends. Owner runs on the hub only: a job key is loopback-only.
+   */
+  private jobKeyEnv(machineId: string): Record<string, string> | undefined {
+    if (machineId !== 'local' || this.svc.runAccount(this.row) !== OWNER_ID) return undefined;
+    if (this.jobKey) return this.jobKey;
+    const ref = this.sessionOf()?.model ?? this.engine.config.get().defaultModel;
+    const slash = ref?.indexOf('/') ?? -1;
+    if (!ref || slash < 1) return undefined;
+    const provider = ref.slice(0, slash);
+    const { key, id } = mintJobKey(this.engine.repos, { jobId: this.id, name: `workflow ${this.row.name}`, models: [ref] });
+    this.log(`job key ${id} for ${ref}, revoked when the run ends`);
+    const hub = `http://127.0.0.1:${this.engine.config.get().server.port}`;
+    this.jobKey = {
+      CONCLAVE_MODEL: ref.slice(slash + 1),
+      OPENAI_BASE_URL: `${hub}/gw/p/${provider}/v1`,
+      OPENAI_API_KEY: key,
+      ANTHROPIC_BASE_URL: `${hub}/gw/p/${provider}`,
+      ANTHROPIC_API_KEY: key,
+    };
+    return this.jobKey;
   }
 
   private async fingerprintFor(worktree: number | undefined, cwd: string): Promise<string> {
@@ -987,11 +1145,13 @@ export class LiveRun {
   /** lib.ledger's folder: absolute on the run's device, the run folder by default; a scoped run stays in its repository. */
   private async ledgerFolder(project: unknown): Promise<string> {
     const machine = this.machineFor();
-    const resolved = posix.normalize(machine.resolve(typeof project === 'string' && project.trim() ? project : '.', this.row.cwd));
-    const folder = resolved.length > 1 ? resolved.replace(/\/+$/, '') : resolved;
+    const abs = machine.resolve(typeof project === 'string' && project.trim() ? project : '.', this.row.cwd);
+    const P = pathFor(abs);
+    const resolved = P.normalize(abs);
+    const folder = resolved.length > P.parse(resolved).root.length ? resolved.replace(P === win32 ? /[\\/]+$/ : /\/+$/, '') : resolved;
     if (this.row.scoped) {
       const root = (await repoInfo(machine, this.row.cwd).catch(() => undefined))?.root ?? this.row.cwd;
-      if (folder !== root && !folder.startsWith(root.endsWith('/') ? root : `${root}/`)) throw new Error(`this workflow came from an agent or a repository, so its ledger stays in ${root}; ${folder} is outside it`);
+      if (!within(root, folder)) throw new Error(`this workflow came from an agent or a repository, so its ledger stays in ${root}; ${folder} is outside it`);
     }
     return folder;
   }
@@ -1039,7 +1199,8 @@ export class LiveRun {
    */
   private async readScope(file: string, hosts: string[]): Promise<{ ok: true; file: string; scope: ReturnType<typeof parseScope>; expired: boolean; hosts: Record<string, string> } | { ok: false; file: string; error: string }> {
     const machine = this.machineFor();
-    const path = posix.normalize(machine.resolve(file, this.row.cwd));
+    const abs = machine.resolve(file, this.row.cwd);
+    const path = pathFor(abs).normalize(abs);
     let text: string;
     try {
       if (!(await machine.stat(path))) return { ok: false, file: path, error: `${path} does not exist` };
@@ -1166,14 +1327,15 @@ export class LiveRun {
       },
       checkCitation: (p: unknown) => this.checkCitation((p ?? {}) as Record<string, unknown>),
       exec: (p: unknown) => {
-        const o = (p ?? {}) as { command?: unknown; cwd?: unknown; timeoutMs?: unknown; worktree?: unknown; at?: unknown };
+        const o = (p ?? {}) as { command?: unknown; cwd?: unknown; timeoutMs?: unknown; worktree?: unknown; at?: unknown; modelKey?: unknown };
         const command = typeof o.command === 'string' ? o.command : '';
         if (!command.trim()) throw new Error('lib.exec needs a command');
         this.countCheck();
         const worktree = typeof o.worktree === 'number' ? o.worktree : undefined;
         const cwd = typeof o.cwd === 'string' ? o.cwd : undefined;
+        const modelKey = o.modelKey === true;
         return this.fingerprintFor(worktree, this.row.cwd).then((fp) =>
-          this.hostCall('check', `exec: ${oneLine(command, 80)}`, { command, cwd, worktree, fp }, parentSeq, (signal) => this.execOn(command, { cwd, timeoutMs: typeof o.timeoutMs === 'number' ? o.timeoutMs : undefined, worktree }, signal), readAt(o.at)),
+          this.hostCall('check', `exec: ${oneLine(command, 80)}`, { command, cwd, worktree, fp, ...(modelKey ? { modelKey } : {}) }, parentSeq, (signal) => this.execOn(command, { cwd, timeoutMs: typeof o.timeoutMs === 'number' ? o.timeoutMs : undefined, worktree, modelKey }, signal), readAt(o.at)),
         );
       },
       runCheck: (p: unknown) => {
@@ -1352,6 +1514,10 @@ export class LiveRun {
       }
     } finally {
       if (this.ticker) clearInterval(this.ticker);
+      if (this.jobKey) revokeJobKeys(this.engine.repos, this.id);
+      this.jobKey = undefined;
+      this.stopWaitTicker();
+      this.routeWaits.clear();
       await this.removeViews().catch(() => {});
     }
     if (this.svc.closed) {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -55,17 +56,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.app.data.Attachments
 import dev.conclave.app.ui.chat.rememberVoiceInput
+import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.ModelPickerSheet
 import dev.conclave.app.ui.common.errorText
+import dev.conclave.app.ui.common.rememberNow
+import dev.conclave.app.ui.usage.LimitCard
+import dev.conclave.app.ui.usage.TickGauge
+import dev.conclave.app.ui.usage.limitColor
+import dev.conclave.app.ui.usage.limitOf
 import dev.conclave.app.ui.motion.SendStopButton
 import dev.conclave.app.ui.motion.rim
 import dev.conclave.app.ui.theme.Conclave
@@ -74,7 +84,10 @@ import dev.conclave.client.logic.Attach
 import dev.conclave.client.logic.ComposerText
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Effort
+import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.EffortFollow
+import dev.conclave.client.logic.ModelRefs
+import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.CommandDef
@@ -114,7 +127,7 @@ class ComposerModel(
     val cyberChoices: List<String?> = emptyList(),
     val cyberValue: String? = null,
     val onCyber: (String?) -> Unit = {},
-    /** Same model for all work (chat.sameModel): hand-offs run on this model. The switch shows only with [onSameModel] (a session that exists). */
+    /** Same model for all work (chat.sameModel): hand-offs run on this model. The switch (model picker and Options) shows only with [onSameModel]; a new conversation holds it for its create call. */
     val sameModel: Boolean = false,
     val onSameModel: ((Boolean) -> Unit)? = null,
     /** Security mode (chat.security). The switch shows only with [onSecurity]. */
@@ -136,6 +149,8 @@ class ComposerModel(
     val commands: List<CommandDef> = emptyList(),
     /** A quiet line under the box ("Starting the session"). */
     val note: String? = null,
+    /** Other models this conversation's work runs on: its subagents, Delegate jobs and workflow agents (child sessions). Their families join the limits chip. */
+    val planModels: List<String> = emptyList(),
 )
 
 /**
@@ -174,13 +189,13 @@ fun ChatComposer(
     // what is attached now, for files read after the pick (the list grows as each one lands)
     val attached = rememberUpdatedState(m.attachments)
     /** Any number: each that fits under what the hub reads in one message (Attach.refusal) is read. */
-    fun add(uris: List<Uri>) {
+    fun add(uris: List<Uri>, typeHint: String? = null) {
         if (uris.isEmpty()) return
         scope.launch {
             var have = attached.value
             for (i in uris.indices) {
                 try {
-                    val a = Attachments.fromUri(context, uris[i])
+                    val a = Attachments.fromUri(context, uris[i], typeHint)
                     val why = Attach.refusal(have, a)
                     if (why != null) {
                         onError(why)
@@ -276,16 +291,19 @@ fun ChatComposer(
                     // a picture pasted or sent by the keyboard joins like one from Photos; text pastes as text
                     .contentReceiver { content ->
                         val pictures = mutableListOf<Uri>()
+                        val desc = content.clipMetadata.clipDescription
+                        val clipTypes = (0 until desc.mimeTypeCount).map { desc.getMimeType(it) }
                         val rest = content.consume { item ->
                             val uri: Uri? = item.uri
-                            if (uri != null && Attach.isPastedImage(context.contentResolver.getType(uri))) {
+                            if (uri != null && Attach.isPastedImage(context.contentResolver.getType(uri), clipTypes)) {
                                 pictures += uri
                                 true
                             } else {
                                 false
                             }
                         }
-                        add(pictures)
+                        // a provider with no type for its picture: the clip's picture type reads it as one
+                        add(pictures, clipTypes.firstOrNull { Attach.isPastedImage(it) })
                         rest
                     },
                 decorator = TextFieldDecorator { inner ->
@@ -315,6 +333,7 @@ fun ChatComposer(
         QuietRow(
             left = m.left,
             right = {
+                PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
                 QuietChip(
                     Effort.words(m.model, m.effortValue, m.effort, m.follow),
                     onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
@@ -361,11 +380,22 @@ fun ChatComposer(
             }
         }
     }
+    val me by LocalAppContainer.current.hub.me.collectAsStateWithLifecycle()
     if (picking) {
         // the Effort row on top, one line: the levels this model has; a model without Effort shows none.
-        // Cyber access, Same model and Security are in Options now (design review #7)
+        // under it "Use this model for all subagents" (web ComposerParts.tsx SameModelRow); Cyber access and Security are in Options (design review #7)
         val e = m.effort?.takeIf { Effort.choices(it).isNotEmpty() }
-        val header: (@Composable () -> Unit)? = if (e != null) ({ EffortPicker(e, m.effortValue, m.follow, m.onEffort) }) else null
+        val same = m.onSameModel
+        val header: (@Composable () -> Unit)? = if (e != null || same != null) ({
+            Column {
+                if (e != null) EffortPicker(e, m.effortValue, m.follow, m.onEffort)
+                if (same != null) {
+                    val refused = groups.firstNotNullOfOrNull { g -> g.models.firstOrNull { it.ref == m.model } }?.unavailable
+                    val why = SessionModes.sameModelRefusal(me?.role == "member", refused, m.sameModel, ModelRefs.displayName(m.model))
+                    SwitchRow("Use this model for all subagents", why ?: "Same model for all work", m.sameModel, why == null, same)
+                }
+            }
+        }) else null
         ModelPickerSheet(
             title = if (e != null) "Model and effort" else "Model",
             groups = groups,
@@ -380,6 +410,80 @@ fun ChatComposer(
     }
     val use = m.context
     if (contextOpen && use != null) ContextSheet(use, onUsage = m.onUsage, onDismiss = { contextOpen = false })
+}
+
+/**
+ * The chat's limits (#418 owner addendum), left of the model: a 6-tick meter
+ * and "5h 42%" for each model family the conversation uses (its model, child
+ * sessions, the fallback). On a phone only the tightest shows, with "+N".
+ * Warn from config ui.limitWarn, fault from 90%, or warn when the forecast
+ * says it fills before it resets. Hidden when no window is known. A tap opens
+ * every family with its accounts' limit cards.
+ */
+@Composable
+private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boolean) {
+    val c = Conclave.colors
+    val hub = LocalAppContainer.current.hub
+    val status by hub.accounts.collectAsStateWithLifecycle()
+    val limits by hub.limits.collectAsStateWithLifecycle()
+    val warn by hub.limitWarn.collectAsStateWithLifecycle()
+    val now by rememberNow(30_000)
+    var open by remember { mutableStateOf(false) }
+    val s = status ?: return
+    val families = remember(models, s) { Limits.chatFamilies(models, s) }
+    val shown = families.mapNotNull { f -> Limits.familyTightest(f, limits)?.let { f to it } }
+    if (shown.isEmpty()) return
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val chips = if (wide) shown else listOf(shown.maxBy { it.second.used })
+    val more = shown.size - chips.size
+    val about = shown.joinToString(", ") { (f, t) -> "${f.name} ${Limits.chipWords(t)} used" }
+    Row(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClickLabel = "Show limits", role = Role.Button) { open = true }
+            .semantics { contentDescription = "Limits: $about" }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        chips.forEachIndexed { i, (_, t) ->
+            if (i > 0) Spacer(Modifier.width(8.dp))
+            val soon = Limits.windowPace(t.window, now).fullAt != null
+            val ink = when {
+                t.used >= 90 -> c.fault
+                t.used >= warn || soon -> c.warn
+                else -> c.fg3
+            }
+            TickGauge(t.used, null, 6, limitColor(t.used, warn = warn), Modifier.width(18.dp).height(8.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(Limits.chipWords(t), style = ConclaveType.meta, color = ink, maxLines = 1)
+        }
+        if (more > 0) Text(" +$more", style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+    }
+    if (open) {
+        OptionsSheet("Limits", onDismiss = { open = false }) {
+            families.forEach { f ->
+                Text(f.name, style = ConclaveType.rowTitle, color = c.fg, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp))
+                f.accounts.forEach { fa ->
+                    val role = when (fa.role) {
+                        Limits.Role.MAIN -> "This conversation's model"
+                        Limits.Role.AGENT -> "Subagents and jobs"
+                        Limits.Role.NEXT -> "If this runs out"
+                    }
+                    Text(role, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+                    val route = s.now.firstOrNull { it.vendor == fa.account.vendor }
+                    LimitCard(limitOf(fa.account, limits), fa.account, next = route?.account == fa.account.id, skipped = route?.skipped?.firstOrNull { it.account == fa.account.id }?.reason)
+                }
+            }
+            if (onUsage != null) {
+                HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 8.dp))
+                OptionRow("All limits", null, onClick = {
+                    open = false
+                    onUsage()
+                })
+            }
+        }
+    }
 }
 
 /** A row of the "+" sheet: an icon and a word. */

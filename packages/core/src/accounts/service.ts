@@ -23,7 +23,7 @@
  * The cliproxy manager (server/src/cliproxy) feeds it the credentials,
  * their windows, cooldowns and models (setCliproxy).
  */
-import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, StarterDto } from '../client/accounts';
+import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
 import type { ConfigStore } from '../config';
 import type { AccountBudget, AccountConfig, AccountRoute, AccountStarter, ProviderConfig } from '../config/schema';
 import type { Repos } from '../storage/repos';
@@ -46,6 +46,8 @@ export interface CliproxyCredentialFacts {
   authIndex?: string;
   /** claude, codex, antigravity... */
   provider: string;
+  /** Installed plugin metadata, when the management API supplies it. */
+  pluginVersion?: string;
   email?: string;
   label?: string;
   /** "Max 20x", "Pro", from the plan's profile endpoint. */
@@ -55,6 +57,8 @@ export interface CliproxyCredentialFacts {
   disabled: boolean;
   /** Signed out or failing, in words. */
   error?: string;
+  /** Model discovery failed; this does not block requests. */
+  modelError?: string;
   /** Merged from the last response's signals and the usage endpoint. */
   windows: LimitWindow[];
   cooldowns: Array<{ model?: string; reason: string; until: number }>;
@@ -64,7 +68,11 @@ export interface CliproxyCredentialFacts {
   notOn?: string[];
   /** A ChatGPT plan approved for Daybreak: the programs whose alias its own model list has. */
   daybreak?: CyberProgram[];
+  /** Daybreak failed on it for want of the account's hardware key (cliproxy manager markHardwareKey): skipped until it is signed in again. */
+  hardwareKey?: boolean;
   observedAt?: number;
+  /** Saved limit resets (accounts/resets.ts). */
+  resets?: ResetsDto;
 }
 
 export interface CliproxyFacts {
@@ -116,6 +124,7 @@ export class AccountsService {
   private sticky = new Map<string, { account: string; at: number }>();
   private hitListeners = new Set<(vendor: string) => void>();
   private refusalListeners = new Set<(provider: string, model: string, reason: string, account?: string) => void>();
+  private keyListeners = new Set<(account: string) => void>();
   private changeListeners = new Set<() => void>();
   private lastEvent = '';
   private lastLimits = new Map<string, string>();
@@ -125,7 +134,7 @@ export class AccountsService {
   /** The window starter's view of a plan (accounts/starter.ts), when one runs. */
   private starterView?: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void };
   /** Reads one account again now (the cliproxy manager). */
-  private reader?: (id: string, opts: { usage?: boolean; clearCooldown?: boolean }) => Promise<void>;
+  private reader?: (id: string, opts: { usage?: boolean }) => Promise<void>;
 
   constructor(private readonly deps: AccountsDeps) {
     // header windows of API accounts survive a restart
@@ -371,8 +380,10 @@ export class AccountsService {
       ...(v.until ? { until: v.until } : {}),
       windows: view.windows,
       models: this.models(a).map((m) => ({ ...m, vendor: vendorOfModel(m.id) })),
+      ...(f?.modelError ? { modelError: f.modelError } : {}),
       ...(f?.prefix ? { prefix: f.prefix } : {}),
       ...(a.cfg.refusal ? { refusal: true } : {}),
+      ...(f?.hardwareKey ? { hardwareKey: true } : {}),
       ...(f?.priority !== undefined ? { priority: f.priority } : {}),
       ...(b ? { budget: { usd: b.usd, period: b.period, resetDay: b.resetDay, resetHour: b.resetHour, tz: b.tz, warnAt: b.warnAt, hardStop: b.hardStop, spentUsd: Math.round(b.spentUsd * 1e4) / 1e4, periodStart: b.span.start, periodEnd: b.span.end } as AccountDto['budget'] } : {}),
       ...(f?.cooldowns?.length ? { cooldowns: f.cooldowns.filter((c) => c.until > now) } : {}),
@@ -381,6 +392,7 @@ export class AccountsService {
       // kept until the owner removes it: a CLIProxyAPI restart or a gap in its list must not lose the order
       ...(a.saved && a.cfg.kind === 'subscription' && !f && this.cliproxy?.management ? { gone: true } : {}),
       ...(starter ? { starter } : {}),
+      ...(f?.resets ? { resets: f.resets } : {}),
     };
   }
 
@@ -421,7 +433,7 @@ export class AccountsService {
   }
 
   /** The cliproxy manager reads one account again on request (the window starter, around a reset). */
-  setReader(fn: ((id: string, opts: { usage?: boolean; clearCooldown?: boolean }) => Promise<void>) | undefined): void {
+  setReader(fn: ((id: string, opts: { usage?: boolean }) => Promise<void>) | undefined): void {
     this.reader = fn;
   }
 
@@ -610,6 +622,23 @@ export class AccountsService {
     return this.accts().find((a) => a.cfg.id === id)?.cfg.vendor;
   }
 
+  /** A gateway wire's vendor only when every account it can reach has that vendor; order and cooldowns are not proof. */
+  wireVendor(provider: string, model: string): string | undefined {
+    if (provider !== this.gateway) return undefined;
+    const prefix = splitAccount(model).account;
+    const vendor = vendorOfModel(model);
+    const candidates = this.accts().filter((a) => a.cfg.kind === 'subscription' && a.provider === provider && (
+      prefix ? a.facts?.prefix === prefix : !a.facts?.models || (a.cfg.vendor === vendor ? reaches({ models: a.facts.models.map((m) => m.id) }, model) : this.lists(a, model, true))
+    ));
+    const first = candidates[0]?.cfg.vendor;
+    return first && candidates.every((a) => a.cfg.vendor === first) ? first : undefined;
+  }
+
+  /** Installed gateway plugin version for request lifecycle diagnostics. */
+  pluginVersionOf(id: string): string | undefined {
+    return this.accts().find((a) => a.cfg.id === id)?.facts?.pluginVersion;
+  }
+
   /** After a provider refused a call: the next provider in the order with a usable account. */
   fallbackFor(provider: string, model: string, tried: Set<string> = new Set()): string | undefined {
     if (model.includes('/')) return undefined;
@@ -717,9 +746,28 @@ export class AccountsService {
     return full.length ? Math.max(...full.map((w) => w.resetsAt!)) : undefined;
   }
 
-  /** A per-minute limit made CLIProxyAPI cool the account down for as long as the plan's window: clear that, so the next call is tried. Nothing when no reader is set. */
-  async clearCooldown(id: string): Promise<void> {
-    await this.reader?.(id, { clearCooldown: true });
+  /**
+   * Each signed in gateway plan by credential name, for the cliproxy manager
+   * to mirror long blocks into CLIProxyAPI as disabled (one cooldown
+   * authority): until when every model it lists has a full usage window
+   * (absent when one does not, or its list is not known yet).
+   */
+  gatewayBlocks(): Map<string, number> {
+    const out = new Map<string, number>();
+    if (!this.cliproxy) return out;
+    const now = this.now();
+    for (const a of this.accts()) {
+      if (a.cfg.kind !== 'subscription' || !a.facts?.models?.length || a.provider !== this.cliproxy.provider) continue;
+      const vs = a.facts.models.map((m) => {
+        const v = this.view(a, now, m.id);
+        // only a known full 5h, weekly or monthly window parks (#313): never CLIProxyAPI's own cooldowns after short 429s, a per-minute window, or the hub's guess from a 429
+        const usage = v.windows.filter((w) => ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
+        return assess({ ...v, windows: usage, cooldowns: [], blockedUntil: undefined }, now, m.id);
+      });
+      // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error
+      if (vs.every((v) => v.state === 'limited' && v.until)) out.set(a.facts.name, Math.min(...vs.map((v) => v.until!)));
+    }
+    return out;
   }
 
   /** Forget the block the hub guessed from a 429 ("Try now"). */
@@ -794,6 +842,22 @@ export class AccountsService {
   /** Tell the listeners a plan refused this model (the id as called, prefixed for one plan). `account`: the plan the call went to, when it is known. */
   noteRefusal(provider: string, model: string, reason: string, account?: string): void {
     for (const fn of this.refusalListeners) fn(provider, model, reason, account);
+  }
+
+  /** Daybreak failed on a plan for want of its hardware key (providers/access-programs.ts): the cliproxy manager marks it. Returns the unsubscribe. */
+  onHardwareKey(fn: (account: string) => void): () => void {
+    this.keyListeners.add(fn);
+    return () => this.keyListeners.delete(fn);
+  }
+
+  /** Tell the listeners a plan's sign-in lacks the hardware key Daybreak needs. */
+  noteHardwareKey(account: string): void {
+    for (const fn of this.keyListeners) fn(account);
+  }
+
+  /** True while a plan is marked as needing a hardware-key sign-in for Daybreak. */
+  needsHardwareKey(id: string | undefined): boolean {
+    return !!id && !!this.credentialOf(id)?.hardwareKey;
   }
 
   /** The list or the order changed (the cliproxy manager writes priorities). */

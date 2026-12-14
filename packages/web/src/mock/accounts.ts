@@ -44,15 +44,23 @@ function budgetSpan(now: number): { start: number; end: number } {
 }
 
 const CLAUDE = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', vendor: 'anthropic' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', vendor: 'anthropic' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', vendor: 'anthropic' },
 ];
 const GPT = [
-  { id: 'gpt-6-astra', name: 'GPT-6 Astra' },
-  { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
-  { id: 'gpt-6-luna', name: 'GPT-6 Luna' },
+  { id: 'gpt-6-astra', name: 'GPT-6 Astra', vendor: 'openai' },
+  { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', vendor: 'openai' },
+  { id: 'gpt-6-luna', name: 'GPT-6 Luna', vendor: 'openai' },
 ];
+
+/**
+ * ?limits= for screenshots of Usage and the chat's limits (#417, #418):
+ * warn (neu at 78%), near (neu at 92%, full before its reset), blocked (no
+ * Claude plan or key can take a call), stale (read 42 min ago), two (the
+ * ChatGPT plan has room, for a chat on two families). Also in chat.ts and data.ts.
+ */
+export const LIMITS = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('limits') : null;
 
 const w = (name: string, usedPercent: number, resetsAt: number | undefined, extra: Partial<LimitWindow> = {}): LimitWindow => ({
   name,
@@ -66,6 +74,9 @@ const w = (name: string, usedPercent: number, resetsAt: number | undefined, extr
 });
 
 const ZONE = 'America/Los_Angeles';
+/** ?resets=link: the last ChatGPT reset use failed, so its row offers the ChatGPT page; ?resets=pending: it got no clear answer, so Use resends it. */
+const RESETS = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('resets') : null;
+const CLAUDE_RESETS = { how: 'link', link: 'https://claude.ai/settings/usage', note: 'Use Reset for free in Claude Settings > Usage.' } as const;
 const starterOff = (auto: string): StarterDto => ({ enabled: false, start: '07:00', end: '22:30', zone: ZONE, autoModel: auto, state: 'off' });
 
 /** Tomorrow at 07:00 local. */
@@ -84,6 +95,31 @@ function seed(now: number): AccountDto[] {
   const stopped = mode === 'stopped';
   const unnamed = typeof location !== 'undefined' && new URLSearchParams(location.search).get('prefix') === 'none';
   const on = <T extends StarterDto>(s: T): StarterDto => (mode === 'new' ? starterOff(s.autoModel ?? '') : s);
+  const list = seedList(now, span, tue, spent, stopped, unnamed, on);
+  const neu = list[1];
+  const codex = list[3];
+  if (LIMITS === 'warn') neu.windows[0] = w('5h', 78, now + 2 * H + 5 * MIN);
+  if (LIMITS === 'near') neu.windows[0] = w('5h', 92, now + 40 * MIN);
+  if (LIMITS === 'blocked') {
+    Object.assign(neu, { state: 'limited', detail: '5 hour limit reached', until: now + 2 * H + 10 * MIN });
+    neu.windows[0] = w('5h', 100, now + 2 * H + 10 * MIN);
+    Object.assign(list[2], { state: 'budget', detail: 'Budget spent', until: span.end });
+    list[2].budget!.spentUsd = 100;
+    list[2].windows[0] = w('budget', 100, span.end, { limit: 100, remaining: 0, windowMs: span.end - span.start });
+  }
+  if (LIMITS === 'two' || LIMITS === 'near') {
+    Object.assign(codex, { state: 'ready', detail: undefined, until: undefined, starter: starterOff('gpt-6-luna') });
+    codex.windows = [w('5h', 41, now + 3 * H + 12 * MIN), w('7d', 63, now + 2 * D + 9 * H)];
+  }
+  if (LIMITS === 'stale')
+    for (const a of list) {
+      if (a.observedAt) a.observedAt = now - 42 * MIN;
+      a.windows = a.windows.map((x) => ({ ...x, observedAt: now - 42 * MIN }));
+    }
+  return list;
+}
+
+function seedList(now: number, span: { start: number; end: number }, tue: number, spent: number, stopped: boolean, unnamed: boolean, on: (s: StarterDto) => StarterDto): AccountDto[] {
   return [
     {
       id: 'claude-kai@kaivalya.dev',
@@ -106,6 +142,7 @@ function seed(now: number): AccountDto[] {
       starter: stopped
         ? { ...starterOff('claude-haiku-5-5'), enabled: true, state: 'stopped', until: tomorrowSeven(now), reason: '429', lastModel: 'claude-haiku-5-5' }
         : starterOff('claude-haiku-5-5'),
+      resets: CLAUDE_RESETS,
     },
     {
       id: 'claude-kai@neu.edu',
@@ -125,6 +162,7 @@ function seed(now: number): AccountDto[] {
       observedAt: now - 2 * MIN,
       saved: true,
       starter: on({ ...starterOff('claude-haiku-5-5'), enabled: true, state: 'scheduled', nextAt: now + 3 * H + 10 * MIN + 3_000, startedAt: now - H - 50 * MIN, lastModel: 'neu/claude-haiku-5-5' }),
+      resets: CLAUDE_RESETS,
     },
     {
       id: 'api-anthropic',
@@ -160,6 +198,19 @@ function seed(now: number): AccountDto[] {
       observedAt: now - 6 * MIN,
       saved: false,
       starter: on({ ...starterOff('gpt-6-luna'), enabled: true, state: 'paused', until: now + 2 * D + 9 * H, reason: 'Weekly limit used up' }),
+      resets: {
+        how: RESETS === 'link' ? 'link' : 'api',
+        link: 'https://chatgpt.com/codex/settings/usage',
+        available: 2,
+        credits: [
+          { id: 'rlrc_mock_1', title: 'Full reset', expiresAt: now + 5 * D },
+          { id: 'rlrc_mock_2', title: 'Full reset', expiresAt: now + 19 * D },
+        ],
+        auto: true,
+        ...(RESETS === 'link' || RESETS === 'pending' ? { error: 'ChatGPT answered 500. Use it on the ChatGPT usage page.', last: { at: now - 3 * MIN, code: 'failed' } } : {}),
+        ...(RESETS === 'pending' ? { pending: true } : {}),
+        warning: 'Using a full saved reset refreshes your 5-hour and weekly Codex usage windows and changes your weekly reset date.',
+      },
     },
     { id: 'api-openai', label: 'OpenAI API key', vendor: 'openai', vendorName: 'ChatGPT', kind: 'api', provider: 'openai', plan: 'API key', enabled: true, state: 'ready', windows: [], models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }, { id: 'gpt-5.5-mini', name: 'GPT-5.5 mini' }], saved: false },
     { id: 'api-google', label: 'Gemini API key', vendor: 'gemini', vendorName: 'Gemini', kind: 'api', provider: 'google', plan: 'API key', enabled: true, state: 'ready', windows: [], models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }, { id: 'gemini-3-flash', name: 'Gemini 3 Flash' }], saved: false },
@@ -318,6 +369,21 @@ export function registerAccounts(ctx: MockCtx) {
     await sleep(500);
     if (name) a.prefix = name;
     else delete a.prefix;
+    publish();
+    return status();
+  });
+
+  // a saved ChatGPT reset: the plan's limits open and one credit goes
+  on('POST', '/api/accounts/:id/reset', async ({ params }) => {
+    const a = find(params[0]);
+    if (a.resets?.how !== 'api') fail(400, 'Conclave uses saved resets on ChatGPT plans only. Use the link for the others.');
+    await sleep(600);
+    const r = a.resets!;
+    r.credits = r.credits?.slice(1);
+    r.available = Math.max(0, (r.available ?? 1) - 1);
+    r.last = { at: Date.now(), code: 'reset' };
+    Object.assign(a, { state: 'ready', detail: undefined, until: undefined });
+    a.windows = a.windows.map((x) => ({ ...x, usedPercent: 0, resetsAt: Date.now() + (x.name === '5h' ? 5 * H : 7 * D) }));
     publish();
     return status();
   });

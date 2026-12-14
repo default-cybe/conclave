@@ -25,16 +25,23 @@
  * anywhere else the page asks for the address from the browser bar and the
  * hub posts it as redirect_url.
  */
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { setFetchGate } from '@conclave/core/providers/http.ts';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import type { CliproxyConfig, ConclaveConfig, ProviderConfig } from '@conclave/core/config/index.ts';
 import type {
+  ModelDiscovery,
+  ModelFinding,
+  ModelUpdateConfirm,
   SignInStartDto,
   SignInStatusDto,
   SubscriptionAccountDto,
   SubscriptionAccountState,
   SubscriptionModelGroupDto,
+  SubscriptionModelExtra,
+  SubscriptionModelExtras,
   SubscriptionProviderDto,
   SubscriptionsMode,
   SubscriptionsSettingsInput,
@@ -52,6 +59,8 @@ import { mapClaudeOAuthUsage, mapClaudeProfile } from '@conclave/core/usage/read
 import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
+import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
+import type { ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
 import { logger } from '@conclave/core/util/log.ts';
@@ -60,16 +69,19 @@ import { isLoopbackHost } from '../oauth/checks';
 import { PidFile, processMatches } from '../remote/pids';
 import { catchRedirect, type Catcher, type CatchOptions } from './catcher';
 import { cliproxyEnv, cliproxyFiles, ensurePrivateDirs, writeConfig, type CliproxyFiles } from './config';
+import { CpaUpdater, SwapGate, WATCH_MS } from './updater';
 import { Management, ManagementError, SUBSCRIPTION_PLUGINS, codexModels, listModels, splitPrefixed, type CodexModel, type RawCredential } from './management';
-import { RETIRED_ALIASES, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
-import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, withExtras, writeCatalog, type Catalog, type CatalogExtra } from './catalog';
+import { RETIRED_ALIASES, hardwareKeyWords, type CyberProgram } from '@conclave/core/providers/access-programs.ts';
+import { CATALOG_MS, CLAUDE_SECTION, claudeExtras, codexSection, dropCatalogs, fetchCatalog, modelTemplate, ownerCatalogExtra, readModelExtras, validateModelExtra, withExtras, writeCatalog, writeModelExtras, type Catalog, type CatalogExtra } from './catalog';
 import {
   CLIPROXY_REPO,
   PINS,
   ReleaseError,
   compareVersions,
-  dropPrevious,
   installRelease,
+  installedBinary,
+  managedPath,
+  readReceipt,
   ensureManagedBinary,
   pluginHostProblem,
   type PluginHost,
@@ -81,6 +93,7 @@ import {
   type Pin,
 } from './release';
 import { CliRunner, RunnerError, defaultSpawn, runHelp, type CliSpawner } from './runner';
+import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, MAX_RESEARCH, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
 
 const log = logger('cliproxy');
 
@@ -93,6 +106,16 @@ export const EXT_MGMT_SECRET = 'cliproxy.external.managementKey';
 const KV_PORT = 'cliproxy.port';
 /** Per credential, the models its plan cannot run and until when (index.ts notEntitled). */
 const KV_NOT_ON = 'cliproxy.notOn';
+/** Credential names whose sign-in lacks the hardware key Daybreak needs (markHardwareKey), with when: until they are signed in again or HARDWARE_KEY_MS passes. */
+const KV_HARDWARE_KEY = 'cliproxy.hardwareKey';
+/** Credential names the hub disabled in CLIProxyAPI for a long block, with when it ends (syncParked). The owner's own pauses are never here. */
+const KV_PARKED = 'cliproxy.parked';
+/** A block longer than this is mirrored into CLIProxyAPI as disabled; a shorter one stays with CLIProxyAPI's own cooldown and retries. */
+export const PARK_MIN_MS = 15 * 60_000;
+/** Per credential, the saved reset use in flight (resets.ts RedeemEntry): written before the call so a retry sends the same redeem id. */
+const KV_REDEEM = 'cliproxy.redeem';
+/** How long a hardware-key mark holds without a new sign-in: a one-off error lets Daybreak be tried again after a day. */
+const HARDWARE_KEY_MS = 24 * 3_600_000;
 export const PROVIDER_ID = 'cliproxy';
 /** Models that go over the Anthropic Messages wire. */
 export const ANTHROPIC_MODELS = ['claude-*', '*/claude-*'];
@@ -162,6 +185,16 @@ export interface CliproxyOptions extends PluginHost {
   catcher?: (opts: CatchOptions) => Catcher | undefined;
   /** Where the official model catalog is read (catalog.ts; tests serve their own). */
   catalogUrls?: string[];
+  /** GitHub API root for the release list (tests serve their own). */
+  githubApi?: string;
+  /** Clock for the update window and the release age (tests pin it). */
+  now?: () => number;
+  /** Update: wait this long for answers still streaming (10 min), hold new calls this long (15 s), watch this long (30 min). */
+  drainMs?: number;
+  holdMs?: number;
+  watchMs?: number;
+  /** Find new models' research call (tests pass a fake; default: RESEARCH_MODEL, no tools). */
+  askModel?: (system: string, prompt: string) => Promise<string>;
 }
 
 interface SignIn {
@@ -197,6 +230,8 @@ interface CredState {
   /** Its models, each once (credentials/models lists a plan with a prefix twice). */
   models?: Array<{ id: string; name?: string }>;
   modelsAt?: number;
+  /** The last failed model list read: Find new models keeps the account's last good snapshot. */
+  modelsFailedAt?: number;
   /**
    * Its prefix (the plan's short name), from its model list, or as the hub
    * just wrote it. "" when it has none. CLIProxyAPI's credentials list never
@@ -210,6 +245,8 @@ interface CredState {
   /** When the plan's own list was last read, and its entity tag (a 304 keeps the list). */
   ownAt?: number;
   ownEtag?: string;
+  /** A failed Codex model read, without changing account availability. */
+  modelError?: string;
   /** Next usage read. */
   usageNext: number;
   /** Wait after the last 429 from the usage endpoint; doubles up to an hour. */
@@ -219,6 +256,8 @@ interface CredState {
   notOn?: Map<string, number>;
   /** Cooldowns (model and retry time) that were there when it was signed in again: they say nothing about the new sign-in. */
   stale?: Set<string>;
+  /** ChatGPT saved resets: the count from wham/usage, the list, the last use, and why the last use failed. */
+  resets?: { available?: number; credits?: ResetCredit[]; error?: string; last?: { at: number; code: string; auto?: boolean } };
 }
 
 /** The models a plan cannot run now (a day-old entry no longer counts). */
@@ -353,7 +392,7 @@ export class CliproxyManager {
   private root?: string;
   private accounts: SubscriptionAccountDto[] = [];
   private modelIds: Array<{ id: string; ownedBy?: string }> = [];
-  private plugins: Array<{ id: string; name: string }> = [];
+  private plugins: Array<{ id: string; name: string; version?: string }> = [];
   private signIns = new Map<string, SignIn>();
   private pids?: PidFile;
   private offConfig?: () => void;
@@ -370,6 +409,12 @@ export class CliproxyManager {
   private hitTimer?: ReturnType<typeof setTimeout>;
   private usageRun?: Promise<void>;
   private priorityRun?: Promise<void>;
+  private parkRun?: Promise<void>;
+  private parkQueue: Promise<unknown> = Promise.resolve();
+  /** A saved reset being used: one at a time. */
+  private resetRun?: Promise<string>;
+  /** When the hub last used a saved reset by itself: everything is read again after it before another. */
+  private autoAt = 0;
   /** The model catalog the hub gave its own CLIProxyAPI (catalog.ts): the official one it read, the file, what it added. */
   private catalog: { base?: Catalog; baseAt?: number; path?: string; added: Set<string>; failedAt?: number } = { added: new Set() };
   /** Models a plan refused (id as called, prefixed for one plan): why, and until when the pickers grey them out. */
@@ -378,6 +423,8 @@ export class CliproxyManager {
   private notOnSig = '';
   /** Bare ids a plan refused while several plans list them: which one the next credentials read must say, else every plan greys them out. */
   private pendingBare = new Map<string, { reason: string; at: number }>();
+  /** Credentials marked as needing a hardware-key sign-in for Daybreak (kv KV_HARDWARE_KEY), read on first use. */
+  private keyMarks?: Map<string, number>;
   private catalogRun?: Promise<void>;
   private offAccounts: Array<() => void> = [];
   readonly files: CliproxyFiles;
@@ -386,10 +433,25 @@ export class CliproxyManager {
 
   /** Unhooks Refresh models (engine.onRefreshModels). */
   private offRefresh?: () => void;
+  /** The owner's CLIProxyAPI updates itself (updater.ts); a member's runs the owner's program. */
+  readonly updater?: CpaUpdater;
+  /** Provider calls to it: counted, held during a swap, failures watched after one. */
+  readonly gate = new SwapGate(
+    () => (this.opts.now ?? Date.now)(),
+    () => {
+      if (this.gate.failing() && !this.updating) void this.rollbackNow('hub', 'More CLIProxyAPI calls failed after the update than before it.').catch(() => undefined);
+    },
+  );
+  private watchTimer?: ReturnType<typeof setTimeout>;
+  private autoRun = false;
+  /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
+  restartMembers?: () => Promise<void>;
 
   constructor(private readonly opts: CliproxyOptions) {
     this.files = cliproxyFiles(opts.engine.config.paths.home);
     this.accountService = ensureAccounts(opts.engine);
+    if (!opts.binaryHome)
+      this.updater = new CpaUpdater({ file: join(this.files.dir, 'update.json'), known: this.pins, api: opts.githubApi, base: opts.releaseBase, fetch: opts.fetch, platform: opts.platform, arch: opts.arch, glibcVersion: opts.glibcVersion, now: opts.now });
     // Refresh models (Settings, Subscriptions): the shared list and each account's own list, now
     this.offRefresh = opts.engine.onRefreshModels?.(() => this.readModels());
   }
@@ -429,6 +491,12 @@ export class CliproxyManager {
     return this.engine.config.get().models?.cliproxy ?? {};
   }
 
+  /** The config that decides what runs: the reset switch restarts nothing. */
+  private runCfg(): CliproxyConfig {
+    const { autoResets: _, ...rest } = this.cfg();
+    return rest;
+  }
+
   mode(): SubscriptionsMode {
     const m = this.cfg().mode;
     return m && MODES.includes(m) ? m : 'off';
@@ -462,6 +530,7 @@ export class CliproxyManager {
       const stale = this.pids.reap({ isOurs: (pid) => processMatches(pid, (cmd) => cmd.includes(config)) });
       if (stale.length) log.info(`stopped ${stale.length} CLIProxyAPI left by an earlier run (pid ${stale.join(', ')})`);
     }
+    this.recover();
     this.offConfig = this.engine.config.onChange(() => this.onConfig());
     this.syncTimer = setInterval(() => void this.tick(), this.opts.syncMs ?? 300_000);
     (this.syncTimer as { unref?: () => void }).unref?.();
@@ -490,6 +559,14 @@ export class CliproxyManager {
         this.applyProvider();
       }),
     );
+    // Daybreak failed for want of the account's hardware key: mark the plan, so Daybreak skips it until it is signed in again
+    this.offAccounts.push(
+      this.accountService.onHardwareKey((account) => {
+        const cred = this.accountService.credentialOf(account)?.name;
+        // the name the owner gave the plan, as the chat's error says it
+        if (cred) this.markHardwareKey(cred, this.accountService.account(account)?.label);
+      }),
+    );
     // the owner changed the order: write the priorities
     this.offAccounts.push(this.accountService.onChange(() => void this.syncPriorities()));
     // the window starter reads an account around a reset (core/src/accounts/starter.ts)
@@ -516,6 +593,8 @@ export class CliproxyManager {
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.credTimer) clearInterval(this.credTimer);
     if (this.hitTimer) clearTimeout(this.hitTimer);
+    if (this.watchTimer) clearTimeout(this.watchTimer);
+    if (this.root) setFetchGate(this.root, undefined);
     for (const s of this.signIns.values()) s.catcher?.stop();
     this.signIns.clear();
     await this.stopRunner();
@@ -526,7 +605,9 @@ export class CliproxyManager {
     this.configQueued = true;
     queueMicrotask(() => {
       this.configQueued = false;
-      if (JSON.stringify(this.cfg()) !== this.applied) this.reconcile();
+      if (JSON.stringify(this.runCfg()) !== this.applied) this.reconcile();
+      // the reset switch changes only what the rows say
+      else this.feedAccounts();
     });
   }
 
@@ -534,7 +615,7 @@ export class CliproxyManager {
   private reconcile(fromRoute = false): Promise<void> | undefined {
     if (!this.attached || this.closing) return;
     const cfg = this.cfg();
-    const key = JSON.stringify(cfg);
+    const key = JSON.stringify(this.runCfg());
     const before = this.applied ? (JSON.parse(this.applied) as CliproxyConfig) : undefined;
     const mode = this.mode();
     const changed = this.appliedMode !== undefined && this.appliedMode !== mode;
@@ -717,6 +798,7 @@ export class CliproxyManager {
       spawn: this.opts.spawn,
       readyTimeoutMs: this.opts.readyTimeoutMs,
       secrets: () => [keys.mgmt, keys.client],
+      onWarning: (line) => log.warn(line),
       pids: this.pids,
     });
     this.runner = runner;
@@ -738,7 +820,9 @@ export class CliproxyManager {
     } catch {
       /* no kv */
     }
+    if (this.root) setFetchGate(this.root, undefined);
     this.root = `http://127.0.0.1:${port}`;
+    if (this.updater) setFetchGate(this.root, this.gate.fetch);
     this.mgmt = new Management(this.root, keys.mgmt, this.f);
     this.mgmtNote = undefined;
     this.startedAt = Date.now();
@@ -797,6 +881,15 @@ export class CliproxyManager {
     this.schedule(() => {
       if (this.mode() === 'builtin' && !this.runner) void this.start();
     }, wait);
+  }
+
+  /** A member's: the owner's program changed (an update passed its watch, or went back). Start again on it. */
+  async restartProgram(): Promise<void> {
+    if (!this.attached || this.closing || this.mode() !== 'builtin' || this.cfg().binary) return;
+    this.gen++;
+    await Promise.all([this.stopRunner(), this.startRun]);
+    this.binary = undefined;
+    await this.start();
   }
 
   private async stopRunner(): Promise<void> {
@@ -970,6 +1063,12 @@ export class CliproxyManager {
         if (Object.keys(meta).length) out[m.id] = { ...meta, ...out[m.id] };
       }
     }
+    // a plan whose sign-in lacks the hardware key: its Daybreak rows wait in Not available until it is signed in again
+    for (const c of this.raw) {
+      const prefix = this.prefixOf(c);
+      if (!prefix || !this.marks().has(c.name)) continue;
+      for (const m of this.creds.get(c.name)?.own ?? []) if (RETIRED_ALIASES[m.id]) out[`${prefix}/${m.id}`] = { ...out[`${prefix}/${m.id}`], unavailable: 'Daybreak needs a hardware-key sign-in' };
+    }
     return out;
   }
 
@@ -1006,6 +1105,7 @@ export class CliproxyManager {
       detail: state === 'active' ? undefined : c.statusMessage,
       canRefresh: !c.runtimeOnly,
       updatedAt: c.updatedAt,
+      ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
     };
   }
 
@@ -1019,6 +1119,7 @@ export class CliproxyManager {
     try {
       await this.readCredentials();
       this.plugins = await this.mgmt.oauthPlugins();
+      this.feedAccounts();
       if (this.mgmt.version) this.version = this.mgmt.version;
       if (this.mode() === 'external') this.mgmtNote = undefined;
     } catch (err) {
@@ -1035,8 +1136,16 @@ export class CliproxyManager {
     this.credAt = Date.now();
     this.accounts = list.map((c) => this.toAccount(c));
     for (const name of [...this.creds.keys()]) if (!list.some((c) => c.name === name)) this.creds.delete(name);
+    // a removed credential takes its mark; a new one (another file) starts without
+    const marks = this.marks();
+    // an empty list (CLIProxyAPI restarting) keeps them
+    if (list.length && [...marks.keys()].some((n) => !list.some((c) => c.name === n))) {
+      for (const n of [...marks.keys()]) if (!list.some((c) => c.name === n)) marks.delete(n);
+      this.saveMarks();
+    }
     this.learnNotOn();
     this.feedAccounts();
+    void this.syncParked();
     // a plan that cannot run a model, or can again (a day passed), changes the pickers
     const sig = [...this.creds].map(([n, s]) => `${n}:${[...notOnNow(s)].sort().join(',')}`).join('\n');
     const notOnChanged = sig !== this.notOnSig;
@@ -1105,6 +1214,48 @@ export class CliproxyManager {
     }
   }
 
+  /** Credential name to when it was marked; marks older than HARDWARE_KEY_MS are dropped on read. */
+  private marks(): Map<string, number> {
+    this.keyMarks ??= new Map(Object.entries(this.engine.repos.kv.get<Record<string, number>>(KV_HARDWARE_KEY, {}) ?? {}));
+    const now = Date.now();
+    const size = this.keyMarks.size;
+    for (const [n, at] of this.keyMarks) if (!(typeof at === 'number' && now - at < HARDWARE_KEY_MS)) this.keyMarks.delete(n);
+    if (this.keyMarks.size !== size) this.saveMarks();
+    return this.keyMarks;
+  }
+
+  private saveMarks(): void {
+    try {
+      if (this.marks().size) this.engine.repos.kv.set(KV_HARDWARE_KEY, Object.fromEntries(this.marks()));
+      else this.engine.repos.kv.delete(KV_HARDWARE_KEY);
+    } catch (err) {
+      log.warn(`could not save the hardware-key marks: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Daybreak failed on a credential because its sign-in did not use the
+   * account's hardware key: Daybreak skips it until it is signed in again, and
+   * the owner is told once (a mark survives a restart, so no second notice).
+   * A mark lapses after HARDWARE_KEY_MS, in case the error was a one-off.
+   * False when it was marked already or is unknown.
+   */
+  markHardwareKey(cred: string, name?: string): boolean {
+    const c = this.raw.find((x) => x.name === cred);
+    if (!c || this.marks().has(cred)) return false;
+    this.marks().set(cred, Date.now());
+    this.saveMarks();
+    // the Subscriptions row says it now, not at the next credentials read
+    this.accounts = this.raw.map((x) => this.toAccount(x));
+    const label = name ?? this.toAccount(c).label ?? this.planName(c);
+    log.warn(`${PROVIDER_ID}: ${label} needs a hardware-key sign-in for Daybreak; Daybreak skips it until it is signed in again`);
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/subscriptions' });
+    this.feedAccounts();
+    this.applyProvider();
+    this.publish();
+    return true;
+  }
+
   /** A plan's name in the pickers' words: its short name, else its label. */
   private planName(c: RawCredential): string {
     return this.prefixOf(c) ?? this.toAccount(c).label ?? c.name;
@@ -1155,19 +1306,24 @@ export class CliproxyManager {
         name: c.name,
         ...(c.authIndex ? { authIndex: c.authIndex } : {}),
         provider: a.provider,
+        ...(this.plugins.find((p) => p.id === c.provider)?.version ? { pluginVersion: this.plugins.find((p) => p.id === c.provider)!.version } : {}),
         ...(c.email ? { email: c.email } : {}),
         ...(a.label ? { label: a.label } : {}),
         ...(s?.plan ? { plan: s.plan } : {}),
         ...(this.prefixOf(c) ? { prefix: this.prefixOf(c) } : {}),
         ...(c.priority !== undefined ? { priority: c.priority } : {}),
-        disabled: !!c.disabled || st === 'disabled',
+        // a plan the hub parked is limited, not paused: its block shows, and it comes back at the reset
+        disabled: (!!c.disabled || st === 'disabled') && !(c.name in this.parked()),
         ...(error ? { error } : {}),
+        ...(s?.modelError ? { modelError: s.modelError } : {}),
         windows: mergeWindows(this.signalWindows(c), s?.windows ?? []),
         cooldowns,
         ...(s?.models ? { models: planModels(s) } : {}),
         ...(notOnNow(s, now).size ? { notOn: [...notOnNow(s, now)] } : {}),
         ...(daybreakOf(s).length ? { daybreak: daybreakOf(s) } : {}),
+        ...(this.marks().has(c.name) ? { hardwareKey: true } : {}),
         ...(c.signalsAt || s?.windows.length ? { observedAt: Math.max(c.signalsAt ?? 0, ...(s?.windows ?? []).map((w) => w.observedAt ?? 0)) } : {}),
+        ...(this.resetsOf(c.provider, s) ? { resets: this.resetsOf(c.provider, s, c.name) } : {}),
       };
     });
     this.accountService.setCliproxy({ provider: PROVIDER_ID, credentials, management: !!this.mgmt && this.state !== 'error', ...(this.credAt ? { refreshedAt: this.credAt } : {}) });
@@ -1215,11 +1371,8 @@ export class CliproxyManager {
    * (the headers of its last response, the starter's own included), and its
    * plan usage when asked. A usage backoff still holds.
    */
-  async readAccount(id: string, opts: { usage?: boolean; clearCooldown?: boolean } = {}): Promise<void> {
+  async readAccount(id: string, opts: { usage?: boolean } = {}): Promise<void> {
     if (this.state !== 'on' || !this.mgmt || this.closing) return;
-    // a per-minute 429 that CLIProxyAPI cooled for the plan's whole window (session/stream.ts): the hub retries it soon itself
-    const authIndex = opts.clearCooldown && this.mgmt.apiVersion === 'v8' ? this.accountService.credentialOf(id)?.authIndex : undefined;
-    if (authIndex) await this.mgmt.resetCooldown(authIndex).catch((err) => log.debug(`cooldown reset for one account: ${(err as Error).message}`));
     try {
       await this.readCredentials();
     } catch (err) {
@@ -1269,6 +1422,7 @@ export class CliproxyManager {
             : kind === 'antigravity-usage'
               ? mapAntigravityUsage(r.json as Record<string, any>)
               : mapWhamUsage(r.json as Record<string, any>, at);
+        if (kind === 'codex-usage') await this.readResets(mgmt, c, s, r.json);
         const windows = [...mapped.windows];
         if (kind === 'antigravity-usage') {
           // the quota buckets; a failed read leaves the credits and plan as they are
@@ -1281,6 +1435,7 @@ export class CliproxyManager {
           windows.push(...mapAntigravityQuota(answers));
         }
         s.windows = windows.map((w) => annotateWindow(w, { source: 'oauth', observedAt: at }));
+        if (kind === 'codex-usage') this.settlePending(c.name, s.windows);
         if (kind !== 'claude-usage') s.plan = (mapped as { plan?: string }).plan ?? s.plan;
         s.backoff = 0;
         s.usageError = undefined;
@@ -1299,18 +1454,174 @@ export class CliproxyManager {
         log.debug(`plan usage for one ${c.provider} account: ${(err as Error).message}`);
       }
     }
-    if (changed) this.feedAccounts();
+    if (changed) {
+      this.feedAccounts();
+      // after this run ends: autoReset reads the plan again itself
+      void Promise.resolve().then(() => this.autoReset());
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Saved resets (core/src/accounts/resets.ts)
+  // -------------------------------------------------------------------------
+
+  /** The list of a ChatGPT plan's saved resets, only when wham/usage says it has some. */
+  private async readResets(mgmt: Management, c: RawCredential, s: CredState, usage: unknown): Promise<void> {
+    const r = (s.resets ??= {});
+    const available = availableResets(usage);
+    r.available = available;
+    if (!available) {
+      if (available === 0) r.credits = [];
+      return;
+    }
+    const l = await mgmt.usageCall('codex-reset-credits', c.authIndex!, { chatgptAccountId: c.chatgptAccountId }).catch(() => undefined);
+    const parsed = l && l.status >= 200 && l.status < 300 ? parseResetCredits(l.json) : undefined;
+    // a failed list keeps the count: a use then names no credit and ChatGPT picks one
+    if (parsed) r.credits = parsed.credits;
+  }
+
+  /** Attempts with no confirmed answer yet, by credential (kv, so a restart keeps them). */
+  private pendingResets(): Record<string, RedeemEntry> {
+    return this.engine.repos.kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+  }
+
+  /** A fresh read with no full window after a pending attempt: it went through (or the window reset), so the next use is a new one. */
+  private settlePending(name: string, windows: LimitWindow[]): void {
+    const all = this.pendingResets();
+    if (!all[name] || !pendingSettled(all[name], windows)) return;
+    delete all[name];
+    this.engine.repos.kv.set(KV_REDEEM, all);
+  }
+
+  /** What a plan's row says about saved resets. */
+  private resetsOf(provider: string, s: CredState | undefined, name?: string): ResetsDto | undefined {
+    if (provider === 'claude' || provider === 'anthropic') return { how: 'link', link: RESET_LINKS.claude, note: 'Use Reset for free in Claude Settings > Usage.' };
+    if (provider === 'antigravity') return { how: 'none', note: 'Use saved resets in the Antigravity app.' };
+    if (provider !== 'codex') return undefined;
+    const r = s?.resets;
+    const pending = !!name && !!this.pendingResets()[name];
+    // a pending attempt stays usable here: the retry resends it unchanged
+    const api = this.mgmt?.apiVersion === 'v8' && (!r?.error || pending);
+    return {
+      how: api ? 'api' : 'link',
+      link: RESET_LINKS.chatgpt,
+      ...(r?.available !== undefined ? { available: r.available } : {}),
+      ...(r?.credits ? { credits: r.credits } : {}),
+      ...(r?.error ? { error: r.error } : {}),
+      ...(this.resetRun ? { busy: true } : {}),
+      ...(r?.last ? { last: r.last } : {}),
+      ...(pending ? { pending: true } : {}),
+      // the owner's switch; a member's hub never uses one by itself
+      ...(this.opts.binaryHome ? {} : { auto: this.cfg().autoResets !== false }),
+      warning: CHATGPT_RESET_WARNING,
+    };
+  }
+
+  /**
+   * Use one saved reset on a ChatGPT plan (the owner approved it, or
+   * autoReset). The redeem id is in kv before the call, so a retry after a
+   * lost answer gets already_redeemed instead of spending a second one. An
+   * unexpected answer leaves the ChatGPT link as the way. Returns the code.
+   */
+  async useReset(id: string, creditId?: unknown, opts: { auto?: boolean; actor?: string } = {}): Promise<string> {
+    if (creditId !== undefined && (typeof creditId !== 'string' || !CREDIT_ID.test(creditId))) throw new HttpError(400, 'creditId is not a saved reset id.');
+    const mgmt = this.requireMgmt();
+    const f = this.credentialOrThrow(id);
+    const c = this.raw.find((x) => x.name === f.name);
+    if (!c || c.provider !== 'codex') throw new HttpError(400, 'Conclave uses saved resets on ChatGPT plans only. Use the link for the others.');
+    if (!c.authIndex) throw new HttpError(409, 'CLIProxyAPI has not given this account an index yet. Try again in a minute.');
+    // one at a time: the second would race the first for the same credit
+    if (this.resetRun) throw new HttpError(409, 'A saved reset is being used already. Wait for it to finish.');
+    const run = this.consume(mgmt, c, id, creditId as string | undefined, opts);
+    this.resetRun = run;
+    this.feedAccounts();
+    try {
+      return await run;
+    } finally {
+      this.resetRun = undefined;
+      this.feedAccounts();
+    }
+  }
+
+  private async consume(mgmt: Management, c: RawCredential, id: string, creditId: string | undefined, opts: { auto?: boolean; actor?: string }): Promise<string> {
+    const s = this.cred(c.name);
+    const r = (s.resets ??= {});
+    const kv = this.engine.repos.kv;
+    const saved = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+    // a pending attempt goes again unchanged: its credit may be spent and gone from the list
+    if (!saved[c.name] && creditId && r.credits && !r.credits.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
+    const fresh = redeemFor(saved[c.name], creditId ?? r.credits?.[0]?.id ?? '', Date.now(), randomUUID);
+    const { reused } = fresh;
+    const entry = reused ? fresh.entry : { ...fresh.entry, ...(s.windows.some((w) => (w.usedPercent ?? 0) >= 100) ? { wasFull: true } : {}) };
+    const credit = entry.creditId || undefined;
+    kv.set(KV_REDEEM, { ...saved, [c.name]: entry });
+    let code: string | undefined;
+    let why = '';
+    try {
+      const a = await mgmt.usageCall('codex-reset-consume', c.authIndex!, { chatgptAccountId: c.chatgptAccountId, consume: { redeem_request_id: entry.id, ...(credit ? { credit_id: credit } : {}) } });
+      code = consumeCode(a.status, a.json);
+      if (!code) why = `ChatGPT answered ${a.status}`;
+    } catch (err) {
+      why = (err as Error).message.replace(/\.$/, '');
+    }
+    const label = this.accountService.account(id)?.label ?? id;
+    if (code) {
+      // the attempt is settled: the next use gets a new redeem id
+      const left = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
+      delete left[c.name];
+      kv.set(KV_REDEEM, left);
+      r.error = undefined;
+    } else r.error = `${why}. Use it on the ChatGPT usage page.`;
+    r.last = { at: Date.now(), code: code ?? 'failed', ...(opts.auto ? { auto: true } : {}) };
+    this.audit('accounts.reset', `${label}: ${code ?? `failed, ${why}`}${reused ? ', same redeem id as the last try' : ''}${opts.auto ? ', used by itself: every ChatGPT plan was blocked 2 hours or more' : ''}`, opts.actor ?? 'hub');
+    const words: Record<string, string> = { reset: 'Saved reset used: its limits are reset.', nothing_to_reset: 'Nothing to reset: no saved reset was spent.', no_credit: 'No saved reset left.', already_redeemed: 'That saved reset was already used.' };
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: ${opts.auto ? 'saved reset used by itself' : 'saved reset'}`, body: code ? words[code] : r.error!, level: code === 'reset' ? 'info' : 'warning', link: '/settings/accounts' });
+    if (code === 'reset' || code === 'already_redeemed') {
+      this.accountService.clearBlock(id);
+      await mgmt.resetCooldown(c.authIndex!).catch(() => undefined);
+      s.backoff = 0;
+      // the full windows are reset: kept until the read below, they would park the plan again
+      s.windows = s.windows.filter((w) => (w.usedPercent ?? 0) < 100);
+      // as Try now: a parked plan is enabled before the read (a disabled one is not read); a window still full parks it again
+      await this.parkSerial(async () => {
+        if (!(c.name in this.parked())) return;
+        await mgmt.setFields(c.name, { disabled: false }).then(() => this.unpark(c.name), (err) => log.warn(`could not enable one account after its saved reset: ${(err as Error).message}`));
+      });
+    }
+    // read it again: the windows, the count and the list
+    if (this.usageRun) await this.usageRun;
+    await this.readCredentials().catch(() => undefined);
+    await this.refreshUsage({ due: true, only: c.name });
+    return code ?? 'failed';
+  }
+
+  /**
+   * Use a saved reset by itself: only when every enabled ChatGPT plan has a
+   * fresh quota block of 2 hours or more (resets.ts autoPick), one at a
+   * time, and not again before everything was read after the last one. The
+   * owner's hub only: a member's plans are theirs to decide.
+   */
+  private async autoReset(now = Date.now()): Promise<void> {
+    if (this.opts.binaryHome || this.resetRun || this.closing || !this.mgmt || this.cfg().autoResets === false) return;
+    const listed = this.raw.filter((c) => c.provider === 'codex').map((c) => c.name);
+    const plans = autoInputs(this.accountService.status().accounts, listed, this.pendingResets());
+    if (!plans.length) return;
+    const { pick, why } = autoPick(plans, now, this.autoAt);
+    if (!pick) return void log.debug(`saved reset not used by itself: ${why}`);
+    this.autoAt = now;
+    await this.useReset(pick.id, pick.creditId || undefined, { auto: true }).catch((err) => log.warn(`saved reset by itself: ${(err as Error).message}`));
   }
 
   /** Each account's models, on sign-in and every 10 minutes. */
-  private async refreshModels(force = false, catalog = true): Promise<void> {
+  private async refreshModels(force = false, catalog = true, retryRefused = force): Promise<void> {
     // Refresh models asks the plans again: a model one refused gets another try
-    if (force && this.refused.size) (this.refused.clear(), this.applyProvider());
+    if (retryRefused && this.refused.size) (this.refused.clear(), this.applyProvider());
     const mgmt = this.mgmt;
     if (!mgmt || mgmt.apiVersion !== 'v8') return;
     const every = this.opts.modelsMs ?? 10 * 60_000;
     let changed = false;
     let own = false;
+    let diagnostic = false;
     for (const c of this.raw) {
       const s = this.cred(c.name);
       if (!force && s.modelsAt && Date.now() - s.modelsAt < every) continue;
@@ -1329,34 +1640,334 @@ export class CliproxyManager {
           changed = true;
         }
       } catch (err) {
+        s.modelsFailedAt = Date.now();
         log.debug(`models of one account: ${(err as Error).message}`);
       }
       // a ChatGPT plan's own list, as the Codex app reads it: CLIProxyAPI lists only what its catalog has for the plan
       // read once an hour (Refresh models reads it now), with its entity tag: a 304 keeps the list
       if (USAGE_KIND[c.provider] === 'codex-usage' && c.authIndex && !c.disabled && (force || !s.ownAt || Date.now() - s.ownAt >= (this.opts.ownModelsMs ?? 60 * 60_000))) {
         s.ownAt = Date.now();
+        const previousError = s.modelError;
         try {
           const r = await mgmt.usageCall('codex-models', c.authIndex, { chatgptAccountId: c.chatgptAccountId, ...(s.own && s.ownEtag ? { etag: s.ownEtag } : {}) });
           if (r.status >= 200 && r.status < 300) {
-            const list = codexModels(r.json);
-            s.ownEtag = r.etag;
-            if (JSON.stringify(list) !== JSON.stringify(s.own)) {
-              s.own = list;
-              own = true;
+            if (!Array.isArray((r.json as { models?: unknown } | undefined)?.models)) {
+              s.modelError = 'codex-models returned an invalid model list.';
+            } else {
+              const list = codexModels(r.json);
+              s.ownEtag = r.etag;
+              if (JSON.stringify(list) !== JSON.stringify(s.own)) {
+                s.own = list;
+                own = true;
+              }
+              s.modelError = undefined;
             }
-          } else if (r.status !== 304) log.warn(`a ChatGPT plan's own model list answered ${r.status}; its names and hidden models stay unapplied`);
+          } else if (r.status === 304 && s.own) {
+            s.modelError = undefined;
+          } else {
+            s.modelError = `codex-models answered ${r.status}.`;
+          }
         } catch (err) {
-          // once an hour per plan at most: a failed read leaves the Accounts page on CLIProxyAPI's names
+          // once an hour per plan at most: a failed read keeps the last good names and hidden models
+          s.modelError = 'codex-models could not be read. Try Refresh models again.';
           log.warn(`a ChatGPT plan's own models: ${(err as Error).message}`);
         }
+        if (s.modelError) log.warn(s.modelError);
+        if (previousError !== s.modelError) diagnostic = true;
       }
     }
+    if (changed || own || diagnostic) this.feedAccounts();
     if (changed || own) {
-      this.feedAccounts();
       // a model only an account's own list has joins the provider's list (allModels); a plan's names and levels go with it
       this.applyProvider();
     }
     if (catalog && (own || changed)) await this.syncCatalog();
+  }
+
+  private modelExtraRun: Promise<unknown> = Promise.resolve();
+
+  /** GET uses only cached catalogs/lists and the extras file, never credentials or secrets. */
+  modelExtras(): SubscriptionModelExtras {
+    const templates = Object.entries(this.extraTemplates()).flatMap(([vendor, list]) => Array.isArray(list) ? list.map((m) => modelTemplate(vendor, m)) : []);
+    const extras = readModelExtras(this.files.dir);
+    return { extras, templates, existingIds: [...this.knownModelIds(extras)].sort() };
+  }
+
+  private sectionOf(c: RawCredential): string {
+    return c.provider === 'codex' ? codexSection(c.planType) : c.provider === 'anthropic' ? CLAUDE_SECTION : c.provider;
+  }
+
+  private extraTemplates(): Catalog {
+    return this.catalog.base ?? {};
+  }
+
+  private knownModelIds(extras = readModelExtras(this.files.dir)): Set<string> {
+    const ids = new Set(extras.map((e) => e.id));
+    for (const m of this.modelIds) ids.add(m.id);
+    for (const list of Object.values(this.catalog.base ?? {})) {
+      if (Array.isArray(list)) for (const m of list) ids.add(String(m.id));
+    }
+    for (const s of this.creds.values()) {
+      for (const m of [...(s.models ?? []), ...(s.own ?? [])]) ids.add(m.id);
+    }
+    return ids;
+  }
+
+  private rejectKnownModel(id: string): void {
+    if (this.knownModelIds().has(id)) throw new HttpError(409, 'This model id already exists.');
+  }
+
+  private requireExtraRuntime(): Management {
+    if (this.mode() !== 'builtin') throw new HttpError(409, 'Extra subscription models are builtin-only.');
+    if (!this.mgmt || this.closing) throw new HttpError(409, 'Start built-in subscriptions before adding a model.');
+    return this.mgmt;
+  }
+
+  private async probeModelExtra(value: unknown): Promise<{ ok: true }> {
+    const mgmt = this.requireExtraRuntime();
+    // Reject malformed input before any network access.
+    const shape = validateModelExtra(value);
+    this.rejectKnownModel(shape.id);
+    if (!this.raw.some((c) => !c.disabled && this.sectionOf(c) === shape.vendor)) throw new HttpError(409, 'No signed-in account for this model route.');
+    if (!this.catalog.base) {
+      try {
+        this.catalog.base = await fetchCatalog(this.f, this.opts.catalogUrls);
+        this.catalog.baseAt = Date.now();
+      } catch { throw new HttpError(502, 'The upstream model catalog is unavailable. Refresh models and try again.'); }
+    }
+    const e = validateModelExtra(shape, this.extraTemplates());
+    this.rejectKnownModel(e.id);
+    const account = this.raw.find((c) => !c.disabled && !c.unavailable && this.sectionOf(c) === e.vendor);
+    if (!account) throw new HttpError(409, 'No available signed-in account for this model route.');
+    try {
+      if (await mgmt.verifyModel(account.name, e.id)) return { ok: true };
+      throw new HttpError(409, 'Update CLIProxyAPI in Settings first (needs 8.0.64 or newer)');
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      // Provider responses can echo credentials: expose no upstream body.
+      throw new HttpError(502, 'Model probe failed on the selected account. Nothing was saved.');
+    }
+  }
+
+  private changeModelExtras(change: () => Promise<SubscriptionModelExtras>): Promise<SubscriptionModelExtras> {
+    const run = this.modelExtraRun.then(change);
+    this.modelExtraRun = run.catch(() => undefined);
+    return run;
+  }
+
+  addModelExtra(value: unknown): Promise<SubscriptionModelExtras> {
+    return this.changeModelExtras(async () => {
+      // A sync in flight snapshots the overrides: let it prune first, so it cannot overwrite this save.
+      await this.catalogRun;
+      await this.probeModelExtra(value); // Every save performs a fresh server-side probe.
+      const e = validateModelExtra(value, this.extraTemplates());
+      await this.catalogRun;
+      const previous = readModelExtras(this.files.dir);
+      this.rejectKnownModel(e.id);
+      const extras = [...previous, e];
+      writeModelExtras(this.files.dir, extras);
+      try {
+        // No await between the write and this call: it reads the overrides before its first await.
+        await this.syncCatalog(false, true);
+      } catch (err) {
+        writeModelExtras(this.files.dir, previous);
+        throw err;
+      }
+      return this.modelExtras();
+    });
+  }
+
+  removeModelExtra(vendor: string, id: string): Promise<SubscriptionModelExtras> {
+    return this.changeModelExtras(async () => {
+      this.requireExtraRuntime();
+      validateModelExtra({ vendor, id, like: id });
+      await this.catalogRun;
+      const previous = readModelExtras(this.files.dir);
+      writeModelExtras(this.files.dir, previous.filter((e) => e.vendor !== vendor || e.id !== id));
+      try {
+        await this.syncCatalog(false, true);
+      } catch (err) {
+        writeModelExtras(this.files.dir, previous);
+        throw err;
+      }
+      return this.modelExtras();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Find new models (SPEC §6, discover.ts)
+  // -------------------------------------------------------------------------
+
+  private discoverRun?: Promise<ModelDiscovery>;
+
+  /** The last run, as saved. */
+  discovery(): ModelDiscovery {
+    const d = this.engine.repos.kv.get<ModelDiscovery | null>(KV_DISCOVERY, null) ?? { findings: [], gone: [], probes: 0 };
+    return { ...d, ...(this.discoverRun ? { running: true } : {}) };
+  }
+
+  /**
+   * Refresh every account's list, diff it against the last snapshot, probe
+   * each new id once (1 token, one healthy account), classify, research the
+   * ids CLIProxyAPI cannot route. `manual`: the button, which researches every
+   * open gap; the 3-hourly run researches only a new gap. One run at a time.
+   */
+  discover(manual: boolean): Promise<ModelDiscovery> {
+    if (manual) this.requireMgmt();
+    this.discoverRun ??= this.doDiscover(manual).finally(() => (this.discoverRun = undefined));
+    return this.discoverRun;
+  }
+
+  /** The 3-hourly run (tick) and the run after a CLIProxyAPI update. */
+  private autoDiscover(force = false): void {
+    if (this.mode() === 'off' || this.state !== 'on' || !this.mgmt || this.discoverRun) return;
+    const at = this.engine.repos.kv.get<ModelDiscovery | null>(KV_DISCOVERY, null)?.at ?? 0;
+    if (!force && Date.now() - at < DISCOVER_MS) return;
+    void this.discover(false).catch((err) => log.warn(`find new models: ${(err as Error).message}`));
+  }
+
+  private async doDiscover(manual: boolean): Promise<ModelDiscovery> {
+    const mgmt = this.mgmt;
+    const kv = this.engine.repos.kv;
+    const now = Date.now();
+    const old = new Map((kv.get<ModelDiscovery | null>(KV_DISCOVERY, null)?.findings ?? []).map((f) => [f.id, f]));
+    if (!mgmt) return this.discovery();
+    // 1. refresh: each account's list and each ChatGPT plan's own list (codex-models); a model a plan refused stays refused
+    await this.refreshModels(true, true, false);
+    // 2. diff against the last snapshot; an account whose read failed keeps its last good list
+    const read: Record<string, string[] | undefined> = {};
+    for (const c of this.raw) {
+      const s = this.creds.get(c.name);
+      // an empty list is a failed read too, never "every model gone"
+      read[c.name] = !s?.models?.length || (s.modelsFailedAt ?? 0) >= now ? undefined : s.models.map((m) => m.id);
+    }
+    const { snapshot, added, gone } = diffSnapshot(kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null) ?? undefined, read, now);
+    kv.set(KV_SNAPSHOT, snapshot);
+    // a plan lists it, CLIProxyAPI does not
+    const unknown = this.raw.flatMap((c) => {
+      const s = this.creds.get(c.name);
+      const listed = new Set((s?.models ?? []).map((m) => m.id));
+      return c.disabled ? [] : (s?.own ?? []).filter((m) => !m.hidden && !RETIRED_ALIASES[m.id] && !listed.has(m.id)).map((m) => m.id);
+    });
+    const ids = [...new Set([...added, ...unknown, ...[...old.values()].filter((f) => !settled(f)).map((f) => f.id)])];
+    // 3. probe: one 1-token credentials/verify per id, on a healthy account that lists it; a suspect account is never probed
+    const suspect = (c: RawCredential) => !!(c.disabled || c.unavailable || c.status === 'error' || (c.nextRetryAfter ?? 0) > now || this.marks().has(c.name));
+    const findings: ModelFinding[] = [];
+    let probes = 0;
+    for (const id of ids) {
+      const prev = old.get(id);
+      const lists = this.raw.filter((c) => [...(this.creds.get(c.name)?.models ?? []), ...(this.creds.get(c.name)?.own ?? [])].some((m) => m.id === id));
+      const c = lists.find((x) => !suspect(x));
+      const base = { id, vendor: c ? this.sectionOf(c) : lists[0] ? this.sectionOf(lists[0]) : prev?.vendor ?? '', firstSeen: prev?.firstSeen ?? now, checkedAt: now, ...(prev?.waiting ? { waiting: true } : {}) };
+      if (!lists.length) continue; // no plan lists it any more
+      if (!c) {
+        findings.push({ ...base, probe: 'error', note: 'Not probed: every account that lists it is unhealthy or limited.' });
+        continue;
+      }
+      if (probes >= MAX_PROBES) {
+        findings.push({ ...base, account: c.label || c.provider, probe: prev?.probe ?? 'error', note: 'Not probed yet: the run probes at most 10 models.' });
+        continue;
+      }
+      probes++;
+      let probe: ModelFinding['probe'] = 'error';
+      let note: string | undefined;
+      try {
+        const r = await mgmt.probeModel(c.name, id);
+        if (r) probe = classifyProbe(r.status, r.text);
+        else note = 'This CLIProxyAPI cannot probe a model. Update it to 8.0.64 or newer.';
+      } catch {
+        note = 'The probe got no answer.';
+      }
+      // a plan refused it: the pickers grey it out (the plan's own list may still name it)
+      if (probe === 'not_on_plan') this.notEntitled(c.name, id);
+      findings.push({ ...base, account: c.label || c.provider, probe, ...(note ? { note } : {}), ...(prev?.research && prev.probe === probe ? { research: prev.research } : {}) });
+    }
+    // settled findings from earlier runs stay a week
+    for (const f of old.values()) if (settled(f) && !findings.some((x) => x.id === f.id) && now - f.checkedAt < 7 * DAY_MS) findings.push(f);
+    // 4. research: the button researches every gap; the timer only a new one; at most MAX_RESEARCH a run
+    const gap = (f: ModelFinding) => f.probe === 'catalog_gap' || f.probe === 'needs_newer_cpa';
+    let researched = 0;
+    for (const f of findings) {
+      const fresh = gap(f) && old.get(f.id)?.probe !== f.probe;
+      if (!gap(f) || !(manual || fresh) || researched >= MAX_RESEARCH || now < this.githubUntil) continue;
+      researched++;
+      // GitHub did not answer: the last research stands, not the rule fallback over nothing
+      const r = await this.research(f);
+      const prev = old.get(f.id)?.research;
+      if (r) f.research = r;
+      else if (prev) f.research = prev;
+    }
+    const out: ModelDiscovery = { at: now, findings: findings.slice(0, 50), gone, probes };
+    kv.set(KV_DISCOVERY, out);
+    // a verified new model is in the picker already (it is on the plan's list); say so once
+    const ready = findings.filter((f) => f.probe === 'ok' && old.get(f.id)?.probe !== 'ok');
+    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/subscriptions' });
+    const gaps = findings.filter((f) => gap(f) && old.get(f.id)?.probe !== f.probe);
+    if (gaps.length) this.engine.notifyEvent?.('updates', { title: `CLIProxyAPI cannot route ${gaps[0].id}${gaps.length > 1 ? ` and ${gaps.length - 1} more` : ''} yet`, body: 'Open Find new models to update CLIProxyAPI, add the model by hand, or wait.', level: 'warning', link: '/settings/subscriptions' });
+    this.audit('models.discover', `${probes} probes, ${added.length} new, ${gone.length} gone`);
+    if (ready.length) this.applyProvider();
+    this.publish();
+    return out;
+  }
+
+  /** After a GitHub 403 or 429: no research until then (doubles up to 6 h). */
+  private githubUntil = 0;
+  private githubBackoff = 0;
+
+  /** GitHub search, then one tool-less call to RESEARCH_MODEL over it as fenced data; the release-note rules when that fails. Undefined when GitHub did not answer. */
+  private async research(f: ModelFinding): Promise<ModelFinding['research'] | undefined> {
+    const { items, failed, limited } = await searchGithub(f.id, this.version ?? this.binary?.version, this.f, this.opts.githubApi);
+    if (limited) {
+      this.githubBackoff = Math.min(Math.max(this.githubBackoff * 2, 3_600_000), 6 * 3_600_000);
+      this.githubUntil = Date.now() + this.githubBackoff;
+    } else if (!failed) this.githubBackoff = 0;
+    if (failed) return undefined;
+    try {
+      const text = await this.askModel(RESEARCH_SYSTEM, researchPrompt(f.id, f.probe, items));
+      return parseResearch(text, items) ?? ruleVerdict(f.id, f.probe, items);
+    } catch (err) {
+      log.warn(`find new models research: ${(err as Error).message}`);
+      return ruleVerdict(f.id, f.probe, items);
+    }
+  }
+
+  private async askModel(system: string, prompt: string): Promise<string> {
+    if (this.opts.askModel) return this.opts.askModel(system, prompt);
+    const { streamCompletion } = await import('@conclave/core/session/stream.ts');
+    // pinned: this model and no other (owner, 2026-12-13); no tools, so GitHub text cannot make it act
+    const r = await streamCompletion(this.engine as unknown as Parameters<typeof streamCompletion>[0], RESEARCH_MODEL, { system: [{ text: system }], messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens: 800, signal: AbortSignal.timeout(120_000) }, { purpose: 'chore', pin: { provider: PROVIDER_ID, model: RESEARCH_MODEL.slice(PROVIDER_ID.length + 1) } });
+    return r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('');
+  }
+
+  /**
+   * Update CPA on a finding: the release its research named, through the
+   * updater (update()). A tag that fails the automatic updater's gates (age,
+   * trust, major) is not installed until the owner confirms what it is: the
+   * tag came from text on GitHub.
+   */
+  async updateForModel(actor: string, id: string, confirm = false): Promise<SubscriptionsStatus | ModelUpdateConfirm> {
+    const tag = this.discovery().findings.find((f) => f.id === id)?.research?.tag;
+    if (!tag) throw new HttpError(409, 'No CLIProxyAPI release is known to add this model. Run Find new models again.');
+    if (!this.updater) throw new HttpError(409, 'Only the CLIProxyAPI the hub runs updates itself.');
+    let g: Awaited<ReturnType<CpaUpdater['gates']>>;
+    try {
+      g = await this.updater.gates(tag, this.version ?? this.binary?.version);
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
+    if (g.why.length && !confirm) return { confirm: { tag, ...(g.publishedAt ? { publishedAt: g.publishedAt } : {}), major: g.major, why: g.why } };
+    return this.update(actor, tag);
+  }
+
+  /** Wait on a finding: the 3-hourly run probes it again. */
+  waitForModel(id: string): ModelDiscovery {
+    const d = this.discovery();
+    const f = d.findings.find((x) => x.id === id);
+    if (!f) throw new HttpError(404, 'That model is not in the last Find new models run.');
+    f.waiting = true;
+    delete d.running;
+    this.engine.repos.kv.set(KV_DISCOVERY, d);
+    return this.discovery();
   }
 
   /**
@@ -1367,6 +1978,7 @@ export class CliproxyManager {
    */
   private catalogExtras(): CatalogExtra[] {
     const out: CatalogExtra[] = [];
+    // Vendor-owned live lists precede Conclave's catalog; CPA's own lists are not a new source.
     for (const c of this.raw) {
       const s = this.creds.get(c.name);
       if (!s?.own?.length || c.disabled) continue;
@@ -1388,17 +2000,26 @@ export class CliproxyManager {
   }
 
   /** builtin: give CLIProxyAPI the official catalog plus the plans' own models, or its own sources when there are none. One run at a time. */
-  syncCatalog(force = false): Promise<void> {
-    this.catalogRun ??= this.doSyncCatalog(force).finally(() => (this.catalogRun = undefined));
+  syncCatalog(force = false, strict = false): Promise<void> {
+    this.catalogRun ??= this.doSyncCatalog(force, strict).finally(() => (this.catalogRun = undefined));
     return this.catalogRun;
   }
 
-  private async doSyncCatalog(force: boolean): Promise<void> {
+  private async doSyncCatalog(force: boolean, strict: boolean): Promise<void> {
     const mgmt = this.mgmt;
-    if (this.mode() !== 'builtin' || !mgmt || mgmt.apiVersion !== 'v8' || this.closing) return;
+    if (this.mode() !== 'builtin' || !mgmt || mgmt.apiVersion !== 'v8' || this.closing) {
+      if (strict) throw new HttpError(409, 'A running v8 built-in subscription service is required.');
+      return;
+    }
     const extras = this.catalogExtras();
+    let ownerExtras: SubscriptionModelExtra[] = [];
+    try { ownerExtras = readModelExtras(this.files.dir); }
+    catch {
+      if (strict) throw new HttpError(409, 'Could not read models.extra.json; repair it before saving models.');
+      log.warn('Could not read models.extra.json; syncing plan models without manual extras.');
+    }
     const before = this.catalog.path;
-    if (!extras.length) {
+    if (!extras.length && !ownerExtras.length) {
       if (!before) return;
       try {
         await mgmt.setCatalog(undefined);
@@ -1407,6 +2028,7 @@ export class CliproxyManager {
         dropCatalogs(this.files.dir);
       } catch (err) {
         log.warn(`could not give CLIProxyAPI its own model catalog back: ${(err as Error).message}`);
+        if (strict) throw new HttpError(502, 'Could not restore the upstream model catalog.');
         return;
       }
       await this.afterCatalog();
@@ -1429,9 +2051,21 @@ export class CliproxyManager {
         }
       }
     }
-    const { catalog, added } = withExtras(this.catalog.base!, extras);
+    const automatic = withExtras(this.catalog.base!, extras);
+    const remaining = ownerExtras.filter((e) => !this.catalog.base![e.vendor]?.some((m) => m.id === e.id));
+    const owner: CatalogExtra[] = [];
+    for (const e of remaining) {
+      try { owner.push(ownerCatalogExtra(e, this.catalog.base!)); }
+      catch { log.warn('An extra model template changed upstream; keeping its saved override but not expanding its capabilities.'); }
+    }
+    const merged = withExtras(automatic.catalog, owner);
+    const catalog = merged.catalog;
+    const added = [...automatic.added, ...merged.added];
     const path = writeCatalog(this.files.dir, catalog);
-    if (path === before) return;
+    if (path === before) {
+      if (remaining.length !== ownerExtras.length) writeModelExtras(this.files.dir, remaining);
+      return;
+    }
     try {
       await mgmt.setCatalog(path);
       this.catalog.path = path;
@@ -1439,7 +2073,15 @@ export class CliproxyManager {
       log.info(`CLIProxyAPI now knows ${added.map((e) => e.id).join(', ') || 'no new model'} from the plans' own model lists`);
     } catch (err) {
       log.warn(`could not give CLIProxyAPI the plans' own models: ${(err as Error).message}`);
+      if (strict) throw new HttpError(502, 'Could not activate the model catalog. The previous catalog is unchanged.');
       return;
+    }
+    // Publication succeeded: only now can files used by the previous source go.
+    try { dropCatalogs(this.files.dir, basename(path)); }
+    catch { log.warn('Could not remove old model catalog files.'); }
+    if (remaining.length !== ownerExtras.length) {
+      try { writeModelExtras(this.files.dir, remaining); }
+      catch { log.warn('Could not prune upstream-owned model overrides; retrying on the next refresh.'); }
     }
     await this.afterCatalog();
   }
@@ -1483,6 +2125,91 @@ export class CliproxyManager {
     if (wrote) this.feedAccounts();
   }
 
+  private parked(): Record<string, number> {
+    const p = this.engine.repos.kv.get<Record<string, number>>(KV_PARKED, {});
+    return p && typeof p === 'object' ? p : {};
+  }
+
+  private saveParked(p: Record<string, number>): void {
+    if (Object.keys(p).length) this.engine.repos.kv.set(KV_PARKED, p);
+    else this.engine.repos.kv.delete(KV_PARKED);
+  }
+
+  /**
+   * One cooldown authority (the hub's accounts): a plan blocked for more than
+   * PARK_MIN_MS is disabled in CLIProxyAPI, so fill-first never sends it a
+   * request, and enabled again once the block ends. The record survives a
+   * crash, so the first read after a restart enables what is due. Accounts
+   * the owner paused are disabled already and never recorded. One run at a time.
+   */
+  syncParked(): Promise<void> {
+    this.parkRun ??= this.parkSerial(() => this.doSyncParked()).finally(() => (this.parkRun = undefined));
+    return this.parkRun;
+  }
+
+  /** Park syncs and the owner's pause or Try now run one after another: a sync's copy of the record never undoes a pause made while it awaited. */
+  private parkSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.parkQueue.then(fn, fn);
+    this.parkQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async doSyncParked(): Promise<void> {
+    const mgmt = this.mgmt;
+    if (!mgmt || this.closing || mgmt.apiVersion !== 'v8' || !this.raw.length) return;
+    const now = Date.now();
+    const parked = this.parked();
+    const blocks = this.accountService.gatewayBlocks();
+    let changed = false;
+    for (const c of this.raw) {
+      const until = blocks.get(c.name);
+      if (c.name in parked) {
+        // a later block (another window full) keeps it parked longer
+        if (until && until > parked[c.name]) {
+          parked[c.name] = until;
+          changed = true;
+        }
+        if (parked[c.name] > now) continue;
+        try {
+          if (c.disabled) await mgmt.setFields(c.name, { disabled: false });
+          delete parked[c.name];
+          changed = true;
+          log.info(`${this.planName(c)} is back in CLIProxyAPI after its limit reset`);
+        } catch (err) {
+          log.warn(`could not enable one account after its reset: ${(err as Error).message}`);
+        }
+      } else if (until && until - now > PARK_MIN_MS && !c.disabled && this.mode() !== 'external') {
+        // the owner's own CLIProxyAPI serves other tools too: its accounts are only ever enabled again, never parked
+        try {
+          // recorded first: a crash between the two calls leaves an entry to clean up, never an account disabled with no record
+          parked[c.name] = until;
+          this.saveParked(parked);
+          await mgmt.setFields(c.name, { disabled: true });
+          changed = true;
+          log.info(`${this.planName(c)} is parked in CLIProxyAPI until ${new Date(until).toISOString()}`);
+        } catch (err) {
+          delete parked[c.name];
+          changed = true;
+          log.warn(`could not park one account: ${(err as Error).message}`);
+        }
+      }
+    }
+    // a credential that is gone takes its entry
+    for (const name of Object.keys(parked)) if (!this.raw.some((c) => c.name === name)) (delete parked[name], (changed = true));
+    if (changed) {
+      this.saveParked(parked);
+      await this.readCredentials().catch((err) => log.debug(`credentials after parking: ${(err as Error).message}`));
+    }
+  }
+
+  /** Drop a credential from the parked record: the owner decided about it. */
+  private unpark(name: string): void {
+    const p = this.parked();
+    if (!(name in p)) return;
+    delete p[name];
+    this.saveParked(p);
+  }
+
   /** Read everything now: credentials, every account's plan usage and models. For the Refresh button. */
   async refreshAll(): Promise<void> {
     if (this.state !== 'on' || !this.mgmt) return;
@@ -1506,11 +2233,15 @@ export class CliproxyManager {
   async setPaused(id: string, paused: boolean): Promise<void> {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
-    try {
-      await mgmt.setFields(f.name, { disabled: paused });
-    } catch (err) {
-      this.wrap(err);
-    }
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.setFields(f.name, { disabled: paused });
+      } catch (err) {
+        this.wrap(err);
+      }
+      // the owner's pause wins over the hub's park, and a resume brings it back now
+      this.unpark(f.name);
+    });
     await this.readCredentials().catch(() => undefined);
   }
 
@@ -1551,11 +2282,15 @@ export class CliproxyManager {
     const mgmt = this.requireMgmt();
     const f = this.credentialOrThrow(id);
     if (!f.authIndex) throw new HttpError(409, 'CLIProxyAPI has not given this account an index yet. Try again in a minute.');
-    try {
-      await mgmt.resetCooldown(f.authIndex);
-    } catch (err) {
-      this.wrap(err);
-    }
+    await this.parkSerial(async () => {
+      try {
+        await mgmt.resetCooldown(f.authIndex!);
+        if (f.name in this.parked()) await mgmt.setFields(f.name, { disabled: false });
+      } catch (err) {
+        this.wrap(err);
+      }
+      this.unpark(f.name);
+    });
     this.accountService.clearBlock(id);
     await this.readCredentials().catch(() => undefined);
     const s = this.creds.get(f.name);
@@ -1595,6 +2330,9 @@ export class CliproxyManager {
       // the official catalog under the plans' own models, read again as often as CLIProxyAPI reads its own
       if (this.catalog.path) await this.syncCatalog();
       this.publish();
+      void this.autoUpdate();
+      // Find new models: refresh, diff and probe every 3 hours
+      this.autoDiscover();
     } catch (err) {
       if (this.mode() === 'external') {
         const gen = this.gen;
@@ -1676,7 +2414,7 @@ export class CliproxyManager {
       version: mode === 'off' ? undefined : (this.version ?? b?.version),
       binary: mode === 'builtin' && b ? { path: b.path, version: b.version, managed: b.managed, verified: b.verified, sha256: b.sha256 } : undefined,
       pinned: { version: newest.version, repo: `github.com/${CLIPROXY_REPO}`, license: 'MIT' },
-      update: mode === 'builtin' && b?.managed && b.version && compareVersions(b.version, newest.version) < 0 ? { version: newest.version } : undefined,
+      updater: this.updateStatus(),
       external: mode === 'external' ? { url: cleanRoot(cfg.url) ?? cfg.url ?? '', key: !!this.externalKey(), managementKey: !!(cfg.managementKey && this.engine.config.expand(cfg.managementKey)) } : undefined,
       management: !!this.mgmt && this.state === 'on',
       managementNote: mode === 'off' ? undefined : this.mgmtNote,
@@ -1738,24 +2476,85 @@ export class CliproxyManager {
     return this.status();
   }
 
-  /** builtin: install the newest pinned release, start it, and go back to the old one when it does not start. */
-  async update(actor: string): Promise<SubscriptionsStatus> {
-    if (this.mode() !== 'builtin') throw new HttpError(409, 'Update is for the CLIProxyAPI the hub runs. Pick "Run it on the hub" first.');
+  updateStatus(): SubscriptionsStatus['updater'] {
+    const b = this.binary;
+    if (!this.updater || this.mode() !== 'builtin' || !b?.managed) return undefined;
+    return this.updater.status(this.version ?? b.version, existsSync(`${managedPath(this.engine.config.paths.home, this.opts.platform)}.prev`));
+  }
+
+  setChannel(input: { channel?: unknown; trust?: unknown }): SubscriptionsStatus['updater'] {
+    if (!this.updater) throw new HttpError(409, 'Only the CLIProxyAPI the hub runs updates itself.');
+    if (input.channel !== 'stable' && input.channel !== 'off') throw new HttpError(400, 'channel must be stable or off');
+    if (input.trust !== undefined && typeof input.trust !== 'boolean') throw new HttpError(400, 'trust must be true or false');
+    this.updater.setChannel(input.channel, input.trust);
+    this.publish();
+    return this.updateStatus() ?? this.updater.status(undefined, false);
+  }
+
+  private canSwap(): CpaUpdater {
+    if (this.mode() !== 'builtin' || !this.updater) throw new HttpError(409, 'Update is for the CLIProxyAPI the hub runs. Pick "Run it on the hub" first.');
     if (this.cfg().binary) throw new HttpError(409, 'The hub runs your own copy (models.cliproxy.binary). Update that copy yourself.');
     if (this.updating || this.startRun) throw new HttpError(409, 'CLIProxyAPI is starting. Try again in a moment.');
-    const target = newestPin(this.pins);
-    const from = this.binary?.version;
-    if (from && compareVersions(from, target.version) >= 0) throw new HttpError(409, `CLIProxyAPI ${from} is the newest version this hub knows. A Conclave update brings newer ones.`);
-    this.updating = true;
+    return this.updater;
+  }
+
+  /** The Update button: `tag` or the newest stable release, any age, a major version too. */
+  async update(actor: string, tag?: unknown): Promise<SubscriptionsStatus> {
+    const u = this.canSwap();
+    if (tag !== undefined && (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag))) throw new HttpError(400, 'tag must look like v8.1.23');
+    let pin: Pin;
+    try {
+      pin = await u.manual(tag, this.binary?.version);
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+    return this.swapTo(pin, actor);
+  }
+
+  /** The sync timer: install the release the updater says is due (updater.ts: trust, age, major, 02:00-06:00). */
+  async autoUpdate(): Promise<void> {
+    const u = this.updater;
+    if (!u || this.autoRun || this.updating || this.state !== 'on' || this.mode() !== 'builtin' || this.cfg().binary || !this.binary?.managed) return;
+    this.autoRun = true;
+    try {
+      let pin: Pin | undefined;
+      try {
+        pin = await u.due(this.version ?? this.binary.version);
+        u.save();
+      } catch (err) {
+        u.end('failed', (err as Error).message);
+        log.warn(`CLIProxyAPI update: ${(err as Error).message}`);
+      }
+      if (pin) await this.swapTo(pin, 'hub').catch(() => undefined);
+    } finally {
+      this.autoRun = false;
+      this.publish();
+    }
+  }
+
+  /**
+   * Install, test-start on a side port with an empty auth folder, wait for
+   * answers in flight, hold new calls, restart on the new program, then check
+   * the accounts, the models and one 1-token call per vendor. Any failure puts
+   * the old program back and marks the release bad.
+   */
+  private async swapTo(pin: Pin, actor: string): Promise<SubscriptionsStatus> {
+    const u = this.canSwap();
     const home = this.engine.config.paths.home;
+    const from = this.binary?.version;
+    const names = this.raw.map((c) => c.name);
+    const models = this.modelIds.map((m) => m.id);
+    this.updating = true;
     const gen = ++this.gen;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     try {
-      this.setState('installing', `Downloading CLIProxyAPI ${target.version}`);
+      u.begin(from, pin.tag);
+      this.setState('installing', `Downloading CLIProxyAPI ${pin.version}`);
+      let step = 'install' as 'install' | 'test' | 'busy';
       try {
         await installRelease({
           home,
-          pin: target,
+          pin,
           base: this.opts.releaseBase,
           fetch: this.opts.fetch,
           platform: this.opts.platform,
@@ -1766,34 +2565,165 @@ export class CliproxyManager {
             const now = Date.now();
             if (now - this.lastProgress < 400 && done !== total) return;
             this.lastProgress = now;
-            this.setState('installing', total ? `Downloading CLIProxyAPI ${target.version}, ${mb(done)} of ${mb(total)} MB` : `Downloading CLIProxyAPI ${target.version}`);
+            this.setState('installing', total ? `Downloading CLIProxyAPI ${pin.version}, ${mb(done)} of ${mb(total)} MB` : `Downloading CLIProxyAPI ${pin.version}`);
+          },
+          // test-start cli-proxy-api.new, wait for answers in flight, hold new calls; only then it takes the name
+          beforeSwap: async (staged) => {
+            step = 'test';
+            await this.preflight(staged);
+            step = 'busy';
+            const n = (await this.gate.drain(this.opts.drainMs ?? 600_000)) ? 0 : this.gate.active;
+            if (n) throw new Error(`${n} ${n === 1 ? 'request is' : 'requests are'} still running`);
+            step = 'install';
+            this.gate.hold(this.opts.holdMs ?? 15_000);
           },
         });
       } catch (err) {
-        // nothing changed: the old one keeps running
+        // the old one keeps running; a build that does not start is never tried again
+        this.gate.release();
+        const e = (err as Error).message;
+        const msg = step === 'test' ? `CLIProxyAPI ${pin.version} failed its test start (${e}). Nothing was changed.` : step === 'busy' ? `CLIProxyAPI ${pin.version} waits: ${e}. Nothing was changed.` : e;
+        // busy: the night run tries again on its next tick
+        if (step === 'busy') u.end('staged', msg);
+        else u.end('failed', msg, step === 'test' ? pin.tag : undefined);
+        this.audit('subscriptions.update', msg, actor);
         this.setState(this.runner ? 'on' : 'error', undefined, this.runner ? undefined : this.error);
-        throw new HttpError(502, (err as Error).message);
+        throw step === 'busy' ? new HttpError(409, `${e}. Try the update again when they finish.`) : new HttpError(502, msg);
       }
-      await this.stopRunner();
+      let why: string | undefined;
       try {
+        await this.stopRunner();
         this.binary = undefined;
         await this.launch(gen);
-        dropPrevious(home, this.opts.platform);
-        this.audit('subscriptions.update', `${from ?? 'none'} -> ${target.version}`, actor);
-        return this.status();
+        why = await this.postChecks(names, models);
       } catch (err) {
-        const why = (err as Error).message;
-        await this.stopRunner();
-        const back = rollback(home, this.opts.platform);
-        this.audit('subscriptions.update', `${target.version} did not start (${why})${back ? `; back on ${from}` : ''}`, actor);
-        if (!back) throw new HttpError(502, `CLIProxyAPI ${target.version} did not start: ${why}`);
-        this.binary = undefined;
-        await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
-        throw new HttpError(502, `CLIProxyAPI ${target.version} did not start (${why}). The hub went back to ${from}.`);
+        why = `did not start (${(err as Error).message})`;
       }
+      if (why) {
+        await this.revert(pin.tag, `${pin.version} ${why}`, actor);
+        this.gate.release();
+        throw new HttpError(502, `CLIProxyAPI ${pin.version} ${why}. The hub went back to ${this.version ?? from}.`);
+      }
+      this.gate.release();
+      u.watching();
+      this.gate.startWatch();
+      if (this.watchTimer) clearTimeout(this.watchTimer);
+      this.watchTimer = setTimeout(() => {
+        this.gate.watch = undefined;
+        if (u.s.phase === 'watching') u.end('idle');
+        this.publish();
+        // the watch passed: members move to the new program, one at a time (SPEC §3.7)
+        void this.restartMembers?.().catch(() => undefined);
+      }, this.opts.watchMs ?? WATCH_MS);
+      (this.watchTimer as { unref?: () => void }).unref?.();
+      this.audit('subscriptions.update', `${from ?? 'none'} -> ${pin.version}`, actor);
+      // a new CLIProxyAPI may route models the old one could not
+      this.autoDiscover(true);
+      return this.status();
     } finally {
       this.updating = false;
     }
+  }
+
+  /** The staged program on a free port with an empty auth folder (refresh tokens are single use): /healthz, management v8, /v1/models. */
+  private async preflight(bin: string): Promise<void> {
+    const dir = join(this.files.dir, 'preflight');
+    rmSync(dir, { recursive: true, force: true });
+    const files = { dir, config: join(dir, 'config.yaml'), auth: join(dir, 'auth'), pids: join(dir, 'pids') };
+    const port = await freePort();
+    if (!port) throw new Error('no free port');
+    const keys = this.keys();
+    writeConfig(files, { port, managementHash: await Bun.password.hash(keys.mgmt, { algorithm: 'bcrypt', cost: 10 }), clientKey: keys.client, authDir: files.auth, pluginsEnabled: false });
+    // pids: a hub killed during the test start reaps it on its next start (recover)
+    const runner = new CliRunner({ bin, args: ['-config', files.config], env: cliproxyEnv(process.env, dir), cwd: dir, port, spawn: this.opts.spawn, readyTimeoutMs: this.opts.readyTimeoutMs, secrets: () => [keys.mgmt, keys.client], onWarning: () => undefined, pids: new PidFile(files.pids) });
+    try {
+      await runner.start();
+      const root = `http://127.0.0.1:${port}`;
+      if ((await new Management(root, keys.mgmt, this.f).detect()) !== 'v8') throw new Error('its management API does not answer');
+      const r = await this.f(`${root}/v1/models`, { headers: { authorization: `Bearer ${keys.client}` }, signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) throw new Error(`/v1/models answered ${r.status}`);
+    } finally {
+      await runner.stop().catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** After a swap: the same accounts, no model gone, one 1-token verify per vendor with a ready account. Undefined when all pass. */
+  private async postChecks(names: string[], models: string[]): Promise<string | undefined> {
+    const now = new Set(this.raw.map((c) => c.name));
+    const lost = names.filter((n) => !now.has(n));
+    if (lost.length) return `lost ${lost.length} signed-in ${lost.length === 1 ? 'account' : 'accounts'}`;
+    const ids = new Set(this.modelIds.map((m) => m.id));
+    const gone = models.filter((m) => !ids.has(m));
+    if (gone.length) return `no longer lists ${gone.slice(0, 3).join(', ')}`;
+    const done = new Set<string>();
+    for (const c of this.raw) {
+      const vendor = this.sectionOf(c);
+      const model = this.creds.get(c.name)?.models?.[0]?.id;
+      if (done.has(vendor) || c.disabled || c.unavailable || !model) continue;
+      done.add(vendor);
+      try {
+        // false: this CLIProxyAPI has no verify route; the checks above stand
+        await this.mgmt!.verifyModel(c.name, splitAccount(model).model);
+      } catch {
+        return `failed its test call on a ${vendor} account`;
+      }
+    }
+    return undefined;
+  }
+
+  /** Put the program from before the update back and start it, then the members. The auth folder is never touched. */
+  private async revert(bad: string, why: string, actor: string): Promise<void> {
+    const home = this.engine.config.paths.home;
+    await this.stopRunner();
+    const back = rollback(home, this.opts.platform);
+    this.updater?.end(back ? 'rolledback' : 'failed', why, bad);
+    this.audit('subscriptions.update', `${why}${back ? `; back on ${installedBinary(home, this.opts.platform)?.version ?? 'the copy before'}` : ''}`, actor);
+    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/subscriptions' });
+    this.binary = undefined;
+    await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
+    // a member restarted during the watch runs the new program
+    if (back) void this.restartMembers?.().catch(() => undefined);
+  }
+
+  /** Roll back: the button, or the watch after an update. The version it leaves is not installed again. */
+  async rollbackNow(actor: string, why?: string): Promise<SubscriptionsStatus> {
+    this.canSwap();
+    if (!existsSync(`${managedPath(this.engine.config.paths.home, this.opts.platform)}.prev`)) throw new HttpError(409, 'There is no earlier CLIProxyAPI to go back to.');
+    this.updating = true;
+    this.gate.watch = undefined;
+    if (this.watchTimer) clearTimeout(this.watchTimer);
+    const cur = this.version ?? this.binary?.version ?? '';
+    try {
+      await this.revert(`v${cur}`, why ?? `went back from ${cur}`, actor);
+    } finally {
+      this.updating = false;
+    }
+    return this.status();
+  }
+
+  /** A hub stopped during a swap: the test start goes, the new program goes and the old one comes back. */
+  private recover(): void {
+    const u = this.updater;
+    if (!u) return;
+    const home = this.engine.config.paths.home;
+    const pf = join(this.files.dir, 'preflight');
+    if (existsSync(join(pf, 'pids'))) {
+      const stale = new PidFile(join(pf, 'pids')).reap({ isOurs: (pid) => processMatches(pid, (cmd) => cmd.includes(join(pf, 'config.yaml'))) });
+      if (stale.length) log.info(`stopped ${stale.length} CLIProxyAPI test start left by an earlier run (pid ${stale.join(', ')})`);
+    }
+    rmSync(pf, { recursive: true, force: true });
+    // killed between the two renames (release.ts install): no program, the old one is .prev
+    const restored = !existsSync(managedPath(home, this.opts.platform)) && rollback(home, this.opts.platform);
+    if (restored) log.warn('CLIProxyAPI was missing after an interrupted update; the copy before it is back');
+    if (u.s.phase === 'watching') u.end('idle');
+    const swap = u.s.swap;
+    if (!swap) return;
+    const now = restored ? undefined : readReceipt(managedPath(home, this.opts.platform))?.version;
+    const back = restored || (!!now && compareVersions(now, swap.to) === 0 && rollback(home, this.opts.platform));
+    const why = `The hub stopped while it installed CLIProxyAPI ${swap.to}${back ? `; back on ${swap.from ?? 'the copy before'}` : ''}.`;
+    u.end(back ? 'rolledback' : 'failed', why, back ? swap.to : undefined);
+    this.audit('subscriptions.update', why);
   }
 
   private requireMgmt(): Management {
@@ -1935,6 +2865,14 @@ export class CliproxyManager {
       log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; the models it could not run are offered again`);
     }
     if (again) (this.saveNotOn(), this.feedAccounts(), this.applyProvider());
+    // signed in again here (its file written since): Daybreak is tried on it again, with the hardware key the owner used
+    // shortcut: a token refresh of a same-type plan during the sign-in looks the same; it costs one failed Daybreak call
+    const marked = this.raw.filter((c) => this.marks().has(c.name) && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));
+    for (const c of marked) {
+      this.marks().delete(c.name);
+      log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; Daybreak is tried on it again`);
+    }
+    if (marked.length) ((this.accounts = this.raw.map((c) => this.toAccount(c))), this.saveMarks(), this.feedAccounts(), this.applyProvider());
     const added = this.accounts.filter((a) => !s.before.has(a.name));
     s.account = added.find((a) => a.provider === (SIGN_IN_VIA[s.provider] ?? s.provider)) ?? added[0];
     // the new account's models, plan usage and place in the order

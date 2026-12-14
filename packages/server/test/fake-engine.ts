@@ -12,6 +12,7 @@ import { Repos, type SessionFilter } from '@conclave/core/storage/repos.ts';
 import { searchPastSessions } from '@conclave/core/session/search.ts';
 import { movedSession } from '@conclave/core/session/delegated.ts';
 import { EventBus } from '@conclave/core/util/bus.ts';
+import { UsageService } from '@conclave/core/usage/service.ts';
 import { newId } from '@conclave/core/util/ids.ts';
 import { DeviceRegistry } from '@conclave/core/machine/registry.ts';
 import { shellRegistry } from '@conclave/core/tools/shells.ts';
@@ -813,6 +814,7 @@ export function createFakeEngine(overrides: Partial<ConclaveConfig> = {}): FakeE
       const totals = repos.usage.totals(q);
       return { from: q.from ?? 0, to: q.to ?? Date.now(), totals, byDay: [], byModel: [], bySource: [], byPurpose: [], cacheHitRate: 0, cacheSavingsUsd: 0 };
     },
+    usageByChat: (q) => new UsageService({ repos, bus, priceOf: () => 0 }).byChat(q),
     usageRecent: (limit) => repos.usage.recent(limit),
     limits: () => repos.usage.limits(),
     refreshLimits: async () => repos.usage.limits(),

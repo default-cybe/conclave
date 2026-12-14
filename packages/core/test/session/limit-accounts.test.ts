@@ -16,6 +16,7 @@ import type { CliproxyCredentialFacts } from '../../src/accounts/service';
 import { handleLimit, limitFallback, nextAccount, resumeAfterReset, switchBack, switchBackModel } from '../../src/session/limits';
 import { completeText } from '../../src/session/stream';
 import { runSubagent } from '../../src/engine/subagent';
+import { sharedSessionView } from '../../src/people/shared-chats';
 import { ProviderError } from '../../src/providers/types';
 import type { Message, TextBlock } from '../../src/types';
 import type { MemberPlanEntry, MemberPlans } from '../../src/people/plans';
@@ -132,6 +133,11 @@ describe('a pinned plan at its limit moves to the next plan, same model', () => 
     await runner.enqueue({ text: 'again' });
     await Promise.race([runner.waitIdle(), Bun.sleep(15_000)]);
     expect(calls).toEqual(['backup-gpt/gpt-6-sol']);
+    // the plan it ran on is kept on the session, so the chat's limits show that plan; a member sees no owner's plan
+    const bound = { model: 'cliproxy/backup-gpt/gpt-6-sol', account: accountsOf(engine)!.accountFor('cliproxy', 'backup-gpt/gpt-6-sol') };
+    expect(bound.account).toBeTruthy();
+    expect(engine.getSession(s.id)!.meta?.boundAccount).toEqual(bound);
+    expect(sharedSessionView(engine.getSession(s.id)!, 'acc_alice').meta?.boundAccount).toBeUndefined();
   }, 30_000);
 
   test('a paused or limited next plan is skipped', async () => {
@@ -161,6 +167,11 @@ describe('a pinned plan at its limit moves to the next plan, same model', () => 
     expect(await limit(s.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ parked: true });
     expect(engine.getSession(s.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
     expect(notices(engine.getMessages(s.id)).at(-1)).toContain('Usage limit reached.');
+    // the plan it waits on, so the chat finds its limit by provider:account
+    const meta = engine.getMessages(s.id).filter((m) => m.kind === 'notice').at(-1)!.meta!;
+    const account = accountsOf(engine)!.accountFor('cliproxy', 'personal-gpt/gpt-6-sol');
+    expect(account).toBeTruthy();
+    expect(meta).toMatchObject({ type: 'limit', provider: 'cliproxy', account });
   });
 
   test("a member's session never moves to the owner's plans", async () => {
@@ -460,6 +471,52 @@ describe('the usage fallback list (models.limitFallback): by model, each on its 
     await withUsage(['cliproxy/gpt-6-mini', 'cliproxy/gpt-6-nano'], async () => {
       expect(await limit(t.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/backup-gpt/gpt-6-mini' });
     });
+  });
+
+  test('#419: a tier child moved to another family switches back to its asked model after the reset, not before', async () => {
+    const parent = await engine.createSession({ cwd, title: 'parent', model: 'cliproxy/spare-gpt/gpt-6-sol' } as never);
+    const child = await engine.createSession({ cwd, title: 'child', model: 'cliproxy/claude-opus-5-5' } as never);
+    const resetAt = Date.now() + 60 * 60_000;
+    // what handleLimit's tier overflow step writes (session/limits.ts): the asked model, the family it moved to, until the reset
+    engine.repos.sessions.update({ ...engine.repos.sessions.get(child.id)!, parentId: parent.id });
+    engine.patchMeta(child.id, {
+      modelSource: 'tier',
+      askedModel: 'deep',
+      limitFallback: { from: 'cliproxy/personal-gpt/gpt-6-sol', to: 'cliproxy/claude-opus-5-5', at: Date.now(), until: resetAt },
+      overflow: { from: 'cliproxy/personal-gpt/gpt-6-sol', to: 'cliproxy/claude-opus-5-5', reason: 'quota', waitMs: 0, at: Date.now(), until: resetAt },
+    });
+    // before the reset it stays on the other family
+    expect(switchBackModel(engine, child.id)).toBeUndefined();
+    expect(engine.getSession(child.id)!.model).toBe('cliproxy/claude-opus-5-5');
+    // after the reset it goes back to the model it asked for and drops the fallback
+    const lf = engine.getSession(child.id)!.meta!.limitFallback as Record<string, unknown>;
+    engine.patchMeta(child.id, { limitFallback: { ...lf, until: Date.now() - 1000 } });
+    expect(switchBackModel(engine, child.id)).toBe('cliproxy/personal-gpt/gpt-6-sol');
+    expect(engine.getSession(child.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
+    expect(engine.getSession(child.id)!.meta?.limitFallback).toBeUndefined();
+  });
+
+  test('#419: a named or pinned child at its limit never takes a fallback model', async () => {
+    engine.config.update({ limits: { fallbacks: { 'cliproxy/personal-gpt/gpt-6-sol': ['cliproxy/gpt-6-mini'] } } } as never);
+    try {
+      feed({ backup: { disabled: true }, spare: { disabled: true } });
+      for (const meta of [{ modelSource: 'explicit' }, { pinnedModel: true }]) {
+        const s = await engine.createSession({ cwd, title: 'pinned', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+        engine.patchMeta(s.id, meta);
+        expect(await limit(s.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ parked: true });
+        expect(engine.getSession(s.id)!.model).toBe('cliproxy/personal-gpt/gpt-6-sol');
+      }
+      // the same session with no pin takes the fallback, as before
+      const loose = await engine.createSession({ cwd, title: 'loose', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+      expect(await limit(loose.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
+      // kill switch (workflows.adaptive false): 0.4.116 exactly, so a pinned session takes the fallback list too
+      engine.config.update({ workflows: { adaptive: false } } as never);
+      const old = await engine.createSession({ cwd, title: 'pinned, kill switch', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+      engine.patchMeta(old.id, { modelSource: 'explicit' });
+      expect(await limit(old.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
+    } finally {
+      engine.config.update({ limits: { fallbacks: {} }, workflows: { adaptive: null } } as never);
+    }
   });
 
   test('sticky model fallback: sticks across turns, header model equals what ran, switches back to a higher list model or from, manual pick ends it, members untouched', async () => {

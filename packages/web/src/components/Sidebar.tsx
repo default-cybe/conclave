@@ -10,7 +10,7 @@
  *   Today, Tasks, Goals, Routines (Assistant only)
  *   More             (a menu: Workflows, Memory, Extensions, Usage, Devices, Advanced...)
  *
- *   Sessions                                 Project v
+ *   ⇅ Sort and group                  Project, newest v
  *   conclave                                    + ...
  *     Move auth middleware to jose            running
  *   ...
@@ -18,8 +18,10 @@
  *
  *   (K) Kai, Owner, madx                             .
  *
- * The sessions are the mode's (the switch in the header): Code's by
- * project, device or time, chats and the assistant's by time. Delegated
+ * The sessions are the mode's (the switch in the header), grouped by
+ * project, device or time and sorted inside each group, with a Show filter
+ * (Sort and group, kept for Chat apart from the rest, as on the iPad); the
+ * assistant's are its thread and History. Delegated
  * work (a Delegate call's sessions) is a group of its own under them, in
  * every mode; its rows' menus can move one to the main list. Folded
  * (Cmd \), it is a strip of icons. The phone's drawer reuses the list
@@ -27,7 +29,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation } from 'wouter';
-import { CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, SquarePen, Sun, Target } from 'lucide-react';
+import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, SquarePen, Sun, Target } from 'lucide-react';
 import type { Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { attempt, removeKey, upsertSession, useHub } from '@/store/store';
@@ -36,7 +38,7 @@ import { cn } from '@/lib/text';
 import { useNow } from '@/lib/hooks';
 import { askHome } from '@/lib/asks';
 import { useIsOwner } from '@/lib/people';
-import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SIDE_GROUP_WORDS, sideGroups, sideListWord, type DelegatedRow, type SideGroupBy, type SideGroupOut, type SideMode, type SideRow } from '@/lib/sidebar';
+import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SIDE_GROUP_WORDS, SIDE_SHOW_EMPTY, SIDE_SHOW_WORDS, SIDE_SORT_SHORT, SIDE_SORT_WORDS, sideGroups, sideListWord, type DelegatedRow, type SideGroupBy, type SideGroupOut, type SideMode, type SideRow, type SideShow, type SideSort } from '@/lib/sidebar';
 import { SharedChatsGroup } from '@/features/chat/shared';
 import { isDelegated } from '@conclave/core/session/delegated';
 import { moveToMainList, MOVE_TO_MAIN } from '@/features/chat/delegated';
@@ -171,7 +173,7 @@ function Folded() {
           <Mark size={20} />
         </Link>
       </div>
-      {/* the modes one click away while the strip is all there is (a file open in Canvas folds the sidebar) */}
+      {/* the modes one click away while the strip is all there is */}
       <ModeSwitch compact vertical className="mb-1" />
       <Tooltip content={`Open the sidebar (${MOD} \\)`} side="right">
         <button type="button" aria-label="Open the sidebar" onClick={() => setRailOpen(true)} className={icon}>
@@ -300,25 +302,29 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
   const devices = useHub((s) => s.devices);
   const approvals = useHub((s) => s.approvals);
   const questions = useHub((s) => s.questions);
-  const by = useUi((s) => s.sideGroup);
+  // Sort and group: Chat keeps its own choices, the other modes share theirs (iPad SidebarView)
+  const chat = mode === 'chat';
+  const by = useUi((s) => (chat ? s.sideGroupChat : s.sideGroup));
+  const sort = useUi((s) => (chat ? s.sideSortChat : s.sideSort));
+  const show = useUi((s) => (chat ? s.sideShowChat : s.sideShow));
   const folded = useUi((s) => s.foldedGroups);
   const now = useNow(60_000);
   const [loc] = useLocation();
   const path = loc.split('?')[0];
   // a subagent's request waits on you in the conversation it shows in (lib/asks.ts)
   const waiting = useMemo(() => new Set([...Object.values(approvals), ...Object.values(questions)].flatMap((x) => [x.sessionId, askHome(x)])), [approvals, questions]);
-  const groups = useMemo(() => sideGroups({ sessions: Object.values(sessions), mode, by, ctx: { projects, devices }, waiting, now }), [sessions, mode, by, projects, devices, waiting, now]);
-  const delegated = useMemo(() => delegatedRows({ sessions: Object.values(sessions), ctx: { projects, devices }, waiting }), [sessions, projects, devices, waiting]);
+  const groups = useMemo(() => sideGroups({ sessions: Object.values(sessions), mode, by, sort, show, ctx: { projects, devices }, waiting, now }), [sessions, mode, by, sort, show, projects, devices, waiting, now]);
+  const delegated = useMemo(() => delegatedRows({ sessions: Object.values(sessions), ctx: { projects, devices }, waiting, show }), [sessions, projects, devices, waiting, show]);
   const actions = useRowActions();
   const code = inFolders(mode);
-  const empty = mode === 'chat' ? 'No chats.' : mode === 'assistant' ? 'No assistant conversations.' : mode === 'security' ? 'No hunts. They are listed by project.' : 'No sessions. They are listed by project.';
+  const sorting = mode !== 'assistant';
+  const empty = sorting && show !== 'all' ? SIDE_SHOW_EMPTY[show] : mode === 'chat' ? 'No chats.' : mode === 'assistant' ? 'No assistant conversations.' : mode === 'security' ? 'No hunts. They are listed by project.' : 'No sessions. They are listed by project.';
 
   return (
     <section aria-label={sideListWord(mode)}>
-      <div className={cn('flex items-center gap-2 pr-1 pl-2.5', phone ? 'h-11' : 'h-7')}>
-        <h2 className={cn('m-0 min-w-0 flex-1 truncate font-medium text-fg-3', phone ? 'text-[13px]' : 'text-[12px]')}>{sideListWord(mode)}</h2>
-        {code && <GroupBy by={by} phone={phone} />}
-      </div>
+      {/* the control is the list's heading row; the list's name stays for screen readers */}
+      <h2 className={cn(sorting ? 'sr-only' : 'm-0 flex min-w-0 items-center truncate pl-2.5 font-medium text-fg-3', !sorting && (phone ? 'h-11 text-[13px]' : 'h-7 text-[12px]'))}>{sideListWord(mode)}</h2>
+      {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} />}
       {groups.length === 0 && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
       {groups.map((g) => (
         <Group key={g.key} g={g} folded={folded.includes(`${mode}:${g.key}`)} foldKey={`${mode}:${g.key}`} path={path} phone={phone} onPick={onPick} actions={actions} titled={g.key !== 'home' && (code || groups.length > 1 || g.key !== 'today')} newIn={mode === 'security' ? 'security' : 'code'} />
@@ -338,16 +344,41 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
   );
 }
 
-function GroupBy({ by, phone }: { by: SideGroupBy; phone?: boolean }) {
+/**
+ * "Sort and group" (the iPad's groupByRow): Group by, Sort by and Show in one
+ * menu. The right side says what is in force ("Time, newest"); a filter
+ * other than All takes its place, in signal.
+ */
+function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: SideGroupBy; sort: SideSort; show: SideShow; phone?: boolean }) {
+  const set = useUi.getState().set;
+  const items: MenuItem[] = [
+    { group: true, label: 'Group by' },
+    ...(['project', 'device', 'time'] as SideGroupBy[]).map((g) => ({ label: SIDE_GROUP_WORDS[g], checked: by === g, onSelect: () => set(chat ? { sideGroupChat: g } : { sideGroup: g }) })),
+    { separator: true, label: '' },
+    { group: true, label: 'Sort by' },
+    ...(['activity', 'created', 'name'] as SideSort[]).map((o) => ({ label: SIDE_SORT_WORDS[o], checked: sort === o, onSelect: () => set(chat ? { sideSortChat: o } : { sideSort: o }) })),
+    { separator: true, label: '' },
+    { group: true, label: 'Show' },
+    ...(['all', 'unread', 'active', 'pinned'] as SideShow[]).map((f) => ({ label: SIDE_SHOW_WORDS[f], checked: show === f, onSelect: () => set(chat ? { sideShowChat: f } : { sideShow: f }) })),
+  ];
+  const size = phone ? 'text-[13px]' : 'text-[12px]';
   return (
     <Menu
-      label="Group by"
-      width={180}
-      items={[{ group: true, label: 'Group by' }, ...(['project', 'device', 'time'] as SideGroupBy[]).map((g) => ({ label: SIDE_GROUP_WORDS[g], checked: by === g, onSelect: () => useUi.getState().set({ sideGroup: g }) }))]}
+      label="Sort and group"
+      width={220}
+      items={items}
       trigger={({ ref, props }) => (
-        <button ref={ref} type="button" aria-label={`Group by, ${SIDE_GROUP_WORDS[by]}`} {...props} className={cn('flex items-center gap-1 rounded-[6px] px-1.5 text-fg-3 transition-colors duration-[var(--dur-1)] hov:bg-side-hover hov:text-fg', phone ? 'h-11 text-[13px]' : 'h-6 text-[12px]')}>
-          {SIDE_GROUP_WORDS[by]}
-          <ChevronDown className="size-3" strokeWidth={2} aria-hidden />
+        <button
+          ref={ref}
+          type="button"
+          aria-label={`Sort and group, by ${SIDE_GROUP_WORDS[by]}, ${SIDE_SORT_WORDS[sort]}${show === 'all' ? '' : `, showing ${SIDE_SHOW_WORDS[show]}`}`}
+          {...props}
+          className={cn('flex w-full items-center gap-1.5 rounded-[6px] px-2.5 text-fg-3 transition-colors duration-[var(--dur-1)] hov:bg-side-hover hov:text-fg', phone ? 'h-11' : 'h-7', size)}
+        >
+          <ArrowUpDown className="size-3 shrink-0" strokeWidth={2} aria-hidden />
+          <span className="shrink-0 font-medium">Sort and group</span>
+          <span className={cn('ml-auto min-w-0 truncate', show === 'all' ? 'text-fg-4' : 'font-medium text-signal')}>{show === 'all' ? `${SIDE_GROUP_WORDS[by]}, ${SIDE_SORT_SHORT[sort]}` : SIDE_SHOW_WORDS[show]}</span>
+          <ChevronDown className="size-3 shrink-0 text-fg-4" strokeWidth={2} aria-hidden />
         </button>
       )}
     />

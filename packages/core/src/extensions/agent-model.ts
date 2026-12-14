@@ -20,6 +20,7 @@ import type { ConclaveConfig } from '../config/schema';
 import { catalogEntries, familyForProvider, findCatalogEntry } from '../providers/catalog';
 import { variantBase } from '../providers/model-id';
 import { resolveModelRef, tierOf, type ResolvedModelRef } from './model-ref';
+import { hardwareKeySkipWords, retiredAlias } from '../providers/access-programs';
 
 /** What the resolver needs from the engine. Engine satisfies it. */
 export interface ModelHost {
@@ -27,6 +28,8 @@ export interface ModelHost {
   isUsable(ref: string): boolean;
   /** For ACP harnesses: whether the command is found (providers/registry.ts). */
   providers?: { isConfigured(providerId: string): boolean };
+  /** A Daybreak ref on a plan whose sign-in lacks the hardware key: the plan's name (engine.hardwareKeyBlocked). */
+  hardwareKeyBlocked?(ref: string): string | undefined;
 }
 
 /** isUsable, plus for an ACP harness its command must be found: a tier never lands on a harness that is not installed. */
@@ -137,15 +140,26 @@ export function pinnedAsk(pin: string | undefined, ask: string | undefined): str
  * With a pin, the pin stands in for everything but a provider/model override.
  * Without one, a profile model that is not usable or answered 404 recently
  * gives way to the profile's fallback list, in order, before the parent's.
+ * A Daybreak entry on a plan that needs a hardware-key sign-in gives way too;
+ * `onSkip` gets the one-line notice naming the model used instead.
  */
-export function subagentModel(host: ModelHost, override: string | undefined, agentModel: string | undefined, parentModel: string, pin?: string, fallback?: string[]): string {
+export function subagentModel(host: ModelHost, override: string | undefined, agentModel: string | undefined, parentModel: string, pin?: string, fallback?: string[], onSkip?: (notice: string) => void): string {
   const ask = pinnedAsk(pin, override);
   if (ask) {
     const r = agentModelRef(host, ask, parentModel);
     if (!r.note) return r.model;
   }
   if (!pin && fallback?.length && agentModel?.includes('/')) {
-    for (const m of [agentModel, ...fallback]) if (pickable(host, m)) return m;
+    const skipped: Array<{ plan: string; ref: string }> = [];
+    for (const m of [agentModel, ...fallback]) {
+      const plan = host.hardwareKeyBlocked?.(m);
+      if (plan) skipped.push({ plan, ref: m });
+      else if (pickable(host, m)) {
+        for (const s of skipped) onSkip?.(hardwareKeySkipWords(s.plan, m, retiredAlias(s.ref)?.cyber));
+        return m;
+      }
+    }
+    for (const s of skipped) onSkip?.(hardwareKeySkipWords(s.plan, parentModel, retiredAlias(s.ref)?.cyber));
     return parentModel;
   }
   return agentModelRef(host, pin ?? agentModel, parentModel).model;

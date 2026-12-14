@@ -32,6 +32,7 @@ import { seesImages } from '../providers/common';
 import { pickedName } from '../attachments/prepare';
 import { refusalPlanFor } from './member-fallbacks';
 import { refusalStepOf, refusalWords, RefusalWalk, servedLabel, stepOfTarget, type FallbackTarget } from './refusal-fallback';
+import { hardwareKeySkipWords } from '../providers/access-programs';
 import { callReadOnly, checkPermission, dangerousCommand, machineShell } from './permissions';
 import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
@@ -1082,6 +1083,8 @@ export class SessionRunner {
       resolved = t.pin ? reg.resolveAt(t.pin.provider, t.pin.model) : reg.resolve(t.ref);
     };
     const step = (from: string | undefined, t: FallbackTarget) => {
+      // Daybreak entries passed over for a hardware-key sign-in: one line each, naming the model used instead
+      for (const s of walk?.takeSkipped() ?? []) engine.notice(this.id, hardwareKeySkipWords(s.account, t.label, s.cyber), 'warning', undefined, { type: 'refusal', outcome: 'skipped' });
       const meta = { type: 'refusal', outcome: 'trying', ...(from ? { from } : {}), to: t.label, model: t.ref, ...(t.pin?.account ? { account: t.pin.account } : {}), ...(t.loose ? { loose: true } : {}) };
       const n = engine.notice(this.id, from ? refusalWords.trying(from, t.label) : `Trying ${t.label}.`, 'warning', undefined, meta);
       stepNotice = n ? { id: n.id, from, meta } : undefined;
@@ -1508,8 +1511,10 @@ export class SessionRunner {
 
       if (!toolUses.length) {
         if (result.stopReason === 'max_tokens') {
-          // unattended runs get a continuation note (nobody is there to say "go on"); interactive ones stop with a notice
-          if (isUnattended(this.session, mode, this.depth) && lengthStops <= MAX_LENGTH_CONTINUES) {
+          // unattended runs get a continuation note (nobody is there to say "go on"); interactive ones stop with a notice,
+          // except once when the cut left nothing to read (it ended inside thinking, or has no text)
+          const nothingShown = isEmptyReply(result.content) || result.content.at(-1)?.type === 'thinking';
+          if (isUnattended(this.session, mode, this.depth) ? lengthStops <= MAX_LENGTH_CONTINUES : nothingShown && lengthStops === 1) {
             engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(CONTINUE_AFTER_OUTPUT_LIMIT)], meta: { auto: true } });
             continue;
           }
@@ -2273,7 +2278,8 @@ export function turnErrorText(engine: Engine, err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (!(err instanceof ProviderError) || !err.provider) return raw;
   // a member's access and budget on the hub's keys: the message says it all (people/access.ts)
-  if (err.kind === 'auth' && (err.code === 'access' || err.code === 'budget')) return raw;
+  // a plan's expired sign-in (session/stream.ts) already says where to sign in again
+  if (err.kind === 'auth' && (err.code === 'access' || err.code === 'budget' || err.code === 'sign_in' || err.code === 'hardware_key')) return raw;
   const label = engine.providerLabel(err.provider);
   const name = label === err.provider ? label.charAt(0).toUpperCase() + label.slice(1) : label;
   if (err.kind === 'auth') {

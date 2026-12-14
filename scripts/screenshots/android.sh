@@ -166,6 +166,16 @@ panel() {
   return $ok
 }
 
+# scroll down until $1 shows (at most 6 swipes), then tap it
+scroll_tap() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    if dump && find_text "$1" >/dev/null; then await_text "$1" 5 tap; return; fi
+    adb shell input swipe 600 2000 600 900 300 && sleep 1
+  done
+  await_text "$1" 5 tap
+}
+
 # Back closes the side panel when it is open ("Group by" shows only there); deep links leave it open,
 # so a panel left open would cover every shot after it
 close_panel() {
@@ -260,15 +270,30 @@ for t in light dark; do
   shot "home-$t.png"
   await_text Menu 15 tap && sleep 2 && await_text "Group by" 10 && shot "panel-$t.png"
   await_text Chats 10 tap && sleep 3 && shot "chats-$t.png"
+  # a mode tap keeps the panel open over the top bar and its Menu button
+  close_panel
   panel Code && sleep 3 && shot "code-$t.png"
-  panel Inbox && sleep 3 && shot "inbox-$t.png"
-  panel Settings && sleep 3 && shot "settings-$t.png"
+  # the Inbox is the top bar's button ("Inbox, 8 waiting"), not a panel row
+  await_text "Inbox, *" 15 tap && sleep 3 && shot "inbox-$t.png"
+  # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
+  panel Sam && sleep 3 && shot "settings-$t.png"
+  # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
+  for page in Providers Subscriptions Defaults; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  done
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
-  await_text "Read redirect.ts*" 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
+  await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
+  # the line's verb and file are two texts in the UI dump
+  await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
+  # Usage: limits first, then spend below the fold (#417)
+  open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
+  adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
   if [ -n "$run" ]; then open_link "conclave://workflow-run/$run" && shot "workflow-$t.png"; fi
   # Canvas: the files, then the demo's run as block cards. A fresh start, so the top bar has Menu, not Back
   adb shell am force-stop "$pkg"
@@ -298,6 +323,9 @@ for t in light dark; do
   open_link conclave://new 3
   sleep 4
   shot "home-empty-$t.png"
+  # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
+  await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
+  await_text Chat 10 tap || true
 done
 theme light
 ls -l "$out"

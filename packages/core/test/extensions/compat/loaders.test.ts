@@ -155,12 +155,27 @@ describe('registry with compat flags', () => {
   }
 
   test('nothing loads from other CLIs while the flags are off', () => {
-    const { ext, H } = setup({});
+    const { ext, H } = setup({ codex: false });
     write(join(H.agents, 'skills', 'shared', 'SKILL.md'), `---\nname: shared\ndescription: s\n---\nb`);
+    write(join(H.codex, 'skills', 'cx', 'SKILL.md'), `---\nname: cx\ndescription: c\n---\nb`);
     write(join(H.gemini, 'commands', 'x.toml'), `prompt = "x"`);
     ext.reload();
     expect(ext.skill('shared')).toBeUndefined();
+    expect(ext.skill('cx')).toBeUndefined();
     expect(ext.command('x')).toBeUndefined();
+  });
+
+  test('codex unset: Codex and ~/.agents skills load, prompts and agent roles do not', () => {
+    const { ext, H } = setup({});
+    write(join(H.agents, 'skills', 'shared', 'SKILL.md'), `---\nname: shared\ndescription: s\n---\nb`);
+    write(join(H.codex, 'skills', 'cx', 'SKILL.md'), `---\nname: cx\ndescription: c\n---\nb`);
+    write(join(H.codex, 'prompts', 'fix.md'), `Fix $1`);
+    write(join(H.codex, 'agents', 'ops.toml'), `description = "Ops"\ndeveloper_instructions = "Run ops"`);
+    ext.reload();
+    expect(ext.skill('shared')?.source).toBe('agents');
+    expect(ext.skill('cx')?.source).toBe('codex');
+    expect(ext.command('prompts:fix')).toBeUndefined();
+    expect(ext.agent('ops')).toBeUndefined();
   });
 
   test('flags on: each CLI loads, project folders included, Claude shadows ~/.agents', () => {

@@ -174,6 +174,10 @@ data class UsageSummary(
     val byPurpose: List<UsageBucket> = emptyList(),
     /** By account (models.accounts id); "" for calls no account served. */
     val byAccount: List<UsageBucket> = emptyList(),
+    /** Per local hour ("2026-12-06 14:00"), only for ranges of two days or less; empty from older hubs. */
+    val byHour: List<UsageBucket> = emptyList(),
+    /** By device id; "" for rows with no device. Empty from older hubs. */
+    val byDevice: List<UsageBucket> = emptyList(),
     /** Fraction of input tokens served from cache. */
     val cacheHitRate: Double = 0.0,
     /** USD saved by cache reads vs full price. */
@@ -181,6 +185,33 @@ data class UsageSummary(
     /** What signed in plans saved in the range: the API value of their calls less what they billed. */
     val savedUsd: Double? = null,
 )
+
+@Serializable
+data class TokenShare(val key: String = "", val tokens: Long = 0)
+
+/** One session or one chat in GET /api/usage/chats. Tokens are input plus output; [id] is null for the Incognito and "Not in a chat" lines. */
+@Serializable
+data class ChatUsage(
+    val id: String? = null,
+    val title: String = "",
+    /** chat, incognito or other. */
+    val kind: String = "chat",
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val costUsd: Double = 0.0,
+    val calls: Long = 0,
+    val lastTs: Long = 0,
+    val models: List<TokenShare> = emptyList(),
+    val accounts: List<TokenShare> = emptyList(),
+    /** The chat and its heaviest sessions (subagents, workflow steps), at most 8. */
+    val children: List<ChatUsage> = emptyList(),
+    val sessions: Int = 0,
+) {
+    val tokens: Long get() = inputTokens + outputTokens
+}
+
+@Serializable
+data class UsageByChat(val from: Long = 0, val to: Long = 0, val totalTokens: Long = 0, val chats: List<ChatUsage> = emptyList())
 
 @Serializable
 data class GatewayKey(
@@ -519,6 +550,10 @@ data class SessionPatch(
     val chat: ChatSettingsPatch? = null,
     /** Ultra on or off. The hub refuses it on chats. */
     val ultra: Boolean? = null,
+    /** MCP servers whose tools this session leaves out (session.meta.mcpOff); an empty list turns all back on. */
+    val mcpOff: List<String>? = null,
+    /** The Security lane (ctf, variant, exploit, re, source, web); the hub takes it only with Security on. */
+    val lane: String? = null,
 )
 
 /**

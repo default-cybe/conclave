@@ -138,7 +138,7 @@ function shown(s: SubscriptionsStatus, hub: ConfigStore): SubscriptionsStatus {
   const error = s.error && (s.state === 'error' || leaks(s.error)) ? NOT_STARTED : s.error;
   const detail = error === NOT_STARTED ? undefined : leaks(s.detail) ? NOT_STARTED : s.detail?.replace(/CLIProxyAPI v?\d+(?:\.\d+)+/g, 'CLIProxyAPI');
   // pinned is the owner's: a member's page never reads it, so it is left out despite the type
-  return { ...rest, error, detail, binary: undefined, update: undefined, external: undefined, local: false } as SubscriptionsStatus;
+  return { ...rest, error, detail, binary: undefined, updater: undefined, external: undefined, local: false } as SubscriptionsStatus;
 }
 
 /** The engine as a member's CLIProxyAPI sees it. Its limits stay in memory: the hub's limits table is the owner's. */
@@ -168,7 +168,9 @@ function memberEngine(engine: EngineApi, accountId: string, config: ConfigStore,
     // and a plan's windows come from CLIProxyAPI's own reads (refreshAll, noteLimit on a 429), never from usage rows
     on: () => () => {},
   };
-  return { config, repos, bus, people: engine.people, accountSecrets: engine.accountSecrets } as unknown as EngineApi;
+  // a notice about one of the member's plans goes to the member's apps only
+  const notifyEvent: EngineApi['notifyEvent'] = (kind, notice) => engine.notifyEvent(kind, { ...notice, accountId });
+  return { config, repos, bus, people: engine.people, accountSecrets: engine.accountSecrets, notifyEvent } as unknown as EngineApi;
 }
 
 /** Whose plans a request works on: the owner's are the hub's own CLIProxyAPI, a member's their own (member set). */
@@ -279,6 +281,13 @@ export class MemberPlansManager implements MemberPlans {
     void r.manager.refreshAll().catch(() => undefined);
   }
 
+  noteHardwareKey(accountId: string, model: string): void {
+    // the member's own AccountsService only: their CliproxyManager marks the plan and tells the member
+    const r = this.runs.get(accountId);
+    const acct = r?.attached ? r.accounts.accountFor(PROVIDER_ID, model) : undefined;
+    if (acct) r!.accounts.noteHardwareKey(acct);
+  }
+
   readyAccounts(accountId: string, model: string) {
     // the member's own AccountsService only: never the hub's plans
     const r = this.runs.get(accountId);
@@ -366,6 +375,14 @@ export class MemberPlansManager implements MemberPlans {
     for (const name of this.engine.accountSecrets.hubNames(accountId)) this.engine.accountSecrets.setHubValue(accountId, name, undefined);
     accountKv(this.engine.repos.kv, accountId).delete(PLANS_CONFIG);
     if (r?.entryKey) for (const fn of this.listeners) fn(accountId);
+  }
+
+  /** The owner's CLIProxyAPI program changed: restart each member's on it, one at a time (SPEC §3.7). */
+  async restartAll(): Promise<void> {
+    for (const [id, r] of [...this.runs]) {
+      if (this.closing || !r.attached || this.runs.get(id) !== r) continue;
+      await r.manager.restartProgram().catch((err) => log.warn(`a member's CLIProxyAPI did not restart: ${(err as Error).message}`));
+    }
   }
 
   /** Once the hub listens: start each member's CLIProxyAPI that has plans; a folder without any goes. */

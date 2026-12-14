@@ -36,9 +36,14 @@ export function isHeavyCommand(command: unknown): boolean {
 }
 
 export class HeavyGate {
-  private active = 0;
+  private running = 0;
   private limit = HEAVY_COMMANDS_DEFAULT;
   private waiters: Array<() => void> = [];
+
+  /** Slots taken now, holds included. */
+  get active(): number {
+    return this.running;
+  }
 
   get waiting(): number {
     return this.waiters.length;
@@ -46,28 +51,29 @@ export class HeavyGate {
 
   /** Take a slot at once, even past the limit: a background shell is counted while it runs, never made to wait. */
   hold(): () => void {
-    this.active++;
+    this.running++;
     return this.releaser();
   }
 
   /**
    * Wait for a slot (FIFO) and return its release; call it in a finally.
    * onWait runs once when the call has to wait. An abort while waiting leaves
-   * the queue and rejects; it never holds a slot.
+   * the queue and rejects; it never holds a slot. `front`: the owner's own
+   * turn goes to the head of the line.
    */
-  async acquire(limit: number, signal?: AbortSignal, onWait?: () => void): Promise<() => void> {
+  async acquire(limit: number, signal?: AbortSignal, onWait?: () => void, front = false): Promise<() => void> {
     if (limit <= 0) return () => undefined;
     if (signal?.aborted) throw new Error('aborted');
     this.limit = limit;
-    if (this.active < limit && !this.waiters.length) {
-      this.active++;
+    if (this.running < limit && !this.waiters.length) {
+      this.running++;
       return this.releaser();
     }
     onWait?.();
     await new Promise<void>((resolve, reject) => {
       const grant = () => {
         signal?.removeEventListener('abort', onAbort);
-        this.active++;
+        this.running++;
         resolve();
       };
       const onAbort = () => {
@@ -76,7 +82,8 @@ export class HeavyGate {
         this.waiters.splice(i, 1);
         reject(new Error('aborted'));
       };
-      this.waiters.push(grant);
+      if (front) this.waiters.unshift(grant);
+      else this.waiters.push(grant);
       signal?.addEventListener('abort', onAbort, { once: true });
     });
     return this.releaser();
@@ -87,11 +94,14 @@ export class HeavyGate {
     return () => {
       if (done) return;
       done = true;
-      this.active--;
-      while (this.waiters.length && this.active < this.limit) this.waiters.shift()!();
+      this.running--;
+      while (this.waiters.length && this.running < this.limit) this.waiters.shift()!();
     };
   }
 }
 
 /** The hub process's one gate. */
 export const heavyGate = new HeavyGate();
+
+/** Local agent commands at once on the hub (server.agentCommands, limits/host.ts, #419); the heavy gate nests inside it. */
+export const agentCommandGate = new HeavyGate();

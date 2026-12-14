@@ -8,11 +8,27 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 120_000;
 /** Longest silence allowed inside a stream (reasoning models can think quietly for minutes). */
 export const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
 
+/** Wraps every provider call to one address (the hub's CLIProxyAPI counts calls and holds new ones while it swaps the program). */
+export type FetchGate = (url: string, init: RequestInit, next: FetchFn) => Promise<Response>;
+const gates = new Map<string, FetchGate>();
+
+/** Calls whose URL starts with `prefix` go through `gate`; undefined removes it. */
+export function setFetchGate(prefix: string, gate: FetchGate | undefined): void {
+  if (gate) gates.set(prefix, gate);
+  else gates.delete(prefix);
+}
+
+function gateFor(url: string): FetchGate | undefined {
+  for (const [prefix, gate] of gates) if (url.startsWith(prefix)) return gate;
+  return undefined;
+}
+
 export interface HttpOptions {
   provider: string;
   fetch?: FetchFn;
   signal?: AbortSignal;
   timeoutMs?: number;
+  onHeaders?: () => void;
 }
 
 /**
@@ -40,11 +56,14 @@ export async function httpRequest<T>(url: string, init: RequestInit, opts: HttpO
   try {
     let res: Response;
     try {
-      res = await (opts.fetch ?? fetch)(url, { ...init, signal: ctrl.signal });
+      const next = opts.fetch ?? fetch;
+      const gate = gateFor(url);
+      res = await (gate ? gate(url, { ...init, signal: ctrl.signal }, next) : next(url, { ...init, signal: ctrl.signal }));
     } catch (err) {
       if (timedOut) throw late();
       throw classifyFetchError(provider, err, signal);
     }
+    opts.onHeaders?.();
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       if (timedOut) throw late();

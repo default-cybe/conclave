@@ -369,6 +369,14 @@ data class LimitWindow(
     val remaining: Double? = null,
     val limit: Double? = null,
     val resetsAt: Long? = null,
+    /** Length of the window, when known: the pace tick and the forecast need it (logic/Limits.kt). */
+    val windowMs: Long? = null,
+    /** session, weekly, monthly, budget, rate or extra; null: read from the name. */
+    val kind: String? = null,
+    /** oauth, headers, ledger, logs, api or error. */
+    val source: String? = null,
+    /** When the numbers were read. */
+    val observedAt: Long? = null,
 )
 
 @Serializable

@@ -21,12 +21,11 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChevronLeft, ChevronRight, Copy, Download, MoreHorizontal, X } from 'lucide-react';
 import { cn } from '@/lib/text';
-import { langFromPath } from '@/lib/highlight';
 import { isDesktopApp } from '@/lib/notify';
 import { openInApp, saveFile } from '@/lib/saveFile';
 import { toast } from '@/store/store';
 import { kindWord, opensInTab, sizeWords } from '@/features/files/words';
-import { CodeBlock } from './Code';
+import { FileView, viewerFor } from './FileView';
 import { useEscape, useFocusTrap, useLockScroll } from './Overlay';
 
 export interface MediaItem {
@@ -48,12 +47,9 @@ export interface MediaItem {
 export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'other';
 
 export function mediaKind(mediaType: string, name = ''): MediaKind {
-  if (mediaType.startsWith('image/')) return 'image';
-  if (mediaType.startsWith('video/')) return 'video';
-  if (mediaType.startsWith('audio/')) return 'audio';
-  if (mediaType === 'application/pdf') return 'pdf';
-  if (mediaType.startsWith('text/') || /^application\/([\w.-]+\+)?(json|xml|javascript|x-javascript|typescript|yaml|x-yaml|toml|x-sh|sql)$/.test(mediaType) || langFromPath(name)) return 'text';
-  return 'other';
+  const v = viewerFor(mediaType, name);
+  // markdown, JSON, CSV and code are text the file view draws for its type (FileView.tsx)
+  return v === 'image' || v === 'video' || v === 'audio' || v === 'pdf' || v === 'other' ? v : 'text';
 }
 
 /** The most of a text file the viewer reads; past it the view says it is cut. */
@@ -206,14 +202,23 @@ function useLoaded(item: MediaItem, kind: MediaKind): Loaded {
     setState({});
     if (direct || kind === 'other') return;
     let alive = true;
+    let typed: string | undefined;
     const p = item.load ? item.load() : blobOf(item).then((blob) => ({ url: item.src!, blob }));
     p.then(async ({ url, blob }) => {
+      // a PDF known by its name only (shared as octet-stream) would download in the frame: typed, it shows
+      if (kind === 'pdf' && blob.type !== 'application/pdf') {
+        if (!alive) return;
+        typed = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+        return setState({ url: typed });
+      }
       if (kind !== 'text') return alive && setState({ url });
       const text = await blob.slice(0, TEXT_MAX).text();
       if (alive) setState({ url, text, cut: blob.size > TEXT_MAX });
     }).catch((e: unknown) => alive && setState({ error: message(e) }));
     return () => {
       alive = false;
+      // the typed copy is this view's own URL; the item's URL belongs to its card
+      if (typed) URL.revokeObjectURL(typed);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item, kind, direct]);
@@ -289,8 +294,8 @@ export function MediaViewer({ items: list, start, onClose }: { items: MediaItem[
   else if (kind === 'pdf') body = <iframe key={item.key} src={loaded.url} title={item.name} className="size-full max-w-[1100px] rounded-[var(--r-2)] border-0 bg-white" />;
   else
     body = (
-      <div className="h-full w-full max-w-[1100px] overflow-auto rounded-[var(--r-2)]">
-        <CodeBlock code={loaded.text ?? ''} lang={(loaded.text?.length ?? 0) <= HIGHLIGHT_MAX ? langFromPath(item.name) : undefined} title={item.name} wrap={!langFromPath(item.name)} className="min-h-full" />
+      <div className="h-full w-full max-w-[1100px] overflow-auto rounded-[var(--r-2)]" data-file-view={viewerFor(item.mediaType, item.name)}>
+        <FileView text={loaded.text ?? ''} name={item.name} mediaType={item.mediaType} highlight={(loaded.text?.length ?? 0) <= HIGHLIGHT_MAX} />
         {loaded.cut && <p className="mt-2 text-[12.5px] text-white/60">Showing the first {sizeWords(TEXT_MAX)}. Download it for the rest.</p>}
       </div>
     );

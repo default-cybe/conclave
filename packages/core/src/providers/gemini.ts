@@ -1,6 +1,6 @@
 import type { ContentBlock, JsonSchema, StopReason, Usage } from '../types';
 import { normalizeModelId } from './catalog';
-import { BaseProvider, budgetOf, documentsForWire, effortOf, toolResultMedia, toolResultText, toolTurnLabel, wantsThinking } from './common';
+import { BaseProvider, capImageBytes, documentsForWire, effortOf, thinkingBudget, toolResultMedia, toolResultText, toolTurnLabel, wantsThinking } from './common';
 import { classifyStreamError } from './errors';
 import { getJson, openStream, postJson, trimSlash } from './http';
 import { ownSignature, tagSignature } from './signatures';
@@ -217,10 +217,10 @@ function modelParts(m: ProviderMessage, names: ToolNameMap, model: string, gemin
   return parts;
 }
 
-function userParts(m: ProviderMessage, toolNames: Map<string, string>, vision: boolean, model: string): Part[] {
+function userParts(m: ProviderMessage, content: ContentBlock[], toolNames: Map<string, string>, model: string): Part[] {
   const responses: Part[] = [];
   const parts: Part[] = [];
-  for (const b of documentsForWire(m.content, true, vision)) {
+  for (const b of content) {
     switch (b.type) {
       case 'text':
         if (b.text) parts.push({ text: b.text });
@@ -259,9 +259,11 @@ export function geminiContents(req: ChatRequest, names: ToolNameMap, vision = tr
   for (const m of req.messages) for (const b of m.content) if (b.type === 'tool_use') toolNames.set(b.id, names.wire(b.name));
   const gemini3 = /^gemini-([3-9]|\d{2})/.test(normalizeModelId(req.model));
   const contents: Array<{ role: 'user' | 'model'; parts: Part[] }> = [];
-  for (const m of req.messages) {
+  // inline data counts toward Gemini's request size: the byte caps hold here too
+  const wire = capImageBytes(req.messages.map((m) => (m.role === 'user' ? documentsForWire(m.content, true, vision) : m.content)));
+  for (const [i, m] of req.messages.entries()) {
     const role = m.role === 'assistant' ? 'model' : 'user';
-    const parts = m.role === 'assistant' ? modelParts(m, names, req.model, gemini3) : userParts(m, toolNames, vision, req.model);
+    const parts = m.role === 'assistant' ? modelParts(m, names, req.model, gemini3) : userParts(m, wire[i], toolNames, req.model);
     if (!parts.length) continue;
     const last = contents[contents.length - 1];
     if (last?.role === role) last.parts.push(...parts);
@@ -286,7 +288,7 @@ export function geminiThinkingConfig(model: string, req: ChatRequest, info: Mode
     const effort = asked === 'xhigh' || asked === 'max' ? 'high' : asked;
     cfg.thinkingLevel = effort === 'medium' && id.includes('pro') ? 'high' : effort;
   } else {
-    cfg.thinkingBudget = budgetOf(req.thinking);
+    cfg.thinkingBudget = thinkingBudget(req.thinking, req.maxTokens);
   }
   return cfg;
 }
@@ -483,9 +485,9 @@ export class GeminiProvider extends BaseProvider {
   async *stream(req: ChatRequest): AsyncGenerator<StreamEvent> {
     const names = new ToolNameMap(GEMINI_TOOL_NAME_RULES);
     const body = this.buildBody(req, names);
-    const res = await openStream(`${this.modelPath(req.model)}:streamGenerateContent?alt=sse`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal));
+    const res = await openStream(`${this.modelPath(req.model)}:streamGenerateContent?alt=sse`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal, req.onHeaders));
     const state = new GeminiStream(this.id, req.model, names);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(data);
     }
     yield* state.finish();

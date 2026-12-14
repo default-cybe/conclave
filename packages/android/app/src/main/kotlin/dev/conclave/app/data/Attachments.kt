@@ -24,11 +24,12 @@ object Attachments {
         context.contentResolver.getType(uri) to displayName(context, uri)
     }
 
-    suspend fun fromUri(context: Context, uri: Uri): Attachment = withContext(Dispatchers.IO) {
+    /** [typeHint]: the type the clip says, for a pasted item whose provider names none. */
+    suspend fun fromUri(context: Context, uri: Uri, typeHint: String? = null): Attachment = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val name = displayName(context, uri)
         // some pickers give a phone's HEIC no type: the extension says it is a picture
-        val type = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" } ?: pictureTypeOf(name) ?: "application/octet-stream"
+        val type = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" } ?: pictureTypeOf(name) ?: typeHint ?: "application/octet-stream"
         if (type.startsWith("image/") && type != "image/gif") {
             // every picture but a GIF goes as JPEG: a HEIC, AVIF or BMP is one no model reads (core attachments/image.ts)
             val jpeg = try {

@@ -8,7 +8,7 @@
  *   bun test packages/web/test/paste-files.test.ts
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { asPng, clipboardImages, mayHoldFiles, onPasteFiles, pasteApp } from '../src/lib/pasteFiles';
+import { asPng, clipboardImages, htmlPictures, imgSources, mayHoldFiles, onPasteFiles, pasteApp } from '../src/lib/pasteFiles';
 import type { Desktop } from '../src/overlay/desktop';
 
 const png = new File(['png'], 'image.png', { type: 'image/png' });
@@ -47,10 +47,26 @@ function board(items: Array<Record<string, Blob>> | Error) {
   return b as typeof b & Pick<Clipboard, 'read'>;
 }
 
-function paste(dt: DataTransfer, app?: Desktop, b?: Pick<Clipboard, 'read'>) {
+/** fetch for pasted <img> URLs: answers per URL, an Error for a refused one (CORS); records each call. */
+function net(answers: Record<string, Response | Error> = {}) {
+  const calls: Array<[string, RequestInit]> = [];
+  const get = async (url: string, init: RequestInit) => {
+    calls.push([url, init]);
+    const a = answers[url] ?? new TypeError('Failed to fetch');
+    if (a instanceof Error) throw a;
+    return a;
+  };
+  return Object.assign(get, { calls });
+}
+
+/** A real PNG signature, so the picture sniffing sees a PNG. */
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+const PNG_B64 = btoa(String.fromCharCode(...PNG_BYTES));
+
+function paste(dt: DataTransfer, app?: Desktop, b?: Pick<Clipboard, 'read'>, get: ReturnType<typeof net> = net()) {
   let prevented = false;
   const got: File[][] = [];
-  onPasteFiles({ clipboardData: dt, preventDefault: () => void (prevented = true), currentTarget: { focus: () => undefined } as unknown as EventTarget }, (f) => void got.push(f), app, b);
+  onPasteFiles({ clipboardData: dt, preventDefault: () => void (prevented = true), currentTarget: { focus: () => undefined } as unknown as EventTarget }, (f) => void got.push(f), app, b, get);
   return { prevented: () => prevented, got, settle: () => new Promise((r) => setTimeout(r, 0)) };
 }
 
@@ -192,14 +208,25 @@ describe('the paste came empty in a browser: navigator.clipboard', () => {
     expect(p.got[0].map((f) => [f.name, f.type, f.size])).toEqual([['pasted.png', 'image/png', 3]]);
   });
 
-  test('only <img src> in the HTML: nothing is fetched and nothing pasted', async () => {
+  test('only <img src> in the HTML and the site refuses the fetch (CORS): nothing pasted', async () => {
     const inserted = fakeDom();
-    const p = paste(clip({ types: ['text/html'], html: '<img src="https://x.dev/a.png">' }), undefined, board([{ 'text/html': new Blob(['<img>']) }]));
+    const get = net();
+    const p = paste(clip({ types: ['text/html'], html: '<img src="https://x.dev/a.png">' }), undefined, board([{ 'text/html': new Blob(['<img>']) }]), get);
     expect(p.prevented()).toBe(true);
-    await p.settle();
-    await p.settle();
+    for (let i = 0; i < 4; i++) await p.settle();
+    expect(get.calls.map(([u]) => u)).toEqual(['https://x.dev/a.png']);
     expect(p.got).toEqual([]);
     expect(inserted).toEqual([]);
+  });
+
+  test('read() gave nothing, the site shares the picture: it is fetched without cookies', async () => {
+    const url = 'https://encrypted-tbn0.gstatic.com/images?q=tbn:abc&amp;s=10';
+    const real = 'https://encrypted-tbn0.gstatic.com/images?q=tbn:abc&s=10';
+    const get = net({ [real]: new Response(PNG_BYTES, { headers: { 'content-type': 'image/png' } }) });
+    const p = paste(clip({ types: ['text/html'], html: `<meta charset="utf-8"><img src="${url}" alt="cat">` }), undefined, board([]), get);
+    for (let i = 0; i < 6; i++) await p.settle();
+    expect(get.calls).toEqual([[real, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' }]]);
+    expect(p.got[0].map((f) => [f.name, f.type])).toEqual([['images.png', 'image/png']]);
   });
 
   test('read() refused: no picture, no throw', async () => {
@@ -212,5 +239,77 @@ describe('the paste came empty in a browser: navigator.clipboard', () => {
       expect(paste(dt, undefined, b).prevented()).toBe(false);
     }
     expect(b.reads).toBe(0);
+  });
+});
+
+/** What each browser's "Copy image" and a screenshot paste hand the page. */
+describe('browser paste shapes', () => {
+  test('Chrome and Edge "Copy image": the PNG file with HTML beside it, attached without a fetch or a clipboard read', async () => {
+    const b = board([{ 'image/png': new Blob(['x']) }]);
+    const get = net();
+    const p = paste(clip({ types: ['text/html', 'Files'], files: [png], items: [item(png)], html: '<img src="https://x.dev/a.png">' }), undefined, b, get);
+    expect(p.prevented()).toBe(true);
+    await p.settle();
+    expect(p.got).toEqual([[png]]);
+    expect(b.reads).toBe(0);
+    expect(get.calls).toEqual([]);
+  });
+
+  test('Firefox "Copy Image": file plus text/x-moz-url and HTML', async () => {
+    const p = paste(clip({ types: ['text/x-moz-url', 'text/html', 'Files'], files: [png], html: '<img src="https://x.dev/a.png">' }), undefined, undefined);
+    await p.settle();
+    expect(p.got).toEqual([[png]]);
+  });
+
+  test('Safari, a screenshot or a Snipping Tool snip: image/png as an item only', async () => {
+    const p = paste(clip({ types: ['image/png'], items: [item(png)] }), undefined, undefined);
+    await p.settle();
+    expect(p.got[0]).toEqual([png]);
+  });
+
+  test('several files at once (Finder or Explorer copy in a browser)', async () => {
+    const jpg = new File(['j'], 'b.jpg', { type: 'image/jpeg' });
+    const p = paste(clip({ types: ['Files'], files: [png, jpg] }));
+    await p.settle();
+    expect(p.got[0].map((f) => f.name)).toEqual(['image.png', 'b.jpg']);
+  });
+
+  test('Firefox or Safari, HTML only with a data: picture: decoded here, nothing fetched', async () => {
+    const get = net();
+    const p = paste(clip({ types: ['text/html'], html: `<img alt=x src='data:image/png;base64,${PNG_B64}'>` }), undefined, undefined, get);
+    expect(p.prevented()).toBe(true);
+    for (let i = 0; i < 4; i++) await p.settle();
+    expect(get.calls).toEqual([]);
+    expect(p.got[0].map((f) => [f.name, f.type, f.size])).toEqual([['pasted.png', 'image/png', PNG_BYTES.length]]);
+  });
+
+  test('Firefox or Safari, HTML only with an http picture: fetched (no clipboard read there)', async () => {
+    const get = net({ 'https://x.dev/cat.jpg': new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]), { headers: { 'content-type': 'image/jpeg' } }) });
+    const p = paste(clip({ types: ['text/html'], html: '<img src=https://x.dev/cat.jpg>' }), undefined, undefined, get);
+    for (let i = 0; i < 6; i++) await p.settle();
+    expect(p.got[0].map((f) => [f.name, f.type])).toEqual([['cat.jpg', 'image/jpeg']]);
+  });
+
+  test('desktop app found nothing on the clipboard: the HTML picture is the fallback', async () => {
+    const a = app({ paths: [], image: null, mime: null });
+    const p = paste(clip({ types: ['text/html'], html: `<img src="data:image/png;base64,${PNG_B64}">` }), a);
+    for (let i = 0; i < 6; i++) await p.settle();
+    expect(a.asked).toEqual(['paste_files']);
+    expect(p.got[0].map((f) => f.name)).toEqual(['pasted.png']);
+  });
+});
+
+describe('pasted <img> sources', () => {
+  test('quotes, no quotes, entities, at most 10, none in text', () => {
+    expect(imgSources(`<p><img class=a src="https://a/x.png?a=1&amp;b=2"> <IMG SRC='data:image/gif;base64,R0lG'> <img data-src="n" src=https://b/y.webp></p>`)).toEqual(['https://a/x.png?a=1&b=2', 'data:image/gif;base64,R0lG', 'https://b/y.webp']);
+    expect(imgSources('<img data-src="only-lazy">')).toEqual([]);
+    expect(imgSources('img src="x"')).toEqual([]);
+    expect(imgSources('<img src=a>'.repeat(12))).toHaveLength(10);
+  });
+
+  test('no picture behind it, a non-http scheme, a bad data: URL, an error status: left out', async () => {
+    const get = net({ 'https://x.dev/page': new Response('<html>', { headers: { 'content-type': 'text/html' } }), 'https://x.dev/404.png': new Response('no', { status: 404 }) });
+    expect(await htmlPictures(['https://x.dev/page', 'https://x.dev/404.png', 'file:///etc/passwd', 'javascript:alert(1)', 'data:image/png;base64,%%%'], get)).toEqual([]);
+    expect(get.calls.map(([u]) => u)).toEqual(['https://x.dev/page', 'https://x.dev/404.png']);
   });
 });

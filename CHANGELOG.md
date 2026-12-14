@@ -13,6 +13,265 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
 
+## [0.4.133] - 2026-12-14
+
+### Fixed
+
+- Android: the folder and device chip under the message box shows on a phone again. When the permission mode, folder and device do not fit beside the limits, model and Options, they get a line of their own above them. Before, the right side took the whole width and pushed the folder and device out of view.
+
+## [0.4.132] - 2026-12-14
+
+### Added
+
+- Find new models in Settings > Subscriptions: every 3 hours and after each CLIProxyAPI update the hub reads each account's model list, compares it with the last one, and tests each new model with one 1-token call (at most 10 per run, never on an unhealthy account). A model that works shows in the picker and you get a notification; defaults never change. For a model CLIProxyAPI cannot route yet, the button checks CLIProxyAPI releases, issues and PRs on GitHub (at most 3 models a run) and offers Update CLIProxyAPI, Add by hand or Wait. A release younger than a day, a new major version, or one while automatic updates are off needs a confirm first. GitHub text is treated as data only.
+
+## [0.4.131] - 2026-12-14
+
+### Added
+
+- Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. A workflow's `lib.exec(cmd, { modelKey: true })` on the hub gets a short-lived job key for the run's model, redacted from its output and revoked when the run ends. When a plan window is 90% used, your own chats go first.
+- Several API keys per provider (Anthropic, OpenAI, Google, Z.ai, OpenAI-compatible and others). Add, label, reorder and remove them under Settings > Providers, which shows only each key's last 4 characters and its state. A request moves to the next key when one is refused (401), rate limited (429) or out of credit (402), but never after any output was shown. Members keep their own keys. Web search and providers now share one key pool. Android lists them too. A refused key is tried again after an hour, or at once with Try again.
+
+### Changed
+
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan whose 5 hour, weekly or monthly limit is full for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Short per-minute limits never turn a plan off. Plans you paused stay paused, also when you pause one while the hub is updating CLIProxyAPI. Short per-minute limits are left to CLIProxyAPI's own retries (waiting up to 90 seconds); the hub no longer clears its cooldowns and tries once more only, after the wait the limit asked for.
+
+## [0.4.130] - 2026-12-13
+
+- Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan's usage read shows a full window for 2 hours or more, with a notice and an audit line each time; the owner can turn that off ("Use saved ChatGPT resets automatically"). A use with no clear answer is sent again unchanged (same redeem id and reset), so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.
+
+## [0.4.129] - 2026-12-13
+
+### Added
+
+- CLIProxyAPI on the hub can update itself. Turn on "Install stable releases by itself" under Settings > Subscriptions once; the releases are not signed, so this is your call. It then installs a stable release only when it is at least a day old, only between 02:00 and 06:00 hub time, and never a new major version (that needs a click). The hub checks the release's checksum twice and test-starts it with no sign-ins before it swaps. After the swap it checks your accounts and models and makes one tiny call per vendor. If anything fails then, or calls start failing in the next 30 minutes, it goes back to the old version and never tries that release again. Members' plans move to the new version one at a time, only after those 30 minutes pass. Your sign-ins are never touched.
+- The Version row shows the newer release with a link to its notes. Update installs any newer stable release now, and Roll back goes back to the version before.
+
+### Changed
+
+- The CLIProxyAPI update routes moved to `/api/cliproxy/update`, `/api/cliproxy/rollback` and `/api/cliproxy/update/channel` (owner only). `POST /api/subscriptions/update` is gone.
+
+## [0.4.128] - 2026-12-13
+
+### Added
+
+- Sidebar (web, desktop apps and Android): one "Sort and group" control, as on the iPad. Group by Project, Device or Time in every mode, Chat included; sort each group by Last activity, Date created or Name, with Pinned first; Show All, Unread, Running or waiting, or Pinned only. Chat keeps its own choices apart from the other modes. Chats in a project now group under it. All conversations on web gets Sort by too.
+
+## [0.4.127] - 2026-12-13
+
+### Added
+
+- Usage: a By chat section ranks the period's top-level chats by tokens, with every subagent, workflow step and delegated session rolled in, the share, cost, last use and model mix. Filter by model family or plan ("which chat used GPT" is one pick); open a row for its heaviest sessions. Members see only their own chats; incognito chats are one untitled line. Android has it too (GET /api/usage/chats).
+
+## [0.4.126] - 2026-12-13
+
+### Added
+
+- Settings > Subscriptions lets the owner add a model by hand, copy a known model's capabilities, and remove it later. Save checks the model once before saving and needs CLIProxyAPI 8.0.64 or newer. Hand-added models stay in `models.extra.json` and drop out when the upstream catalog adds them.
+
+### Fixed
+
+- Catalog writes use a temporary file and atomic rename, keeping the last complete file if a write fails. CLIProxyAPI 8.0.32 and 8.0.64 do not reload a rewritten file at the same path immediately, so catalog updates keep the existing changed-path upload.
+- A broken hand-added models file no longer blocks background catalog updates. Model ids already present on any provider or plan cannot be added again.
+
+## [0.4.125] - 2026-12-13
+
+### Fixed
+
+- ChatGPT plan model lists use the current stable Codex CLI version, cached for a day with an offline fallback. Failed version lookups retry after an hour. Failed model reads now show on the account card without dropping the last good list.
+- Requests known to route to Kiro stop after a minute without a first token or 90 seconds of later silence. Normal same-provider retries still work after output, but failover does not. Mixed Claude routes keep their normal deadlines. Stopping a request cancels its timer without failing over. Lifecycle logs show timing without prompts or tokens.
+- Kiro sign-in installs plugin 1.0.11 only after its published checksum matches the reviewed platform pin. CLIProxyAPI handles the normal download and verifies checksums.txt itself; a release replaced between these checks is not caught. Kiro and Copilot plugin log lines now reach the hub as warnings with tokens, client secrets and email addresses removed, including escaped JSON messages. Managed CLIProxyAPI connections stop waiting for a TLS handshake after 15 seconds.
+
+## [0.4.124] - 2026-12-10
+
+### Fixed
+
+- Delegate, Task and other new agents stuck at "Starting" for hours on a hub in an LXC container (since 0.4.120). The hub-busy check compared the container's free memory with the whole host's total, so it thought memory was always low. It now reads both from the container, and a new agent never waits more than a minute for the hub.
+
+## [0.4.123] - 2026-12-08
+
+### Added
+
+- Up and Down in the message box walk the messages you sent in this session or chat, like a shell: Up loads the previous one, Down goes forward and then brings back what you were typing. It only takes over from an empty box or an unchanged recalled message (first line for Up, last line for Down), never while the "/" or "@" menu is open. Shift+Up on an empty chat box still edits your last message.
+- Skills work as "/" commands on the Chat page and in Chat-mode sessions: the "/" menu lists them under Skills, and `/<skill> [args]` makes the hub load that skill's instructions into the turn, the same text the Skill tool returns. Code and Assistant sessions keep running them through the Skill tool. An agent that disallows Skill gets none.
+
+### Changed
+
+- Codex skills (`~/.agents/skills`, `$CODEX_HOME/skills`, `.agents/skills`, `.codex/skills`) load by default. Codex custom prompts and agent roles still need `compat.codex: true`; `compat.codex: false` turns the skills off too.
+
+## [0.4.122] - 2026-12-08
+
+### Fixed
+
+- Sign in with Google did nothing in the desktop app on Linux and Mac: the webview dropped the Google tab because it opened after the hub answered. The app now opens Google in your browser itself and shows an error if it cannot. Needs this desktop app version.
+- Sign in with Google: when the browser blocks the Google page (Safari, phones), Open Google and Copy link buttons show next to the waiting line (Copy link also covers a desktop app whose system browser never opens), so sign-in no longer stalls with nothing opening.
+
+## [0.4.121] - 2026-12-08
+
+### Fixed
+
+- Daybreak on a ChatGPT plan signed in without the account's hardware key ("this session was not authenticated with one of your authorized hardware keys") now says so in plain words, naming the plan, and is not retried on it. The plan is marked until it is signed in again (or for a day): no Daybreak call goes to it, Refusal fallback, limit fallback, Security roles and the model picker skip its Daybreak entry with a one-line notice, you get one notification, and Settings > AI connections > Subscriptions shows "Daybreak needs a hardware-key sign-in" with Sign in again.
+
+## [0.4.120] - 2026-12-06
+
+### Added
+
+- Adaptive agent limits (#419). Workflows, Task and Delegate no longer have a fixed number of agents at once. Each route (a vendor's plans, an API key, a member's own plan) learns how many model requests it takes: up while it answers, halved on a rate limit, cooling only when every plan is at its usage limit. Your own chat turns always go first, and workflows leave a quarter of a route free while you chat. Learned limits survive a restart.
+- Overflow across model families (#419). An agent that asked for fast, smart or deep starts on the same tier in another family when its own plans are full or out, and goes back after the reset. A model you named, Same model for all work and a Delegate's model never move. The run view and the Task card say where it ran and why.
+- Hub load guard (#419): new agents wait while the hub's CPU or memory is busy, and `server.agentCommands` (default cores x 2) caps the commands agents run on the hub at once. Your own turn never waits.
+- Settings > Workflows and subagents: a live Routes table with Reset, overflow settings (family order you drag, never use, pay-per-token keys, wait before switching), hub load, and the old caps as runaway guards.
+- Run view: a call waiting on a route says which one and how far back in line, a line sums up what waits and any backoff, and each live run has its own Other families when busy, Priority and At once controls (#419).
+
+### Changed
+
+- Workflow caps mean runaway guards now: no per-run cap unless set, `perProvider` 8 per plan or key (up to 256), `hubMax` 128 live agents (up to 1,024). The first start clears `concurrency` 16 and `hubMax` 64 (the old maximums) and offers Undo; other values stay. `workflows.adaptive: false` brings back the fixed caps of 0.4.116 exactly.
+
+### Fixed
+
+- A subagent with a model you named, or a pinned Delegate, no longer moves to the usage fallback list's model when its plan hits a limit; it tries another plan for the same model or waits for the reset (#419). With `workflows.adaptive: false` it falls back as before.
+- The Windows screenshots job really pastes now: it finds the message box by its name, focuses it and waits for the pasted picture's chip, and fails the run when no chip shows. Before, it clicked under the box and the paste went nowhere (#425).
+
+## [0.4.119] - 2026-12-06
+
+### Changed
+
+- Usage puts limits first: one card per plan or key in your route order, each window with a pace tick, "62% used", its reset, and "at this pace, full around 15:10 (est.)" when it would run out early. A card says Next call, Ready, Limited until, Cooldown, Paused or Signed out, and old numbers dim with "last known, 42 min ago". Spend follows as three cards (plan value with what plans saved against API prices, billed, requests with cache hits), then a chart that stacks paid and plan value (hourly for Today) and a breakdown by model, account, source, purpose or device. Recap is gone (web and Android).
+- The chat shows the limits of every model family it uses: its own model, the subagents, Delegate jobs and workflow agents still at work, and the plan calls move to next. One small meter per family left of the model picker (on phones the most urgent one and "+N"); a tap lists each plan with its windows, why the chat runs there and where it goes when one runs out. The plan shown is the one the hub keeps the session on. Families the chat does not use do not show (web and Android).
+- A line above the composer warns when a plan the chat uses is at the fault threshold or would fill within 30 minutes, with Switch model; it can be dismissed until that window resets. The model picker's plan routes show each plan's fullest window.
+
+### Fixed
+
+- The limit notice in a chat found the wrong plan, or none, when several plans share a provider: the hub now names the plan it waits on.
+
+## [0.4.118] - 2026-12-06
+
+### Fixed
+
+- Updates from Jash: the live "Running …" line under a running turn stays on one line and ends in "…" inside the transcript column, instead of running past it to the page edge with a long command. Hover shows the whole command; a tap opens it in full.
+- Updates from Jash: Settings > Import & export: the past chats list keeps room for its scrollbar, so an overlay scrollbar (macOS, Linux) no longer covers the start of the Show buttons ("how").
+- Updates from Jash: pasting a picture copied from a web page that left only HTML on the clipboard (Google's "Copy image" at times, Firefox, Safari): a data: picture is attached, and an http(s) one is fetched by the page without cookies when its site allows it. Before, nothing was attached.
+- Updates from Jash: on Android, a picture pasted from the clipboard or sent by a keyboard whose provider names no type is attached as a picture, using the clip's own type.
+- The Windows screenshots job pastes a "PNG"-only clipboard picture into the composer and saves the shot.
+
+## [0.4.117] - 2026-12-06
+
+### Changed
+
+- Updates from Jash: sending a message jumps to the reply and follows it as it streams, even when you had scrolled up (web, desktop and Android). Scrolling up by hand while it streams still stops the follow.
+- Updates from Jash: files open in a viewer made for their type. Markdown is rendered with a Rendered/Source switch, JSON is pretty-printed, CSV and TSV show as a table, and code and text files are highlighted by extension with line numbers, Wrap and Copy. Android renders markdown files with Show source, and opens a PDF shared as bytes in its viewer.
+- Updates from Jash: every code and text block has a Wrap button next to Copy. Prose (plain text, markdown, an email or a letter) wraps by default and code scrolls; the choice is remembered per kind (this browser, or DataStore on Android). Wrapped long strings break anywhere. On Android, tool output boxes have the Wrap button too.
+- Updates from Jash: opening a Canvas file no longer folds the app sidebar. The block library's toggle has its own icon and says "Show blocks" or "Hide blocks", so it no longer looks like the sidebar button.
+
+### Fixed
+
+- Generated PDFs open in the media viewer again. The hub's page CSP had no `frame-src`, so `default-src 'self'` blocked the viewer's `blob:` iframe; it now allows `frame-src 'self' blob:`. A PDF shared as `application/octet-stream` is typed as a PDF before it is shown.
+- Updates from Jash: the model picker no longer cuts rows and headings flat at its edges. The list fades out toward a side that has more, the maker's heading stays on top while its models scroll under it, and the last row has room above the popover's corners. Android's model sheet gets the same soft edges and sticky headings.
+- Updates from Jash: Claude Haiku 4.5 shows once in the model picker. CLIProxyAPI lists it only as the dated claude-haiku-4-5-20251001, so it stood as a second "Haiku 4.5" row next to the API key's. A lone dated snapshot now counts as its model, and the plan is a route behind the row.
+
+## [0.4.116] - 2026-11-28
+
+### Fixed
+
+- Workflows on a Windows device use Windows paths. An agent with `isolation: 'worktree'` starts in the same subfolder of its worktree as the run (before, it lost the subfolder), `lib.checkout` makes its folder as C:\Users\you\.conclave\worktrees\...\run-view-1, `lib.checkCitation` accepts files inside the repository (before, every D:\ file was "outside" it), and `lib.exec` cwd, `lib.ledger` and `lib.scope` folders resolve as Windows paths.
+- Cloning a GitHub repository on a Windows device works. git for Windows starts the credential helper without the token's file descriptor, so every clone failed with "f get: line 1: 3: Bad file descriptor". On Windows the helper now reads the token from its environment.
+- Android: Home's Chat, Assistant, Code switch no longer cuts "Code" to "Co" when the Incognito and Inbox buttons sit beside it. It uses the room between the bar's buttons when the centred space is too narrow.
+- The demo hub turns Canvas on for its owner, since a fresh hub starts with it off, so the Canvas screenshots show it again. It also turns off the stuck watchdog, so its workflow run keeps one agent working instead of showing it stopped after 5 minutes, and does not look for updates, whose notice covered the Windows session screenshot.
+- The Windows screenshots job builds again: it makes the target folders ort-sys needs, as CI and the release already do.
+- The Windows screenshots open the session through Search (Ctrl K) instead of fixed click spots from an older layout, so the session shot shows the session and not Home.
+- The Android screenshots script follows the current app: it closes the panel after picking a mode, opens the Inbox from the top bar, and finds a tool line by its file name.
+
+## [0.4.115] - 2026-11-28
+
+### Fixed
+
+- GitHub repo sessions and Run in a worktree on a Windows device build Windows paths. The clone goes to C:\Users\you\repos\owner\name, worktrees and the session's folder to C:\Users\you\.conclave\worktrees\..., and the clone script makes the right parent folder. Before, they got mixed paths like C:\Users\you/repos/owner/name, and a second session on the same repository failed with "is there but is not a clone" because git for Windows prints C:/x. Clean up also matches git's C:/x worktree list to the stored path, and workflow worktrees use the device's path style.
+
+## [0.4.114] - 2026-11-28
+
+### Added
+
+- Android: Settings has Providers (add, replace or remove an API key; a member sees whose key each provider uses and saves their own) and Subscriptions (sign in to a Claude, ChatGPT or Gemini plan through the hub's CLIProxyAPI: the provider page opens in a Custom Tab and its address is pasted back). The empty model picker has an Add a model button that opens Providers.
+- Android: web search on or off is in the chat composer's Options, and the chip says "No web" while it is off.
+- Android: Jury setup picks the judge, can hide model names from it and lets jurors read files; Debate setup picks its judge.
+- Android: Settings, Defaults has the web's rows. The owner gets default agent, device, small, image, image-reading and second opinion models, model tiers, same model for all work, plan resume, spend and time limits, and memory. A member gets only their own defaults and memory, saved on their account.
+- Android: the Memory page has Settings for the memory switches.
+
+### Fixed
+
+- Android: Add by address on Friends shows only for the owner (the hub allows it to the owner only).
+
+## [0.4.113] - 2026-11-28
+
+### Fixed
+
+- Opening a Code session no longer freezes the app when the session holds a huge message of yours. An imported message's "[Attached x]" files now show as chips in a session too, as on the Chat page, and a message over 20,000 characters shows as plain text instead of going through markdown (a 1.2 MB imported paste froze the desktop app for minutes).
+- A Windows device's folders (D:\x, C:/x, \\server\share) can be checked for git and run in a worktree. `GET /api/worktrees/folder` refused them with "folder must be an absolute path or start with ~/", and git for Windows' D:/x top folder was read as not a repository.
+
+## [0.4.112] - 2026-11-28
+
+### Added
+
+- Settings that needed config.json now have rows in the app, range-checked by the hub (PATCH /api/config refuses a value out of range): model tiers, vision model, limits, prompt cache and When a plan runs out in Defaults; permission and notification timings; workflow caps including auto-approve tokens; GitHub clone and check timings; browser and log settings. A member sees none of the hub-wide rows.
+- A phone's Settings index has a search, like a computer's, and remembers whether Advanced is open. Ctrl K finds Modes, Plan order and limits, Secrets, the fallbacks, Security roles, Logs, Reflect, Shares and Shared projects.
+- The owner's account menu and the "Something went wrong" screen have Report a problem, which opens Settings > Logs. The Workflows page has a Limits link, and a run waiting for a limit links to the caps. Usage has Change order next to the account limits and shows the default model's own fallback first.
+- Android Settings: Hub defaults (Default model opens the model picker; memory switches), one switch per notification category, Hub update available with Update now next to the hub's version, and Hub password in Security. All owner-only.
+- Android: the "/" menu now lists the hub's built-in commands (/compact, /init, /clear, /export and more) and runs them on the hub. `GET /api/commands?builtins=1` returns them first, and `/init` now runs on the hub too. On Android, /export opens the share sheet.
+- Android: the session sheet has Compact, Share as Markdown and Checkpoints. Checkpoints lists each checkpoint with "Restore files only", which keeps every message. The chat sheet has Compact too.
+- Android: a meeting's notes can be selected and copied, with "Save to memory" and "Open as chat" right under them.
+- Android: the empty model picker now says where to add an API key or sign in to an AI plan.
+- Android: the session sheet has Connectors, to turn the hub's connected MCP servers on or off for that session, and in a Security session "Lane", to change the lane.
+- Android: Code's GitHub option can connect GitHub with a token when it is not connected yet, then lists the repositories.
+- Android: Friends has "Add by address", to ask a hub by its address (with an email if you like), plus the "Requests by address" switch and your hub's address to copy.
+- Android: Jury, Debate and Loop get a chip next to Options to pick the jurors, the two debaters and rounds, or the check command and the most runs.
+- Chats have a "/" menu that runs their commands in the chat: /btw, /compact, /rewind, /fork, /export, /new, /model, /cost and /status. A typed "/compact" no longer goes to the model as text.
+- Compact is in the context ring's popover, the chat ... menu and the phone chat sheet. Pin to the top is in the chat ... menu and the phone sheet.
+- "Ask aside" sits next to Stop while a turn runs, in chats and sessions, and /btw is in the first rows of the "/" menu.
+- Checkpoints in the Changes card have "Files only": the files go back to the checkpoint and every message stays.
+- A routine whose prompt differs from its template's current one says so on its page, with "Use the template's prompt".
+- The Jurors and Debaters popovers have a Judge row, so the judge can change after the start.
+- A Code session's "+" has Design direction. A new Code session in a folder without AGENTS.md or CLAUDE.md offers "Set up AGENTS.md" (/init).
+- Export with thinking in the chat and session ... menus.
+
+### Changed
+
+- Ultra is a row of its own in Options, next to the styles, instead of under More styles.
+- Web search for a chat moved from "+" into Options; off shows "No web" on the chip.
+- Modes has its own Settings row under You. Plan order and limits and Secrets moved next to Subscriptions and Providers. Limit fallback is at /settings/limit-fallback (the old /settings/usage address still opens it). Reflect is a page next to Memory in More, and the Memory page has a Settings tab with the memory switches.
+
+## [0.4.111] - 2026-11-28
+
+### Added
+
+- The model picker on web, desktop and Android has a "Use this model for all subagents" switch (Same model for all work) under Effort. It works on open chats and sessions and on a new chat, Code or Assistant start, where it goes with the create call. A member whose account may not use the model sees it off with the hub's reason, and the hub now checks this at session create too.
+
+## [0.4.110] - 2026-11-28
+
+### Fixed
+
+- A Claude plan whose sign-in expired no longer looks like an overloaded server: CLIProxyAPI's `auth_unavailable: no auth available` 503 now counts as a sign-in problem, so the call is not retried four times with backoff; it moves at once to the next account or model in your order, with the notice "Claude sign-in for <plan> expired or is missing. Sign in again in Settings > Models > Subscriptions."
+- The cost estimate a task's fallback ceiling checks before a failover now counts the same output cap the request asks for (the model's own maximum since 0.4.108), not a fixed 32K.
+- A model that refuses the output size Conclave asks for (a 400 saying `max_tokens` is too large or above the model's maximum) is asked once more with the limit the error names, or the old 32K when it names none, instead of failing the turn. Qwen3.8 Max and Flash now ask for at most 128,000 output tokens, Alibaba's documented "128k", instead of 131,072.
+- The GLM PDF transcription tests no longer fail on a host that has `pdftotext` installed: they run with a stub `pdftotext`, so `bun run test` gives the same result everywhere.
+
+## [0.4.109] - 2026-11-28
+
+### Fixed
+
+- A question card no longer stays on screen after its turn was stopped or interrupted by a new message: the hub now closes the question for every app, and the web app refetches open questions when a turn ends or after a reconnect. Answering a question the hub no longer holds (after a stop or a restart) removes the card with a quiet "This request expired" in the web app and on Android, instead of the "question is not pending" error.
+- Forget site in a browser profile also clears what a site on its own port stored (such as `localhost:3000`) while a tab on it is open; newer Chrome matches stored data by port.
+
+## [0.4.108] - 2026-11-27
+
+### Fixed
+
+- Replies are no longer cut at a fixed 32K output tokens: a turn may now use the model's own output limit (128K on Opus 5.5), lowered only to what the context window has left. `modelOverrides.<model>.maxOutput` on a provider still sets it. Where a thinking budget is sent (older Claude, Anthropic-compatible gateways, OpenRouter, Qwen, Gemini 2.5), thinking leaves at least a quarter of the reply (16K or more) for the answer and tool calls. A chat reply cut inside its thinking, or with nothing to show, now continues once on its own before the "output token limit" notice.
+
+## [0.4.107] - 2026-11-26
+
+### Fixed
+
+- A long chat with many pictures no longer fails on every model: on every wire, an image over 5 MB of base64 goes as a note, and once a request's images and PDFs pass 16 MB the oldest images go as notes until it fits. PDFs and the pictures in the newest message stay; the stored history keeps everything. A remaining "image exceeds ... maximum" 400 drops the picture and retries, and a request too large ("message size ... exceeds", 413) compacts the chat instead of failing over to every other model.
+
 ## [0.4.106] - 2026-11-26
 
 ### Added

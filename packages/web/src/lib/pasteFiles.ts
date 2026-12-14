@@ -16,13 +16,17 @@
  * without file or text reads navigator.clipboard once more (a file item
  * whose getAsFile gave nothing); it sees the same formats, so it cannot
  * rescue a "PNG"-only copy. A copied web picture that left only <img src> in
- * the HTML is not fetched: the page cannot read another site's picture, and
- * the hub has no safe fetch for it.
+ * the HTML (Google's "Copy image" at times, any browser): a data: picture is
+ * decoded here, an http(s) one is fetched by the page without cookies, which
+ * works only when its site allows it (CORS), else a toast says so. The hub
+ * does not fetch it for the page: that would let a pasted link make the hub
+ * request any address on its own network.
  */
 import { desktop, type Desktop } from '@/overlay/desktop';
 import { toast } from '@/store/store';
 import { droppedFiles, readDropped } from './fileDrop';
 import { isModelImage, SNIFF_BYTES, sniffImageType } from '@conclave/core/attachments/image';
+import { ATTACHMENTS_MAX_TOTAL_BYTES } from '@conclave/core/attachments/limits';
 
 type Clip = Pick<DataTransfer, 'types' | 'files' | 'items' | 'getData'>;
 
@@ -94,6 +98,50 @@ export async function clipboardImages(board: Board): Promise<File[]> {
   }
 }
 
+/** The src of each <img> in pasted HTML, entities in it undone (&amp;), at most 10. */
+export function imgSources(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    const src = (m[1] ?? m[2] ?? m[3] ?? '').trim().replace(/&amp;/g, '&');
+    if (src && out.length < 10) out.push(src);
+  }
+  return out;
+}
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * The pictures behind pasted <img> sources: data: decoded, http(s) fetched
+ * without cookies; one the site does not share (CORS), that is no picture or
+ * that is too big is left out.
+ */
+export async function htmlPictures(srcs: string[], get: Fetch = (u, i) => fetch(u, i)): Promise<File[]> {
+  const out: File[] = [];
+  for (const src of srcs) {
+    try {
+      const data = /^data:(image\/[\w.+-]+)(;[^,]*)?,(.*)$/is.exec(src);
+      if (data) {
+        const [, type, params = '', body] = data;
+        const bytes = /;base64/i.test(params) ? Uint8Array.from(atob(body.replace(/\s/g, '')), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
+        if (bytes.length <= ATTACHMENTS_MAX_TOTAL_BYTES) out.push(new File([bytes], `pasted.${type.split('/')[1].split('+')[0]}`, { type }));
+        continue;
+      }
+      if (!/^https?:\/\//i.test(src)) continue;
+      const r = await get(src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!r.ok || Number(r.headers.get('content-length') ?? 0) > ATTACHMENTS_MAX_TOTAL_BYTES) continue;
+      const blob = await r.blob();
+      const name = decodeURIComponent(new URL(src).pathname.split('/').pop() || '') || 'pasted';
+      const type = await pictureType(new File([blob], name, { type: blob.type }));
+      if (!type || blob.size > ATTACHMENTS_MAX_TOTAL_BYTES) continue;
+      // a name with no extension (a thumbnail URL) gets the picture's, so the box shows it as a picture
+      out.push(new File([blob], /\.\w{3,4}$/.test(name) ? name : `${name}.${type.split('/')[1].split('+')[0]}`, { type }));
+    } catch {
+      // a refused fetch (CORS, offline) or a bad data: URL: that picture is left out
+    }
+  }
+  return out;
+}
+
 /**
  * onPaste for a message box: attaches what the paste carries and keeps text
  * pasting as text.
@@ -104,6 +152,7 @@ export function onPasteFiles(
   app: Desktop | undefined = pasteApp(),
   // Chromium only: Firefox and Safari show their own Paste popup for read()
   board: Board | undefined = /Chrome\//.test(globalThis.navigator?.userAgent ?? '') ? globalThis.navigator?.clipboard : undefined,
+  get?: Fetch,
 ): void {
   const dt = e.clipboardData;
   // the paste's own files: dataTransfer.files, or its file items
@@ -113,16 +162,20 @@ export function onPasteFiles(
     void Promise.all(own.map(asPng)).then(add);
     return;
   }
-  // a browser asks only when the paste has no text at all: Chromium hands over copied files itself
-  const ask = app ? mayHoldFiles(dt) : typeof board?.read === 'function' && !Array.from(dt.types ?? []).includes('text/plain');
-  if (!ask) return;
-  const read = () => (app ? clipboardFiles(app) : clipboardImages(board!));
-  // the text is read now: the event's clipboard is gone after the await
+  const plain = Array.from(dt.types ?? []).includes('text/plain');
+  // the text and HTML are read now: the event's clipboard is gone after the await
   const text = dt.getData('text/plain');
-  const webPicture = /<img\b/i.test(dt.getData('text/html') ?? '');
+  // a picture copied alone (no text with it): its <img> sources are the last way to it
+  const srcs = plain ? [] : imgSources(dt.getData('text/html') ?? '');
+  const canRead = typeof board?.read === 'function';
+  // a browser asks only when the paste has no text at all: Chromium hands over copied files itself
+  const ask = app ? mayHoldFiles(dt) : (canRead && !plain) || srcs.length > 0;
+  if (!ask) return;
+  const read = (): Promise<File[]> => (app ? clipboardFiles(app) : canRead ? clipboardImages(board!) : Promise.resolve([]));
   const box = e.currentTarget as HTMLTextAreaElement;
   e.preventDefault();
   void read()
+    .then((files) => (files.length || !srcs.length ? files : htmlPictures(srcs, get)))
     .then((files) => Promise.all(files.map(asPng)))
     .then((files) => {
       if (files.length) return add(files);
@@ -130,7 +183,7 @@ export function onPasteFiles(
       if (text) {
         box.focus?.();
         document.execCommand('insertText', false, text);
-      } else if (webPicture) {
+      } else if (srcs.length) {
         toast({ title: 'Could not read the copied picture. Save it, then attach it with +.', level: 'error' });
       }
     });

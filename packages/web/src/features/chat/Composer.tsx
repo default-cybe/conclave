@@ -50,11 +50,16 @@ import { moveSessionTo } from './FolderChooser';
 import { MODES } from './modes';
 import { UltraSwitch } from '../workflows/UltraSwitch';
 import { GrantChip } from './GrantChip';
-import { AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, useAgentFollow, type StripFile } from '@/features/conversation/ComposerParts';
+import { PlanChips } from '@/features/conversation/PlanChips';
+import { LimitHeadsUp } from './Notices';
+import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, useAgentFollow, type StripFile } from '@/features/conversation/ComposerParts';
 import { FolderChip } from '@/features/home/Where';
 import { CODE_AGENT, customAgent, modeOf } from '@/features/home/start';
 import { useModeOn } from '@/features/home/modes';
-import { COMPOSE_EVENT, downloadExport, isReminder, type ComposeDetail } from './util';
+import { COMPOSE_EVENT, downloadExport, type ComposeDetail } from './util';
+import { announceSent } from './window';
+import { compactChat, rewindLast } from '@/features/conversation/actions';
+import { readDesign } from '@conclave/core/session/design-directions';
 import { sessionRepo } from '@/lib/github';
 import { findSlash, INIT_PROMPT, menuList, PHONE_TOP_COMMANDS, pickAction, SECTION_WORDS, slashItems, slashMode, type SheetId, type SlashItem } from './slash';
 import { SessionSheets } from './sheets/SessionSheets';
@@ -62,6 +67,7 @@ import { useMeId, useParticipants } from './shared';
 import { useDraft } from './useDraft';
 import { LaneChip } from './Security';
 import { NO_KV } from './draft';
+import { recall, RECALL_IDLE, sentTexts } from './recall';
 
 type FileEntry = { name: string; path: string; type: 'dir' | 'file'; size?: number };
 
@@ -91,6 +97,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   /** The "/" menu's sheet over the session (/mcp, /context, ...). */
   const [panel, setPanel] = useState<SheetId | null>(null);
   const [caret, setCaret] = useState(0);
+  // Up and Down walk what you sent here (recall.ts)
+  const walk = useRef(RECALL_IDLE);
   const bar = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const [, navigate] = useLocation();
@@ -123,6 +131,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   useEffect(() => {
     setText(drafts.get(session.id) ?? '');
     setFiles([]);
+    walk.current = RECALL_IDLE;
   }, [session.id]);
   useEffect(() => {
     drafts.set(session.id, text);
@@ -228,18 +237,10 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         }
         return;
       }
-      case 'rewind': {
-        const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user' && m.content.some((b) => b.type === 'text' && !isReminder(b)));
-        if (!lastUser) return;
-        const s = await attempt(() => api().rewind(session.id, lastUser.seq - 1));
-        if (s) upsertSession(s);
-        return;
-      }
-      case 'compact': {
-        const r = await attempt(() => api().compact(session.id, a || undefined));
-        if (r) toast({ title: r.compacted === false ? 'Nothing to compact yet.' : 'Compacted older messages.', level: 'info' });
-        return;
-      }
+      case 'rewind':
+        return rewindLast(session);
+      case 'compact':
+        return compactChat(session.id, a);
       case 'export':
         return downloadExport(session, a === 'json' ? 'json' : 'md');
       case 'clear': {
@@ -304,6 +305,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     setText('');
     setFiles([]);
     const input = { text: value, ...(sharedChat && justTalk ? { justTalk: true } : {}), attachments: attachments.length ? attachments : undefined };
+    // the transcript jumps to what you sent and follows the reply, even when you had scrolled up
+    announceSent(session.id);
     // while a turn runs (or waits on you) the message shows at once in the log, Queued, until its turn takes it (Pending.tsx)
     const r = busy && (running || waitingOnYou) ? await sendQueued(session.id, { ...input, whenBusy: busy }) : await attempt(() => api().send(session.id, { ...input, whenBusy: busy }));
     setSending(false);
@@ -383,9 +386,21 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
       void attempt(() => api().abort(session.id));
       return;
     }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !menu && !files.length && !e.nativeEvent.isComposing && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const el = e.currentTarget;
+      const r = recall(e.key === 'ArrowUp' ? 'up' : 'down', sentTexts(messages), walk.current, { text, start: el.selectionStart, end: el.selectionEnd });
+      if (r) {
+        e.preventDefault();
+        walk.current = r.state;
+        setText(r.text);
+        requestAnimationFrame(() => box.current?.setSelectionRange(r.text.length, r.text.length));
+      }
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       if (mobile && !(e.metaKey || e.ctrlKey)) return; // phones: Enter is a new line
       e.preventDefault();
+      walk.current = RECALL_IDLE;
       void send(text, (e.metaKey || e.ctrlKey) && running ? 'steer' : 'queue');
     }
   };
@@ -531,7 +546,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const permission = (className: string) => (session.mode !== 'chat' || session.permissionMode === 'bypass') && <PermissionPicker look="text" value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} className={className} />;
   const right = !mineRow && (
     <>
-      <ModelEffort session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} harnesses switchOf={messages?.length ? session : undefined} />
+      <PlanChips session={session} />
+      <ModelEffort session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
       {options}
       <ContextRing session={session} />
     </>
@@ -556,6 +572,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         }}
       >
         {menuBox}
+        <LimitHeadsUp session={session} />
         <BtwCards sessionId={session.id} />
         <CommentTray session={session} />
         <PhoneBox
@@ -629,15 +646,15 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
       </div>
     );
 
-  // "+" is the files only: agent, mode, Ultra and memory are chips, the device is the chip at the left
-  const plus: MenuItem[] = [];
+  // "+" is the files and Code's design direction: agent, mode, Ultra and memory are in Options, the device is the chip at the left
+  const plus: MenuItem[] = code ? [{ label: 'Design direction…', detail: readDesign(session.meta) ? 'Set for this session' : 'How UI changes should look', onSelect: () => setPanel('design') }] : [];
   const cfg = session.modeConfig ?? {};
   const left = (
     <>
       {!mineRow && <LaneChip session={session} />}
       {permission('h-[24px] text-[12px]')}
-      {session.mode === 'jury' && <JurorsPicker look="text" value={cfg.jury} onChange={(jury) => void patch({ modeConfig: { ...cfg, jury } })} className="h-[24px] text-[12px]" />}
-      {session.mode === 'debate' && <DebatersPicker look="text" value={cfg.debate} onChange={(debate) => void patch({ modeConfig: { ...cfg, debate } })} className="h-[24px] text-[12px]" />}
+      {session.mode === 'jury' && <JurorsPicker look="text" value={cfg.jury} onChange={(jury) => void patch({ modeConfig: { ...cfg, jury } })} judgeFallback={session.model} className="h-[24px] text-[12px]" />}
+      {session.mode === 'debate' && <DebatersPicker look="text" value={cfg.debate} onChange={(debate) => void patch({ modeConfig: { ...cfg, debate } })} judgeFallback={session.model} className="h-[24px] text-[12px]" />}
       {agentDef?.recipes?.includes('scope-guard') && <GrantChip sessionId={session.id} />}
       {session.mode === 'loop' && <LoopPicker look="text" value={cfg.loop} onChange={(loop) => void patch({ modeConfig: { ...cfg, loop } })} className="h-[24px] text-[12px]" />}
       {folders && !narrow && <FolderChip device={session.device} cwd={session.cwd} onCwd={sessionRepo(session) ? undefined : (cwd) => void patch({ cwd })} onDevice={(id) => void moveSessionTo(session, id)} />}
@@ -661,6 +678,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     >
       {menuBox}
       {sheets}
+      <LimitHeadsUp session={session} />
       <BtwCards sessionId={session.id} />
       <CommentTray session={session} />
 
@@ -695,6 +713,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             </Tooltip>
           )}
           <span className="flex-1" />
+          {/* a side question while the turn runs (/btw), next to Stop */}
+          {(running || waitingOnYou) && !mineRow && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />}
           {running && hasText && (
             <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
               Steer

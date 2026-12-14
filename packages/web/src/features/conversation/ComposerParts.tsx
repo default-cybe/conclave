@@ -34,11 +34,8 @@ import { useIsMobile } from '@/lib/hooks';
 import { modelName } from '@/lib/models';
 import { effortLabel, effortMenu, shownEffort, useModelEffort, type EffortSetting, type ModelEffort as EffortLevels } from '@/lib/effort';
 import { MenuList, Popover, type MenuItem } from '@/components/ui/Overlay';
-import { Segmented } from '@/components/ui/Field';
-import { LimitRow } from '@/components/ui/Meter';
-import { windowApplies } from '@conclave/core/accounts/windows';
-import type { AccountDto } from '@conclave/core/client';
-import { STATE_WORD, markedName, rowWindows, sessionPlan, useAccounts, type PlanReason } from '@/lib/accounts';
+import { Tooltip } from '@/components/ui/Tooltip';
+import { OnOff, Segmented } from '@/components/ui/Field';
 import { costWord, stateWord } from '@/features/chat/panel';
 import { MODES, MORE_STYLES, STYLE_HEADING } from '@/features/chat/modes';
 import { ULTRA_LINE } from '@/features/workflows/UltraSwitch';
@@ -47,6 +44,7 @@ import { PickerButton, SelectMenu } from '@/components/ui/Select';
 import { ModelList } from '@/components/pickers/ModelPicker';
 import { SwitchModelList } from '@/features/chat/SwitchChoice';
 import { SameModelDot } from './PhoneBox';
+import { compactChat } from './actions';
 
 // ---------------------------------------------------------------------------
 // Effort
@@ -94,13 +92,15 @@ interface PickerProps {
    * showing the price and the choices first in a big chat, instead of calling onModel.
    */
   switchOf?: Session;
-  /** Same model for all work is on: a dot on the chip. Its switch is in Options (design review #7). */
+  /** Same model for all work is on: a dot on the chip. */
   sameModel?: boolean;
+  /** Given: the picker shows the switch under Effort (and Options keeps its row). */
+  onSameModel?: (on: boolean) => void;
 }
 
 export const SECURITY_HELP = 'Loads the security agent and its sec-* roles, and checks every network call against scope.yaml. Off brings back the agent you had.';
 
-export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another. If its plan is out or refuses, the usual fallback order applies.';
+export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another, and never move to another family when it is busy. If its plan is out or refuses, the usual fallback order applies.';
 
 /** The Cyber access programs a model takes (ModelInfo.cyber); none where there is no choice. */
 const useCyberChoices = (model: string | undefined) => useHub((s) => (model ? s.models.flatMap((g) => g.models).find((m) => m.ref === model)?.cyber : undefined));
@@ -125,11 +125,31 @@ export function CyberAccess({ model, value, onChange }: { model: string | undefi
 }
 
 /**
- * The picker's body: Effort for the model on top as one compact row (when it
- * has levels), then the model list. The switches that used to sit in a
- * Settings drawer at the foot are in Options (design review #7).
+ * "Use this model for all subagents" (chat.sameModel) in the picker, under
+ * Effort. A member whose account may not use the model gets it off, with the
+ * hub's reason (engine.ts updateSession refuses the same).
  */
-function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf }: PickerProps & { onDone: () => void }) {
+function SameModelRow({ model, on, onChange, mobile }: { model: string | undefined; on: boolean; onChange: (on: boolean) => void; mobile: boolean }) {
+  // the hub checks members only; it marks a model a member may not use unavailable (engine.ts listModels)
+  const refused = useHub((s) => (model && s.me?.role === 'member' ? s.models.flatMap((g) => g.models).find((m) => m.ref === model)?.unavailable : undefined));
+  const why = refused && !on ? `Same model for all work needs a model your account may use; ${modelName(model)} is not one.` : undefined;
+  return (
+    <div data-part="same-model" title={why ?? SAME_MODEL_HELP} className="flex shrink-0 items-center gap-2 border-b border-rule px-2.5 py-1.5 phone:gap-1.5 phone:px-2">
+      <div className="min-w-0 flex-1">
+        <div className={cn('text-[12px] phone:text-[13px]', why ? 'text-fg-3' : 'text-fg-2')}>Use this model for all subagents</div>
+        <div className="truncate text-[11px] text-fg-3 phone:text-[12px]">{why ?? 'Same model for all work'}</div>
+      </div>
+      <OnOff label="Use this model for all subagents" checked={on} onChange={onChange} disabled={!!why} size={mobile ? 'touch' : 'sm'} />
+    </div>
+  );
+}
+
+/**
+ * The picker's body: Effort for the model on top as one compact row (when it
+ * has levels), the Same model switch, then the model list. Cyber access and
+ * Security are in Options (design review #7).
+ */
+function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf, sameModel, onSameModel }: PickerProps & { onDone: () => void }) {
   const e = useModelEffort(model);
   const mobile = useIsMobile();
   const shown = effortShown(value, e, follow);
@@ -152,6 +172,7 @@ function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = 
           )}
         </div>
       )}
+      {onSameModel && !stepping && <SameModelRow model={model} on={!!sameModel} onChange={onSameModel} mobile={mobile} />}
       {switchOf ? <SwitchModelList session={switchOf} harnesses={harnesses} onDone={onDone} onStep={setStepping} /> : <ModelList value={model} harnesses={harnesses} onChange={onModel} onDone={onDone} />}
     </>
   );
@@ -244,63 +265,7 @@ function useContextUse(session: Session | undefined, model: string | undefined) 
   }, [messages, groups, session, model]);
 }
 
-const TONE_TEXT: Record<string, string> = { ok: 'text-ok', warn: 'text-warn', fault: 'text-fault', dim: 'text-fg-3', live: 'text-fg' };
-
-/** "neu-claude, Max 20x": a plan by its short name and its plan, a key by its label. */
-const planWords = (a: AccountDto) => [markedName(a), a.plan].filter(Boolean).join(', ');
-
-/** One plan or key: its name, its state when not ready, and the windows that limit this model (as on Usage). */
-function PlanLimits({ a, model }: { a: AccountDto; model: string }) {
-  const state = STATE_WORD[a.state];
-  const windows = rowWindows(a).filter((w) => windowApplies(w, model));
-  return (
-    <div className="py-1.5">
-      <div className="flex items-baseline justify-between gap-3 text-[13px] phone:text-[15px]">
-        <span className="min-w-0 truncate text-fg">{planWords(a)}</span>
-        {state.tone !== 'ok' && <span className={cn('shrink-0 text-[12px] phone:text-[13px]', TONE_TEXT[state.tone])}>{state.word}</span>}
-      </div>
-      {windows.map((w) => (
-        <LimitRow key={w.name} window={w} plan={planWords(a)} blocked={a.state === 'limited' && (w.usedPercent ?? 0) >= 99} />
-      ))}
-    </div>
-  );
-}
-
-/** The plan or key the session's model runs on, why, and the others that serve it (GET /api/accounts). */
-function PlanSection({ session, model }: { session?: Session; model: string }) {
-  const { status } = useAccounts();
-  const agentModel = useHub((s) => s.agents.find((a) => a.name === session?.agent)?.model);
-  const hubDefault = useHub((s) => s.hub?.defaultModel);
-  const plan = sessionPlan(model, session?.meta, agentModel ?? hubDefault, status);
-  if (!plan) return null;
-  const bare = model.slice(model.lastIndexOf('/') + 1);
-  const why = (r: PlanReason) =>
-    r.kind === 'fallback' ? `Usage fallback: ${modelName(r.from)} hit its limit. It goes back once that is ready.` : r.kind === 'switched' ? `${r.was ? markedName(r.was) : modelName(r.from)} hit its limit, so it moved here until that resets.` : r.kind === 'picked' ? 'Picked for this conversation.' : 'The default model.';
-  const route = plan.current && !plan.pinned ? ' First ready plan in your order.' : '';
-  return (
-    <div className="border-b border-rule p-3">
-      <dl className="m-0 space-y-1.5 text-[13px] phone:text-[15px]">
-        <Row k="Model">{modelName(model)}</Row>
-        <Row k="On">{plan.current ? planWords(plan.current) : 'No plan or key ready'}</Row>
-      </dl>
-      <p className="m-0 mt-1 text-[12px] text-fg-3 phone:text-[13px]">
-        {why(plan.reason)}
-        {route}
-      </p>
-      {plan.current && <PlanLimits a={plan.current} model={bare} />}
-      {plan.others.length > 0 && (
-        <>
-          <div className="mt-2 text-[12px] text-fg-3 phone:text-[13px]">Also serves it</div>
-          {plan.others.map((a) => (
-            <PlanLimits key={a.id} a={a} model={bare} />
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** A 14px ring filled by the share of the context window in use; a click says the numbers, and the plan the model runs on. */
+/** A 14px ring filled by the share of the context window in use; a click says the numbers (the plan and its limits are on PlanChips). */
 export function ContextRing({ session, model }: { session?: Session; model?: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -311,7 +276,7 @@ export function ContextRing({ session, model }: { session?: Session; model?: str
   const label = u.used ? `Context, ${pct}% used` : 'Context, nothing used yet';
   return (
     <>
-      <button ref={ref} type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="grid size-6 shrink-0 place-items-center rounded-full text-fg-3 hov:bg-hover hov:text-fg phone:size-9">
+      <button ref={ref} type="button" data-chip="context" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="grid size-6 shrink-0 place-items-center rounded-full text-fg-3 hov:bg-hover hov:text-fg phone:size-9">
         <svg viewBox="0 0 14 14" className="size-3.5 -rotate-90" aria-hidden>
           <circle cx="7" cy="7" r={r} fill="none" stroke="var(--rule-2)" strokeWidth="1.5" />
           <circle cx="7" cy="7" r={r} fill="none" stroke={u.share > 0.8 ? 'var(--warn)' : 'currentColor'} strokeWidth="1.5" strokeDasharray={c} strokeDashoffset={c * (1 - u.share)} strokeLinecap="round" />
@@ -322,14 +287,12 @@ export function ContextRing({ session, model }: { session?: Session; model?: str
   );
 }
 
-/** The ring's popover (a sheet on phones): the plan and its limits, context, tokens, cost and state, and Usage. */
+/** The ring's popover (a sheet on phones): context, tokens, cost and state, and Usage. */
 function ContextDetails({ anchor, open, onClose, session, model }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; session?: Session; model?: string }) {
   const u = useContextUse(session, model);
-  const running = session?.model ?? model;
   const pct = Math.round(u.share * 100);
   return (
     <Popover anchor={anchor} open={open} onClose={onClose} placement="top-end" width={340} maxHeight={520} label="Context" sheetTitle="Context">
-      {running && <PlanSection session={session} model={running} />}
       <dl className="m-0 space-y-1.5 p-3 text-[13px] phone:text-[15px]">
         <Row k="Context">{u.window ? `${compact(u.used)} of ${compact(u.window)}${u.used ? `, ${pct}%` : ''}` : u.used ? compact(u.used) : 'Nothing used yet'}</Row>
         {session && (
@@ -340,7 +303,21 @@ function ContextDetails({ anchor, open, onClose, session, model }: { anchor: Ref
           </>
         )}
       </dl>
-      <div className="border-t border-rule px-3 py-2 text-[12px] phone:text-[13px]">
+      <div className="flex items-center gap-4 border-t border-rule px-3 py-2 text-[12px] phone:text-[13px]">
+        {/* /compact where the context shows: older messages become a summary, the chat stays */}
+        {session && session.stats.messages > 0 && (
+          <button
+            type="button"
+            title="Summarize older messages to free context"
+            className="link phone:min-h-11"
+            onClick={() => {
+              onClose();
+              void compactChat(session.id);
+            }}
+          >
+            Compact
+          </button>
+        )}
         <Link href="/usage" className="link" onClick={onClose}>
           Usage
         </Link>
@@ -349,7 +326,7 @@ function ContextDetails({ anchor, open, onClose, session, model }: { anchor: Ref
   );
 }
 
-function Row({ k, children }: { k: string; children: ReactNode }) {
+export function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4">
       <dt className="text-fg-3">{k}</dt>
@@ -390,6 +367,17 @@ export function PlusMenu({ items, onFiles, accept, label = 'Add files and more' 
         <MenuList items={all} onDone={() => setOpen(false)} label={label} />
       </Popover>
     </>
+  );
+}
+
+/** "Ask aside" beside Stop while a turn runs: /btw goes in the box, and what was typed becomes the side question. */
+export function AskAside({ onClick }: { onClick: () => void }) {
+  return (
+    <Tooltip content="Ask a side question. The running turn never sees it">
+      <button type="button" onClick={onClick} className="h-[26px] shrink-0 rounded-full px-2.5 text-[12px] font-medium text-fg-3 transition-colors duration-[var(--dur-1)] hov:bg-hover hov:text-fg">
+        Ask aside
+      </button>
+    </Tooltip>
   );
 }
 
@@ -471,6 +459,14 @@ export interface TurnOption {
   onSecurity?: (on: boolean) => void;
 }
 
+/** Web search of a chat (chat.webSearch), a row of Options so "No web" shows on the chip. */
+export interface WebOption {
+  on: boolean;
+  onChange: (on: boolean) => void;
+}
+
+export const WEB_HELP = 'Look things up and cite sources';
+
 /** Changes the chip always spells out, never folded into "+1": the risky ones (design review, "never hidden"). */
 const RISKY = new Set(['No memory', 'Security']);
 
@@ -479,11 +475,12 @@ const RISKY = new Set(['No memory', 'Security']);
  * memory" is never the part left out, then Security, the style ("Plan"),
  * Ultra, an agent other than the default, Same model and a Cyber access program.
  */
-export function optionsChanges({ style, agent, memory, turn }: { style?: Pick<StyleOption, 'mode' | 'ultra' | 'onUltra'>; agent?: Pick<AgentOption, 'value' | 'agents'>; memory?: MemoryMode; turn?: TurnOption }): string[] {
+export function optionsChanges({ style, agent, memory, web, turn }: { style?: Pick<StyleOption, 'mode' | 'ultra' | 'onUltra'>; agent?: Pick<AgentOption, 'value' | 'agents'>; memory?: MemoryMode; web?: Pick<WebOption, 'on'>; turn?: TurnOption }): string[] {
   const mode = style && style.mode !== 'agent' ? MODES.find((m) => m.value === style.mode)?.label : undefined;
   const custom = agent?.value && agent.value !== agent.agents[0]?.name ? agent.value : undefined;
   return [
     memory && memory !== 'save' ? MEMORY_WORDS[memory] : undefined,
+    web && !web.on ? 'No web' : undefined,
     turn?.onSecurity && turn.security ? 'Security' : undefined,
     mode,
     style?.onUltra && style.ultra ? 'Ultra' : undefined,
@@ -504,14 +501,15 @@ export function optionsWords(changes: string[]): string {
 /**
  * "Options" (design review #6): one chip for how a turn runs, in place of the
  * agent, style and memory chips. Its menu: Working style (Agent, Chat, Plan,
- * then a "More styles" fold with Jury, Debate, Loop and Ultra, design review
- * #4), the agent (Code), memory, then the conversation's switches (`turn`:
+ * Ultra where the session takes it, then a "More styles" fold with Jury,
+ * Debate and Loop, design review #4), the agent (Code), web search (a chat),
+ * memory, then the conversation's switches (`turn`:
  * Same model for all work, Security, Cyber access; design review #7). The
  * fold starts open while one of those is on; a toggle by hand lasts until
  * the menu closes. Nothing to offer (a new incognito chat on a model with no
  * Cyber access): no chip.
  */
-export function OptionsChip({ style, agent, memory, turn }: { style?: StyleOption; agent?: AgentOption; memory?: { value: MemoryMode; onChange: (m: MemoryMode) => void }; turn?: TurnOption }) {
+export function OptionsChip({ style, agent, memory, web, turn }: { style?: StyleOption; agent?: AgentOption; memory?: { value: MemoryMode; onChange: (m: MemoryMode) => void }; web?: WebOption; turn?: TurnOption }) {
   const [fold, setFold] = useState<boolean>();
   const phone = useIsMobile();
   const cyberChoices = useCyberChoices(turn?.onCyber ? turn.model : undefined);
@@ -519,21 +517,25 @@ export function OptionsChip({ style, agent, memory, turn }: { style?: StyleOptio
   if (style) {
     const { mode, onMode, ultra, onUltra } = style;
     const cur = MODES.find((m) => m.value === mode) ?? MODES[0];
-    const more = fold ?? (!!cur.more || (!!onUltra && !!ultra));
+    const more = fold ?? !!cur.more;
     const row = (m: (typeof MODES)[number]): MenuItem => ({ label: m.label, detail: m.description, checked: m.value === mode, onSelect: () => m.value !== mode && onMode(m.value) });
     items.push(
       { group: true, label: STYLE_HEADING },
       ...MODES.filter((m) => !m.more).map(row),
+      // Ultra is a switch on top of any style, so it sits in view, not in the fold (hidden-features 2.11)
+      ...(onUltra ? [{ label: 'Ultra', detail: ULTRA_LINE, checked: !!ultra, keep: true, onSelect: () => onUltra(!ultra) }] : []),
       { separator: true, label: '' },
       { label: MORE_STYLES, hint: <ChevronDown size={14} className={cn('transition-transform', more && 'rotate-180')} aria-hidden />, expanded: more, keep: true, onSelect: () => setFold(!more) },
       ...(more ? MODES.filter((m) => m.more).map(row) : []),
-      // Ultra off keeps the fold open under the row just used
-      ...(more && onUltra ? [{ label: 'Ultra', detail: ULTRA_LINE, checked: !!ultra, keep: true, onSelect: () => (setFold(true), onUltra(!ultra)) }] : []),
     );
   }
   if (agent) {
     if (items.length) items.push({ separator: true, label: '' });
     items.push({ group: true, label: 'Agent' }, ...agent.agents.map((a) => ({ label: a.name, detail: a.description, checked: a.name === agent.value, onSelect: () => a.name !== agent.value && agent.onChange(a.name) })));
+  }
+  if (web) {
+    if (items.length) items.push({ separator: true, label: '' });
+    items.push({ label: 'Search the web', detail: WEB_HELP, checked: web.on, keep: true, onSelect: () => web.onChange(!web.on) });
   }
   if (memory) {
     if (items.length) items.push({ separator: true, label: '' });
@@ -550,7 +552,7 @@ export function OptionsChip({ style, agent, memory, turn }: { style?: StyleOptio
     items.push({ group: true, label: 'Cyber access' }, ...[undefined, ...cyberChoices].map((o): MenuItem => ({ label: o ? cyberLabel(o) : 'Default', checked: turn.cyber === o, onSelect: () => turn.cyber !== o && turn.onCyber!(o) })));
   }
   if (!items.length) return null;
-  const changes = optionsChanges({ style, agent, memory: memory?.value, turn: turn && { ...turn, onCyber: cyberChoices?.length ? turn.onCyber : undefined } });
+  const changes = optionsChanges({ style, agent, memory: memory?.value, web, turn: turn && { ...turn, onCyber: cyberChoices?.length ? turn.onCyber : undefined } });
   // a phone's row stays one line: at the defaults Options is an icon; a change ("No memory") is always in words
   const words = phone && !changes.length ? <Settings2 className="size-4" strokeWidth={1.75} aria-hidden /> : optionsWords(changes);
   // a change from the defaults reads a step brighter than the quiet row, "No memory" among them

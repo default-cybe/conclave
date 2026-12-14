@@ -10,7 +10,8 @@ import { useIsOwner } from '@/lib/people';
 import { useEffect, useRef, useState } from 'react';
 import type { CaldavPreset, CalendarPick, MailPreset, MailSecurity, OAuthFlowDto, PimAccountDto, PimSettingsDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
-import { useIsMobile } from '@/lib/hooks';
+import { desktop } from '@/overlay/desktop';
+import { copyAndTell, useIsMobile } from '@/lib/hooks';
 import { toast } from '@/store/store';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Checkbox, Field, Input, OnOff, Segmented, Textarea } from '@/components/ui/Field';
@@ -265,6 +266,7 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
   const choice = googleChoice(g, location.hostname);
   const [pasted, setPasted] = useState('');
   const [finishing, setFinishing] = useState(false);
+  const [url, setUrl] = useState<string>();
   // away from the hub machine Google lands on 127.0.0.1, which does not load here; its address carries the code
   const finish = async () => {
     const cb = pastedCallback(pasted);
@@ -289,7 +291,11 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
       const back = choice.client === 'relay' ? { origin: hubOrigin(api().baseUrl, location.origin) } : {};
       const f = await api().startGoogleSignIn({ client: choice.client, ...back, mail, drafts: mail && drafts, calendar, calendarWrite: calendar && calWrite });
       watch(f);
-      window.open(f.url, '_blank', 'noopener');
+      setUrl(f.url);
+      // after the await WebKit (desktop app on Linux and Mac, Safari, phones) drops window.open; the app opens it itself, and Open Google is there for the rest
+      const app = desktop();
+      if (app) await app.invoke('open_link', { url: f.url }).catch((e: unknown) => (/open_link/.test(String(e)) ? window.open(f.url, '_blank', 'noopener') : toast({ title: String(e), level: 'error' })));
+      else window.open(f.url, '_blank', 'noopener');
     } catch (e) {
       toast({ title: errText(e), level: 'error' });
     }
@@ -310,6 +316,18 @@ function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<
           </Button>
         ) : (
           <p className="m-0 text-[13px] text-fg-2 phone:text-[14px]">{choice.why}</p>
+        )}
+        {flow?.state === 'waiting' && url && (
+          <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-fg-2 phone:text-[14px]">
+            <span>Google did not open?</span>
+            <ButtonLink href={url} external variant="outline" size={size}>
+              Open Google
+            </ButtonLink>
+            {/* the desktop app hands links to the system opener, which can fail silently (no xdg-open, no default browser) */}
+            <Button variant="outline" size={size} onClick={() => void copyAndTell(url, 'Copied. Paste it into your browser.')}>
+              Copy link
+            </Button>
+          </p>
         )}
         {flow?.state === 'waiting' && 'client' in choice && choice.paste && (
           <div className="space-y-2">

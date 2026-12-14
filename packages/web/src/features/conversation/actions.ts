@@ -7,7 +7,8 @@ import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { attempt, loadMessages, sendQueued, toast, upsertSession, useHub } from '@/store/store';
-import { msgText } from '@/features/chat/util';
+import { isReminder, msgText } from '@/features/chat/util';
+import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
 import { timeGroup } from './units';
 
@@ -44,19 +45,22 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * way Home, Plan my day and Goals talk to the assistant: no new session per
  * message. While it works, the message waits in its queue. A model picked on
  * Home switches the thread's model first, as on Android; permission mode and
- * effort from Home are not applied. The thread, or undefined when the hub
- * refused (the toast says why).
+ * effort from Home are not applied; Same model for all work turned on there is.
+ * The thread, or undefined when the hub refused (the toast says why).
  */
-export async function sendToAssistant(out: Outgoing | { text: string }, opts: { model?: string } = {}): Promise<Session | undefined> {
+export async function sendToAssistant(out: Outgoing | { text: string }, opts: { model?: string; sameModel?: boolean } = {}): Promise<Session | undefined> {
   let home = await attempt(() => api().assistantHome());
   if (!home) return undefined;
-  if (opts.model && opts.model !== home.model) {
+  const model = opts.model && opts.model !== home.model ? opts.model : undefined;
+  const pin = opts.sameModel && !home.chat?.sameModel;
+  if (model || pin) {
     const id = home.id;
-    home = await attempt(() => api().updateSession(id, { model: opts.model }));
+    home = await attempt(() => api().updateSession(id, { ...(model ? { model } : {}), ...(pin ? { chat: { sameModel: true } } : {}) }));
     if (!home) return undefined;
   }
   const thread = home;
   keepSession(thread);
+  announceSent(thread.id);
   const sent = await attempt(() => api().send(thread.id, out));
   return sent ? thread : undefined;
 }
@@ -88,11 +92,11 @@ export function attachmentsOf(m: Message): Attachment[] {
  * so the reply never starts on an empty page; /chat then becomes /chat/:id in place, and Back goes home.
  * Left before the hub answered, the chat still starts and waits in the list.
  */
-export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean }, navigate: Navigate): Promise<boolean> {
+export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean; /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean }, navigate: Navigate): Promise<boolean> {
   setPending('new', pendingFor(out, []));
   if (window.location.pathname !== '/chat') navigate('/chat');
   const withFiles = out.attachments.length > 0;
-  const s = await attempt(() => api().createSession({ kind: 'chat', model: opts.model, chat: opts.chat, ...(opts.incognito ? { incognito: true } : {}), prompt: withFiles ? undefined : out.text }));
+  const s = await attempt(() => api().createSession({ kind: 'chat', model: opts.model, chat: opts.chat, ...(opts.incognito ? { incognito: true } : {}), prompt: withFiles || opts.command ? undefined : out.text }));
   if (!s) {
     setPending('new', undefined);
     return false;
@@ -101,7 +105,12 @@ export async function startChat(out: Outgoing, opts: { model?: string; chat: Par
   movePending('new', s.id);
   // only while the new chat is still on screen: Back or a link during the call must not pull you into it
   if (window.location.pathname === '/chat') navigate(`/chat/${s.id}`, { replace: true });
-  if (withFiles) {
+  if (opts.command) {
+    const r = await attempt(() => api().command(s.id, out.text));
+    // an output is the hub saying why it did not run: no turn, so no pending bubble
+    if (!r || r.output) setPending(s.id, undefined);
+    if (r?.output) toast({ title: out.text.split(/\s/)[0], body: r.output, level: 'info' });
+  } else if (withFiles) {
     const r = await sendChosen(s.id, { text: out.text, attachments: out.attachments }, () => setPending(s.id, undefined));
     if (!r) setPending(s.id, undefined);
   }
@@ -147,6 +156,8 @@ export async function sendTo(session: Session, out: Outgoing): Promise<boolean> 
   const running = session.status === 'running' || session.status === 'waiting_approval' || session.status === 'waiting_input';
   const known = (useHub.getState().messages[session.id] ?? []).map((m) => m.id);
   const attachments = out.attachments.length ? out.attachments : undefined;
+  // what you sent and the reply it starts come into view, even when you had scrolled up
+  announceSent(session.id);
   // while a reply runs it shows at once at the end, Queued, until its turn takes it (CHAT-AND-MOTION 2.11)
   // Just talk starts no turn, so it never waits behind one
   if (running && !out.justTalk) return !!(await sendQueued(session.id, { text: out.text, attachments, whenBusy: 'queue' }));
@@ -181,6 +192,7 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   if (session.status === 'running') await attempt(() => api().abort(session.id));
   // the message shows its new text at once, in place; the replies after it fade out together
   setPending(session.id, { ...pendingFor(out, list.map((m) => m.id)), key: from.id });
+  announceSent(session.id);
   setLeaving(after, true);
   await sleep(FADE_MS);
   patchPending(session.id, { hide: new Set(gone) });
@@ -232,6 +244,22 @@ export async function patchChat(id: string, patch: Parameters<ReturnType<typeof 
   const s = await attempt(() => api().updateSession(id, patch));
   if (s) keepSession(s);
   return s;
+}
+
+/** /compact, the context ring's Compact and the menus' Compact: older messages become a summary. */
+export async function compactChat(id: string, instructions?: string) {
+  const r = await attempt(() => api().compact(id, instructions || undefined));
+  if (r) toast({ title: r.compacted === false ? 'Nothing to compact yet.' : 'Compacted older messages.', level: 'info' });
+  return r;
+}
+
+/** /rewind: the last exchange leaves the conversation (from your last message on). */
+export async function rewindLast(session: Session) {
+  const list = useHub.getState().messages[session.id] ?? [];
+  const lastUser = [...list].reverse().find((m) => m.role === 'user' && m.content.some((b) => b.type === 'text' && !isReminder(b)));
+  if (!lastUser) return;
+  const s = await attempt(() => api().rewind(session.id, lastUser.seq - 1));
+  if (s) upsertSession(s);
 }
 
 /** Undo a "Saved to memory" row: the note leaves memory. */

@@ -149,6 +149,8 @@ export function ProviderRow({ provider, name, description, menu, children, testO
   const [value, setValue] = useState('');
   const [editing, setEditing] = useState(!k.hasKey);
   const last = useRef('');
+  // several keys: Change here would only ever reach key 1, so each key has its own Change in the list under the row
+  const several = useHub((s) => !!s.secrets?.providers.includes(`${provider}#2`));
 
   useEffect(() => {
     if (testOnMount && (k.hasKey || info?.signIn === 'none')) void k.test().then(onResult);
@@ -208,6 +210,8 @@ export function ProviderRow({ provider, name, description, menu, children, testO
           </Button>
         )}
       </span>
+    ) : several ? (
+      <span className="text-[13px] text-fg-3">Several keys, below</span>
     ) : (
       <span className="flex items-center gap-3 text-[13px]">
         <span className="font-mono text-[12.5px] text-fg-3">••••••••</span>

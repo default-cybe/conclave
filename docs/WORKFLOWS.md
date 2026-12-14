@@ -254,19 +254,81 @@ and the run ends as "stopped at budget". A script can scale to it with
 run view, what it spent before still counts. Only resuming a run that
 stopped at its budget gives it a fresh budget.
 
+### Adaptive limits
+
+Conclave does not cap how many agents run. It limits model requests in flight
+per route, and each route learns its own limit. A route is one pool a provider
+counts against: a vendor's plans behind CLIProxyAPI (`cliproxy:anthropic`),
+one API key provider (`zai`), or a member's own plan or key.
+
+- A route starts at 4 requests per ready plan. It grows by one after a busy
+  minute with no rate error, halves on a rate limit, drops to 3/4 on an
+  overload, and holds when the rate headers say it is out. It never goes past
+  `workflows.perProvider` times its ready plans.
+- A usage limit blocks that plan; the next plan takes the call. With no plan
+  left, the route is cooling until the reset.
+- Your own chat turns go first, then their Task and Delegate children, then
+  workflow agents, then routines. While you chatted on a route in the last two
+  minutes, workflows leave a quarter of it free. Inside a class, the run with
+  the fewest requests in flight for its priority goes next.
+- Learned limits survive a restart, halved.
+- New agents wait while the hub is busy (load at or above cores x 2, or under
+  15 % memory free). Your own turn never waits. `server.agentCommands`
+  (default cores x 2) caps the commands agents run on the hub at once, with
+  your own turn first; paired computers are never held.
+
+Settings > Advanced > Workflows and subagents shows every route live: its
+limit, requests in flight and waiting, the wait, its state and the rate
+limits and overflows in the last hour. Reset sends a route back to its start
+and tries resting plans again.
+
+In the run view, a call waiting on a route says so: `waiting for Claude plans
+(6 ahead)`, with `(named)` or `(pinned)` when its model never moves to another
+family, and a line under the status sums them up: `6 waiting on Claude plans,
+backing off 40 s`. Each live run has its own controls there, kept with the run
+and applied at once: Other families when busy (starts from
+`models.overflow.mode`), Priority (low, normal, high: a high run gets twice the
+requests of a normal one on a shared route, a low one half) and At once (live
+agents in this run; blank follows `workflows.concurrency`). The API is
+`PATCH /api/workflows/runs/:id/controls` with `overflow`, `priority` and
+`concurrency`; `null` clears one.
+
+### When a model is busy
+
+An agent whose model came from a tier word (`fast`, `smart`, `deep`) starts on
+the same tier in another family when its route is cooling, or would wait
+longer than `models.overflow.waitSec` (15 s) while another family has room.
+An agent that hits a usage limit mid-run moves the same way and goes back
+after the reset. It never moves to a lower tier or to a model with a smaller
+context window. A model you named, Same model for all work and a Delegate's
+model never move. `models.overflow.mode: "off"` turns it off;
+`models.overflow.order` and `models.overflow.exclude` pick the families;
+`models.overflow.metered: true` lets pay-per-token keys take overflow too.
+The run view marks such a call: `deep · ran on GPT-5.5 · Claude plans full (14 waiting)`.
+
+### Runaway guards
+
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `workflows.concurrency` | 8 (1 to 16) | Agents at once in one run. |
-| `workflows.perProvider` | 6 (1 to 32) | Agents at once on one provider, across runs. |
-| `workflows.hubMax` | 16 (1 to 64) | Workflow agents at once on the hub. |
+| `workflows.concurrency` | none (1 to 1,000) | Live agents in one run. A run's own "At once" wins. |
+| `workflows.perProvider` | 8 (1 to 256) | Requests in flight per plan or key; the most a route learns is this times its plans. |
+| `workflows.hubMax` | 128 (1 to 1,024) | Live workflow agents on the hub. |
 | `workflows.maxAgents` | 1000 (1 to 10,000) | Agents in one run. |
 | `workflows.autoApproveTokens` | 2,000,000 | The largest estimate Ultra starts without asking. |
 
-The owner sets the first four in Settings > Advanced > Workflows and
-subagents, or with `conclave config set`; the hub refuses a value out of
-range. A Task subagent started from a chat does not count against them.
+The owner sets them in Settings > Advanced > Workflows and subagents, or with
+`conclave config set`; the hub refuses a value out of range. A Task subagent
+started from a chat does not count against them. When a cap holds calls back,
+the run log says which one, once.
 
-When a cap holds calls back, the run log says which one, once.
+The first start with adaptive limits clears `concurrency` 16 and `hubMax` 64, the old
+maximums, so the new meanings apply; any other value stays. Settings shows
+what it cleared, with Undo.
+
+`workflows.adaptive: false` turns all of this off: the fixed caps of 0.4.116
+come back (8 per run, 6 per provider, 16 on the hub, or the values you had),
+with no route gate, hub load guard, command gate or overflow, and a named or
+pinned model takes the usage fallback list again.
 
 Each run also has fixed caps that end it, so a script that loops cannot keep
 the hub busy: 10,000 timer and lib calls (plus the agent cap), 1,000

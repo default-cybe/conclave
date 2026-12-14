@@ -26,7 +26,7 @@ import { StopCardView } from '@/features/chat/StopCardView';
 import { PendingMessage, QueuedBubble, UserMessage } from './UserMessage';
 import { asideTargets, patchPending, rememberAside, setAsking, setPending, setScrolled, useChatUi, type Pending } from './state';
 import { KeepPlace, keepHeights, useAnchoring, whenIdle } from '@/features/chat/MessageList';
-import { fillDirection, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, type Direction, type Span } from '@/features/chat/window';
+import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, type Direction, type Span } from '@/features/chat/window';
 import { buildUnits, livePhase, replyEnded, rowIndexOf, type Unit } from './units';
 
 const EMPTY: Message[] = [];
@@ -288,7 +288,25 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
     if (!pendingKey) return;
     setAnchored(true);
     stick.current = true;
+    setAtBottom(true);
   }, [pendingKey]);
+  // any send (a queued one too) pins the view again, wherever you had scrolled, and follows the reply
+  const lastTop = useRef(0);
+  const sentWin = useRef({ mine, rows, messages });
+  sentWin.current = { mine, rows, messages };
+  useEffect(
+    () =>
+      followSends(chatId, () => {
+        stick.current = true;
+        setAtBottom(true);
+        lastTop.current = 0;
+        const { mine: m, rows: r, messages: ms } = sentWin.current;
+        // after a link to an early row the latest rows may not be mounted: open at the end again
+        if (m && m.span.end !== null) setWin(openWin(chatId, r, ms, ''));
+        else if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+      }),
+    [chatId],
+  );
 
   // The spacer under the last exchange keeps your message near the top while the reply is
   // shorter than the view; then it is 0 and the view sticks to the bottom as text arrives.
@@ -316,7 +334,6 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
     return () => ro.disconnect();
   }, [fit]);
 
-  const lastTop = useRef(0);
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;

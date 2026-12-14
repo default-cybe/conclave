@@ -7,6 +7,24 @@
  * Only type declarations live here (see client/index.ts).
  */
 
+export interface SubscriptionModelExtra {
+  id: string;
+  /** Existing CLIProxyAPI catalog section, such as claude or codex-pro. */
+  vendor: string;
+  like: string;
+  name?: string;
+  contextWindow?: number;
+  vision?: boolean;
+  reasoning?: boolean;
+  tools?: boolean;
+}
+
+export interface SubscriptionModelExtras {
+  extras: SubscriptionModelExtra[];
+  existingIds: string[];
+  templates: Array<Omit<SubscriptionModelExtra, 'like'>>;
+}
+
 export type SubscriptionsMode = 'off' | 'builtin' | 'external';
 
 /**
@@ -48,6 +66,8 @@ export interface SubscriptionAccountDto {
   /** Refresh asks the provider for a new token now. False when this CLIProxyAPI cannot. */
   canRefresh: boolean;
   updatedAt?: number;
+  /** Daybreak failed on it because its sign-in did not use the account's hardware key: Sign in again fixes it. */
+  hardwareKey?: boolean;
 }
 
 /** Models from one account. account "" is the main set; "neu" is a second account whose ids start with neu/. */
@@ -56,6 +76,80 @@ export interface SubscriptionModelGroupDto {
   /** "Main accounts" or the prefix. */
   label: string;
   models: Array<{ id: string; ref: string; name: string; wire: 'anthropic' | 'openai'; ownedBy?: string }>;
+}
+
+/**
+ * GET /api/cliproxy/update. stable: the hub installs new stable releases
+ * itself, once trusted (releases are unsigned), 24 h after release, between
+ * 02:00 and 06:00, and not across a major version.
+ */
+export interface CpaUpdateState {
+  channel: 'stable' | 'off';
+  trusted: boolean;
+  running?: string;
+  /** A newer release than the running one. major: it needs a click. */
+  candidate?: { tag: string; publishedAt: number; url: string; major: boolean };
+  phase: 'idle' | 'verifying' | 'staged' | 'swapping' | 'watching' | 'rolledback' | 'failed';
+  /** Releases that failed here; never installed again. */
+  badTags: string[];
+  lastError?: string;
+  lastCheck?: number;
+  /** The copy before the last update is kept. */
+  canRollback: boolean;
+}
+
+/**
+ * Find new models (SPEC §6): what one 1-token probe said. ok: it routes.
+ * not_on_plan: the plan refused it. catalog_gap and needs_newer_cpa:
+ * CLIProxyAPI cannot route it yet. error: unknown, or not probed.
+ */
+export type ModelProbeClass = 'ok' | 'catalog_gap' | 'not_on_plan' | 'needs_newer_cpa' | 'error';
+
+/** The research step's pick. update-cpa carries a release tag the hub read from GitHub itself. by: the research model, or the release-note rules when it was not usable. */
+export interface ModelResearch {
+  verdict: 'update-cpa' | 'add-by-hand' | 'wait';
+  tag?: string;
+  summary: string;
+  evidence: string[];
+  by: 'model' | 'rules';
+}
+
+export interface ModelFinding {
+  /** The model id as the plan lists it, without an account prefix. */
+  id: string;
+  /** The account it was probed on (its label), and its catalog section (codex-pro, claude...). */
+  account?: string;
+  vendor: string;
+  probe: ModelProbeClass;
+  /** Why it was not probed, or what failed. */
+  note?: string;
+  firstSeen: number;
+  checkedAt: number;
+  research?: ModelResearch;
+  /** The owner pressed Wait: the 3-hourly run checks it again. */
+  waiting?: boolean;
+}
+
+/**
+ * POST /api/models/discover/:id/update when the release fails the automatic
+ * updater's gates (under 24 h old, a new major, updates not trusted): nothing
+ * was installed; send { confirm: true } once the owner accepted `why`.
+ */
+export interface ModelUpdateConfirm {
+  confirm: { tag: string; publishedAt?: number; major: boolean; why: string[] };
+}
+
+/** GET/POST /api/models/discover. */
+export interface ModelDiscovery {
+  /** The last run. */
+  at?: number;
+  running?: boolean;
+  findings: ModelFinding[];
+  /** Ids no plan lists any more since the run before. */
+  gone: string[];
+  /** 1-token probes the last run spent. */
+  probes: number;
+  error?: string;
 }
 
 export interface SubscriptionsStatus {
@@ -75,8 +169,8 @@ export interface SubscriptionsStatus {
   binary?: { path: string; version?: string; managed: boolean; verified: boolean; sha256?: string };
   /** The version this hub build installs, and where it comes from. CLIProxyAPI is a separate MIT project. */
   pinned: { version: string; repo: string; license: 'MIT' };
-  /** builtin with a managed program older than the pin: Update installs this version. */
-  update?: { version: string };
+  /** The owner's builtin CLIProxyAPI that the hub installed: its self-update. */
+  updater?: CpaUpdateState;
   /** external: where it is. The keys stay on the hub; these say whether one is saved. */
   external?: { url: string; key: boolean; managementKey: boolean };
   /** Sign-in and the accounts list work: builtin, or external with a management key that answers. */

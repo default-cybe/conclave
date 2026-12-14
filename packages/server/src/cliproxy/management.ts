@@ -17,12 +17,24 @@
  * is never read: its map keys are raw API keys.
  */
 
+import { CREDIT_ID, REDEEM_ID } from '@conclave/core/accounts/resets.ts';
+
 export type ManagementApi = 'v8' | 'v0';
 
 /** Store IDs differ from the OAuth provider IDs returned by the plugins. */
-export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string; repository: string }> = {
+export const SUBSCRIPTION_PLUGINS: Record<string, { id: string; version: string; repository: string; assets?: Record<string, { sha256: string; size: number }> }> = {
   copilot: { id: 'github-copilot', version: '0.1.1', repository: 'https://github.com/syepes/CLIProxyAPI-plugin-github-copilot' },
-  kiro4cpa: { id: 'kiro4cpa', version: '1.0.5', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
+  kiro4cpa: {
+    id: 'kiro4cpa', version: '1.0.11', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin',
+    // Reviewed release checksums and sizes; CPA's store still owns installation.
+    assets: {
+      'kiro4cpa_1.0.11_darwin_amd64.zip': { sha256: '6e4552b6e4f714f9d696941118a6eb657585b191044240f72ef1a111470f3766', size: 2972074 },
+      'kiro4cpa_1.0.11_darwin_arm64.zip': { sha256: 'f74a3aa60edcecba8d7a8e488dcf539712f958a21843d40bb21a6de19e1955c2', size: 2732381 },
+      'kiro4cpa_1.0.11_linux_amd64.zip': { sha256: 'bb71ef4fac7d0fa73ebec028471ec5fc2391574fe2ae77922987db4cdc62904e', size: 3130982 },
+      'kiro4cpa_1.0.11_linux_arm64.zip': { sha256: '29abc208031443edbe3737f6db5f0eeba49c51b0e314c10fa385f89399b75bc2', size: 2832224 },
+      'kiro4cpa_1.0.11_windows_amd64.zip': { sha256: '16e380202c8df2de81ca8d3bb00026a351aa7303f13bd706b541927410e3f9eb', size: 3021512 },
+    },
+  },
 };
 export const OFFICIAL_PLUGIN_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
 
@@ -95,14 +107,46 @@ export interface RawCredential {
 }
 
 /** The only calls the hub makes through api-call, and nothing from a user or a model goes into them. */
-export type UsageCallKind = 'claude-usage' | 'claude-profile' | 'codex-usage' | 'codex-models' | 'antigravity-usage' | 'antigravity-quota-daily' | 'antigravity-quota';
+export type UsageCallKind = 'claude-usage' | 'claude-profile' | 'codex-usage' | 'codex-models' | 'codex-reset-credits' | 'codex-reset-consume' | 'antigravity-usage' | 'antigravity-quota-daily' | 'antigravity-quota';
 
 /**
  * The Codex client version the hub names when it asks a ChatGPT plan for its
- * models. ChatGPT leaves out models that need a newer client, so this sits
- * at or above the newest version CLIProxyAPI's own Codex catalog names.
+ * models. ChatGPT leaves out models that need a newer client, so the live
+ * release lookup below keeps this constant only as an offline fallback.
  */
 export const CODEX_CLIENT_VERSION = '0.164.0';
+const CODEX_RELEASE = 'https://api.github.com/repos/openai/codex/releases/latest';
+const CODEX_VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+const codexVersions = new WeakMap<typeof fetch, { version: string; until: number; pending?: Promise<string> }>();
+
+/** Cache stable releases for a day; retry a failed lookup after an hour. */
+export async function codexClientVersion(f: typeof fetch = fetch, now = Date.now()): Promise<string> {
+  let cache = codexVersions.get(f);
+  if (cache?.pending) return cache.pending;
+  if (cache && now < cache.until) return cache.version;
+  cache ??= { version: CODEX_CLIENT_VERSION, until: 0 };
+  codexVersions.set(f, cache);
+  const current = cache;
+  current.pending = Promise.resolve().then(async () => {
+    let ttl = 3600_000;
+    try {
+      const res = await f(CODEX_RELEASE, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5_000), redirect: 'error' });
+      if (!res.ok) throw new Error('Codex release unavailable');
+      const release = await res.json() as { tag_name?: unknown; prerelease?: unknown; draft?: unknown };
+      const version = typeof release.tag_name === 'string' ? release.tag_name.replace(/^rust-v|^v/, '') : '';
+      if (!CODEX_VERSION.test(version) || release.prerelease === true || release.draft === true) throw new Error('Invalid Codex release');
+      current.version = version;
+      ttl = 24 * 3600_000;
+    } catch {
+      // Keep the last good release, or the offline fallback on the first read.
+    } finally {
+      current.until = now + ttl;
+      current.pending = undefined;
+    }
+    return current.version;
+  });
+  return current.pending;
+}
 
 const CLAUDE_HEADERS = { Authorization: 'Bearer $TOKEN$', 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json' };
 /** CLIProxyAPI's own Antigravity client name: Cloud Code refuses clients below 2.23.0. */
@@ -119,6 +163,9 @@ export const USAGE_CALLS: Record<UsageCallKind, { method: 'GET' | 'POST'; url: s
   'claude-usage': { method: 'GET', url: 'https://api.anthropic.com/api/oauth/usage', header: CLAUDE_HEADERS },
   'claude-profile': { method: 'GET', url: 'https://api.anthropic.com/api/oauth/profile', header: CLAUDE_HEADERS },
   'codex-usage': { method: 'GET', url: 'https://chatgpt.com/backend-api/wham/usage', header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json' } },
+  // saved resets (core accounts/resets.ts): the list, and using one; the consume body comes only from resetConsumeBody
+  'codex-reset-credits': { method: 'GET', url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits', header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json' } },
+  'codex-reset-consume': { method: 'POST', url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume', header: { Authorization: 'Bearer $TOKEN$', 'Content-Type': 'application/json', Accept: 'application/json' } },
   // the plan's own model list, as the Codex app reads it: CLIProxyAPI lists a ChatGPT plan's models from its own catalog only
   // as Codex CLI asks: the token, the account id (added per call) and its originator
   'codex-models': { method: 'GET', url: `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`, header: { Authorization: 'Bearer $TOKEN$', Accept: 'application/json', originator: 'codex_cli_rs' } },
@@ -129,9 +176,24 @@ export const USAGE_CALLS: Record<UsageCallKind, { method: 'GET' | 'POST'; url: s
   'antigravity-quota': { method: 'POST', url: 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary', header: ANTIGRAVITY_QUOTA_HEADERS, body: '{}' },
 };
 
+/**
+ * The only body codex-reset-consume sends: {"redeem_request_id":uuid,"credit_id":id}.
+ * Throws on any other key or a value outside its pattern, so nothing else can reach ChatGPT.
+ */
+export function resetConsumeBody(input: Record<string, unknown>): string {
+  const keys = Object.keys(input);
+  if (keys.some((k) => k !== 'redeem_request_id' && k !== 'credit_id')) throw new ManagementError('A reset sends only redeem_request_id and credit_id.', 400);
+  const id = input.redeem_request_id;
+  const credit = input.credit_id;
+  if (typeof id !== 'string' || !REDEEM_ID.test(id)) throw new ManagementError('redeem_request_id must be a UUID.', 400);
+  if (credit !== undefined && (typeof credit !== 'string' || !CREDIT_ID.test(credit))) throw new ManagementError('credit_id is not a saved reset id.', 400);
+  return JSON.stringify(credit === undefined ? { redeem_request_id: id } : { redeem_request_id: id, credit_id: credit });
+}
+
 /** Throws unless the call is exactly one of USAGE_CALLS. */
-export function assertAllowedCall(call: { method: string; url: string }): void {
-  const ok = Object.values(USAGE_CALLS).some((c) => c.method === call.method && c.url === call.url);
+export function assertAllowedCall(call: { method: string; url: string }, codexVersion = CODEX_CLIENT_VERSION): void {
+  const codex = CODEX_VERSION.test(codexVersion) && call.method === 'GET' && call.url === `https://chatgpt.com/backend-api/codex/models?client_version=${codexVersion}`;
+  const ok = codex || Object.values(USAGE_CALLS).some((c) => c.method === call.method && c.url === call.url);
   if (!ok) throw new ManagementError(`The hub does not send ${call.method} ${call.url} through CLIProxyAPI.`, 400);
 }
 
@@ -411,14 +473,38 @@ export class Management {
 
   /**
    * Point CLIProxyAPI at a model catalog file (models.catalog, an absolute
-   * path), or back to its own sources with undefined. It reloads at once and
-   * registers each account's models again.
+   * path), or back to its own sources with undefined. A changed source reloads
+   * and registers accounts again; rewriting the same path does not.
    */
   async setCatalog(path: string | undefined): Promise<void> {
     const api = await this.detect();
     if (api !== 'v8') throw new ManagementError('This CLIProxyAPI cannot take a model catalog. Update it to version 8 or newer.', 404);
     const r = path ? await this.call<Record<string, unknown>>('PUT', '/v8/management/config/models/catalog', path) : await this.call<Record<string, unknown>>('DELETE', '/v8/management/config/models/catalog');
     if (r.status !== 200) this.fail(r.status, r.data, 'change its model catalog');
+  }
+
+  /** v8.0.64 auth_files_v8.go:542-648 pins the account; conductor_execution.go:2348-2351 uses 16 tokens (Codex floor). */
+  async verifyModel(name: string, model: string): Promise<boolean> {
+    if (await this.detect() !== 'v8') return false;
+    const r = await this.call<Record<string, unknown>>('POST', '/v8/management/credentials/verify', { name, model }, undefined, 30_000);
+    // A missing route requires a CPA update; an account failure must still fail the probe.
+    if (r.status === 404 && !r.data.error) return false;
+    if (r.status !== 200 || r.data.status !== 'ok' || r.data.verified !== true) throw new ManagementError('Model probe failed on the selected account.', r.status >= 400 ? r.status : 502);
+    return true;
+  }
+
+  /**
+   * One 1-token credentials/verify of `model` on one account, for Find new
+   * models (discover.ts classifyProbe). Status 200 only when it verified; the
+   * text is CLIProxyAPI's answer, for the classifier only. Undefined when this
+   * CLIProxyAPI has no verify route.
+   */
+  async probeModel(name: string, model: string): Promise<{ status: number; text: string } | undefined> {
+    if (await this.detect() !== 'v8') return undefined;
+    const r = await this.call<Record<string, unknown>>('POST', '/v8/management/credentials/verify', { name, model }, undefined, 30_000);
+    if (r.status === 404 && !r.data.error) return undefined;
+    const ok = r.status === 200 && r.data.status === 'ok' && r.data.verified === true;
+    return { status: ok ? 200 : r.status === 200 ? 502 : r.status, text: JSON.stringify(r.data).slice(0, 4000) };
   }
 
   /** Clear the cooldowns on a credential, so the next call tries it. */
@@ -436,17 +522,20 @@ export class Management {
    * and the parsed JSON body; nothing of the request or the headers is kept
    * or logged, except Retry-After on a 429.
    */
-  async usageCall(kind: UsageCallKind, authIndex: string, opts: { chatgptAccountId?: string; etag?: string; projectId?: string } = {}): Promise<{ status: number; json?: unknown; retryAfterMs?: number; etag?: string }> {
-    const call = USAGE_CALLS[kind];
-    if (!call) throw new ManagementError(`The hub does not send that call through CLIProxyAPI.`, 400);
-    assertAllowedCall(call);
+  async usageCall(kind: UsageCallKind, authIndex: string, opts: { chatgptAccountId?: string; etag?: string; projectId?: string; consume?: { redeem_request_id: string; credit_id?: string } } = {}): Promise<{ status: number; json?: unknown; retryAfterMs?: number; etag?: string }> {
+    const template = USAGE_CALLS[kind];
+    if (!template) throw new ManagementError(`The hub does not send that call through CLIProxyAPI.`, 400);
     if (!AUTH_INDEX.test(authIndex)) throw new ManagementError('That account has no index CLIProxyAPI knows.', 400);
+    const version = kind === 'codex-models' ? await codexClientVersion(this.f) : CODEX_CLIENT_VERSION;
+    const call = kind === 'codex-models' ? { ...template, url: `https://chatgpt.com/backend-api/codex/models?client_version=${version}` } : template;
+    assertAllowedCall(call, version);
     const header: Record<string, string> = { ...call.header };
-    if ((kind === 'codex-usage' || kind === 'codex-models') && opts.chatgptAccountId && /^[\w-]{1,80}$/.test(opts.chatgptAccountId)) header['Chatgpt-Account-Id'] = opts.chatgptAccountId;
+    if (kind.startsWith('codex-') && opts.chatgptAccountId && /^[\w-]{1,80}$/.test(opts.chatgptAccountId)) header['Chatgpt-Account-Id'] = opts.chatgptAccountId;
     // the plan's model list again: a 304 when nothing changed
     if (kind === 'codex-models' && opts.etag && ETAG.test(opts.etag)) header['If-None-Match'] = opts.etag;
     const quota = kind === 'antigravity-quota-daily' || kind === 'antigravity-quota';
-    const body = quota && opts.projectId && PROJECT_ID.test(opts.projectId) ? JSON.stringify({ project: opts.projectId }) : call.body;
+    if (kind === 'codex-reset-consume' && !opts.consume) throw new ManagementError('A reset needs its redeem id.', 400);
+    const body = kind === 'codex-reset-consume' ? resetConsumeBody(opts.consume!) : quota && opts.projectId && PROJECT_ID.test(opts.projectId) ? JSON.stringify({ project: opts.projectId }) : call.body;
     const api = await this.detect();
     if (api !== 'v8') throw new ManagementError('This CLIProxyAPI cannot read plan usage. Update it to version 8 or newer.', 404);
     const r = await this.call<Record<string, unknown>>('POST', '/v8/management/requests/api-call', { auth_index: authIndex, method: call.method, url: call.url, header, ...(body !== undefined ? { data: body } : {}) });
@@ -504,9 +593,7 @@ export class Management {
     if (r.status !== 200) this.fail(r.status, r.data, 'refresh the account');
   }
 
-  /** Install only a known subscription plugin, on a sign-in request (owner or member).
-   * Trust is the official store's claim plus the pinned version string: no
-   * artifact hash is checked, so the upstream plugin repository is trusted. */
+  /** Install only a known subscription plugin, after checking its pinned release checksums. */
   ensureSubscriptionPlugin(provider: string): Promise<void> {
     const id = Object.hasOwn(SUBSCRIPTION_PLUGINS, provider) ? SUBSCRIPTION_PLUGINS[provider].id : undefined;
     if (!id) return Promise.reject(new ManagementError('That subscription has no supported store plugin.', 400));
@@ -535,7 +622,26 @@ export class Management {
     if (!store.data.sources?.some((s) => s.id === 'official' && s.url === OFFICIAL_PLUGIN_SOURCE)
       || !entries.some((p) => p.source_id === 'official' && p.source_url === OFFICIAL_PLUGIN_SOURCE && p.repository === reviewed.repository))
       throw new ManagementError(`The official store no longer identifies the reviewed ${id} repository. Nothing was installed.`, 409);
-    // 8.0.32 and 8.0.64 accept the version in JSON and the source selector in the query.
+    if (reviewed.assets) {
+      const goos = process.platform === 'win32' ? 'windows' : process.platform;
+      const arch = process.arch === 'x64' ? 'amd64' : process.arch;
+      const asset = `${id}_${reviewed.version}_${goos}_${arch}.zip`;
+      const pin = reviewed.assets[asset];
+      if (!pin) throw new ManagementError(`No reviewed ${id} checksum is pinned for this platform. Nothing was installed.`, 409);
+      let checksums: string;
+      try {
+        const response = await this.f(`${reviewed.repository}/releases/download/v${reviewed.version}/checksums.txt`, { signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error('Checksum download failed');
+        checksums = await response.text();
+      } catch {
+        throw new ManagementError(`Could not read ${id} ${reviewed.version} checksums.txt. Nothing was installed; try again.`, 409);
+      }
+      const entries = checksums.split(/\r?\n/).map((line) => line.trim().split(/\s+/)).filter(([, name]) => name?.replace(/^\*/, '') === asset);
+      if (entries.length !== 1) throw new ManagementError(`The ${id} release checksums.txt entry for ${asset} is missing or ambiguous. Nothing was installed.`, 409);
+      if (entries[0][0].toLowerCase() !== pin.sha256)
+        throw new ManagementError(`The ${id} release SHA-256 for ${asset} differs from the reviewed pin. Nothing was installed.`, 409);
+    }
+    // shortcut: a release swapped between our check and CPA's download is not caught, CPA still verifies checksums.txt; install from verified bytes if that matters
     const r = await this.call<Record<string, unknown>>('POST', `/v0/management/plugin-store/${id}/install`, { version: reviewed.version }, { source: 'official' }, 120_000);
     if (r.status !== 200) this.fail(r.status, r.data, `install the ${id} plugin`);
     if (r.data.id !== id || r.data.version !== reviewed.version || r.data.source_id !== 'official' || r.data.source_url !== OFFICIAL_PLUGIN_SOURCE)
@@ -551,14 +657,18 @@ export class Management {
   }
 
   /** Sign-in providers that plugins add (supports_oauth). Empty when the list is not available. */
-  async oauthPlugins(): Promise<Array<{ id: string; name: string }>> {
+  async oauthPlugins(): Promise<Array<{ id: string; name: string; version?: string }>> {
     const api = await this.detect().catch(() => undefined);
     if (!api) return [];
     const r = await this.call<{ plugins?: Array<Record<string, unknown>> }>('GET', `/${api}/management/plugins`).catch(() => undefined);
     if (!r || r.status !== 200) return [];
     return (r.data.plugins ?? [])
       .filter((p) => p.supports_oauth === true && (p.effective_enabled === true || (p.effective_enabled === undefined && p.enabled === true)) && str(p.oauth_provider))
-      .map((p) => ({ id: str(p.oauth_provider)!.toLowerCase(), name: str((p.metadata as Record<string, unknown> | undefined)?.name) ?? str(p.oauth_provider)! }));
+      .map((p) => {
+        const metadata = p.metadata as Record<string, unknown> | undefined;
+        const version = str(metadata?.version) ?? str(p.version);
+        return { id: str(p.oauth_provider)!.toLowerCase(), name: str(metadata?.name) ?? str(p.oauth_provider)!, ...(version && /^\d+\.\d+\.\d+$/.test(version) ? { version } : {}) };
+      });
   }
 }
 

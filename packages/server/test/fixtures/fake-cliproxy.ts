@@ -94,7 +94,7 @@ const DEVICE = new Set(['xai', 'kimi', 'kimi-ai', 'meta', 'copilot', 'kiro4cpa']
 const STORE_SOURCE = 'https://raw.githubusercontent.com/router-for-me/CLIProxyAPI-Plugins-Store/main/registry.json';
 const STORE = [
   { id: 'github-copilot', provider: 'copilot', version: '0.1.1', repository: 'https://github.com/syepes/CLIProxyAPI-plugin-github-copilot' },
-  { id: 'kiro4cpa', provider: 'kiro4cpa', version: '1.0.5', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
+  { id: 'kiro4cpa', provider: 'kiro4cpa', version: '1.0.11', repository: 'https://github.com/AkkunYo/kiro4cpa-plugin' },
 ];
 const pluginConfigs = () => cfg.plugins?.configs ?? {};
 const pluginEntries = () => STORE.filter((p) => pluginConfigs()[p.id]).map((p) => ({ id: p.id, supports_oauth: true, oauth_provider: p.provider, effective_enabled: cfg.plugins?.enabled === true && pluginConfigs()[p.id].enabled, enabled: pluginConfigs()[p.id].enabled, metadata: { name: p.provider, version: pluginConfigs()[p.id].store?.version } }));
@@ -128,6 +128,8 @@ interface Account {
   /** Canned answer of the usage address for this account. */
   usage?: unknown;
   usage_status?: number;
+  /** Answer a credentials/fields PATCH for this account only after this long (a slow CLIProxyAPI). */
+  fields_delay_ms?: number;
   /** antigravity: retrieveUserQuotaSummary answers of the daily and prod hosts; kiro4cpa: its plugin's quota answer (plugins/kiro4cpa/quota). */
   quota_daily?: unknown;
   quota?: unknown;
@@ -142,6 +144,12 @@ interface Account {
   extra_models?: string[];
   /** Models the plan itself refuses: a call answers Anthropic's 404 not_found_error, as a Claude plan without the model does. */
   refuse_models?: string[];
+  /** ChatGPT saved resets: the consume answer's code. Unset: consume falls to the 599 below. */
+  reset_code?: string;
+  /** ChatGPT saved resets the plan holds: wham/usage counts them, the list lists them, a consume spends one. */
+  reset_credits?: string[];
+  /** The consume spends its credit, then the answer is lost (599): a timeout after ChatGPT did it. */
+  reset_lost?: boolean;
 }
 
 const USAGE_URLS = {
@@ -400,6 +408,8 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
     }
     if (p === '/credentials/fields' && req.method === 'PATCH') {
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const slow = accounts().find((x) => x.name === body.name)?.acct.fields_delay_ms;
+      if (slow) await Bun.sleep(slow);
       const a = accounts().find((x) => x.name === body.name);
       if (!a) return json({ error: 'auth file not found' }, 404, mgmtHeaders);
       const fields: Record<string, unknown> = {};
@@ -408,6 +418,14 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
       writeAccount(a.name, { ...a.acct, ...fields } as Account);
       logMgmt({ path: 'fields', name: a.name, fields });
       return json({ status: 'ok' }, 200, mgmtHeaders);
+    }
+    // the 1-token account check after an update; FAKE_CPA_VERIFY_FAIL=1 fails it
+    if (p === '/credentials/verify' && req.method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as { name?: string; model?: string };
+      logMgmt({ path: 'verify', name: body.name, model: body.model });
+      if (!accounts().some((x) => x.name === body.name)) return json({ error: 'auth file not found' }, 404, mgmtHeaders);
+      if (process.env.FAKE_CPA_VERIFY_FAIL === '1') return json({ status: 'error', verified: false, error: 'upstream refused' }, 502, mgmtHeaders);
+      return json({ status: 'ok', verified: true }, 200, mgmtHeaders);
     }
     if (p === '/routing/cooldown/reset' && req.method === 'POST') {
       const body = (await req.json().catch(() => ({}))) as { auth_index?: string };
@@ -450,7 +468,16 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
         return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { currentTier: { id: 'GOOGLE_ONE_AI_PREMIUM' }, paidTier: { id: 'GOOGLE_ONE_AI_PREMIUM', availableCredits: [{ creditType: 'GOOGLE_ONE_AI', creditAmount: '96.5', minimumCreditAmountForUsage: '5' }] } });
       if (body.method === 'POST' && body.url === 'https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota_daily ? answer(200, a.acct.quota_daily) : answer(404, { error: 'not found' });
       if (body.method === 'POST' && body.url === 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota ? answer(200, a.acct.quota) : answer(404, { error: 'not found' });
+      if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage && a.acct.reset_credits) return answer(200, { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } }, ...(a.acct.usage as object), rate_limit_reset_credits: { available_count: a.acct.reset_credits.length } });
       if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage) return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } } });
+      if (body.method === 'GET' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits') return answer(200, { available_count: a.acct.reset_credits?.length ?? 0, credits: (a.acct.reset_credits ?? []).map((id) => ({ id, status: 'available' })) });
+      if (body.method === 'POST' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume' && (a.acct.reset_code || a.acct.reset_lost)) {
+        // spend the named credit (or the first); a reset plan reads 0% after
+        const want = (JSON.parse(body.data ?? '{}') as { credit_id?: string }).credit_id;
+        const left = (a.acct.reset_credits ?? []).filter((id, i) => (want ? id !== want : i !== 0));
+        writeAccount(a.name, { ...a.acct, reset_credits: left, ...(a.acct.reset_code === 'reset' ? { usage: undefined } : {}) });
+        return a.acct.reset_lost ? answer(599, { error: 'lost' }) : answer(200, { code: a.acct.reset_code, windows_reset: 2 });
+      }
       return answer(599, { error: 'the fake answers only the usage addresses' });
     }
     if (p === '/config/models/catalog') {

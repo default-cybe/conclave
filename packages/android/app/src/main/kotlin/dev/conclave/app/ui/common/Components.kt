@@ -369,9 +369,23 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Monospace block with horizontal scroll, for tool input and output. */
+/**
+ * Monospace block with horizontal scroll, for tool input and output. With
+ * [wrapToggle] it has a Wrap button in its corner, the owner's choice for code
+ * kept in DataStore (ChatProse.rememberWrap); else [wrap] is fixed.
+ */
 @Composable
-fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, wrap: Boolean = false, wrapToggle: Boolean = false) {
+    if (wrapToggle) {
+        // tool output is code-like: it scrolls until the owner turns Wrap on for code
+        val (on, set) = dev.conclave.app.ui.conversation.rememberWrap("output")
+        // the button sits on a line of its own above the box, so it never covers the output's first line
+        androidx.compose.foundation.layout.Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            dev.conclave.app.ui.conversation.WrapIconButton(on, set)
+            CodeBox(text, maxLines = maxLines, wrap = on)
+        }
+        return
+    }
     val extra = LocalExtraColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -379,8 +393,8 @@ fun CodeBox(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX
         shape = RoundedCornerShape(5.dp),
         border = BorderStroke(1.dp, Conclave.colors.rule),
     ) {
-        Box(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
-            Text(text, style = CodeStyle, maxLines = maxLines, overflow = TextOverflow.Clip, softWrap = false)
+        Box((if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())).padding(10.dp)) {
+            Text(text, style = CodeStyle, maxLines = maxLines, overflow = TextOverflow.Clip, softWrap = wrap)
         }
     }
 }

@@ -38,6 +38,7 @@ import shotInline from './images/shot-dashboard.png?inline';
 import shotLogin from './images/shot-login.png';
 import shotDashboard from './images/shot-dashboard.png';
 import { receiptsFor } from './uploads';
+import { LIMITS } from './accounts';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -80,6 +81,30 @@ export function render(bars: Bar[], frames = 12): Uint8Array[] {
 }
 `;
 
+const NOTES_MD = `# October uptime
+
+All services stayed **above 99.9%** except the backup box, which lost power twice.
+
+## Follow ups
+
+- Move the backup box to the UPS
+- Alert on a missed nightly snapshot
+- Check \`pbs-prune\` keeps 14 dailies
+
+| Service | Uptime |
+| --- | --- |
+| Proxmox | 100% |
+| Backups | 99.2% |
+`;
+
+const UPTIME_CSV = `service,uptime,incidents,longest outage
+proxmox,100%,0,0m
+home-assistant,99.98%,1,9m
+plex,99.95%,2,14m
+backups,99.2%,2,5h 48m
+pihole,100%,0,0m
+`;
+
 /** The media chat's shared files (ShareFile cards), served by GET /api/sessions/:id/files/:toolUseId. */
 const MEDIA: Record<string, { url?: string; text?: string; name: string; mediaType: string; size: number; title?: string }> = {
   tu_m_png: { url: fox2, name: 'report-cover.png', mediaType: 'image/png', size: 11_413, title: 'Cover for the October report' },
@@ -87,6 +112,8 @@ const MEDIA: Record<string, { url?: string; text?: string; name: string; mediaTy
   tu_m_vid: { url: chartVideo, name: 'uptime-chart.webm', mediaType: 'video/webm', size: 34_503 },
   tu_m_pdf: { url: reportPdf, name: 'homelab-report.pdf', mediaType: 'application/pdf', size: 27_132 },
   tu_m_ts: { text: RENDER_TS, name: 'render.ts', mediaType: 'text/plain', size: RENDER_TS.length },
+  tu_m_md: { text: NOTES_MD, name: 'uptime-notes.md', mediaType: 'text/markdown', size: NOTES_MD.length },
+  tu_m_csv: { text: UPTIME_CSV, name: 'uptime.csv', mediaType: 'text/csv', size: UPTIME_CSV.length },
 };
 
 /** The Code session s_shots' shared files (data.ts shotsTranscript), served the same way. */
@@ -189,7 +216,8 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
     ...imported(now),
     // handed two jobs on with Delegate (docs/DESIGN.md 43): their sessions are s_dlg_names and s_dlg_mail in mock/data.ts
     {
-      session: chatSession({ id: 'c_capstone', title: 'Capstone', model: SONNET, createdAt: at(26 * MIN), updatedAt: at(5 * MIN), chat: DEFAULTS }, 8),
+      // ?limits=: on a plan, so the chat shows its limits (mock/accounts.ts LIMITS)
+      session: chatSession({ id: 'c_capstone', title: 'Capstone', model: LIMITS ? 'cliproxy/claude-opus-5-5' : SONNET, createdAt: at(26 * MIN), updatedAt: at(5 * MIN), chat: DEFAULTS }, 8),
       turns: [
         { role: 'user', at: at(26 * MIN), content: [t('look for names in the pdfs in my capstone folder, ask code on the arch box')] },
         {

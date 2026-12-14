@@ -13,7 +13,10 @@ import type { Db } from '../storage/db';
 import { json } from '../storage/db';
 import { notIncognito } from '../storage/repos';
 import type {
+  CallOverflow,
   FindingVerdict,
+  ModelSource,
+  RunControls,
   WorkflowCall,
   WorkflowCallKind,
   WorkflowCallState,
@@ -258,6 +261,20 @@ export interface CallRow {
   finishedAt?: number;
   /** Script lines of the call site, innermost first (prelude here()); a display hint for the graph, not in the key. */
   at?: number[];
+  /** #419, kept in the extra column as JSON: the model word asked for, its source, the overflow, the wait before start. */
+  askedModel?: string;
+  modelSource?: ModelSource;
+  overflow?: CallOverflow;
+  queueMs?: number;
+}
+
+const EXTRA_KEYS = ['askedModel', 'modelSource', 'overflow', 'queueMs'] as const;
+
+/** The #419 fields as JSON for the extra column, or null when none is set. */
+function extraJson(c: CallRow): string | null {
+  const o: Record<string, unknown> = {};
+  for (const k of EXTRA_KEYS) if (c[k] !== undefined) o[k] = c[k];
+  return Object.keys(o).length ? JSON.stringify(o) : null;
 }
 
 const PREVIEW = 400;
@@ -295,6 +312,10 @@ export function callDto(c: CallRow): WorkflowCall {
     ...(c.startedAt ? { startedAt: c.startedAt } : {}),
     ...(c.finishedAt ? { finishedAt: c.finishedAt } : {}),
     ...(c.at?.length ? { at: c.at } : {}),
+    ...(c.askedModel ? { askedModel: c.askedModel } : {}),
+    ...(c.modelSource ? { modelSource: c.modelSource } : {}),
+    ...(c.overflow ? { overflow: c.overflow } : {}),
+    ...(c.queueMs ? { queueMs: c.queueMs } : {}),
   };
 }
 
@@ -371,6 +392,7 @@ function rowToCall(r: Row): CallRow {
     startedAt: r.started_at ?? undefined,
     finishedAt: r.finished_at ?? undefined,
     at: r.at_text ? json<number[] | undefined>(r.at_text, undefined) : undefined,
+    ...(r.extra ? json<Partial<CallRow>>(r.extra, {}) : {}),
   };
 }
 
@@ -414,6 +436,7 @@ export class WorkflowStore {
     if (!cols.has('tool_use_id')) db.exec('ALTER TABLE workflow_runs ADD COLUMN tool_use_id TEXT');
     const callCols = new Set((db.query('PRAGMA table_info(workflow_calls)').all() as Row[]).map((r) => r.name));
     if (!callCols.has('at_text')) db.exec('ALTER TABLE workflow_calls ADD COLUMN at_text TEXT');
+    if (!callCols.has('extra')) db.exec('ALTER TABLE workflow_calls ADD COLUMN extra TEXT');
   }
 
   // ----- runs -----
@@ -505,8 +528,8 @@ export class WorkflowStore {
   insertCall(c: CallRow): void {
     this.db
       .query(
-        `INSERT OR REPLACE INTO workflow_calls (run_id,seq,key,occurrence,kind,label,phase,agent_type,model,effort,state,attempt,parent_seq,child_session_id,prompt,result,has_result,error,last_tool,input_tokens,output_tokens,cost_usd,worktree_path,worktree_branch,worktree_base,worktree_commit,worktree_state,worktree_files,queued_at,started_at,finished_at,at_text)
-         VALUES ($run,$seq,$key,$occ,$kind,$label,$phase,$agentType,$model,$effort,$state,$attempt,$parentSeq,$child,$prompt,$result,$hasResult,$error,$lastTool,$in,$out,$cost,$wtPath,$wtBranch,$wtBase,$wtCommit,$wtState,$wtFiles,$queued,$started,$finished,$at)`,
+        `INSERT OR REPLACE INTO workflow_calls (run_id,seq,key,occurrence,kind,label,phase,agent_type,model,effort,state,attempt,parent_seq,child_session_id,prompt,result,has_result,error,last_tool,input_tokens,output_tokens,cost_usd,worktree_path,worktree_branch,worktree_base,worktree_commit,worktree_state,worktree_files,queued_at,started_at,finished_at,at_text,extra)
+         VALUES ($run,$seq,$key,$occ,$kind,$label,$phase,$agentType,$model,$effort,$state,$attempt,$parentSeq,$child,$prompt,$result,$hasResult,$error,$lastTool,$in,$out,$cost,$wtPath,$wtBranch,$wtBase,$wtCommit,$wtState,$wtFiles,$queued,$started,$finished,$at,$extra)`,
       )
       .run(this.callParams(c));
   }
@@ -549,6 +572,7 @@ export class WorkflowStore {
       started: c.startedAt ?? null,
       finished: c.finishedAt ?? null,
       at: c.at?.length ? JSON.stringify(c.at) : null,
+      extra: extraJson(c),
     };
   }
 
@@ -687,6 +711,17 @@ export class WorkflowStore {
   }
 }
 
+/** The run's own #419 controls kept in its meta: overflow on/off, priority, At once. Only the ones set. */
+export function runControls(meta: Record<string, unknown> | undefined): { controls?: RunControls } {
+  const m = meta ?? {};
+  const c: RunControls = {
+    ...(typeof m.overflow === 'boolean' ? { overflow: m.overflow } : {}),
+    ...(m.priority === 'low' || m.priority === 'normal' || m.priority === 'high' ? { priority: m.priority } : {}),
+    ...(typeof m.concurrency === 'number' && m.concurrency >= 1 ? { concurrency: m.concurrency } : {}),
+  };
+  return Object.keys(c).length ? { controls: c } : {};
+}
+
 export function runDto(r: RunRow, calls: CallRow[]): WorkflowRun {
   const counts = { agents: 0, queued: 0, running: 0, done: 0, cached: 0, failed: 0, skipped: 0, parked: 0 };
   for (const c of calls) {
@@ -720,6 +755,7 @@ export function runDto(r: RunRow, calls: CallRow[]): WorkflowRun {
     ...(r.resumedFrom ? { resumedFrom: r.resumedFrom } : {}),
     ...(r.resumeAt ? { resumeAt: r.resumeAt } : {}),
     ...(r.error ? { error: r.error } : {}),
+    ...runControls(r.meta),
     createdAt: r.createdAt,
     ...(r.startedAt ? { startedAt: r.startedAt } : {}),
     ...(r.finishedAt ? { finishedAt: r.finishedAt } : {}),

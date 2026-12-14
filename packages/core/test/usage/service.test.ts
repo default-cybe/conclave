@@ -93,6 +93,24 @@ describe('UsageService.summary', () => {
     expect(s.cacheSavingsUsd).toBeCloseTo((1_000_800 * 0.5) / 1e6, 6);
   });
 
+  test('byHour for a range of 2 days or less, not for 30 days', () => {
+    const { svc } = seeded();
+    const short = svc.summary({ from: day('2025-10-02T00:00:00Z'), to: day('2025-10-03T00:00:00Z') });
+    expect(short.byHour?.map((b) => [b.key, b.calls])).toEqual([
+      ['2025-10-02 10:00', 1],
+      ['2025-10-02 11:00', 1],
+    ]);
+    expect(svc.summary({ from: day('2025-10-01T00:00:00Z'), to: day('2025-10-31T00:00:00Z') }).byHour).toBeUndefined();
+  });
+
+  test('byDevice always', () => {
+    const { svc } = setup();
+    svc.record({ ...base, ts: 1000, inputTokens: 1, device: 'laptop' });
+    svc.record({ ...base, ts: 2000, inputTokens: 1, device: 'laptop' });
+    svc.record({ ...base, ts: 3000, inputTokens: 1 });
+    expect(Object.fromEntries(svc.summary({ from: 0, to: 40 * 86_400_000 }).byDevice!.map((b) => [b.key, b.calls]))).toEqual({ laptop: 2, '': 1 });
+  });
+
   test('empty range', () => {
     const { svc } = setup();
     const s = svc.summary({ from: 1, to: 2 });

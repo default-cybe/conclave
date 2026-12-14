@@ -68,11 +68,32 @@ export function servedNotice(asked: CyberProgram, served: string): string {
 }
 
 /**
+ * Since about 2026-11-01 ChatGPT serves Daybreak only to a session signed in
+ * with one of the account's authorized hardware keys (openai/codex #59048,
+ * #59112). A CLIProxyAPI credential signed in without one gets this error,
+ * often after a long generation; only a new sign-in with the key fixes it.
+ */
+export function isHardwareKeyError(code: string | undefined, message: string): boolean {
+  return /not authenticated with one of your authorized hardware keys/i.test(message) || (code === 'cyber_policy' && /hardware key/i.test(message));
+}
+
+/** The owner's words for a hardware-key error, naming the account. */
+export function hardwareKeyWords(account = 'This ChatGPT account'): string {
+  return `${account} is approved for Daybreak Blue, but its sign-in did not use your hardware key. Sign in to it again in Settings > AI connections > Subscriptions and use the hardware key on the ChatGPT page.`;
+}
+
+/** The one-line notice when a Daybreak entry on a marked account is skipped. */
+export function hardwareKeySkipWords(account: string, next: string, cyber: CyberProgram = 'daybreak_blue'): string {
+  return `${cyberLabel(cyber)} on ${account} needs a hardware-key sign-in; used ${next}.`;
+}
+
+/**
  * Clear words for ChatGPT's access program errors, or undefined for any
  * other error. `code` is the error's code, `message` its text (some answers
- * carry only a detail line).
+ * carry only a detail line). `account` names the plan when it is known.
  */
-export function accessProgramError(code: string | undefined, message: string): string | undefined {
+export function accessProgramError(code: string | undefined, message: string, account?: string): string | undefined {
+  if (isHardwareKeyError(code, message)) return hardwareKeyWords(account);
   switch (code) {
     case 'invalid_access_program':
       return `ChatGPT does not know that Cyber access program (${message}). Pick Default, Standard or a Daybreak program in the model's Cyber access.`;

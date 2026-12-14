@@ -48,7 +48,8 @@ describe('conclave config set', () => {
     for (const port of [new URL(hub.url).port, '1']) {
       const r = await run(port, OWNER, 'workflows.concurrency', '0');
       expect(r.code).not.toBe(0);
-      expect(r.stderr).toContain('workflows.concurrency must be a whole number from 1 to 16.');
+      // #419: the per-run cap goes to 1,000 now
+      expect(r.stderr).toContain('workflows.concurrency must be a whole number from 1 to 1000.');
     }
     expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))).toEqual({ server: { port: 7799 } });
   });

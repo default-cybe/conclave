@@ -19,7 +19,7 @@ import type { Message, Session } from '@conclave/core/types';
 import { toolResultsFor, useHub, useQueue, type HubState } from '@/store/store';
 import { replacesPending } from '@/store/queue';
 import { hhmm } from '@/lib/format';
-import { useNow } from '@/lib/hooks';
+import { useLoad, useNow } from '@/lib/hooks';
 import { cn } from '@/lib/text';
 import { modelName } from '@/lib/models';
 import { asksBelow, asksOf } from '@/lib/asks';
@@ -34,8 +34,9 @@ import { AssistantTurn, SecondOpinion, UserMessage } from './Turn';
 import { PendingMessages } from './Pending';
 import { DebateGroup, JuryGroup, type GroupUnit } from './Group';
 import { revealOnMount, toolInfo } from './ToolRows';
-import { isContextOnly, isToolResultOnly, msgText, turnStartedAt } from './util';
-import { fillDirection, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
+import { COMPOSE_EVENT, isContextOnly, isToolResultOnly, msgText, turnStartedAt, type ComposeDetail } from './util';
+import { api } from '@/lib/api';
+import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
 
 export type Unit =
   | { kind: 'user'; key: string; message: Message }
@@ -151,6 +152,7 @@ export function MessageList({ session }: { session: Session }) {
   // the newest pieces are mounted: the live line and what waits on you follow them, and the log may stick to the bottom
   const tail = to === units.length;
   const view = useRef({ mine, count: units.length, tail });
+  const lastTop = useRef(0);
   useLayoutEffect(() => {
     view.current = { mine, count: units.length, tail };
   });
@@ -166,6 +168,22 @@ export function MessageList({ session }: { session: Session }) {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+  // a send pins the log again, wherever you had scrolled: the reply comes into view and is followed
+  const tailRef = useRef(tail);
+  tailRef.current = tail;
+  useEffect(
+    () =>
+      followSends(session.id, () => {
+        stick.current = true;
+        setAtBottom(true);
+        lastTop.current = 0;
+        // after a link to an early message the newest pieces may not be mounted: open at the end again
+        if (!tailRef.current) setWin(openWin(session.id, units, list, ''));
+        else if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session.id, units, list],
+  );
   // and while the log itself gets shorter, as the composer under it grows a line
   useEffect(() => {
     const el = scroller.current;
@@ -249,7 +267,6 @@ export function MessageList({ session }: { session: Session }) {
     }
   };
 
-  const lastTop = useRef(0);
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -485,6 +502,30 @@ export class KeepPlace extends Component<{ session: string; start: number; scrol
   }
 }
 
+/** Files an agent reads first in a folder; with neither, /init offers to write AGENTS.md. */
+export const AGENT_FILES = ['AGENTS.md', 'CLAUDE.md'];
+
+/**
+ * "Set up AGENTS.md" in a new Code session whose folder has no AGENTS.md or
+ * CLAUDE.md: puts /init in the box (slash.ts INIT_PROMPT). Unknown (device
+ * offline, home folder): nothing.
+ */
+function InitHint({ session }: { session: Session }) {
+  const coding = session.mode === 'agent' || session.mode === 'plan' || session.mode === 'loop';
+  const at = coding && session.cwd && session.cwd !== '~' ? session.cwd : undefined;
+  const files = useLoad(async () => (at ? api().browse(session.device, at) : undefined), [session.device, at]);
+  if (!at || !files.data || files.data.some((f) => AGENT_FILES.includes(f.name))) return null;
+  return (
+    <span className="mt-3 block text-[13px] text-fg-3">
+      No AGENTS.md here yet.{' '}
+      <button type="button" className="link" onClick={() => window.dispatchEvent(new CustomEvent<ComposeDetail>(COMPOSE_EVENT, { detail: { sessionId: session.id, text: '/init' } }))}>
+        Set up AGENTS.md
+      </button>{' '}
+      so agents learn how to build and test this project.
+    </span>
+  );
+}
+
 /** A new session: what it will do and where, built from the session. */
 function EmptyChat({ session }: { session: Session }) {
   const device = useHub((s) => s.devices[session.device]?.name ?? session.device);
@@ -505,6 +546,7 @@ function EmptyChat({ session }: { session: Session }) {
       <EmptyState ascii>
         {line} Type <span className="mono text-fg">/</span> for commands or <span className="mono text-fg">@</span> for files.
         {agent && mode !== 'jury' && mode !== 'debate' && <span className="mt-1 block text-[13px] text-fg-3">{session.agent}: {agent}</span>}
+        {session.kind !== 'chat' && <InitHint session={session} />}
       </EmptyState>
     </div>
   );
@@ -618,6 +660,8 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
     return () => clearTimeout(t);
   }, [phaseId]);
   const wordReady = readyId === phaseId;
+  // a tap on a cut step shows it whole; the next step comes back on one line
+  const [openStep, setOpenStep] = useState('');
 
   const done = live ? null : endRef.current.done;
   if (!failed && ((!live && !done) || status === 'error')) return null;
@@ -672,7 +716,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
             {!failed &&
               words &&
               (step ? (
-                <Steps step={step} className="min-w-0" />
+                <StepButton step={step} open={openStep === phase} onToggle={(o) => setOpenStep(o ? phase : '')} />
               ) : state === 'resuming' && resumeAt ? (
                 <LiveStatus state="resuming" resumeAt={resumeAt} countdown mark={false} />
               ) : (
@@ -682,6 +726,17 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
         </div>
       </div>
     </LogRow>
+  );
+}
+
+/** The live step on one line, cut with an ellipsis inside the column; the whole text in its tooltip and on tap. */
+function StepButton({ step, open, onToggle }: { step: { verb: string; target?: string; id?: string }; open: boolean; onToggle: (open: boolean) => void }) {
+  const full = [step.verb, step.target].filter(Boolean).join(' ');
+  if (!step.target) return <Steps step={step} className="min-w-0" />;
+  return (
+    <button type="button" title={full} aria-expanded={open} onClick={() => onToggle(!open)} className="flex min-w-0 cursor-default text-left">
+      <Steps step={step} className={cn('min-w-0', open && 'cv-steps-open')} />
+    </button>
   );
 }
 

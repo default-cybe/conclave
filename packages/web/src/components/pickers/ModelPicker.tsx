@@ -38,7 +38,7 @@ import type { Device, Session } from '@conclave/core/types';
 import { MODEL_VARIANT as VARIANT } from '@conclave/core/providers/model-id';
 import { cn, fuzzy } from '@/lib/text';
 import { attempt, useHub } from '@/store/store';
-import { useIsMobile } from '@/lib/hooks';
+import { useIsMobile, useScrollEdges } from '@/lib/hooks';
 import { api } from '@/lib/api';
 import { contextLabel, HARNESSES, modelName, providerName } from '@/lib/models';
 import { PROVIDERS } from '@/lib/providers';
@@ -46,7 +46,9 @@ import { Popover } from '../ui/Overlay';
 import { PickerButton } from '../ui/Select';
 import { Button } from '../ui/Button';
 import { Segmented } from '../ui/Field';
-import { planParts } from '../ui/Meter';
+import { limitTone, planParts, useLimitThresholds } from '../ui/Meter';
+import { tightestWindow } from '@conclave/core/accounts/windows';
+import { rowWindows, usedOf } from '@/lib/accounts';
 import { CompanyMark, HarnessMark, ModelMark, ModelName } from '../logo';
 
 const HARNESS_CLI: Record<string, string> = {
@@ -230,6 +232,20 @@ function price(m: ModelEntry | undefined, provider: string): string {
   if (!m.inputPrice && !m.outputPrice) return 'plan';
   const f = (n: number) => `$${n >= 10 ? Math.round(n) : +n.toFixed(2)}`;
   return `${f(m.inputPrice ?? 0)} / ${f(m.outputPrice ?? 0)}`;
+}
+
+const PCT_TONE = { neutral: 'text-fg-3', warn: 'text-warn', fault: 'text-fault' };
+
+/** " · 42%" after a plan's route: its fullest window for that model, in its tone, so the headroom shows before a switch. */
+function RoutePct({ route }: { route: string }) {
+  const t = useLimitThresholds();
+  const label = routeLabel(route);
+  const a = useHub((s) => (onPlan(route) ? s.accounts?.accounts?.find((x) => x.prefix === label) : undefined));
+  // a plan read only for its name (no windows yet) shows no percent
+  const w = a?.windows && tightestWindow(rowWindows(a), route.slice(route.lastIndexOf('/') + 1));
+  const pct = w && usedOf(w);
+  if (pct === undefined) return null;
+  return <span className={cn('num', PCT_TONE[limitTone(pct, t, a!.state === 'limited')])}> · {pct}%</span>;
 }
 
 /** Account state word for a provider group. */
@@ -664,6 +680,8 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
   const [peek, setPeek] = useState<string | null>(null);
   const items = useMemo(() => pickerItems(picker, q, tab, pinned, multiple ? null : expanded, unavailable), [picker, q, tab, pinned, expanded, multiple, unavailable]);
   const enabled = items.map((it, i) => (canPick(it) ? i : -1)).filter((i) => i >= 0);
+  // soft edges: the list fades toward a side with more, so no row or heading ends on a hard cut (Jash #7)
+  const edges = useScrollEdges(listRef, items);
   const level = `${tab}:${q.trim() ? 'search' : 'list'}`;
 
   const setTab = (t: Tab) => {
@@ -789,11 +807,16 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
         role="listbox"
         aria-label="Models"
         aria-multiselectable={multiple || undefined}
-        className="min-h-0 flex-1 overflow-y-auto p-1"
+        onScroll={edges.onScroll}
+        // room under the last row, off the corners and the arrow; none on top, where a padding strip would show rows sliced above the stuck heading
+        // (the heading's own height is the room there). Key moves keep a row clear of the sticky heading and the fade
+        className={cn('min-h-0 flex-1 scroll-pt-10 scroll-pb-7 overflow-y-auto px-1 pb-3', edges.top && 'fade-t', edges.bottom && 'fade-b')}
         // one height for every tab, so the popover does not jump or flip sides and the sheet keeps its top edge
         style={{ flexBasis: phone ? '52dvh' : 'min(360px, 64dvh)' }}
       >
         <div>
+          {/* stuck at the sticky heading's foot (h-8, phone h-9): rows slide under it softly */}
+          <div aria-hidden className="fade-line top-8 phone:top-9" />
           {items.length === 0 && <p className="px-2 py-4 text-[13px] text-fg-3">{q.trim() ? `No model matches "${q}".` : 'No models yet. Add a key in Settings, Providers.'}</p>}
           {items.map((it, i) => {
             const on = i === sel;
@@ -803,7 +826,8 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
                   {it.label}
                 </div>
               ) : (
-                <div key={`h:${i}:${it.label}`} role="presentation" className="flex items-center gap-1.5 px-2 pt-2.5 pb-1 text-[12px] font-medium text-fg-3 phone:text-[13px]">
+                // sticky on the popover's surface: the current maker stays on top, never a heading alone at the foot
+                <div key={`h:${i}:${it.label}`} role="presentation" data-head={it.label} className="sticky top-0 z-[2] flex h-8 items-end gap-1.5 bg-raise px-2 pb-1 text-[12px] font-medium text-fg-3 phone:h-9 phone:text-[13px]">
                   {it.maker && <CompanyMark provider={it.maker} size={12} />}
                   {it.label}
                 </div>
@@ -843,6 +867,7 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
                 >
                   <span className="min-w-0 flex-1 truncate">
                     {rt.first ? 'Default' : `via ${rt.label}`}
+                    {!rt.first && <RoutePct route={rt.ref} />}
                     <span className="ml-2 text-fg-3">{rt.first ? (r.model?.via ?? rt.label) : ''}</span>
                   </span>
                   <Check className={cn('size-3.5 shrink-0', !here && 'invisible')} strokeWidth={1.75} aria-hidden />

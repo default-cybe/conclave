@@ -210,12 +210,12 @@ export function sources(engine: Engine, cwd?: string): ExtensionSourceInfo[] {
     {
       id: 'agents',
       label: 'Shared ~/.agents',
-      on: !!(c.codex || c.opencode || c.gemini),
+      on: !!(c.codex !== false || c.opencode || c.gemini),
       toggle: ['codex', 'opencode', 'gemini'],
       paths: p(join(home, '.agents', 'skills'), cwd && join(cwd, '.agents', 'skills')),
       counts: count('agents'),
     },
-    { id: 'codex', label: 'Codex', on: !!c.codex, toggle: 'codex', paths: p(join(codexHome(), 'skills'), join(codexHome(), 'prompts'), join(codexHome(), 'agents')), counts: count('codex') },
+    { id: 'codex', label: 'Codex', on: c.codex !== false, toggle: 'codex', paths: p(join(codexHome(), 'skills'), join(codexHome(), 'prompts'), join(codexHome(), 'agents')), counts: count('codex') },
     {
       id: 'opencode',
       label: 'OpenCode',

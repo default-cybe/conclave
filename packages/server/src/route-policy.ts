@@ -210,6 +210,10 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // asks CLIProxyAPI and starts each harness that is on, to read its model list
   'POST /api/models/refresh': 'admin',
   'POST /api/providers/:provider/test': 'admin',
+  // the hub's keys for a provider: a member saves their own one key through PUT /api/secrets
+  'GET /api/providers/:provider/keys': 'admin',
+  'PUT /api/providers/:provider/keys': 'admin',
+  'PATCH /api/providers/:provider/keys': 'admin',
   // probe an endpoint the owner typed (Custom provider): owner only, the owner can already point a provider anywhere
   'POST /api/providers/probe': 'admin',
   'POST /api/providers/probe-model': 'admin',
@@ -377,6 +381,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- usage and limits -----
   'GET /api/usage': 'self',
   'GET /api/usage/recent': 'self',
+  'GET /api/usage/chats': 'self',
   'GET /api/limits': 'self',
   'POST /api/limits/refresh': 'admin',
 
@@ -426,10 +431,16 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/workflows/:id/graph/insert': 'self',
   'POST /api/workflows/:id/graph/remove': 'self',
   'POST /api/workflows/:id/copy': 'self',
+  // hub-wide limits and load: the owner's
+  'GET /api/workflows/routes': 'admin',
+  'POST /api/workflows/routes/:key/reset': 'admin',
+  'POST /api/workflows/limits-migration/undo': 'admin',
+  'POST /api/workflows/limits-migration/dismiss': 'admin',
   'GET /api/workflows/runs': 'self',
   'POST /api/workflows/runs': 'self',
   'GET /api/workflows/runs/:id': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/pause': own({ id: 'workflowRun' }),
+  'PATCH /api/workflows/runs/:id/controls': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/resume': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/stop': own({ id: 'workflowRun' }),
   'POST /api/workflows/runs/:id/rerun': own({ id: 'workflowRun' }),
@@ -442,6 +453,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- gateway keys serve the owner's CLIs -----
   'GET /api/gateway/keys': 'admin',
   'POST /api/gateway/keys': 'admin',
+  'PATCH /api/gateway/keys/:id': 'admin',
   'DELETE /api/gateway/keys/:id': 'admin',
 
   // ----- config, secrets, notifications, audit -----
@@ -489,7 +501,17 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/remote/stable': 'admin',
   'DELETE /api/remote/stable': 'admin',
   'GET /api/remote/tailscale': 'admin',
-  'POST /api/subscriptions/update': 'admin',
+  'GET /api/cliproxy/update': 'admin',
+  'POST /api/cliproxy/update': 'admin',
+  'POST /api/cliproxy/rollback': 'admin',
+  'PUT /api/cliproxy/update/channel': 'admin',
+  'GET /api/subscriptions/models/extra': 'admin',
+  'POST /api/subscriptions/models/extra': 'admin',
+  'DELETE /api/subscriptions/models/extra/:vendor/:id': 'admin',
+  'GET /api/models/discover': 'admin',
+  'POST /api/models/discover': 'admin',
+  'POST /api/models/discover/:id/update': 'admin',
+  'POST /api/models/discover/:id/wait': 'admin',
   // the owner's work on the hub's CLIProxyAPI, a member's on their own (cliproxy/member.ts); a member's PUT only turns theirs on
   'GET /api/subscriptions': 'self',
   'PUT /api/subscriptions': 'self',
@@ -506,6 +528,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'DELETE /api/accounts/:id': 'self',
   'POST /api/accounts/:id/try': 'self',
   'PUT /api/accounts/:id/prefix': 'self',
+  'POST /api/accounts/:id/reset': 'self',
 
   // ----- alerts -----
   'GET /api/alerts': 'self',

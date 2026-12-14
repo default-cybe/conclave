@@ -26,6 +26,7 @@ import dev.conclave.client.me
 import dev.conclave.client.updateMe
 import dev.conclave.client.model.MePatch
 import dev.conclave.client.model.Me
+import dev.conclave.client.model.AccountsStatus
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.AlertAction
 import dev.conclave.client.model.AlertItem
@@ -186,6 +187,8 @@ class HubRepository(
     val receivedShares = MutableStateFlow<List<ReceivedShareDto>>(emptyList())
     val sentShares = MutableStateFlow<List<SentShareDto>>(emptyList())
     val limits = MutableStateFlow<List<LimitState>>(emptyList())
+    /** GET /api/accounts: route order, state and next call per vendor (Usage, the chat's limits). Null: not read, or a hub or role without it. */
+    val accounts = MutableStateFlow<AccountsStatus?>(null)
     /** Counts usage_recorded events, so the Usage page reloads after new calls. */
     val usageRecorded = MutableStateFlow(0)
     val devices = MutableStateFlow<List<Device>>(emptyList())
@@ -409,6 +412,7 @@ class HubRepository(
         receivedShares.value = emptyList()
         sentShares.value = emptyList()
         limits.value = emptyList()
+        accounts.value = null
         devices.value = emptyList()
         projects.value = emptyList()
         agents.value = emptyList()
@@ -495,6 +499,17 @@ class HubRepository(
 
     /** The address this phone uses now. */
     val currentUrl: String? get() = _client.value?.baseUrl
+
+    /** Quiet: an older hub (404) or a member (403) has no accounts list, and limits still show without it. */
+    suspend fun loadAccounts(c: ConclaveClient? = _client.value) {
+        if (c == null) return
+        try {
+            accounts.value = c.accounts()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
 
     private suspend fun loadRemote(c: ConclaveClient) {
         try {
@@ -633,6 +648,11 @@ class HubRepository(
         _client.value?.let { refreshAll(it) }
     }
 
+    /** After a key or plan change (Settings, Providers and Subscriptions): the models, agents and who I am again. */
+    suspend fun refreshCatalog() {
+        _client.value?.let { refreshCatalog(it) }
+    }
+
     private suspend fun refreshAll(c: ConclaveClient) = coroutineScope {
         launch {
             load {
@@ -653,6 +673,7 @@ class HubRepository(
         launch { optional { receivedShares.value = c.receivedShares() } }
         launch { optional { sentShares.value = c.sentShares() } }
         launch { load { limits.value = c.limits() } }
+        launch { loadAccounts(c) }
         launch { load { devices.value = c.devices() } }
         launch { optional { projects.value = c.projects() } }
         launch { load { tasks.value = c.tasks() } }
@@ -756,6 +777,32 @@ class HubRepository(
             val fresh = api { it.approvals() }
             // one asked while the list was on its way stays; one answered meanwhile stays gone
             approvals.update { cur -> fresh.filter { f -> f.id !in before || cur.any { it.id == f.id } } + cur.filter { c -> c.id !in before && fresh.none { it.id == c.id } } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // the list refreshes on the next sync
+        }
+        return taken
+    }
+
+    /**
+     * Answers a question. False when the hub no longer holds it (its turn was stopped or
+     * interrupted, or the hub restarted): the card goes all the same and the open ones are refetched.
+     */
+    suspend fun answerQuestion(id: String, answers: Map<String, String>): Boolean {
+        val taken = try {
+            api { it.answerQuestion(id, answers) }
+            true
+        } catch (e: ConclaveApiException) {
+            if (e.status != 404 && e.status != 409) throw e
+            false
+        }
+        questions.update { list -> list.filterNot { it.id == id } }
+        if (!taken) try {
+            val before = questions.value.map { it.id }.toSet()
+            val fresh = api { it.questions() }
+            // one asked while the list was on its way stays; one answered meanwhile stays gone
+            questions.update { cur -> fresh.filter { f -> f.id !in before || cur.any { it.id == f.id } } + cur.filter { c -> c.id !in before && fresh.none { it.id == c.id } } }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

@@ -1,7 +1,7 @@
-import type { ContentBlock, StopReason, Usage } from '../types';
-import type { ChatRequest, ProviderMessage } from '../providers/types';
+import type { ContentBlock, Session, StopReason, Usage } from '../types';
+import type { ChatRequest, ModelInfo, ProviderMessage } from '../providers/types';
 import { ProviderError, parseModelRef } from '../providers/types';
-import { SHORT_LIMIT_MS, modelRefusal } from '../providers/errors';
+import { SHORT_LIMIT_MS, modelRefusal, statedOutputLimit } from '../providers/errors';
 import type { Engine } from '../engine/engine';
 import { accountsOf } from '../accounts/attached';
 import { sleep } from '../util/text';
@@ -12,9 +12,13 @@ import { OWNER_ID, currentAccount, isMember } from '../people/context';
 import { AccessError } from '../people/access';
 import { catalogCost } from '../usage/value';
 import { checkFallback, recordAutoSwitch, reserveFallback } from './limit-tree';
-import { servedNotice, type CyberProgram } from '../providers/access-programs';
+import { hardwareKeyWords, retiredAlias, servedNotice, type CyberProgram } from '../providers/access-programs';
 import { splitAccount } from '../providers/split';
-import { vendorOfModel } from '../accounts/vendors';
+import { vendorName, vendorOfModel } from '../accounts/vendors';
+import { adaptiveOn, routesOf } from '../limits/attached';
+import { workflowsOf } from '../workflows/attached';
+import { routeOf } from '../limits/overflow';
+import { classOf, waitWords, type RouteClass, type RouteLimiter, type RouteSlot } from '../limits/routes';
 
 /** Drop replayed thinking another vendor's account signed: its signature fails on this one (a 400). Unmarked thinking stays. */
 export function dropForeignThinking(messages: ProviderMessage[], vendor: string | undefined): ProviderMessage[] {
@@ -39,6 +43,23 @@ const fallbackNoted = new Map<string, Set<string>>();
 /** The session's calls moved on (session/limits.ts switchBack): the next fallback says so again. */
 export function forgetFallbackNotice(sessionId: string): void {
   fallbackNoted.delete(sessionId);
+}
+
+/**
+ * The plan or key the session's own model last ran on (meta.boundAccount), so
+ * the chat's limits show the plan the hub keeps it on (accounts accountFor's
+ * sticky pick), not only the order's first. Written when it changes; the
+ * owner's sessions only, a member never sees an owner's account id.
+ */
+function keepBound(engine: Engine, sessionId: string, modelRef: string, account: string): void {
+  const s = engine.repos.sessions.get(sessionId);
+  // the session's owner, not only the caller: a member's own session never holds an owner's plan id
+  if (!s || s.model !== modelRef || isMember(s.accountId)) return;
+  const was = s.meta?.boundAccount as { model?: string; account?: string } | undefined;
+  if (was?.model === modelRef && was.account === account) return;
+  engine.patchMeta(sessionId, { boundAccount: { model: modelRef, account } });
+  const next = engine.repos.sessions.get(sessionId);
+  if (next) engine.bus.emit({ type: 'session.updated', session: next });
 }
 
 /** Post a fallback notice unless one already named this destination for the session. */
@@ -80,8 +101,11 @@ export function takeCallTimings(sessionId: string): { ttftMs: number[]; streamMs
 /** Longest retry-after the retry loop sleeps on; a longer one is a usage limit. */
 const MAX_RETRY_WAIT_MS = 60_000;
 
-/** How long a per-minute limit is retried in place in total, and the first backoff (doubling to 30 s). Tests shorten them. */
-export const shortLimitTiming = { budgetMs: SHORT_LIMIT_MS, baseMs: 2000 };
+/** How long a per-minute limit is retried in place in total, the first backoff (doubling to 30 s), and the cap on the one retry after CLIProxyAPI's own (its max-retry-interval). Tests shorten them. */
+export const shortLimitTiming = { budgetMs: SHORT_LIMIT_MS, baseMs: 2000, cpaOnceMs: 90_000 };
+
+/** Kiro's first token deadline includes headers; tests shorten both limits. */
+export const kiroTiming = { firstTokenMs: 60_000, idleMs: 90_000 };
 
 /** Per account (or provider), the sessions that hit a per-minute limit lately, and when the hub last suggested fewer at once. */
 const shortHits = new Map<string, Map<string, number>>();
@@ -143,6 +167,30 @@ export interface StreamTarget {
   pin?: StreamPin;
   /** A committed automatic selection; checked and recorded only immediately before the wire. */
   autoSwitchFrom?: string;
+  /** Fairness class at the route gate (limits/routes.ts); left out, worked out from the session. */
+  priority?: RouteClass;
+  /** Fairness key at the route gate: the workflow run id, else the root session id. */
+  fairKey?: string;
+}
+
+/**
+ * The class and fair key of a call at the route gate (spec 2.4): a workflow
+ * agent is 2 under its run, a routine, loop or unattended tree 3, a Task or
+ * Delegate child 1, an owner or member chat turn 0.
+ */
+export function gateClass(engine: Engine, session: Session | undefined, target: Pick<StreamTarget, 'priority' | 'fairKey'>): { cls: RouteClass; fairKey: string } {
+  let root = session;
+  let unattended = false;
+  for (let i = 0; root && i < 16; i++) {
+    if (root.routineId || root.mode === 'loop' || (root.tags ?? []).includes('routine')) unattended = true;
+    if (!root.parentId) break;
+    const up = engine.repos.sessions.get(root.parentId);
+    if (!up) break;
+    root = up;
+  }
+  const wf = session?.meta?.workflow as { runId?: string } | undefined;
+  const cls = target.priority ?? classOf({ workflow: !!wf?.runId, unattended, child: !!session?.parentId });
+  return { cls, fairKey: target.fairKey ?? wf?.runId ?? root?.id ?? 'hub' };
 }
 
 /** Output tokens a call holds on a member's budget on top of its input while it runs: about one reply. */
@@ -205,7 +253,7 @@ async function streamCall(
     held.release?.();
     held.release = undefined;
     if (!member || paidBy !== 'hub') return;
-    const maxOut = req.maxTokens ?? Math.min(resolved.info.maxOutput, 32_000);
+    const maxOut = req.maxTokens ?? resolved.info.maxOutput;
     const usd = engine.providers.costOf(resolved.info, { inputTokens: estimateInput(req), outputTokens: Math.min(maxOut, HELD_OUTPUT_TOKENS), cacheReadTokens: 0, cacheWriteTokens: 0 });
     held.release = engine.access.reserve(accountId, resolved.provider, usd);
   };
@@ -221,6 +269,7 @@ async function streamCall(
   const base = resolved.model;
   /** Gateway accounts this call already went to (a bare id reaches several at once). */
   const triedPlans = new Set<string>();
+  let planAccount: string | undefined;
   /**
    * The next gateway plan in the owner's order this call has not tried: the
    * bare id, or a plan's own prefixed id when CLIProxyAPI never gives it the
@@ -232,6 +281,7 @@ async function streamCall(
     if (member || target.pin || !accounts || resolved.provider !== accounts.gateway) return undefined;
     const p = accounts.planWire(base, triedPlans);
     if (!p) return undefined;
+    planAccount = p.account;
     for (const id of p.covers) triedPlans.add(id);
     if (p.wire !== resolved.model) resolved = registry.resolveAt(resolved.provider, p.wire);
     return p;
@@ -263,16 +313,18 @@ async function streamCall(
     }
   };
 
+  let kiroOutput = false;
   /** The next provider in the owner's account order after `from` refused, or undefined. `resetAt`: the window that caused it, when known. */
   const fallback = (from: string, why: string, resetAt?: number): boolean => {
     // a pinned call stays on its account: the refusal fallback moves to its next entry instead
-    if (target.pin) return false;
+    if (target.pin || kiroOutput) return false;
     // the gateway refused: its next ready plan in the order this call has not tried takes it, one by one, before any key
     const plan = toPlanWire();
     if (plan) {
       // the task's fallback policy (ideas item 8): a destination it does not allow ends the failover, so the caller parks or errors instead
       const dest = `${resolved.provider}/${resolved.model}`;
-      const check = checkFallback(engine, session, resolved, estimateInput(req), req.maxTokens);
+      const input = estimateInput(req);
+      const check = checkFallback(engine, session, resolved, input, outputCap(resolved.info, req.maxTokens, input));
       if (!check.ok) {
         log.info(`${from}/${base}: plan failover to ${dest} denied by policy: ${check.why}`);
         return false;
@@ -289,7 +341,8 @@ async function streamCall(
     if (!next || !p) return false;
     // the task's fallback policy (ideas item 8): allowed destinations, paid rule, cost ceiling
     const destination = registry.resolveAt(next, base);
-    const check = checkFallback(engine, session, destination, estimateInput(req), req.maxTokens);
+    const input = estimateInput(req);
+    const check = checkFallback(engine, session, destination, input, outputCap(destination.info, req.maxTokens, input));
     if (!check.ok) {
       log.info(`${from}/${base}: fallback to ${next} denied by policy: ${check.why}`);
       return false;
@@ -312,6 +365,7 @@ async function streamCall(
     }
     log.info(`${from}/${resolved.model}: ${why} falling back to ${next}`);
     resolved = destination;
+    planAccount = undefined;
     provider = p;
     stickFailover(resetAt);
     hold();
@@ -330,6 +384,8 @@ async function streamCall(
   /** A per-minute limit on this route: when the first hit came, and the retries since. */
   let shortSince = 0;
   let shortTries = 0;
+  /** The output limit a 400 stated for this route ("max_tokens is too large"): asked for once more at this size. */
+  let statedCap: { route: string; tokens: number } | undefined;
   // last line before the wire: ends with a user turn, every tool_use paired with its result
   const guarded = guardTranscript(req.messages);
   if (guarded.repairs.length) {
@@ -337,31 +393,108 @@ async function streamCall(
     req = { ...req, messages: guarded.messages };
   }
 
+  // the route gate (limits/routes.ts, #419): one slot per attempt, none while a retry sleeps; workflows.adaptive false skips it
+  const gates = adaptiveOn(engine.config.get()) ? routesOf(engine) : undefined;
+  const gate = gates ? gateClass(engine, session, target) : undefined;
+  let route: RouteLimiter | undefined;
+  let slot: RouteSlot | undefined;
+
   for (;;) {
-    const maxTokens = Math.min(req.maxTokens ?? 32_000, resolved.info.maxOutput);
+    const inputTokens = estimateInput(req);
+    const maxTokens = Math.min(outputCap(resolved.info, req.maxTokens, inputTokens), statedCap?.route === `${resolved.provider}/${resolved.model}` ? statedCap.tokens : Infinity);
     if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) throw new ProviderError('bad_request', 'Output token limit must be a positive integer.');
     const liveSession = target.sessionId ? engine.getSession(target.sessionId) : session;
-    const inputTokens = estimateInput(req);
     const check = checkFallback(engine, liveSession, resolved, inputTokens, maxTokens);
     if (switchFrom && !check.ok) throw new ProviderError('bad_request', check.why!, { code: 'fallback_policy' });
-    const settleBudget = reserveFallback(engine, liveSession, resolved, inputTokens, req.thinking ? resolved.info.maxOutput : maxTokens);
-    if (switchFrom) {
-      recordAutoSwitch(engine, target.sessionId, switchFrom, `${resolved.provider}/${resolved.model}`, { estimateUsd: check.estimateUsd, paid: check.paid, costUnknown: check.costUnknown });
-      switchFrom = undefined;
+    // Daybreak on a plan marked for a hardware-key sign-in never goes on the wire again (a failure can come after ~100k tokens): every path (pin, Delegate, roles, workflows) stops here
+    const program = req.accessPrograms?.cyber ?? retiredAlias(resolved.model)?.cyber;
+    const keyAcct = accounts && program && program !== 'standard' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? (splitAccount(resolved.model).account ? accounts.accountFor(resolved.provider, resolved.model) : undefined)) : undefined;
+    if (keyAcct && accounts!.needsHardwareKey(keyAcct)) throw new ProviderError('auth', hardwareKeyWords(accounts!.account(keyAcct)?.label ?? keyAcct), { provider: resolved.provider, code: 'hardware_key' });
+    if (gates && gate) {
+      try {
+        const r = routeOf(engine, resolved.provider, resolved.model, accountId, paidBy === 'own');
+        route = gates.route(r.key, r.ready, r.label);
+      } catch (err) {
+        // a route that cannot be worked out never stops the call
+        route = undefined;
+        log.warn(`${fullRef}: no route gate: ${(err as Error).message}`);
+      }
+      if (route) {
+        const wf = session?.meta?.workflow as { runId?: string; seq?: number } | undefined;
+        const call = wf?.runId && typeof wf.seq === 'number' ? { runId: wf.runId, seq: wf.seq } : undefined;
+        // the run view shows a waiting call's route and place in line (workflows/run.ts noteRouteWait)
+        const live = call ? workflowsOf(engine)?.live.get(call.runId) : undefined;
+        try {
+          slot = await gates.acquire(route.key, route.ready, {
+            cls: gate.cls,
+            fairKey: gate.fairKey,
+            signal: req.signal,
+            ...(call ? { tag: `${call.runId}#${call.seq}` } : {}),
+            onWait: (w) => {
+              if (!call) return;
+              live?.noteRouteWait(call.seq, w.route, w.label);
+              engine.bus.emit({ type: 'workflow.progress', runId: call.runId, callSeq: call.seq, lastTool: waitWords(w) });
+            },
+          });
+        } catch {
+          throw new ProviderError('aborted', 'aborted');
+        } finally {
+          if (call) live?.clearRouteWait(call.seq);
+        }
+      }
+    }
+    let settleBudget: ReturnType<typeof reserveFallback>;
+    try {
+      settleBudget = reserveFallback(engine, liveSession, resolved, inputTokens, req.thinking ? resolved.info.maxOutput : maxTokens);
+      if (switchFrom) {
+        recordAutoSwitch(engine, target.sessionId, switchFrom, `${resolved.provider}/${resolved.model}`, { estimateUsd: check.estimateUsd, paid: check.paid, costUnknown: check.costUnknown });
+        switchFrom = undefined;
+      }
+    } catch (err) {
+      // nothing went on the wire: the slot goes back
+      slot?.release();
+      slot = undefined;
+      throw err;
     }
     const started = Date.now();
     // what this attempt got before it ended: the model began (its input is billed) and wrote this much
     let begun = false;
     let written = 0;
     let firstAt = 0;
+    let output = false;
+    const attemptAccount = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? planAccount ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+    const pinnedAccount = target.pin?.provider === resolved.provider ? target.pin.account : undefined;
+    const kiro = resolved.provider === accounts?.gateway && (pinnedAccount ? accounts.vendorOf(pinnedAccount) : accounts.wireVendor(resolved.provider, resolved.model)) === 'kiro4cpa';
+    const lifecycle = { account: attemptAccount, pluginVersion: attemptAccount ? accounts?.pluginVersionOf(attemptAccount) ?? 'unknown' : 'unknown' };
+    const ctrl = kiro ? new AbortController() : undefined;
+    const signal = ctrl ? (req.signal ? AbortSignal.any([req.signal, ctrl.signal]) : ctrl.signal) : req.signal;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let stalled: ProviderError | undefined;
+    if (kiro) {
+      log.info('kiro sent', lifecycle);
+      deadline = setTimeout(() => {
+        stalled = new ProviderError('network', 'kiro stalled before first token', { provider: resolved.provider });
+        ctrl!.abort(stalled);
+      }, kiroTiming.firstTokenMs);
+    }
     try {
       let final: StreamResult | undefined;
       // when each block began, so a thinking block can say how long it took ("Thought for 12s")
       const blockStart = new Map<number, number>();
       // the session id rides along, so a gateway with session affinity keeps this conversation on one account
-      for await (const ev of provider!.stream({ ...req, messages: dropForeignThinking(req.messages, signer()), model: resolved.model, maxTokens, session: req.session ?? target.sessionId })) {
+      for await (const ev of provider!.stream({ ...req, signal, ...(kiro ? { idleTimeoutMs: kiroTiming.idleMs, onHeaders: () => { log.info('kiro headers', { ...lifecycle, ms: Date.now() - started }); req.onHeaders?.(); } } : {}), messages: dropForeignThinking(req.messages, signer()), model: resolved.model, maxTokens, session: req.session ?? target.sessionId })) {
         if (req.signal?.aborted) throw new ProviderError('aborted', 'aborted');
+        if (stalled) throw stalled;
         begun = true;
+        const hasOutput = ((ev.type === 'text_delta' || ev.type === 'thinking_delta') && ev.text.length > 0) || ev.type === 'tool_use_start' || (ev.type === 'tool_use_delta' && ev.partialJson.length > 0);
+        if (hasOutput && !output) {
+          output = true;
+          if (kiro) {
+            kiroOutput = true;
+            clearTimeout(deadline);
+            log.info('kiro first-token', { ...lifecycle, ms: Date.now() - started });
+          }
+        }
         if (ev.type === 'text_delta' || ev.type === 'thinking_delta') written += ev.text.length;
         else if (ev.type === 'tool_use_delta') written += ev.partialJson.length;
         if ((ev.type === 'text_delta' || ev.type === 'thinking_delta' || ev.type === 'tool_use_start') && !blockStart.has(ev.index)) blockStart.set(ev.index, Date.now());
@@ -372,6 +505,7 @@ async function streamCall(
           else if (ev.type === 'tool_use_start') engine.bus.emit({ type: 'message.delta', sessionId: target.sessionId, messageId: target.messageId, index: ev.index, kind: 'tool_input', text: JSON.stringify({ start: true, id: ev.id, name: ev.name }) });
           else if (ev.type === 'tool_use_delta') engine.bus.emit({ type: 'message.delta', sessionId: target.sessionId, messageId: target.messageId, index: ev.index, kind: 'tool_input', text: ev.partialJson });
         }
+        if (ev.type === 'rate_limit' && ev.windows.length) route?.observe(ev.windows, 0);
         if (ev.type === 'rate_limit' && ev.windows.length && paidBy === 'hub') {
           // a gateway's headers belong to whichever account served the call: the accounts read them per account from CLIProxyAPI instead
           if (accounts?.hasAccounts(resolved.provider)) {
@@ -392,12 +526,17 @@ async function streamCall(
           }
         }
       }
+      if (stalled) throw stalled;
       if (!final) throw new ProviderError('network', 'Stream ended without a final event');
+      if (kiro) log.info('kiro end', { ...lifecycle, ms: Date.now() - started });
+      slot?.release(final.latencyMs);
+      route?.observe([], final.usage.inputTokens + final.usage.outputTokens);
       timeThinking(final.content, blockStart, started);
       const costUsd = engine.providers.costOf(resolved.info, final.usage);
       final.usage.costUsd = costUsd;
       settleBudget?.(costUsd);
       const account = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+      if (account && session && !member) keepBound(engine, session.id, modelRef, account);
       // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
       const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
       const row = engine.usage.record({
@@ -430,7 +569,15 @@ async function streamCall(
       final.served = { provider: resolved.provider, model: resolved.model, ...(account ? { account } : {}), ...(vendor ? { vendor } : {}), ...(req.accessPrograms?.cyber ? { cyber: req.accessPrograms.cyber } : {}) };
       return final;
     } catch (err) {
-      const e = err instanceof ProviderError ? err : new ProviderError('network', (err as Error)?.message ?? String(err));
+      clearTimeout(deadline);
+      const e = stalled ?? (err instanceof ProviderError ? err : new ProviderError('network', (err as Error)?.message ?? String(err)));
+      if (kiro) {
+        ctrl!.abort(e);
+        log.warn(stalled ? 'kiro stalled before first token' : 'kiro error', { ...lifecycle, ms: Date.now() - started, kind: e.kind, status: e.status });
+      }
+      // the slot goes back before any retry sleep; the next attempt queues again
+      slot?.release();
+      slot = undefined;
       // An errored attempt may have been billed even without a streamed event; retain its full bound.
       // A limit or a refused sign in before any event is a rejection the provider does not bill.
       settleBudget?.(!begun && (e.kind === 'rate_limit' || e.kind === 'quota' || e.kind === 'auth') ? 0 : undefined);
@@ -462,7 +609,22 @@ async function streamCall(
       }
       if (req.signal?.aborted || e.kind === 'aborted') throw new ProviderError('aborted', 'aborted');
       e.provider ??= resolved.provider;
-      // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window
+      if (stalled) {
+        if (!fallback(resolved.provider, 'Kiro stalled before first token.')) throw e;
+        fullRef = `${resolved.provider}/${resolved.model}`;
+        attempt = 0;
+        continue;
+      }
+      // asked for more output than this model takes (a catalog maxOutput above the provider's real one): once more at the limit the error names, else the old 32K
+      const stated = statedCap?.route !== `${resolved.provider}/${resolved.model}` && !begun && e.status === 400 ? statedOutputLimit(`${e.message} ${e.body ?? ''}`) : undefined;
+      if (stated !== undefined && stated < maxTokens) {
+        statedCap = { route: `${resolved.provider}/${resolved.model}`, tokens: stated };
+        log.warn(`${fullRef}: max_tokens ${maxTokens} refused; retrying once with ${stated}`);
+        continue;
+      }
+      // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window.
+      // Through CLIProxyAPI (the hub's, or a member's own): its request-retry already retried it (cliproxy/config.ts), so the hub tries once more only
+      const viaCpa = accounts ? resolved.provider === accounts.gateway : paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider);
       let shortWait: number | undefined;
       const shortAcct = e.code === 'short_limit' && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
       // shortcut: a bare id on several plans clears only the account the hub inferred; CLIProxyAPI rotates to the others itself
@@ -475,6 +637,9 @@ async function streamCall(
           e.code = 'plan_window';
           e.resetAt = spent;
           e.retryAfterMs = Math.max(0, spent - Date.now());
+        } else if (viaCpa) {
+          // a safety net when CLIProxyAPI gave up before a Retry-After it could not wait out: once, after it, capped
+          if (shortTries === 0) shortWait = Math.min(shortLimitTiming.cpaOnceMs, Math.max(shortLimitTiming.baseMs, e.retryAfterMs ?? 0));
         } else {
           shortSince ||= Date.now();
           const base = shortLimitTiming.baseMs;
@@ -488,7 +653,15 @@ async function streamCall(
         e.kind = 'rate_limit';
         e.resetAt ??= Date.now() + e.retryAfterMs;
       }
-      if (shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS)) {
+      const retrying = shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS);
+      // AIMD (spec 2.3): a rate limit halves the route, an overload takes a quarter off; quota is noted below.
+      // Only a request that tries again pauses the route, for the backoff it chose: one that fails over to the next plan must not wait on it
+      if (route && (e.kind === 'rate_limit' || e.kind === 'overloaded') && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS) route.note(e.kind === 'rate_limit' ? 'rate' : 'overload', retrying ? { retryAfterMs: shortWait ?? e.retryAfterMs ?? Math.min(30_000, 1000 * 2 ** attempt) } : { pause: false });
+      // one retry layer: a route's rate retries stay within 10 % of its recent requests; the owner's own turn is never cut off by it
+      if (retrying && route && gate && gate.cls > 0 && (e.kind === 'rate_limit' || e.kind === 'overloaded') && !route.allowRetry()) {
+        throw new ProviderError('rate_limit', `${route.label}: route retry budget spent. Try again in a few minutes.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
+      }
+      if (retrying) {
         const wait = shortWait ?? e.retryAfterMs ?? Math.min(30_000, 1000 * 2 ** attempt) + Math.floor(Math.random() * 500);
         if (shortWait !== undefined) {
           shortTries++;
@@ -507,8 +680,6 @@ async function streamCall(
           if (msg) engine.bus.emit({ type: 'message.updated', message: { ...msg, content: [] } });
         }
         await sleep(wait, req.signal);
-        // CLIProxyAPI may have cooled the account for the plan's whole window after a per-minute 429
-        if (shortWait !== undefined && shortAcct) await accounts!.clearCooldown(shortAcct).catch(() => undefined);
         if (member) {
           // a member's call pays on one side: a plan signed out (or in) since the last attempt refuses the retry instead of paying on the wrong side
           held.release?.();
@@ -520,7 +691,7 @@ async function streamCall(
       }
       if (e.code === 'short_limit') {
         // retries ran out: the next plan in the owner's order, else the caller's fallback (session/limits.ts), else stop
-        if (shortAcct) await accounts!.clearCooldown(shortAcct).catch(() => undefined);
+        if (viaCpa && target.sessionId) noteShortHit(engine, target.sessionId, shortAcct ?? resolved.provider, shortLabel);
         if (!begun && fallback(resolved.provider, `${shortWords}.`)) {
           fullRef = `${resolved.provider}/${resolved.model}`;
           attempt = 0;
@@ -528,15 +699,33 @@ async function streamCall(
           shortTries = 0;
           continue;
         }
-        log.warn(`${fullRef} short rate limit: still limited after ${Math.round((Date.now() - shortSince) / 1000)}s`);
-        throw new ProviderError('rate_limit', `Stopped: still rate limited after ${Math.max(1, Math.round(shortLimitTiming.budgetMs / 60_000))} minutes. Send again or wait a minute.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
+        log.warn(`${fullRef} short rate limit: still limited after ${viaCpa ? "CLIProxyAPI's retries" : `${Math.round((Date.now() - shortSince) / 1000)}s`}`);
+        const after = viaCpa ? "CLIProxyAPI's retries" : `${Math.max(1, Math.round(shortLimitTiming.budgetMs / 60_000))} minutes`;
+        throw new ProviderError('rate_limit', `Stopped: still rate limited after ${after}. Send again or wait a minute.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
       }
       // a plan that refuses this one model: its picker row greys out with the reason, so the next turn is not sent to it again
       const refused = paidBy === 'hub' && accounts ? modelRefusal(e) : undefined;
       // the plan it went to, when the call named one (a pin, a prefixed id); a bare id's plan CLIProxyAPI's cooldown names
       if (refused) accounts!.noteRefusal(resolved.provider, resolved.model, refused, (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? (splitAccount(resolved.model).account ? accounts!.accountFor(resolved.provider, resolved.model) : undefined));
-      // a plan signed out, or a key refused: the next route in the owner's order takes the call (providers/merge.ts)
-      if (e.kind === 'auth' && paidBy === 'hub' && accounts && !begun && fallback(resolved.provider, `${engine.providerLabel(resolved.provider)} refused the sign in.`)) {
+      // CLIProxyAPI has no signed-in credential for the model (auth_unavailable): name the plan and where to sign in again
+      let signInWords: string | undefined;
+      if (e.code === 'sign_in') {
+        const acct = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+        const plan = (acct ? accounts?.account(acct)?.label : undefined) ?? engine.providerLabel(resolved.provider);
+        const vendor = signer();
+        signInWords = `${vendor ? vendorName(vendor) : 'The'} sign-in for ${plan} expired or is missing. Sign in again in Settings > Models > Subscriptions.`;
+        e.message = `${signInWords} (${e.message})`;
+      }
+      // Daybreak on a sign-in without the account's hardware key: mark the plan (Daybreak skips it until it is signed in again) and name it
+      if (e.code === 'hardware_key') {
+        const acct = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+        if (acct) accounts!.noteHardwareKey(acct);
+        else if (paidBy === 'own') engine.access.plans?.noteHardwareKey?.(accountId, resolved.model);
+        e.message = hardwareKeyWords((acct ? accounts?.account(acct)?.label : undefined) ?? (paidBy === 'own' ? 'Your ChatGPT plan' : undefined));
+      }
+      // a plan signed out, or a key refused: the next route in the owner's order takes the call (providers/merge.ts).
+      // Not a missing hardware key: another route would serve Daybreak as standard or fail the same way
+      if (e.kind === 'auth' && e.code !== 'hardware_key' && paidBy === 'hub' && accounts && !begun && fallback(resolved.provider, signInWords ?? `${engine.providerLabel(resolved.provider)} refused the sign in.`)) {
         fullRef = `${resolved.provider}/${resolved.model}`;
         attempt = 0;
         continue;
@@ -549,6 +738,15 @@ async function streamCall(
         if (accounts && (accounts.hasAccounts(resolved.provider) || accounts.accountFor(resolved.provider, resolved.model))) {
           // the accounts block it until the reset and read CLIProxyAPI again; the next account in the order takes the call
           accounts.noteLimit(resolved.provider, resolved.model, { resetAt, spendCap: e.code === 'spend_cap' });
+          if (route && e.kind === 'quota') {
+            // the plan is blocked now: the ceiling drops with the plans left, and with none left the route cools
+            try {
+              route.setReady(routeOf(engine, resolved.provider, resolved.model, accountId, false).ready);
+            } catch {
+              /* keep the old ceiling */
+            }
+            route.note('quota', { resetAt });
+          }
           const why = e.code === 'spend_cap' ? `${engine.providerLabel(resolved.provider)} reached its spend limit.` : accounts.hasAccounts(resolved.provider) ? 'Your signed in plans are at their limit.' : `${engine.providerLabel(resolved.provider)} is at its limit.`;
           if (fallback(resolved.provider, why, resetAt)) {
             fullRef = `${resolved.provider}/${resolved.model}`;
@@ -569,11 +767,27 @@ async function streamCall(
         }
       }
       throw e;
+    } finally {
+      clearTimeout(deadline);
     }
   }
 }
 
 /** About how many tokens a request's input is (4 characters a token, a picture as 1500 characters), for a call that ended before its usage came. */
+/**
+ * Output tokens for one call: the caller's cap, else the model's own limit
+ * (modelOverrides.maxOutput changes it), lowered to what the context window has
+ * left, since the API rejects input + max_tokens above the window. The input is
+ * an estimate, so it counts 3 characters a token here, plus 1K of framing. Never
+ * below the old fixed 32K (or the caller's smaller cap): a nearly full window
+ * gets what it got before and compaction makes room.
+ */
+export function outputCap(info: Pick<ModelInfo, 'maxOutput' | 'contextWindow'>, asked: number | undefined, inputTokens: number): number {
+  const cap = Math.min(asked ?? info.maxOutput, info.maxOutput);
+  const room = info.contextWindow - Math.ceil((inputTokens * 4) / 3) - 1024;
+  return Number.isFinite(room) ? Math.min(cap, Math.max(room, Math.min(cap, 32_000))) : cap;
+}
+
 function estimateInput(req: Omit<ChatRequest, 'model'>): number {
   let chars = 0;
   for (const b of req.system ?? []) chars += b.text.length;

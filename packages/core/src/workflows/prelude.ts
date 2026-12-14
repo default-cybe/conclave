@@ -417,7 +417,7 @@ export function preludeSource(opts: { argsJson: string; nested: boolean }): stri
     judgePanel,
     checkCitation,
     checkCitations,
-    exec: (command, o) => call('exec', { command, cwd: o && o.cwd, timeoutMs: o && o.timeoutMs, worktree: o && o.worktree, at: here() }),
+    exec: (command, o) => call('exec', { command, cwd: o && o.cwd, timeoutMs: o && o.timeoutMs, worktree: o && o.worktree, modelKey: !!(o && o.modelKey === true), at: here() }),
     capture: (url, o) => call('capture', { url, opts: o || {} }),
     runCheck: (command, o) => call('runCheck', { command, worktree: o && o.worktree, timeoutMs: o && o.timeoutMs, at: here() }),
     checkout: (seq) => call('checkout', { seq }),

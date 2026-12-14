@@ -202,7 +202,7 @@ private fun OutputView(result: ToolResultBlock) {
     val text = remember(result) { result.text }
     val lines = remember(text) { text.lines() }
     val limit = 60
-    CodeBox(if (all || lines.size <= limit) text else lines.take(limit).joinToString("\n"))
+    CodeBox(if (all || lines.size <= limit) text else lines.take(limit).joinToString("\n"), wrapToggle = true)
     if (!all && lines.size > limit) {
         TextButton(onClick = { all = true }) { Text("Show all ${lines.size} lines") }
     }

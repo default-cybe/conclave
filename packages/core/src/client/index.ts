@@ -40,6 +40,8 @@ import type {
   UsageRecord,
 } from '../types';
 import type { ModelInfo } from '../providers/types';
+import type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
+export type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
 import type { AgentDef, CommandDef, InstalledPlugin, MarketplaceEntry, SkillDef } from '../extensions/types';
 import type { RoutineInput } from '../scheduler/types';
 import type { AssistantSettingsDto, DayPlan, GoalArea, GoalDetail, GoalEntry, GoalInput, GoalPatch, GoalStatus, GoalSummary, Goal, PrefsPatch, ReflectDto, ReflectNowDto, ReflectPatch, TodayDto } from './assistant';
@@ -165,12 +167,15 @@ import type {
   FindingVerdict,
   KeepWinnerHow,
   KeepWinnerResult,
+  RouteDto,
+  RunControls,
   StartWorkflowInput,
   WorkflowDetail,
   WorkflowFinding,
   WorkflowPreset,
   WorkflowRun,
   WorkflowRunDetail,
+  WorkflowRoutesDto,
   WorkflowRunsQuery,
   WorkflowSummary,
   WorktreeAction,
@@ -186,10 +191,10 @@ export type * from './flows';
 import type { AlertAction, AlertItem } from './alerts';
 export type * from './alerts';
 // ----- subscription sign-in DTOs: CLIProxyAPI, docs/INSTALL.md (Subscriptions) -----
-import type { SignInStartDto, SignInStatusDto, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
+import type { CpaUpdateState, ModelDiscovery, ModelUpdateConfirm, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
-import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountsStatus } from './accounts';
+import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsStatus } from './accounts';
 export type * from './accounts';
 // ----- sharing a session: the sanitized export and the signed bundle (session/share.ts) -----
 import type { ConclaveBundle, RedactReport, ShareOptions } from './share';
@@ -554,12 +559,53 @@ export interface UsageSummary {
   byPurpose: UsageBucketDto[];
   /** By account id (Settings > Models > Accounts); "" for calls no account served and rows from before accounts. */
   byAccount?: UsageBucketDto[];
+  /** Per local hour ("2026-12-06 14:00"), only for ranges of two days or less. Hubs before it leave it out. */
+  byHour?: UsageBucketDto[];
+  /** By device id; "" for rows with no device. Hubs before it leave it out. */
+  byDevice?: UsageBucketDto[];
   /** Fraction of input tokens served from cache. */
   cacheHitRate: number;
   /** USD saved by cache reads vs full price. */
   cacheSavingsUsd: number;
   /** What signed in plans saved in the range: the API value of their calls less what they billed. Hubs before it leave it out. */
   savedUsd?: number;
+}
+
+/** One session's (or one chat's) usage in GET /api/usage/chats. Tokens are input plus output, cache left out. */
+export interface ChatUsageRowDto {
+  /** The session; left out for the Incognito and "Not in a chat" lines. */
+  id?: string;
+  title: string;
+  inputTokens: number;
+  outputTokens: number;
+  /** What was billed; $0 when plans served every call. */
+  costUsd: number;
+  calls: number;
+  lastTs: number;
+  /** Tokens per model, most first. */
+  models: Array<{ key: string; tokens: number }>;
+}
+
+/** A top-level chat with every session under it (subagents, workflow steps, delegated sessions) rolled in. */
+export interface ChatUsageDto extends ChatUsageRowDto {
+  /** chat: a top-level session; incognito: all incognito chats as one line; other: calls with no chat (CLI logs, gateway, deleted chats). */
+  kind: 'chat' | 'incognito' | 'other';
+  /** Tokens per plan or key account id, most first; "" for calls no account served. */
+  accounts: Array<{ key: string; tokens: number }>;
+  /** The chat itself and the sessions under it, most tokens first, at most 8. */
+  children: ChatUsageRowDto[];
+  /** How many sessions had calls, the chat itself included. */
+  sessions: number;
+}
+
+/** GET /api/usage/chats: chats by tokens in a range, filtered by models or a plan account. */
+export interface UsageByChat {
+  from: number;
+  to: number;
+  /** Tokens of every matching call in the range, for each chat's share. */
+  totalTokens: number;
+  /** Most tokens first, at most 50. */
+  chats: ChatUsageDto[];
 }
 
 export interface UsageBucketDto {
@@ -598,6 +644,33 @@ export interface GatewayKeyDto {
   createdAt: number;
   lastUsedAt?: number;
   revoked: boolean;
+  /** Model API keys (owner); unset on a plain gateway key. */
+  kind?: 'job' | 'owner';
+  expiresAt?: number;
+  models?: string[];
+  network?: ('loopback' | 'lan' | 'tailscale' | 'any')[];
+  maxRequests?: number;
+  maxTokens?: number;
+  usedRequests?: number;
+  usedTokens?: number;
+  budgetPeriod?: 'day' | 'week' | 'month';
+  periodStart?: number;
+  maxWindowShare?: number;
+  maxUsd?: number;
+  usedUsd?: number;
+  paidFallback?: boolean;
+  paused?: boolean;
+}
+
+/** POST /api/gateway/keys for an owner model API key (SPEC §4). expires: epoch ms or null for never. */
+export interface OwnerKeyInput {
+  name: string;
+  kind: 'owner';
+  expires?: number | null;
+  models?: string[];
+  budget?: { period?: 'day' | 'week' | 'month'; maxRequests?: number; maxTokens?: number; maxWindowShare?: number; maxUsd?: number };
+  paidFallback?: boolean;
+  network?: ('lan' | 'tailscale' | 'any')[];
 }
 
 export interface HubInfo {
@@ -2031,6 +2104,11 @@ export class ConclaveClient {
   /** Ask each account (CLIProxyAPI) and harness for its model list again: the new list, and what could not be asked. */
   refreshModels = () => this.request<{ groups: ModelGroup[]; failed: string[] }>('POST', '/api/models/refresh');
   testProvider = (provider: string) => this.request<{ ok: boolean; detail: string; latencyMs?: number }>('POST', `/api/providers/${provider}/test`);
+  /** The hub's keys for a provider in the order requests use them: label, last 4 characters, state. */
+  providerKeys = (provider: string) => this.request<{ keys: ProviderKeyDto[] }>('GET', `/api/providers/${encodeURIComponent(provider)}/keys`);
+  /** Add, replace or remove a key (PUT), or reorder and relabel (PATCH); the list comes back. */
+  editProviderKeys = (provider: string, u: ProviderKeysUpdate) =>
+    this.request<{ keys: ProviderKeyDto[] }>('key' in u ? 'PUT' : 'PATCH', `/api/providers/${encodeURIComponent(provider)}/keys`, u);
   /** An endpoint's model ids, probed as typed and not saved (Settings > Providers > Custom provider). */
   probeProvider = (p: { type: 'openai' | 'anthropic'; baseUrl: string; apiKey?: string }) => this.request<{ ok: boolean; models: string[]; detail?: string }>('POST', '/api/providers/probe', p);
   /** One tiny real request (1 token) to one model on that endpoint. */
@@ -2368,6 +2446,9 @@ export class ConclaveClient {
 
   // ----- usage -----
   usage = (q: { from?: number; to?: number; tzOffset?: number } = {}) => this.request<UsageSummary>('GET', '/api/usage', undefined, q as Query);
+  /** Chats by tokens; models (exact model names) and account (a plan or key account id) narrow it. */
+  usageByChat = (q: { from?: number; to?: number; models?: string[]; account?: string } = {}) =>
+    this.request<UsageByChat>('GET', '/api/usage/chats', undefined, { from: q.from, to: q.to, models: q.models?.length ? q.models.join(',') : undefined, account: q.account });
   usageRecent = (limit = 100) => this.request<UsageRecord[]>('GET', '/api/usage/recent', undefined, { limit });
   limits = () => this.request<LimitState[]>('GET', '/api/limits');
   refreshLimits = () => this.request<LimitState[]>('POST', '/api/limits/refresh');
@@ -2457,8 +2538,15 @@ export class ConclaveClient {
   saveWorkflowPreset = (id: string, name: string, args: unknown) => this.request<WorkflowPreset>('POST', `/api/workflows/${encodeURIComponent(id)}/presets`, { name, args });
   deleteWorkflowPreset = (id: string, presetId: string) => this.request<{ ok: true }>('DELETE', `/api/workflows/${encodeURIComponent(id)}/presets/${encodeURIComponent(presetId)}`);
   startWorkflow = (input: StartWorkflowInput) => this.request<WorkflowRun>('POST', '/api/workflows/runs', input);
+  /** #419: route gates, hub load and the cap migration (Settings > Workflows). */
+  workflowRoutes = () => this.request<WorkflowRoutesDto>('GET', '/api/workflows/routes');
+  resetWorkflowRoute = (key: string) => this.request<{ routes: RouteDto[] }>('POST', `/api/workflows/routes/${encodeURIComponent(key)}/reset`);
+  undoLimitsMigration = () => this.request<WorkflowRoutesDto['migration']>('POST', '/api/workflows/limits-migration/undo');
+  dismissLimitsMigration = () => this.request<WorkflowRoutesDto['migration']>('POST', '/api/workflows/limits-migration/dismiss');
   workflowRuns = (q: WorkflowRunsQuery = {}) => this.request<WorkflowRun[]>('GET', '/api/workflows/runs', undefined, q as Query);
   workflowRun = (id: string) => this.request<WorkflowRunDetail>('GET', `/api/workflows/runs/${encodeURIComponent(id)}`);
+  /** #419: a run's own controls (other families when busy, priority, At once); null clears one. */
+  setWorkflowControls = (id: string, c: { [K in keyof RunControls]?: RunControls[K] | null }) => this.request<WorkflowRun>('PATCH', `/api/workflows/runs/${encodeURIComponent(id)}/controls`, c);
   pauseWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/pause`);
   resumeWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/resume`);
   stopWorkflow = (id: string) => this.request<WorkflowRun>('POST', `/api/workflows/runs/${encodeURIComponent(id)}/stop`);
@@ -2507,10 +2595,24 @@ export class ConclaveClient {
 
   // ----- subscriptions: CLIProxyAPI sign-in, Settings > Models > Subscriptions -----
   subscriptions = () => this.request<SubscriptionsStatus>('GET', '/api/subscriptions');
+  subscriptionModelExtras = () => this.request<SubscriptionModelExtras>('GET', '/api/subscriptions/models/extra');
+  addSubscriptionModel = (input: SubscriptionModelExtra) => this.request<SubscriptionModelExtras>('POST', '/api/subscriptions/models/extra', input);
+  removeSubscriptionModel = (vendor: string, id: string) => this.request<SubscriptionModelExtras>('DELETE', `/api/subscriptions/models/extra/${encodeURIComponent(vendor)}/${encodeURIComponent(id)}`);
+  /** Find new models (SPEC §6): the last run, or run it now (refresh, diff, probe, research the gaps). */
+  modelDiscovery = () => this.request<ModelDiscovery>('GET', '/api/models/discover');
+  discoverModels = () => this.request<ModelDiscovery>('POST', '/api/models/discover', {});
+  /** Install the CLIProxyAPI release the research step named for this model (the updater, cliproxy/updater.ts). */
+  updateCpaForModel = (id: string, confirm = false) => this.request<SubscriptionsStatus | ModelUpdateConfirm>('POST', `/api/models/discover/${encodeURIComponent(id)}/update`, confirm ? { confirm: true } : {});
+  waitForModel = (id: string) => this.request<ModelDiscovery>('POST', `/api/models/discover/${encodeURIComponent(id)}/wait`, {});
   /** Turn it off, run the built-in one, or use one you run (url and key). */
   setSubscriptions = (input: SubscriptionsSettingsInput) => this.request<SubscriptionsStatus>('PUT', '/api/subscriptions', input);
-  /** builtin: install the newer CLIProxyAPI this hub pins. It goes back to the old one when the new one does not start. */
-  updateSubscriptions = () => this.request<SubscriptionsStatus>('POST', '/api/subscriptions/update');
+  /** The hub's CLIProxyAPI self-update: channel, trust, the newer release. */
+  cpaUpdate = () => this.request<CpaUpdateState>('GET', '/api/cliproxy/update');
+  /** Install `tag` or the newest stable release now; it goes back when a check fails. */
+  updateSubscriptions = (tag?: string) => this.request<SubscriptionsStatus>('POST', '/api/cliproxy/update', tag ? { tag } : {});
+  /** Put the copy before the last update back. */
+  rollbackCpa = () => this.request<SubscriptionsStatus>('POST', '/api/cliproxy/rollback');
+  setCpaChannel = (input: { channel: 'stable' | 'off'; trust?: boolean }) => this.request<CpaUpdateState>('PUT', '/api/cliproxy/update/channel', input);
   /** Start signing in: open `url` in a new tab, then poll signInStatus. */
   startSignIn = (provider: string) => this.request<SignInStartDto>('POST', '/api/subscriptions/signin', { provider });
   signInStatus = (state: string) => this.request<SignInStatusDto>('GET', `/api/subscriptions/signin/${encodeURIComponent(state)}`);
@@ -2534,6 +2636,8 @@ export class ConclaveClient {
   tryAccountNow = (id: string) => this.request<AccountsStatus>('POST', `/api/accounts/${encodeURIComponent(id)}/try`);
   /** A signed in plan's short name (its CLIProxyAPI prefix: ids also as neu/claude-opus-5-5). Empty removes it. */
   setAccountPrefix = (id: string, prefix: string) => this.request<AccountsStatus>('PUT', `/api/accounts/${encodeURIComponent(id)}/prefix`, { prefix } satisfies AccountPrefixInput);
+  /** Use one saved ChatGPT reset on a plan, after the owner approved it. A failed use leaves the vendor link on the plan. */
+  useAccountReset = (id: string, creditId?: string) => this.request<AccountsStatus>('POST', `/api/accounts/${encodeURIComponent(id)}/reset`, (creditId ? { creditId } : {}) satisfies AccountResetInput);
 
   // ----- friends: hub to hub, docs/design/FRIENDS.md -----
   friends = () => this.request<FriendDto[]>('GET', '/api/friends');
@@ -2644,6 +2748,8 @@ export class ConclaveClient {
   // ----- gateway -----
   gatewayKeys = () => this.request<GatewayKeyDto[]>('GET', '/api/gateway/keys');
   createGatewayKey = (name: string, opts: { device?: string; agent?: string } = {}) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', { name, ...opts });
+  createApiKey = (input: OwnerKeyInput) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', input);
+  pauseGatewayKey = (id: string, paused: boolean) => this.request<GatewayKeyDto>('PATCH', `/api/gateway/keys/${id}`, { paused });
   revokeGatewayKey = (id: string) => this.request<{ ok: true }>('DELETE', `/api/gateway/keys/${id}`);
 
   // ----- config, secrets, notifications -----

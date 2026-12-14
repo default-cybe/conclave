@@ -46,6 +46,41 @@ export function savedDetail(b: Valued): string {
   return `Worth ${usd(worth(b))} at API prices, billed ${usd(b.costUsd)}.${est}`;
 }
 
+/** One chart column split in two: Paid (billed) under Plan (what plans served on top). Plan never goes below 0. */
+export function stackOf(b: Valued): { paid: number; plan: number } {
+  return { paid: b.costUsd, plan: Math.max(0, (b.apiValueUsd ?? b.costUsd) - b.costUsd) };
+}
+
+/** "up 12%", "down 5%", "same" against the range before; nothing when there is nothing to compare with. */
+export function deltaWords(cur: number, prev: number | undefined): string | undefined {
+  if (prev === undefined || prev <= 0 || cur <= 0) return undefined;
+  const change = (cur - prev) / prev;
+  if (Math.abs(change) < 0.005) return 'same as before';
+  return `${change > 0 ? 'up' : 'down'} ${Math.round(Math.abs(change) * 100)}% on the range before`;
+}
+
+/** The first `n` rows, then one "Other (k)" row that sums the rest. */
+export function topRows<T extends Valued & { key: string; calls: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }>(rows: T[], n = 8): Array<T & { other?: number }> {
+  if (rows.length <= n + 1) return rows;
+  const rest = rows.slice(n);
+  const sum = (f: (r: T) => number) => rest.reduce((a, r) => a + f(r), 0);
+  const est = sum((r) => r.estimatedUsd ?? 0);
+  const other = {
+    ...rest[0],
+    key: '\u0000other',
+    other: rest.length,
+    calls: sum((r) => r.calls),
+    inputTokens: sum((r) => r.inputTokens),
+    outputTokens: sum((r) => r.outputTokens),
+    cacheReadTokens: sum((r) => r.cacheReadTokens),
+    cacheWriteTokens: sum((r) => r.cacheWriteTokens),
+    costUsd: sum((r) => r.costUsd),
+    apiValueUsd: sum((r) => worth(r)),
+    ...(est ? { estimatedUsd: est } : { estimatedUsd: undefined }),
+  };
+  return [...rows.slice(0, n), other];
+}
+
 /** "worth $1.20 at API prices" beside a session's bill when a plan served it; else nothing. */
 export function worthLine(b: Valued | undefined): string | undefined {
   return b && planServed(b) ? `worth ${usd(worth(b))} at API prices` : undefined;

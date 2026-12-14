@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +77,7 @@ import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.Paths
+import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
@@ -146,14 +148,32 @@ fun folderLabel(cwd: String?): String = when {
 // The quiet row
 // ---------------------------------------------------------------------------
 
-/** The row under the box: [left] (permission mode, folder, device) scrolls if it must; [right] keeps its width. */
+/**
+ * The row under the box: [left] (permission mode, folder, device) and [right] (limits, model, Options, ring)
+ * on one line when both fit, else [left] on a line of its own above [right] (QuietRowFit), so a phone
+ * never squeezes the folder and device out of view. [left] still scrolls if it is wider than the screen.
+ */
 @Composable
 fun QuietRow(left: (@Composable RowScope.() -> Unit)?, right: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            if (left != null) left()
+    Layout(
+        contents = listOf(
+            { Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (left != null) left() } },
+            { Row(verticalAlignment = Alignment.CenterVertically, content = right) },
+        ),
+        modifier = modifier.fillMaxWidth(),
+    ) { (l, r), c ->
+        val width = c.maxWidth
+        val loose = c.copy(minWidth = 0, minHeight = 0)
+        val rp = r.first().measure(loose)
+        val one = QuietRowFit.lines(l.first().maxIntrinsicWidth(c.maxHeight), rp.width, width) == 1
+        val lp = l.first().measure(loose.copy(maxWidth = if (one) (width - rp.width).coerceAtLeast(0) else width))
+        val min = 40.dp.roundToPx()
+        val top = maxOf(min, lp.height, if (one) rp.height else 0)
+        val bottom = if (one) 0 else maxOf(min, rp.height)
+        layout(width, top + bottom) {
+            lp.place(0, (top - lp.height) / 2)
+            rp.place(width - rp.width, if (one) (top - rp.height) / 2 else top + (bottom - rp.height) / 2)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = right)
     }
 }
 
@@ -391,6 +411,9 @@ class AgentOption(val value: String?, val agents: List<Pair<String, String?>>, v
 /** The memory part of Options: Use and save, Use only, Off. */
 class MemoryOption(val value: MemoryMode, val onChange: (MemoryMode) -> Unit)
 
+/** Web search for this chat, on or off: a row in Options, and "No web" on the chip while off. */
+class WebOption(val on: Boolean, val onChange: (Boolean) -> Unit)
+
 /**
  * The conversation's switches, in Options since they left the model picker
  * (design review #7). Same model for all work and Security show only with
@@ -420,8 +443,8 @@ class TurnOption(
  * those is on; a toggle by hand lasts until the sheet closes.
  */
 @Composable
-fun OptionsChip(style: StyleOption? = null, agent: AgentOption? = null, memory: MemoryOption? = null, enabled: Boolean = true, turn: TurnOption? = null) {
-    if (style == null && agent == null && memory == null && turn?.offered != true) return
+fun OptionsChip(style: StyleOption? = null, agent: AgentOption? = null, memory: MemoryOption? = null, enabled: Boolean = true, turn: TurnOption? = null, web: WebOption? = null) {
+    if (style == null && agent == null && memory == null && web == null && turn?.offered != true) return
     val c = Conclave.colors
     var open by remember { mutableStateOf(false) }
     var fold by remember { mutableStateOf<Boolean?>(null) }
@@ -431,7 +454,7 @@ fun OptionsChip(style: StyleOption? = null, agent: AgentOption? = null, memory: 
         security = turn?.onSecurity != null && turn.security,
         sameModel = turn?.onSameModel != null && turn.sameModel,
         cyber = turn?.cyber?.takeIf { turn.cyberChoices.isNotEmpty() }?.let { CyberAccess.label(it) },
-    )
+    ) + listOfNotNull(if (web != null && !web.on) "No web" else null) // web search off shows on the chip (web ComposerParts)
     val close = {
         open = false
         fold = null
@@ -499,8 +522,9 @@ fun OptionsChip(style: StyleOption? = null, agent: AgentOption? = null, memory: 
         }
         val same = turn?.onSameModel
         val sec = turn?.onSecurity
-        if (same != null || sec != null) {
+        if (same != null || sec != null || web != null) {
             section("This conversation", style != null || agent != null || memory != null)
+            if (web != null) SwitchRow("Search the web", WEB_HELP, web.on, web.onChange)
             if (same != null) SwitchRow("Same model for all work", SAME_MODEL_HELP, turn.sameModel, same)
             if (sec != null) SwitchRow("Security", SECURITY_HELP, turn.security, sec)
         }
@@ -670,17 +694,21 @@ fun OptionLabel(text: String) {
 }
 
 @Composable
-fun SwitchRow(title: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) = SwitchRow(title, help, checked, true, onChange)
+
+/** [enabled] false: greyed, [help] says why. */
+@Composable
+fun SwitchRow(title: String, help: String?, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     val c = Conclave.colors
     Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = ConclaveType.rowTitle, color = c.fg)
+            Text(title, style = ConclaveType.rowTitle, color = if (enabled) c.fg else c.fg3)
             if (help != null) Text(help, style = ConclaveType.meta, color = c.fg3)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }

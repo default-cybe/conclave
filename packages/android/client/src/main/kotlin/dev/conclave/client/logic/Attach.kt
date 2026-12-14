@@ -39,6 +39,16 @@ object Attach {
     /** A pasted or keyboard-sent item the composer takes as a file: any picture, a keyboard GIF too. Text stays text. */
     fun isPastedImage(mediaType: String?): Boolean = mediaType.orEmpty().trim().lowercase().startsWith("image/")
 
+    /**
+     * The same for a pasted item whose provider names no type (some clipboard
+     * and keyboard providers return null or octet-stream from getType): the
+     * clip's own description then says whether it is a picture.
+     */
+    fun isPastedImage(mediaType: String?, clipTypes: List<String>): Boolean {
+        val named = mediaType?.trim()?.lowercase()?.takeUnless { it.isEmpty() || it == "application/octet-stream" }
+        return if (named != null) isPastedImage(named) else clipTypes.any { isPastedImage(it) }
+    }
+
     /** A file's size from its base64 (what the composer holds). */
     fun sizeOf(a: Attachment): Long = (a.data?.length ?: 0) * 3L / 4L
 
