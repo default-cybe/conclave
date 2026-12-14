@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -92,6 +93,7 @@ import dev.conclave.app.ui.meetings.MeetingDetailScreen
 import dev.conclave.app.ui.meetings.MeetingFormScreen
 import dev.conclave.app.ui.meetings.MeetingsScreen
 import dev.conclave.app.ui.memory.ImportScreen
+import dev.conclave.app.ui.search.SearchScreen
 import dev.conclave.app.ui.memory.MemoryMapScreen
 import dev.conclave.app.ui.memory.MemoryScreen
 import dev.conclave.app.ui.motion.Launch
@@ -176,8 +178,9 @@ object Routes {
     /** One workflow run: phases, agents, the result. */
     const val WORKFLOW_RUN = "workflow-run/{id}"
 
-    /** Memory, Import past chats. */
-    const val IMPORT = "memory/import"
+    /** Memory, Import past chats; with ?device= that computer picked (the Inbox's offer). */
+    const val IMPORT = "memory/import?device={device}"
+    fun importChats(device: String? = null) = if (device == null) "memory/import" else "memory/import?device=${android.net.Uri.encode(device)}"
 
     /** Memory, Map: all memory as one picture (Tree, Rings, 3D), as the web's /memory/map. */
     const val MEMORY_MAP = "memory/map?view={view}&item={item}"
@@ -231,6 +234,35 @@ object Routes {
     }
     fun memoryMap(view: String? = null, item: String? = null) =
         "memory/map?view=${android.net.Uri.encode(view.orEmpty())}&item=${android.net.Uri.encode(item.orEmpty())}"
+
+    /** Where Search's page keys go (client Palette.PAGES, plus pair, import and workflow-library). */
+    fun ofPage(key: String): String? = when (key) {
+        "inbox" -> INBOX
+        "today" -> TODAY
+        "chats" -> chats()
+        "sessions" -> code()
+        "tasks" -> TASKS
+        "workflows" -> workflowRuns()
+        "workflow-library" -> WORKFLOW_LIBRARY
+        "agents" -> AGENTS
+        "routines" -> ROUTINES
+        "memory" -> MEMORY
+        "import" -> importChats()
+        "map" -> MAP
+        "canvas" -> CANVAS
+        "meetings" -> MEETINGS
+        "friends" -> friends()
+        "shares" -> SHARES
+        "usage" -> USAGE
+        "devices" -> DEVICES
+        "pair" -> PAIR
+        "settings" -> SETTINGS
+        "providers" -> PROVIDERS
+        "subscriptions" -> SUBSCRIPTIONS
+        "remote" -> REMOTE
+        "reflect" -> REFLECT
+        else -> null
+    }
 }
 
 /**
@@ -248,7 +280,7 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
     SettingsPage.REFLECT -> push(Routes.REFLECT)
-    SettingsPage.IMPORT -> push(Routes.IMPORT)
+    SettingsPage.IMPORT -> push(Routes.importChats())
     SettingsPage.USAGE -> push(Routes.USAGE)
     SettingsPage.DEVICES -> push(Routes.DEVICES)
     SettingsPage.MAP -> push(Routes.MAP)
@@ -413,6 +445,7 @@ private fun MainScaffold() {
     }
 
     val openId = if (route == Routes.CHAT || route == Routes.SESSION) backStack?.arguments?.getString("id") else null
+    var searching by rememberSaveable { mutableStateOf(false) }
     // New in the bar: an open conversation's own mode, a chat's places Chat, the Code list Code, else the switch's
     fun newMode(): StartMode = Start.newMode(
         remembered = StartModes.mode.value,
@@ -445,6 +478,7 @@ private fun MainScaffold() {
                     onNew = { close { startNew(StartModes.mode.value) } },
                     onOpen = { id, chat -> close { openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id)) } },
                     onSettings = { close { navigateTop(nav, Routes.SETTINGS) } },
+                    onSearch = { close { searching = true } },
                     inMeetings = route == Routes.MEETINGS,
                     onMeetings = { close { navigateTop(nav, Routes.MEETINGS) } },
                     inRoutines = route == Routes.ROUTINES,
@@ -510,6 +544,23 @@ private fun MainScaffold() {
                         if (s.id != openId) openFromPanel(nav, if (s.isChat) Routes.chat(s.id) else Routes.session(s.id))
                     },
                     onCancel = { hub.pendingShare.value = null },
+                )
+            }
+            // Search: the command palette over the screen, as the web's on a phone
+            if (searching) {
+                BackHandler { searching = false }
+                SearchScreen(
+                    currentId = openId,
+                    onClose = { searching = false },
+                    onOpen = { id ->
+                        val chat = hub.sessions.value.firstOrNull { it.id == id }?.isChat == true
+                        openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id))
+                    },
+                    onGo = { key -> Routes.ofPage(key)?.let { navigateTop(nav, it) } },
+                    onNew = { m ->
+                        StartModes.set(m)
+                        startNew(m)
+                    },
                 )
             }
             // another machine at the hub's address: nothing was sent; over everything until an address proves the key
@@ -660,6 +711,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenChat = openChat,
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShare = { id -> nav.navigate(Routes.share(id)) },
+                    onImport = { device -> nav.navigate(Routes.importChats(device)) },
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
@@ -675,7 +727,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
                 MemoryScreen(
                     onBack = back,
-                    onImport = { nav.navigate(Routes.IMPORT) },
+                    onImport = { nav.navigate(Routes.importChats()) },
                     onMap = { nav.navigate(Routes.memoryMap()) { launchSingleTop = true } },
                     onSettings = { push(Routes.defaults(memory = true)) },
                     focus = focus,
@@ -707,7 +759,9 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     },
                 )
             }
-            composable(Routes.IMPORT) { ImportScreen(onBack = back) }
+            composable(Routes.IMPORT, arguments = listOf(navArgument("device") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                ImportScreen(onBack = back, device = entry.arguments?.getString("device"))
+            }
             composable(
                 Routes.WORKFLOW_RUNS,
                 arguments = listOf(

@@ -74,7 +74,7 @@ object Palette {
     fun pushRecent(list: List<String>, id: String): List<String> = (listOf(id) + list.filter { it != id }).take(RECENT_MAX)
 
     /** Remembered when chosen: commands, pages, agents and models. Conversations and memory are recent by their own time. */
-    fun remembered(i: Item): Boolean = i.group !in setOf(Group.CHATS, Group.SESSIONS, Group.MEMORY)
+    fun remembered(i: Item): Boolean = i.group !in setOf(Group.CHATS, Group.SESSIONS, Group.MEMORY) && i.id.substringBefore(':') !in setOf("c", "s", "mem", "hit")
 
     /** Best match first; a command used lately gets a lift that never beats a plain word match over a loose one. */
     fun rank(items: List<Item>, query: String, recent: List<String>): List<Item> {

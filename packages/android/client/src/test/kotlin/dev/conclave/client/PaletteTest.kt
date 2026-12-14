@@ -3,8 +3,12 @@ package dev.conclave.client
 import dev.conclave.client.logic.Palette
 import dev.conclave.client.logic.Palette.Group
 import dev.conclave.client.logic.Palette.Item
+import dev.conclave.client.logic.InboxFilter
+import dev.conclave.client.logic.SharedChatWords
+import dev.conclave.client.model.ChatInviteCard
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Search as the command palette: the web's lib/palette.ts and CommandPalette.tsx rules. */
@@ -44,6 +48,26 @@ class PaletteTest {
         assertEquals(setOf(Group.ACTIONS), Palette.shown(items, ">", emptyList()).map { it.first }.toSet())
         assertEquals(setOf(Group.CHATS, Group.SESSIONS), Palette.shown(items, "@", emptyList()).map { it.first }.toSet())
         assertEquals(listOf("mem:9"), Palette.shown(items, "#pnpm", emptyList()).flatMap { it.second }.map { it.id })
+    }
+
+    @Test fun conversationsUnderRecentAreNotRemembered() {
+        val recentChat = Palette.shown(items, "", emptyList())[0].second.first { it.id == "c:1" }
+        assertEquals(Group.RECENT, recentChat.group)
+        assertFalse(Palette.remembered(recentChat))
+        assertTrue(Palette.remembered(items[1]))
+    }
+
+    @Test fun sharedChatAndInviteWords() {
+        val c = ChatInviteCard("x", title = "Trip", owner = "Maya", access = "viewer", history = "all")
+        assertEquals("Maya's chat, Viewer", SharedChatWords.cardLine(c))
+        assertEquals("Maya invited you as a Viewer, with earlier messages", SharedChatWords.inviteLine(c))
+        assertEquals("Maya invited you as a Participant", SharedChatWords.inviteLine(c.copy(access = "participant", history = "joined")))
+    }
+
+    @Test fun inboxFilterParts() {
+        assertTrue(InboxFilter.ALL.offers() && InboxFilter.ALL.approvals() && InboxFilter.ALL.friends())
+        assertFalse(InboxFilter.FRIENDS.approvals() || InboxFilter.FRIENDS.offers())
+        assertTrue(InboxFilter.RESULTS.results() && !InboxFilter.RESULTS.alerts())
     }
 
     @Test fun bestGroupFirstAndMemoryNeedsTwoLetters() {
