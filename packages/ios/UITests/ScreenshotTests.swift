@@ -682,7 +682,7 @@ final class ScreenshotTests: XCTestCase {
     /// Subscriptions, scrolled to the owner's setup: mode, models, version with Update.
     @MainActor func testSubscriptionsSetupLight() throws {
         try page("subscriptionssetup", "light", ["-openPage", "subscriptions"]) { app in
-            let up = app.buttons["Update to 6.9.4"]
+            let up = app.buttons["Update to v6.9.4"]
             for _ in 0..<6 where !(up.exists && up.isHittable) { app.swipeUp() }
             return up
         }
