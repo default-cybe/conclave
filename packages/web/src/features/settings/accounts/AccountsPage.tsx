@@ -178,7 +178,13 @@ export function AccountsPage() {
 
       {mobile && (
         <Sheet open={!!shown} onClose={close} title={shown?.title} label={shown?.title}>
-          {shown ? <shown.C /> : <span />}
+          {shown ? (
+            <div className="px-4 pb-4">
+              <shown.C />
+            </div>
+          ) : (
+            <span />
+          )}
         </Sheet>
       )}
     </div>
