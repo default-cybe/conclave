@@ -169,7 +169,7 @@ public enum Palette {
         ("routines", "Routines", "schedule cron"), ("goals", "Goals", "progress"), ("memory", "Memory", "facts import"),
         ("extensions", "Extensions", "skills hooks mcp plugins discover"), ("map", "Map", "running live"),
         ("files", "Files", "documents"), ("canvas", "Canvas", "flows programs"), ("meetings", "Meetings", "notes transcript"),
-        ("friends", "Friends", "other hubs share"), ("usage", "Usage", "cost tokens spend"), ("devices", "Devices", "computers pair"),
+        ("friends", "Friends", "other hubs share"), ("shares", "Shares", "friends sent received"), ("usage", "Usage", "cost tokens spend"), ("devices", "Devices", "computers pair"),
         ("settings", "Settings", "preferences"), ("providers", "Providers", "keys api plans logins"),
         ("subscriptions", "Subscriptions", "cliproxyapi plans"), ("people", "People", "members invite family"),
         ("remote", "Remote access", "phone away tunnel tailscale cloudflare"), ("secrets", "Secrets", "passwords keys"),
