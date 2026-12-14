@@ -33,7 +33,8 @@ import { btwQuestion, CHAT_COMMAND_NAMES, CHAT_COMMANDS, findSlash, skillItems }
 import { cn, fuzzyFilter } from '@/lib/text';
 import { useIsMobile } from '@/lib/hooks';
 import { effortForModel, effortOf, type EffortSetting } from '@/lib/effort';
-import { Kbd } from '@/components/ui/Kbd';
+import { Kbd, MOD } from '@/components/ui/Kbd';
+import { Button } from '@/components/ui/Button';
 import type { MenuItem } from '@/components/ui/Overlay';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Rim, SendStopButton, type RimState } from '@/components/motion';
@@ -385,10 +386,12 @@ export function ChatComposer({
   });
 
   const hasText = !!text.trim() || files.length > 0 || !!target?.sendEmpty;
+  // the hub steers only a reply that is running (runner.ts enqueue), not one waiting on you; someone else's chat sends on your seat
+  const canSteer = !!session && !target && !mine && own?.status === 'running';
 
-  const send = async () => {
+  const send = async (whenBusy?: 'steer') => {
     if (!hasText || busy) return;
-    const out = { text: text.trim(), attachments: files.map(({ size: _s, preview: _p, ...a }) => a) };
+    const out: Outgoing = { text: text.trim(), attachments: files.map(({ size: _s, preview: _p, ...a }) => a), ...(whenBusy ? { whenBusy } : {}) };
     // /btw: a side question, never the turn or the queue (Pending.tsx BtwCards)
     const btw = !target && session && !files.length ? btwQuestion(out.text) : undefined;
     if (btw && session) {
@@ -524,7 +527,8 @@ export function ChatComposer({
       if (mobile && !(e.metaKey || e.ctrlKey)) return; // phones: Enter is a new line, Send sends
       e.preventDefault();
       walk.current = RECALL_IDLE;
-      void send();
+      // Cmd+Enter while a reply runs: steer it, as in a session
+      void send((e.metaKey || e.ctrlKey) && canSteer ? 'steer' : undefined);
     }
   };
 
@@ -666,8 +670,17 @@ export function ChatComposer({
             // the target's add-ons are in its options sheet on phones
             add={mine ? null : <AddButton onFiles={(list) => void addFiles(list)} items={target ? [] : plus} />}
             options={target ? target.phoneOptions : talk}
+            // the slot before the mic: Steer, as in a session, while a reply runs and the box has words
+            model={
+              canSteer &&
+              hasText && (
+                <Button variant="quiet" busy={busy} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send('steer')} title="Add this to the running reply now" className="h-11 px-3 text-[15px]">
+                  Steer
+                </Button>
+              )
+            }
             mic={canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />}
-            send={<PhoneSend running={running} ready={hasText} label={sendLabel} onSend={send} onStop={stop} keepFocus={() => document.activeElement === box.current} />}
+            send={<PhoneSend running={running} ready={hasText} label={sendLabel} onSend={() => send()} onStop={stop} keepFocus={() => document.activeElement === box.current} />}
           />
         </div>
         {mine ? <div className="mt-1.5 flex justify-center px-2">{seatModel}</div> : <QuietRow wrap left={target?.phoneLeft} right={right} />}
@@ -690,6 +703,11 @@ export function ChatComposer({
             {talk}
             <span className="flex-1" />
             {askAside}
+            {canSteer && hasText && (
+              <Button variant="quiet" busy={busy} onClick={() => send('steer')} title={`Add this to the running reply now (${MOD}↵)`}>
+                Steer
+              </Button>
+            )}
             {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
             <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
               <SendStopButton
@@ -701,7 +719,7 @@ export function ChatComposer({
                 onMouseDown={(e) => {
                   if (document.activeElement === box.current) e.preventDefault();
                 }}
-                onClick={running ? (hasText ? send : stop) : send}
+                onClick={running ? (hasText ? () => send() : stop) : () => send()}
                 className="size-[30px]"
               />
             </Tooltip>

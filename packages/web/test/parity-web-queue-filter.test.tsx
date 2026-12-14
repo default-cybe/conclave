@@ -284,6 +284,42 @@ describe('Steer on a phone (#466)', () => {
   });
 });
 
+describe('Steer in a Chat', () => {
+  const press = (v: Awaited<ReturnType<typeof mount>>, meta: boolean) =>
+    v.act(async () => {
+      const e = Object.assign(new win.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Enter', metaKey: meta, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false });
+      v.box()!.dispatchEvent(e);
+    });
+  for (const layout of ['desktop', 'phone'] as const)
+    test(`${layout}: Steer shows while a reply runs and the box has words, and sends with whenBusy steer`, async () => {
+      phone = layout === 'phone';
+      const { ChatComposer } = await import('../src/features/conversation/ChatComposer');
+      const chat = s(`chat_st_${layout}`, { kind: 'chat', agent: 'chat', status: 'running', meta: {} });
+      const v = await mount(<ChatComposer session={chat} chatId={chat.id} />);
+      expect(v.button('Steer')).toHaveLength(0);
+      await v.type('Use metric units');
+      expect(v.button('Steer')).toHaveLength(1);
+      await v.click(v.button('Steer')[0]);
+      expect(sent.map((x) => [x.sessionId, x.text, x.whenBusy])).toEqual([[chat.id, 'Use metric units', 'steer']]);
+      await v.unmount();
+    });
+
+  test('desktop: Cmd+Enter steers while a reply runs, Enter queues', async () => {
+    const { ChatComposer } = await import('../src/features/conversation/ChatComposer');
+    const chat = s('chat_st_keys', { kind: 'chat', agent: 'chat', status: 'running', meta: {} });
+    const v = await mount(<ChatComposer session={chat} chatId={chat.id} />);
+    await v.type('Shorter, please');
+    await press(v, true);
+    await v.type('And a table');
+    await press(v, false);
+    expect(sent.map((x) => [x.text, x.whenBusy])).toEqual([
+      ['Shorter, please', 'steer'],
+      ['And a table', 'queue'],
+    ]);
+    await v.unmount();
+  });
+});
+
 test('phone Assistant: Filter beside its heading opens the field', async () => {
   phone = true;
   const { SideSessions } = await import('../src/components/Sidebar');
