@@ -176,8 +176,13 @@ object Routes {
     /** One workflow run: phases, agents, the result. */
     const val WORKFLOW_RUN = "workflow-run/{id}"
 
-    /** Memory, Import past chats. */
-    const val IMPORT = "memory/import"
+    /** Memory, Import past chats; with ?device= that computer picked (an import offer's Import). */
+    const val IMPORT = "memory/import?device={device}"
+    fun importChats(device: String? = null) = if (device == null) "memory/import" else "memory/import?device=${android.net.Uri.encode(device)}"
+
+    /** Settings, People (the owner's) and Your account (everyone's). */
+    const val PEOPLE = "people"
+    const val ACCOUNT = "account"
 
     /** Memory, Map: all memory as one picture (Tree, Rings, 3D), as the web's /memory/map. */
     const val MEMORY_MAP = "memory/map?view={view}&item={item}"
@@ -248,7 +253,7 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
     SettingsPage.REFLECT -> push(Routes.REFLECT)
-    SettingsPage.IMPORT -> push(Routes.IMPORT)
+    SettingsPage.IMPORT -> push(Routes.importChats())
     SettingsPage.USAGE -> push(Routes.USAGE)
     SettingsPage.DEVICES -> push(Routes.DEVICES)
     SettingsPage.MAP -> push(Routes.MAP)
@@ -675,7 +680,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
                 MemoryScreen(
                     onBack = back,
-                    onImport = { nav.navigate(Routes.IMPORT) },
+                    onImport = { nav.navigate(Routes.importChats()) },
                     onMap = { nav.navigate(Routes.memoryMap()) { launchSingleTop = true } },
                     onSettings = { push(Routes.defaults(memory = true)) },
                     focus = focus,
@@ -707,7 +712,9 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     },
                 )
             }
-            composable(Routes.IMPORT) { ImportScreen(onBack = back) }
+            composable(Routes.IMPORT, arguments = listOf(navArgument("device") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                ImportScreen(onBack = back, device = entry.arguments?.getString("device"))
+            }
             composable(
                 Routes.WORKFLOW_RUNS,
                 arguments = listOf(
@@ -751,7 +758,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 }
                 CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back)
             }
-            composable(Routes.DEVICES) { DevicesScreen(onBack = back) }
+            composable(Routes.DEVICES) {
+                DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) })
+            }
+            composable(Routes.PEOPLE) { dev.conclave.app.ui.settings.PeopleScreen(onBack = back) }
+            composable(Routes.ACCOUNT) { dev.conclave.app.ui.settings.AccountScreen(onBack = back, onOpenRemote = { push(Routes.REMOTE) }, onOpenDefaults = { push(Routes.defaults()) }) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     onBack = back,
@@ -762,6 +773,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenProviders = { push(Routes.PROVIDERS) },
                     onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpenPeople = { push(Routes.PEOPLE) },
+                    onOpenAccount = { push(Routes.ACCOUNT) },
                 )
             }
             composable(Routes.DEFAULTS, arguments = listOf(navArgument("memory") { type = NavType.BoolType; defaultValue = false })) { entry ->

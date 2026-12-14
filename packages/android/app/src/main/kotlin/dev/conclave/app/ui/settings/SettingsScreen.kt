@@ -143,6 +143,8 @@ fun SettingsScreen(
     onOpenProviders: () -> Unit = {},
     onOpenSubscriptions: () -> Unit = {},
     onOpenDefaults: () -> Unit = {},
+    onOpenPeople: () -> Unit = {},
+    onOpenAccount: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -256,6 +258,9 @@ fun SettingsScreen(
             }
             problem?.let { p -> Note(p.text, color = c.warn) }
             NavRow("Devices", devices.count { it.online }.let { n -> if (n == 1) "1 online" else "$n online" }, onClick = { onOpenPage(SettingsPage.DEVICES) })
+            // web Settings, Your account and People (people.tsx)
+            NavRow("Your account", "Picture, name, password and usage", onClick = onOpenAccount)
+            if (isOwner) NavRow("People", "Who has an account here, and which of the hub's keys they use", onClick = onOpenPeople)
             NavRow(
                 "Remote access",
                 remote?.let { r -> RemoteWords.label(r.mode) },

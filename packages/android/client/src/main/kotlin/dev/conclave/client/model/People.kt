@@ -127,6 +127,13 @@ data class Person(
     val providers: Map<String, ProviderGrant> = emptyMap(),
     val spend: List<PersonSpend> = emptyList(),
     val webSearch: Boolean = false,
+    /** Plans of their own (a member's). */
+    val ownPlans: Int? = null,
+    /** Their tokens and cost this week and month. */
+    val usage: AccountUsage? = null,
+    /** A member's disk cap on the hub; null: the 5 GB default. */
+    val diskLimitGb: Double? = null,
+    val diskUsedBytes: Long? = null,
 ) {
     val isOwner: Boolean get() = role == "owner"
 }

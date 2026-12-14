@@ -7,6 +7,7 @@ import dev.conclave.client.model.Device
 import dev.conclave.client.model.Person
 import dev.conclave.client.model.PersonCreated
 import dev.conclave.client.model.PersonInvite
+import dev.conclave.client.model.ProviderGrant
 import dev.conclave.client.model.WorkspaceCode
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +28,19 @@ suspend fun ConclaveClient.me(): Me = get(p("api", "me"), Me.serializer())
 /** Change your own name, email, default model or pinned models. */
 suspend fun ConclaveClient.updateMe(patch: MePatch) = sendUnit("PATCH", p("api", "me"), MePatch.serializer(), patch)
 
+/**
+ * Your account, You (web YourAccountSection): [displayName] "" clears it and
+ * null leaves it; [name] null leaves the sign-in name; an empty [email] clears it.
+ */
+suspend fun ConclaveClient.updateProfile(displayName: String?, name: String?, email: String) = sendUnit(
+    "PATCH", p("api", "me"),
+    buildJsonObject {
+        if (displayName != null) put("displayName", displayName.ifEmpty { null })
+        if (name != null) put("name", name)
+        put("email", email.trim().ifEmpty { null })
+    },
+)
+
 /** Your own tokens and cost this week and this month. */
 suspend fun ConclaveClient.myUsage(): AccountUsage = get(p("api", "me", "usage"), AccountUsage.serializer())
 
@@ -43,17 +57,29 @@ suspend fun ConclaveClient.removeAvatar() = sendUnit("DELETE", p("api", "me", "a
 /** Everyone on the hub (owner only). */
 suspend fun ConclaveClient.people(): List<Person> = get(p("api", "people"), ListSerializer(Person.serializer()))
 
-/** Add a member with a password now, or with an invite link (no password). */
-suspend fun ConclaveClient.addPerson(name: String, displayName: String, email: String, password: String): PersonCreated = sendJson(
+/** Add a member with a password now, or with an invite link (no password), and the hub keys they may use. */
+suspend fun ConclaveClient.addPerson(
+    name: String,
+    displayName: String,
+    email: String,
+    password: String,
+    providers: Map<String, ProviderGrant> = emptyMap(),
+): PersonCreated = sendJson(
     "POST", p("api", "people"),
     buildJsonObject {
         put("name", name)
         if (displayName.isNotBlank()) put("displayName", displayName.trim())
         if (email.isNotBlank()) put("email", email.trim())
         if (password.isNotEmpty()) put("password", password) else put("invite", true)
+        put("providers", grantsJson(providers))
     },
     PersonCreated.serializer(),
 )
+
+/** {"anthropic": {"monthlyUsd": 5}, "openai": {"monthlyUsd": null}}: null is no cap. */
+fun grantsJson(grants: Map<String, ProviderGrant>): JsonObject = buildJsonObject {
+    grants.forEach { (id, g) -> put(id, buildJsonObject { put("monthlyUsd", g.monthlyUsd) }) }
+}
 
 /** PATCH: displayName, email, providers ({id: {monthlyUsd}}), webSearch. */
 suspend fun ConclaveClient.updatePerson(id: String, patch: JsonObject): Person = sendJson("PATCH", p("api", "people", id), patch, Person.serializer())

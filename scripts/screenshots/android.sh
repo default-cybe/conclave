@@ -283,9 +283,14 @@ for t in light dark; do
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
   # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
-    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+  for page in Devices "Your account" People Providers Subscriptions Defaults; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
+  done
+  # Settings' Notifications (Hold notifications) and Appearance (Logos, Density, Reduce motion) rows
+  for row in "Hold notifications" "Reduce motion"; do
+    scroll_tap "$row" && sleep 2 && shot "settings-$(printf '%s' "$row" | tr 'A-Z ' 'a-z-')-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 1
   done
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
