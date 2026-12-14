@@ -294,7 +294,12 @@ for t in light dark; do
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
   # the Edit step's sheet: the diff with line numbers and colours; a tap on a number opens a comment box,
-  # Add comment puts it in the tray above the message box (#475). The lowest redirect.ts is the Edit step
+  # Add comment puts it in the tray above the message box (#475). The Edit step sits in the folded
+  # "Edited 1 file, ran 1 command" row: close the Read sheet, unfold it, and the lowest redirect.ts is the Edit
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+  # the fold may still be open from the light pass; tap it only while the Read row is the one redirect.ts
+  if dump && [ "$(grep -o 'text="redirect.ts"' "$work/ui.xml" | wc -l)" -lt 2 ]; then await_text "Edited 1 file*" 15 tap && sleep 2 || true; fi
   if await_text redirect.ts 15 tap && sleep 3 && shot "diff-$t.png" && await_text "Comment on line*" 10 tap && sleep 1 \
     && await_text "Comment on line*" 10 tap && adb shell input text "Keep%sthe%sslash%scheck" && sleep 1 \
     && await_text "Add comment" 10 tap && sleep 1; then
@@ -304,7 +309,7 @@ for t in light dark; do
     await_text "Comments on the diff" 15 && shot "comment-tray-$t.png" || true
   fi
   # a Security mode finding as its card (#482)
-  open_link "conclave://session/$(field sessions.hunt)" && await_text "Login sends users to any site" 20 && sleep 2 && shot "finding-$t.png" || true
+  open_link "conclave://session/$(field sessions.hunt)" && await_text "Finding 1, confirmed" 20 && sleep 2 && shot "finding-$t.png" || true
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do
