@@ -620,15 +620,18 @@ enum MockHub {
     // a minimal one-page PDF with one line of text, for Quick Look
     private static let pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 120]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 44>>stream\nBT /F1 18 Tf 20 60 Td (iPad plan) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
 
-    static let approvals = """
-    [{"id":"ap1","sessionId":"s1-sub","rootSessionId":"s1","tool":"Bash","summary":"Run: xcodegen generate","suggestedRule":"Bash(xcodegen:*)",
-      "input":{"command":"xcodegen generate"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
-    """
+    // waiting two minutes, with the agent's reason (the web's ApprovalCard)
+    static var approvals: String { """
+    [{"id":"ap1","sessionId":"s1-sub","rootSessionId":"s1","tool":"Bash","summary":"Run: xcodegen generate","suggestedRule":"Bash(xcodegen:*)","createdAt":\(ago(2.0 / 60)),
+      "input":{"command":"xcodegen generate","description":"Regenerate the Xcode project after the new files"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
+    """ }
 
+    // two questions in one request: the card steps them, "1 of 2"
     static let questions = """
     [{"id":"q1","sessionId":"s1","questions":[{"question":"Which layout should the iPad open with?","header":"Layout","options":[
       {"label":"Sidebar and chat","description":"Two columns, the list always in view"},
-      {"label":"Chat only","description":"The sidebar slides in on demand"}]}]}]
+      {"label":"Chat only","description":"The sidebar slides in on demand"}]},
+      {"question":"Which parts should it build first?","header":"Scope","multiSelect":true,"options":[{"label":"Chat"},{"label":"Inbox"},{"label":"Settings"}]}]}]
     """
 
     static let models = """
