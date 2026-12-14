@@ -410,6 +410,11 @@ private fun MainScaffold() {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            // the route names match DeepLink.Settings.PAGES
+            is DeepLink.Settings -> {
+                nav.navigate(link.page) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
             DeepLink.Today -> {
                 nav.navigate(Routes.TODAY) { launchSingleTop = true }
                 hub.pendingLink.value = null
