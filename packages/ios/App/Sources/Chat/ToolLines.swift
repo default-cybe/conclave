@@ -69,8 +69,8 @@ struct MemoryLine: View {
             .accessibilityIdentifier("memory-found")
         case .saved(let fact, let id):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(undone ? "Removed from memory" : "Saved to memory").foregroundStyle(Tone.fg3)
-                if !undone, !fact.isEmpty { Text(fact).foregroundStyle(Tone.fg2).lineLimit(2) }
+                Text(undone ? "Saved to memory, then removed" : "Saved to memory").foregroundStyle(Tone.fg3)
+                if !fact.isEmpty { Text(fact).strikethrough(undone).foregroundStyle(undone ? Tone.fg3 : Tone.fg2).lineLimit(2) }
                 if let id, !undone {
                     Button("Undo") { Task { await undo(id) } }.foregroundStyle(Tone.signal).buttonStyle(.plain)
                         .accessibilityIdentifier("memory-undo")
