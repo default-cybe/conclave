@@ -163,6 +163,9 @@ object Routes {
     const val PROVIDERS = "providers"
     const val SUBSCRIPTIONS = "subscriptions"
 
+    /** Settings, Workflows and subagents (owner). */
+    const val WORKFLOW_SETTINGS = "workflow-settings"
+
     /** Settings, Defaults; with ?memory=true only its memory rows (the Memory page's Settings). */
     const val DEFAULTS = "defaults?memory={memory}"
     fun defaults(memory: Boolean = false) = if (memory) "defaults?memory=true" else "defaults"
@@ -762,12 +765,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenProviders = { push(Routes.PROVIDERS) },
                     onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpenWorkflowSettings = { push(Routes.WORKFLOW_SETTINGS) },
                 )
             }
             composable(Routes.DEFAULTS, arguments = listOf(navArgument("memory") { type = NavType.BoolType; defaultValue = false })) { entry ->
                 dev.conclave.app.ui.settings.DefaultsScreen(onBack = back, memoryOnly = entry.arguments?.getBoolean("memory") == true)
             }
             composable(Routes.PROVIDERS) { dev.conclave.app.ui.settings.ProvidersScreen(onBack = back, onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) }) }
+            composable(Routes.WORKFLOW_SETTINGS) { dev.conclave.app.ui.settings.WorkflowSettingsScreen(onBack = back) }
             composable(Routes.SUBSCRIPTIONS) { dev.conclave.app.ui.settings.SubscriptionsScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
