@@ -15,7 +15,8 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- A plan the hub parks in CLIProxyAPI stays in the model picker. Its models show as limited, with the reset time, from the hub's last known list for that plan; they no longer vanish. A plan is parked only when its own usage read from the last 15 minutes shows a full 5 hour, weekly or monthly window. A full window in one response's headers (a 400 for one model, the window starter's ping) never parks it. A park is lifted at once when no fresh read shows the window full, and signing the plan in again clears it, as Try now and Pause/Resume already did.
+- Subscriptions: a plan is parked in CLIProxyAPI only when its own usage read from the last 15 minutes shows a full 5 hour, weekly or monthly window. A full window in one response's headers (a 400 for one model, the window starter's ping) never parks it; before, such a header parked the owner's ChatGPT Plus plan while its card showed 0%. A park is lifted at once when no fresh read shows the window full, and signing the plan in again clears it, as Try now and Pause/Resume already did. A parked plan's models stay in the picker, shown as limited with the reset time.
+- Subscriptions: a ChatGPT plan keeps its models in the model picker when CLIProxyAPI briefly lists none for it (while it registers the account again, or while the hub has parked the plan at a limit). Before, the empty list replaced the plan's models, and a parked plan was left out like a paused one, so a private plan next to a workspace plan of the same email (`andrew/`) showed no models and its window starter had no model to ask. A plan now also hides only what its own model list hides, and a log line about two plans of one email names the plan's credential, not the shared email.
 
 ## [0.4.133] - 2026-12-14
 

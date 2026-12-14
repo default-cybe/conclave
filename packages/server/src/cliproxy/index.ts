@@ -260,6 +260,11 @@ interface CredState {
   resets?: { available?: number; credits?: ResetCredit[]; error?: string; last?: { at: number; code: string; auto?: boolean } };
 }
 
+/** Paused by the owner. A plan the hub parked for a limit is limited, not paused: it keeps its models. */
+function paused(c: RawCredential, parked: Record<string, number>): boolean {
+  return !!c.disabled && !(c.name in parked);
+}
+
 /** The models a plan cannot run now (a day-old entry no longer counts). */
 function notOnNow(s: CredState | undefined, now = Date.now()): Set<string> {
   return new Set([...(s?.notOn ?? [])].filter(([, until]) => until > now).map(([m]) => m));
@@ -1012,13 +1017,16 @@ export class CliproxyManager {
     for (const s of this.creds.values()) for (const m of s.own ?? []) if (m.hidden) hidden.add(m.id);
     const out = this.modelIds.filter((m) => !hidden.has(splitAccount(m.id).model));
     const seen = new Set(out.map((m) => m.id));
-    // a parked plan is disabled in CLIProxyAPI, so /v1/models drops it: its last known list keeps it in the pickers, shown limited
     const parked = this.parked();
     for (const c of this.raw) {
-      if (c.disabled && !(c.name in parked)) continue;
+      if (paused(c, parked)) continue;
       const prefix = this.prefixOf(c);
+      // what this plan hides, not what another plan (one of the same email) hides; every plan's until its own list is read
+      const ownList = this.creds.get(c.name)?.own;
+      const hides = ownList ? new Set(ownList.filter((m) => m.hidden).map((m) => m.id)) : hidden;
       for (const m of this.creds.get(c.name)?.models ?? []) {
-        if (hidden.has(splitAccount(m.id).model)) continue;
+        const bare = splitAccount(m.id).model;
+        if (hides.has(bare) || RETIRED_ALIASES[bare]) continue;
         const id = prefix && !m.id.includes('/') ? `${prefix}/${m.id}` : m.id;
         if (seen.has(id)) continue;
         seen.add(id);
@@ -1047,7 +1055,7 @@ export class CliproxyManager {
     const listers = new Map<string, RawCredential[]>();
     const parked = this.parked();
     for (const c of this.raw) {
-      if (c.disabled && !(c.name in parked)) continue;
+      if (paused(c, parked)) continue;
       for (const m of this.creds.get(c.name)?.models ?? []) if (!m.id.includes('/')) listers.set(m.id, [...(listers.get(m.id) ?? []), c]);
     }
     for (const [model, creds] of listers) {
@@ -1059,7 +1067,7 @@ export class CliproxyManager {
       if (not.length && not.length === creds.length && !out[model]?.unavailable) out[model] = { ...out[model], unavailable: not.length === 1 ? `Not on the ${this.planName(not[0])} plan` : 'Not on any of your plans' };
     }
     for (const c of this.raw) {
-      if (c.disabled && !(c.name in parked)) continue;
+      if (paused(c, parked)) continue;
       for (const m of this.creds.get(c.name)?.own ?? []) {
         if (m.hidden || (out[m.id] && !out[m.id].unavailable)) continue;
         const meta = { ...(m.name ? { name: m.name } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}) };
@@ -1259,9 +1267,11 @@ export class CliproxyManager {
     return true;
   }
 
-  /** A plan's name in the pickers' words: its short name, else its label. */
+  /** A plan's name in the pickers' words: its short name, else its label, else (two plans of one email) its credential. */
   private planName(c: RawCredential): string {
-    return this.prefixOf(c) ?? this.toAccount(c).label ?? c.name;
+    const label = this.toAccount(c).label;
+    const shared = !!label && this.raw.some((x) => x.name !== c.name && this.toAccount(x).label === label);
+    return this.prefixOf(c) ?? (shared ? undefined : label) ?? c.name;
   }
 
   // -------------------------------------------------------------------------
@@ -1633,9 +1643,10 @@ export class CliproxyManager {
         // a plan with a short name has each model twice ("gpt-6-astra", "work/gpt-6-astra"): that is how the hub learns the name
         // the name the hub wrote or last saw wins while CLIProxyAPI lists the old one next to it
         const split = splitPrefixed(await mgmt.credentialModels(c.name), s.wrote?.prefix ?? s.prefix);
+        // an empty list (a parked or re-registering credential) says nothing about the plan: keep the last good one and its prefix
+        if (!split.models.length) throw new Error('the account listed no models');
+        s.modelsFailedAt = undefined;
         const models = split.models.map((m) => ({ id: m.id, ...(m.name ? { name: m.name } : {}) }));
-        // a parked plan may list nothing while disabled: its last known list stays
-        if (!models.length && s.models?.length && c.name in this.parked()) continue;
         const listed = split.prefix ?? '';
         if (s.wrote && (listed === s.wrote.prefix || Date.now() - s.wrote.at >= PREFIX_SETTLE_MS)) s.wrote = undefined;
         const prefix = s.wrote?.prefix ?? listed;
@@ -1983,10 +1994,11 @@ export class CliproxyManager {
    */
   private catalogExtras(): CatalogExtra[] {
     const out: CatalogExtra[] = [];
+    const parked = this.parked();
     // Vendor-owned live lists precede Conclave's catalog; CPA's own lists are not a new source.
     for (const c of this.raw) {
       const s = this.creds.get(c.name);
-      if (!s?.own?.length || c.disabled) continue;
+      if (!s?.own?.length || paused(c, parked)) continue;
       const section = codexSection(c.planType);
       const listed = new Set((s.models ?? []).map((m) => m.id).filter((id) => !this.catalog.added.has(`${section} ${id}`)));
       for (const m of s.own) {
