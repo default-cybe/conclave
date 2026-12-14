@@ -1234,4 +1234,62 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   }, 30_000);
 });
 
+describe('two ChatGPT plans of one email (private and workspace) keep their own models', () => {
+  const dir = mkdtempSync(join(scratch, 'same-email-'));
+  const wrapper = join(dir, 'cli-proxy-api');
+  let hub: TestHub;
+  const PVT = 'codex-8128a040-kahir@andrew.cmu.edu-plus.json';
+  const EDU = 'codex-f93cac7d-kahir@andrew.cmu.edu-edu-plus.json';
+  const authDir = () => join(hub.engine.home, 'cliproxy', 'auth');
+  const write = (name: string, acct: Record<string, unknown>) => writeFileSync(join(authDir(), name), JSON.stringify({ access_token: 'at-fake-SECRET', refresh_token: 'rt-fake-SECRET', ...acct }));
+  const read = (name: string) => JSON.parse(readFileSync(join(authDir(), name), 'utf8'));
+  const ids = () => hub.engine.config.get().providers.cliproxy?.models ?? [];
+  const meta = () => hub.engine.config.get().providers.cliproxy?.modelMeta ?? {};
+  const accountModels = async (id: string) => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.find((a) => a.id === id)?.models.map((m) => m.id) ?? [];
+  const later = new Date(Date.now() + 3600_000).toISOString();
+  const pvt = { type: 'codex', email: 'kahir@andrew.cmu.edu', plan_type: 'plus', prefix: 'andrew', chatgpt_account_id: 'acct-pvt' };
+  const edu = { type: 'codex', email: 'kahir@andrew.cmu.edu', plan_type: 'edu', prefix: 'kahiredu', chatgpt_account_id: 'acct-edu', cooldowns: [{ scope: 'model', model_key: 'gpt-6-astra', reason: 'model_not_supported', retry_at: later }] };
+
+  beforeAll(async () => {
+    writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' "$@"\n`);
+    chmodSync(wrapper, 0o755);
+    hub = startHub({ cliproxy: { credentialsMs: 200, modelsMs: 200, usageMs: [60_000, 60_000], random: () => 0, readyTimeoutMs: 15_000 } }, { models: { cliproxy: { mode: 'builtin', binary: wrapper } } } as any);
+    await until(async () => ((await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus).state === 'on', 15_000, 'the hub to run the fake');
+    write(PVT, pvt);
+    write(EDU, edu);
+  }, 30_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+  });
+
+  test("the workspace plan's not-on mark stays on it; an empty list or a park keeps the private plan's models", async () => {
+    await until(() => ids().includes('andrew/gpt-6-astra') && ids().includes('kahiredu/gpt-6.1-sol'), 8000, 'both plans listed');
+    await until(() => meta()['kahiredu/gpt-6-astra']?.unavailable, 8000, 'the workspace mark');
+    expect(meta()['kahiredu/gpt-6-astra']).toEqual({ unavailable: 'Not on the kahiredu plan' });
+    expect(meta()['andrew/gpt-6-astra']?.unavailable).toBeUndefined();
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+
+    // CLIProxyAPI registers the private plan again and lists nothing for a while: its last good list stays
+    write(PVT, { ...pvt, models_empty: true });
+    await Bun.sleep(1200);
+    expect(ids()).toContain('andrew/gpt-6-astra');
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+    expect(svcPrefix()).toBe('andrew');
+
+    // the hub parks it for a full window (disabled in CLIProxyAPI, which then lists nothing): limited, not gone
+    hub.engine.repos.kv.set('cliproxy.parked', { [PVT]: Date.now() + 3600_000 });
+    write(PVT, { ...pvt, disabled: true });
+    await until(() => read(PVT).disabled === true, 8000, 'parked');
+    await Bun.sleep(1200);
+    expect(ids()).toContain('andrew/gpt-6.1-sol');
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+    // the workspace plan is untouched
+    expect(ids()).toContain('kahiredu/gpt-6.1-sol');
+    expect(meta()['kahiredu/gpt-6-astra']).toEqual({ unavailable: 'Not on the kahiredu plan' });
+  }, 30_000);
+
+  const svcPrefix = () => accountsOf(hub.engine)!.status().accounts.find((a) => a.id === 'codex-8128a040-kahir@andrew.cmu.edu-plus')?.prefix;
+});
+
 void appendFileSync;
