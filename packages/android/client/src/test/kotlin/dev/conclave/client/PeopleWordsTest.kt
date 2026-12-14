@@ -1,10 +1,14 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.ImportWords
 import dev.conclave.client.logic.PeopleWords
 import dev.conclave.client.logic.PeopleWords.Access
 import dev.conclave.client.logic.StateTone
 import dev.conclave.client.model.AccountUsage
+import dev.conclave.client.model.Device
 import dev.conclave.client.model.DeviceUpdate
+import dev.conclave.client.model.EngineEvent
+import dev.conclave.client.model.MachineInfo
 import dev.conclave.client.model.Person
 import dev.conclave.client.model.PersonSpend
 import dev.conclave.client.model.ProviderGrant
@@ -13,6 +17,7 @@ import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.UsagePeriod
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -96,5 +101,68 @@ class PeopleWordsTest {
         assertEquals("Updated to 0.4.2.", PeopleWords.deviceUpdateView(behind.copy(behind = false, current = "0.4.2", state = "done"), true).words)
         assertEquals(listOf("~/a", "~/b"), PeopleWords.rootsToSave(listOf("~/a"), " ~/b "))
         assertEquals(listOf("~/a"), PeopleWords.rootsToSave(listOf("~/a"), "~/a"))
+    }
+
+    @Test
+    fun pictureReadStopsPastTheCap() {
+        val ok = ByteArray(PeopleWords.AVATAR_MAX) { 1 }
+        assertEquals(PeopleWords.AVATAR_MAX, PeopleWords.readAvatar(ok.inputStream()).size)
+        // a huge file: only the cap plus one byte is read before it fails
+        var read = 0L
+        val endless = object : java.io.InputStream() {
+            override fun read(): Int = 1.also { read++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = len.also { read += it }
+        }
+        val e = assertFailsWith<IllegalArgumentException> { PeopleWords.readAvatar(endless) }
+        assertEquals("A picture is 512 KB at most.", e.message)
+        assertEquals(PeopleWords.AVATAR_MAX + 1L, read)
+    }
+
+    @Test
+    fun pictureDecodesSmall() {
+        // a 44 dp avatar at 3x is 132 px: a 4000 px square decodes at 1/16 (250 px), not full size
+        assertEquals(16, PeopleWords.sampleSize(4000, 4000, 132))
+        assertEquals(1, PeopleWords.sampleSize(100, 100, 132))
+        // a thin strip a few KB long still stays under the pixel cap
+        val s = PeopleWords.sampleSize(60_000, 200, 132)
+        assertTrue((60_000L / s) * (200 / s) <= PeopleWords.AVATAR_MAX_PIXELS)
+        assertEquals(1, PeopleWords.sampleSize(0, 0, 132))
+        // a zero target counts as 1 px and still ends
+        assertEquals(8, PeopleWords.sampleSize(10, 10, 0))
+    }
+
+    @Test
+    fun pairedThenLiveOfferOpensImportOnIt() {
+        // studio pairs while Devices is open: device.updated, then the hub's import.offer
+        var devices = listOf(Device("pc", "arch-desktop", online = true, info = MachineInfo(platform = "linux", clis = mapOf("claude" to "1"))))
+        val paired = Frame.parse("""{"type":"device.updated","seq":1,"ts":1,"device":{"id":"studio","name":"studio","online":true,"info":{"platform":"darwin","clis":{"codex":"1"}}}}""")
+        val d = ((paired as Frame.Event).envelope.event as EngineEvent.DeviceUpdated).device
+        devices = devices.filterNot { it.id == d.id } + d
+        val offered = Frame.parse("""{"type":"import.offer","seq":2,"ts":2,"accountId":"owner","device":"studio","offer":{"device":"studio","deviceName":"studio","chats":12,"text":"Found 12 chats from Codex on studio. Import them?","createdAt":2}}""")
+        val e = (offered as Frame.Event).envelope.event as EngineEvent.ImportOffered
+        var offers = ImportWords.withOffer(emptyMap(), e)
+        assertEquals("Found 12 chats from Codex on studio. Import them?", offers["studio"]?.text)
+        // Import on the card opens Import past chats on studio, not the default computer
+        val scan = ImportWords.scanDevices(devices)
+        assertEquals("pc", ImportWords.defaultDevice(scan))
+        assertEquals("studio", ImportWords.startDevice("studio", scan))
+        assertEquals("pc", ImportWords.startDevice(null, scan))
+        // closed elsewhere (Not now on the web, or imported): the card leaves
+        val closed = Frame.parse("""{"type":"import.offer","seq":3,"ts":3,"accountId":"owner","device":"studio"}""")
+        offers = ImportWords.withOffer(offers, (closed as Frame.Event).envelope.event as EngineEvent.ImportOffered)
+        assertTrue(offers.isEmpty())
+    }
+
+    @Test
+    fun secretsCopySensitive() {
+        // Copy of an invite link, a pairing code or workspace commands marks the clip sensitive (no preview on Android 13+)
+        val ui = java.io.File("../app/src/main/kotlin/dev/conclave/app/ui")
+        val helper = ui.resolve("friends/FriendsScreen.kt").readText()
+        assertTrue("fun copySecret(" in helper && "android.content.extra.IS_SENSITIVE" in helper)
+        for (f in listOf("settings/PeopleScreen.kt", "devices/PairSheet.kt")) {
+            val text = ui.resolve(f).readText()
+            assertTrue("copySecret(" in text, f)
+            assertFalse("newPlainText" in text || "copyText(" in text, f)
+        }
     }
 }

@@ -133,7 +133,7 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
     val c = Conclave.colors
 
     val scanDevices = ImportWords.scanDevices(devices)
-    val dev = picked ?: ImportWords.defaultDevice(scanDevices)
+    val dev = ImportWords.startDevice(picked, scanDevices)
     val names = devices.associate { it.id to (it.name.ifBlank { if (it.id == "local") "the hub" else it.id }) }
     LaunchedEffect(dev, source, since, hideImported, showSkipped) { vm.scan(dev) }
 

@@ -202,6 +202,11 @@ sealed class EngineEvent {
     @SerialName("import.batch")
     data class ImportBatchUpdated(val batch: ImportBatch) : EngineEvent()
 
+    /** An offer to import a newly paired computer's chats opened ([offer]) or closed (null: dismissed, imported, or the device removed). */
+    @Serializable
+    @SerialName("import.offer")
+    data class ImportOffered(val accountId: String = "", val device: String, val offer: ImportOffer? = null) : EngineEvent()
+
     /** A project's identity or locations changed. */
     @Serializable
     @SerialName("project.updated")

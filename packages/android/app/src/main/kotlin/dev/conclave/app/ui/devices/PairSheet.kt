@@ -55,7 +55,7 @@ import dev.conclave.app.ui.common.outlineButtonColors
 import dev.conclave.app.ui.common.rememberNow
 import dev.conclave.app.ui.common.solidButtonColors
 import dev.conclave.app.ui.friends.InviteQr
-import dev.conclave.app.ui.friends.copyText
+import dev.conclave.app.ui.friends.copySecret
 import dev.conclave.app.ui.motion.KnotRope
 import dev.conclave.app.ui.motion.LiveState
 import dev.conclave.app.ui.motion.LiveStatus
@@ -257,7 +257,7 @@ private fun CodePart(info: PairingInfo, kind: PairKind, appUrl: String?, onNew: 
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = {
-                        copyText(context, info.code, "Pairing code")
+                        copySecret(context, "Pairing code", info.code)
                         copied = "code"
                     },
                     enabled = !expired,
@@ -297,7 +297,7 @@ private fun CodePart(info: PairingInfo, kind: PairKind, appUrl: String?, onNew: 
                 CodeBox(commands)
                 OutlinedButton(
                     onClick = {
-                        copyText(context, commands, "Pairing commands")
+                        copySecret(context, "Pairing commands", commands)
                         copied = "commands"
                     },
                     colors = outlineButtonColors(),

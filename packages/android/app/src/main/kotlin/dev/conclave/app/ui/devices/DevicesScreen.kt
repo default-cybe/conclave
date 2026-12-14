@@ -72,17 +72,20 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.LocalExtraColors
 import dev.conclave.client.logic.Format
+import dev.conclave.client.logic.ImportWords
 import dev.conclave.client.logic.ModelRefs
 import dev.conclave.client.logic.PeopleWords
 import dev.conclave.client.logic.StateTone
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.DevicePatch
 import dev.conclave.client.model.DeviceUpdate
+import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 
 class DevicesViewModel(hub: HubRepository) : HubViewModel(hub) {
@@ -91,6 +94,13 @@ class DevicesViewModel(hub: HubRepository) : HubViewModel(hub) {
     val offers = MutableStateFlow<Map<String, ImportOffer>>(emptyMap())
     /** Each daemon against the hub's version; the owner's only. */
     val updates = MutableStateFlow<Map<String, DeviceUpdate>>(emptyMap())
+
+    init {
+        // an offer can open after the page loaded (a computer paired while it is open): its card comes at once, as on the web
+        viewModelScope.launch {
+            hub.events.filterIsInstance<EngineEvent.ImportOffered>().collect { e -> offers.value = ImportWords.withOffer(offers.value, e) }
+        }
+    }
 
     fun refresh() {
         viewModelScope.launch {

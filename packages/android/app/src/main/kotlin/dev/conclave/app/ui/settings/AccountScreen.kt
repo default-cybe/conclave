@@ -93,7 +93,8 @@ fun AccountScreen(onBack: () -> Unit, onOpenRemote: () -> Unit, onOpenDefaults: 
         if (uri == null) return@rememberLauncherForActivityResult
         picture {
             val type = context.contentResolver.getType(uri) ?: "image/jpeg"
-            val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } ?: error("Could not read the file.")
+            // read up to the hub's cap plus one byte: a bigger file stops here, not after the upload
+            val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { PeopleWords.readAvatar(it) } } ?: error("Could not read the file.")
             hub.api { it.setAvatar(bytes, type) }
         }
     }

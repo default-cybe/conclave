@@ -8,6 +8,8 @@ import dev.conclave.client.model.PersonSpend
 import dev.conclave.client.model.ProviderGrant
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -142,6 +144,41 @@ object PeopleWords {
 
     /** 1.5 for 1.5 GB, 5 for 5 GB. */
     fun gb(bytes: Long): String = trim(String.format(Locale.US, "%.1f", bytes / (1024.0 * 1024 * 1024)))
+
+    // ------------------------------------------------------------------ Pictures
+
+    /** The hub's cap on a profile picture (server routes-people.ts AVATAR_MAX). */
+    const val AVATAR_MAX = 512 * 1024
+
+    /** At most this many pixels are decoded for a picture, whatever its shape. */
+    const val AVATAR_MAX_PIXELS = 1024L * 1024
+
+    /** A picked picture's bytes, read no further than one byte past the cap: a bigger file fails here, before anything is sent. */
+    fun readAvatar(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (out.size() <= AVATAR_MAX) {
+            val n = input.read(buf, 0, minOf(buf.size, AVATAR_MAX + 1 - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        require(out.size() <= AVATAR_MAX) { "A picture is 512 KB at most." }
+        return out.toByteArray()
+    }
+
+    /**
+     * BitmapFactory's inSampleSize for a picture shown [target] pixels wide:
+     * the largest power of two that keeps both sides at [target] or more, and
+     * more while it would still decode over [AVATAR_MAX_PIXELS] (a small file
+     * can hold a huge picture).
+     */
+    fun sampleSize(width: Int, height: Int, target: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        val t = target.coerceAtLeast(1)
+        var s = 1
+        while ((width / (s * 2) >= t && height / (s * 2) >= t) || (width.toLong() / s) * (height / s) > AVATAR_MAX_PIXELS) s *= 2
+        return s
+    }
 
     // ------------------------------------------------------------------ Devices
 

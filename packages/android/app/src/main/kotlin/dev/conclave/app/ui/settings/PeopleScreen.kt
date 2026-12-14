@@ -2,8 +2,6 @@
 
 package dev.conclave.app.ui.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
@@ -64,6 +63,7 @@ import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.common.outlineButtonBorder
 import dev.conclave.app.ui.common.outlineButtonColors
+import dev.conclave.app.ui.friends.copySecret
 import dev.conclave.app.ui.motion.ToastHost
 import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.CodeStyle
@@ -88,7 +88,9 @@ import dev.conclave.client.resetPersonPassword
 import dev.conclave.client.setPersonDisabled
 import dev.conclave.client.updatePerson
 import dev.conclave.client.workspaceCode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -403,12 +405,12 @@ internal fun UnpairDialog(d: Device, onConfirm: () -> Unit, onDismiss: () -> Uni
 internal fun Avatar(accountId: String, version: Long?, name: String, size: Dp) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
-    val picture by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, accountId, version) {
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val picture by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, accountId, version, px) {
         value = if (version == null) {
             null
         } else {
-            runCatching { hub.api { it.avatar(accountId, version) } }.getOrNull()
-                ?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }
+            runCatching { hub.api { it.avatar(accountId, version) } }.getOrNull()?.let { b -> decodeAvatar(b, px) }
         }
     }
     Box(Modifier.size(size).clip(CircleShape).background(c.rule), contentAlignment = Alignment.Center) {
@@ -419,6 +421,18 @@ internal fun Avatar(accountId: String, version: Long?, name: String, size: Dp) {
             Text(PeopleWords.initial(name), style = ConclaveType.meta.copy(fontSize = (size.value * 0.42f).sp), color = c.fg2)
         }
     }
+}
+
+/**
+ * A picture decoded off the main thread at about [px] wide: the hub caps a
+ * picture's bytes, not its size, so a small file can still be a huge bitmap.
+ */
+private suspend fun decodeAvatar(b: ByteArray, px: Int): androidx.compose.ui.graphics.ImageBitmap? = withContext(Dispatchers.Default) {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(b, 0, b.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+    val opts = BitmapFactory.Options().apply { inSampleSize = PeopleWords.sampleSize(bounds.outWidth, bounds.outHeight, px) }
+    runCatching { BitmapFactory.decodeByteArray(b, 0, b.size, opts)?.asImageBitmap() }.getOrNull()
 }
 
 /** A labelled field with its help or error under it, as the web's Field. */
@@ -612,9 +626,7 @@ private fun CommandsDialog(title: String, text: String, blocks: List<Pair<String
                 blocks.forEach { (label, cmd) ->
                     if (label != null) Text(label, style = ConclaveType.meta, color = c.fg2)
                     Text(cmd, style = CodeStyle, color = c.fg, modifier = Modifier.fillMaxWidth().background(c.rule.copy(alpha = 0.4f)).padding(8.dp))
-                    TextButton(onClick = {
-                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label ?: title, cmd))
-                    }) { Text("Copy") }
+                    TextButton(onClick = { copySecret(context, label ?: title, cmd) }) { Text("Copy") }
                 }
                 if (foot != null) Text(foot, style = ConclaveType.meta, color = c.fg3)
             }
