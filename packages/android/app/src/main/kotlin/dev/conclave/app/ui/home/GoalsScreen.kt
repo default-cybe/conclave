@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -114,7 +113,7 @@ fun GoalsScreen(onBack: (() -> Unit)? = null) {
 
     Scaffold(topBar = {
         TopBar("Goals", onBack = onBack, actions = {
-            Button(onClick = { creating = true }, modifier = Modifier.padding(end = 8.dp)) { Text("New") }
+            TextButton(onClick = { creating = true }) { Text("New", color = Conclave.colors.fg2) }
         })
     }) { padding ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = {

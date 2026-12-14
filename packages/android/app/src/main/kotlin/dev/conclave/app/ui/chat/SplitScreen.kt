@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -109,8 +108,9 @@ private fun AddSession(ids: List<String>) {
     val sessions by hub.sessions.collectAsStateWithLifecycle()
     val picks = remember(sessions, ids) { Split.picks(sessions, ids) }
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(end = 8.dp)) {
-        OutlinedButton(onClick = { open = true }, enabled = picks.isNotEmpty()) { Text("Add session") }
+    Box {
+        // a quiet top-bar action as Devices' Pair, so the title keeps its room on a phone
+        TextButton(onClick = { open = true }, enabled = picks.isNotEmpty()) { Text("Add session", color = Conclave.colors.fg2) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (ids.size >= Split.MAX) Text("The leftmost column makes room.", style = ConclaveType.meta, color = Conclave.colors.fg3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             picks.forEach { s ->
