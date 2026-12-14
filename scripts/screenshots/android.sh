@@ -274,7 +274,7 @@ for t in light dark; do
   await_text "2 need you" 30
   shot "home-$t.png"
   await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
-  await_text Chats 10 tap && sleep 3 && shot "chats-$t.png"
+  await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
   panel Code && sleep 3 && shot "code-$t.png"

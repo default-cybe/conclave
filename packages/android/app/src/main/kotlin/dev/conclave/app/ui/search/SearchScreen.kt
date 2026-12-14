@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
@@ -360,7 +361,8 @@ private fun PaletteRow(i: Item, onClick: () -> Unit) {
         Text(i.label, style = ConclaveType.body.copy(fontSize = 15.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         i.detail?.let {
             Spacer(Modifier.width(8.dp))
-            Text(it, style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // capped: unweighted, a long agent description would take the whole row and hide the name
+            Text(it, style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
         }
     }
 }
