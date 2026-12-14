@@ -20,6 +20,7 @@ import { Tabs } from '@/components/ui/Tags';
 import { Table, type Column } from '@/components/ui/Table';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
 import { agoWords, Group, save, SettingRow } from './parts';
+import { ApiKeysGroup } from './api-keys';
 
 type Cli = 'claude' | 'codex' | 'opencode';
 
@@ -109,7 +110,7 @@ export function GatewaySection() {
   const now = useNow(60_000);
   const [create, setCreate] = useState(false);
   const [revoke, setRevoke] = useState<GatewayKeyDto | null>(null);
-  const list = [...(keys.data ?? [])].sort((a, b) => Number(a.revoked) - Number(b.revoked) || b.createdAt - a.createdAt);
+  const list = [...(keys.data ?? [])].filter((k) => !k.kind).sort((a, b) => Number(a.revoked) - Number(b.revoked) || b.createdAt - a.createdAt);
 
   const cols: Column<GatewayKeyDto>[] = [
     {
@@ -166,6 +167,7 @@ export function GatewaySection() {
 
   return (
     <div className="space-y-9">
+      {keys.data && <ApiKeysGroup keys={keys.data.filter((k) => k.kind === 'owner')} onChanged={() => keys.reload()} onRevoke={setRevoke} />}
       <Group title="Keys" count={list.filter((k) => !k.revoked).length} action={{ label: 'New key', onClick: () => setCreate(true) }} rows={false}>
         <LoadingRows loading={keys.loading && !keys.data} rows={3} />
         {keys.data && (

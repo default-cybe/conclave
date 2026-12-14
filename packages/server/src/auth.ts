@@ -169,12 +169,17 @@ export class Auth {
     return account && !account.disabled ? deviceId : undefined;
   }
 
-  checkGatewayKey(key: string | undefined): GatewayKey | undefined {
+  /**
+   * A live gateway key. A model API key (owner or job kind) is for the model
+   * gateway only: elsewhere (/mcp, OTLP) it is no key at all.
+   */
+  checkGatewayKey(key: string | undefined, opts: { gateway?: boolean } = {}): GatewayKey | undefined {
     if (!key || !key.startsWith(GATEWAY_KEY_PREFIX)) return undefined;
-    return this.engine.repos.gatewayKeys.findByHash(sha256(key));
+    const k = this.engine.repos.gatewayKeys.findByHash(sha256(key));
+    return k && (!k.kind || opts.gateway) ? k : undefined;
   }
 
-  createGatewayKey(input: { name: string; device?: string; agent?: string }): GatewayKey & { key: string } {
+  createGatewayKey(input: { name: string; device?: string; agent?: string } & Partial<Pick<GatewayKey, 'kind' | 'expiresAt' | 'models' | 'network' | 'maxRequests' | 'maxTokens' | 'budgetPeriod' | 'maxWindowShare' | 'maxUsd' | 'paidFallback'>>): GatewayKey & { key: string } {
     const key = randomToken(GATEWAY_KEY_PREFIX, 30);
     const row: GatewayKey = {
       id: newId('gwk'),
@@ -185,8 +190,9 @@ export class Auth {
       createdAt: Date.now(),
       revoked: false,
     };
-    this.engine.repos.gatewayKeys.insert({ ...row, keyHash: sha256(key) });
-    return { ...row, key };
+    const { name: _n, device: _d, agent: _a, ...limits } = input;
+    this.engine.repos.gatewayKeys.insert({ ...row, ...limits, keyHash: sha256(key) });
+    return { ...(this.engine.repos.gatewayKeys.get(row.id) ?? row), key };
   }
 
   createDevice(name: string, accountId: string = OWNER_ID): { deviceId: string; token: string } {

@@ -54,6 +54,7 @@ import { githubOf } from '../github/attached';
 import { MAX_SCRIPT_BYTES, MINIMAL_WORKFLOW_EXAMPLE, WorkflowLoadError } from './meta';
 import { OWNER_ID, currentAccount, isMember } from '../people/context';
 import type { SANDBOX_LIMITS } from './sandbox';
+import { sweepJobKeys } from '../gateway/jobKeys';
 
 const log = logger('workflows');
 
@@ -225,6 +226,8 @@ export class WorkflowService {
 
   /** Boot: recover runs a crash or restart left, register the resume job and the runner extension. */
   start(opts: { resumeInterrupted?: boolean } = {}): void {
+    // a job key outlives its run only when the hub stopped mid-run: revoke those now (a resumed run mints a new one)
+    sweepJobKeys(this.engine.repos, new Set(this.live.keys()));
     this.engine.scheduler.handle(RESUME_JOB, (p) => this.onResumeJob(String(p.runId ?? '')));
     this.offExt = this.engine.runnerExtensions.register(this.extension());
     this.offBus = this.engine.bus.on((e) => {
