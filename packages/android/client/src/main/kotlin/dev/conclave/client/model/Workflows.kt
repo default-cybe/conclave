@@ -175,6 +175,27 @@ data class WorkflowCounts(
 @Serializable
 data class WorkflowBudget(val tokens: Long? = null, val costUsd: Double? = null)
 
+/** The run's own limits (#419): overflow to other families, its priority on the routes, and agents at once. */
+@Serializable
+data class RunControls(
+    val overflow: Boolean? = null,
+    /** low, normal or high. */
+    val priority: String? = null,
+    val concurrency: Int? = null,
+)
+
+/** A call whose model request waits on a route now (#419). */
+@Serializable
+data class RunWait(
+    val seq: Int = 0,
+    val route: String = "",
+    val label: String = "",
+    /** Requests ahead of it in line. */
+    val ahead: Int = 0,
+    /** The route is backing off for this long. */
+    val pauseMs: Long? = null,
+)
+
 @Serializable
 data class WorkflowRun(
     val id: String,
@@ -191,6 +212,9 @@ data class WorkflowRun(
     val phaseIndex: Int = -1,
     val phaseTitle: String? = null,
     val budget: WorkflowBudget? = null,
+    val controls: RunControls? = null,
+    /** Calls waiting on a route now. */
+    val waits: List<RunWait>? = null,
     val inputTokens: Long = 0,
     val outputTokens: Long = 0,
     val costUsd: Double = 0.0,
@@ -267,3 +291,87 @@ data class StartWorkflowInput(
 
 @Serializable
 data class WorktreeActionResult(val ok: Boolean = false, val state: WorktreeState = WorktreeState.KEPT, val output: String = "")
+
+/** One racer of a race run's result. */
+@Serializable
+data class RaceArm(
+    val arm: String = "",
+    val ran: Boolean = false,
+    val passed: Boolean = false,
+    val seq: Int? = null,
+    val model: String? = null,
+    val files: Int? = null,
+    val score: Double? = null,
+)
+
+/** The race block a race run returns in its result. [winner]: the winning call's number, null when no racer passed. */
+@Serializable
+data class RaceResult(
+    val winner: Int? = null,
+    val reasons: List<String> = emptyList(),
+    val arms: List<RaceArm> = emptyList(),
+)
+
+@Serializable
+data class RacePr(val number: Int = 0, val url: String = "")
+
+/** POST /api/workflows/runs/:id/keep. [discarded]: the losers' branches deleted. */
+@Serializable
+data class KeepWinnerResult(
+    val ok: Boolean = false,
+    val output: String = "",
+    val discarded: Int = 0,
+    val pr: RacePr? = null,
+)
+
+/** One plan pool or key of GET /api/workflows/routes. */
+@Serializable
+data class RouteDto(
+    val key: String = "",
+    val label: String = "",
+    val limit: Int = 0,
+    val ceiling: Int = 0,
+    val ready: Int = 0,
+    val inFlight: Int = 0,
+    val queued: Int = 0,
+    val p50Ms: Long = 0,
+    val p95Ms: Long = 0,
+    val waitMs: Long = 0,
+    /** learning, ok, full, backing_off or cooling. */
+    val state: String = "ok",
+    val until: Long? = null,
+    val reason: String? = null,
+    val rateLimitsHour: Int = 0,
+    val overflowsHour: Int = 0,
+)
+
+@Serializable
+data class HubCommands(val running: Int = 0, val waiting: Int = 0, val cap: Int = 0)
+
+@Serializable
+data class HubAdmission(val waiting: Int = 0, val busy: Boolean = false)
+
+@Serializable
+data class HubHost(
+    val load1: Double = 0.0,
+    val cores: Int = 0,
+    val memAvailable: Long = 0,
+    val memTotal: Long = 0,
+    val commands: HubCommands = HubCommands(),
+    val admission: HubAdmission = HubAdmission(),
+)
+
+/** prev: the old maximums the one-time #419 change cleared, until Undo or Keep. */
+@Serializable
+data class LimitsMigration(val done: Boolean = true, val prev: Map<String, Int>? = null)
+
+/** GET /api/workflows/routes. */
+@Serializable
+data class WorkflowRoutes(
+    val adaptive: Boolean = true,
+    val routes: List<RouteDto> = emptyList(),
+    val host: HubHost? = null,
+    val liveAgents: Int = 0,
+    val hubMax: Int = 0,
+    val migration: LimitsMigration = LimitsMigration(),
+)
