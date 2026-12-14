@@ -1,8 +1,5 @@
 package dev.conclave.app.ui.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -252,7 +249,7 @@ fun GatewayScreen(onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Gateway key", code))
+                    copySensitive(context, "Gateway key", code)
                     scope.launch { snackbar.showSnackbar("Copied.") }
                 }) { Text("Copy lines") }
             },

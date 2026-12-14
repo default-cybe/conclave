@@ -53,6 +53,8 @@ import dev.conclave.client.providersWithKeys
 import dev.conclave.client.refreshSubscriptionAccount
 import dev.conclave.client.removeSubscriptionAccount
 import dev.conclave.client.ProviderKey
+import dev.conclave.client.ProviderRemoveError
+import dev.conclave.client.removeProvider
 import dev.conclave.client.addProviderKey
 import dev.conclave.client.orderProviderKeys
 import dev.conclave.client.providerKeys
@@ -236,6 +238,8 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
     val tests = remember { mutableStateMapOf<String, Pair<String, Boolean>>() }
     var editing by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<String?>(null) }
+    // a custom provider waiting for Remove provider to be confirmed
+    var dropping by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
     // the owner's providers config (enabled, baseUrl, models), from GET /api/config
@@ -354,13 +358,14 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
         var label by remember(id) { mutableStateOf("") }
         // the owner's keys for this provider, in order (web settings/providers.tsx ProviderKeyList); a member has one key of their own
         var keys by remember(id) { mutableStateOf<List<ProviderKey>>(emptyList()) }
-        // a key changed in place keeps its place in the order
-        var replacing by remember(id) { mutableStateOf<Int?>(null) }
+        // a key changed in place keeps its place in the order; held as the key, not its index, which a move changes
+        var replacing by remember(id) { mutableStateOf<ProviderKey?>(null) }
         var baseUrl by remember(id) { mutableStateOf((cfgOf(id)?.get("baseUrl") as? JsonPrimitive)?.contentOrNull.orEmpty()) }
-        fun edit(call: suspend (dev.conclave.client.ConclaveClient) -> dev.conclave.client.ProviderKeys) {
+        fun edit(done: String? = null, call: suspend (dev.conclave.client.ConclaveClient) -> dev.conclave.client.ProviderKeys) {
             scope.launch {
                 try {
                     keys = hub.api { call(it) }.keys
+                    done?.let(::say)
                     load()
                     hub.refreshCatalog()
                 } catch (e: Exception) {
@@ -380,11 +385,12 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 Text("${i + 1}. ${Providers.keyLine(k)}", style = CodeStyle)
                                 Text(Providers.keyState(k) { Format.relative(it) }, style = ConclaveType.meta, color = if (k.status == "working") c.ok else c.fg3)
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                // while a key is being changed the list holds still: no moves or removals under it
+                                if (replacing == null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Providers.moved(keys.size, i, -1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Up") } }
                                     Providers.moved(keys.size, i, 1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Down") } }
                                     if (k.status != "working") TextButton(onClick = { edit { it.retryProviderKey(id, i) } }) { Text("Try again") }
-                                    TextButton(onClick = { replacing = i }) { Text("Change") }
+                                    TextButton(onClick = { replacing = k }) { Text("Change") }
                                     TextButton(onClick = { edit { it.removeProviderKey(id, i) } }) { Text("Remove", color = c.fault) }
                                 }
                             }
@@ -392,7 +398,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                     }
                     Text(
                         when {
-                            replacing != null -> "Paste the new key ${replacing!! + 1}. It keeps its place."
+                            replacing != null -> "Paste the new key for ${Providers.keyLine(replacing!!)}. It keeps its place."
                             isOwner && keys.isNotEmpty() -> "Paste another key. Requests move to it when one is refused, rate limited or out of credit."
                             own -> "A key is saved. Paste a new one to replace it."
                             else -> "Paste the key from the provider's console."
@@ -430,9 +436,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                         onModels = { setProvider(JsonArray(it.map { m -> JsonPrimitive(m) }), id, "models") },
                         onRemove = if (Providers.info(id) == null) ({
                             editing = null
-                            // its key goes with it, as on the web
-                            scope.launch { runCatching { hub.api { it.setProviderKey(id, null) } } }
-                            setProvider(JsonNull, id)
+                            dropping = id
                         }) else null,
                     )
                 }
@@ -440,14 +444,18 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
             confirmButton = {
                 TextButton(enabled = key.isNotBlank(), onClick = {
                     editing = null
-                    val at = replacing
-                    if (isOwner && at != null) {
-                        edit { it.replaceProviderKey(id, at, key.trim(), label) }
-                        say("Key changed.")
+                    val target = replacing
+                    val typed = key.trim()
+                    if (isOwner && target != null) {
+                        // the index is found again on the hub's list right before the save
+                        scope.launch {
+                            val at = runCatching { Providers.keyIndex(hub.api { it.providerKeys(id) }.keys, target) }.getOrNull()
+                            if (at == null) say("${Providers.keyLine(target)} moved or was removed. Nothing was changed.")
+                            else edit("Key changed.") { it.replaceProviderKey(id, at, typed, label) }
+                        }
                     } else if (isOwner && keys.isNotEmpty()) {
-                        edit { it.addProviderKey(id, key.trim(), label) }
-                        say("Key added.")
-                    } else saveKey(id, key.trim())
+                        edit("Key added.") { it.addProviderKey(id, typed, label) }
+                    } else saveKey(id, typed)
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
@@ -462,6 +470,32 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
             say(added)
         }
     })
+
+    dropping?.let { id ->
+        val name = (cfgOf(id)?.get("name") as? JsonPrimitive)?.contentOrNull ?: Providers.name(id)
+        ConfirmDialog(
+            title = "Remove $name?",
+            text = "Its entry and its key leave the hub. Sessions on $name models stop.",
+            confirmLabel = "Remove provider",
+            destructive = true,
+            onConfirm = {
+                dropping = null
+                scope.launch {
+                    // keys first, then the entry; a half done removal says which half and offers Remove again
+                    try {
+                        hub.api { it.removeProvider(id, hasKey = id in withKeys) }
+                        say("$name removed.")
+                    } catch (e: ProviderRemoveError) {
+                        val err = errorText(e.cause ?: e)
+                        say(if (e.keysGone) "$name's key was removed but its entry was not: $err. Remove it again." else "Could not remove $name's key: $err. Nothing was removed.")
+                    }
+                    runCatching { load() }
+                    hub.refreshCatalog()
+                }
+            },
+            onDismiss = { dropping = null },
+        )
+    }
 
     removing?.let { id ->
         val name = Providers.name(id)

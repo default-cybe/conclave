@@ -37,6 +37,7 @@ import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.AccountWords
+import dev.conclave.client.logic.SerialSaver
 import dev.conclave.client.saveMemberFallback
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -67,21 +68,22 @@ fun FallbackScreen(limit: Boolean, onBack: () -> Unit, onOpenAccounts: () -> Uni
     var own by remember { mutableStateOf<JsonObject?>(null) }
     var picking by remember { mutableStateOf<Int?>(null) }
     var account by remember { mutableStateOf<Int?>(null) }
+    // every change saves the whole list: one save at a time, a slow reply never puts back an older list
+    val saver = remember { SerialSaver(JsonObject(emptyMap())) { own = it } }
 
-    suspend fun load() {
-        own = ((hub.api { it.config() }.config["models"] as? JsonObject)?.get(key) as? JsonObject) ?: JsonObject(emptyMap())
-    }
+    suspend fun fetch(): JsonObject = ((hub.api { it.config() }.config["models"] as? JsonObject)?.get(key) as? JsonObject) ?: JsonObject(emptyMap())
     LaunchedEffect(Unit) {
-        runCatching { load() }.onFailure { snackbar.showSnackbar(errorText(it)) }
+        runCatching { saver.loaded(fetch()) }.onFailure { snackbar.showSnackbar(errorText(it)) }
         hub.loadAccounts()
     }
 
     fun write(next: JsonObject) {
-        own = next
         scope.launch {
             try {
-                if (isOwner) hub.api { it.updateConfig(patchAt(next, "models", key)) } else hub.api { it.saveMemberFallback(limit, next) }
-                load()
+                saver.save(next) { v ->
+                    if (isOwner) hub.api { it.updateConfig(patchAt(v, "models", key)) } else hub.api { it.saveMemberFallback(limit, v) }
+                    fetch()
+                }
             } catch (e: Exception) {
                 snackbar.showSnackbar("Could not save. ${errorText(e)}")
             }
@@ -153,15 +155,22 @@ fun FallbackScreen(limit: Boolean, onBack: () -> Unit, onOpenAccounts: () -> Uni
             onPick = { ref ->
                 picking = null
                 val entry = buildJsonObject { put("model", ref) }
-                setList(if (i < 0) list + entry else list.mapIndexed { j, x -> if (j == i) JsonObject(x + ("model" to JsonPrimitive(ref))) else x })
+                // a pin stays only on a model of the same vendor (web refusal.tsx)
+                setList(if (i < 0) list + entry else list.mapIndexed { j, x -> if (j == i) AccountWords.fallbackWithModel(x, ref, status) else x })
             },
             onDismiss = { picking = null },
         )
     }
 
     account?.let { i ->
-        val e = list[i]
+        // the list can change under an open step (a reload); a step that is gone closes
+        val e = list.getOrNull(i)
+        if (e == null) {
+            LaunchedEffect(i) { account = null }
+            return@let
+        }
         val current = (e["account"] as? JsonPrimitive)?.contentOrNull
+        val mine = AccountWords.fallbackAccounts((e["model"] as? JsonPrimitive)?.contentOrNull.orEmpty(), status)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { account = null },
             title = { Text("Step ${i + 1}") },
@@ -175,7 +184,7 @@ fun FallbackScreen(limit: Boolean, onBack: () -> Unit, onOpenAccounts: () -> Uni
                         account = null
                         setList(list.mapIndexed { j, x -> if (j == i) JsonObject(x - "account") else x })
                     }
-                    accounts.forEach { a ->
+                    mine.forEach { a ->
                         CheckRow(a.label.ifBlank { a.id }, selected = a.id == current, inset = 0.dp) {
                             account = null
                             setList(list.mapIndexed { j, x -> if (j == i) JsonObject(x + ("account" to JsonPrimitive(a.id))) else x })

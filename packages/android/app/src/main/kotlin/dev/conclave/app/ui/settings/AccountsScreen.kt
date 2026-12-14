@@ -1,8 +1,5 @@
 package dev.conclave.app.ui.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +40,7 @@ import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.client.AccountsOverview
+import dev.conclave.client.KeyBudget
 import dev.conclave.client.ModelDiscovery
 import dev.conclave.client.ModelFinding
 import dev.conclave.client.SubscriptionModelExtra
@@ -105,7 +103,8 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
     var discovery by remember { mutableStateOf<ModelDiscovery?>(null) }
     var extras by remember { mutableStateOf<SubscriptionModelExtras?>(null) }
     var keys by remember { mutableStateOf<List<GatewayKey>>(emptyList()) }
-    var open by remember { mutableStateOf<AccountDto?>(null) }
+    // an account, and the per-model order (match) it was opened from; null: its vendor's order
+    var open by remember { mutableStateOf<Pair<AccountDto, String?>?>(null) }
     var confirmReset by remember { mutableStateOf<AccountDto?>(null) }
     var addingModel by remember { mutableStateOf(false) }
     var setup by remember { mutableStateOf(false) }
@@ -181,8 +180,16 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
                         a.budget?.let { b -> "${Format.usd(b.spentUsd)} of ${Format.usd(b.usd)}" },
                         "Used when a model refuses".takeIf { a.refusal },
                     )
-                    NavRow(a.label.ifBlank { a.id }, parts.joinToString(" · "), onClick = { open = a })
+                    NavRow(a.label.ifBlank { a.id }, parts.joinToString(" · "), onClick = { open = a to null })
                     a.detail?.let { Note(it, c.warn) }
+                }
+            }
+            // ------------------------------------------------ per-model orders: calls for that model use them instead of the vendor's
+            AccountWords.perModel(ov.accounts).takeIf { it.isNotEmpty() }?.let { routes ->
+                Group("Per model")
+                Note("An order for one model. Calls for that model use it instead of the vendor's order above.")
+                routes.forEach { (r, list) ->
+                    list.forEachIndexed { i, a -> NavRow("${r.match} · ${i + 1}. ${a.label.ifBlank { a.id }}", a.plan, onClick = { open = a to r.match }) }
                 }
             }
             if (ov.accounts.accounts.isEmpty()) Note("No plans or keys connected.")
@@ -199,8 +206,9 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
                 if (cpa?.mode == "builtin") {
                     Note(AccountWords.updater(u))
                     if (u != null) {
-                        ToggleRow("Install stable updates", "Checked releases install on their own and go back when a check fails.", u.channel == "stable") { on ->
-                            act("channel") { hub.api { it.setCpaChannel(if (on) "stable" else "off") } }
+                        // a fresh hub is stable but untrusted: only stable with trust installs anything (web subscriptions.tsx)
+                        ToggleRow("Install stable releases by itself", "Releases are not signed: the hub checks their checksums and test-starts them, installs only stable releases a day old, between 02:00 and 06:00, and goes back if calls start failing.", AccountWords.autoInstall(u)) { on ->
+                            act("channel") { hub.api { it.setCpaChannel(if (on) "stable" else "off", trust = on) } }
                         }
                         Row(Modifier.padding(horizontal = 12.dp)) {
                             u.candidate?.let { cand ->
@@ -252,14 +260,16 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
                         k.expiresAt?.let { "expires ${Limits.resetWords(it, now)}" },
                         k.lastUsedAt?.let { "used ${Format.relative(it, now)}" } ?: "never used",
                     )
-                    NavRow(k.name, words.joinToString(" · "), chevron = false, onClick = { if (!k.revoked) revoking = k })
+                    // what the key may reach and what it used against its budget (web api-keys.tsx)
+                    NavRow(k.name, words.joinToString(" · ") + "\n" + AccountWords.keyScope(k), chevron = false, onClick = { if (!k.revoked) revoking = k })
+                    Note(AccountWords.keyUse(k))
                 }
                 NavRow("New model API key", null, onClick = { newKey = true })
             }
         }
     }
 
-    open?.let { a -> AccountSheet(a, isOwner, ov = o, onDismiss = { open = null }, act = { label, done, call -> open = null; act(label, done, call) }, onUseReset = { open = null; confirmReset = a }) }
+    open?.let { (a, match) -> AccountSheet(a, match, isOwner, ov = o, now = now, onDismiss = { open = null }, act = { label, done, call -> open = null; act(label, done, call) }, onUseReset = { open = null; confirmReset = a }) }
 
     confirmReset?.let { a ->
         ConfirmDialog(
@@ -268,7 +278,12 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
             confirmLabel = "Use reset",
             onConfirm = {
                 confirmReset = null
-                act("reset", "Reset used on ${a.label}.") { hub.api { it.useAccountReset(a.id, a.resets?.credits?.minByOrNull { c -> c.expiresAt ?: Long.MAX_VALUE }?.id) } }
+                // the credit the dialog named; the answer says whether it was spent (web ResetLine use)
+                val credit = AccountWords.resetCredit(a, now)?.id
+                act("reset") {
+                    val s = hub.api { it.useAccountReset(a.id, credit) }
+                    say(AccountWords.resetOutcome(a.label.ifBlank { a.id }, s.accounts.firstOrNull { it.id == a.id }?.resets).first)
+                }
             },
             onDismiss = { confirmReset = null },
         )
@@ -291,11 +306,11 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
         act("setup", "Saved.") { hub.api { it.setSubscriptions(mode, url, key, mkey) } }
     }
 
-    if (newKey) NewApiKeyDialog(onDismiss = { newKey = false }) { name, days ->
+    if (newKey) NewApiKeyDialog(onDismiss = { newKey = false }) { k ->
         newKey = false
         scope.launch {
             try {
-                shownKey = hub.api { it.createApiKey(name, days?.let { d -> System.currentTimeMillis() + d * 86_400_000L }) }
+                shownKey = hub.api { it.createApiKey(k.name, k.days?.let { d -> System.currentTimeMillis() + d * 86_400_000L }, k.models, k.network, k.budget, k.paid) }
                 load()
             } catch (e: Exception) {
                 say(errorText(e))
@@ -315,7 +330,7 @@ fun AccountsScreen(onBack: () -> Unit, onOpenSignIn: () -> Unit, onOpenKeys: () 
             },
             confirmButton = {
                 TextButton(onClick = {
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Model API key", k.key.orEmpty()))
+                    copySensitive(context, "Model API key", k.key.orEmpty())
                     shownKey = null
                     say("Copied.")
                 }) { Text("Copy") }
@@ -366,8 +381,10 @@ private fun FindingRow(f: ModelFinding, enabled: Boolean, onUpdate: () -> Unit, 
 @Composable
 private fun AccountSheet(
     a: AccountDto,
+    match: String?,
     isOwner: Boolean,
     ov: AccountsOverview?,
+    now: Long,
     onDismiss: () -> Unit,
     act: (String, String?, suspend () -> Unit) -> Unit,
     onUseReset: () -> Unit,
@@ -378,9 +395,11 @@ private fun AccountSheet(
     var label by remember(a.id) { mutableStateOf(a.label) }
     var prefix by remember(a.id) { mutableStateOf(a.prefix.orEmpty()) }
     val status = ov?.accounts
-    val order = status?.let { AccountWords.orderOf(it, a.vendor) }.orEmpty()
+    // opened from a per-model order: Move edits that order (with its match), as on the web
+    val route = match?.let { m -> status?.routes?.firstOrNull { it.match == m } }
+    val order = route?.order ?: status?.let { AccountWords.orderOf(it, a.vendor) }.orEmpty()
     fun patch(done: String, body: JsonObject) = act("patch", done) { hub.api { it.updateAccount(a.id, body) } }
-    fun move(delta: Int) = AccountWords.moved(order, order.indexOf(a.id), delta)?.let { next -> act("order", "Order saved.") { hub.api { it.setAccountOrder(a.vendor, next) } } }
+    fun move(delta: Int) = AccountWords.moved(order, order.indexOf(a.id), delta)?.let { next -> act("order", "Order saved.") { hub.api { it.setAccountOrder(route?.vendor ?: a.vendor, next, route?.match) } } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(a.label.ifBlank { a.id }) },
@@ -396,6 +415,7 @@ private fun AccountSheet(
                     OutlinedTextField(value = prefix, onValueChange = { prefix = it.take(40) }, label = { Text("Short name") }, singleLine = true, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
                     TextButton(enabled = prefix.trim() != a.prefix.orEmpty(), onClick = { act("prefix", "Short name saved.") { hub.api { it.setAccountPrefix(a.id, prefix.trim()) } } }) { Text("Save short name") }
                 }
+                route?.match?.let { Text("Order for $it", color = c.fg3) }
                 if (order.size > 1) Row {
                     TextButton(enabled = order.indexOf(a.id) > 0, onClick = { move(-1) }) { Text("Move up") }
                     TextButton(enabled = order.indexOf(a.id) < order.lastIndex, onClick = { move(1) }) { Text("Move down") }
@@ -410,11 +430,15 @@ private fun AccountSheet(
                     }
                 }
                 val r = a.resets
+                // the automatic policy is the hub's config (owner); Use is self-scoped, so a member uses their own
                 if (r?.how == "api" && isOwner) {
                     ToggleRow("Use saved resets on their own", "Off: Ask. On: used when every plan of this vendor is blocked 2 hours or more.", r.auto) { on ->
                         act("policy", AccountWords.resetPolicy(r.copy(auto = on))) { hub.api { it.updateConfig(patchAt(JsonPrimitive(on), "models", "cliproxy", "autoResets")) } }
                     }
-                    if ((r.available ?: r.credits.size) > 0) TextButton(enabled = !r.busy, onClick = onUseReset) { Text("Use a saved reset") }
+                }
+                if (r != null && AccountWords.canUseReset(r, now)) {
+                    r.error?.let { Text(it, color = c.warn) }
+                    TextButton(enabled = !r.busy, onClick = onUseReset) { Text(if (r.pending) "Check the last reset" else "Use a saved reset") }
                 }
                 r?.link?.takeIf { r.how == "link" }?.let { link ->
                     TextButton(onClick = { runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(link)) } }) { Text("Reset in ${a.vendorName.ifBlank { "the app" }}") }
@@ -519,24 +543,77 @@ private fun CliproxySetupDialog(current: String, onDismiss: () -> Unit, onSave: 
     )
 }
 
-/** A new model API key: a name and when it expires. */
+/** What the new key dialog asks for (core OwnerKeyInput). */
+private data class NewKey(val name: String, val days: Int?, val models: List<String>?, val network: List<String>, val budget: KeyBudget, val paid: Boolean)
+
+/** A new model API key (web api-keys.tsx NewApiKeyDialog): name, models, expiry, budget, paid fallback and network. */
 @Composable
-private fun NewApiKeyDialog(onDismiss: () -> Unit, onCreate: (String, Int?) -> Unit) {
+private fun NewApiKeyDialog(onDismiss: () -> Unit, onCreate: (NewKey) -> Unit) {
+    val c = Conclave.colors
     var name by remember { mutableStateOf("") }
     var days by remember { mutableStateOf<Int?>(30) }
+    var allModels by remember { mutableStateOf(true) }
+    var models by remember { mutableStateOf("") }
+    var period by remember { mutableStateOf("day") }
+    var tokens by remember { mutableStateOf("") }
+    var requests by remember { mutableStateOf("") }
+    var share by remember { mutableStateOf("") }
+    var paid by remember { mutableStateOf(false) }
+    var usd by remember { mutableStateOf("") }
+    var net by remember { mutableStateOf("both") }
+    fun num(s: String) = s.trim().toDoubleOrNull()?.takeIf { it > 0 }
+    val picked = models.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
+    val ok = name.isNotBlank() && (!paid || num(usd) != null) && (allModels || picked.isNotEmpty())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New model API key") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Name") }, placeholder = { Text("Cursor on the laptop") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Expires", color = Conclave.colors.fg3)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Personal tools only. Plan terms forbid sharing.", color = c.fg3)
+                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Name") }, placeholder = { Text("n8n") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Models", color = c.fg3)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = allModels, onClick = { allModels = true }, label = { Text("All my plan models") })
+                    FilterChip(selected = !allModels, onClick = { allModels = false }, label = { Text("Pick") })
+                }
+                if (!allModels) OutlinedTextField(value = models, onValueChange = { models = it }, placeholder = { Text("cliproxy/personal-claude/*, cliproxy/main/gpt-6.3") }, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
+                Text("Expires", color = c.fg3)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(1 to "1 day", 7 to "7 days", 30 to "30 days", null to "Never").forEach { (v, l) -> FilterChip(selected = days == v, onClick = { days = v }, label = { Text(l) }) }
                 }
+                Text("Budget, optional. A token budget may go over by one reply; request caps are exact.", color = c.fg3)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("day", "week", "month").forEach { p -> FilterChip(selected = period == p, onClick = { period = p }, label = { Text("per $p") }) }
+                }
+                val digits = KeyboardOptions(keyboardType = KeyboardType.Number)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = tokens, onValueChange = { tokens = it.filter(Char::isDigit).take(12) }, label = { Text("Tokens") }, singleLine = true, keyboardOptions = digits, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = requests, onValueChange = { requests = it.filter(Char::isDigit).take(9) }, label = { Text("Requests") }, singleLine = true, keyboardOptions = digits, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(value = share, onValueChange = { share = it.filter(Char::isDigit).take(3) }, label = { Text("At most % of a plan window") }, singleLine = true, keyboardOptions = digits, modifier = Modifier.fillMaxWidth())
+                ToggleRow("Paid fallback", "Off by default. Uses paid API keys when plans are out, up to a dollar budget.", paid) { paid = it }
+                if (paid) OutlinedTextField(value = usd, onValueChange = { usd = it.filter { ch -> ch.isDigit() || ch == '.' }.take(10) }, label = { Text("At most $") }, isError = usd.isNotEmpty() && num(usd) == null, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                Text("Network", color = c.fg3)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("both" to "Tailscale + LAN", "tailscale" to "Tailscale", "any" to "Any").forEach { (v, l) -> FilterChip(selected = net == v, onClick = { net = v }, label = { Text(l) }) }
+                }
+                if (net == "any") Text("Needs remote access on.", color = c.fg3)
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onCreate(name.trim(), days) }) { Text("Create") } },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = {
+                onCreate(
+                    NewKey(
+                        name = name.trim(),
+                        days = days,
+                        models = if (allModels) null else picked,
+                        network = when (net) { "both" -> listOf("tailscale", "lan"); "tailscale" -> listOf("tailscale"); else -> listOf("any") },
+                        budget = KeyBudget(period, num(tokens)?.toLong(), num(requests)?.toLong(), num(share)?.let { minOf(100.0, it) / 100 }, num(usd)),
+                        paid = paid,
+                    ),
+                )
+            }) { Text("Make key") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

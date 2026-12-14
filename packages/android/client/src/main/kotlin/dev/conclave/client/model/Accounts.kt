@@ -94,7 +94,12 @@ data class AccountResets(
     /** Used on its own when every plan of the vendor is blocked (Reset policy: Use). */
     val auto: Boolean = false,
     val warning: String? = null,
+    /** The last use: code reset, nothing_to_reset, no_credit, already_redeemed or failed. */
+    val last: ResetLast? = null,
 )
+
+@Serializable
+data class ResetLast(val at: Long = 0, val code: String = "", val auto: Boolean = false)
 
 @Serializable
 data class ResetCredit(val id: String, val title: String? = null, val expiresAt: Long? = null)

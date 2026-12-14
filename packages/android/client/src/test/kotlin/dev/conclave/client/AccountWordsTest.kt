@@ -67,7 +67,8 @@ class AccountWordsTest {
     @Test fun overviewDecodes() {
         val o = ConclaveJson.decodeFromString(AccountsOverview.serializer(), """{"summary":{"ready":1,"limited":0,"attention":1},"accounts":{"accounts":[{"id":"a","resets":{"how":"api","available":1,"credits":[],"auto":false}}],"routes":[],"now":[]},"cliproxy":{"mode":"builtin","state":"on","version":"8.1.23","updater":{"channel":"stable","trusted":false,"phase":"idle","badTags":[],"canRollback":true,"candidate":{"tag":"v8.1.25","publishedAt":1,"url":"","major":false}},"plugins":[]},"providerKeys":[],"alerts":[{"key":"k","reason":"tos","title":"Sign in again","since":1}]}""")
         assertEquals("CLIProxyAPI 8.1.23, v8.1.25 ready", AccountWords.cpa(o.cliproxy))
-        assertEquals("Stable, next v8.1.25", AccountWords.updater(o.cliproxy?.updater))
+        // stable but untrusted: nothing installs by itself (updater.ts)
+        assertEquals("Updates by hand, next v8.1.25", AccountWords.updater(o.cliproxy?.updater))
         assertEquals(1, o.accounts.accounts[0].resets?.available)
     }
 }

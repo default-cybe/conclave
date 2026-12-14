@@ -258,13 +258,36 @@ suspend fun ConclaveClient.setSecret(owner: Boolean, name: String, value: String
 
 // ---------------------------------------------------------------- model API keys (owner)
 
-/** A model API key (SPEC §4); [expires] epoch ms or null for never. The answer carries the key once. */
-suspend fun ConclaveClient.createApiKey(name: String, expires: Long?): GatewayKey = sendJson(
+/** A model API key's budget (core OwnerKeyInput.budget): unset caps are left out. [maxWindowShare] 0..1. */
+data class KeyBudget(val period: String = "day", val maxTokens: Long? = null, val maxRequests: Long? = null, val maxWindowShare: Double? = null, val maxUsd: Double? = null)
+
+/**
+ * A model API key (SPEC §4, web api-keys.tsx NewApiKeyDialog); [expires] epoch ms or null for never.
+ * [models] null: every plan model. [network]: lan, tailscale or any. The answer carries the key once.
+ */
+suspend fun ConclaveClient.createApiKey(
+    name: String,
+    expires: Long?,
+    models: List<String>? = null,
+    network: List<String> = listOf("tailscale", "lan"),
+    budget: KeyBudget = KeyBudget(),
+    paidFallback: Boolean = false,
+): GatewayKey = sendJson(
     "POST", p("api", "gateway", "keys"),
     buildJsonObject {
         put("name", name)
         put("kind", "owner")
         put("expires", expires?.let(::JsonPrimitive) ?: JsonNull)
+        if (models != null) putJsonArray("models") { models.forEach { add(it) } }
+        put("budget", buildJsonObject {
+            put("period", budget.period)
+            budget.maxTokens?.let { put("maxTokens", it) }
+            budget.maxRequests?.let { put("maxRequests", it) }
+            budget.maxWindowShare?.let { put("maxWindowShare", it) }
+            if (paidFallback) budget.maxUsd?.let { put("maxUsd", it) }
+        })
+        put("paidFallback", paidFallback)
+        putJsonArray("network") { network.forEach { add(it) } }
     },
     GatewayKey.serializer(),
 )

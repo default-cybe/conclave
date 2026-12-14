@@ -410,9 +410,9 @@ private fun MainScaffold() {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
-            // the route names match DeepLink.Settings.PAGES
+            // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
             is DeepLink.Settings -> {
-                nav.navigate(link.page) { launchSingleTop = true }
+                nav.navigate(link.route(hub.me.value?.isOwner == true)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             DeepLink.Today -> {

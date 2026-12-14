@@ -44,11 +44,23 @@ object Providers {
     /** "Paste a key that starts with sk-or-", or "Paste a key". */
     fun placeholder(id: String): String = info(id)?.keyPrefix?.let { "Paste a key that starts with $it" } ?: "Paste a key"
 
-    /** The owner's rows: every catalog provider with a key, then the hub's other keyed (custom) providers. cliproxy is on Subscriptions. */
+    /**
+     * The owner's rows (web providers.tsx keyed): every catalog provider with a key or an entry, then
+     * every custom endpoint configured, key or not. cliproxy is on Subscriptions; the harnesses have their own rows.
+     */
     fun keyedRows(withKeys: Set<String>, configured: Set<String>): List<String> {
         val known = KEYED.map { it.id }.filter { it in withKeys || it in configured }
-        val custom = configured.filter { it !in KEYED.map { k -> k.id } && it != "cliproxy" && it in withKeys }
+        val custom = configured.filter { it !in KEYED.map { k -> k.id } && it != "cliproxy" && HARNESSES.none { h -> h.first == it } }
         return known + custom.sorted()
+    }
+
+    /**
+     * Where [target] is in [keys] now, by label and last 4; null when it is gone or no longer one of a kind.
+     * Change saves by index, so the index is found again just before the save.
+     */
+    fun keyIndex(keys: List<dev.conclave.client.ProviderKey>, target: dev.conclave.client.ProviderKey): Int? {
+        val hits = keys.indices.filter { keys[it].label == target.label && keys[it].last4 == target.last4 }
+        return hits.singleOrNull()
     }
 
     /** The catalog providers the owner can still add a key for. */

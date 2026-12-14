@@ -84,6 +84,29 @@ suspend fun ConclaveClient.removeProviderKey(provider: String, index: Int) = edi
     put("index", index)
 }
 
+/** Why a custom provider was only partly removed: [keysGone] says which half went. */
+class ProviderRemoveError(val keysGone: Boolean, cause: Throwable) : Exception(cause.message, cause)
+
+/**
+ * Remove a custom provider (web providers.tsx Remove provider): every key first, then its entry,
+ * one after the other. A failed key removal leaves the entry alone, so no live provider loses
+ * its keys and no key outlives its entry under an id the next custom provider could reuse.
+ */
+suspend fun ConclaveClient.removeProvider(provider: String, hasKey: Boolean) {
+    if (hasKey) {
+        try {
+            editProviderKeys(provider, "PUT") { put("key", JsonNull) }
+        } catch (e: Exception) {
+            throw ProviderRemoveError(keysGone = false, e)
+        }
+    }
+    try {
+        updateConfig(buildJsonObject { put("providers", buildJsonObject { put(provider, JsonNull) }) })
+    } catch (e: Exception) {
+        throw ProviderRemoveError(keysGone = true, e)
+    }
+}
+
 /** A new order: [order] lists every old index once. */
 suspend fun ConclaveClient.orderProviderKeys(provider: String, order: List<Int>) = editProviderKeys(provider, "PATCH") {
     putJsonArray("order") { order.forEach { add(it) } }

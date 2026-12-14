@@ -609,6 +609,14 @@ internal fun JsonObject.flag(default: Boolean, vararg keys: String): Boolean = (
 internal fun patchAt(value: JsonElement, vararg keys: String): JsonObject =
     keys.foldRight(value) { k, acc -> JsonObject(mapOf(k to acc)) } as JsonObject
 
+/** Copy a key or token marked sensitive, so the clipboard preview and keyboards do not show it (Android 13+). */
+internal fun copySensitive(context: android.content.Context, label: String, text: String) {
+    val clip = android.content.ClipData.newPlainText(label, text)
+    // ClipDescription.EXTRA_IS_SENSITIVE (API 33); its literal works on older versions too, as Android documents
+    clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+}
+
 /** A group's label; every group after the [first] has a separator above it. */
 @Composable
 internal fun Group(label: String, first: Boolean = false) {

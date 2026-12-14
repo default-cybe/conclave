@@ -231,6 +231,18 @@ data class GatewayKey(
     val maxRequests: Long? = null,
     val usedRequests: Long? = null,
     val paused: Boolean = false,
+    /** Model API keys: null means every plan model. */
+    val models: List<String>? = null,
+    /** loopback, lan, tailscale or any */
+    val network: List<String>? = null,
+    val maxTokens: Long? = null,
+    val usedTokens: Long? = null,
+    /** day, week or month */
+    val budgetPeriod: String? = null,
+    val maxWindowShare: Double? = null,
+    val maxUsd: Double? = null,
+    val usedUsd: Double? = null,
+    val paidFallback: Boolean = false,
 )
 
 @Serializable
