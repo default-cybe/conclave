@@ -1,0 +1,846 @@
+import ConclaveKit
+import SwiftUI
+import UIKit
+
+/// The transcript and its composer. Opens at the newest message; scrolling to the top reads the page
+/// before it and keeps the message you were on in place. Approvals and questions show at the end.
+struct ChatView: View {
+    let chat: ChatModel
+    let hub: HubModel
+    let title: String
+    /// After the session menu's Fork (the new id) or Archive and Delete (nil). Nil: Archive and Delete go back.
+    var opened: ((String?) -> Void)? = nil
+    /// A Side by side column: its own bar with this Remove, in place of the navigation bar's items.
+    var remove: (() -> Void)? = nil
+    @State private var position = ScrollPosition(edge: .bottom)
+    private static let endId = "transcript-end"
+    /// Rename and Delete of the session menu, and why an action failed.
+    @State private var sheets = SessionSheets()
+    @State private var facts = false
+    /// Edit asks first: the message and what follows it leave the chat.
+    @State private var editing: Message?
+    /// The media viewer, open on a picture with every picture of the chat to swipe through.
+    @State private var media = MediaPresenter()
+    /// The session's subagents and workflow runs: the fan-out cards and the running tasks line.
+    @State private var children: [Session] = []
+    @State private var runs: [WorkflowRun] = []
+    /// The session's browser on the hub, for the live line (read once the session used the browser).
+    @State private var browser: BrowserLive?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.dismiss) private var dismiss
+    /// Settings > Appearance > Text size: the conversation's text only.
+    @AppStorage("textSize") private var textSize = "default"
+
+    var body: some View {
+        let t = chat.transcript
+        let m = Metrics(sizeClass)
+        let session = hub.session(chat.sessionId)
+        // in someone else's chat your turns run on your seat: its status is your Send and Stop
+        let busy = chat.busy(hub.isGuest(chat.sessionId) ? hub.seats[chat.sessionId] : session)
+        let owner = hub.sharedCards[chat.sessionId]?.owner
+        let ends = SessionActions.turnEnds(t.messages)
+        let lastEnd = t.messages.last { ends.contains($0.id) }?.id
+        let lastUser = SessionActions.lastUser(t.messages)?.id
+        // Task and Delegate calls as cards, and the later news about them folded in (FanOut)
+        let fan = fanContext(t, busy: busy)
+        // a turn's work as rows and summary groups, by the message each stretch starts in
+        let work = Work.layout(t.messages, hide: fan.index.folded)
+        let usedBrowser = LiveBrowser.calls(t.messages, running: []).used
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: m.compact ? 20 : 24) {
+              // each row centres itself: frames on the LazyVStack moved the stack, but its rows
+              // still drew from x 0 (flush left on iPad, 32 pt gap on the right on iPhone)
+              Group {
+                if t.older {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .onAppear { Task { await older() } }
+                }
+                // a jury or debate run gathers at its first message (web MessageList units)
+                ForEach(JuryGroup.units(t.messages, debateSession: session?.mode == .debate)) { u in
+                    unitRow(u, t: t, session: session, busy: busy, work: work, fan: fan, owner: owner,
+                            ends: ends, lastEnd: lastEnd, lastUser: lastUser)
+                }
+                // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
+                if let o = chat.outgoing { OutgoingBubble(outgoing: o).transition(reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity)) }
+                ForEach(t.approvals) { a in
+                    ApprovalCard(request: a, viewing: chat.sessionId) { await chat.answer(a, $0) }.rise()
+                }
+                ForEach(t.questions) { q in
+                    QuestionCard(request: q, viewing: chat.sessionId) { await chat.answer(q, $0) }.rise(delay: 0.04)
+                }
+                // why the turn stopped, with its next step (web StopCardView)
+                if let session, !busy, chat.loaded, let card = StopCard.of(session, t.messages, clock: Self.clock) {
+                    StopCardView(card: card, hub: hub, chat: chat, session: session)
+                }
+                // what the session does now (Android SessionLiveLine); a chat has no tools, so it is for sessions
+                if session.map({ !$0.isChat }) ?? false { LiveLine(session: session, transcript: t).id("live-line") }
+                // the end, a row to scroll to: the stack's spacing above it is the bottom margin
+                Color.clear.frame(height: 0).id(Self.endId)
+              }
+              // a fixed column: a wide code line or table must not widen it past the margins.
+              // Plain frames, not containerRelativeFrame: that collapsed the ScrollView to 0 pt
+              // wide in the iPhone stack (blank transcript)
+              // the web's column: 784 wide with 32 pt gutters, 16 on a phone
+              .frame(maxWidth: 720, alignment: .leading)
+              .padding(.horizontal, m.gutter)
+              .frame(maxWidth: .infinity)
+            }
+            .scrollTargetLayout()
+            .modifier(TypeSteps(steps: AppearanceWords.textSteps(textSize)))
+            .padding(.top, 20)
+            .animation(Motion.of(Motion.ease, reduce: reduce), value: chat.outgoing != nil)
+        }
+        // a diff's lines take comments into this chat's tray
+        .environment(chat)
+        .background(Tone.bg.ignoresSafeArea())
+        // the account's notes under the title, in every chat (Android NotesStrip)
+        // a column has its own bar instead (the notes would repeat in every column)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let remove { columnBar(session, m, remove: remove) } else { NotesStrip(hub: hub).background(Tone.bg) }
+        }
+        .mediaViewer(media, client: chat.client)
+        .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
+        .background { copyCodeKey }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        // the bottom anchor on size changes kept pulling a scrollTo(id:) back to the end; off for `-scrollTo`
+        .defaultScrollAnchor(Self.pinned ? .bottom : nil, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                // the plan and the tasks running under this session, just above the box
+                TodoStrip(todos: t.todos)
+                RunningTasksLine(items: RunningTasks.items(children: children, runs: runs), hub: hub, open: fan.open)
+                // a Code or Security session's Preview sits on the live line's row
+                if let session, StartMode.of(session).inFolders {
+                    HStack(spacing: 4) {
+                        AppPreviewButton(chat: chat)
+                        BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    BrowserLiveLine(sessionId: chat.sessionId, transcript: t, client: chat.client, live: $browser)
+                }
+                // a repo session's push, pull request and clean up; nothing for any other session
+                if let session, !session.isChat {
+                    LocationBanner(hub: hub, session: session)
+                    RepoBar(hub: hub, sessionId: chat.sessionId, title: session.title)
+                }
+                // Security mode: the lane and a live scope grant
+                if let session, session.chat?.security == true { SecurityChips(hub: hub, session: session) }
+                CommentTray(chat: chat, busy: busy)
+                ComposerView(chat: chat, hub: hub)
+            }
+                .frame(maxWidth: 720)
+                // the transcript's margins, so the composer lines up with the cards
+                .padding(.horizontal, m.compact ? 12 : m.gutter)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
+                .background(Tone.bg)
+        }
+        // a sent message scrolls into view
+        .onChange(of: chat.outgoing != nil) { _, now in if now { withAnimation { position.scrollTo(edge: .bottom) } } }
+        .overlay {
+            if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
+                ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
+            } else if t.messages.isEmpty, !t.older, chat.outgoing == nil, remove == nil, !busy, !chat.draft.hasPrefix("/"), !stopShown(session, t) {
+                // not under the slash menu or a stop card: the greeting sat on top of them
+                // not while a first turn runs: its live line shows instead
+                // a new chat opens on the greeting, as Android's ChatStart and the web's Home
+                Greeting(hub: hub).allowsHitTesting(false)
+            }
+        }
+        .navigationTitle(remove == nil ? title : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Tone.bg, for: .navigationBar)
+        // phone: Android's top bar, the menu icon that opens the drawer (the split view's list), no "‹ Back"
+        .navigationBarBackButtonHidden(m.compact)
+        .toolbar { if remove == nil { bar(session, m) } }
+        .sessionActionSheets(hub: hub, sheets: sheets)
+        .sheet(isPresented: $facts) { if let session { ConversationSheet(hub: hub, session: session) } }
+        .confirmationDialog("Edit this message?", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), titleVisibility: .visible, presenting: editing) { msg in
+            Button("Edit") { Task { await chat.edit(msg, busy: chat.busy(hub.session(chat.sessionId))) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It and everything after it leave the chat. Its words come back to the box.")
+        }
+        // opened, or a turn finished while open: it is seen (unread bold in the sidebar)
+        .task(id: hub.session(chat.sessionId)?.meta?["doneAt"]?.number) { await hub.markSeen(chat.sessionId) }
+        // a chat's people, and your seat when it is someone else's chat (web useSharedChat)
+        .task(id: "\(chat.sessionId)|\(hub.peopleTick)") {
+            guard session?.isChat == true, let rows = try? await chat.client.chatParticipants(chat.sessionId) else { return }
+            chat.people = rows
+            if let seat = SharedChats.mine(rows, meId: hub.me?.id)?.seatId { await hub.loadSeat(chat.sessionId, seat) }
+        }
+        .task(id: "\(chat.sessionId)|\(usedBrowser)") {
+            await BrowserLiveLine.poll(chat.client, chat.sessionId, used: usedBrowser, into: $browser)
+        }
+        // subagents and runs read again when one starts, works or ends
+        .task(id: "\(chat.sessionId)|\(hub.childTick)|\(hub.workflowTick)") {
+            if let c = try? await chat.client.children(chat.sessionId) { children = c }
+            if let r = try? await chat.client.workflowRuns(sessionId: chat.sessionId, limit: 20) { runs = r }
+        }
+        .task {
+            await chat.loadIfNeeded()
+            // a search hit: page back to its message, then bring it into view
+            if let id = chat.focus {
+                chat.focus = nil
+                if await chat.loadUntil(id) {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    position.scrollTo(id: id, anchor: .center)
+                }
+            } else if Self.pinned {
+                // the first bottom offset uses the lazy rows' estimates, and the strips over the box
+                // (tasks, comments) arrive later: it ran past the end and left blank space above the
+                // box (a blank screen on iPhone). Settle once on the real end.
+                // an id, not the bottom edge: the position already equals .bottom, so that is not applied
+                try? await Task.sleep(for: .milliseconds(700))
+                position.scrollTo(id: Self.endId, anchor: .bottom)
+            }
+            #if DEBUG
+            // CI screenshots: `-openFacts` opens the conversation sheet
+            if ProcessInfo.processInfo.arguments.contains("-openFacts") { facts = true }
+            // CI screenshots: the session menu's Send to friend and Move to hub sheets (a long menu scrolls them out of reach)
+            if let s = hub.session(chat.sessionId) {
+                if ProcessInfo.processInfo.arguments.contains("-openSend") { sheets.sending = s }
+                if ProcessInfo.processInfo.arguments.contains("-openHubCopy") { sheets.hubCopy = HubCopyAsk(session: s, back: false) }
+            }
+            // CI screenshots: `-scrollTop` reads the chat from its first message
+            // the first row's id, twice like -scrollTo: edge .top landed on the lazy stack's estimate (findingcard showed the end)
+            if ProcessInfo.processInfo.arguments.contains("-scrollTop"), let first = JuryGroup.units(chat.transcript.messages, debateSession: false).first?.id {
+                try? await Task.sleep(for: .seconds(1))
+                position.scrollTo(id: first, anchor: .top)
+                try? await Task.sleep(for: .milliseconds(600))
+                position.scrollTo(id: first, anchor: .topLeading)
+            }
+            // `-scrollTo <id>`: a message's end (m2: its code block, table and quote) above the composer.
+            // ScrollPosition finds only the scroll target layout's rows, so a message id, not a table's
+            if let id = Self.scrollTarget {
+                try? await Task.sleep(for: .seconds(1))
+                position.scrollTo(id: id, anchor: .bottom)
+                // again once the rows on the way are measured: the first lands on the lazy stack's
+                // estimate (the answer shot showed m2's top, not its table). A different anchor value
+                // with the same bottom edge: an equal ScrollPosition is not applied again
+                try? await Task.sleep(for: .milliseconds(600))
+                position.scrollTo(id: id, anchor: .bottomLeading)
+            }
+            #endif
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func bar(_ session: Session?, _ m: Metrics) -> some ToolbarContent {
+        if m.compact {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 18)).foregroundStyle(Tone.fg)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Open the chat list")
+            }
+        }
+        ToolbarItem(placement: .principal) { titleStack(session, m) }
+        // the chat's people, opening the list (web PeopleControl); only once someone else is in it
+        if let session, chat.shared {
+            ToolbarItem(placement: .topBarTrailing) { people(session) }
+        }
+        if let session {
+            ToolbarItem(placement: .topBarTrailing) { menu(session, m) }
+        }
+    }
+
+    /// A Side by side column's bar: Remove, the title (facts on a tap), people and the session menu.
+    private func columnBar(_ session: Session?, _ m: Metrics, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.fg2)
+                    .frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Remove \(title) from Side by side")
+            .accessibilityIdentifier("split-remove-\(chat.sessionId)")
+            titleStack(session, m).frame(maxWidth: .infinity)
+            if let session, chat.shared { people(session) }
+            if let session { menu(session, m) }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 44)
+        .background(Tone.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private func titleStack(_ session: Session?, _ m: Metrics) -> some View {
+        // a tap on the title opens the conversation's facts (Android ConversationSheet)
+        VStack(spacing: 0) {
+            Button { facts = session != nil } label: {
+                Text(title).font(.sans(m.compact ? 17 : 14, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+            }
+            .buttonStyle(.plain).accessibilityHint("Shows the model, tokens and cost").accessibilityIdentifier("chat-title")
+            // web IncognitoMark: for as long as the conversation lasts
+            if session?.isIncognito == true {
+                Label("Incognito", systemImage: "eyeglasses").font(.sans(11.5, .medium)).foregroundStyle(Tone.fg2)
+                    .accessibilityLabel("Incognito: this conversation is not kept")
+                    .accessibilityIdentifier("chat-incognito")
+            }
+            // delegated work names its caller, "from Capstone chat", a tap opens it (web delegated.tsx FromLink)
+            if let session, Delegated.underParent(session), let pid = session.parentId, let words = Delegated.from(hub.session(pid)), let opened {
+                Button(words) { opened(pid) }.buttonStyle(.plain).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                    .accessibilityIdentifier("chat-from")
+            }
+        }
+    }
+
+    private func people(_ session: Session) -> some View {
+        PeopleControl(chat: chat, hub: hub, session: session) { sheets.askLeave(session, then: opened ?? { _ in dismiss() }) }
+    }
+
+    private func menu(_ session: Session, _ m: Metrics) -> some View {
+        Menu {
+            SessionMenu(hub: hub, session: session, sheets: sheets, opened: opened ?? { _ in dismiss() })
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: m.compact ? 18 : 15)).foregroundStyle(Tone.fg)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Session actions")
+        .accessibilityIdentifier("session-menu")
+    }
+
+    /// A stop card (usage limit and the like) is in the transcript, so the chat is not empty.
+    private func stopShown(_ session: Session?, _ t: Transcript) -> Bool {
+        guard let session else { return false }
+        return StopCard.of(session, t.messages, clock: Self.clock) != nil
+    }
+
+    /// One transcript unit: a jury or debate run, a second opinion, the compaction line, or a message.
+    @ViewBuilder
+    private func unitRow(_ u: JuryGroup.Unit, t: Transcript, session: Session?, busy: Bool, work: [String: [Work.Piece]], fan: FanContext,
+                         owner: String?, ends: Set<String>, lastEnd: String?, lastUser: String?) -> some View {
+        let msg = u.message
+        if let g = u.group {
+            if g.debate {
+                DebateGroupView(group: g, session: session, running: busy)
+            } else {
+                JuryGroupView(group: g, session: session, running: busy, chat: chat)
+            }
+        } else if msg.kind == .aside {
+            // Continue with and Dismiss only while it is the chat's last word (web `pending`)
+            AsideView(message: msg, session: session, pending: !busy && t.messages.last?.id == msg.id, hub: hub)
+        } else if msg.kind == .summary {
+            Text("Earlier messages were compacted into a summary.")
+                .font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
+        } else {
+            MessageView(message: msg, pieces: work[msg.id] ?? [], transcript: t, client: chat.client, fan: fan,
+                        sender: SharedChats.senderName(msg, meId: hub.me?.id, owner: owner),
+                        actions: actions(msg, ends: ends, lastEnd: lastEnd, lastUser: lastUser, busy: busy), cwd: session?.cwd)
+        }
+    }
+
+    private func fanContext(_ t: Transcript, busy: Bool) -> FanContext {
+        var f = FanContext()
+        f.index = FanOut.index(t.messages)
+        f.children = Dictionary(children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        f.parentLive = busy
+        if let opened { f.open = { opened($0) } }
+        f.show = { id in withAnimation { position.scrollTo(id: id, anchor: .center) } }
+        return f
+    }
+
+    private static func clock(_ ms: Int64) -> String {
+        Date(timeIntervalSince1970: TimeInterval(ms) / 1000).formatted(date: .omitted, time: .shortened)
+    }
+
+    #if DEBUG
+    private static var scrollTarget: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-scrollTo"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+    private static var pinned: Bool { scrollTarget == nil && !ProcessInfo.processInfo.arguments.contains("-scrollTop") }
+    #else
+    private static let pinned = true
+    #endif
+
+    /// Copy, Edit, Retry and Fork for one message. Retry re-runs the last turn only, and not while it runs.
+    private func actions(_ msg: Message, ends: Set<String>, lastEnd: String?, lastUser: String?, busy: Bool) -> MessageActions {
+        var a = MessageActions()
+        func retry(_ user: Message) -> () -> Void {
+            return { [chat] in _ = Task { await chat.retry(user, busy: false) } }
+        }
+        if SessionActions.isOwn(msg) {
+            a.edit = { editing = msg }
+            if !busy, msg.id == lastUser { a.retry = retry(msg) }
+        } else if msg.kind == .notice, let opened {
+            a.open = { opened($0) }
+        } else if msg.role == .assistant, msg.kind == .normal {
+            a.row = ends.contains(msg.id) && !(busy && msg.id == lastEnd)
+            a.turnText = { [chat] in SessionActions.turnText(chat.transcript.messages, end: msg) }
+            if !busy, msg.id == lastEnd, let user = SessionActions.asker(chat.transcript.messages, before: msg.seq), user.id == lastUser { a.retry = retry(user) }
+            a.fork = { [chat, hub, sheets, opened] in
+                _ = Task { if let id = await sheets.fork(chat.sessionId, hub: hub, fromSeq: msg.seq) { opened?(id) } }
+            }
+        }
+        return a
+    }
+
+    /// ⌘⇧C copies the newest reply's last code block (web ChatView keys).
+    private var copyCodeKey: some View {
+        Button("Copy last code block") { [chat] in
+            if let code = SessionActions.lastCode(chat.transcript.messages) {
+                copy(code)
+                chat.notice = "Copied the last code block."
+            } else {
+                chat.notice = "No code block to copy yet."
+            }
+        }
+        .keyboardShortcut("c", modifiers: [.command, .shift])
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func older() async {
+        let anchor = chat.transcript.messages.first?.id
+        if await chat.loadOlder(), let anchor { position.scrollTo(id: anchor, anchor: .top) }
+    }
+}
+
+/// What a message offers on long-press and under a finished turn (ChatView.actions).
+struct MessageActions {
+    /// Copy (and Retry) under this reply: it ends a turn that is done.
+    var row = false
+    /// The turn's words, for the row's Copy.
+    var turnText: () -> String = { "" }
+    var retry: (() -> Void)?
+    var edit: (() -> Void)?
+    var fork: (() -> Void)?
+    /// A background task's session, from its report row.
+    var open: ((String) -> Void)?
+}
+
+@MainActor private func copy(_ text: String) {
+    UIPasteboard.general.string = text
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+}
+
+private struct MessageView: View {
+    let message: Message
+    /// Work.layout's rows for an assistant message: blocks, and groups of two or more steps.
+    let pieces: [Work.Piece]
+    let transcript: Transcript
+    let client: ConclaveClient
+    let fan: FanContext
+    /// Another person's name over their message in a shared chat; nil for your own.
+    var sender: String?
+    var actions = MessageActions()
+    /// The session's folder: file tools read relative to it.
+    var cwd: String?
+    /// Settings > Appearance: the tools' pictures in the transcript (shared pictures always show).
+    @AppStorage(ToolPictures.settingKey) private var toolPictures = true
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        if message.kind == .notice {
+            if FindingCardView.isFinding(message), let meta = message.meta {
+                FindingCardView(meta: meta)
+            } else if let n = fan.index.notices[message.id] {
+                // its card draws it; prose came between them: a small line where it arrived
+                if !n.hide { updated(n) }
+            } else if let r = AgentResults.forNotice(transcript.messages, message) {
+                AgentResultRow(result: r, open: actions.open)
+            } else {
+                Text(message.content.plainText).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity)
+            }
+        } else if message.role == .user {
+            let text = message.content.compactMap { b -> String? in if case .text(let s) = b, !b.isReminder { s } else { nil } }.joined(separator: "\n")
+            let images = message.content.compactMap { b -> MediaBlock? in if case .image(let m) = b { m } else { nil } }
+            let docs = message.content.compactMap { b -> MediaBlock? in if case .document(let m) = b { m } else { nil } }
+            if !text.isEmpty || !images.isEmpty || !docs.isEmpty {
+                VStack(alignment: .trailing, spacing: 8) {
+                    // web PersonLine: who wrote it, over another person's words
+                    if let sender {
+                        HStack(spacing: 6) {
+                            PersonInitial(name: sender, size: 16)
+                            Text(sender).font(.sans(12, .medium)).foregroundStyle(Tone.fg2)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    ForEach(Array(images.enumerated()), id: \.offset) { PictureView(media: $0.element, client: client) }
+                    ForEach(Array(docs.enumerated()), id: \.offset) { DocumentCard(media: $0.element, client: client) }
+                    if !text.isEmpty { UserBubble(text: text) }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 60)
+                .contextMenu {
+                    if !text.isEmpty { Button("Copy", systemImage: "doc.on.doc") { copy(text) } }
+                    if let edit = actions.edit { Button("Edit", systemImage: "pencil", action: edit) }
+                    if let retry = actions.retry { Button("Retry", systemImage: "arrow.clockwise", action: retry) }
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(pieces.enumerated()), id: \.offset) { _, p in
+                    switch p {
+                    case .block(let b): block(b)
+                    case .group(let steps): group(steps)
+                    case .fanout(let calls): FanOutCard(calls: calls, transcript: transcript, fan: fan)
+                    }
+                }
+                if actions.row {
+                    sources
+                    turnRow
+                }
+            }
+            .contextMenu {
+                let text = SessionActions.copyText(message)
+                if !text.isEmpty { Button("Copy", systemImage: "doc.on.doc") { copy(text) } }
+                if let fork = actions.fork { Button("Fork", systemImage: "arrow.triangle.branch", action: fork) }
+                if let retry = actions.retry { Button("Retry", systemImage: "arrow.clockwise", action: retry) }
+            }
+        }
+    }
+
+    /// `thumbs` false inside a work group: the group draws one picture row for all its calls.
+    @ViewBuilder private func block(_ b: ContentBlock, thumbs: Bool = true) -> some View {
+        switch b {
+        case .text(let s) where !b.isReminder: MarkdownView(s, scrollId: message.id)
+        case .thinking(let th): thought(th)
+        case .redactedThinking: Text("The provider hid this reasoning.").font(.sans(13)).foregroundStyle(Tone.fg3)
+        // a maps call is its line and card, not a fold (web MapsLine)
+        case .toolUse(let u) where Maps.isTool(u.name):
+            MapsLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), client: client)
+        // a watch call is its line and card (web WatchLine)
+        case .toolUse(let u) where WatchCards.isTool(u.name):
+            WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
+        case .toolUse(let u):
+            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client, cwd: cwd)
+            if thumbs { pictures([u]) }
+            // a file the tool handed over shows as its card, outside the fold (Android FileCards); a picture is a thumbnail
+            if let f = SharedFile(transcript.toolResults[u.id]), !ToolPictures.sharedPicture(transcript.toolResults[u.id]) {
+                FileCard(name: f.name, title: f.title, mediaType: f.mediaType, size: f.size,
+                         media: MediaBlock(mediaType: f.mediaType, url: MediaBytes.fileURL(session: message.sessionId, toolUseId: f.toolUseId, image: nil)), client: client)
+            }
+        case .image(let m): PictureView(media: m, client: client)
+        case .document(let m): DocumentCard(media: m, client: client)
+        default: EmptyView()
+        }
+    }
+
+    /// The calls' pictures as one row of thumbnails, outside the fold (web ToolImages).
+    private func pictures(_ calls: [ToolUseBlock]) -> some View {
+        let session = message.sessionId
+        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures) {
+            MediaBytes.fileURL(session: session, toolUseId: $0, image: nil)
+        }
+        return ToolThumbRow(thumbs: row, client: client)
+    }
+
+    private func updated(_ n: FanOut.Notice) -> some View {
+        HStack(spacing: 6) {
+            Text(n.words).foregroundStyle(Tone.fg3)
+            if let show = fan.show { Button("Show") { show(n.card) }.foregroundStyle(Tone.signal) }
+        }
+        .font(.sans(Metrics(sizeClass).compact ? 13 : 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func thought(_ th: ThinkingBlock) -> some View {
+        Fold(title: th.durationMs.map { Work.thoughtFor($0) } ?? "Thinking") {
+            Text(th.thinking).font(.sans(13)).lineSpacing(4).foregroundStyle(Tone.fg2).textSelection(.enabled)
+        }
+    }
+
+    /// Two or more steps as one row, "Thought for 15s, ran 6 commands", that opens to them in order
+    /// (web toolGroups.ts). It says what runs now while a call runs, and how many failed.
+    private func group(_ steps: [Work.Step]) -> some View {
+        let calls = Work.calls(steps)
+        let running = calls.last { transcript.runningTools.contains($0.id) }
+        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count
+        let state = running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (failed > 0 ? ", \(failed) failed" : "")
+        let title = Work.summary(steps) + state
+        let fold = Fold(title: title, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
+                    switch s {
+                    case .call(let u): block(.toolUse(u), thumbs: false)
+                    case .thought(let th?): thought(th)
+                    case .thought(nil): block(.redactedThinking(""))
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("work-group")
+        return VStack(alignment: .leading, spacing: 8) {
+            fold
+            pictures(calls)
+        }
+    }
+
+    /// "Sources 1 caddyserver.com 2 github.com" under a finished turn that searched the web (web Reply Sources).
+    @ViewBuilder private var sources: some View {
+        let list = ReplySources.forTurn(transcript.messages, end: message, results: transcript.toolResults)
+        if !list.isEmpty {
+            let size: CGFloat = Metrics(sizeClass).compact ? 13.5 : 12.5
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("Sources").foregroundStyle(Tone.fg3)
+                ForEach(list, id: \.url) { s in sourceLink(s) }
+            }
+            .font(.sans(size))
+            .lineLimit(1)
+            .accessibilityIdentifier("reply-sources")
+        }
+    }
+
+    private func sourceLink(_ s: ReplySources.Source) -> some View {
+        Link(destination: URL(string: s.url) ?? URL(string: "about:blank")!) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(s.n)").foregroundStyle(Tone.fg3)
+                Text(s.host).foregroundStyle(Tone.fg2).underline(color: Tone.rule2)
+            }
+        }
+        .accessibilityLabel("Source \(s.n), \(s.title ?? s.host)")
+    }
+
+    /// Under a finished turn, as Android's icon row: Copy the turn's words, Retry the last one.
+    private var turnRow: some View {
+        let side: CGFloat = Metrics(sizeClass).compact ? 44 : 28
+        return HStack(spacing: 2) {
+            Button { copy(actions.turnText()) } label: {
+                Image(systemName: "doc.on.doc").frame(width: side, height: side).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Copy")
+            .accessibilityIdentifier("turn-copy")
+            if let retry = actions.retry {
+                Button(action: retry) {
+                    Image(systemName: "arrow.clockwise").frame(width: side, height: side).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Retry")
+                .accessibilityIdentifier("turn-retry")
+            }
+        }
+        .buttonStyle(QuietPress(radius: Radius.r1))
+        .font(.system(size: 13))
+        .foregroundStyle(Tone.fg3)
+    }
+}
+
+/// A document block (a PDF someone attached): its card, opened in Quick Look.
+private struct DocumentCard: View {
+    let media: MediaBlock
+    let client: ConclaveClient
+
+    var body: some View {
+        let name = media.title?.isEmpty == false ? media.title! : "Document." + (media.mediaType.split(separator: "/").last.map(String.init) ?? "pdf")
+        FileCard(name: name, mediaType: media.mediaType, size: media.data.map { Int64($0.count * 3 / 4) }, media: media, client: client)
+    }
+}
+
+/// Your message as it goes, until the hub's copy takes its place.
+private struct OutgoingBubble: View {
+    let outgoing: Outgoing
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if !outgoing.text.isEmpty { UserBubble(text: outgoing.text) }
+            Text(outgoing.files.isEmpty ? "Sending" : "Sending, \(Attach.filesWord(outgoing.files.count))").font(.sans(12)).foregroundStyle(Tone.fg3)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 60)
+    }
+}
+
+extension JSONObject {
+    /// Pretty JSON for a tool's input or an approval's details; nil when empty.
+    var pretty: String? {
+        guard !isEmpty else { return nil }
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? e.encode(self)).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
+/// Your message: the web's Bubble (components/ui/Bubble.tsx). iPad: radius 5, raised with a hairline in
+/// dark, surface-2 in light; phone: radius 20 on surface-2. At most 85% of the column.
+struct UserBubble: View {
+    let text: String
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let m = Metrics(sizeClass)
+        let flat = m.compact || scheme == .light
+        Text(text)
+            .font(.sans(m.read))
+            .lineSpacing(m.readSpacing)
+            .foregroundStyle(Tone.fg)
+            .textSelection(.enabled)
+            .padding(.horizontal, m.compact ? 16 : 14)
+            .padding(.vertical, m.compact ? 10 : 9)
+            .panel(flat ? Tone.surface2 : Tone.raise, radius: m.compact ? Radius.bubble : Radius.r2, border: flat ? nil : Tone.rule)
+            // plain frames (containerRelativeFrame blanked the iPhone transcript): the fill hugs the
+            // words, 520 at most, and the row's 60 pt lead keeps it under 85% on a phone
+            .frame(maxWidth: 520, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// The web's Fold (components/motion/Fold.tsx): a quiet row, the words in 13 pt fg-3 and a small
+/// chevron that turns; open, the body sits 12 pt in behind a hairline that draws down while the
+/// lines rise 4 pt into place. Reduce Motion: it fades.
+struct Fold<Content: View>: View {
+    let title: String
+    var note: String? = nil
+    var tone: Color = Tone.fg3
+    @ViewBuilder let content: () -> Content
+    @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        let size: CGFloat = Metrics(sizeClass).compact ? 15 : 13
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(Motion.of(open ? Motion.ease(0.2) : Motion.ease(0.28), reduce: reduce)) { open.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title).font(.sans(size)).lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: size * 0.7, weight: .semibold))
+                        .foregroundStyle(Tone.fg4)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .foregroundStyle(tone)
+                .frame(minHeight: Metrics(sizeClass).compact ? 44 : 25)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Open" : "Closed")
+            .accessibilityIdentifier("fold")
+            if let note, !open {
+                Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+            }
+            if open {
+                content()
+                    .padding(.leading, 12).padding(.top, 4).padding(.bottom, 6)
+                    .overlay(alignment: .leading) { Rectangle().fill(Tone.rule2).frame(width: 1) }
+                    .transition(reduce ? .opacity : .asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: 4)),
+                        removal: .opacity.combined(with: .offset(y: -3))))
+            }
+        }
+        .clipped()
+    }
+}
+
+/// An edit as a unified diff (Android DiffView): added and removed lines on a tinted row, only the
+/// sign in green or red. 200 lines, then "Show all".
+struct DiffView: View {
+    let lines: [DiffLine]
+    /// The file: with it, a line's menu has "Comment on this line" for the chat's tray.
+    var path: String?
+    @State private var all = false
+    @State private var width: CGFloat = 0
+    @State private var commenting: Int?
+    @State private var draft = ""
+    @Environment(ChatModel.self) private var chat: ChatModel?
+
+    var body: some View {
+        let shown = all ? lines : Array(lines.prefix(200))
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal) {
+                // the tint spans the box: every row as wide as the widest, and at least the box
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l) }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+            .accessibilityIdentifier("diff")
+            if !all && lines.count > 200 {
+                Button("Show all \(lines.count) lines") { all = true }.font(.sans(13)).foregroundStyle(Tone.signal)
+            }
+        }
+        .alert("Comment on this line", isPresented: Binding(get: { commenting != nil }, set: { if !$0 { commenting = nil } })) {
+            TextField("What should change", text: $draft, axis: .vertical)
+            Button("Add to tray") { addComment() }
+            Button("Cancel", role: .cancel) { draft = "" }
+        } message: {
+            Text(commenting.map { lines[$0].text } ?? "")
+        }
+    }
+
+    /// A body line gets a menu with "Comment on this line" when the diff belongs to a chat's file.
+    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine) -> some View {
+        if let path, chat != nil, l.kind == .add || l.kind == .del || l.kind == .context {
+            row(l).contextMenu {
+                Button("Comment on this line", systemImage: "text.bubble") { draft = ""; commenting = i }
+            }
+            .accessibilityAction(named: "Comment on this line") { draft = ""; commenting = i }
+            .accessibilityHint(path)
+        } else {
+            row(l)
+        }
+    }
+
+    private func addComment() {
+        defer { draft = ""; commenting = nil }
+        guard let i = commenting, let path, let chat else { return }
+        let n = LineComments.numbers(lines)
+        if let c = LineComments.on(path: path, line: lines[i], number: n[i], text: draft) { chat.addComment(c) }
+    }
+
+    private func row(_ l: DiffLine) -> some View {
+        let sign: Color? = l.kind == .add ? Tone.ok : l.kind == .del ? Tone.fault : nil
+        let fg = l.kind == .hunk || l.kind == .meta ? Tone.fg3 : Tone.fg
+        var text = AttributedString(l.text.isEmpty ? " " : l.text)
+        if let sign, let first = text.characters.indices.first {
+            text[first..<text.characters.index(after: first)].foregroundColor = sign
+        }
+        return Text(text)
+            .font(.mono(12.5))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 10)
+            .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
+            .background(sign?.opacity(0.11) ?? Color.clear)
+    }
+}
+
+private struct ToolFold: View {
+    let use: ToolUseBlock
+    let result: ToolResultBlock?
+    let running: Bool
+    /// The running tool's latest line (tool.progress).
+    let progress: String?
+    let client: ConclaveClient
+    var cwd: String?
+
+    var body: some View {
+        let failed = result?.isError == true
+        Fold(title: ToolSummary.of(use.name, use.input, cwd: cwd) + (failed ? ", failed" : running ? ", running" : ""), note: running ? progress : nil, tone: failed ? Tone.fault : Tone.fg3) {
+            VStack(alignment: .leading, spacing: 8) {
+                // the web's ToolFold: a command, a path or a pattern as itself; other tools as JSON
+                if let cmd = use.input["command"]?.string {
+                    if let d = use.input["description"]?.string, !d.isEmpty {
+                        Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
+                    }
+                    CodeBlockView(language: "bash", text: cmd)
+                } else if Diffs.isEditTool(use.name), let lines = Diffs.forTool(use, result) {
+                    let path = use.input["file_path"]?.string ?? use.input["notebook_path"]?.string
+                    if let path { Text(path).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1).truncationMode(.head) }
+                    DiffView(lines: lines, path: path)
+                } else if let path = use.input["file_path"]?.string ?? use.input["path"]?.string, use.name == "Read" || use.name == "Write" || use.name == "Edit" {
+                    CodeBlockView(language: use.name, text: path)
+                } else if let pattern = use.input["pattern"]?.string {
+                    CodeBlockView(language: use.name, text: pattern + (use.input["path"]?.string.map { "\nin \($0)" } ?? ""))
+                } else if let json = use.input.pretty {
+                    CodeBlockView(language: use.name, text: json)
+                }
+                if let result, !result.text.isEmpty {
+                    CodeBlockView(language: "result", text: String(result.text.prefix(20_000)))
+                }
+            }
+        }
+    }
+}
