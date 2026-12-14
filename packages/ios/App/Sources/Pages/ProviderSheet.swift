@@ -87,7 +87,8 @@ struct ProviderSheet: View {
                 Button("Change", systemImage: "pencil") { start(i) }
                 Button("Remove", systemImage: "trash", role: .destructive) { removing = i }
             } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
-                .accessibilityLabel("Key \(i + 1) actions").disabled(busy)
+                // locked while a key's form is open: a move or removal would point its index at another key
+                .accessibilityLabel("Key \(i + 1) actions").disabled(busy || editing != nil)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }

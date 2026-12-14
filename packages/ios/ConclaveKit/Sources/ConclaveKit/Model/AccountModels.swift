@@ -641,6 +641,20 @@ public enum AccountWords {
         return e
     }
 
+    /// web manual-models.tsx: a new provider clears the template and its flags; a new template takes
+    /// its own flags, so a Vision left on from the last template never blocks Add with a hidden toggle.
+    public static func choosing(_ m: ModelExtra, vendor: String? = nil, like: String? = nil, templates: [ModelExtra]) -> ModelExtra {
+        var n = m
+        if let vendor { n.vendor = vendor; n.like = nil; n.vision = nil; n.reasoning = nil }
+        if let like {
+            let t = templates.first { $0.vendor == n.vendor && $0.id == like }
+            n.like = like.isEmpty ? nil : like
+            n.vision = t?.vision == true
+            n.reasoning = t?.reasoning == true
+        }
+        return n
+    }
+
     /// The order after moving `id` by `by` (-1 up, 1 down); unchanged at either end.
     public static func moved(_ order: [String], _ id: String, by: Int) -> [String] {
         guard let i = order.firstIndex(of: id) else { return order }

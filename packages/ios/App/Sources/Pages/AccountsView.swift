@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Settings > Accounts (web settings/accounts/AccountsPage.tsx, SPEC §8): one page for every plan and
 /// API-key account, drawn from GET /api/accounts/overview. The summary, Check now and the open health
-/// alerts; rows to Sign in, models and CLIProxyAPI and to API keys; then each vendor's accounts in the
+/// alerts; Sign in, models and CLIProxyAPI and API keys (sheets on a phone, cards below the orders on an
+/// iPad); then each vendor's accounts in the
 /// order calls take them, with their usage, models and saved resets. Move up or down, Pause or Resume,
 /// Try now, "Use when a model refuses", Remove a gone sign-in. A plan row also has its short name and,
 /// on a plan with a 5-hour window, the window starter. An API key has a money budget; any row can be
@@ -11,7 +12,6 @@ import SwiftUI
 /// A member sees their own plans and order.
 struct AccountsView: View {
     let hub: HubModel
-    let page: (SidePage) -> Void
     let back: () -> Void
     @State private var status: AccountsStatus?
     @State private var overview: AccountsOverview?
@@ -29,6 +29,9 @@ struct AccountsView: View {
     @State private var budgetFor: PlanAccount?
     @State private var renameFor: PlanAccount?
     @State private var renameText = ""
+    /// The card a phone opens as a sheet (web AccountsPage: a bottom sheet on a phone, stacked on a computer).
+    @State private var card: SidePage?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Page(title: "Accounts", sub: overview.map { AccountWords.summaryLine($0.summary) } ?? "Plans and API keys") {
@@ -52,10 +55,12 @@ struct AccountsView: View {
                 }
                 .accessibilityElement(children: .combine).accessibilityLabel("Open problems")
             }
-            CardSection(title: "Add and set up") {
-                link(member ? "Sign in" : "Sign in, models and CLIProxyAPI", overview?.cliproxy.map(AccountWords.cliproxyLine) ?? "Sign in to a Claude, ChatGPT or Gemini plan", .subscriptions)
-                if !member {
-                    link("API keys", overview.map { o in let n = o.providerKeys.reduce(0) { $0 + $1.keys.count }; return n == 1 ? "1 key" : "\(n) keys" } ?? "Anthropic, OpenAI, Z.ai and others", .providers)
+            if sizeClass == .compact {
+                CardSection(title: "Add and set up") {
+                    link(member ? "Sign in" : "Sign in, models and CLIProxyAPI", overview?.cliproxy.map(AccountWords.cliproxyLine) ?? "Sign in to a Claude, ChatGPT or Gemini plan", .subscriptions)
+                    if !member {
+                        link("API keys", overview.map { o in let n = o.providerKeys.reduce(0) { $0 + $1.keys.count }; return n == 1 ? "1 key" : "\(n) keys" } ?? "Anthropic, OpenAI, Z.ai and others", .providers)
+                    }
                 }
             }
             if let s = status {
@@ -68,6 +73,11 @@ struct AccountsView: View {
                     }
                 }
                 perModel(s)
+                // an iPad stacks the sign-in and key cards on this page, so Back never leaves Accounts
+                if sizeClass != .compact {
+                    SubscriptionsView(hub: hub, back: {}, embedded: true).padding(.top, 12)
+                    if !member { ProvidersView(hub: hub, back: {}, embedded: true).padding(.top, 12) }
+                }
                 if let keys = overview?.apiKeys { ModelApiKeys(hub: hub, keys: keys) { Task { await loadOverview() } } }
                 if member { MemberProviderKeys(hub: hub) }
             } else if error == nil {
@@ -75,6 +85,12 @@ struct AccountsView: View {
             }
         }
         .task { await load() }
+        .sheet(isPresented: Binding(get: { card != nil }, set: { if !$0 { card = nil } })) {
+            NavigationStack {
+                if card == .providers { ProvidersView(hub: hub) { card = nil } } else { SubscriptionsView(hub: hub) { card = nil } }
+            }
+            .onDisappear { Task { await load() } }
+        }
         .alert("Use a saved reset on \(resetFor?.label ?? "")?", isPresented: Binding(get: { resetFor != nil }, set: { if !$0 { resetFor = nil } }), presenting: resetFor) { a in
             Button("Use reset") { Task { await useReset(a) } }
             Button("Cancel", role: .cancel) {}
@@ -125,7 +141,7 @@ struct AccountsView: View {
     private var member: Bool { hub.me?.isMember == true }
 
     private func link(_ label: String, _ detail: String, _ to: SidePage) -> some View {
-        Button { page(to) } label: {
+        Button { card = to } label: {
             CardRow(label: label, detail: detail) { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tone.fg3) }
                 .contentShape(Rectangle())
         }
@@ -197,7 +213,8 @@ struct AccountsView: View {
 
     private func useReset(_ a: PlanAccount) async {
         let credit = a.resets?.credits.first { ($0.expiresAt ?? .max) > Int64(Date().timeIntervalSince1970 * 1000) }?.id
-        await run(a.id, nil) { try await hub.client.useAccountReset(a.id, credit: credit) }
+        // a failed reset keeps run's "Failed." line
+        guard await run(a.id, nil, { try await hub.client.useAccountReset(a.id, credit: credit) }) else { return }
         let after = status?.accounts.first { $0.id == a.id }?.resets
         line = after?.error ?? "\(a.label): saved reset \(after?.last.map { AccountWords.resetCode($0.code) } ?? "used")."
     }
@@ -218,7 +235,8 @@ struct AccountsView: View {
             let r = try await hub.client.checkAccountHealth()
             let bad = r.checked.filter { !$0.ok }.count
             line = r.note ?? (r.checked.isEmpty ? "Every plan looks healthy. Nothing was called." : "\(r.checked.count) checked, \(bad) failing.")
-            await loadOverview()
+            // the plan rows as well as the counts and alerts
+            await load()
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
@@ -234,8 +252,8 @@ struct AccountsView: View {
 
     /// Short name and window starter under a plan (web settings/shortname.tsx, starter.tsx).
     @ViewBuilder private func extras(_ a: PlanAccount) -> some View {
-        // a plan paid with a key (Z.ai) has a 5-hour window too
-        if let s = a.starter, a.hasWindow {
+        // a plan paid with a key (Z.ai) has a 5-hour window too; the starter is for the owner's plans (routes-accounts.ts)
+        if !member, let s = a.starter, a.hasWindow {
             let line = AccountWords.starterLine(s, now: Int64(Date().timeIntervalSince1970 * 1000))
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -328,8 +346,11 @@ struct AccountsView: View {
                     Task { await run(a.id, a.enabled ? "\(a.label) is paused." : "\(a.label) is back in the order.") { try await hub.client.updateAccount(a.id, ["enabled": .bool(!a.enabled)]) } }
                 }
                 Button("Try now", systemImage: "arrow.clockwise") { Task { await run(a.id, "\(a.label): the next call tries it.") { try await hub.client.tryAccountNow(a.id) } } }
-                Button(a.refusal ? "Stop using when a model refuses" : "Use when a model refuses", systemImage: "arrow.uturn.right") {
-                    Task { await run(a.id, nil) { try await hub.client.updateAccount(a.id, ["refusal": .bool(!a.refusal)]) } }
+                // the hub refuses a member's refusal switch: their own fallback is Settings > Refusal fallback
+                if !member {
+                    Button(a.refusal ? "Stop using when a model refuses" : "Use when a model refuses", systemImage: "arrow.uturn.right") {
+                        Task { await run(a.id, nil) { try await hub.client.updateAccount(a.id, ["refusal": .bool(!a.refusal)]) } }
+                    }
                 }
                 if a.kind == "api", (a.subscription ?? "").isEmpty {
                     Button(a.budget == nil ? "Set a budget" : "Change budget", systemImage: "dollarsign.circle") { budgetFor = a }
@@ -359,7 +380,7 @@ struct AccountsView: View {
         await run(a.id, nil) { try await hub.client.setAccountOrder(vendor: vendor, match: match, order: o) }
     }
 
-    private func run(_ id: String, _ done: String?, _ op: () async throws -> AccountsStatus) async {
+    @discardableResult private func run(_ id: String, _ done: String?, _ op: () async throws -> AccountsStatus) async -> Bool {
         busy = id
         defer { busy = nil }
         do {
@@ -367,8 +388,10 @@ struct AccountsView: View {
             line = done
             // the summary and alerts follow the plans
             await loadOverview()
+            return true
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+            return false
         }
     }
 

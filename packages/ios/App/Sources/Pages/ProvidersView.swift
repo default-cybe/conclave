@@ -8,6 +8,8 @@ import SwiftUI
 struct ProvidersView: View {
     let hub: HubModel
     let back: () -> Void
+    /// A card on Accounts (iPad): no scroll of its own and no way back.
+    var embedded = false
     @State private var withKeys: Set<String>?
     /// config.providers: catalog entries and custom endpoints.
     @State private var cfg: [String: Providers.Cfg] = [:]
@@ -20,8 +22,8 @@ struct ProvidersView: View {
     @State private var error: String?
 
     var body: some View {
-        Page(title: "Providers", sub: "API keys the hub calls models with") {
-            SettingsBack(back: back)
+        Page(title: "Providers", sub: "API keys the hub calls models with", embedded: embedded) {
+            if !embedded { SettingsBack(back: back) }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
@@ -148,6 +150,7 @@ struct ProvidersView: View {
 struct SubscriptionsView: View {
     let hub: HubModel
     let back: () -> Void
+    var embedded = false
     @State private var status: SubscriptionsStatus?
     @State private var more = false
     @State private var flow: SignInStart?
@@ -160,8 +163,8 @@ struct SubscriptionsView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Page(title: "Subscriptions", sub: status.map { s in let l = Providers.statusLine(s); return l.0 + " " + l.1 }) {
-            SettingsBack(back: back)
+        Page(title: "Subscriptions", sub: status.map { s in let l = Providers.statusLine(s); return l.0 + " " + l.1 }, embedded: embedded) {
+            if !embedded { SettingsBack(back: back) }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }

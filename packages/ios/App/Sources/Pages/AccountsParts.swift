@@ -127,7 +127,8 @@ private struct NewApiKey: View {
     private func make() async {
         busy = true
         defer { busy = false }
-        let body = GatewayWords.apiKeyBody(name: name, models: models, days: Int(days), net: net, period: period, requests: Int(requests), tokens: Int(tokens), share: Int(share), now: Int64(Date().timeIntervalSince1970 * 1000))
+        let b = GatewayWords.apiKeyBody(name: name, models: models, days: days, net: net, period: period, requests: requests, tokens: tokens, share: share, now: Int64(Date().timeIntervalSince1970 * 1000))
+        guard let body = b.body else { err = b.problem; return }
         do { made(try await hub.client.createApiKey(body)) } catch { err = failed(error) }
     }
 }
@@ -255,11 +256,12 @@ private struct AddModelSheet: View {
             Form {
                 Section {
                     TextField("Model id", text: $m.id).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Picker("Provider / route", selection: $m.vendor) {
+                    // a new provider or template resets the flags and the context size, as on the web
+                    Picker("Provider / route", selection: Binding(get: { m.vendor }, set: { m = AccountWords.choosing(m, vendor: $0, templates: s.templates); context = "" })) {
                         Text("Choose").tag("")
                         ForEach(Array(Set(s.templates.map(\.vendor))).sorted(), id: \.self) { Text($0).tag($0) }
                     }
-                    Picker("Copy capabilities from", selection: Binding(get: { m.like ?? "" }, set: { m.like = $0 })) {
+                    Picker("Copy capabilities from", selection: Binding(get: { m.like ?? "" }, set: { m = AccountWords.choosing(m, like: $0, templates: s.templates); context = "" })) {
                         Text("Choose").tag("")
                         ForEach(s.templates.filter { $0.vendor == m.vendor }) { Text($0.name ?? $0.id).tag($0.id) }
                     }

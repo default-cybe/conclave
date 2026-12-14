@@ -59,21 +59,36 @@ public struct GatewayKey: Sendable, Hashable, Decodable, Identifiable {
 }
 
 public enum GatewayWords {
-    /// web settings/api-keys.tsx NewApiKeyDialog: the OwnerKeyInput body. `models` empty: every plan
-    /// model; `days` nil: no expiry; `net` both, tailscale or any; numbers at or under 0 left out.
-    public static func apiKeyBody(name: String, models: String, days: Int?, net: String, period: String, requests: Int?, tokens: Int?, share: Int?, now: Int64) -> JSONObject {
+    /// web settings/api-keys.tsx NewApiKeyDialog: the OwnerKeyInput body, or why the form cannot make it.
+    /// `models` empty: every plan model; `days` empty: no expiry; `net` both, tailscale or any. Number
+    /// fields are trimmed and empty or 0 leaves the cap out; anything else that is not a whole number
+    /// is a problem, so "1,000" never makes a key with no cap. Days run 1 to 3650.
+    public static func apiKeyBody(name: String, models: String, days: String, net: String, period: String, requests: String, tokens: String, share: String, now: Int64) -> (body: JSONObject?, problem: String?) {
+        // 0 for an empty field; nil when it is not a whole number in range
+        func whole(_ s: String, _ range: ClosedRange<Int>) -> Int? {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { return 0 }
+            guard let n = Int(t), range.contains(n) else { return nil }
+            return n
+        }
+        let cap = 0...1_000_000_000_000
+        guard let d = whole(days, 0...3650), d > 0 || days.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (nil, "Expires after days: use a whole number from 1 to 3650.") }
+        guard let t = whole(tokens, cap) else { return (nil, "Tokens: use a whole number, digits only.") }
+        guard let r = whole(requests, cap) else { return (nil, "Requests: use a whole number, digits only.") }
+        guard let s = whole(share, cap) else { return (nil, "Share of a plan window: use a whole number, digits only.") }
         var budget: JSONObject = ["period": .string(period)]
-        if let tokens, tokens > 0 { budget["maxTokens"] = .number(Double(tokens)) }
-        if let requests, requests > 0 { budget["maxRequests"] = .number(Double(requests)) }
-        if let share, share > 0 { budget["maxWindowShare"] = .number(Double(min(100, share)) / 100) }
+        if t > 0 { budget["maxTokens"] = .number(Double(t)) }
+        if r > 0 { budget["maxRequests"] = .number(Double(r)) }
+        // over 100 is all of a window, as on the web
+        if s > 0 { budget["maxWindowShare"] = .number(Double(min(100, s)) / 100) }
         var b: JSONObject = [
             "name": .string(name.trimmingCharacters(in: .whitespaces)), "kind": "owner", "budget": .object(budget), "paidFallback": false,
             "network": .array((net == "both" ? ["tailscale", "lan"] : [net]).map(JSONValue.string)),
-            "expires": days.map { .number(Double(now + Int64(max(1, $0)) * 86_400_000)) } ?? .null,
+            "expires": d > 0 ? .number(Double(now + Int64(d) * 86_400_000)) : .null,
         ]
         let list = models.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
         if !list.isEmpty { b["models"] = .array(list.map(JSONValue.string)) }
-        return b
+        return (b, nil)
     }
 
     /// web api-keys.tsx: "all plan models · Tailscale + LAN · 3d left", and keyUse "12/500 req per day · 40k tok".

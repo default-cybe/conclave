@@ -45,15 +45,42 @@ struct AccountsOverviewTests {
         #expect(AccountWords.manualModelErrors(ModelExtra(id: "x", vendor: "openai", like: "glm-5"), s)["vendor"] != nil)
     }
 
-    @Test func apiKeyBody() {
-        let b = GatewayWords.apiKeyBody(name: " n8n ", models: "a, b", days: 2, net: "both", period: "week", requests: 500, tokens: nil, share: 150, now: now)
+    /// Vision on from a vision template, then a template without it: the hidden toggle must not block Add.
+    @Test func switchingTemplatesResetsFlags() {
+        let s = ModelExtras(extras: [], existingIds: [], templates: [ModelExtra(id: "glm-5v", vendor: "zai", contextWindow: 64_000, vision: true), ModelExtra(id: "glm-5", vendor: "zai", contextWindow: 200_000, reasoning: true)])
+        var m = AccountWords.choosing(ModelExtra(id: "x", vendor: "zai"), like: "glm-5v", templates: s.templates)
+        #expect(m.vision == true)
+        m = AccountWords.choosing(m, like: "glm-5", templates: s.templates)
+        #expect(m.vision == false && m.reasoning == true && AccountWords.manualModelErrors(m, s).isEmpty)
+        m = AccountWords.choosing(m, vendor: "openai", templates: s.templates)
+        #expect(m.like == nil && m.vision == nil && m.reasoning == nil)
+    }
+
+    @Test func apiKeyBody() throws {
+        // a trailing space from a paste still counts
+        let b = try #require(GatewayWords.apiKeyBody(name: " n8n ", models: "a, b", days: "2 ", net: "both", period: "week", requests: " 500", tokens: "", share: "150", now: now).body)
         #expect(b["name"] == .string("n8n") && b["kind"] == .string("owner"))
         #expect(b["models"] == .array([.string("a"), .string("b")]))
         #expect(b["network"] == .array([.string("tailscale"), .string("lan")]))
         #expect(b["expires"] == .number(Double(now + 2 * 86_400_000)))
         #expect(b["budget"] == .object(["period": .string("week"), "maxRequests": .number(500), "maxWindowShare": .number(1)]))
-        let open = GatewayWords.apiKeyBody(name: "x", models: "", days: nil, net: "any", period: "day", requests: nil, tokens: nil, share: nil, now: now)
+        let open = try #require(GatewayWords.apiKeyBody(name: "x", models: "", days: "", net: "any", period: "day", requests: "", tokens: "", share: "", now: now).body)
         #expect(open["models"] == nil && open["expires"] == .null && open["network"] == .array([.string("any")]))
+    }
+
+    /// "1,000" or "30 days" never makes a key with no cap or no expiry; a huge number never overflows.
+    @Test func apiKeyBodyRefusesBadNumbers() {
+        func problem(days: String = "", requests: String = "", tokens: String = "", share: String = "") -> String? {
+            GatewayWords.apiKeyBody(name: "x", models: "", days: days, net: "any", period: "day", requests: requests, tokens: tokens, share: share, now: now).problem
+        }
+        #expect(problem(requests: "1,000") != nil)
+        #expect(problem(tokens: "40k") != nil)
+        #expect(problem(days: "30 days") != nil)
+        #expect(problem(days: "0") != nil)
+        #expect(problem(days: "3651") != nil)
+        #expect(problem(days: "9223372036854775807") != nil)
+        #expect(problem(share: "-5") != nil)
+        #expect(problem(days: "3650", requests: "1000", tokens: "0") == nil)
     }
 
     @Test func clientRoutes() async throws {
