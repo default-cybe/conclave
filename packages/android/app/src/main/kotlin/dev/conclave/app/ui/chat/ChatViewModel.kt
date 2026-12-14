@@ -211,6 +211,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
             askBtw(btw)
             return
         }
+        // a /btw with files never reaches the turn as a message
+        PendingQueue.asideRefusal(text, files.size)?.let { return say(it) }
         // a turn runs or waits on you: the message shows at once, Queued, until its turn takes it
         val status = _session.value?.status
         if (running.value || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT) return sendQueued(text, files)
@@ -284,7 +286,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         val text = draft.value.trim()
         val files = attachments.value
         if (text.isEmpty() && files.isEmpty()) return
-        if (!running.value) return send()
+        // not running, or a /btw side question: the usual send routes it
+        if (!PendingQueue.steers(text, running.value)) return send()
         sendQueued(text, files, "steer")
     }
 
@@ -297,12 +300,13 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         attachments.value = emptyList()
         viewModelScope.launch {
             val r = try {
-                hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = whenBusy, pendingId = id)) }
+                hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, whenBusy)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
+                draft.value = t
+                attachments.value = f
                 say(errorText(e) + " Your message is back in the box.")
                 null
             }
@@ -316,6 +320,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
     fun editQueued(item: QueuedMessage) {
+        // unqueue drops the hub's copy of its files: edit only what this app can put back whole
+        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
         val before = transcript.value
         transcript.update { TranscriptReducer.removed(it, item.id) }
         viewModelScope.launch {
@@ -344,7 +350,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         _session.value = s
         transcript.value = Transcript(sessionId)
         load(quiet = true)
-        draft.value = message.content.visibleText()
+        // what you typed meanwhile stays; the edited words join it
+        draft.value = PendingQueue.editInto(draft.value, message.content.visibleText())
     }
 
     /** Take a waiting message off before it runs. It leaves at once; if the hub refuses, it comes back and a line says why. */

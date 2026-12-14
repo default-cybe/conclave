@@ -415,7 +415,8 @@ fun ChatThreadScreen(
                                         label = PendingQueue.pendingWord(row.item.whenBusy, row.item.held),
                                         onRemove = { vm.removeQueued(row.item.id) },
                                         onSend = if (row.item.held) ({ vm.sendHeld(row.item.id) }) else null,
-                                        onEdit = { vm.editQueued(row.item) },
+                                        // only when its files can come back: another device's or a restart's are on the hub only
+                                        onEdit = if (PendingQueue.canEdit(row.item, local)) ({ vm.editQueued(row.item) }) else null,
                                     )
                                 }
                                 is Row2.Unit2 -> {

@@ -4,6 +4,7 @@ import dev.conclave.client.logic.Attach
 import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.model.AccountDto
+import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.ChatParticipant
 import dev.conclave.client.model.LimitState
 import dev.conclave.client.model.LimitWindow
@@ -101,8 +102,73 @@ class ComposerSendTest {
     fun dropTakesFilesNotText() {
         assertTrue(Attach.isFileDrag(listOf("image/png")))
         assertTrue(Attach.isFileDrag(listOf("application/pdf")))
-        assertFalse(Attach.isFileDrag(listOf("text/plain")))
-        assertFalse(Attach.isFileDrag(listOf("text/uri-list", "text/html")))
+        // a .txt file says text/plain too: the drop decides by its URI
+        assertTrue(Attach.isFileDrag(listOf("text/plain")))
+        assertFalse(Attach.isFileDrag(listOf("text/uri-list")))
         assertFalse(Attach.isFileDrag(emptyList()))
+        assertTrue(Attach.isFileUri("content"))
+        assertTrue(Attach.isFileUri("file"))
+        assertFalse(Attach.isFileUri("https"))
+        assertFalse(Attach.isFileUri(null))
+    }
+
+    private val pdf = Attachment(mediaType = "application/pdf", data = "AA==", name = "a.pdf")
+
+    @Test
+    fun steerSendsIntoTheRunningTurnButNeverAnAside() {
+        val r = PendingQueue.busyInput("a_1", "go left", listOf(pdf), "steer")
+        assertEquals("steer", r.whenBusy)
+        assertEquals("a_1", r.pendingId)
+        assertEquals(listOf(pdf), r.attachments)
+        assertNull(PendingQueue.busyInput("a_2", "later", emptyList(), "queue").attachments)
+        assertTrue(PendingQueue.steers("go left", running = true))
+        assertFalse(PendingQueue.steers("go left", running = false))
+        // Steer on a /btw question routes it as the side question, never into the turn
+        assertFalse(PendingQueue.steers("/btw why this file?", running = true))
+        assertFalse(PendingQueue.steers("  /BTW why", running = true))
+    }
+
+    @Test
+    fun ctrlOrCmdEnterSteersWhileATurnRuns() {
+        assertEquals("steer", PendingQueue.keySend(enter = true, ctrlOrMeta = true, running = true, canSteer = true))
+        assertEquals("send", PendingQueue.keySend(enter = true, ctrlOrMeta = true, running = true, canSteer = false))
+        assertEquals("send", PendingQueue.keySend(enter = true, ctrlOrMeta = true, running = false, canSteer = true))
+        // plain Enter stays a new line on Android
+        assertNull(PendingQueue.keySend(enter = true, ctrlOrMeta = false, running = true, canSteer = true))
+        assertNull(PendingQueue.keySend(enter = false, ctrlOrMeta = true, running = true, canSteer = true))
+    }
+
+    @Test
+    fun askAsideTakesNoFiles() {
+        assertFalse(PendingQueue.showsAskAside("why", files = 1))
+        assertTrue(PendingQueue.showsAskAside("why", files = 0))
+        assertTrue(PendingQueue.asideRefusal("/btw why", files = 1)!!.startsWith("Ask aside takes no files"))
+        assertNull(PendingQueue.asideRefusal("/btw why", files = 0))
+        assertNull(PendingQueue.asideRefusal("why", files = 2))
+    }
+
+    @Test
+    fun queuedEditOnlyWhenEveryFileCanComeBack() {
+        val withFile = PendingQueue.item("a_1", "see this", listOf(pdf), "queue", 0)
+        // after a restart or from another device: the hub lists the file, this app has no bytes
+        assertFalse(PendingQueue.canEdit(withFile, null))
+        assertFalse(PendingQueue.canEdit(withFile, emptyList()))
+        assertTrue(PendingQueue.canEdit(withFile, listOf(pdf)))
+        assertTrue(PendingQueue.canEdit(PendingQueue.item("a_2", "words", emptyList(), "queue", 0), null))
+    }
+
+    @Test
+    fun aRefusedSendComesBackWithoutLosingNewTyping() {
+        val png = Attachment(mediaType = "image/png", data = "AA==", name = "b.png")
+        assertEquals("sent words" to listOf(pdf), PendingQueue.restore("", emptyList(), "sent words", listOf(pdf)))
+        // typed while the send was on its way: both stay, the refused words first
+        assertEquals("sent words\ntyped since" to listOf(pdf, png), PendingQueue.restore("typed since", listOf(png), "sent words", listOf(pdf)))
+        assertEquals("typed since" to listOf(pdf), PendingQueue.restore("typed since", listOf(pdf), "", listOf(pdf)))
+    }
+
+    @Test
+    fun justTalkRefusesFilesBeforeAnythingGoes() {
+        assertTrue(PendingQueue.talkRefusal(1)!!.startsWith("Just talk does not take files"))
+        assertNull(PendingQueue.talkRefusal(0))
     }
 }

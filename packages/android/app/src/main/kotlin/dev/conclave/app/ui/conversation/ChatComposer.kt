@@ -67,6 +67,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -306,7 +313,8 @@ fun ChatComposer(
                 // another app's files: read access lasts while this drop is handled
                 activity?.requestDragAndDropPermissions(e)
                 val clip = e.clipData ?: return false
-                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+                // a .txt file and dragged words both say text/plain: only file-backed items join
+                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.takeIf { u -> Attach.isFileUri(u.scheme) } }
                 addNow.value(uris, null)
                 return uris.isNotEmpty()
             }
@@ -343,6 +351,16 @@ fun ChatComposer(
                     .padding(end = 10.dp)
                     .heightIn(min = 26.dp)
                     .semantics { contentDescription = m.placeholder }
+                    // a hardware keyboard: Ctrl or Cmd+Enter sends, into the running turn when Steer shows (web Composer)
+                    .onPreviewKeyEvent { e ->
+                        val ready = e.type == KeyEventType.KeyDown && (m.draft.isNotBlank() || m.attachments.isNotEmpty()) && !m.busy
+                        val how = if (ready) PendingQueue.keySend(e.key == Key.Enter || e.key == Key.NumPadEnter, e.isCtrlPressed || e.isMetaPressed, m.running, m.onSteer != null) else null
+                        when (how) {
+                            "steer" -> m.onSteer?.invoke()
+                            "send" -> m.onSend()
+                        }
+                        how != null
+                    }
                     // a picture pasted or sent by the keyboard joins like one from Photos; text pastes as text
                     .contentReceiver { content ->
                         val pictures = mutableListOf<Uri>()
@@ -377,7 +395,7 @@ fun ChatComposer(
                 }
                 Spacer(Modifier.weight(1f))
                 // a side question while the turn runs (/btw), next to Stop
-                if (m.askAside && PendingQueue.showsAskAside(m.draft)) {
+                if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
                     RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
                 }
                 val steer = m.onSteer

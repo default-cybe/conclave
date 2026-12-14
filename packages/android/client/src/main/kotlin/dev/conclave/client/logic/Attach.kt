@@ -40,14 +40,17 @@ object Attach {
     fun isPastedImage(mediaType: String?): Boolean = mediaType.orEmpty().trim().lowercase().startsWith("image/")
 
     /**
-     * A drag the composer takes as files (web acceptFileDrag): anything but
-     * plain text, links and HTML, which the text field takes as words.
-     * shortcut: a dragged .txt file reads as text/plain and is left to the field; upgrade if that comes up.
+     * A drag the composer may take as files (web acceptFileDrag): anything but
+     * a bare link or intent. A .txt file and dragged words both say
+     * text/plain, so the drop decides by its items' URIs ([isFileUri]).
      */
     fun isFileDrag(clipTypes: List<String>): Boolean =
-        clipTypes.any { it.lowercase() !in TEXT_DRAGS }
+        clipTypes.any { it.lowercase() !in LINK_DRAGS }
 
-    private val TEXT_DRAGS = setOf("text/plain", "text/html", "text/uri-list", "text/vnd.android.intent")
+    private val LINK_DRAGS = setOf("text/uri-list", "text/vnd.android.intent")
+
+    /** A dropped item backed by a file (content: or file: URI); words and web links stay out of the files. */
+    fun isFileUri(scheme: String?): Boolean = scheme?.lowercase() in setOf("content", "file")
 
     /**
      * The same for a pasted item whose provider names no type (some clipboard

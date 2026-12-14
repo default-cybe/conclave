@@ -316,6 +316,22 @@ fun ChatScreen(
                 // Code's computer says itself only when there is more than one (docs/DESIGN.md 40); the assistant runs on the hub
                 val showComputer = coding && s?.parentId == null && Start.showsComputer(devices, repo = s?.repo != null)
                 val command = if (attachments.isEmpty()) Start.commandOf(draft, commands) else null
+                // a message that is one of the hub's commands runs as that command
+                val sendBox: () -> Unit = {
+                    when (command) {
+                        // /export opens the share sheet, not a toast with the whole Markdown
+                        "export" -> {
+                            vm.draft.value = ""
+                            vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
+                        }
+                        null -> {
+                            vm.send()
+                            // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
+                            scope.launch { listState.animateScrollToItem(0) }
+                        }
+                        else -> vm.runCommand(draft)
+                    }
+                }
                 ChatComposer(
                     ComposerModel(
                         draft = draft,
@@ -328,24 +344,10 @@ fun ChatScreen(
                         running = running,
                         busy = sending,
                         placeholder = if (running) "Reply or steer" else if (waitingOnYou) "Reply, sent after you answer" else Start.placeholder(StartMode.CODE),
-                        // a message that is one of the hub's commands runs as that command
-                        onSend = {
-                            when (command) {
-                                // /export opens the share sheet, not a toast with the whole Markdown
-                                "export" -> {
-                                    vm.draft.value = ""
-                                    vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
-                                }
-                                null -> {
-                                    vm.send()
-                                    // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
-                                    scope.launch { listState.animateScrollToItem(0) }
-                                }
-                                else -> vm.runCommand(draft)
-                            }
-                        },
+                        onSend = sendBox,
                         onStop = vm::stop,
-                        onSteer = vm::steer,
+                        // a command runs as one, never into the turn (web Composer send routes it first)
+                        onSteer = { if (command != null) sendBox() else vm.steer() },
                         askAside = running || waitingOnYou,
                         btws = btws,
                         onDismissBtw = vm::dismissBtw,
@@ -463,7 +465,7 @@ fun ChatScreen(
                             // never one whose message is in the list already: a key twice would end the screen
                             val taken = rows.flatMapTo(HashSet()) { r -> (r as? ChatItem.User)?.let { PendingQueue.pendingIds(it.message) }.orEmpty() }
                             items(queued.filter { it.id !in taken }.asReversed(), key = { PendingQueue.key(it.id) }) { p ->
-                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) }, onEdit = { vm.editQueued(p) })
+                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) }, onEdit = if (PendingQueue.canEdit(p, previews[p.id])) ({ vm.editQueued(p) }) else null)
                             }
                             // a message that took a waiting one's place keeps its row (the same key), so nothing moves or rises
                             items(rows.asReversed(), key = { (it as? ChatItem.User)?.let { u -> PendingQueue.keyOf(u.message) } ?: it.key }) { item ->

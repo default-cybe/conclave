@@ -458,8 +458,14 @@ class ChatThreadViewModel(
             askBtw(btw)
             return
         }
+        // a /btw with files never reaches the turn as a message
+        PendingQueue.asideRefusal(text, files.size)?.let { return say(it) }
         // Just talk starts no turn, so it never waits behind one and shows no thinking line
-        if (shared.value && justTalk.value) return sendTalk(text, files)
+        if (shared.value && justTalk.value) {
+            // the hub refuses its files: say so before the box clears, and nothing goes to the AI
+            PendingQueue.talkRefusal(files.size)?.let { return say(it) }
+            return sendTalk(text)
+        }
         // a reply runs (or waits on you), or the last send has not reached the hub yet: this one waits its turn
         val status = _session.value?.status
         val busy = running.value || pending.value != null || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT
@@ -514,18 +520,17 @@ class ChatThreadViewModel(
 
     fun dismissBtw(id: String) = btws.update { l -> l.filterNot { it.id == id } }
 
-    private fun sendTalk(text: String, files: List<Attachment>) {
+    /** Just talk: words to everyone, no AI turn. The switch stays on (web conversation, iPad), so a retry goes the same way. */
+    private fun sendTalk(text: String) {
         draft.value = ""
-        attachments.value = emptyList()
-        justTalk.value = false
         viewModelScope.launch {
             try {
-                hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, justTalk = true)) }
+                hub.api { it.send(sessionId, SendInput(text = text, justTalk = true)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                draft.value = PendingQueue.restore(draft.value, emptyList(), text, emptyList()).first
+                justTalk.value = true
                 say(errorText(e) + " Your message is back in the box.")
             }
         }
@@ -540,12 +545,13 @@ class ChatThreadViewModel(
         attachments.value = emptyList()
         viewModelScope.launch {
             val r = try {
-                hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = "queue", pendingId = id)) }
+                hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, "queue")) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
+                draft.value = t
+                attachments.value = f
                 say(errorText(e) + " Your message is back in the box.")
                 null
             }
@@ -559,6 +565,8 @@ class ChatThreadViewModel(
 
     /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
     fun editQueued(item: QueuedMessage) {
+        // unqueue drops the hub's copy of its files: edit only what this app can put back whole
+        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
         val before = transcript.value
         transcript.update { TranscriptReducer.removed(it, item.id) }
         viewModelScope.launch {
