@@ -335,6 +335,10 @@ done
 
 # Home with nothing waiting: the question answered and the push denied on the hub
 resolve_waiting || true
+# the repo session's pull request with a failed check (on the fake GitHub), so its row offers Fix failing checks
+repo=$(field sessions.repo)
+curl -fsS -X POST -H 'content-type: application/json' -d '{"sha":"*","runs":[{"name":"test","status":"completed","conclusion":"failure","log":"expected 30, got 15"}]}' "$(field github)/__fake/checks" >/dev/null || true
+curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions/$repo/repo?refresh=1" >/dev/null || true
 for t in light dark; do
   theme "$t"
   adb shell am force-stop "$pkg"
@@ -346,6 +350,7 @@ for t in light dark; do
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
   await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
   await_text Chat 10 tap || true
+  if [ -n "$repo" ]; then open_link "conclave://session/$repo" && await_text "Fix failing checks" 20 && sleep 2 && shot "repo-fix-checks-$t.png" || true; fi
 done
 theme light
 ls -l "$out"
