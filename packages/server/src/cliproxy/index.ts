@@ -1012,8 +1012,10 @@ export class CliproxyManager {
     for (const s of this.creds.values()) for (const m of s.own ?? []) if (m.hidden) hidden.add(m.id);
     const out = this.modelIds.filter((m) => !hidden.has(splitAccount(m.id).model));
     const seen = new Set(out.map((m) => m.id));
+    // a parked plan is disabled in CLIProxyAPI, so /v1/models drops it: its last known list keeps it in the pickers, shown limited
+    const parked = this.parked();
     for (const c of this.raw) {
-      if (c.disabled) continue;
+      if (c.disabled && !(c.name in parked)) continue;
       const prefix = this.prefixOf(c);
       for (const m of this.creds.get(c.name)?.models ?? []) {
         if (hidden.has(splitAccount(m.id).model)) continue;
@@ -1043,8 +1045,9 @@ export class CliproxyManager {
     }
     // a model one plan cannot run: its row on that plan waits in Not available; the bare id too once no plan that lists it can
     const listers = new Map<string, RawCredential[]>();
+    const parked = this.parked();
     for (const c of this.raw) {
-      if (c.disabled) continue;
+      if (c.disabled && !(c.name in parked)) continue;
       for (const m of this.creds.get(c.name)?.models ?? []) if (!m.id.includes('/')) listers.set(m.id, [...(listers.get(m.id) ?? []), c]);
     }
     for (const [model, creds] of listers) {
@@ -1056,7 +1059,7 @@ export class CliproxyManager {
       if (not.length && not.length === creds.length && !out[model]?.unavailable) out[model] = { ...out[model], unavailable: not.length === 1 ? `Not on the ${this.planName(not[0])} plan` : 'Not on any of your plans' };
     }
     for (const c of this.raw) {
-      if (c.disabled) continue;
+      if (c.disabled && !(c.name in parked)) continue;
       for (const m of this.creds.get(c.name)?.own ?? []) {
         if (m.hidden || (out[m.id] && !out[m.id].unavailable)) continue;
         const meta = { ...(m.name ? { name: m.name } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}) };
@@ -1631,6 +1634,8 @@ export class CliproxyManager {
         // the name the hub wrote or last saw wins while CLIProxyAPI lists the old one next to it
         const split = splitPrefixed(await mgmt.credentialModels(c.name), s.wrote?.prefix ?? s.prefix);
         const models = split.models.map((m) => ({ id: m.id, ...(m.name ? { name: m.name } : {}) }));
+        // a parked plan may list nothing while disabled: its last known list stays
+        if (!models.length && s.models?.length && c.name in this.parked()) continue;
         const listed = split.prefix ?? '';
         if (s.wrote && (listed === s.wrote.prefix || Date.now() - s.wrote.at >= PREFIX_SETTLE_MS)) s.wrote = undefined;
         const prefix = s.wrote?.prefix ?? listed;
@@ -2169,12 +2174,14 @@ export class CliproxyManager {
           parked[c.name] = until;
           changed = true;
         }
-        if (parked[c.name] > now) continue;
+        // held only while a fresh usage read still shows the window full: a read that shows room, or none recent, enables it now (and it is read again)
+        if (until && parked[c.name] > now) continue;
+        const why = parked[c.name] <= now ? 'its limit reset' : 'no fresh usage read shows it full';
         try {
           if (c.disabled) await mgmt.setFields(c.name, { disabled: false });
           delete parked[c.name];
           changed = true;
-          log.info(`${this.planName(c)} is back in CLIProxyAPI after its limit reset`);
+          log.info(`${this.planName(c)} is back in CLIProxyAPI: ${why}`);
         } catch (err) {
           log.warn(`could not enable one account after its reset: ${(err as Error).message}`);
         }
@@ -2865,6 +2872,20 @@ export class CliproxyManager {
       log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; the models it could not run are offered again`);
     }
     if (again) (this.saveNotOn(), this.feedAccounts(), this.applyProvider());
+    // signed in again: the owner wants it now, so the hub's park goes and its old windows with it; a fresh read that is still full parks it again
+    const reparked = this.raw.filter((c) => c.name in this.parked() && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));
+    if (reparked.length) {
+      await this.parkSerial(async () => {
+        for (const c of reparked) {
+          await this.mgmt?.setFields(c.name, { disabled: false }).catch((err) => log.warn(`could not enable one account after its sign-in: ${(err as Error).message}`));
+          this.unpark(c.name);
+          const st = this.creds.get(c.name);
+          if (st) (st.windows = [], (st.usageNext = 0), (st.backoff = 0));
+          log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; it is no longer parked`);
+        }
+      });
+      await this.readCredentials().catch(() => undefined);
+    }
     // signed in again here (its file written since): Daybreak is tried on it again, with the hardware key the owner used
     // shortcut: a token refresh of a same-type plan during the sign-in looks the same; it costs one failed Daybreak call
     const marked = this.raw.filter((c) => this.marks().has(c.name) && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));

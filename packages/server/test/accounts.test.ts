@@ -1125,8 +1125,18 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   const parked = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.parked', {});
   const disables = (name: string) => mgmtCalls().filter((c) => c.path === 'fields' && c.name === name && 'disabled' in c.fields);
   const cooldown = (ms: number) => [{ scope: 'credential', reason: 'quota', retry_at: new Date(Date.now() + ms).toISOString() }];
-  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals). */
-  const full = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
+  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals): never parks on its own. */
+  const fullSignals = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
+  /** The plan's usage read (wham/usage) with its 5 hour window at this percent. */
+  const usageAt = (pct: number, ms = 2 * 3600_000) => ({ usage: { plan_type: 'plus', rate_limit: { primary_window: { used_percent: pct, limit_window_seconds: 18_000, reset_after_seconds: Math.round(ms / 1000) }, secondary_window: { used_percent: 0, limit_window_seconds: 604_800, reset_after_seconds: 500_000 } } } });
+  /** A full 5 hour window in the usage read, read now; once parked the file goes back to room, so a read after the reset finds it free. */
+  const park = async (name: string, extra: Record<string, unknown> = {}) => {
+    write(name, { ...read(name), ...usageAt(100), ...extra });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => read(name).disabled === true && name in parked(), 8000, `${name} parked`);
+    write(name, { ...read(name), ...usageAt(0) });
+  };
+  const models = () => hub.engine.config.get().providers.cliproxy.models ?? [];
 
   beforeAll(async () => {
     writeFileSync(wrapper, `#!/bin/sh\nFAKE_CPA_MGMT_LOG='${mgmtLog}' exec '${process.execPath}' '${FAKE}' "$@"\n`);
@@ -1156,10 +1166,9 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
 
   test("a full 5h window sets disabled and enables it at the reset; CLIProxyAPI's own cooldown after short 429s leaves it alone", async () => {
     await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.filter((a) => a.models.length).length >= 5, 8000, 'models read');
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
     // repeated short 429s: CLIProxyAPI cools the account down for hours (#313), which is not a usage window
     write('codex-short@example.test.json', { ...read('codex-short@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
-    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'the long block parked');
+    await park('codex-long@example.test.json');
     expect(parked()['codex-long@example.test.json']).toBeGreaterThan(Date.now() + 3600_000);
     // parked shows as limited with its reset, not as paused by the owner
     const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
@@ -1181,8 +1190,7 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   }, 30_000);
 
   test("the owner's pause of a parked account wins: it stays disabled and leaves the record", async () => {
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
-    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'parked again');
+    await park('codex-long@example.test.json');
     const r = await hub.api('/api/accounts/codex-long@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
     expect(parked()['codex-long@example.test.json']).toBeUndefined();
@@ -1199,10 +1207,10 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   test('a pause made while a sync awaits CLIProxyAPI stays paused through the reset', async () => {
     // usage read under the earlier tests' moved clock would outrank the signals below: read it again now
     await hub.api('/api/accounts/refresh', { method: 'POST' });
-    write('codex-race@example.test.json', { ...read('codex-race@example.test.json'), signals: full(2 * 3600_000) });
-    await until(() => read('codex-race@example.test.json').disabled === true && 'codex-race@example.test.json' in parked(), 8000, 'race parked');
+    await park('codex-race@example.test.json');
     // the next sync parks a slow account: it holds a copy of the record while CLIProxyAPI answers
-    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), signals: full(2 * 3600_000), fields_delay_ms: 1500 });
+    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), ...usageAt(100), fields_delay_ms: 1500 });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
     await until(() => 'codex-slow@example.test.json' in parked(), 8000, 'the slow sync started');
     const r = await hub.api('/api/accounts/codex-race@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
@@ -1231,6 +1239,58 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     const r = await hub.api('/api/accounts/codex-redeem@example.test/reset', { method: 'POST', body: JSON.stringify({}), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
     await until(() => read(name).disabled === false && !(name in parked()), 8000, 'enabled after the reset');
+  }, 30_000);
+
+  test('a full window in response headers never parks while the usage read shows room (the andrew case)', async () => {
+    const name = 'codex-andrew@example.test.json';
+    write(name, { type: 'codex', email: 'andrew@example.test', plan_type: 'plus', prefix: 'andrew', ...usageAt(0), signals: fullSignals(2 * 3600_000) });
+    await until(() => models().includes('andrew/gpt-6.1-sol'), 8000, 'andrew models listed');
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await Bun.sleep(800);
+    expect(name in parked()).toBe(false);
+    expect(read(name).disabled).toBeFalsy();
+    write(name, { ...read(name), signals: undefined });
+  }, 20_000);
+
+  test("a parked plan's models stay in the list, and its account shows limited with the reset", async () => {
+    const name = 'codex-andrew@example.test.json';
+    await park(name);
+    await hub.api('/api/models/refresh', { method: 'POST' });
+    await Bun.sleep(400);
+    expect(models()).toContain('andrew/gpt-6.1-sol');
+    const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
+    const a = st.accounts.find((x) => x.id === 'codex-andrew@example.test')!;
+    expect(a).toMatchObject({ enabled: true, state: 'limited' });
+    expect(a.until).toBeGreaterThan(Date.now() + 3600_000);
+  }, 20_000);
+
+  test('a park is lifted, before its reset, once no fresh usage read shows the window full, and a fresh 0% read keeps it on', async () => {
+    const name = 'codex-andrew@example.test.json';
+    if (!(name in parked())) await park(name);
+    // 20 minutes on: the read that parked it is stale, the reset is still 100 minutes away
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 20 * 60_000);
+    try {
+      await until(() => read(name).disabled === false && !(name in parked()), 8000, 'lifted on a stale read');
+      await hub.api('/api/accounts/refresh', { method: 'POST' });
+      await Bun.sleep(800);
+      expect(read(name).disabled).toBe(false);
+      expect(name in parked()).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 20_000);
+
+  test('signing in again clears the park record for that plan', async () => {
+    const name = 'codex-andrew@example.test.json';
+    await park(name);
+    const start = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'codex' } });
+    const s = (await start.json()) as { state: string; callbackHost: string };
+    const done = await hub.api(`/api/subscriptions/signin/${s.state}/callback`, { method: 'POST', json: { url: `http://${s.callbackHost}/auth/callback?code=ok:andrew@example.test:andrew&state=${s.state}` } });
+    expect(((await done.json()) as { status: string }).status).toBe('ok');
+    await until(() => read(name).disabled !== true && !(name in parked()), 8000, 'unparked by the sign-in');
+    await Bun.sleep(800);
+    expect(name in parked()).toBe(false);
   }, 30_000);
 });
 

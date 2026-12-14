@@ -108,6 +108,8 @@ interface Acct {
 const API_FAMILIES = new Set(['anthropic', 'openai', 'gemini', 'zai']);
 /** How long a session keeps its inferred account without a call. */
 const STICKY_MS = 6 * 3_600_000;
+/** A usage read older than this does not hold a plan parked: plans are read every 5 to 10 minutes. */
+const PARK_READ_MS = 15 * 60_000;
 /** A 429 with no reset: treat the account as blocked this long, until the next read says more. */
 const BLIND_BLOCK_MS = 60_000;
 
@@ -761,7 +763,8 @@ export class AccountsService {
       const vs = a.facts.models.map((m) => {
         const v = this.view(a, now, m.id);
         // only a known full 5h, weekly or monthly window parks (#313): never CLIProxyAPI's own cooldowns after short 429s, a per-minute window, or the hub's guess from a 429
-        const usage = v.windows.filter((w) => ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
+        // and only the plan's own usage read, fresh: a header signal from one response (a 400, the starter's ping) or an old read never parks; a parked plan whose read goes stale is enabled and read again
+        const usage = v.windows.filter((w) => w.source === 'oauth' && now - (w.observedAt ?? 0) <= PARK_READ_MS && ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
         return assess({ ...v, windows: usage, cooldowns: [], blockedUntil: undefined }, now, m.id);
       });
       // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error

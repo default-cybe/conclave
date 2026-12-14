@@ -13,6 +13,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
 
+### Fixed
+
+- A plan the hub parks in CLIProxyAPI stays in the model picker. Its models show as limited, with the reset time, from the hub's last known list for that plan; they no longer vanish. A plan is parked only when its own usage read from the last 15 minutes shows a full 5 hour, weekly or monthly window. A full window in one response's headers (a 400 for one model, the window starter's ping) never parks it. A park is lifted at once when no fresh read shows the window full, and signing the plan in again clears it, as Try now and Pause/Resume already did.
+
 ## [0.4.133] - 2026-12-14
 
 ### Fixed
