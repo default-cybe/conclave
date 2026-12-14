@@ -327,7 +327,16 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
   return (
     <section aria-label={sideListWord(mode)}>
       {/* the control is the list's heading row; the list's name stays for screen readers */}
-      <h2 className={cn(sorting ? 'sr-only' : 'm-0 flex min-w-0 items-center truncate pl-2.5 font-medium text-fg-3', !sorting && (phone ? 'h-11 text-[13px]' : 'h-7 text-[12px]'))}>{sideListWord(mode)}</h2>
+      <div className="flex items-center">
+        <h2 className={cn(sorting ? 'sr-only' : 'm-0 flex min-w-0 flex-1 items-center truncate pl-2.5 font-medium text-fg-3', !sorting && (phone ? 'h-11 text-[13px]' : 'h-7 text-[12px]'))}>{sideListWord(mode)}</h2>
+        {/* the phone's drawer has no More, and the Assistant no Sort and group: Filter sits beside its heading */}
+        {!sorting && phone && filter === undefined && (
+          <button type="button" onClick={() => setSideFilter('')} className="flex h-11 shrink-0 items-center gap-1.5 px-2.5 text-[13px] text-fg-3 hov:text-fg">
+            <Search className="size-3.5" strokeWidth={2} aria-hidden />
+            Filter
+          </button>
+        )}
+      </div>
       {filter !== undefined && <SideFilter value={filter} phone={phone} />}
       {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} />}
       {groups.length === 0 && !(query && delegated.length) && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}

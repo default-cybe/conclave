@@ -57,6 +57,7 @@ import { FolderChip } from '@/features/home/Where';
 import { CODE_AGENT, customAgent, modeOf } from '@/features/home/start';
 import { useModeOn } from '@/features/home/modes';
 import { appendDraft, COMPOSE_EVENT, downloadExport, type ComposeDetail } from './util';
+import { usePutBack } from '@/features/conversation/state';
 import { announceSent } from './window';
 import { compactChat, rewindLast } from '@/features/conversation/actions';
 import { readDesign } from '@conclave/core/session/design-directions';
@@ -156,14 +157,20 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
 
   useEffect(() => {
     const onCompose = (e: Event) => {
-      const { text, sessionId, append } = ((e as CustomEvent).detail ?? {}) as ComposeDetail;
+      const { text, sessionId } = ((e as CustomEvent).detail ?? {}) as ComposeDetail;
       if (sessionId && sessionId !== session.id) return;
-      if (text) setText((now) => (append ? appendDraft(now, text) : text));
+      if (text) setText(text);
       requestAnimationFrame(() => box.current?.focus());
     };
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
   }, [session.id]);
+  // Edit on a queued message: its words after what is here, its files with these
+  usePutBack(session.id, (b) => {
+    setText((now) => appendDraft(now, b.text));
+    setFiles((now) => [...now, ...b.files]);
+    requestAnimationFrame(() => box.current?.focus());
+  });
 
   // grow to 12 lines (6 on phones), then scroll
   useLayoutEffect(() => {

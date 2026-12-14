@@ -208,16 +208,17 @@ export function importedSessions(sessions: Iterable<Session>, mode: SideMode): S
 /** The sidebar's groups for a mode, then Imported. */
 export function sideGroups(i: SideInput): SideGroupOut[] {
   const waiting = i.waiting ?? new Set<string>();
-  const imported = (i.show ?? 'all') === 'all' ? importedSessions(i.sessions, i.mode).slice(0, IMPORTED_LIMIT) : [];
-  const tail = imported.length ? [{ key: IMPORTED_KEY, label: IMPORTED_WORDS, rows: imported.map((s) => rowOf(s, waiting, importedLabel(s, i.now))) }] : [];
   const needle = i.query?.trim().toLowerCase();
-  // a filter looks past the row limit, as the iPad's
-  const groups = [...modeGroups(needle ? { ...i, limit: Infinity } : i), ...tail];
-  if (!needle) return groups;
+  // a filter looks past the row limits, as the iPad's: Imported is filtered before its 30
+  const imported = (i.show ?? 'all') === 'all' ? importedSessions(i.sessions, i.mode).map((s) => ({ s, row: rowOf(s, waiting, importedLabel(s, i.now)) })) : [];
+  const rows = imported.filter(({ s, row }) => !needle || sideMatches(s, row.title, needle, '')).slice(0, IMPORTED_LIMIT).map((x) => x.row);
+  const tail = rows.length ? [{ key: IMPORTED_KEY, label: IMPORTED_WORDS, rows }] : [];
+  if (!needle) return [...modeGroups(i), ...tail];
   const byId = new Map(i.sessions.map((s) => [s.id, s]));
-  return groups
+  const groups = modeGroups({ ...i, limit: Infinity })
     .map((g) => ({ ...g, rows: g.rows.filter((r) => sideMatches(byId.get(r.id), r.title, needle, /^[pd]:/.test(g.key) ? g.label : '')) }))
     .filter((g) => g.rows.length);
+  return [...groups, ...tail];
 }
 
 /** A row a filter keeps: its title has the words, or a session's agent, folder or named group (a project or a device) does. */

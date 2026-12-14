@@ -37,7 +37,7 @@ import { Kbd } from '@/components/ui/Kbd';
 import type { MenuItem } from '@/components/ui/Overlay';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Rim, SendStopButton, type RimState } from '@/components/motion';
-import { downloadExport, isReminder } from '@/features/chat/util';
+import { appendDraft, downloadExport, isReminder } from '@/features/chat/util';
 import { useDraft } from '@/features/chat/useDraft';
 import { announceSent } from '@/features/chat/window';
 import { recall, RECALL_IDLE, sentTexts } from '@/features/chat/recall';
@@ -47,7 +47,7 @@ import { LimitHeadsUp } from '@/features/chat/Notices';
 import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, ModelEffort, OptionsChip, PlusMenu, QuietRow, readPickedFor, type EffortFollow } from './ComposerParts';
 import { AddButton, fitField, PHONE_FIELD, PhoneBox, PhoneSend, sizeField } from './PhoneBox';
 import { branchChat, compactChat, patchChat, rewindLast, sendTo, startChat, stopChat, type Outgoing } from './actions';
-import { DEFAULTS_EVENT, readDefaults, saveDefaults, setEditing, setRestore, useChatUi, type Thinking } from './state';
+import { DEFAULTS_EVENT, readDefaults, saveDefaults, setEditing, setRestore, useChatUi, usePutBack, type Thinking } from './state';
 import { useSharedChat } from '@/features/chat/shared';
 import { ModelName } from '@/components/logo';
 import { NO_KV } from '@/features/chat/draft';
@@ -283,6 +283,12 @@ export function ChatComposer({
     }
     box.current?.focus({ preventScroll: true });
   }, [restore, chatId]);
+  // Edit on a queued message: its words after what is here, its files with these
+  usePutBack(chatId, (b) => {
+    setText((t) => appendDraft(t, b.text));
+    setFiles((x) => [...x, ...b.files]);
+    box.current?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if ((autoFocus && !mobile) || Date.now() < focusUntil) box.current?.focus({ preventScroll: true });
   }, [autoFocus, mobile, chatId]);
