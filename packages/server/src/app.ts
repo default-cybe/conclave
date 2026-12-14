@@ -164,7 +164,7 @@ export function createServer(opts: ServerOptions): ConclaveServer {
     auth,
     clients,
     daemons,
-    gateway: new Gateway({ engine, auth, ...opts.gateway }),
+    gateway: new Gateway({ engine, auth, remoteOn: () => remote.mode() !== 'off', ...opts.gateway }),
     otlp: new OtlpIngest(),
     actionSecret,
     identity,
@@ -402,7 +402,7 @@ export function createServer(opts: ServerOptions): ConclaveServer {
     // a call that arrived through a tunnel or proxy from the internet may not relay without a gateway key
     const ip = clientIp(c);
     const remoteCall = ip !== 'local' && !isLocalPeer(ip);
-    return ctx.gateway.handle(c.req.raw, { type, provider: type ? undefined : c.req.param('provider'), path: rest || '/', remote: remoteCall });
+    return ctx.gateway.handle(c.req.raw, { type, provider: type ? undefined : c.req.param('provider'), path: rest || '/', remote: remoteCall, peer: peerAddress(c), forwarded: ip });
   };
   for (const type of ['anthropic', 'openai', 'gemini'] as const) {
     app.all(`/gw/${type}/*`, gw(type, () => `/gw/${type}`));

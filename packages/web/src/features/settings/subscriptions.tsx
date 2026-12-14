@@ -23,6 +23,7 @@ import { AccountRows, ExternalForm, ModelGroups, SubscriptionRows, Subscriptions
 import { errText, Group, SettingRow } from './parts';
 import { Meter } from './accounts';
 import { ManualModels } from './manual-models';
+import { FindModels } from './find-models';
 
 const MODE_LABEL: Record<SubscriptionsMode, string> = {
   builtin: 'Run it on the hub',
@@ -172,6 +173,7 @@ export function SubscriptionsSection() {
       >
         <ModelGroups groups={status.models} />
         <ManualModels mode={status.mode} onChange={reload} />
+        <FindModels mode={status.mode} onChange={reload} />
       </Group>
 
       <Group title="CLIProxyAPI">

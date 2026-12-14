@@ -453,6 +453,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- gateway keys serve the owner's CLIs -----
   'GET /api/gateway/keys': 'admin',
   'POST /api/gateway/keys': 'admin',
+  'PATCH /api/gateway/keys/:id': 'admin',
   'DELETE /api/gateway/keys/:id': 'admin',
 
   // ----- config, secrets, notifications, audit -----
@@ -507,6 +508,10 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'GET /api/subscriptions/models/extra': 'admin',
   'POST /api/subscriptions/models/extra': 'admin',
   'DELETE /api/subscriptions/models/extra/:vendor/:id': 'admin',
+  'GET /api/models/discover': 'admin',
+  'POST /api/models/discover': 'admin',
+  'POST /api/models/discover/:id/update': 'admin',
+  'POST /api/models/discover/:id/wait': 'admin',
   // the owner's work on the hub's CLIProxyAPI, a member's on their own (cliproxy/member.ts); a member's PUT only turns theirs on
   'GET /api/subscriptions': 'self',
   'PUT /api/subscriptions': 'self',

@@ -24,6 +24,10 @@ import { AliasResolver, gatewayConfig, type GatewayConfig } from './aliases';
 import { UpstreamLimiter } from './limiter';
 import { limitFromHeaders, retryAfterMs } from './limits';
 import { UsageTap, type WireType } from './usage';
+import { checkBudget, checkStatic, currentPeriod, keyPeer, planWindow, type Refusal } from './keyPolicy';
+import { OWNER_ID } from '@conclave/core/people/context.ts';
+import { assistantOf } from '@conclave/core/assistant/registry.ts';
+import { hubZone } from '@conclave/core/assistant/time.ts';
 
 export { UsageTap, type WireType } from './usage';
 export { limitFromHeaders } from './limits';
@@ -67,6 +71,8 @@ export interface GatewayOptions {
   onLimit?: (limit: LimitState) => void;
   /** Upstream fetch, for tests. */
   fetch?: typeof fetch;
+  /** The owner turned on remote access: a model API key with network "any" needs it. */
+  remoteOn?: () => boolean;
 }
 
 export interface GatewayRoute {
@@ -77,7 +83,16 @@ export interface GatewayRoute {
   path: string;
   /** The call came from the internet (a tunnel or proxy), not this machine or its network. Relaying then needs a gateway key unless gateway.relay is "open". */
   remote?: boolean;
+  /** The socket peer's address (never a forwarded header): model API keys check their network on it. */
+  peer?: string;
+  /** The caller as a trusted proxy forwarded it (http.ts clientIp); used only when the socket peer is loopback and remote access is on. */
+  forwarded?: string;
 }
+
+/** A plan window is this full: the owner's own chat turns go first, key requests wait (SPEC §4). */
+const OWNER_FIRST_PERCENT = 90;
+/** Two reports of one window may differ by seconds in their reset time. */
+const SAME_WINDOW_MS = 5 * 60_000;
 
 interface Target {
   id: string;
@@ -173,9 +188,11 @@ export class Gateway {
   private readonly aliases: AliasResolver;
   private limiters = new Map<string, UpstreamLimiter>();
   private lastLimitAt = new Map<string, number>();
+  private readonly remoteOn: () => boolean;
 
   constructor(opts: GatewayOptions) {
     this.engine = opts.engine;
+    this.remoteOn = opts.remoteOn ?? (() => false);
     this.auth = opts.auth;
     this.fetchImpl = opts.fetch ?? fetch;
     this.aliases = new AliasResolver(opts.engine);
@@ -265,7 +282,7 @@ export class Gateway {
     const ourKey = [creds.conclave, creds.xApiKey, creds.bearer, creds.goog, creds.query].find(isOurs);
     let key: GatewayKey | undefined;
     if (ourKey) {
-      key = this.auth.checkGatewayKey(ourKey);
+      key = this.auth.checkGatewayKey(ourKey, { gateway: true });
       if (!key) throw new GatewayError(401, 'invalid or revoked gateway key');
     }
     const foreign = {
@@ -336,6 +353,10 @@ export class Gateway {
       relayMode = true;
     }
 
+    // --- model API keys (owner and job keys; a legacy key has no kind and skips this) ---
+    const limitId = this.limitProvider(target, relayMode ? foreign.bearer : undefined);
+    const gate = key?.kind ? this.admitKey(key, { route, method, ref: requestModel ? `${target.id}/${requestModel}` : undefined, paid: !!providerKey && !this.isPlan(target), limitId: limitId.id }) : undefined;
+
     // --- upstream request ---
     const raw = target.baseUrl ?? target.cfg.baseUrl;
     const base = raw ? this.engine.config.expand(raw) : DEFAULT_BASE_URLS[type];
@@ -373,6 +394,7 @@ export class Gateway {
     const limiter = this.limiter(`${target.id}|${base}`, Math.max(1, gcfg.concurrency ?? 8));
     const left = limiter.cooldownLeft();
     if (left > maxWait) {
+      gate?.untake();
       throw new GatewayError(429, `upstream ${target.id} is rate limited for ${Math.ceil(left / 1000)}s`, { 'retry-after': String(Math.ceil(left / 1000)) });
     }
     const waitAbort = new AbortController();
@@ -383,6 +405,7 @@ export class Gateway {
     try {
       release = await limiter.acquire(waitAbort.signal);
     } catch {
+      gate?.untake();
       if (req.signal.aborted) throw new GatewayError(499, 'client closed request');
       throw new GatewayError(429, `upstream ${target.id} queue is full`, { 'retry-after': String(Math.ceil(Math.max(1000, limiter.cooldownLeft()) / 1000)) });
     } finally {
@@ -401,11 +424,12 @@ export class Gateway {
       });
     } catch (err) {
       release();
+      gate?.untake();
       throw err;
     }
 
     // --- limits ---
-    const limitId = this.limitProvider(target, relayMode ? foreign.bearer : undefined);
+    if (gate) this.countShare(key!, gate, limitId, res);
     if (res.status === 429) limiter.cooldown(retryAfterMs(res.headers) ?? 5_000);
     this.reportLimits(limitId.id, limitId.label, res);
 
@@ -447,6 +471,27 @@ export class Gateway {
       // the account it billed: an API key's account; a relayed client's own key is no account of the hub's
       const account = relayMode ? undefined : accountsOf(this.engine)?.accountFor(target.id, record.model);
       if (account) record.account = account;
+      if (gate) {
+        // shortcut: token cap may overshoot by one response, reserve if abused
+        const tokens = usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+        let usd = 0;
+        if (gate.paid) {
+          try {
+            const reg = this.engine.providersFor(OWNER_ID);
+            usd = reg.costOf(reg.resolve(`${target.id}/${record.model}`).info, usage);
+          } catch {
+            usd = 0;
+          }
+          record.costUsd = usd;
+        }
+        try {
+          this.engine.repos.gatewayKeys.addUse(key!.id, tokens, usd);
+          // never the prompt: key, model, tokens and the socket peer
+          this.engine.repos.audit.add({ actor: `key:${key!.id}`, action: 'gateway.key.use', detail: `${key!.kind} ${key!.prefix} ${record.model} ${tokens} tokens from ${keyPeer(route.peer ?? "", route.forwarded, this.remoteOn()) || "unknown"}${key!.jobId ? ` job ${key!.jobId}` : ''}` });
+        } catch (err) {
+          log.warn(`key usage not counted: ${(err as Error).message}`);
+        }
+      }
       try {
         this.onUsage(record);
       } catch (err) {
@@ -498,6 +543,114 @@ export class Gateway {
       { highWaterMark: 0 },
     );
     return new Response(stream, { status: res.status, statusText: res.statusText, headers: outHeaders });
+  }
+
+  /** A subscription plan (CLIProxyAPI, or a provider billed to a plan), not a pay-per-token API key. */
+  private isPlan(target: Target): boolean {
+    return target.id === 'cliproxy' || !!target.cfg.subscription;
+  }
+
+  /** The fullest plan window of a limit id now (every account of it), from what the hub last read. */
+  private windowNow(limitId: string, now: number): { usedPercent: number; resetsAt?: number } | undefined {
+    let best: { usedPercent: number; resetsAt?: number } | undefined;
+    for (const l of this.engine.repos.usage.limits()) {
+      if (l.provider !== limitId) continue;
+      const w = planWindow(l.windows.filter((x) => !x.resetsAt || x.resetsAt > now));
+      if (w?.usedPercent !== undefined && (!best || w.usedPercent > best.usedPercent)) best = { usedPercent: w.usedPercent, resetsAt: w.resetsAt };
+    }
+    return best;
+  }
+
+  /** A paid call of this model can be priced: its model has token prices. */
+  private priceable(ref: string | undefined): boolean {
+    if (!ref) return false;
+    try {
+      const info = this.engine.providersFor(OWNER_ID).resolve(ref).info;
+      return info.inputPrice > 0 && info.outputPrice > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Admit one request of a model API key, or throw the refusal with when the
+   * key frees up. Takes one request off max_requests with a conditional
+   * UPDATE, so the cap is exact however many calls race; untake() gives it
+   * back when the call never reached upstream.
+   */
+  private admitKey(
+    found: GatewayKey,
+    c: { route: GatewayRoute; method: string; ref?: string; paid: boolean; limitId: string },
+  ): { untake: () => void; before?: { usedPercent: number; resetsAt?: number }; paid: boolean; share: boolean } {
+    const now = Date.now();
+    const refuse = (r: Refusal): never => {
+      const retry = r.until ? { 'retry-after': String(Math.max(1, Math.ceil((r.until - now) / 1000))) } : undefined;
+      throw new GatewayError(r.status, r.message, retry);
+    };
+    const repo = this.engine.repos.gatewayKeys;
+    // the row as it is now, after the body was read: a pause or revoke meanwhile counts
+    let key = repo.get(found.id);
+    if (!key || key.revoked) return refuse({ status: 401, message: 'invalid or revoked gateway key' });
+    const peer = keyPeer(c.route.peer ?? '', c.route.forwarded, this.remoteOn());
+    const s = checkStatic(key, { now, peer, remoteCall: !!c.route.remote, remoteOn: this.remoteOn(), ref: c.ref, method: c.method });
+    if (s) refuse(s);
+    let periodEnd: number | undefined;
+    if (key.budgetPeriod) {
+      const p = currentPeriod(key.createdAt, key.budgetPeriod, now, assistantOf(this.engine)?.zone() ?? hubZone());
+      periodEnd = p.end;
+      if ((key.periodStart ?? key.createdAt) < p.start) {
+        repo.rollover(key.id, p.start);
+        key = repo.get(key.id) ?? key;
+      }
+    }
+    const b = checkBudget(key, { paid: c.paid, periodEnd });
+    if (b) refuse(b);
+    if (c.paid && !this.priceable(c.ref)) refuse({ status: 403, message: `${c.ref ?? 'this model'} has no price on the hub, so this API key's dollar budget cannot be kept; paid fallback refused` });
+    const before = c.paid ? undefined : this.windowNow(c.limitId, now);
+    const share = key.maxWindowShare !== undefined && !c.paid;
+    // a capped key never runs blind: no window data for this route yet means no call
+    if (share && !before?.resetsAt) refuse({ status: 503, message: 'the hub has no plan window reading for this route yet, so this API key\'s window share cannot be kept; try again after a chat on this plan' });
+    if (before && before.usedPercent >= OWNER_FIRST_PERCENT) refuse({ status: 429, message: `the plan window is ${Math.round(before.usedPercent)}% used; the owner's own chats go first`, until: before.resetsAt });
+    if (share) {
+      const cap = key.maxWindowShare! * 100;
+      if (!repo.takeShareSlot(key.id, before!.resetsAt!, cap, now)) {
+        const row = repo.get(key.id);
+        const full = row && row.shareReset !== undefined && Math.abs(row.shareReset - before!.resetsAt!) < SAME_WINDOW_MS && (row.shareUsed ?? 0) >= cap;
+        refuse(full ? { status: 429, message: `this API key used its ${Math.round(cap)}% of the plan window`, until: before!.resetsAt } : { status: 429, message: 'another call of this API key is in flight; a window share is metered one call at a time', until: now + 1000 });
+      }
+    }
+    if (!repo.takeRequest(key.id)) {
+      if (share) repo.releaseShare(key.id);
+      refuse({ status: 429, message: `this API key used its ${key.maxRequests} requests`, until: periodEnd });
+    }
+    const id = key.id;
+    return {
+      untake: () => {
+        repo.untakeRequest(id);
+        if (share) repo.releaseShare(id);
+      },
+      before,
+      paid: c.paid,
+      share,
+    };
+  }
+
+  /** What this response moved the plan window: added to the key's share of that window. */
+  private countShare(key: GatewayKey, gate: { before?: { usedPercent: number; resetsAt?: number }; share: boolean }, limitId: { id: string; label: string }, res: Response): void {
+    if (!gate.share) return;
+    const repo = this.engine.repos.gatewayKeys;
+    try {
+      const before = gate.before!;
+      const after = planWindow(limitFromHeaders(limitId.id, limitId.label, res.headers, res.status)?.windows ?? []);
+      if (after?.usedPercent === undefined || !after.resetsAt) return;
+      // a new window starts the share at zero; other callers' use in between counts against the key, which errs strict
+      const delta = before.resetsAt && Math.abs(before.resetsAt - after.resetsAt) < SAME_WINDOW_MS ? Math.max(0, after.usedPercent - before.usedPercent) : after.usedPercent;
+      repo.addShare(key.id, after.resetsAt, delta, SAME_WINDOW_MS);
+    } catch {
+      /* metering must never break the relay */
+    } finally {
+      repo.releaseShare(key.id);
+    }
   }
 
   /** LimitState id: the provider's subscription when set, or the Claude subscription for relayed OAuth tokens. */
