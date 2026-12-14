@@ -56,6 +56,11 @@ public enum PendingQueue {
         return q
     }
 
+    /// Steer (web Composer): in a Code session, while a turn runs (not while it waits on you) and the box has something.
+    public static func canSteer(_ s: Session?, ready: Bool) -> Bool {
+        ready && s?.status == .running && s?.isChat == false
+    }
+
     /// The label a waiting message wears.
     public static func pendingWord(_ whenBusy: String, held: Bool = false) -> String {
         held ? stopped : whenBusy == "steer" ? steering : queued
