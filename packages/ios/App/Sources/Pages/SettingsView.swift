@@ -1,0 +1,285 @@
+import ConclaveKit
+import SwiftUI
+
+/// Settings essentials (Android SettingsScreen, web Settings): Account, Defaults (your own, from
+/// /api/me, as members have since 0.4.106), Appearance and About. Cards, not an iOS grouped Form.
+struct SettingsView: View {
+    let hub: HubModel
+    /// Opens a page Settings leads to (Providers, Subscriptions).
+    var open: (SidePage) -> Void = { _ in }
+    @Environment(AppModel.self) private var model
+    @AppStorage("theme") private var theme = "system"
+    @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage(ToolPictures.settingKey) private var toolPictures = true
+    @AppStorage("textSize") private var textSize = "default"
+    @AppStorage("density") private var density = "comfortable"
+    @AppStorage("logos") private var logos = "brand"
+    @State private var name: String?
+    @AppStorage("privacy.lock") private var lock = false
+    @AppStorage("privacy.hide") private var hide = false
+    @AppStorage(DeviceNotices.key) private var notify = false
+    @State private var notifyDenied = false
+    @State private var error: String?
+    @State private var confirmForget = false
+    @State private var setupAgain = false
+    /// Set up later (web SetupLaterGroup): every item and whether it is set up; owner only.
+    @State private var later: [(step: Setup.Step, done: Bool)] = []
+
+    static let sourceURL = "https://github.com/default-cybe/conclave/releases/download/ios-preview/sidestore-source.json"
+    static let releaseURL = URL(string: "https://github.com/default-cybe/conclave/releases/tag/ios-preview")!
+
+    var body: some View {
+        Page(title: "Settings") {
+            CardSection(title: "Account") {
+                CardRow("Signed in as", me.map { "\(account.name), \($0.isMember ? "member" : "owner")" } ?? "…")
+                if let email = me?.email, !email.isEmpty { CardRow("Email", email) }
+                CardRow("Hub", info?.name.isEmpty == false ? info!.name : model.pairing?.hubName ?? "Conclave")
+                CardRow("Address", model.pairing?.addresses.first ?? "", mono: true)
+                CardRow(label: "Sign out", detail: "Signs this device out on the hub and forgets it here. Pair again to come back.") {
+                    Button("Sign out") { confirmForget = true }.buttonStyle(CVButton(look: .quietFault))
+                        .accessibilityIdentifier("sign-out")
+                }
+            }
+            CardSection(title: "Defaults", note: "Your own default, used for new chats. Empty uses the hub's default.") {
+                CardRow(label: "Default model", detail: me?.preferences.defaultModel == nil ? info.map { "Hub default: \(ModelRefs.displayName($0.defaultModel))" } : nil) {
+                    modelMenu
+                }
+                // a member's other defaults are theirs alone (web member-defaults.tsx); the owner's are the hub's
+                if me?.isMember == true { link("More of your defaults", "Agent, computer, small and second opinion models, hidden models, memory", .memberdefaults) }
+            }
+            SignedInSection(hub: hub)
+            if me?.isMember == false {
+                CardSection(title: "This hub") {
+                    link("Remote access", "How phones and computers reach the hub from anywhere", .remote)
+                    link("People", "Members, invites, passwords and which hub keys each may use", .people)
+                    link("Audit log", "Approvals, sign-ins, pairings and changes, by device and session", .audit)
+                    Button { setupAgain = true } label: {
+                        CardRow(label: "Run setup again", detail: "Hub, Connect a model, Make it yours") { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tone.fg3) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(radius: 0))
+                    .accessibilityIdentifier("settings-setup")
+                }
+                if !later.isEmpty { laterSection }
+            }
+            CardSection(title: "Models and plans") {
+                if me?.isMember == false {
+                    link("Providers", "API keys for Anthropic, OpenAI, Z.ai and others", .providers)
+                    link("Subscriptions", "Sign in to a Claude, ChatGPT or Gemini plan instead of a key", .subscriptions)
+                    link("Plan order and limits", "Which plan or key takes a call, and what happens at a limit", .accounts)
+                    link("Gateway keys", "Let CLIs on other machines use the hub's models", .gateway)
+                } else if me?.isMember == true {
+                    // a member's own plans (web member-plans.tsx): the same page, on their own CLIProxyAPI
+                    link("Your plans", "Sign in to your own Claude, ChatGPT or Gemini plan", .subscriptions)
+                }
+                link("Usage fallback", "Which model takes over when one is at its limit on every account", .limitfallback)
+                link("Secrets", "Tokens MCP servers use by name", .secrets)
+            }
+            CardSection(title: "Assistant") {
+                link("What reaches you", "What the assistant tells you on its own, message hours, heartbeat", .assistant)
+                link("Reflect", "Nightly reflection and the learnings waiting for you", .reflect)
+                link("Calendar and mail", "Accounts the assistant reads, and where it may propose", .calmail)
+                link("Meetings", "Speech to text for meetings, and its key", .meetingsettings)
+                link("Maps", "Places and directions: provider, key, home and travel mode", .maps)
+                link("Web search", "The engine WebSearch uses, and its keys", .websearch)
+                link("Connected apps", "Chatbots that reach your memory, and how to add one", .apps)
+                if me?.isMember == false { link("Sites and logins", "What each browser profile is signed in to, and saved logins", .sitelogins) }
+            }
+            // the hub's own settings: a member sees none of them (v0.4.112)
+            if me?.isMember == false { HubSettingsSections(hub: hub) }
+            CardSection(title: "Appearance") {
+                CardRow(label: "Theme") {
+                    Segmented(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: $theme)
+                }
+                CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. The system setting also turns it on.") {
+                    Toggle("", isOn: $reduceMotion).labelsHidden().tint(Tone.signal)
+                }
+                CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
+                    Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
+                }
+                AppearanceRows(textSize: $textSize, density: $density, logos: $logos)
+            }
+            CardSection(title: "Every device") { nameRow }
+            CardSection(title: "Modes", note: "Chat, Assistant and Code are always on. Off hides a mode from the sidebar and menus on every device; what you made in it still opens.") {
+                ForEach(AppearanceWords.modes, id: \.key) { m in
+                    CardRow(label: m.label, detail: m.line) {
+                        Toggle(m.label, isOn: Binding(get: { me?.modeOn(m.key) ?? true }, set: { v in Task { await setMode(m.key, v) } }))
+                            .labelsHidden().tint(Tone.signal)
+                            .accessibilityIdentifier("mode-\(m.key)")
+                    }
+                }
+            }
+            CardSection(title: "This device", note: notifyDenied ? "iOS has notifications off for Conclave. Turn them on in the Settings app, Notifications, Conclave." : nil) {
+                CardRow(label: "Notify on this device", detail: "Approvals, questions and failed turns, while Conclave is open on another chat or page. A free Apple ID cannot get push, so the Inbox keeps the rest.") {
+                    Toggle("Notify on this device", isOn: Binding(get: { notify }, set: { on in
+                        guard on else { notify = false; return }
+                        Task { let ok = await DeviceNotices.shared.requestPermission(); notify = ok; notifyDenied = !ok }
+                    })).labelsHidden().tint(Tone.signal)
+                }
+            }
+            CardSection(title: "Privacy", note: "The hub token is kept in the iOS Keychain on this device only and is never in a backup.") {
+                CardRow(label: "Lock with Face ID", detail: PrivacyCover.canLock ? "Ask for Face ID, Touch ID or the passcode when you come back to the app." : "Set a passcode on this device first.") {
+                    Toggle("Lock with Face ID", isOn: $lock).labelsHidden().tint(Tone.signal).disabled(!PrivacyCover.canLock && !lock)
+                }
+                CardRow(label: "Hide content", detail: "Blank the app in the app switcher.") {
+                    Toggle("Hide content", isOn: $hide).labelsHidden().tint(Tone.signal)
+                }
+            }
+            CardSection(title: "About") {
+                CardRow("App version", AppLogs.version)
+                CardRow("Hub version", info?.version.isEmpty == false ? info!.version : "…")
+                if me?.isMember == false {
+                    link("Hub updates", "The newest release, Update now, and automatic updates", .updates)
+                    link("Backup and restore", "The hub's settings, memory and sessions as one file", .backup)
+                }
+                CardRow(label: "Updates", detail: "SideStore updates the app from the Conclave source.") {
+                    Link("Check for updates", destination: Self.releaseURL).font(.sans(13, .medium)).foregroundStyle(Tone.signal)
+                }
+                CardRow(label: "SideStore source") {
+                    Button {
+                        UIPasteboard.general.string = Self.sourceURL
+                    } label: {
+                        Text("Copy").font(.sans(13, .medium))
+                    }
+                    .buttonStyle(CVButton(look: .outline, height: 28))
+                }
+            }
+            if let error { Text(error).font(.sans(12.5)).foregroundStyle(Tone.fault) }
+        }
+        .task {
+            await hub.loadModels()
+            await hub.loadAccount()
+            await loadLater()
+        }
+        .refreshable { await hub.loadAccount() }
+        .fullScreenCover(isPresented: $setupAgain) { SetupView(hub: hub) { setupAgain = false } }
+        .confirmationDialog("Sign out of this hub?", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+        } message: {
+            Text("The hub stops accepting this device's token and the app forgets the hub. Chats stay on the hub.")
+        }
+    }
+
+    private var me: Me? { hub.me }
+    private var info: HubInfo? { hub.info }
+    private var account: AccountLabel { AccountLabel.of(me, uiName: hub.uiName, hubName: info?.name ?? "") }
+
+    private var modelMenu: some View {
+        let current = me?.preferences.defaultModel
+        return Menu {
+            Button("Hub default") { Task { await set(nil) } }
+            ForEach(hub.models.filter { $0.enabled && $0.configured }, id: \.provider) { g in
+                Section(g.name.isEmpty ? g.provider : g.name) {
+                    ForEach(g.models) { m in
+                        Button { Task { await set(m.ref) } } label: {
+                            if m.ref == current { Label(m.name, systemImage: "checkmark") } else { Text(m.name) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(current.map { ref in hub.models.flatMap(\.models).first { $0.ref == ref }?.name ?? ModelRefs.displayName(ref) } ?? "Hub default")
+                    .font(.sans(13, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Tone.fg3)
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .panel(.clear, radius: Radius.r2, border: Tone.rule2)
+        }
+        .accessibilityIdentifier("default-model")
+    }
+
+    private var laterSection: some View {
+        CardSection(title: "Set up later") {
+            ForEach(later, id: \.step.id) { row in
+                CardRow(label: row.step.name, detail: row.done ? row.step.line + ". Set up." : row.step.line) {
+                    // Defaults and Notifications live on this page
+                    if SetupLater.page(row.step.id) != .settings {
+                        Button(row.done ? "Change" : "Set up") { open(SetupLater.page(row.step.id)) }
+                            .buttonStyle(CVButton(look: .outline, height: 28))
+                            .accessibilityIdentifier("settings-later-" + row.step.id)
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadLater() async {
+        guard me?.isMember == false, let config = try? await hub.client.hubConfig() else { return }
+        let facts = await SetupLater.facts(hub, config)
+        later = Setup.later.map { ($0, Setup.laterDone($0.id, facts, config: config)) }
+    }
+
+    private func link(_ label: String, _ detail: String, _ to: SidePage) -> some View {
+        Button { open(to) } label: {
+            CardRow(label: label, detail: detail) { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Tone.fg3) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(QuietPress(radius: 0))
+        .accessibilityIdentifier("settings-\(to.rawValue)")
+    }
+
+    /// The owner's name is the hub's ui.name (web NameRow); a member's greeting is their display name.
+    @ViewBuilder private var nameRow: some View {
+        if me?.isMember == true {
+            CardRow("Your name", me?.personName ?? "Not set")
+        } else {
+            let saved = hub.uiName ?? ""
+            let text = Binding(get: { name ?? saved }, set: { name = $0 })
+            CardRow(label: "Your name", detail: "The Chat page greets you by it. Leave it empty for no name.") {
+                HStack(spacing: 8) {
+                    TextField("Kai", text: text)
+                        .font(.sans(14)).multilineTextAlignment(.trailing).textContentType(.name)
+                        .frame(maxWidth: 180).onSubmit { Task { await saveName() } }
+                        .accessibilityIdentifier("ui-name")
+                    if let name, name.trimmingCharacters(in: .whitespaces) != saved.trimmingCharacters(in: .whitespaces) {
+                        Button("Save") { Task { await saveName() } }.buttonStyle(CVButton(look: .solid, height: 28))
+                    }
+                }
+            }
+        }
+    }
+
+    private func saveName() async {
+        guard let name else { return }
+        let trimmed = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
+        do {
+            try await hub.client.patchConfig(.object(["ui": .object(["name": .string(trimmed)])]))
+            await hub.loadAccount()
+            self.name = nil
+            error = nil
+        } catch {
+            self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// On screen at once, then on the hub; the account is read back after (web saveModes).
+    private func setMode(_ key: String, _ on: Bool) async {
+        guard var m = me else { return }
+        var modes = ModesPreference(security: m.modeOn("security"), canvas: m.modeOn("canvas"), meetings: m.modeOn("meetings"))
+        switch key {
+        case "security": modes.security = on
+        case "canvas": modes.canvas = on
+        default: modes.meetings = on
+        }
+        m.preferences.modes = modes
+        hub.setMe(m)
+        do {
+            try await hub.client.updateMe(["modes": .object([key: .bool(on)])])
+            error = nil
+        } catch {
+            self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+        if let fresh = try? await hub.client.me() { hub.setMe(fresh) }
+    }
+
+    private func set(_ ref: String?) async {
+        do {
+            try await hub.client.setDefaultModel(ref)
+            hub.setMe(try await hub.client.me())
+            error = nil
+        } catch {
+            self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+}

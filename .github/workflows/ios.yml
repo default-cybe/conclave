@@ -1,0 +1,214 @@
+name: iOS
+
+on:
+  # main, and ios-ci-check: a throwaway branch for a quick compile check (no shots)
+  push:
+    branches: [main, ios-ci-check]
+    paths:
+      - "packages/ios/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+  # the full shot set once a night (schedules run from the default branch's copy of this file)
+  schedule:
+    - cron: "30 9 * * *"
+
+permissions:
+  contents: read
+  # the "Shots:" trailers of a PR's commits
+  pull-requests: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    name: ConclaveKit tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/ios/ConclaveKit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: swift test
+        timeout-minutes: 15
+        run: swift test
+
+  app:
+    name: App on iPad simulator
+    runs-on: macos-15
+    # a full pass (every shot) takes about 90 minutes of shots; a push with a few shots about 15
+    # 255 shot tests by 2026-12-06 (133 took 41 + 23 minutes), so the full pass needs more room
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: packages/ios
+    env:
+      XCODEGEN_VERSION: "2.48.0"
+      XCODEGEN_SHA256: 620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892
+      # a test that hangs fails in minutes instead of eating the job's timeout;
+      # the cap is 300 so a test's own executionTimeAllowance (memorydigest 300) is not clamped
+      TEST_TIMEOUTS: -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 -default-test-execution-time-allowance 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: XcodeGen (pinned, checksum checked)
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          /tmp/xcodegen/bin/xcodegen generate
+          mkdir -p logs shots
+
+      - name: Pick an iPad and an iPhone simulator
+        # run 45836324648 hung here for 55 minutes: simctl list never answered. Each try gets 90 s,
+        # then CoreSimulatorService is restarted and asked again.
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          for try in 1 2 3; do
+            perl -e 'alarm shift; exec @ARGV' 90 xcrun simctl list devices available -j > /tmp/devices.json && break
+            echo "simctl list did not answer (try $try), restarting CoreSimulatorService"
+            killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+            sleep 5
+          done
+          pick() { python3 -c '
+          import json, sys
+          d = json.load(open("/tmp/devices.json"))["devices"]
+          print([x for rt, xs in d.items() if "iOS" in rt for x in xs if x["name"].startswith(sys.argv[1])][-1]["udid"])' "$1"; }
+          ipad=$(pick iPad)
+          phone=$(pick iPhone)
+          echo "SIM=$ipad" >> "$GITHUB_ENV"
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+          python3 -c '
+          import json, sys
+          for rt, xs in json.load(open("/tmp/devices.json"))["devices"].items():
+              for x in xs:
+                  if x["udid"] in sys.argv[1:]: print(rt, x["name"], x["udid"])' "$ipad" "$phone"
+
+      # Which shots: a push or PR takes the keys in its commits' "Shots: a,b" trailers (ScreenshotTests.key:
+      # test name without test/Light/Dark, lowercased), "Shots: all" the full set, none listed only the
+      # chat; a manual or nightly run the full set; ios-ci-check none (a compile check, no shots).
+      - name: Which shots
+        env:
+          EVENT: ${{ github.event_name }}
+          COMMITS: ${{ toJSON(github.event.commits) }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a PR run takes the commits of its latest push, like a push run (a new PR: all of its commits)
+          if [ "$EVENT" = pull_request ]; then
+            if [ -n "$BEFORE" ]; then
+              COMMITS="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq '[.commits[] | {message: .commit.message}]')"
+            else
+              COMMITS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '[.[] | {message: .commit.message}]' | jq -s add)"
+            fi
+            export COMMITS
+          fi
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, os, re
+          if os.environ["GITHUB_REF_NAME"] == "ios-ci-check":
+              print("SHOT_ONLY=none"); raise SystemExit
+          if os.environ["EVENT"] not in ("push", "pull_request"):
+              print("SHOT_ONLY="); raise SystemExit
+          keys = set()
+          for c in json.loads(os.environ.get("COMMITS") or "[]") or []:
+              for m in re.finditer(r"^Shots:\s*(.+)$", c.get("message", ""), re.M):
+                  keys.update(k.strip().lower() for k in m.group(1).split(",") if k.strip())
+          if "all" in keys: print("SHOT_ONLY=")
+          else: print("SHOT_ONLY=" + ",".join(sorted(keys or {"landscape"})))
+          PY
+          grep SHOT_ONLY "$GITHUB_ENV"
+
+      - name: Build and test
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          xcodebuild test -project Conclave.xcodeproj -scheme Conclave \
+            -destination "id=$SIM" -derivedDataPath build -resultBundlePath logs/unit.xcresult $TEST_TIMEOUTS \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/unit.log \
+            | grep -E --line-buffered "error:|Test run with|Test .* failed|Executed|TEST (SUCCEEDED|FAILED)" \
+            || { tail -60 logs/unit.log; exit 1; }
+
+      # ios-ci-check takes no shots, but still compiles the screenshot tests: run 47700400154 failed
+      # on a UITests compile error that the compile check had not built
+      - name: Compile the screenshot tests (ios-ci-check)
+        timeout-minutes: 15
+        if: env.SHOT_ONLY == 'none'
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Conclave.xcodeproj -scheme Screenshots \
+            -destination "id=$SIM" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/uitests-build.log \
+            | grep -E --line-buffered "error:|BUILD (SUCCEEDED|FAILED)|TEST BUILD (SUCCEEDED|FAILED)" \
+            || { tail -60 logs/uitests-build.log; exit 1; }
+
+      # UITests/ScreenshotTests.swift turns the device and writes the PNGs; TEST_RUNNER_ vars reach it.
+      # The connect screen is shot there too: simctl install took 7.5 minutes in run 45871676418.
+      - name: Screenshot connect, sidebar and transcript on iPad (mock hub)
+        id: ipadshots
+        # twelve shots now (picker, top and end of chat added): 10 minutes ran out on the ninth;
+        # library, launch, findings, slash, checkpoints and hub settings added 14 more; the Settings
+        # pages (providers, subscriptions, accounts, people, remote, secrets) 8 more; about 130 by
+        # 2026-11-29, and the full pass 46219346659 ran out at 45 minutes
+        timeout-minutes: 135
+        if: env.SHOT_ONLY != 'none'
+        run: |
+          set -o pipefail
+          TEST_RUNNER_SHOT_ONLY="$SHOT_ONLY" \
+          TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_SHOT_PREFIX=ipad TEST_RUNNER_SHOT_CONNECT=1 \
+          TEST_RUNNER_SHOT_ORIENTATIONS=landscape,portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
+          xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \
+            -destination "id=$SIM" -derivedDataPath build -resultBundlePath logs/shots-ipad.xcresult $TEST_TIMEOUTS \
+            -retry-tests-on-failure -test-iterations 2 \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/shots-ipad.log \
+            | grep -E --line-buffered "error:|Test Case .*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" \
+            || { tail -60 logs/shots-ipad.log; exit 1; }
+
+      - name: Screenshot the transcript on iPhone (mock hub)
+        # 10 minutes ran out after 16 of the light shots in run 46151025703. Both shot steps retry a
+        # failed test once: run 46175806354 failed on "Timed out while acquiring background assertion"
+        # at launch, a simulator flake, not the app. Runs after a failed iPad step too (the job still
+        # fails), so one failing iPad shot does not hide every iPhone shot
+        timeout-minutes: 80
+        # only when the iPad step ran (passed or failed): a failed build or unit test still stops here
+        if: ${{ !cancelled() && env.SHOT_ONLY != 'none' && (steps.ipadshots.outcome == 'success' || steps.ipadshots.outcome == 'failure') }}
+        run: |
+          set -o pipefail
+          # one simulator at a time: booting a second next to the iPad took 15 minutes
+          xcrun simctl shutdown "$SIM" || true
+          TEST_RUNNER_SHOT_ONLY="$SHOT_ONLY" \
+          TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_SHOT_PREFIX=iphone \
+          TEST_RUNNER_SHOT_ORIENTATIONS=portrait TEST_RUNNER_SHOT_APPEARANCES=light,dark \
+          xcodebuild test -project Conclave.xcodeproj -scheme Screenshots \
+            -destination "id=$PHONE" -derivedDataPath build -resultBundlePath logs/shots-iphone.xcresult $TEST_TIMEOUTS \
+            -retry-tests-on-failure -test-iterations 2 \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee logs/shots-iphone.log \
+            | grep -E --line-buffered "error:|Test Case .*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)" \
+            || { tail -60 logs/shots-iphone.log; exit 1; }
+          ls -la shots
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ios-screenshots
+          path: packages/ios/shots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ios-logs
+          path: packages/ios/logs
+          if-no-files-found: ignore

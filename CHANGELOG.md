@@ -9,6 +9,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Added
+
+- Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
+
 ### Fixed
 
 - Window starter: a ChatGPT plan no longer shows "No model to ask. Pick one." when its model list came back empty. An empty list now uses the catalog's cheapest model for the vendor. A plan with none of the cheap kinds (only Codex, Pro or Opus models) uses one of its other chat models. "Pick one" stays only for a plan that lists nothing but image or audio models.
