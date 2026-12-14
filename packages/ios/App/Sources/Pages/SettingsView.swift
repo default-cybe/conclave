@@ -203,11 +203,13 @@ struct SettingsView: View {
     }
 
     private func pictureRow(_ m: Me) -> some View {
-        CardRow(label: "Picture", detail: "People on this hub see it. Any picture works; the app makes it small.") {
+        // PhotosPicker's label closure is Sendable: the word is worked out here, on the main actor
+        let word = busy == "picture" ? "Saving" : m.avatarVersion == nil ? "Upload" : "Change"
+        return CardRow(label: "Picture", detail: "People on this hub see it. Any picture works; the app makes it small.") {
             HStack(spacing: 8) {
                 PersonInitial(name: account.name, size: 32, picture: PeopleControl.picture(hub, m.id, m.avatarVersion))
                 PhotosPicker(selection: $avatarItem, matching: .images) {
-                    Text(busy == "picture" ? "Saving" : m.avatarVersion == nil ? "Upload" : "Change").font(.sans(13, .medium))
+                    Text(word).font(.sans(13, .medium))
                 }
                 .buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil)
                 .accessibilityIdentifier("avatar-pick")
