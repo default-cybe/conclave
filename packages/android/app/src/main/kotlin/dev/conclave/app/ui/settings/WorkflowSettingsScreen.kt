@@ -37,7 +37,6 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.dismissLimitsMigration
 import dev.conclave.client.logic.LimitRow
 import dev.conclave.client.logic.WorkflowLimits
-import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.WorkflowRoutes
 import dev.conclave.client.resetWorkflowRoute
 import dev.conclave.client.undoLimitsMigration
@@ -85,13 +84,13 @@ fun WorkflowSettingsScreen(onBack: () -> Unit) {
         }
     }
     // the hub's config changes elsewhere: read it and the routes again
-    LaunchedEffect(Unit) { hub.events.collect { if (it is EngineEvent.ConfigUpdated) { cfg = runCatching { hub.api { a -> a.config() }.config }.getOrNull(); tick++ } } }
+    LaunchedEffect(Unit) { hub.events.collect { if (WorkflowLimits.rereadsRoutes(it)) { cfg = runCatching { hub.api { a -> a.config() }.config }.getOrNull(); tick++ } } }
 
     Scaffold(topBar = { TopBar("Workflows and subagents", onBack = onBack) }, snackbarHost = { ToastHost(snackbar) }, containerColor = c.bg) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             val k = cfg
             if (k == null) {
-                Note("Loading.")
+                Note(WorkflowLimits.loadNote(null))
                 return@Column
             }
             val r = routes

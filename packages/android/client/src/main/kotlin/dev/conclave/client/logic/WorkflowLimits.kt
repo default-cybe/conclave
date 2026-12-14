@@ -1,6 +1,7 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveJson
+import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.KeepWinnerResult
 import dev.conclave.client.model.RaceArm
@@ -34,6 +35,12 @@ object WorkflowLimits {
 
     /** Model families overflow may use, in the default order. */
     val FAMILIES = listOf("anthropic" to "Claude", "openai" to "GPT", "gemini" to "Gemini", "zai" to "GLM", "deepseek" to "DeepSeek", "moonshot" to "Kimi", "qwen" to "Qwen", "minimax" to "MiniMax")
+
+    /** Settings reads the routes and Hub load again on this event. */
+    fun rereadsRoutes(e: EngineEvent): Boolean = e is EngineEvent.ConfigUpdated
+
+    /** Settings' line while the hub's settings are not in: loading, or why they could not be read. */
+    fun loadNote(error: String?): String = "Loading."
 
     /** "6 waiting on Claude plans, backing off 40 s", one line per route. */
     fun waitStrip(waits: List<RunWait>?): List<String> {

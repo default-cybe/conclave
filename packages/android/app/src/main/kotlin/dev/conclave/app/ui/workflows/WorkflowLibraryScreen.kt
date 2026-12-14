@@ -55,8 +55,6 @@ import dev.conclave.client.logic.Launch
 import dev.conclave.client.logic.LaunchArgs
 import dev.conclave.client.logic.LaunchForm
 import dev.conclave.client.logic.Start
-import dev.conclave.client.model.WorkflowBudget
-import dev.conclave.client.model.StartWorkflowInput
 import dev.conclave.client.model.WorkflowPreset
 import dev.conclave.client.model.WorkflowRun
 import dev.conclave.client.model.WorkflowSummary
@@ -127,14 +125,7 @@ class LibraryViewModel(hub: HubRepository) : HubViewModel(hub) {
         action {
             starting.value = true
             try {
-                val input = StartWorkflowInput(
-                    name = workflow.id,
-                    args = args,
-                    device = place.device,
-                    cwd = place.cwd.trim().ifEmpty { null },
-                    budget = if (place.tokens > 0) WorkflowBudget(tokens = place.tokens) else null,
-                )
-                val run = hub.api { it.startWorkflow(input) }
+                val run = hub.api { it.startWorkflow(Launch.startInput(workflow.id, args, place.device, place.cwd, place.tokens)) }
                 onStarted(run)
             } finally {
                 starting.value = false

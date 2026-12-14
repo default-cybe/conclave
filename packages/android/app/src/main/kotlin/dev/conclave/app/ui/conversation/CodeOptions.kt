@@ -62,6 +62,7 @@ import dev.conclave.client.githubBranches
 import dev.conclave.client.githubConnect
 import dev.conclave.client.githubIssues
 import dev.conclave.client.githubRepos
+import dev.conclave.client.logic.FolderBrowse
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.IssuePick
 import dev.conclave.client.logic.IssueRefs
@@ -318,26 +319,28 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val projects by hub.projects.collectAsStateWithLifecycle()
-    var path by remember { mutableStateOf(Locations.expandTilde(start?.takeIf { it.isNotBlank() } ?: "~", home).ifBlank { home ?: "/" }) }
+    val browse = remember { FolderBrowse(Locations.expandTilde(start?.takeIf { it.isNotBlank() } ?: "~", home).ifBlank { home ?: "/" }) }
+    val at by browse.state.collectAsStateWithLifecycle()
+    val path = at.path
+    val error = at.error
+    val busy = at.busy
     var entries by remember { mutableStateOf<List<FileEntry>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
     var hidden by remember { mutableStateOf(false) }
     // New folder's name while it is being typed; null: the button
     var newName by remember { mutableStateOf<String?>(null) }
     // Add as project's name while it is open; null: not adding
     var adding by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var made by remember { mutableStateOf(0) }
     val project = Panel.projectOf(projects, device, path.trimEnd('/'))
     LaunchedEffect(path, made) {
         entries = null
-        error = null
+        browse.read(null)
         try {
             entries = hub.api { it.browse(device, path) }.filter { it.type == "dir" || it.type == "symlink" }.sortedBy { it.name.lowercase() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = errorText(e)
+            browse.read(errorText(e))
         }
     }
     val up = Locations.parentOf(path)
@@ -349,13 +352,13 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                 val r = hub.api { it.makeFolder(device, path.trimEnd('/') + "/" + name) }
                 if (r.exists) {
                     newName = null
-                    path = r.path.ifBlank { path.trimEnd('/') + "/" + name }
+                    browse.go(r.path.ifBlank { path.trimEnd('/') + "/" + name })
                     made++
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = errorText(e)
+                browse.read(errorText(e))
             }
         }
     }
@@ -365,27 +368,20 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
             onSelect(Locations.tildePath(path, home))
             return
         }
-        busy = true
         scope.launch {
-            try {
-                val p = hub.api { it.addProject(device, path, name) }
+            val picked = browse.addAndSelect({ dir ->
+                val p = hub.api { it.addProject(device, dir, name) }
                 hub.projects.update { list -> list.filterNot { it.id == p.id } + p }
                 Toast.makeText(context, "${p.name} is a project now", Toast.LENGTH_SHORT).show()
-                onSelect(Locations.tildePath(path, home))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = errorText(e)
-            } finally {
-                busy = false
-            }
+            }, ::errorText)
+            if (picked != null) onSelect(Locations.tildePath(picked, home))
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
             Text("Open folder on $deviceName", style = ConclaveType.title, color = c.fg, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { up?.let { path = it } }, enabled = up != null) {
+                IconButton(onClick = { up?.let { browse.go(it) } }, enabled = up != null) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder")
                 }
                 Text(Locations.tildePath(path, home), style = CodeStyle, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -399,7 +395,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                     else -> {
                         val shown = list.filter { hidden || !it.name.startsWith(".") }
                         if (shown.isEmpty()) Text("No folders in here.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                        shown.forEach { e -> ChoiceRow(e.name, selected = false, onClick = { path = e.path.ifBlank { path.trimEnd('/') + "/" + e.name } }) }
+                        shown.forEach { e -> ChoiceRow(e.name, selected = false, onClick = { browse.go(e.path.ifBlank { path.trimEnd('/') + "/" + e.name }) }) }
                     }
                 }
             }
@@ -451,7 +447,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
             }
             Button(
                 onClick = { select() },
-                enabled = error == null && !busy && (name == null || name.isNotBlank()),
+                enabled = browse.canSelect(name),
                 colors = solidButtonColors(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).height(52.dp),
             ) { Text(if (busy) "Adding" else if (name != null) "Add and select" else "Select this folder") }

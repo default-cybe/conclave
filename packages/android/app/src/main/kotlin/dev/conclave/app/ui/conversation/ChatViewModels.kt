@@ -23,7 +23,6 @@ import dev.conclave.client.logic.ChatUnits
 import dev.conclave.client.logic.DraftStore
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.IssuePick
-import dev.conclave.client.logic.IssueRefs
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareIn
 import dev.conclave.client.logic.Start
@@ -44,7 +43,6 @@ import dev.conclave.client.model.Message
 import dev.conclave.client.model.MessageKind
 import dev.conclave.client.model.PermissionMode
 import dev.conclave.client.model.QueuedMessage
-import dev.conclave.client.model.RepoSessionInput
 import dev.conclave.client.model.WorktreeSessionInput
 import dev.conclave.client.model.Role
 import dev.conclave.client.model.SecondOpinionInput
@@ -858,7 +856,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         val files = attachments.value
         val d = code.value
         // an issue picked is the task: it starts with no text too
-        val picked = issue.value?.takeIf { d.repo != null && IssueRefs.sameRepo(it.repo, d.repo) }
+        val picked = Start.issueFor(issue.value, d.repo)
         if ((text.isEmpty() && files.isEmpty() && picked == null) || sending.value) return
         val command = if (files.isEmpty()) Start.commandOf(text, commands) else null
         val priv = privacy.value
@@ -868,8 +866,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         sending.value = true
         viewModelScope.launch {
             try {
-                val later = (files.isNotEmpty() || d.ultra) && (text.isNotEmpty() || files.isNotEmpty())
-                val prompt = if (later || command != null) null else text.ifEmpty { null }
+                val (prompt, later, laterText) = Start.firstSend(text, files.isNotEmpty(), d.ultra, picked != null, command != null)
                 val repo = d.repo
                 val cwd = setup.cwd
                 // "Run in a worktree": only when the folder is in a git repository; otherwise the folder itself
@@ -883,22 +880,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
                     }
                 var s = if (repo != null) {
                     // from GitHub (docs/DESIGN.md 30): a fresh worktree on a new branch, the prompt once it is ready
-                    hub.api {
-                        it.createRepoSession(
-                            RepoSessionInput(
-                                repo = repo,
-                                base = d.base,
-                                device = setup.device,
-                                agent = setup.agent,
-                                model = setup.model,
-                                prompt = prompt,
-                                permissionMode = d.permissionMode,
-                                chat = chat,
-                                incognito = incognito,
-                                issue = picked?.number,
-                            ),
-                        )
-                    }
+                    hub.api { it.createRepoSession(Start.repoInput(repo, d.base, setup, prompt, d.permissionMode, chat, incognito, picked)) }
                 } else if (inWorktree && cwd != null) {
                     hub.api {
                         it.createWorktreeSession(
@@ -935,7 +917,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
                 if (command != null) {
                     runCommand(s.id, command, text)
                 } else if (later) {
-                    hub.api { it.send(s.id, SendInput(text = text, attachments = files.ifEmpty { null })) }
+                    hub.api { it.send(s.id, SendInput(text = laterText, attachments = files.ifEmpty { null })) }
                 }
                 draft.value = ""
                 attachments.value = emptyList()
