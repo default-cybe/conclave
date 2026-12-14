@@ -40,6 +40,8 @@ import type {
   UsageRecord,
 } from '../types';
 import type { ModelInfo } from '../providers/types';
+import type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
+export type { ProviderKeyDto, ProviderKeysUpdate } from '../providers/pooled';
 import type { AgentDef, CommandDef, InstalledPlugin, MarketplaceEntry, SkillDef } from '../extensions/types';
 import type { RoutineInput } from '../scheduler/types';
 import type { AssistantSettingsDto, DayPlan, GoalArea, GoalDetail, GoalEntry, GoalInput, GoalPatch, GoalStatus, GoalSummary, Goal, PrefsPatch, ReflectDto, ReflectNowDto, ReflectPatch, TodayDto } from './assistant';
@@ -642,6 +644,33 @@ export interface GatewayKeyDto {
   createdAt: number;
   lastUsedAt?: number;
   revoked: boolean;
+  /** Model API keys (owner); unset on a plain gateway key. */
+  kind?: 'job' | 'owner';
+  expiresAt?: number;
+  models?: string[];
+  network?: ('loopback' | 'lan' | 'tailscale' | 'any')[];
+  maxRequests?: number;
+  maxTokens?: number;
+  usedRequests?: number;
+  usedTokens?: number;
+  budgetPeriod?: 'day' | 'week' | 'month';
+  periodStart?: number;
+  maxWindowShare?: number;
+  maxUsd?: number;
+  usedUsd?: number;
+  paidFallback?: boolean;
+  paused?: boolean;
+}
+
+/** POST /api/gateway/keys for an owner model API key (SPEC §4). expires: epoch ms or null for never. */
+export interface OwnerKeyInput {
+  name: string;
+  kind: 'owner';
+  expires?: number | null;
+  models?: string[];
+  budget?: { period?: 'day' | 'week' | 'month'; maxRequests?: number; maxTokens?: number; maxWindowShare?: number; maxUsd?: number };
+  paidFallback?: boolean;
+  network?: ('lan' | 'tailscale' | 'any')[];
 }
 
 export interface HubInfo {
@@ -2075,6 +2104,11 @@ export class ConclaveClient {
   /** Ask each account (CLIProxyAPI) and harness for its model list again: the new list, and what could not be asked. */
   refreshModels = () => this.request<{ groups: ModelGroup[]; failed: string[] }>('POST', '/api/models/refresh');
   testProvider = (provider: string) => this.request<{ ok: boolean; detail: string; latencyMs?: number }>('POST', `/api/providers/${provider}/test`);
+  /** The hub's keys for a provider in the order requests use them: label, last 4 characters, state. */
+  providerKeys = (provider: string) => this.request<{ keys: ProviderKeyDto[] }>('GET', `/api/providers/${encodeURIComponent(provider)}/keys`);
+  /** Add, replace or remove a key (PUT), or reorder and relabel (PATCH); the list comes back. */
+  editProviderKeys = (provider: string, u: ProviderKeysUpdate) =>
+    this.request<{ keys: ProviderKeyDto[] }>('key' in u ? 'PUT' : 'PATCH', `/api/providers/${encodeURIComponent(provider)}/keys`, u);
   /** An endpoint's model ids, probed as typed and not saved (Settings > Providers > Custom provider). */
   probeProvider = (p: { type: 'openai' | 'anthropic'; baseUrl: string; apiKey?: string }) => this.request<{ ok: boolean; models: string[]; detail?: string }>('POST', '/api/providers/probe', p);
   /** One tiny real request (1 token) to one model on that endpoint. */
@@ -2714,6 +2748,8 @@ export class ConclaveClient {
   // ----- gateway -----
   gatewayKeys = () => this.request<GatewayKeyDto[]>('GET', '/api/gateway/keys');
   createGatewayKey = (name: string, opts: { device?: string; agent?: string } = {}) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', { name, ...opts });
+  createApiKey = (input: OwnerKeyInput) => this.request<GatewayKeyDto & { key: string }>('POST', '/api/gateway/keys', input);
+  pauseGatewayKey = (id: string, paused: boolean) => this.request<GatewayKeyDto>('PATCH', `/api/gateway/keys/${id}`, { paused });
   revokeGatewayKey = (id: string) => this.request<{ ok: true }>('DELETE', `/api/gateway/keys/${id}`);
 
   // ----- config, secrets, notifications -----

@@ -210,6 +210,10 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // asks CLIProxyAPI and starts each harness that is on, to read its model list
   'POST /api/models/refresh': 'admin',
   'POST /api/providers/:provider/test': 'admin',
+  // the hub's keys for a provider: a member saves their own one key through PUT /api/secrets
+  'GET /api/providers/:provider/keys': 'admin',
+  'PUT /api/providers/:provider/keys': 'admin',
+  'PATCH /api/providers/:provider/keys': 'admin',
   // probe an endpoint the owner typed (Custom provider): owner only, the owner can already point a provider anywhere
   'POST /api/providers/probe': 'admin',
   'POST /api/providers/probe-model': 'admin',
@@ -449,6 +453,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // ----- gateway keys serve the owner's CLIs -----
   'GET /api/gateway/keys': 'admin',
   'POST /api/gateway/keys': 'admin',
+  'PATCH /api/gateway/keys/:id': 'admin',
   'DELETE /api/gateway/keys/:id': 'admin',
 
   // ----- config, secrets, notifications, audit -----

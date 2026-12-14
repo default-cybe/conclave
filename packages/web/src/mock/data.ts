@@ -1175,6 +1175,10 @@ export const gatewayKeys: GatewayKeyDto[] = [
   { id: 'gk1', name: 'arch-desktop claude-code', prefix: 'cgw_7Hq2', device: 'arch-desktop', createdAt: ago(40 * DAY), lastUsedAt: ago(4 * MIN), revoked: false },
   { id: 'gk2', name: 'macbook codex', prefix: 'cgw_kP90', device: 'macbook', createdAt: ago(21 * DAY), lastUsedAt: ago(3 * HOUR), revoked: false },
   { id: 'gk3', name: 'old laptop', prefix: 'cgw_Zz01', createdAt: ago(80 * DAY), lastUsedAt: ago(60 * DAY), revoked: true },
+  // model API keys (owner kind)
+  { id: 'gk4', name: 'notebook-scrape', prefix: 'cgw_nB3x', kind: 'owner', createdAt: ago(6 * HOUR), lastUsedAt: ago(9 * MIN), revoked: false, expiresAt: ago(-18 * HOUR), models: ['cliproxy/personal-claude/claude-opus-5-5'], network: ['tailscale'], maxRequests: 500, usedRequests: 212, usedTokens: 1_840_000, budgetPeriod: 'day' },
+  { id: 'gk5', name: 'n8n', prefix: 'cgw_q81L', kind: 'owner', createdAt: ago(12 * DAY), lastUsedAt: ago(2 * HOUR), revoked: false, network: ['tailscale', 'lan'], maxTokens: 2_000_000, usedTokens: 412_000, usedRequests: 88, budgetPeriod: 'week', maxWindowShare: 0.2, paused: true },
+  { id: 'gk6', name: 'weekend test', prefix: 'cgw_tT77', kind: 'owner', createdAt: ago(9 * DAY), revoked: false, expiresAt: ago(2 * DAY), network: ['tailscale', 'lan'], usedRequests: 14, usedTokens: 52_000 },
 ];
 
 export const audit: AuditEntry[] = [

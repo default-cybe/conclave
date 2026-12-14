@@ -13,6 +13,17 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Find new models in Settings > Subscriptions: every 3 hours and after each CLIProxyAPI update the hub reads each account's model list, compares it with the last one, and tests each new model with one 1-token call (at most 10 per run, never on an unhealthy account). A model that works shows in the picker and you get a notification; defaults never change. For a model CLIProxyAPI cannot route yet, the button checks CLIProxyAPI releases, issues and PRs on GitHub (at most 3 models a run) and offers Update CLIProxyAPI, Add by hand or Wait. A release younger than a day, a new major version, or one while automatic updates are off needs a confirm first. GitHub text is treated as data only.
 
+## [0.4.131] - 2026-12-14
+
+### Added
+
+- Model API keys: make your own `cgw_` keys in Settings, Gateway keys, with an expiry (never, a date or N days), a budget per day, week or month (tokens, requests, a share of a plan window; dollars only with paid fallback on), a model allowlist, a network (Tailscale + LAN by default, Any only with remote access on) and pause. A workflow's `lib.exec(cmd, { modelKey: true })` on the hub gets a short-lived job key for the run's model, redacted from its output and revoked when the run ends. When a plan window is 90% used, your own chats go first.
+- Several API keys per provider (Anthropic, OpenAI, Google, Z.ai, OpenAI-compatible and others). Add, label, reorder and remove them under Settings > Providers, which shows only each key's last 4 characters and its state. A request moves to the next key when one is refused (401), rate limited (429) or out of credit (402), but never after any output was shown. Members keep their own keys. Web search and providers now share one key pool. Android lists them too. A refused key is tried again after an hour, or at once with Try again.
+
+### Changed
+
+- Subscriptions: the hub now decides alone when a signed in plan is usable. A plan whose 5 hour, weekly or monthly limit is full for more than 15 minutes is turned off in CLIProxyAPI and turned back on at its reset, also after a hub crash. Short per-minute limits never turn a plan off. Plans you paused stay paused, also when you pause one while the hub is updating CLIProxyAPI. Short per-minute limits are left to CLIProxyAPI's own retries (waiting up to 90 seconds); the hub no longer clears its cooldowns and tries once more only, after the wait the limit asked for.
+
 ## [0.4.130] - 2026-12-13
 
 - Saved resets: ChatGPT plans show their saved limit resets on Usage and in Settings > Accounts, and Use asks first, warning that a full reset moves the weekly reset date. The hub uses one by itself only when every ChatGPT plan's usage read shows a full window for 2 hours or more, with a notice and an audit line each time; the owner can turn that off ("Use saved ChatGPT resets automatically"). A use with no clear answer is sent again unchanged (same redeem id and reset), so it cannot spend twice. Claude plans get a button to Reset for free in claude.ai Settings > Usage; a failed ChatGPT use offers the ChatGPT usage page.

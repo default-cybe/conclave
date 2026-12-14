@@ -40,6 +40,8 @@ import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { grantsOf } from '../security/grants';
 import { egressEnv } from '../session/egress';
+import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
+import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
 import type { BrowserManager } from '../browser/manager';
 import { outputsDir } from '../files/share';
@@ -1004,16 +1006,22 @@ export class LiveRun {
     return v?.permissionDecision === 'ask' ? (v.reason ?? 'Scope guard') : undefined;
   }
 
-  private async execOn(command: string, opts: { cwd?: string; timeoutMs?: number; worktree?: number }, signal: AbortSignal): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  private async execOn(command: string, opts: { cwd?: string; timeoutMs?: number; worktree?: number; modelKey?: boolean }, signal: AbortSignal): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
     const machine = this.machineFor();
     const timeoutMs = Math.min(Math.max(1000, opts.timeoutMs ?? 10 * 60_000), 60 * 60_000);
     const run = async (cwd: string) => {
       await this.permitExec(command, cwd, signal);
       // a Security mode run's commands (the validator's oracle) go out through the hunt's egress gateway (session/egress.ts)
       const session = this.sessionOf();
-      const env = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      const egress = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      // a job key only for a script that asks for one: lib.exec(cmd, { modelKey: true })
+      const keyEnv = opts.modelKey ? this.jobKeyEnv(machine.id) : undefined;
+      const env = egress || keyEnv ? { ...keyEnv, ...egress } : undefined;
       const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}) });
-      return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut };
+      // an echoed key never reaches the script, the journal or the transcript
+      const secret = keyEnv?.OPENAI_API_KEY;
+      const hide = (s: string) => (secret ? s.split(secret).join('cgw_[redacted]') : s);
+      return { exitCode: r.exitCode, stdout: hide(r.stdout), stderr: hide(r.stderr), timedOut: r.timedOut };
     };
     if (opts.worktree !== undefined) {
       const call = this.calls.get(opts.worktree);
@@ -1027,6 +1035,34 @@ export class LiveRun {
     const abs = opts.cwd ? machine.resolve(opts.cwd, this.row.cwd) : undefined;
     const cwd = abs ? pathFor(abs).normalize(abs) : this.row.cwd;
     return run(cwd);
+  }
+
+  private jobKey?: Record<string, string>;
+
+  /**
+   * A lib.exec script on the hub gets a job key (gateway/jobKeys.ts) for the
+   * run's model, so a script that calls a model (curl, an SDK, opencode run)
+   * goes through the gateway on the run's plan. Minted once per run, revoked
+   * when the run ends. Owner runs on the hub only: a job key is loopback-only.
+   */
+  private jobKeyEnv(machineId: string): Record<string, string> | undefined {
+    if (machineId !== 'local' || this.svc.runAccount(this.row) !== OWNER_ID) return undefined;
+    if (this.jobKey) return this.jobKey;
+    const ref = this.sessionOf()?.model ?? this.engine.config.get().defaultModel;
+    const slash = ref?.indexOf('/') ?? -1;
+    if (!ref || slash < 1) return undefined;
+    const provider = ref.slice(0, slash);
+    const { key, id } = mintJobKey(this.engine.repos, { jobId: this.id, name: `workflow ${this.row.name}`, models: [ref] });
+    this.log(`job key ${id} for ${ref}, revoked when the run ends`);
+    const hub = `http://127.0.0.1:${this.engine.config.get().server.port}`;
+    this.jobKey = {
+      CONCLAVE_MODEL: ref.slice(slash + 1),
+      OPENAI_BASE_URL: `${hub}/gw/p/${provider}/v1`,
+      OPENAI_API_KEY: key,
+      ANTHROPIC_BASE_URL: `${hub}/gw/p/${provider}`,
+      ANTHROPIC_API_KEY: key,
+    };
+    return this.jobKey;
   }
 
   private async fingerprintFor(worktree: number | undefined, cwd: string): Promise<string> {
@@ -1291,14 +1327,15 @@ export class LiveRun {
       },
       checkCitation: (p: unknown) => this.checkCitation((p ?? {}) as Record<string, unknown>),
       exec: (p: unknown) => {
-        const o = (p ?? {}) as { command?: unknown; cwd?: unknown; timeoutMs?: unknown; worktree?: unknown; at?: unknown };
+        const o = (p ?? {}) as { command?: unknown; cwd?: unknown; timeoutMs?: unknown; worktree?: unknown; at?: unknown; modelKey?: unknown };
         const command = typeof o.command === 'string' ? o.command : '';
         if (!command.trim()) throw new Error('lib.exec needs a command');
         this.countCheck();
         const worktree = typeof o.worktree === 'number' ? o.worktree : undefined;
         const cwd = typeof o.cwd === 'string' ? o.cwd : undefined;
+        const modelKey = o.modelKey === true;
         return this.fingerprintFor(worktree, this.row.cwd).then((fp) =>
-          this.hostCall('check', `exec: ${oneLine(command, 80)}`, { command, cwd, worktree, fp }, parentSeq, (signal) => this.execOn(command, { cwd, timeoutMs: typeof o.timeoutMs === 'number' ? o.timeoutMs : undefined, worktree }, signal), readAt(o.at)),
+          this.hostCall('check', `exec: ${oneLine(command, 80)}`, { command, cwd, worktree, fp, ...(modelKey ? { modelKey } : {}) }, parentSeq, (signal) => this.execOn(command, { cwd, timeoutMs: typeof o.timeoutMs === 'number' ? o.timeoutMs : undefined, worktree, modelKey }, signal), readAt(o.at)),
         );
       },
       runCheck: (p: unknown) => {
@@ -1477,6 +1514,8 @@ export class LiveRun {
       }
     } finally {
       if (this.ticker) clearInterval(this.ticker);
+      if (this.jobKey) revokeJobKeys(this.engine.repos, this.id);
+      this.jobKey = undefined;
       this.stopWaitTicker();
       this.routeWaits.clear();
       await this.removeViews().catch(() => {});

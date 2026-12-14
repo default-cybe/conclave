@@ -351,7 +351,8 @@ export async function restoreBackup(host: BackupHost, data: unknown, opts: Resto
   if (restored.agents) await host.reload?.().catch(() => {});
 
   const have = new Set(config.secretNames().providers);
-  const missingKeys = (b.secretNames.providers ?? []).filter((p) => !have.has(p) && !config.hasProviderKey(p));
+  // a provider's second and later keys (<id>#2) are not a provider of their own
+  const missingKeys = (b.secretNames.providers ?? []).filter((p) => !p.includes('#') && !have.has(p) && !config.hasProviderKey(p));
   host.bus?.emit({ type: 'config.updated' });
   // a field the file left out is only worth a mention when this hub has no value for it either
   const user = config.getUser() as Record<string, unknown>;
