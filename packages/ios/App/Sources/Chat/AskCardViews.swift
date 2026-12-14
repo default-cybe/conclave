@@ -2,9 +2,10 @@ import ConclaveKit
 import SwiftUI
 
 /// An approval inline in the chat, as the web's ApprovalCard (components/inbox/ApprovalCard.tsx) and
-/// Android's Cards.kt: a raised card with a rule-2 line, the question in semibold with "waiting" in
-/// amber, what it would run in a sunk box, then Allow once (ink), the wider allow (outline), Deny
-/// (quiet, fault on press) and Always allow (quiet) at the right. An answer draws an ok rule on the left.
+/// Android's Cards.kt: a raised card with a rule-2 line, the question in semibold with "Waiting 2 min"
+/// in amber, what it would run in a sunk box (an edit's change as a diff), the agent's reason quoted,
+/// then Allow once (ink), the wider allow (outline), Deny (quiet, fault on press) and Always allow…
+/// (quiet, after a confirm) at the right. An answer draws an ok rule on the left.
 struct ApprovalCard: View {
     let request: ApprovalRequest
     let viewing: String
@@ -14,31 +15,57 @@ struct ApprovalCard: View {
     @State private var sent: String?
     @State private var denied = false
     @State private var details = false
+    @State private var confirmAlways = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         let phone = Metrics(sizeClass).compact
         let pr = request.tool == AskCards.pullRequest
+        let diff = AskCards.editDiff(request).map { Diffs.parse($0).filter { $0.kind != .meta } }
         CardFrame(from: Asks.fromLine(request, viewing: viewing), landed: sent.map { _ in denied ? Tone.fg3 : Tone.ok }) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(pr ? "Open this pull request?" : "Allow \(request.tool)?")
                     .font(.sans(phone ? 15 : 14, .semibold))
                     .foregroundStyle(Tone.fg)
                 Spacer(minLength: 0)
-                Text(sent ?? "waiting").font(.sans(phone ? 13 : 12)).foregroundStyle(sent == nil ? Tone.warn : Tone.fg3)
-                    .contentTransition(.opacity)
+                Group {
+                    if let sent {
+                        Text(sent).foregroundStyle(Tone.fg3)
+                    } else {
+                        // how long it has waited, counting up (web ApprovalCard waitWords)
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            Text(request.createdAt > 0 ? AskCards.waitWords(Int64(ctx.date.timeIntervalSince1970 * 1000) - request.createdAt) : "Waiting")
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Tone.warn)
+                    }
+                }
+                .font(.sans(phone ? 13 : 12))
+                .contentTransition(.opacity)
             }
-            Text(request.summary.isEmpty ? request.tool : request.summary)
-                .font(pr ? .sans(13.5) : .mono(phone ? 13 : 12.5))
-                .foregroundStyle(Tone.fg)
-                .lineSpacing(3)
-                .lineLimit(details ? nil : 8)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
-                .padding(.top, 12)
+            if let diff, !diff.isEmpty {
+                DiffView(lines: details ? diff : Array(diff.prefix(8))).padding(.top, 12)
+                if !details, diff.count > 8 {
+                    Text("\(diff.count - 8) more lines in Details").font(.sans(12)).foregroundStyle(Tone.fg3).padding(.top, 4)
+                }
+            } else {
+                Text(AskCards.body(request))
+                    .font(pr ? .sans(13.5) : .mono(phone ? 13 : 12.5))
+                    .foregroundStyle(Tone.fg)
+                    .lineSpacing(3)
+                    .lineLimit(details ? nil : 8)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+                    .padding(.top, 12)
+            }
+            if let reason = AskCards.reason(request) {
+                Text("\u{201C}\(reason)\u{201D}")
+                    .font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg2).lineSpacing(2).lineLimit(2)
+                    .padding(.top, 10)
+            }
             if details {
                 if let json = request.input.pretty { CodeBlockView(language: request.tool, text: json).padding(.top, 8) }
                 if let rule = request.suggestedRule, AskCards.wider(request) {
@@ -54,6 +81,12 @@ struct ApprovalCard: View {
             .disabled(sent != nil)
             .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: sent)
         }
+        .alert("Always allow this?", isPresented: $confirmAlways) {
+            Button("Always allow") { give("Always allowed", .allowAlways(rule: request.suggestedRule)) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Conclave saves this rule to the hub's permissions and stops asking when a session matches it.\n\n\(request.suggestedRule ?? "\(request.tool)(*)")\n\nRemove it later in Settings, Permissions.")
+        }
     }
 
     @ViewBuilder private func buttons(_ phone: Bool) -> some View {
@@ -65,8 +98,10 @@ struct ApprovalCard: View {
 
     @ViewBuilder private func trailing(_ phone: Bool) -> some View {
         HStack(spacing: 4) {
-            if AskCards.wider(request), request.suggestedRule != nil {
-                answer("Always allow", "Always allowed", .allowAlways(rule: request.suggestedRule), look: .quiet, height: phone ? 44 : 30)
+            // a standing rule asks first (web ApprovalCard ConfirmDialog)
+            if AskCards.wider(request) {
+                Button("Always allow…") { confirmAlways = true }
+                    .buttonStyle(CVButton(look: .quiet, height: phone ? 44 : 30, size: phone ? 15 : 13))
             }
             Button(details ? "Hide details" : "Details") {
                 withAnimation(Motion.of(Motion.ease, reduce: reduce)) { details.toggle() }
@@ -76,45 +111,54 @@ struct ApprovalCard: View {
     }
 
     private func answer(_ title: String, _ done: String, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat, key: Character? = nil) -> some View {
-        Button(title) {
-            sent = done
-            denied = r.decision == "deny"
-            Task {
-                await onAnswer(r)
-                // still here after a while: the answer did not land, so it can be given again
-                try? await Task.sleep(for: .seconds(4))
-                sent = nil
-            }
-        }
+        Button(title) { give(done, r) }
         .buttonStyle(CVButton(look: look, height: height, size: height > 40 ? 15 : 13))
         // ViewThatFits draws the buttons once, so each key has one owner
         .keyboardShortcut(keys ? key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+    }
+
+    private func give(_ done: String, _ r: ApprovalResponse) {
+        sent = done
+        denied = r.decision == "deny"
+        Task {
+            await onAnswer(r)
+            // still here after a while: the answer did not land, so it can be given again
+            try? await Task.sleep(for: .seconds(4))
+            sent = nil
+        }
     }
 }
 
 /// A question inline in the chat, as the web's QuestionCard: the question in 14 pt semibold, the
 /// options as quiet rows (label 14 medium, description 13 fg-3), a ring or box that fills in signal,
-/// an Other field, Send in ink.
+/// an Other field, Send in ink. Several questions step "1 of 2", one at a time (web QuestionCard):
+/// a single choice answers its step at a tap, a multiple choice or an Other answer with Send.
 struct QuestionCard: View {
     let request: QuestionRequest
     let viewing: String
     let onAnswer: ([String: String]) async -> Void
     @State private var picked: [Int: Set<String>] = [:]
     @State private var other: [Int: String] = [:]
+    @State private var step = 0
+    @State private var answers: [String: String] = [:]
     @State private var sent = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let phone = Metrics(sizeClass).compact
         CardFrame(from: Asks.fromLine(request, viewing: viewing), landed: sent ? Tone.ok : nil) {
-            ForEach(Array(request.questions.enumerated()), id: \.offset) { i, q in
+            if request.questions.indices.contains(step) {
+                let i = step
+                let q = request.questions[i]
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(q.header ?? "Question").font(.sans(phone ? 13 : 12)).foregroundStyle(Tone.fg3)
                         Spacer(minLength: 0)
-                        if i == 0 { Text(sent ? "answered" : "waiting").font(.sans(phone ? 13 : 12)).foregroundStyle(sent ? Tone.fg3 : Tone.warn) }
+                        Text(sent ? "answered" : "waiting").font(.sans(phone ? 13 : 12)).foregroundStyle(sent ? Tone.fg3 : Tone.warn)
                     }
-                    Text(q.question).font(.sans(phone ? 16 : 14, .semibold)).foregroundStyle(Tone.fg).padding(.top, 2)
+                    (Text(q.question).font(.sans(phone ? 16 : 14, .semibold)).foregroundStyle(Tone.fg)
+                        + Text(AskCards.stepWords(i, of: request.questions.count).map { "  " + $0 } ?? "").font(.sans(phone ? 14 : 12)).foregroundStyle(Tone.fg3))
+                        .padding(.top, 2)
                     if q.multiSelect { Text("Pick any").font(.sans(12)).foregroundStyle(Tone.fg3) }
                     VStack(spacing: phone ? 8 : 0) {
                         ForEach(q.options, id: \.label) { o in option(i, q, o, phone) }
@@ -130,18 +174,28 @@ struct QuestionCard: View {
                         .padding(.top, 8)
                 }
                 .padding(.bottom, 8)
+                let value = AskCards.answer(q, picked: picked[i] ?? [], other: other[i] ?? "")
+                Button(sent ? "Sent" : "Send") { if let value { commit(q, value) } }
+                    .buttonStyle(CVButton(look: .solid, height: phone ? 48 : 30, radius: phone ? Radius.tile : Radius.r2, size: phone ? 16 : 13, full: phone))
+                    .disabled(sent || value == nil)
+                    .padding(.top, 4)
             }
-            Button(sent ? "Sent" : "Send") {
-                sent = true
-                Task {
-                    await onAnswer(AskCards.answers(request, picked: picked, other: other))
-                    try? await Task.sleep(for: .seconds(4))
-                    sent = false
-                }
-            }
-            .buttonStyle(CVButton(look: .solid, height: phone ? 48 : 30, radius: phone ? Radius.tile : Radius.r2, size: phone ? 16 : 13, full: phone))
-            .disabled(sent || !AskCards.ready(request, picked: picked, other: other))
-            .padding(.top, 4)
+        }
+    }
+
+    /// A step's answer: the next question, or after the last, every answer goes.
+    private func commit(_ q: Question, _ value: String) {
+        answers[q.question] = value
+        if step < request.questions.count - 1 {
+            withAnimation(.easeOut(duration: 0.15)) { step += 1 }
+            return
+        }
+        sent = true
+        let all = answers
+        Task {
+            await onAnswer(all)
+            try? await Task.sleep(for: .seconds(4))
+            sent = false
         }
     }
 
@@ -149,6 +203,8 @@ struct QuestionCard: View {
         let on = picked[i]?.contains(o.label) == true
         return Button {
             picked[i] = AskCards.tap(picked[i] ?? [], o.label, multi: q.multiSelect)
+            // a single choice answers its step (web QuestionCard commit)
+            if !q.multiSelect { commit(q, o.label) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: q.multiSelect ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))

@@ -626,7 +626,7 @@ enum MockHub {
 
     static let approvals = """
     [{"id":"ap1","sessionId":"s1-sub","rootSessionId":"s1","tool":"Bash","summary":"Run: xcodegen generate","suggestedRule":"Bash(xcodegen:*)",
-      "input":{"command":"xcodegen generate"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
+      "input":{"command":"xcodegen generate","description":"Regenerate the project after the new files"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
     """
 
     static let questions = """

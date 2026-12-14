@@ -71,6 +71,42 @@ public enum FileWords {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
     }
 
+    /// How the media viewer shows a file (web ImageViewer mediaKind, FileView viewerFor).
+    public enum ViewKind: Sendable, Equatable { case image, video, audio, pdf, text, other }
+
+    private static let textTypes = #"^application/([\w.-]+\+)?(json|xml|javascript|x-javascript|typescript|yaml|x-yaml|toml|x-sh|sql)$"#
+    private static let textExts: Set<String> = ["md", "markdown", "mdx", "json", "csv", "tsv", "txt", "log", "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs",
+                                                "swift", "kt", "java", "c", "h", "cpp", "hpp", "cs", "sh", "bash", "zsh", "yml", "yaml", "toml", "xml", "html", "css",
+                                                "scss", "sql", "ini", "conf", "lua", "php", "pl", "r", "dart", "vue", "svelte"]
+
+    public static func viewKind(_ mediaType: String, name: String = "") -> ViewKind {
+        let t = mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        let ext = name.contains(".") ? name.split(separator: ".").last.map { $0.lowercased() } ?? "" : ""
+        if t.hasPrefix("image/") { return .image }
+        if t.hasPrefix("video/") { return .video }
+        if t.hasPrefix("audio/") { return .audio }
+        if t == "application/pdf" || ext == "pdf" { return .pdf }
+        if t.hasPrefix("text/") || t.range(of: textTypes, options: .regularExpression) != nil || textExts.contains(ext) { return .text }
+        return .other
+    }
+
+    /// The viewer bar's second line: "PNG, 14.2 KB, 2 of 5" (web ImageViewer facts).
+    public static func viewerFacts(_ mediaType: String, size: Int64?, name: String = "", index: Int, count: Int) -> String {
+        [facts(mediaType, size: size, name: name), count > 1 ? "\(index + 1) of \(count)" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The Files tab's filter: "all" or a group's raw value (web FilesTab Segmented).
+    public static func filtered(_ files: [SessionFile], _ group: String) -> [(title: String, files: [SessionFile])] {
+        guard let g = FileGroup(rawValue: group) else { return groups(files) }
+        let f = files.filter { $0.group == g }
+        return f.isEmpty ? [] : [("", f)]
+    }
+
+    /// A tile in the grid: pictures and videos (web FilesTab isMedia); the rest are rows.
+    public static func isGridMedia(_ mediaType: String) -> Bool {
+        isPicture(mediaType) || mediaType.lowercased().hasPrefix("video/")
+    }
+
     /// The web Files tab's groups in its order, each named; empty groups are left out.
     public static func groups(_ files: [SessionFile]) -> [(title: String, files: [SessionFile])] {
         let order: [(FileGroup, String)] = [(.generated, "Generated"), (.screenshot, "Screenshots"), (.uploaded, "Uploaded")]

@@ -1,5 +1,6 @@
 import AVKit
 import ConclaveKit
+import PDFKit
 import Photos
 import SwiftUI
 import UIKit
@@ -9,6 +10,14 @@ struct MediaSet: Identifiable {
     let id = UUID()
     let items: [MediaBlock]
     let index: Int
+    /// What the screen knows of an item beyond its bytes: its size and where its message is (the Files pane's).
+    var info: (MediaBlock) -> MediaInfo = { _ in MediaInfo() }
+}
+
+struct MediaInfo {
+    var size: Int64?
+    /// Scrolls the chat to the item's message; the viewer closes first (web ImageViewer Jump to message).
+    var jump: (() -> Void)?
 }
 
 /// Opens the viewer for a tapped picture with the gallery of the screen around it (the chat's
@@ -17,10 +26,11 @@ struct MediaSet: Identifiable {
 final class MediaPresenter {
     var set: MediaSet?
     @ObservationIgnored var gallery: () -> [MediaBlock] = { [] }
+    @ObservationIgnored var info: (MediaBlock) -> MediaInfo = { _ in MediaInfo() }
 
     func open(_ m: MediaBlock) {
         let g = gallery()
-        set = MediaSet(items: g.contains(m) ? g : [m], index: g.firstIndex(of: m) ?? 0)
+        set = MediaSet(items: g.contains(m) ? g : [m], index: g.firstIndex(of: m) ?? 0, info: info)
     }
 }
 
@@ -70,10 +80,11 @@ enum MediaBytes {
     }
 }
 
-/// Full screen pictures, as Android's MediaViewer and the web's ImageViewer: black ground, swipe
-/// between the chat's pictures, pinch or double tap to zoom; the bar on top has close, "2 of 5",
-/// a small download icon (save to Photos) and share. A tap on the picture hides the bar. A video
-/// (video/*) plays with the system's controls under the bar, as Android's VideoPage.
+/// Full screen media, as Android's MediaViewer and the web's ImageViewer: black ground, swipe
+/// between the screen's media, pinch or double tap to zoom; the bar on top has close, the name and
+/// "PNG, 14.2 KB, 2 of 5", a small download icon (save to Photos), Copy picture, share, and More with
+/// Jump to message. A tap on the picture hides the bar. A video or audio file plays with the system's
+/// controls under the bar, a PDF in PDFKit, a text or code file as mono text; any other file says so.
 struct MediaViewer: View {
     let set: MediaSet
     let client: ConclaveClient
@@ -84,6 +95,9 @@ struct MediaViewer: View {
     @State private var videos: [Int: URL] = [:]
     @State private var players: [Int: AVPlayer] = [:]
     @State private var failed: Set<Int> = []
+    @State private var pdfs: [Int: PDFDocument] = [:]
+    /// A text file's first 512 KB, and whether it was cut there.
+    @State private var texts: [Int: (text: String, cut: Bool)] = [:]
     @State private var note: String?
     @State private var shareItem: URL?
     @Environment(\.dismiss) private var dismiss
@@ -103,10 +117,25 @@ struct MediaViewer: View {
                     Group {
                         if let player = players[i] {
                             VideoPlayer(player: player).padding(.top, 56)
+                        } else if let doc = pdfs[i] {
+                            PDFPages(document: doc).padding(.top, 56)
+                        } else if let t = texts[i] {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(t.text).font(.mono(12.5)).foregroundStyle(.white.opacity(0.9)).textSelection(.enabled)
+                                    if t.cut { Text("Showing the first 512.0 KB. Download it for the rest.").font(.sans(12.5)).foregroundStyle(.white.opacity(0.6)) }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                            }
+                            .padding(.top, 56)
+                        } else if Self.kind(m) == .other {
+                            Text("No preview for this type of file. Download it to open it.")
+                                .font(.sans(14)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(32)
                         } else if let img = images[i] {
                             ZoomableImage(image: img) { withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { chrome.toggle() } }
                         } else if failed.contains(i) {
-                            Text("This video cannot be played here. Use Share to open it in another app.")
+                            Text(Self.isPlayable(m) ? "This video cannot be played here. Use Share to open it in another app." : "Could not load \(m.title ?? "this file").")
                                 .font(.sans(14)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).padding(32)
                         } else {
                             ProgressView().tint(.white)
@@ -137,18 +166,30 @@ struct MediaViewer: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 4) {
+        let m = set.items[index]
+        let info = set.info(m)
+        let kind = Self.kind(m)
+        return HStack(spacing: 4) {
             icon("xmark", "Close") { dismiss() }
             Spacer(minLength: 0)
             VStack(spacing: 1) {
-                Text(Self.isVideo(set.items[index]) ? "Video" : "Picture").font(.sans(14, .medium)).foregroundStyle(.white.opacity(0.9))
-                if set.items.count > 1 {
-                    Text("\(index + 1) of \(set.items.count)").font(.sans(12)).monospacedDigit().foregroundStyle(.white.opacity(0.45))
-                }
+                Text(m.title ?? (kind == .video ? "Video" : kind == .audio ? "Audio" : "Picture")).font(.sans(14, .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                Text(FileWords.viewerFacts(m.mediaType, size: info.size, name: m.title ?? "", index: index, count: set.items.count))
+                    .font(.sans(12)).monospacedDigit().foregroundStyle(.white.opacity(0.45)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            icon("arrow.down.to.line", "Save to Photos") { save() }
+            if kind == .image || kind == .video { icon("arrow.down.to.line", "Save to Photos") { save() } }
+            if kind == .image { icon("doc.on.doc", "Copy picture") { copy() } }
             icon("square.and.arrow.up", "Share") { share() }
+            if let jump = info.jump {
+                Menu {
+                    Button("Jump to message") { dismiss(); jump() }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("More")
+            }
         }
         .padding(.horizontal, 8)
         .frame(height: 56)
@@ -166,9 +207,26 @@ struct MediaViewer: View {
     }
 
     static func isVideo(_ m: MediaBlock) -> Bool { m.mediaType.lowercased().hasPrefix("video/") }
+    /// Video or audio: AVKit plays both.
+    static func isPlayable(_ m: MediaBlock) -> Bool { kind(m) == .video || kind(m) == .audio }
+    static func kind(_ m: MediaBlock) -> FileWords.ViewKind { FileWords.viewKind(m.mediaType, name: m.title ?? "") }
 
     private func load(_ i: Int, _ m: MediaBlock) async {
-        if Self.isVideo(m) {
+        switch Self.kind(m) {
+        case .other: return
+        case .pdf, .text:
+            guard pdfs[i] == nil, texts[i] == nil else { return }
+            guard let data = await MediaBytes.load(m, client) else { failed.insert(i); return }
+            if Self.kind(m) == .pdf {
+                if let doc = PDFDocument(data: data) { pdfs[i] = doc } else { failed.insert(i) }
+            } else {
+                let max = 512 * 1024
+                texts[i] = (String(decoding: data.prefix(max), as: UTF8.self), data.count > max)
+            }
+            return
+        default: break
+        }
+        if Self.isPlayable(m) {
             guard players[i] == nil else { return }
             guard let data = await MediaBytes.load(m, client),
                   let url = MediaBytes.file(data, name: m.title ?? "conclave-video", mediaType: m.mediaType) else {
@@ -179,7 +237,8 @@ struct MediaViewer: View {
             players[i] = AVPlayer(url: url)
             return
         }
-        guard images[i] == nil, let data = await MediaBytes.load(m, client) else { return }
+        guard images[i] == nil else { return }
+        guard let data = await MediaBytes.load(m, client) else { failed.insert(i); return }
         // decoded at a size that still zooms sharp, never whole: a phone screenshot is far over this
         let px = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2
         if let cg = await Task.detached(operation: { PictureView.thumbnail(data, maxPixels: min(px, 4096)) }).value {
@@ -212,6 +271,13 @@ struct MediaViewer: View {
         }
     }
 
+    /// The picture on the pasteboard (web copyImage).
+    private func copy() {
+        guard let img = images[index] else { return flash("Could not copy the picture.") }
+        UIPasteboard.general.image = img
+        flash("Copied the picture")
+    }
+
     private func flash(_ s: String) {
         withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { note = s }
         Task {
@@ -223,6 +289,22 @@ struct MediaViewer: View {
 
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+/// A PDF in the viewer, as the web's built-in PDF frame: pages fitted to the width, scrolling down.
+struct PDFPages: UIViewRepresentable {
+    let document: PDFDocument
+
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        v.backgroundColor = .black
+        v.document = document
+        return v
+    }
+
+    func updateUIView(_ v: PDFView, context: Context) { if v.document !== document { v.document = document } }
 }
 
 /// The system share sheet (Save to Files, AirDrop, other apps) for a file.

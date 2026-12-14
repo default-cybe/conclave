@@ -48,8 +48,8 @@ struct FileCard: View {
     }
 }
 
-/// Loads a file's bytes once, then shows it in Quick Look or the share sheet. A video opens in the
-/// media viewer, which plays it with AVKit.
+/// Loads a file's bytes once, then shows it in the media viewer (video, audio, PDF, text, as the web's
+/// file cards), in Quick Look for any other file, or in the share sheet.
 @MainActor @Observable
 final class FileOpener {
     var busy = false
@@ -60,10 +60,10 @@ final class FileOpener {
     private var cached: URL?
 
     func open(_ media: MediaBlock, name: String, client: ConclaveClient) async {
-        if MediaViewer.isVideo(media) {
+        var m = media
+        if m.title == nil { m.title = name }
+        if MediaViewer.kind(m) != .other {
             videoClient = client
-            var m = media
-            if m.title == nil { m.title = name }
             video = MediaSet(items: [m], index: 0)
             return
         }

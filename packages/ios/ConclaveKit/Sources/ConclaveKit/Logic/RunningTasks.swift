@@ -60,4 +60,55 @@ public enum RunningTasks {
         let active = todos.first { $0.status == .inProgress }
         return ("\(done) of \(todos.count)", active.map { $0.activeForm ?? $0.content } ?? "Next step queued", active != nil)
     }
+
+    /// The pet in the line: waiting when a task waits on you, else the pose for what most tasks do
+    /// (web RunningTasks: petState(busiestKind(...)); a workflow counts as "workflow").
+    public static func pet(_ items: [Item]) -> Pets.Pose {
+        if items.contains(where: \.waiting) { return .waiting }
+        return Pets.pose(Pets.busiest(items.map { item -> String? in
+            if case .subagent(let s) = item { return s.agent }
+            return "workflow"
+        }))
+    }
+}
+
+/// The pet's poses and which agent kind does which job (web motion/agentGlyphs.ts, Android motion/Glyphs.kt).
+public enum Pets {
+    public enum Pose: String, Sendable, CaseIterable { case idle, thinking, researching, building, testing, reviewing, waiting, parked, done, failed }
+
+    static let kinds = ["explore", "researcher", "builder", "tester", "reviewer", "debugger", "designer", "verifier", "general-purpose", "workflow", "delegate"]
+    static let alias: [String: String] = [
+        "web-searcher": "researcher", "research": "researcher", "searcher": "researcher", "explorer": "explore",
+        "fact-checker": "verifier", "verify": "verifier", "test": "tester", "review": "reviewer", "code-reviewer": "reviewer",
+        "build": "builder", "coder": "builder", "debug": "debugger", "design": "designer", "synthesizer": "general-purpose",
+    ]
+
+    /// The glyph kind of an agent type ("Explore", "web-searcher"); unknown types are general-purpose.
+    public static func kind(_ agentType: String?) -> String {
+        let t = (agentType ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        return kinds.contains(t) ? t : alias[t] ?? "general-purpose"
+    }
+
+    /// The kind most of the agents are; ties go to the first seen.
+    public static func busiest(_ agentTypes: [String?]) -> String? {
+        var n: [String: Int] = [:]
+        var best: String?
+        for t in agentTypes {
+            let k = kind(t)
+            n[k, default: 0] += 1
+            if best == nil || n[k]! > n[best!]! { best = k }
+        }
+        return best
+    }
+
+    /// The pose for the work a kind does.
+    public static func pose(_ kind: String?) -> Pose {
+        switch kind {
+        case "explore", "researcher": .researching
+        case "builder", "designer", "debugger", "workflow": .building
+        case "tester", "verifier": .testing
+        case "reviewer": .reviewing
+        default: .thinking
+        }
+    }
 }

@@ -1,5 +1,7 @@
+import AVFoundation
 import ConclaveKit
 import SwiftUI
+import UIKit
 
 /// The iPad inspector for the open chat, as the web's right sidebar (ContextPanel): Details (the
 /// session's cards), Files and Tasks behind a segmented switch. A sheet on iPhone.
@@ -17,7 +19,7 @@ struct InspectorView: View {
             Rectangle().fill(Tone.rule).frame(height: 1)
             switch tab {
             case "tasks": TasksPane(sessionId: sessionId, hub: hub)
-            case "files": FilesPane(sessionId: sessionId, client: hub.client)
+            case "files": FilesPane(sessionId: sessionId, hub: hub)
             default: DetailsPane(sessionId: sessionId, hub: hub, openPage: openPage)
             }
         }
@@ -27,37 +29,53 @@ struct InspectorView: View {
     }
 }
 
-/// The web's Files tab (features/chat/FilesTab.tsx): generated, screenshots and uploaded, each
-/// under a 12 pt fg-3 heading; pictures in a 3-column grid of squares, other files as rows with
-/// their icon, name and "size, time". A picture opens the viewer, any other file Quick Look.
+/// The web's Files tab (features/chat/FilesTab.tsx): an All / Generated / Screenshots / Uploaded
+/// switch (a group with no files greyed), then each group under a 12 pt fg-3 heading; pictures and
+/// videos in a 3-column grid of squares, other files as rows with their icon, name and "size, time".
+/// A tap opens the media viewer, whose swipe moves through this list and whose More has Jump to
+/// message; a file it cannot show downloads. It reads the list again as the chat grows.
 struct FilesPane: View {
     let sessionId: String
-    let client: ConclaveClient
+    let hub: HubModel
     @State private var files: [SessionFile]?
     @State private var error: String?
     @State private var viewer = MediaPresenter()
+    @State private var group = "all"
+    private var client: ConclaveClient { hub.client }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let files {
+                    FilterBar(files: files, group: $group)
                     if files.isEmpty {
                         Text("Files shared in this chat, pictures from tools and what you attach show up here.")
                             .font(.sans(12.5)).foregroundStyle(Tone.fg3).padding(.top, 8)
                     }
-                    ForEach(FileWords.groups(files), id: \.title) { g in
+                    ForEach(FileWords.filtered(files, group), id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(g.title).font(.sans(12, .medium)).foregroundStyle(Tone.fg3)
-                            let pics = g.files.filter { FileWords.isPicture($0.mediaType) }
-                            if !pics.isEmpty {
+                            if !g.title.isEmpty { Text(g.title).font(.sans(12, .medium)).foregroundStyle(Tone.fg3) }
+                            let tiles = g.files.filter { FileWords.isGridMedia($0.mediaType) }
+                            if !tiles.isEmpty {
                                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                                    ForEach(pics) { f in
-                                        GeometryReader { geo in PictureView(media: media(f), client: client, square: geo.size.width) }
-                                            .aspectRatio(1, contentMode: .fit)
+                                    ForEach(tiles) { f in
+                                        GeometryReader { geo in
+                                            if FileWords.isPicture(f.mediaType) {
+                                                PictureView(media: media(f), client: client, square: geo.size.width)
+                                            } else {
+                                                VideoThumb(media: media(f), client: client, side: geo.size.width) { viewer.open(media(f)) }
+                                            }
+                                        }
+                                        .aspectRatio(1, contentMode: .fit)
                                     }
                                 }
                             }
-                            ForEach(g.files.filter { !FileWords.isPicture($0.mediaType) }) { f in FileRow(file: f, media: media(f), client: client) }
+                            ForEach(g.files.filter { !FileWords.isGridMedia($0.mediaType) }) { f in
+                                FileRow(file: f, media: media(f), client: client) {
+                                    if FileWords.viewKind(f.mediaType, name: f.name) != .other { viewer.open(media(f)); return true }
+                                    return false
+                                }
+                            }
                         }
                     }
                 } else if let error {
@@ -69,7 +87,8 @@ struct FilesPane: View {
             .padding(14)
         }
         .mediaViewer(viewer, client: client)
-        .task(id: sessionId) { await load() }
+        // read again as the chat's transcript grows (web FilesTab derives it from the messages)
+        .task(id: "\(sessionId)|\(hub.chat(sessionId).transcript.messages.count)") { await load() }
         .refreshable { await load() }
         .accessibilityIdentifier("files-pane")
     }
@@ -79,8 +98,17 @@ struct FilesPane: View {
             let list = try await client.files(sessionId)
             files = list
             error = nil
-            let pics = list.filter { FileWords.isPicture($0.mediaType) }.map { Self.media($0, sessionId) }
-            viewer.gallery = { pics }
+            // the viewer's swipe: what the pane shows, in its order, but files it cannot show
+            let shown = FileWords.groups(list).flatMap { g in g.files.filter { FileWords.isGridMedia($0.mediaType) } + g.files.filter { !FileWords.isGridMedia($0.mediaType) } }
+                .filter { FileWords.viewKind($0.mediaType, name: $0.name) != .other }
+            let items = shown.map { Self.media($0, sessionId) }
+            viewer.gallery = { items }
+            let byMedia = Dictionary(zip(items, shown), uniquingKeysWith: { a, _ in a })
+            let chat = hub.chat(sessionId)
+            viewer.info = { m in
+                guard let f = byMedia[m] else { return MediaInfo() }
+                return MediaInfo(size: f.size, jump: f.messageId.isEmpty ? nil : { chat.focus = f.messageId })
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -96,11 +124,82 @@ struct FilesPane: View {
     }
 }
 
+/// The Files tab's switch: All, then each group, one with no files greyed out (web FilesTab Segmented).
+private struct FilterBar: View {
+    let files: [SessionFile]
+    @Binding var group: String
+
+    var body: some View {
+        let opts: [(String, String)] = [("all", "All"), (FileGroup.generated.rawValue, "Generated"), (FileGroup.screenshot.rawValue, "Screenshots"), (FileGroup.uploaded.rawValue, "Uploaded")]
+        HStack(spacing: 2) {
+            ForEach(opts, id: \.0) { value, label in
+                let empty = value != "all" && !files.contains { $0.group.rawValue == value }
+                Button(label) { group = value }
+                    .font(.sans(12, group == value ? .medium : .regular))
+                    .foregroundStyle(group == value ? Tone.fg : Tone.fg3)
+                    .frame(maxWidth: .infinity, minHeight: 26)
+                    .background(group == value ? Tone.raise : .clear, in: RoundedRectangle(cornerRadius: Radius.r1, style: .continuous))
+                    .buttonStyle(.plain)
+                    .disabled(empty)
+                    .opacity(empty ? 0.45 : 1)
+                    .accessibilityAddTraits(group == value ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+        .accessibilityIdentifier("files-filter")
+    }
+}
+
+/// A video in the Files grid: its first frame (AVAssetImageGenerator) with a play mark; a tap opens the viewer.
+private struct VideoThumb: View {
+    let media: MediaBlock
+    let client: ConclaveClient
+    let side: CGFloat
+    let open: () -> Void
+    @State private var frame: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Button(action: open) {
+            ZStack {
+                Tone.sunk
+                if let frame {
+                    Image(uiImage: frame).resizable().scaledToFill()
+                } else if failed {
+                    Text("Not loaded").font(.sans(11.5)).foregroundStyle(Tone.fg3)
+                } else {
+                    Image(systemName: "film").font(.system(size: 16)).foregroundStyle(Tone.fg4)
+                }
+                Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(.white)
+                    .padding(7).background(.black.opacity(0.5), in: Circle())
+            }
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.r1, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open \(media.title ?? "video")")
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard frame == nil, let data = await MediaBytes.load(media, client),
+              let url = MediaBytes.file(data, name: media.title ?? "conclave-video", mediaType: media.mediaType) else { failed = true; return }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 480, height: 480)
+        if let cg = try? await gen.image(at: .zero).image { frame = UIImage(cgImage: cg) } else { failed = true }
+    }
+}
+
 /// A file row of the Files tab: 44 pt, its icon, the name in 13 pt and "size, time" in 12 pt fg-3.
 private struct FileRow: View {
     let file: SessionFile
     let media: MediaBlock
     let client: ConclaveClient
+    /// Opens it in the pane's viewer; false when the viewer cannot show it, and it downloads.
+    var view: () -> Bool = { false }
     @State private var opener = FileOpener()
 
     var body: some View {
@@ -124,7 +223,7 @@ private struct FileRow: View {
         .padding(.horizontal, 6)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-        .onTapGesture { Task { await opener.open(media, name: file.name, client: client) } }
+        .onTapGesture { if !view() { Task { await opener.download(media, name: file.name, client: client) } } }
         .fileOpener(opener)
     }
 }

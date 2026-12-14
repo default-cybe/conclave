@@ -146,6 +146,17 @@ struct ChatView: View {
         }
         // a sent message scrolls into view
         .onChange(of: chat.outgoing != nil) { _, now in if now { withAnimation { position.scrollTo(edge: .bottom) } } }
+        // the Files pane's Jump to message, while this chat is open (web FilesTab revealInTranscript)
+        .onChange(of: chat.focus) { _, id in
+            guard let id, chat.loaded else { return }
+            chat.focus = nil
+            Task {
+                if await chat.loadUntil(id) {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    withAnimation { position.scrollTo(id: id, anchor: .center) }
+                }
+            }
+        }
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
