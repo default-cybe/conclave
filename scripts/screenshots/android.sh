@@ -293,6 +293,18 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the Edit step's sheet: the diff with line numbers and colours; a tap on a number opens a comment box,
+  # Add comment puts it in the tray above the message box (#475). The lowest redirect.ts is the Edit step
+  if await_text redirect.ts 15 tap && sleep 3 && shot "diff-$t.png" && await_text "Comment on line*" 10 tap && sleep 1 \
+    && await_text "Comment on line*" 10 tap && adb shell input text "Keep%sthe%sslash%scheck" && sleep 1 \
+    && await_text "Add comment" 10 tap && sleep 1; then
+    # the first Back may only hide the keyboard; a second one closes the sheet
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+    dump && find_text "Comments on the diff" >/dev/null || { adb shell input keyevent KEYCODE_BACK; sleep 2; }
+    await_text "Comments on the diff" 15 && shot "comment-tray-$t.png" || true
+  fi
+  # a Security mode finding as its card (#482)
+  open_link "conclave://session/$(field sessions.hunt)" && await_text "Login sends users to any site" 20 && sleep 2 && shot "finding-$t.png" || true
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do
