@@ -288,6 +288,13 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
+  # one line under the box. The density override makes the 1440px screen that many dp wide
+  for dp in 360 390; do
+    adb shell wm density $((1440 * 160 / dp)) && sleep 3
+    open_link "conclave://session/$(field sessions.conclaveHub)" && sleep 3 && shot "quiet-row-${dp}dp-$t.png"
+  done
+  adb shell wm density reset && sleep 3
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"

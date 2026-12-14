@@ -4,26 +4,44 @@ import dev.conclave.client.logic.QuietRowFit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** When the composer's quiet row splits in two (logic/QuietRowFit.kt). */
+/** How far the composer's quiet row compacts to stay on one line (logic/QuietRowFit.kt). */
 class QuietRowFitTest {
+    // The owner's row in dp, one width per level: Bypass, "conclave · conclave (hub)", "budget 97% +2",
+    // "Opus 5.5 High", Options, ring; then Options as an icon, "97%", "conclave", the red shield.
+    private val owner = listOf(627, 591, 519, 406, 372)
+
+    // the room the row gets: the screen less the composer's 12dp sides and 4dp start
+    private fun room(screen: Int) = screen - 28
+
     @Test
-    fun oneLineWhenBothFit() {
-        assertEquals(1, QuietRowFit.lines(left = 200, right = 500, width = 800))
+    fun phone360TruncatesTheModel() {
+        assertEquals(QuietRowFit.MODEL_SHORT, QuietRowFit.level(owner, room(360)))
+    }
+
+    @Test
+    fun phone390() {
+        assertEquals(QuietRowFit.MODEL_SHORT, QuietRowFit.level(owner, room(390)))
+        // a few dp less (another font): the red shield is enough, the model keeps its words
+        assertEquals(QuietRowFit.BYPASS_ICON, QuietRowFit.level(owner.map { it - 12 }, room(390)))
+    }
+
+    @Test
+    fun tablet600ShortensOnlyOptionsAndLimits() {
+        assertEquals(QuietRowFit.LIMITS_SHORT, QuietRowFit.level(owner, room(600)))
+    }
+
+    @Test
+    fun fullWordsWhenTheyFit() {
+        assertEquals(QuietRowFit.FULL, QuietRowFit.level(owner, 800))
         // exactly full still fits
-        assertEquals(1, QuietRowFit.lines(left = 300, right = 500, width = 800))
-        assertEquals(1, QuietRowFit.lines(left = 0, right = 900, width = 800))
+        assertEquals(QuietRowFit.FULL, QuietRowFit.level(owner, 627))
+        assertEquals(QuietRowFit.OPTIONS_ICON, QuietRowFit.level(owner, 626))
     }
 
     @Test
-    fun twoLinesOnAPhone() {
-        // Bypass + "conclave · conclave (hub)" beside limits + model + Options on a 360dp phone
-        assertEquals(2, QuietRowFit.lines(left = 330, right = 340, width = 336))
-        assertEquals(2, QuietRowFit.lines(left = 1, right = 800, width = 800))
-    }
-
-    @Test
-    fun emptyLeftNeverSplits() {
-        // a chat with no permission chip: the right side alone, as before
-        assertEquals(1, QuietRowFit.lines(left = 0, right = 2000, width = 360))
+    fun theOrderNeverSkipsALevel() {
+        assertEquals(QuietRowFit.PLACE_SHORT, QuietRowFit.level(owner, 406))
+        assertEquals(QuietRowFit.BYPASS_ICON, QuietRowFit.level(owner, 405))
+        assertEquals(QuietRowFit.MODEL_SHORT, QuietRowFit.level(emptyList(), 360))
     }
 }

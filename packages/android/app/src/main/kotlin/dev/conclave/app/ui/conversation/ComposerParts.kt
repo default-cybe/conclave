@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +44,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,8 +62,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -144,35 +149,44 @@ fun folderLabel(cwd: String?): String = when {
     else -> Paths.folderName(cwd)
 }
 
+/** The folder chip's words, "conclave · MacBook"; compact ([QuietRowFit.PLACE_SHORT]) leaves out the hub when [place] is set. */
+fun placeWords(place: String?, device: String?, deviceId: String?, level: Int): String =
+    if (place != null && level >= QuietRowFit.PLACE_SHORT && deviceId == Start.HUB) place else listOfNotNull(place, device).joinToString(" · ")
+
 // ---------------------------------------------------------------------------
 // The quiet row
 // ---------------------------------------------------------------------------
 
+/** How far the quiet row's chips compact (QuietRowFit levels); FULL outside a QuietRow. */
+val LocalQuietLevel = compositionLocalOf { QuietRowFit.FULL }
+
 /**
- * The row under the box: [left] (permission mode, folder, device) and [right] (limits, model, Options, ring)
- * on one line when both fit, else [left] on a line of its own above [right] (QuietRowFit), so a phone
- * never squeezes the folder and device out of view. [left] still scrolls if it is wider than the screen.
+ * The row under the box, always one line: [left] (permission mode, folder, device) and [right] (limits,
+ * model, Options, ring). The row is measured at each QuietRowFit level and shown at the first that fits;
+ * past them the model chip truncates (it reads [LocalQuietLevel]). [left] still scrolls if it is wider.
  */
 @Composable
 fun QuietRow(left: (@Composable RowScope.() -> Unit)?, right: @Composable RowScope.() -> Unit, modifier: Modifier = Modifier) {
-    Layout(
-        contents = listOf(
-            { Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (left != null) left() } },
-            { Row(verticalAlignment = Alignment.CenterVertically, content = right) },
-        ),
-        modifier = modifier.fillMaxWidth(),
-    ) { (l, r), c ->
+    SubcomposeLayout(modifier.fillMaxWidth()) { c ->
         val width = c.maxWidth
         val loose = c.copy(minWidth = 0, minHeight = 0)
-        val rp = r.first().measure(loose)
-        val one = QuietRowFit.lines(l.first().maxIntrinsicWidth(c.maxHeight), rp.width, width) == 1
-        val lp = l.first().measure(loose.copy(maxWidth = if (one) (width - rp.width).coerceAtLeast(0) else width))
-        val min = 40.dp.roundToPx()
-        val top = maxOf(min, lp.height, if (one) rp.height else 0)
-        val bottom = if (one) 0 else maxOf(min, rp.height)
-        layout(width, top + bottom) {
-            lp.place(0, (top - lp.height) / 2)
-            rp.place(width - rp.width, if (one) (top - rp.height) / 2 else top + (bottom - rp.height) / 2)
+        val parts = { level: Int ->
+            subcompose(level) {
+                CompositionLocalProvider(LocalQuietLevel provides level) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (left != null) left() }
+                    Row(verticalAlignment = Alignment.CenterVertically, content = right)
+                }
+            }
+        }
+        val widths = (0 until QuietRowFit.MEASURED).map { level -> parts(level).sumOf { it.maxIntrinsicWidth(c.maxHeight) } }
+        val (l, r) = parts(QuietRowFit.level(widths, width))
+        // the right side gets what the left leaves, never less than its floor (the model's 96dp)
+        val rp = r.measure(loose.copy(maxWidth = maxOf(width - l.maxIntrinsicWidth(c.maxHeight), r.minIntrinsicWidth(c.maxHeight)).coerceIn(0, width)))
+        val lp = l.measure(loose.copy(maxWidth = (width - rp.width).coerceAtLeast(0)))
+        val h = maxOf(40.dp.roundToPx(), lp.height, rp.height)
+        layout(width, h) {
+            lp.place(0, (h - lp.height) / 2)
+            rp.place(width - rp.width, (h - rp.height) / 2)
         }
     }
 }
@@ -220,11 +234,36 @@ fun QuietChip(
     }
 }
 
+/** A chip of the quiet row as an icon on a narrow phone: 40dp to touch, [label] for TalkBack, red on a red tint with [danger]. */
+@Composable
+private fun QuietIcon(icon: ImageVector, label: String, enabled: Boolean, danger: Boolean = false, strong: Boolean = false, onClick: () -> Unit) {
+    val c = Conclave.colors
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(32.dp).then(if (danger) Modifier.background(c.fault.copy(alpha = 0.14f), RoundedCornerShape(10.dp)) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = if (danger) c.fault else if (strong) c.fg2 else c.fg3)
+        }
+    }
+}
+
 /** The permission mode at the left of the quiet row; a tap lists the four with a line each. Bypass is a red chip. */
 @Composable
 fun PermissionChip(value: PermissionMode, onChange: (PermissionMode) -> Unit, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
-    QuietChip(permissionLabel(value), onClickLabel = "Permissions, ${permissionLabel(value)}", onClick = { open = true }, enabled = enabled, danger = value == PermissionMode.BYPASS)
+    if (value == PermissionMode.BYPASS && LocalQuietLevel.current >= QuietRowFit.BYPASS_ICON) {
+        QuietIcon(Icons.Outlined.Shield, "Permission: Bypass", enabled, danger = true) { open = true }
+    } else {
+        QuietChip(permissionLabel(value), onClickLabel = "Permissions, ${permissionLabel(value)}", onClick = { open = true }, enabled = enabled, danger = value == PermissionMode.BYPASS)
+    }
     if (open) {
         OptionsSheet("Permissions", onDismiss = { open = false }) {
             PermissionMode.entries.forEach { p ->
@@ -459,14 +498,18 @@ fun OptionsChip(style: StyleOption? = null, agent: AgentOption? = null, memory: 
         open = false
         fold = null
     }
-    QuietChip(
-        SessionModes.optionsWords(changes),
-        onClickLabel = "Options, " + changes.ifEmpty { listOf("all at their defaults") }.joinToString(", "),
-        onClick = { open = true },
-        enabled = enabled,
-        strong = changes.isNotEmpty(),
-        maxWidth = 120.dp,
-    )
+    if (LocalQuietLevel.current >= QuietRowFit.OPTIONS_ICON) {
+        QuietIcon(Icons.Outlined.Tune, "Options", enabled, strong = changes.isNotEmpty()) { open = true }
+    } else {
+        QuietChip(
+            SessionModes.optionsWords(changes),
+            onClickLabel = "Options, " + changes.ifEmpty { listOf("all at their defaults") }.joinToString(", "),
+            onClick = { open = true },
+            enabled = enabled,
+            strong = changes.isNotEmpty(),
+            maxWidth = 120.dp,
+        )
+    }
     if (!open) return
     OptionsSheet("Options", onDismiss = close) {
         // a heading per part, with a rule over it after the first

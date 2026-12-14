@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldDecorator
@@ -87,6 +88,7 @@ import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.ModelRefs
+import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
@@ -334,6 +336,8 @@ fun ChatComposer(
             left = m.left,
             right = {
                 PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
+                // the last step to one line: the model takes what is left, never under 96dp
+                val short = LocalQuietLevel.current >= QuietRowFit.MODEL_SHORT
                 QuietChip(
                     Effort.words(m.model, m.effortValue, m.effort, m.follow),
                     onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
@@ -343,6 +347,7 @@ fun ChatComposer(
                     // room for Options beside it on a narrow phone
                     maxWidth = if (m.options != null) 160.dp else 200.dp,
                     marked = m.sameModel,
+                    modifier = if (short) Modifier.weight(1f, fill = false).widthIn(min = 96.dp) else Modifier,
                 )
                 m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
                 val use = m.context
@@ -434,8 +439,10 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
     val shown = families.mapNotNull { f -> Limits.familyTightest(f, limits)?.let { f to it } }
     if (shown.isEmpty()) return
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    val chips = if (wide) shown else listOf(shown.maxBy { it.second.used })
-    val more = shown.size - chips.size
+    // compact on a narrow row: the bars and "97%" only, the rest is in the sheet
+    val short = LocalQuietLevel.current >= QuietRowFit.LIMITS_SHORT
+    val chips = if (wide && !short) shown else listOf(shown.maxBy { it.second.used })
+    val more = if (short) 0 else shown.size - chips.size
     val about = shown.joinToString(", ") { (f, t) -> "${f.name} ${Limits.chipWords(t)} used" }
     Row(
         Modifier
@@ -456,7 +463,7 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
             }
             TickGauge(t.used, null, 6, limitColor(t.used, warn = warn), Modifier.width(18.dp).height(8.dp))
             Spacer(Modifier.width(4.dp))
-            Text(Limits.chipWords(t), style = ConclaveType.meta, color = ink, maxLines = 1)
+            Text(if (short) "${t.used}%" else Limits.chipWords(t), style = ConclaveType.meta, color = ink, maxLines = 1)
         }
         if (more > 0) Text(" +$more", style = ConclaveType.meta, color = c.fg3, maxLines = 1)
     }
