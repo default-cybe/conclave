@@ -222,47 +222,35 @@ public enum Slash {
         return out
     }
 
-    // MARK: The composer's current flat menu (until it moves onto `items`)
+    // MARK: Send (web Composer send and runBuiltin)
 
-    /// Web BUILTINS' /btw: the hub answers it apart from the transcript, so it is not in /api/commands.
-    public static let btw = CommandDef(name: "btw", description: "Ask a side question; the running turn never sees it", argumentHint: "<question>", source: "builtin", chat: true)
-    static let top = ["btw", "compact", "cost", "init", "export", "clear"]
-
-    /// /btw first, the hub's built-ins (a chat: only those that fit it), custom ones, then skills.
-    public static func available(_ commands: [CommandDef], chat: Bool, skills: [SkillInfo] = [], agent: AgentDef? = nil) -> [CommandDef] {
-        var seen: Set<String> = ["btw"]
-        var out = [btw]
-        for c in commands where !seen.contains(c.name) && (!chat || c.source != "builtin" || c.chat) {
-            seen.insert(c.name)
-            out.append(c)
-        }
-        guard hasSkills(agent) else { return out }
-        for k in skills.sorted(by: { $0.name < $1.name }) where !seen.contains(k.name) {
-            seen.insert(k.name)
-            out.append(CommandDef(name: k.name, description: k.description, argumentHint: "[args]", source: "skill", chat: true))
-        }
-        return out
+    /// What Send does with the box's words.
+    public enum Route: Sendable, Equatable {
+        /// An ordinary message (or one with files: a command never takes files).
+        case message
+        /// Kept in the box with this line: a side question takes words only.
+        case refuse(String)
+        /// /btw: asked aside, never the turn or the queue; empty puts "/btw " back.
+        case btw(String)
+        case export
+        /// The app runs it: its sheet, /new, /rewind, /agents name.
+        case app(name: String, arg: String)
+        /// The hub runs the line: its built-ins, a skill or a custom command.
+        case hub
     }
 
-    public static func hasSkills(_ agent: AgentDef?) -> Bool { agent?.disallowedTools?.contains("Skill") != true }
+    public static let btwFilesWords = "Ask aside takes words only. Remove the files, or send them as a message."
 
-    public static func matches(_ text: String, _ commands: [CommandDef], max: Int = 8) -> [CommandDef] {
-        guard let q = query(text)?.lowercased() else { return [] }
-        if q.isEmpty {
-            let first = top.compactMap { n in commands.first { $0.name == n } }
-            let skills = commands.filter { $0.source == "skill" }
-            let rest = commands.filter { !top.contains($0.name) && $0.source != "skill" }
-            return Array((first + skills + rest).prefix(max))
-        }
-        let starts = commands.filter { $0.name.lowercased().hasPrefix(q) }
-        let contains = commands.filter { !$0.name.lowercased().hasPrefix(q) && $0.name.lowercased().contains(q) }
-        return Array((starts + contains).prefix(max))
-    }
-
-    /// The command a message is, when it names one offered (not a skill); else nil.
-    public static func commandOf(_ text: String, _ commands: [CommandDef]) -> String? {
-        guard let c = command(text), commands.contains(where: { $0.name == c.name && $0.source != "skill" }) else { return nil }
-        return c.name
+    /// /btw is always a side question, also before the list has loaded; a command with files is a message.
+    public static func route(_ text: String, files: Int, items: [SlashItem]) -> Route {
+        guard let c = command(text) else { return .message }
+        if c.name.lowercased() == "btw" { return files > 0 ? .refuse(btwFilesWords) : .btw(c.arg) }
+        guard files == 0, let it = find(items, c.name) else { return .message }
+        guard it.section == .commands else { return .hub }
+        if it.name == "export" { return .export }
+        // /model and /handoff with a model switch on the hub; bare, a command with a sheet opens it
+        if hubRuns.contains(it.name), it.sheet == nil || !c.arg.isEmpty { return .hub }
+        return .app(name: it.name, arg: c.arg)
     }
 
     /// The name typed so far while the box holds "/" and one word; nil otherwise.
@@ -323,10 +311,14 @@ public enum Slash {
         return !base.isEmpty && path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
     }
 
-    /// The text with the "@query" at the end replaced by the file (a folder keeps a "/" to go on).
-    public static func insertFile(_ text: String, _ entry: FileEntry, cwd: String?) -> String {
-        guard let at = text.lastIndex(of: "@") else { return text }
-        return text[...at] + relPath(entry.path, cwd: cwd) + (entry.type == "dir" ? "/" : " ")
+    /// The "@query" before the caret replaced by the file (a folder keeps a "/" to go on); the words after
+    /// the caret stay. `caret` is in characters, nil for the end; the new caret is right after the path.
+    public static func insertFile(_ text: String, _ entry: FileEntry, cwd: String?, caret: Int? = nil) -> (text: String, caret: Int) {
+        let cut = text.index(text.startIndex, offsetBy: min(max(caret ?? text.count, 0), text.count))
+        let before = text[..<cut], after = text[cut...]
+        guard let at = before.lastIndex(of: "@") else { return (text, before.count) }
+        let head = String(before[...at]) + relPath(entry.path, cwd: cwd) + (entry.type == "dir" ? "/" : " ")
+        return (head + after, head.count)
     }
 }
 

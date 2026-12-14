@@ -131,7 +131,7 @@ struct ChatView: View {
                 // Security mode: the lane and a live scope grant
                 if let session, session.chat?.security == true { SecurityChips(hub: hub, session: session) }
                 CommentTray(chat: chat, busy: busy)
-                ComposerView(chat: chat, hub: hub)
+                ComposerView(chat: chat, hub: hub, children: children, open: { opened?($0) })
             }
                 .frame(maxWidth: 720)
                 // the transcript's margins, so the composer lines up with the cards

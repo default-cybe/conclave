@@ -524,11 +524,11 @@ final class ScreenshotTests: XCTestCase {
     }
     /// The composer's Options on a coding session: working style, permissions, memory, Same model, Security.
     @MainActor func testComposerOptionsLight() throws {
-        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Ask before edits") }
+        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Agent") }
     }
     /// The row chips under the box: permissions, folder and device, the plan's limits; the near-limit line above it.
     @MainActor func testComposerChipsDark() throws {
-        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer"]) { $0.buttons["permission-chip"] }
+        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer"]) { $0.buttons["folder-chip"] }
     }
     /// Code's "+": Design direction, its sheet with the six directions.
     @MainActor func testDesignDirectionLight() throws {

@@ -348,7 +348,7 @@ final class HubModel {
     func askOnce(_ id: String, _ model: String) async {
         switchStep = nil
         do {
-            try await client.secondOpinion(id, reviewer: model)
+            try await client.secondOpinion(id, reviewer: model, includeTranscript: true)
             chat(id).notice = "Asked \(ModelRefs.displayName(model)) once."
         } catch {
             self.error = error.localizedDescription

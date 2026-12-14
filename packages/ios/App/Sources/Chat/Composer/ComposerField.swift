@@ -19,6 +19,9 @@ struct ComposerField: UIViewRepresentable {
     var onEditLast: (() -> Void)? = nil
     /// A change puts the cursor in the box (ChatModel.focusBox).
     var focusTick = 0
+    /// The caret, in characters: the field reports it; a new `caretTick` moves the field's caret to it.
+    @Binding var caret: Int
+    var caretTick = 0
     private static let maxHeight: CGFloat = 200
 
     func makeUIView(context: Context) -> Field {
@@ -46,7 +49,21 @@ struct ComposerField: UIViewRepresentable {
             v.font = f
             v.placeholder.font = f
         }
-        if v.text != text { v.text = text }
+        if v.text != text {
+            v.text = text
+            // set from outside (a pick, a recall): UIKit puts the caret at the end and does not say so
+            if v.caretTick == caretTick {
+                let end = text.count, bind = $caret
+                DispatchQueue.main.async { if bind.wrappedValue != end { bind.wrappedValue = end } }
+            }
+        }
+        if v.caretTick != caretTick {
+            v.caretTick = caretTick
+            let at = min(max(caret, 0), text.count)
+            // UITextView counts UTF-16 units; the binding counts characters
+            let units = text.utf16.distance(from: text.startIndex, to: text.index(text.startIndex, offsetBy: at))
+            if let p = v.position(from: v.beginningOfDocument, offset: units) { v.selectedTextRange = v.textRange(from: p, to: p) }
+        }
         v.placeholder.text = placeholder
         v.placeholder.isHidden = !text.isEmpty
         v.onSend = onSend
@@ -68,15 +85,28 @@ struct ComposerField: UIViewRepresentable {
         return CGSize(width: width, height: min(fit, Self.maxHeight))
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, caret: $caret) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         let text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        let caret: Binding<Int>
+        init(text: Binding<String>, caret: Binding<Int>) { self.text = text; self.caret = caret }
         func textViewDidChange(_ v: UITextView) {
             text.wrappedValue = v.text
             (v as? Field)?.placeholder.isHidden = !v.text.isEmpty
             v.invalidateIntrinsicContentSize()
+            report(v)
+        }
+        func textViewDidChangeSelection(_ v: UITextView) { report(v) }
+
+        /// The caret's place in characters, for the "@" token before it (web Composer caret).
+        private func report(_ v: UITextView) {
+            guard let r = v.selectedTextRange else { return }
+            let units = v.offset(from: v.beginningOfDocument, to: r.start)
+            let s = v.text ?? ""
+            guard let i = s.utf16.index(s.startIndex, offsetBy: units, limitedBy: s.endIndex) else { return }
+            let at = s.distance(from: s.startIndex, to: i)
+            if caret.wrappedValue != at { caret.wrappedValue = at }
         }
     }
 
@@ -88,6 +118,7 @@ struct ComposerField: UIViewRepresentable {
         var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
         var onEditLast: (() -> Void)?
         var focusTick = 0
+        var caretTick = 0
         let placeholder = UILabel()
 
         override init(frame: CGRect, textContainer: NSTextContainer?) {

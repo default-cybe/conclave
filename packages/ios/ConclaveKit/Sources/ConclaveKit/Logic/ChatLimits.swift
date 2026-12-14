@@ -151,6 +151,33 @@ public enum ChatLimits {
         }
     }
 
+    private static let working: Set<SessionStatus> = [.running, .waitingApproval, .waitingInput, .waitingReset, .paused]
+
+    /// A chat's families (web useChatFamilies): its model (else its agent's or the hub's default), the models
+    /// of the agents it started that still work, and the first usage fallback model when no other plan
+    /// serves the chat's model.
+    public static func families(_ session: Session, children: [Session], defaultModel: String?, fallback: [String], _ s: AccountsStatus) -> [Family] {
+        let main = session.model.isEmpty ? (defaultModel ?? "") : session.model
+        guard !main.isEmpty else { return [] }
+        let kids = children.filter { $0.parentId == session.id && working.contains($0.status) }.map(\.model)
+        var fams = families([main] + kids, s)
+        let chatHasNext = fams.contains { f in f.uses.contains { $0.role == .main } && f.uses.contains { $0.role == .next } }
+        guard !chatHasNext, let fb = fallback.first, let v = vendor(fb, s), let a = account(fb, s) else { return fams }
+        let use = Use(account: a, model: bare(fb), role: .next)
+        if let i = fams.firstIndex(where: { $0.vendor == v }) {
+            if !fams[i].uses.contains(where: { $0.account.id == a.id }) { fams[i] = Family(vendor: v, name: fams[i].name, uses: fams[i].uses + [use]) }
+        } else {
+            fams.append(Family(vendor: v, name: a.vendorName.isEmpty ? v : a.vendorName, uses: [use]))
+        }
+        return fams
+    }
+
+    /// The owner's usage fallback list (config models.limitFallback, web limitFallbackRoute): its models when on.
+    public static func usageFallback(_ config: JSONValue?) -> [String] {
+        guard let lf = config?["models"]?["limitFallback"], lf["enabled"]?.bool == true else { return [] }
+        return (lf["models"]?.array ?? []).compactMap(\.string).filter { $0.contains("/") }
+    }
+
     /// An account's windows: the live limit state the hub keeps for it, else what /api/accounts read.
     static func windows(_ a: PlanAccount, _ limits: [LimitState]) -> [LimitWindow] {
         limits.first { $0.account == a.id }?.windows ?? a.windows

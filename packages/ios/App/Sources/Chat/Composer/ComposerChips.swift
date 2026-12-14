@@ -13,7 +13,10 @@ final class PlanWatch {
     static var dismissed: Set<String> = []
 
     func run(_ client: ConclaveClient) async {
-        if status == nil { status = try? await client.accounts() }
+        if status == nil {
+            status = try? await client.accounts()
+            fallback = ChatLimits.usageFallback(try? await client.hubConfig())
+        }
         while !Task.isCancelled {
             if let l = try? await client.limits() { limits = l }
             now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -21,9 +24,12 @@ final class PlanWatch {
         }
     }
 
-    func families(_ model: String) -> [ChatLimits.Family] {
-        guard let status, !model.isEmpty else { return [] }
-        return ChatLimits.families([model], status)
+    /// The owner's usage fallback models (config models.limitFallback), read with the accounts.
+    var fallback: [String] = []
+
+    func families(_ s: Session, children: [Session], defaultModel: String?) -> [ChatLimits.Family] {
+        guard let status else { return [] }
+        return ChatLimits.families(s, children: children, defaultModel: defaultModel, fallback: fallback, status)
     }
 }
 
@@ -31,11 +37,13 @@ final class PlanWatch {
 struct LimitHeadsUpLine: View {
     let watch: PlanWatch
     let session: Session
+    var children: [Session] = []
+    var defaultModel: String?
     let switchModel: () -> Void
     @State private var gone = 0
 
     var body: some View {
-        let h = ChatLimits.headsUp(watch.families(session.model), watch.limits, now: watch.now)
+        let h = ChatLimits.headsUp(watch.families(session, children: children, defaultModel: defaultModel), watch.limits, now: watch.now)
         if let h, gone >= 0, session.status != .waitingReset, !PlanWatch.dismissed.contains(h.key) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(h.text).font(.sans(12)).foregroundStyle(Tone.warn).frame(maxWidth: .infinity, alignment: .leading)
@@ -59,10 +67,12 @@ struct LimitHeadsUpLine: View {
 struct PlanChip: View {
     let watch: PlanWatch
     let session: Session
+    var children: [Session] = []
+    var defaultModel: String?
     @State private var open = false
 
     var body: some View {
-        let shown = watch.families(session.model).compactMap { f in ChatLimits.tightest(f, watch.limits).map { (f, $0) } }
+        let shown = watch.families(session, children: children, defaultModel: defaultModel).compactMap { f in ChatLimits.tightest(f, watch.limits).map { (f, $0) } }
         if !shown.isEmpty {
             Button { open = true } label: {
                 HStack(spacing: 10) {
@@ -245,6 +255,8 @@ private struct ModeSetupPanel: View {
     let hub: HubModel
     let session: Session
     @State private var cfg: JSONObject = [:]
+    /// Compares with the last setup sent, not the session, which lags while a PATCH is on its way.
+    @State private var saver: DraftSaver<JSONObject>?
 
     var body: some View {
         ScrollView {
@@ -258,7 +270,10 @@ private struct ModeSetupPanel: View {
             .padding(14)
         }
         .background(Tone.raise)
-        .onAppear { cfg = SessionModes.setup(session.mode, session.modeConfig) }
+        .onAppear {
+            cfg = SessionModes.setup(session.mode, session.modeConfig)
+            if saver == nil { saver = DraftSaver(cfg) }
+        }
         // typed text saves when the panel closes
         .onDisappear { save() }
     }
@@ -266,9 +281,9 @@ private struct ModeSetupPanel: View {
     private var rows: [ModelPicks.Row] { ModelPicks.groups(hub.models).flatMap(\.rows).filter { !$0.harness } }
 
     private func save() {
-        guard !cfg.isEmpty, cfg != SessionModes.setup(session.mode, session.modeConfig) else { return }
-        let p = SessionModes.setupPatch(session.mode, cfg, session.modeConfig)
-        Task { await hub.update(session.id, p) }
+        guard !cfg.isEmpty, let saver else { return }
+        let id = session.id, mode = session.mode, base = session.modeConfig, hub = hub
+        saver.save(cfg) { v in await hub.update(id, SessionModes.setupPatch(mode, v, base)) }
     }
 
     private func set(_ key: String, _ v: JSONValue?, now: Bool = true) {

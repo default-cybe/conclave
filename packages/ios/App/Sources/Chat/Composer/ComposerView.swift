@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 struct ComposerView: View {
     @Bindable var chat: ChatModel
     let hub: HubModel
+    /// The agents this chat started (ChatView reads them): their plans show in the limits chip.
+    var children: [Session] = []
+    /// Opens another session: /new and /resume.
+    var open: (String) -> Void = { _ in }
     @State private var photos: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showFiles = false
@@ -39,7 +43,7 @@ struct ComposerView: View {
         // Steer, as on the web: a Code session's running turn takes the words at its next step; Cmd+Return is Steer then
         let steers = !guest && !talk && PendingQueue.canSteer(session, ready: chat.canSend)
         VStack(alignment: .leading, spacing: 8) {
-            if let session, !guest { LimitHeadsUpLine(watch: plans, session: session) { chat.openModel += 1 } }
+            if let session, !guest { LimitHeadsUpLine(watch: plans, session: session, children: children, defaultModel: defaultModel) { chat.openModel += 1 } }
             BtwCards(chat: chat)
             QueueRows(chat: chat)
             if let lost = chat.lostFile {
@@ -57,13 +61,18 @@ struct ComposerView: View {
                         .buttonStyle(CVButton(look: .quiet, height: 26)).accessibilityLabel("Close")
                 }
             }
-            let slash = Slash.matches(chat.draft, chat.commands)
-            if !slash.isEmpty { SlashMenu(matches: slash) { chat.draft = "/" + $0.name + " " } }
-            // "@" lists files on the session's device (web Composer); a chat has none
-            else if let session, !session.isChat, let q = Slash.atQuery(chat.draft) {
-                FileMentionMenu(hub: hub, session: session, query: q) { chat.draft = Slash.insertFile(chat.draft, $0, cwd: session.cwd) }
-            }
             let phone = Metrics(sizeClass).compact
+            let slash = chat.slashShown(phone: phone)
+            if !slash.isEmpty { SlashMenu(items: slash) { pick($0, busy: busy) } }
+            // "@" lists files on the session's device (web Composer): the token before the caret; a chat has none
+            else if let session, !session.isChat, let q = Slash.atQuery(chat.draft, caret: min(chat.caret, chat.draft.count)) {
+                FileMentionMenu(hub: hub, session: session, query: q) {
+                    let r = Slash.insertFile(chat.draft, $0, cwd: session.cwd, caret: min(chat.caret, chat.draft.count))
+                    chat.draft = r.text
+                    chat.caret = r.caret
+                    chat.caretTick += 1
+                }
+            }
             // web desktop: radius 5, rule-2 line, sunk; phone (PhoneBox, Android): radius 24 on surface-2, a line only in light
             let radius = phone ? Radius.box : Radius.r2
             let line = dropping ? Tone.signal : phone ? (scheme == .light ? Tone.rule : Color.clear) : Tone.rule2
@@ -78,7 +87,9 @@ struct ComposerView: View {
                     recallTakes: { [chat] up, edge in chat.recallTakes(up: up, edge: edge) },
                     onRecall: { [chat] up, edge in chat.recallMove(up: up, edge: edge) },
                     onEditLast: guest ? nil : { [chat] in chat.editLast += 1 },
-                    focusTick: chat.focusBox
+                    focusTick: chat.focusBox,
+                    caret: $chat.caret,
+                    caretTick: chat.caretTick
                 )
                 .padding(.horizontal, phone ? 16 : 14)
                 .padding(.top, 12)
@@ -154,7 +165,7 @@ struct ComposerView: View {
                     ModeSetupChip(hub: hub, session: session)
                     if !session.isChat { FolderChip(hub: hub, chat: chat, session: session) }
                     Spacer(minLength: 0)
-                    PlanChip(watch: plans, session: session)
+                    PlanChip(watch: plans, session: session, children: children, defaultModel: defaultModel)
                 }
                 .padding(.horizontal, 2)
             }
@@ -165,9 +176,16 @@ struct ComposerView: View {
             }
             return true
         }
-        .task(id: chat.sessionId) {
+        .task(id: "\(chat.sessionId)|\(session?.agent ?? "")|\(session?.mode.rawValue ?? "")") {
             let agent = hub.agents.first { $0.name == session?.agent }
-            await chat.loadCommands(chat: session?.isChat ?? false, agent: agent)
+            await chat.loadCommands(session, agent: agent)
+        }
+        // the "more" row holds until the box leaves "/"
+        .onChange(of: chat.draft) { if Slash.query(chat.draft) == nil { chat.allCommands = false } }
+        .onChange(of: chat.appCommand) { _, c in
+            guard let c else { return }
+            chat.appCommand = nil
+            runApp(c.name, c.arg, busy: busy)
         }
         // CI screenshots: `-openContext` opens the context panel once the composer is laid out, so the
         // panel has its picture on both devices apart from the tap shots
@@ -184,6 +202,14 @@ struct ComposerView: View {
         .onDisappear { voice.stop() }
         .sheet(isPresented: $design) {
             if let session { DesignSheet(hub: hub, chat: chat, session: session) }
+        }
+        .sheet(item: $chat.sheet) { s in
+            if let session {
+                SlashSheetView(sheet: s, hub: hub, chat: chat, session: session, open: open) { it in
+                    chat.sheet = nil
+                    pick(it, busy: busy)
+                }
+            }
         }
         .sheet(item: Binding(get: { chat.exported.map(ExportedText.init(text:)) }, set: { chat.exported = $0?.text })) { e in
             ShareSheet(items: [e.text]).presentationDetents([.medium, .large])
@@ -204,6 +230,50 @@ struct ComposerView: View {
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { add([$0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "photo.jpg") }].compactMap { $0 }) }
                 .ignoresSafeArea()
+        }
+    }
+
+    /// The model the session runs on when it names none: its agent's, else the hub's default.
+    private var defaultModel: String? {
+        let a = hub.agents.first { $0.name == session?.agent }?.model
+        return a ?? hub.info.flatMap { $0.defaultModel.isEmpty ? nil : $0.defaultModel }
+    }
+
+    /// A "/" item picked in the menu or in /help (web pickSlash).
+    private func pick(_ it: SlashItem, busy: Bool) {
+        switch Slash.pickAction(it) {
+        case .more: chat.allCommands = true
+        case .fill: chat.draft = "/" + it.name + " "; chat.focusBox += 1
+        case .sheet: chat.draft = ""; runApp(it.name, "", busy: busy)
+        case .run:
+            chat.draft = "/" + it.name
+            Task { await chat.send(busy: busy) }
+        }
+    }
+
+    /// What the app does for a command (web runBuiltin): its sheet, /new, /rewind, /agents name.
+    private func runApp(_ name: String, _ arg: String, busy: Bool) {
+        guard let session else { return }
+        switch name {
+        case "agents" where !arg.isEmpty:
+            Task { if let e = await hub.place(session.id, SessionPlacePatch(agent: arg)) { chat.sendError = e } }
+        case "new":
+            Task {
+                do {
+                    let s = try await hub.client.createSession(CreateSessionInput(agent: session.agent, model: session.model, cwd: session.isChat ? nil : session.cwd, device: session.isChat ? nil : session.device, kind: session.kind))
+                    hub.apply(.sessionCreated(s))
+                    open(s.id)
+                } catch { chat.sendError = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+            }
+        case "rewind": Task { await chat.rewindLast(busy: busy) }
+        default:
+            switch Slash.find(chat.items, name)?.sheet {
+            case .context?: contextOpen = true
+            case .design?: design = true
+            case .model?: chat.openModel += 1
+            case let s?: chat.sheet = s
+            case nil: break
+            }
         }
     }
 
@@ -342,34 +412,45 @@ private struct FileChips: View {
     }
 }
 
-/// The "/" menu over the box (Android SlashMenu): each command with its argument hint and line; a tap
-/// puts "/name " in the box, and Send runs it on the hub.
+/// The "/" menu over the box (web SlashMenu): Commands, Skills and Custom with headings, the "more" row
+/// for the rest of the commands. A tap opens a sheet, fills "/name " for its arguments, or runs it.
 private struct SlashMenu: View {
-    let matches: [CommandDef]
-    let pick: (CommandDef) -> Void
+    let items: [SlashItem]
+    let pick: (SlashItem) -> Void
 
     var body: some View {
+        let groups = Slash.sections(items)
         ScrollView {
-            VStack(spacing: 0) {
-                ForEach(matches) { c in
-                    Button { pick(c) } label: {
-                        HStack(spacing: 10) {
-                            (Text("/" + c.name).foregroundStyle(Tone.fg) + Text(c.argumentHint.map { " " + $0 } ?? "").foregroundStyle(Tone.fg3))
-                                .font(.mono(13.5)).lineLimit(1).layoutPriority(1)
-                            if let d = c.description { Text(d).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(1) }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(groups, id: \.section) { g in
+                    if groups.count > 1 {
+                        Text(g.section.words).font(.sans(11.5, .medium)).foregroundStyle(Tone.fg3)
+                            .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
                     }
-                    .buttonStyle(QuietPress(radius: 0))
-                    .accessibilityLabel("Use /\(c.name)")
+                    ForEach(g.items) { c in
+                        Button { pick(c) } label: {
+                            HStack(spacing: 10) {
+                                if let n = c.more {
+                                    Text("\(n) more commands").font(.sans(13.5)).foregroundStyle(Tone.fg2).lineLimit(1).layoutPriority(1)
+                                } else {
+                                    (Text("/" + c.name).foregroundStyle(Tone.fg) + Text(c.arg.map { " " + $0 } ?? "").foregroundStyle(Tone.fg3))
+                                        .font(.mono(13.5)).lineLimit(1).layoutPriority(1)
+                                }
+                                Text(c.description).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(QuietPress(radius: 0))
+                        .accessibilityLabel(c.more != nil ? "Show all commands" : "Use /\(c.name)")
+                    }
                 }
             }
             .padding(.vertical, 4)
         }
         // a set height, rows times 44 up to about five: fixedSize sized it to every row and the
         // menu ran past the header with the keyboard up
-        .frame(height: min(CGFloat(matches.count) * 44 + 8, 228))
+        .frame(height: min(CGFloat(items.count) * 44 + 8, 228))
         .panel(Tone.raise, radius: Radius.r3, border: Tone.rule2)
         .accessibilityIdentifier("slash-menu")
     }

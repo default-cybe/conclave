@@ -124,8 +124,10 @@ extension ConclaveClient {
     /// One answer from `reviewer` on the conversation, without switching (Ask once).
     /// `includeDiff`: the menu's Second opinion also sends the session's changes (web ChatView SessionMenu).
     /// `messageId`: a reply's Ask another model reviews that reply (web TurnActions).
-    public func secondOpinion(_ id: String, reviewer: String, includeDiff: Bool = false, messageId: String? = nil) async throws {
-        var body: JSONObject = ["reviewer": .string(reviewer), "includeTranscript": .bool(true)]
+    /// `includeTranscript`: only Ask once sends the conversation; else the hub's default holds (off for Code, core review.ts).
+    public func secondOpinion(_ id: String, reviewer: String, includeDiff: Bool = false, messageId: String? = nil, includeTranscript: Bool = false) async throws {
+        var body: JSONObject = ["reviewer": .string(reviewer)]
+        if includeTranscript { body["includeTranscript"] = .bool(true) }
         if includeDiff { body["includeDiff"] = .bool(true) }
         if let messageId { body["messageId"] = .string(messageId) }
         try await sendUnit("POST", ["api", "sessions", id, "second-opinion"], JSONValue.object(body))
