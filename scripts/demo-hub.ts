@@ -879,6 +879,8 @@ async function runHub(root: string): Promise<void> {
   github.addRepo('fernway', 'portal', { description: 'The Fernway customer portal', files: { 'README.md': '# portal\n\nThe Fernway customer portal.\n', 'src/config.ts': 'export const SESSION_TIMEOUT_MINUTES = 15;\n', 'package.json': '{ "name": "portal", "private": true }\n' } });
   github.addRepo('fernway', 'design-system', { private: true, description: 'Tokens and components' });
   github.addRepo('sam-rivera', 'dotfiles', { description: 'My shell and editor setup' });
+  // an open issue for Start from > Issue in the Code place sheet
+  github.addIssue('fernway/portal', { number: 7, title: 'Sessions time out after 15 minutes', body: 'Support asks for 30.', labels: ['bug'], author: 'alice-k' });
   // the owner's git identity, as on any machine they commit from
   writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Sam Rivera\n\temail = sam@example.com\n[commit]\n\tgpgsign = false\n');
   const token = opts.token || `demo-${randomBytes(18).toString('base64url')}`;

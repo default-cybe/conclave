@@ -287,6 +287,14 @@ for t in light dark; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
+  # Settings, Workflows and subagents (owner, #510): speed, overflow, hub load and the runaway guards
+  scroll_tap "Workflows and subagents" && sleep 3 && shot "workflow-settings-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  # Workflows > Run a workflow: the launch form with Device, Folder and Budget (#509). A fresh Settings, scrolled to the top
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  { await_text Menu 30 && panel Sam && await_text Workflows 15 tap && await_text "Run a workflow" 20 tap \
+    && await_text review-login-fix 20 tap && await_text Budget 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
@@ -337,6 +345,20 @@ for t in light dark; do
   shot "home-empty-$t.png"
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
   await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
+  # the Code place sheet from "+" (#506): Search folders…, then Browse… with Show hidden and New folder
+  if await_text "Add files and more" 10 tap && await_text "A folder" 10 tap && await_text "Search folders…" 15 tap; then
+    adb shell input text con && sleep 3 && shot "folder-search-$t.png"
+    # the keyboard goes first, then the rows
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    { scroll_tap "Browse…" && await_text "Show hidden" 15 && sleep 2 && shot "folder-browse-$t.png"; } || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
+  # a repository's open issues under Start from (#505); the issue picked shows as "Add a note for #7"
+  { await_text "Add files and more" 10 tap && await_text "A GitHub repository" 10 tap && await_text fernway/portal 20 tap \
+    && scroll_tap "Sessions time out*" && sleep 2 && shot "code-issue-$t.png"; } || true
+  adb shell input keyevent KEYCODE_BACK && sleep 1
+  dump && find_text "Add a note for #7" >/dev/null && shot "code-issue-composer-$t.png" || true
   await_text Chat 10 tap || true
 done
 theme light
