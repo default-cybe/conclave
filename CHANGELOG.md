@@ -15,6 +15,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- The chip row under the message box stays on one line on a phone (Android and the web phone layout). When the full words do not fit, it compacts in order: Options becomes an icon, the limits chip shows only its bars and percent ("97%"), the folder chip leaves out the hub ("conclave"), Bypass becomes a red shield (read as "Permission: Bypass"), and last the model chip truncates. Every chip stays visible and opens its picker. The iPad row was already one line.
 - Editing a message in a Code session (and Retry, Rewind or Restore) now drops that message and everything after it from the open transcript as soon as the hub confirms the rewind. Before, the old message and its reply stayed on screen next to the edited one until a reload (web and desktop app; Android and iPad already reloaded the transcript).
 
 ## [0.4.134] - 2026-12-14
