@@ -294,7 +294,7 @@ for t in light dark; do
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
   { await_text Menu 30 && panel Sam && await_text Workflows 15 tap && await_text "Run a workflow" 20 tap \
-    && await_text review-changes 20 tap && await_text Budget 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
+    && await_text review-changes 20 tap && await_text Device 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
