@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,7 +108,8 @@ class PaletteTest {
         val scope = CoroutineScope(Job() + StandardTestDispatcher(testScheduler))
         val errors = mutableListOf<Throwable>()
         val job = Commands.launch(scope, { errors += it }) { delay(1_000) }
-        advanceUntilIdle()
+        // started and waiting in delay; advanceUntilIdle would let the delay finish first
+        runCurrent()
         job.cancel()
         advanceUntilIdle()
         assertTrue(job.isCancelled)
