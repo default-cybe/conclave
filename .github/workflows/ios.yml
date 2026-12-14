@@ -1,12 +1,14 @@
 name: iOS
 
 on:
+  # main, and ios-ci-check: a throwaway branch for a quick compile check (no shots)
   push:
-    branches: ["**"]
+    branches: [main, ios-ci-check]
     paths:
       - "packages/ios/**"
       - ".github/workflows/ios.yml"
   pull_request:
+    branches: [main]
     paths:
       - "packages/ios/**"
       - ".github/workflows/ios.yml"
@@ -17,6 +19,8 @@ on:
 
 permissions:
   contents: read
+  # the "Shots:" trailers of a PR's commits
+  pull-requests: read
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -92,19 +96,32 @@ jobs:
               for x in xs:
                   if x["udid"] in sys.argv[1:]: print(rt, x["name"], x["udid"])' "$ipad" "$phone"
 
-      # Which shots: a push takes the keys in its commits' "Shots: a,b" trailers (ScreenshotTests.key:
+      # Which shots: a push or PR takes the keys in its commits' "Shots: a,b" trailers (ScreenshotTests.key:
       # test name without test/Light/Dark, lowercased), "Shots: all" the full set, none listed only the
       # chat; a manual or nightly run the full set; ios-ci-check none (a compile check, no shots).
       - name: Which shots
         env:
           EVENT: ${{ github.event_name }}
           COMMITS: ${{ toJSON(github.event.commits) }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # a PR run takes the commits of its latest push, like a push run (a new PR: all of its commits)
+          if [ "$EVENT" = pull_request ]; then
+            if [ -n "$BEFORE" ]; then
+              COMMITS="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq '[.commits[] | {message: .commit.message}]')"
+            else
+              COMMITS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '[.[] | {message: .commit.message}]' | jq -s add)"
+            fi
+            export COMMITS
+          fi
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json, os, re
           if os.environ["GITHUB_REF_NAME"] == "ios-ci-check":
               print("SHOT_ONLY=none"); raise SystemExit
-          if os.environ["EVENT"] != "push":
+          if os.environ["EVENT"] not in ("push", "pull_request"):
               print("SHOT_ONLY="); raise SystemExit
           keys = set()
           for c in json.loads(os.environ.get("COMMITS") or "[]") or []:

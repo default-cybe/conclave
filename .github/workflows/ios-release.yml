@@ -5,20 +5,23 @@ name: iOS release
 # JSON in the AltStore format (https://faq.altstore.io/developers/make-a-source). SideStore signs
 # the app on the device with the owner's free Apple ID, so the IPA carries no entitlements.
 #
-# - push to feat/ios-native: the rolling pre-release `ios-preview`, assets Conclave.ipa and
-#   sidestore-source.json, source URL
+# - push to main touching packages/ios: the rolling pre-release `ios-preview`, assets
+#   Conclave-<version>.ipa and sidestore-source.json, source URL
 #   https://github.com/default-cybe/conclave/releases/download/ios-preview/sidestore-source.json
-# - a v* tag (called by release.yml's ios job): Conclave-<tag>.ipa and sidestore-source.json on
-#   that release, so releases/latest/download/sidestore-source.json follows the latest release
-# - by hand (workflow_dispatch) or from another branch: the IPA and JSON as run artifacts only
+# - a v* tag: Conclave-<tag>.ipa and sidestore-source.json on that release, so
+#   releases/latest/download/sidestore-source.json follows the latest release. Its own workflow,
+#   not a job of release.yml: Publish public runs only when Release succeeds, so a failed iPad
+#   build must not fail Release.
+# - by hand (workflow_dispatch): the IPA and JSON as run artifacts only, or from main the preview
 
 on:
   push:
-    branches: [feat/ios-native]
+    branches: [main]
+    # paths are not checked for tags: every v* tag gets its IPA
+    tags: ["v*"]
     paths:
       - "packages/ios/**"
       - ".github/workflows/ios-release.yml"
-  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -110,7 +113,7 @@ jobs:
         run: |
           if [ -n "${TAG:-}" ]; then
             export IPA_URL="$REPO_URL/releases/download/$TAG/Conclave-$TAG.ipa" SOURCE_NAME="Conclave" SOURCE_ID="dev.conclave.source"
-          elif [ "$GITHUB_REF_NAME" = feat/ios-native ]; then
+          elif [ "$GITHUB_REF_TYPE" = branch ] && [ "$GITHUB_REF_NAME" = main ]; then
             # a file per version: the source only ever names an IPA that is already uploaded
             export IPA_URL="$REPO_URL/releases/download/ios-preview/Conclave-$VERSION.ipa" SOURCE_NAME="Conclave (preview)" SOURCE_ID="dev.conclave.source.preview"
           else
@@ -166,11 +169,11 @@ jobs:
           path: packages/ios/out
 
       - name: Publish ios-preview
-        if: github.ref_type == 'branch' && github.ref_name == 'feat/ios-native' && github.event_name == 'push'
+        if: github.ref_type == 'branch' && github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Rolling iPad preview from feat/ios-native, built from $GITHUB_SHA (version $VERSION, build $BUILD). Add the source to SideStore: $REPO_URL/releases/download/ios-preview/sidestore-source.json"
+          notes="Rolling iPad preview from main, built from $GITHUB_SHA (version $VERSION, build $BUILD). Add the source to SideStore: $REPO_URL/releases/download/ios-preview/sidestore-source.json"
           if gh release view ios-preview > /dev/null 2>&1; then
             gh release edit ios-preview --prerelease --latest=false --notes "$notes"
           else

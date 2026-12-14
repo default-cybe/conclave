@@ -30,7 +30,7 @@ In SideStore, open **Sources**, tap **+** and add:
 https://github.com/default-cybe/conclave/releases/download/ios-preview/sidestore-source.json
 ```
 
-That is the preview source. CI rebuilds it on every push to `feat/ios-native`. Once the app ships
+That is the preview source. CI rebuilds it on every push to `main` that changes `packages/ios`. Once the app ships
 in a normal Conclave release (`v*` tag), use the release source instead:
 
 ```
