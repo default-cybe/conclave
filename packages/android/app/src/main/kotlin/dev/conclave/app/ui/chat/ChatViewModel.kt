@@ -371,6 +371,9 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         hub.api { it.secondOpinion(sessionId, SecondOpinionInput(reviewer = reviewer, messageId = message.id)) }
     }
 
+    /** /fork: the whole session, opened. */
+    fun forkNow(onForked: (String) -> Unit) = action { onForked(hub.api { it.forkSession(sessionId) }.id) }
+
     fun fork(message: Message, onForked: (String) -> Unit) = action {
         val s = hub.api { it.forkSession(sessionId, fromSeq = message.seq) }
         onForked(s.id)
@@ -481,6 +484,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Move to Chat: the session becomes a chat and opens where chats are. */
     fun moveToChat() = patch(SessionPatch(kind = SessionKind.CHAT))
+
+    /** /design: the direction UI changes take; null clears it (web DesignSheet). */
+    fun setDesign(direction: String?, url: String?, image: kotlinx.serialization.json.JsonElement?) =
+        action(dev.conclave.client.logic.DesignDirections.savedWords(direction)) { _session.value = hub.api { it.setDesign(sessionId, direction, url, image) } }
 
     /** Move to main list: delegated work becomes a normal session of its kind; its parentId stays (docs/DESIGN.md 43). */
     fun moveToMainList() = action("Moved to the main list.") {

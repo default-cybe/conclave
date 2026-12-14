@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -84,9 +85,11 @@ import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.Paths
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashItem
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
-import dev.conclave.client.model.CommandDef
+import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.ModelEffort
 import dev.conclave.client.model.PermissionMode
@@ -408,39 +411,85 @@ private fun FactRow(name: String, value: String) {
 // "/" and "+"
 // ---------------------------------------------------------------------------
 
-/** The hub's commands that match what was typed after "/": a tap puts "/name " in the box. */
+/** The box over the field that the "/" and "@" menus list in: about half the screen at most, then it scrolls (web Composer.tsx). */
 @Composable
-fun SlashMenu(matches: List<CommandDef>, onPick: (CommandDef) -> Unit, modifier: Modifier = Modifier) {
+private fun MenuBox(label: String, content: @Composable () -> Unit) {
     val c = Conclave.colors
     val shape = RoundedCornerShape(16.dp)
+    val max = (LocalConfiguration.current.screenHeightDp * 0.48f).dp
     Column(
-        modifier
+        Modifier
             .fillMaxWidth()
             .padding(bottom = 6.dp)
             .clip(shape)
             .background(c.bgRaise)
             .border(1.dp, c.rule2, shape)
-            .heightIn(max = 264.dp)
+            .heightIn(max = max)
             .verticalScroll(rememberScrollState())
+            .semantics { contentDescription = label }
             .padding(vertical = 4.dp),
-    ) {
-        matches.forEach { cmd ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .clickable(onClickLabel = "Use /${cmd.name}") { onPick(cmd) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("/" + cmd.name, style = CodeStyle.copy(fontSize = 14.sp), color = c.fg, maxLines = 1)
-                val hint = cmd.argumentHint?.ifBlank { null }
-                if (hint != null) Text(" $hint", style = CodeStyle.copy(fontSize = 14.sp), color = c.fg3, maxLines = 1)
-                val about = cmd.description?.ifBlank { null }
-                if (about != null) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(about, style = ConclaveType.meta, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    ) { content() }
+}
+
+@Composable
+private fun MenuRow(label: String, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/**
+ * The "/" menu (web chat/Composer.tsx): a heading over each section
+ * (Commands, Skills, Custom) when [headings], "Show 19 more commands" on
+ * the more row, the argument hint and where a skill comes from. A tap picks.
+ */
+@Composable
+fun SlashMenu(matches: List<SlashItem>, onPick: (SlashItem) -> Unit, headings: Boolean = true) {
+    val c = Conclave.colors
+    MenuBox("Commands") {
+        matches.forEachIndexed { i, s ->
+            if (headings && (i == 0 || matches[i - 1].section != s.section)) {
+                if (i > 0) HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 4.dp))
+                Text(s.section.words, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = if (i == 0) 4.dp else 8.dp, bottom = 2.dp))
+            }
+            val more = s.more
+            MenuRow(if (more != null) "Show $more more commands" else "Use /${s.name}", onClick = { onPick(s) }) {
+                if (more != null) {
+                    Text("Show $more more commands", style = ConclaveType.body, color = c.fg2, maxLines = 1)
+                    if (s.description.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(s.description, style = CodeStyle.copy(fontSize = 13.sp), color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                } else {
+                    Text("/" + s.name, style = CodeStyle.copy(fontSize = 14.sp), color = c.fg, maxLines = 1)
+                    // phones leave out the argument hint and the source, as the web does
+                    if (s.description.isNotEmpty()) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(s.description, style = ConclaveType.meta, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
                 }
+            }
+        }
+    }
+}
+
+/** "@" files on the session's device: the path inside its folder, a "/" after a folder, a file's size. */
+@Composable
+fun FileMenu(files: List<FileEntry>, cwd: String?, onPick: (FileEntry) -> Unit) {
+    val c = Conclave.colors
+    MenuBox("Files") {
+        files.forEach { f ->
+            val shown = Slash.relPath(f.path, cwd) + if (f.type == "dir") "/" else ""
+            MenuRow("Insert $shown", onClick = { onPick(f) }) {
+                Text(shown, style = CodeStyle.copy(fontSize = 14.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                val size = f.size
+                if (f.type == "file" && size != null) Text(sizeLabel(size), style = ConclaveType.metaNum, color = c.fg3, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

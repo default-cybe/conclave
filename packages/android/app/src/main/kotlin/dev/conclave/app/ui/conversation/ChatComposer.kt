@@ -49,7 +49,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,9 +93,12 @@ import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.ModelRefs
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashItem
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.CommandDef
+import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.ModelEffort
 import dev.conclave.client.model.ModelGroup
 import dev.conclave.client.model.ThinkingLevel
@@ -149,10 +155,27 @@ class ComposerModel(
     val plus: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
     /** The hub's commands, offered while the message is "/" and part of a name. */
     val commands: List<CommandDef> = emptyList(),
+    /** An open conversation's own "/" menu and "@" files; set, it takes the place of [commands]. */
+    val slash: SlashModel? = null,
     /** A quiet line under the box ("Starting the session"). */
     val note: String? = null,
     /** Other models this conversation's work runs on: its subagents, Delegate jobs and workflow agents (child sessions). Their families join the limits chip. */
     val planModels: List<String> = emptyList(),
+)
+
+/**
+ * An open conversation's "/" menu (web chat/Composer.tsx, conversation/ChatComposer.tsx).
+ * [sectioned]: a session's, with headings, the top commands and a "Show N
+ * more commands" row; else a chat's, every match. [onPick] gets every row
+ * but the more row. [browse] lists a folder on [device] for "@" files.
+ */
+class SlashModel(
+    val items: List<SlashItem>,
+    val sectioned: Boolean,
+    val onPick: (SlashItem) -> Unit,
+    val cwd: String? = null,
+    val device: String? = null,
+    val browse: (suspend (String) -> List<FileEntry>)? = null,
 )
 
 /**
@@ -261,11 +284,58 @@ fun ChatComposer(
         if (granted) startVoice() else onError("Microphone permission denied")
     }
 
-    // "/" and part of a name: the hub's commands that match, over the box
-    val slash = remember(m.draft, m.commands) { Start.slashMatches(m.draft, m.commands) }
+    // "/" and part of a name: the commands that match, over the box
+    val sl = m.slash
+    val query = Start.slashQuery(m.draft)
+    // a bare "/" lists the top commands and a row for the rest, so skills show without scrolling
+    var allCommands by remember { mutableStateOf(false) }
+    LaunchedEffect(query == null) { if (query == null) allCommands = false }
+    val phone = LocalConfiguration.current.screenWidthDp < 600
+    val slash: List<SlashItem> = when {
+        sl == null -> remember(m.draft, m.commands) { Start.slashMatches(m.draft, m.commands).map { SlashItem(it.name, it.description.orEmpty(), it.argumentHint) } }
+        query == null -> emptyList()
+        sl.sectioned -> Slash.menuList(sl.items, query, allCommands, if (phone) Slash.PHONE_TOP_COMMANDS else Slash.TOP_COMMANDS)
+        else -> Slash.chatMatches(sl.items, m.draft)
+    }
+    // "@" files: the word before the caret, listed from the session's device (each folder read once)
+    val browse = sl?.browse
+    val atQuery = if (slash.isEmpty() && browse != null) Slash.atQuery(field.text.toString(), field.selection.end) else null
+    val listed = remember(sl?.device) { mutableStateMapOf<String, List<FileEntry>>() }
+    val fileItems = if (atQuery == null || browse == null) {
+        emptyList()
+    } else {
+        val (dir, needle) = Slash.browseFor(sl?.cwd.orEmpty(), atQuery)
+        LaunchedEffect(dir) {
+            if (dir in listed) return@LaunchedEffect
+            listed[dir] = try {
+                browse(dir)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        Slash.fileMatches(listed[dir].orEmpty(), needle)
+    }
     val shape = RoundedCornerShape(24.dp)
     Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)) {
-        if (enabled && slash.isNotEmpty()) SlashMenu(slash, onPick = { cmd -> m.onDraft("/" + cmd.name + " ") })
+        if (enabled && slash.isNotEmpty()) {
+            SlashMenu(slash, headings = sl?.sectioned == true, onPick = { item ->
+                when {
+                    item.more != null -> allCommands = true
+                    sl == null -> m.onDraft("/" + item.name + " ")
+                    else -> sl.onPick(item)
+                }
+            })
+        } else if (enabled && fileItems.isNotEmpty() && sl != null) {
+            FileMenu(fileItems, sl.cwd, onPick = { f ->
+                val (next, pos) = Slash.insertFile(field.text.toString(), field.selection.end, f, sl.cwd)
+                field.edit {
+                    replace(0, length, next)
+                    selection = TextRange(pos)
+                }
+            })
+        }
         Column(
             Modifier
                 .fillMaxWidth()
