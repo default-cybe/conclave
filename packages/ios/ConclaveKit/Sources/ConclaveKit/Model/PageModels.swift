@@ -208,6 +208,8 @@ public struct Me: Sendable, Hashable, Codable {
     public var displayName: String?
     public var role = "owner"
     public var email: String?
+    /// Profile picture revision (GET /api/avatars/:id?v=); nil: the initial.
+    public var avatarVersion: Int?
     public var preferences = MePreferences()
 
     public init(id: String = "", name: String = "", role: String = "owner", preferences: MePreferences = MePreferences()) {
@@ -224,6 +226,7 @@ public struct Me: Sendable, Hashable, Codable {
         displayName = try c.opt(.displayName)
         role = try c.or(.role, "owner")
         email = try c.opt(.email)
+        avatarVersion = try? c.opt(.avatarVersion)
         preferences = (try? c.opt(.preferences)) ?? MePreferences()
     }
 

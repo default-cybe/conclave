@@ -166,7 +166,11 @@ struct MainSplitView: View {
                 DeviceNotices.shared.visible = page == nil ? s : nil
             }
             // a tapped banner opens its chat
-            .onAppear { DeviceNotices.shared.onOpen = { open($0) } }
+            .onAppear {
+                DeviceNotices.shared.onOpen = { open($0) }
+                // a banner's Allow or Deny answers without opening the app (Android's notification actions)
+                DeviceNotices.shared.resolve = { id, r in try? await hub.client.resolveApproval(id, r) }
+            }
             .onChange(of: page, initial: true) { _, p in
                 if p != nil { column = .detail }
                 if p != .search { searchSeed = "" }
