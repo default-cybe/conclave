@@ -197,7 +197,7 @@ export interface AccountAlertDto {
   key: string;
   /** The account it is about; vendor-wide and key problems have none. */
   account?: string;
-  reason: 'signin' | 'tos' | 'error' | 'blocked' | 'reset' | 'models' | 'key' | 'probe';
+  reason: 'signin' | 'tos' | 'error' | 'blocked' | 'reset' | 'models' | 'key' | 'probe' | 'plugin' | 'gap';
   title: string;
   since: number;
 }

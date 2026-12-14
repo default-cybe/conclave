@@ -61,7 +61,7 @@ import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@c
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
 import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
 import type { AccountAlertDto, AccountHealthResult, ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
-import { HealthWatch, ensureHealthRoutine, keyProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
+import { HealthWatch, ensureHealthRoutine, gapProblems, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
 import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
@@ -1273,7 +1273,7 @@ export class CliproxyManager {
     this.accounts = this.raw.map((x) => this.toAccount(x));
     const label = name ?? this.toAccount(c).label ?? this.planName(c);
     log.warn(`${PROVIDER_ID}: ${label} needs a hardware-key sign-in for Daybreak; Daybreak skips it until it is signed in again`);
-    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/subscriptions' });
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/accounts#cliproxy' });
     this.feedAccounts();
     this.applyProvider();
     this.publish();
@@ -1389,6 +1389,7 @@ export class CliproxyManager {
       }
       const cfg = this.engine.config.get().providers ?? {};
       health.observe('keys', keyProblems(providerKeyPools(this.engine.providersFor(undefined).keyPool(), cfg)), now);
+      health.observe('plugins', pluginProblems(this.plugins, SUBSCRIPTION_PLUGINS), now);
     } catch (err) {
       log.warn(`account health: ${(err as Error).message}`);
     }
@@ -1997,9 +1998,9 @@ export class CliproxyManager {
     kv.set(KV_DISCOVERY, out);
     // a verified new model is in the picker already (it is on the plan's list); say so once
     const ready = findings.filter((f) => f.probe === 'ok' && old.get(f.id)?.probe !== 'ok');
-    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/subscriptions' });
-    const gaps = findings.filter((f) => gap(f) && old.get(f.id)?.probe !== f.probe);
-    if (gaps.length) this.engine.notifyEvent?.('updates', { title: `CLIProxyAPI cannot route ${gaps[0].id}${gaps.length > 1 ? ` and ${gaps.length - 1} more` : ''} yet`, body: 'Open Find new models to update CLIProxyAPI, add the model by hand, or wait.', level: 'warning', link: '/settings/subscriptions' });
+    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/accounts#cliproxy' });
+    // a new catalog gap is told once (health watch, deduped across restarts); a member's hub has none
+    this.health?.observe('gaps', gapProblems(findings.filter(gap).map((f) => f.id)), now, undefined, { group: true });
     this.audit('models.discover', `${probes} probes, ${added.length} new, ${gone.length} gone`);
     if (ready.length) this.applyProvider();
     this.publish();
@@ -2776,7 +2777,7 @@ export class CliproxyManager {
     const back = rollback(home, this.opts.platform);
     this.updater?.end(back ? 'rolledback' : 'failed', why, bad);
     this.audit('subscriptions.update', `${why}${back ? `; back on ${installedBinary(home, this.opts.platform)?.version ?? 'the copy before'}` : ''}`, actor);
-    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/subscriptions' });
+    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/accounts#cliproxy' });
     this.binary = undefined;
     await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
     // a member restarted during the watch runs the new program

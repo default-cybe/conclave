@@ -71,7 +71,6 @@ const EXTENSION_TABS: Array<[string, string, string]> = [
 const SETTINGS_SECTIONS: Array<[string, string, string]> = [
   ['account', 'Your account', 'name password sign out switch account email'],
   ['people', 'People', 'people members friend family invite add person budget access'],
-  ['providers', 'Providers', 'keys api plans logins'],
   ['defaults', 'Defaults', 'default model agent device memory'],
   ['permissions', 'Permissions', 'rules allow ask deny mode'],
   ['notifications', 'Notifications', 'notify push alerts phone browser hold'],
@@ -84,7 +83,7 @@ const SETTINGS_SECTIONS: Array<[string, string, string]> = [
   ['about', 'About', 'version hub client connection'],
   ['workflows', 'Workflows and subagents', 'subagents agents parallel concurrency limit per provider workflow max queue hub at once ultra steps upload'],
   ['modes', 'Modes', 'modes security canvas meetings turn on hide show'],
-  ['accounts', 'Plan order and limits', 'accounts plan order priority limits reset budget try now prefix window'],
+  ['accounts', 'Accounts', 'accounts plan order priority limits reset budget try now prefix window providers keys api logins subscriptions sign in cliproxyapi models health'],
   ['secrets', 'Secrets', 'secret token api key mcp env header password value'],
   ['refusal', 'Refusal fallback', 'refuse refused declined safety fallback next model'],
   ['limit-fallback', 'Limit fallback', 'usage limit quota fallback chain next model'],
@@ -93,7 +92,7 @@ const SETTINGS_SECTIONS: Array<[string, string, string]> = [
 ];
 
 /** The settings a member has (docs/design/ACCOUNTS.md 10); the rest are the hub owner's. */
-const MEMBER_SETTINGS = new Set(['account', 'providers', 'notifications', 'assistant', 'appearance', 'audit', 'about', 'modes', 'accounts', 'secrets', 'refusal', 'limit-fallback']);
+const MEMBER_SETTINGS = new Set(['account', 'notifications', 'assistant', 'appearance', 'audit', 'about', 'modes', 'accounts', 'secrets', 'refusal', 'limit-fallback']);
 
 const ORDER: Group[] = ['Recent', 'Actions', 'Chats', 'Sessions', 'Pages', 'Agents', 'Models', 'Memory', 'Messages', 'Style', 'Run routine', 'Run workflow'];
 

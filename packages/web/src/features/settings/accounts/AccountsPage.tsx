@@ -7,7 +7,7 @@
  * On a computer the cards stack; on a phone each card is one line that opens
  * as a bottom sheet.
  */
-import { useState, type ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { AccountsOverview, GatewayKeyDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
@@ -95,6 +95,27 @@ export function AccountsPage() {
     overview.reload();
   };
   const shown = list.find((c) => c.id === open);
+  const ids = list.map((c) => c.id).join();
+
+  // a deep link (#cliproxy, the old pages' redirects) or an in-page link opens its card: a sheet on a phone, a scroll on a computer
+  useEffect(() => {
+    const follow = (scroll: boolean) => {
+      const id = location.hash.slice(1);
+      if (!ids.split(',').includes(id)) return;
+      if (mobile) setOpen(id);
+      else if (scroll) document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+    // on load the Settings page scrolls to the hash itself (useHashScroll)
+    follow(false);
+    const on = () => follow(true);
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, [mobile, ids]);
+  const close = () => {
+    setOpen(null);
+    // the same link opens the sheet again
+    if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
+  };
 
   return (
     <div className="space-y-9">
@@ -156,7 +177,7 @@ export function AccountsPage() {
       )}
 
       {mobile && (
-        <Sheet open={!!shown} onClose={() => setOpen(null)} title={shown?.title} label={shown?.title}>
+        <Sheet open={!!shown} onClose={close} title={shown?.title} label={shown?.title}>
           {shown ? <shown.C /> : <span />}
         </Sheet>
       )}

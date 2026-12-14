@@ -1084,7 +1084,7 @@ describe('builtin: a ChatGPT plan\'s own models reach CLIProxyAPI through its ca
       expect(Object.keys(saved())).toEqual([cred]);
       // once, with the name the owner gave the plan (renamed above), and a link to Subscriptions
       expect(notes).toHaveLength(1);
-      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/subscriptions' });
+      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/accounts#cliproxy' });
       expect(notes[0].body).toStartWith('ChatGPT Pro is approved for Daybreak Blue, but its sign-in did not use your hardware key.');
       expect(JSON.stringify(notes)).not.toContain('SECRET');
       expect((await row())?.hardwareKey).toBe(true);

@@ -3,7 +3,7 @@
  * use, in the owner's order per vendor. A line says which account takes the
  * next call and why the ones before it were passed over. Each row has its
  * plan, state, small meters (5 hours, week, week Opus, budget) with reset
- * times, the models it reaches, and Move up, Move down, Pause, Try now and
+ * times, the models it reaches, a drag handle (a computer), and Move up, Move down, Pause, Try now and
  * Budget. The hub writes the order to CLIProxyAPI as priorities, so Account
  * 1 serves until it is blocked, then Account 2, then the API key. A plan's
  * row also has its short name (./shortname.tsx) and its window starter
@@ -14,7 +14,7 @@
  * Subscriptions sign-in); a saved plan whose sign-in is gone has Remove.
  */
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, MoreHorizontal } from 'lucide-react';
 import type { AccountBudget, AccountDto, AccountRouteDto, AccountsStatus, SubscriptionsStatus } from '@conclave/core/client';
 import type { LimitWindow } from '@conclave/core/types';
 import { api } from '@/lib/api';
@@ -52,6 +52,10 @@ export function AccountsSection() {
   const vendors = useMemo(() => (status ? status.routes.filter((r) => !r.match) : []), [status]);
   const perModel = useMemo(() => (status ? status.routes.filter((r) => r.match) : []), [status]);
   const [adding, setAdding] = useState(false);
+  // dragging a row by its handle sets the order (a computer; a phone keeps Move up and Move down)
+  const mobile = useIsMobile();
+  const [drag, setDrag] = useState<{ id: string; route: string } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   if (!status) return error ? <p className="m-0 text-[14px] text-fault">{error}</p> : <LoadingRows loading rows={6} />;
 
   const run = async (b: NonNullable<Busy>, call: () => Promise<AccountsStatus>, done?: string) => {
@@ -63,6 +67,14 @@ export function AccountsSection() {
       toast({ title: `Failed. ${errText(e)}`, level: 'error' });
     }
     setBusy(null);
+  };
+  const moveTo = (r: AccountRouteDto, id: string, target: string) => {
+    const order = [...r.order];
+    const from = order.indexOf(id);
+    const to = order.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    order.splice(to, 0, ...order.splice(from, 1));
+    void run({ id, what: from > to ? 'up' : 'down' }, () => api().setAccountOrder({ vendor: r.vendor, ...(r.match ? { match: r.match } : {}), order }));
   };
   const move = (r: AccountRouteDto, id: string, by: -1 | 1) => {
     const order = [...r.order];
@@ -96,17 +108,18 @@ export function AccountsSection() {
     return (
       <div className="space-y-4">
         <p className="m-0 max-w-[60ch] text-[14px] leading-[1.5] text-fg-2">
-          {memberNow() ? 'No plans of yours yet. Sign in to one in Settings > Subscriptions, and it shows up here.' : 'No accounts yet. Sign in to a plan you pay for, or add an API key, and each one shows up here in the order the hub uses them.'}
+          {memberNow() ? 'No plans of yours yet. Sign in to one under Sign in, and it shows up here.' : 'No accounts yet. Sign in to a plan you pay for, or add an API key, and each one shows up here in the order the hub uses them.'}
         </p>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink href="/settings/subscriptions" variant="outline">
-            {memberNow() ? 'Open Subscriptions' : 'Sign in to a plan'}
-          </ButtonLink>
+          {/* the cards are on this page: the hash opens one (AccountsPage) */}
+          <Button variant="outline" onClick={() => (location.hash = memberNow() ? 'sign-in' : 'cliproxy')}>
+            Sign in to a plan
+          </Button>
           {/* a member's Accounts lists only their own plans: an API key of theirs never shows here */}
           {!memberNow() && (
-            <ButtonLink href="/settings/providers" variant="quiet">
+            <Button variant="quiet" onClick={() => (location.hash = 'api-keys')}>
               Add an API key
-            </ButtonLink>
+            </Button>
           )}
         </div>
       </div>
@@ -117,10 +130,27 @@ export function AccountsSection() {
   const shared = sharedModels(status);
   const rowsOf = (r: AccountRouteDto) => {
     const list = r.order.map((id) => byId.get(id)).filter((a): a is AccountDto => !!a);
+    const route = `${r.vendor}:${r.match ?? ''}`;
+    const mine = drag?.route === route;
     return list.map((a, i) => (
-      <AccountRow
+      <div
         key={a.id}
+        className={cn(mine && drag.id === a.id && 'opacity-50', mine && over === a.id && drag.id !== a.id && 'shadow-[inset_0_2px_0_var(--signal)]')}
+        onDragOver={(e) => {
+          if (!mine) return;
+          e.preventDefault();
+          setOver(a.id);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (mine) moveTo(r, drag.id, a.id);
+          setDrag(null);
+          setOver(null);
+        }}
+      >
+      <AccountRow
         a={a}
+        grip={mobile || list.length < 2 ? undefined : { onStart: () => setDrag({ id: a.id, route }), onEnd: () => (setDrag(null), setOver(null)) }}
         rank={i + 1}
         first={i === 0}
         last={i === list.length - 1}
@@ -149,6 +179,7 @@ export function AccountsSection() {
         suggestion={suggestions.get(a.id)}
         onSaved={set}
       />
+      </div>
     ));
   };
   return (
@@ -288,8 +319,11 @@ export function AccountRow({
   all,
   suggestion,
   onSaved,
+  grip,
 }: {
   a: AccountDto;
+  /** The drag handle's start and end (the list does the drop); none on a phone. */
+  grip?: { onStart: () => void; onEnd: () => void };
   rank: number;
   first: boolean;
   last: boolean;
@@ -339,6 +373,20 @@ export function AccountRow({
         <span className="num mt-[1px] w-4 shrink-0 text-right text-[12.5px] text-fg-3" aria-label={`Number ${rank} in the order`}>
           {rank}
         </span>
+        {grip && (
+          <span
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              grip.onStart();
+            }}
+            onDragEnd={grip.onEnd}
+            className="-mx-1 mt-[1px] cursor-grab text-fg-4 hover:text-fg-2"
+            aria-hidden
+          >
+            <GripVertical className="size-4" strokeWidth={1.75} />
+          </span>
+        )}
         <Logo id={VENDOR_LOGO[a.vendor]} tone="brand" size={18} fallbackName={a.vendorName} label={a.vendorName} className="mt-[1px]" />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">

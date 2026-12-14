@@ -9,6 +9,7 @@
 import type { AccountAlertDto, AccountDto, AccountHealthResult } from '../client/accounts';
 import type { Routine } from '../types';
 import type { RoutineService } from '../scheduler/types';
+import { compareVersions } from '../update/manifest';
 
 export const KV_HEALTH = 'accounts.health';
 const HOUR = 3_600_000;
@@ -91,7 +92,7 @@ export class HealthWatch {
    * The problems one source sees now. Returns the ones told this time.
    * `paused`: accounts paused now; their problems stay open, since pausing is no recovery.
    */
-  observe(scope: string, problems: HealthProblem[], now: number, paused: Set<string> = new Set()): HealthProblem[] {
+  observe(scope: string, problems: HealthProblem[], now: number, paused: Set<string> = new Set(), opts: { group?: boolean } = {}): HealthProblem[] {
     const all = this.read();
     const seen = new Set(problems.map((p) => p.key));
     const told: HealthProblem[] = [];
@@ -106,14 +107,16 @@ export class HealthWatch {
       e.told = true;
       changed = true;
       told.push(p);
-      this.notify({ title: p.title, body: p.body, level: p.urgent || p.reason === 'signin' ? 'error' : 'warning' });
     }
+    // group: several new at once are one message (the first catalog gaps after an update)
+    const say = opts.group && told.length > 1 ? [{ ...told[0], title: `${told[0].title} and ${told.length - 1} more` }] : told;
+    for (const p of say) this.notify({ title: p.title, body: p.body, level: p.urgent || p.reason === 'signin' ? 'error' : 'warning' });
     for (const [k, a] of Object.entries(all)) {
       if (a.scope !== scope || seen.has(k) || (a.account && paused.has(a.account))) continue;
       delete all[k];
       changed = true;
       // a saved reset that expired or was used is no recovery worth a message; an untold problem ends quietly
-      if (a.told && a.reason !== 'reset') this.notify({ title: `${a.title.replace(/:.*$/, '').replace(/ stopped working$/, '').replace(/^Every (.+) account is blocked$/, '$1')}: working again`, body: 'The problem the hub told you about is gone.', level: 'info' });
+      if (a.told && !QUIET_END.has(a.reason)) this.notify({ title: `${a.title.replace(/:.*$/, '').replace(/ stopped working$/, '').replace(/^Every (.+) account is blocked$/, '$1')}: working again`, body: 'The problem the hub told you about is gone.', level: 'info' });
     }
     if (changed) this.store.set(KV_HEALTH, all);
     return told;
@@ -121,6 +124,21 @@ export class HealthWatch {
 }
 
 type Entry = AccountAlertDto & { scope: string; told: boolean };
+
+/** Problems whose end is no news: a reset used or expired, a plugin updated, a gap closed ("New model ready" says it). */
+const QUIET_END = new Set<AccountAlertDto['reason']>(['reset', 'plugin', 'gap']);
+
+/** Installed CLIProxyAPI plugins older than the version the hub reviewed. `pins` is keyed by the plugin's provider id. */
+export function pluginProblems(installed: Array<{ id: string; name: string; version?: string }>, pins: Record<string, { version: string }>): HealthProblem[] {
+  return installed
+    .filter((p) => p.version && Object.hasOwn(pins, p.id) && compareVersions(p.version, pins[p.id].version) < 0)
+    .map((p) => ({ key: `plugin:${p.id}:${pins[p.id].version}`, reason: 'plugin' as const, title: `${p.name} plugin ${p.version} is behind ${pins[p.id].version}`, body: `Install ${pins[p.id].version} from its sign-in card in Settings > Accounts.` }));
+}
+
+/** Models a plan lists but this CLIProxyAPI cannot route yet (Find new models). */
+export function gapProblems(ids: string[]): HealthProblem[] {
+  return ids.map((id) => ({ key: `gap:${id}`, reason: 'gap' as const, title: `CLIProxyAPI cannot route ${id} yet`, body: 'Open Find new models to update CLIProxyAPI, add the model by hand, or wait.' }));
+}
 
 /**
  * The plans the daily check tests with one token: an error in the last day,

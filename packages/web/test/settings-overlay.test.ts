@@ -132,7 +132,8 @@ describe("the index's groups and search", () => {
     expect(searchSections(sections, '').length).toBe(5);
     expect(searchSections(sections, 'remote').map((x) => x.id)).toEqual(['remote']);
     expect(searchSections(sections, 'tailscale').map((x) => x.id)).toEqual(['remote']);
-    expect(searchSections(sections, 'update').map((x) => x.id)).toEqual(['about']);
+    // Accounts holds the CLIProxyAPI updates since PR 9
+    expect(searchSections(sections, 'update').map((x) => x.id)).toEqual(['accounts', 'about']);
     expect(searchSections(sections, 'KEYS hub').map((x) => x.id)).toEqual(['accounts']);
     expect(searchSections(sections, 'nothing like this')).toEqual([]);
   });
