@@ -836,7 +836,7 @@ enum MockHub {
     }
 
     /// The shared SVG: the iPad's reading column in a sidebar and inspector.
-    private static let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" rx="8" fill="#1d1b26"/><rect x="12" y="12" width="64" height="156" rx="4" fill="#3b3550"/><rect x="88" y="12" width="150" height="156" rx="4" fill="#8b6fd6"/><rect x="250" y="12" width="58" height="156" rx="4" fill="#3b3550"/></svg>"#
+    private static let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" rx="8" fill="#1d1b26"/><rect x="12" y="12" width="64" height="156" rx="4" fill="#3b3550"/><rect x="88" y="12" width="150" height="156" rx="4" fill="#8b6fd6"/><rect x="250" y="12" width="58" height="156" rx="4" fill="#3b3550"/></svg>"##
 
     // a 16x16 purple PNG
     private static let png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHUlEQVR4nGOs2vSAgRTARJLqUQ2jGkY1jGoYQhoAqpACKZMzvwUAAAAASUVORK5CYII="
