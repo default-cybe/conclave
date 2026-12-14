@@ -195,6 +195,9 @@ enum MockHub {
             return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"Canvas programs run from the phone. Location banner. Faster sidebar.","signed":true},"checkedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"checking":false,"install":{"kind":"systemd-user","canUpdate":true,"dir":"~/.conclave/app"},"keyMissing":false,"auto":{"on":true,"window":"night","hours":"03:00 to 05:00"}}"#)
         }
         if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
+        if path == "/api/logs" || path == "/api/logs/debug" {
+            return (200, #"{"dir":"/var/lib/conclave/logs","files":12,"bytes":4404019,"oldest":"2026-12-03","newest":"2026-12-14","keepDays":28,"maxMB":500,"errorsToday":2,"errorsWeek":9,"warningsToday":5}"#)
+        }
         if path == "/api/map" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
             let u = #""usage":{"inputTokens":184000,"outputTokens":12400,"cacheReadTokens":920000,"cacheWriteTokens":41000,"costUsd":1.84}"#

@@ -1,5 +1,6 @@
 import ConclaveKit
 import SwiftUI
+import VisionKit
 
 /// Friends (Android FriendsScreen and FriendScreen, web features/friends): other people's Conclave
 /// hubs this one trades signed, sealed notes with. Requests to answer first, then friends with their
@@ -280,6 +281,8 @@ private struct AddFriendSheet: View {
     @State private var checking = false
     @State private var result: AddFriendResult?
     @State private var settings: FriendSettings?
+    /// The camera reading a friend's invite code (web QrScan in UseLinkRow).
+    @State private var scanning = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -298,6 +301,16 @@ private struct AddFriendSheet: View {
                 }
                 Section {
                     if let invite {
+                        // web InvitePanel: the link as a QR code for a friend to scan, white behind it in dark too
+                        if let img = PairSheet.qr(invite.link) {
+                            Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+                                .frame(width: 200, height: 200).padding(16)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: Radius.r2))
+                                .frame(maxWidth: .infinity)
+                                .accessibilityLabel("QR code of the invite link")
+                                .accessibilityIdentifier("friend-qr")
+                        }
+                        Text("Send it to one person, or let them scan the code.").font(.sans(12.5)).foregroundStyle(Tone.fg3)
                         Text(invite.link).font(.mono(12)).textSelection(.enabled)
                         ShareLink(item: invite.link) { Label("Send the link", systemImage: "square.and.arrow.up") }
                         if let w = invite.warning { Text(w).foregroundStyle(Tone.warn) }
@@ -308,6 +321,11 @@ private struct AddFriendSheet: View {
                 Section {
                     TextField("conclave://friend?...", text: $link).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Ask to be friends") { Task { await accept() } }.disabled(!FriendWords.linkOK(link))
+                    Button("Scan QR code") {
+                        if DataScannerViewController.isSupported && DataScannerViewController.isAvailable { scanning = true }
+                        else { line = "There is no camera this page can use here. Paste the link your friend sent instead." }
+                    }
+                    .accessibilityIdentifier("friend-scan")
                 } header: { Text("A link a friend sent") }
                 if let settings {
                     Section {
@@ -326,6 +344,24 @@ private struct AddFriendSheet: View {
                 if let line { Text(line).foregroundStyle(Tone.fg2) }
             }
             .task { settings = try? await hub.client.friendSettings() }
+            .sheet(isPresented: $scanning) {
+                NavigationStack {
+                    QRScanner { code in
+                        scanning = false
+                        let t = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if FriendWords.linkOK(t) { link = t; line = nil } else { line = "That is not a Conclave friend invite." }
+                    }
+                    .ignoresSafeArea()
+                    .safeAreaInset(edge: .bottom) {
+                        Text("Point the camera at the code in your friend's Settings, Friends.")
+                            .font(.sans(14)).foregroundStyle(.white).padding(12)
+                            .background(.black.opacity(0.6), in: Capsule()).padding(.bottom, 24)
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Paste the link instead") { scanning = false } }
+                    }
+                }
+            }
             .navigationTitle("Add a friend").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

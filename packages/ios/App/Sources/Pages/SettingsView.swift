@@ -131,6 +131,7 @@ struct SettingsView: View {
                 if me?.isMember == false {
                     link("Hub updates", "The newest release, Update now, and automatic updates", .updates)
                     link("Backup and restore", "The hub's settings, memory and sessions as one file", .backup)
+                    link("Logs", "The hub's log files, errors, debug lines and Download logs", .logs)
                 }
                 CardRow(label: "Updates", detail: "SideStore updates the app from the Conclave source.") {
                     Link("Check for updates", destination: Self.releaseURL).font(.sans(13, .medium)).foregroundStyle(Tone.signal)

@@ -93,6 +93,17 @@ public enum FolderWords {
             .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 
+    /// A name New folder takes: one folder, not "." or "..", no slash (web folderNameOk).
+    public static func folderNameOk(_ n: String) -> Bool {
+        let t = n.trimmingCharacters(in: .whitespaces)
+        return !t.isEmpty && t != "." && t != ".." && !n.contains("/") && !n.contains("\\") && !n.contains("\u{0}")
+    }
+
+    /// The project's name holding `abs` on the device, nil when no project does ("In project x.").
+    public static func projectName(_ projects: [Project], device: String, _ abs: String) -> String? {
+        projectOf(projects, device: device, trim(abs))?.project.name
+    }
+
     /// The project whose folder on the device holds `abs`, the deepest one, and the path inside it.
     static func projectOf(_ projects: [Project], device: String, _ abs: String) -> (project: Project, rel: String)? {
         var best: (project: Project, rel: String, depth: Int)?
