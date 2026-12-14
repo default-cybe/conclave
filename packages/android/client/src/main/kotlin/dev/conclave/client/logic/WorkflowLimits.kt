@@ -36,11 +36,11 @@ object WorkflowLimits {
     /** Model families overflow may use, in the default order. */
     val FAMILIES = listOf("anthropic" to "Claude", "openai" to "GPT", "gemini" to "Gemini", "zai" to "GLM", "deepseek" to "DeepSeek", "moonshot" to "Kimi", "qwen" to "Qwen", "minimax" to "MiniMax")
 
-    /** Settings reads the routes and Hub load again on this event. */
-    fun rereadsRoutes(e: EngineEvent): Boolean = e is EngineEvent.ConfigUpdated
+    /** Settings reads the routes and Hub load again on this event (web useRoutes: routes.updated). */
+    fun rereadsRoutes(e: EngineEvent): Boolean = e is EngineEvent.ConfigUpdated || e is EngineEvent.RoutesUpdated
 
     /** Settings' line while the hub's settings are not in: loading, or why they could not be read. */
-    fun loadNote(error: String?): String = "Loading."
+    fun loadNote(error: String?): String = if (error == null) "Loading." else "Could not read the hub's settings. $error"
 
     /** "6 waiting on Claude plans, backing off 40 s", one line per route. */
     fun waitStrip(waits: List<RunWait>?): List<String> {

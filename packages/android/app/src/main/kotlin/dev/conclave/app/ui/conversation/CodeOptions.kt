@@ -78,6 +78,7 @@ import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.GithubRepo
 import dev.conclave.client.model.GithubStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -358,7 +359,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                browse.read(errorText(e))
+                browse.writeFailed(errorText(e))
             }
         }
     }
@@ -368,7 +369,8 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
             onSelect(Locations.tildePath(path, home))
             return
         }
-        scope.launch {
+        // undispatched: busy is set before another tap can move the folder
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val picked = browse.addAndSelect({ dir ->
                 val p = hub.api { it.addProject(device, dir, name) }
                 hub.projects.update { list -> list.filterNot { it.id == p.id } + p }
@@ -381,7 +383,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
             Text("Open folder on $deviceName", style = ConclaveType.title, color = c.fg, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { up?.let { browse.go(it) } }, enabled = up != null) {
+                IconButton(onClick = { up?.let { browse.go(it) } }, enabled = up != null && !busy) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder")
                 }
                 Text(Locations.tildePath(path, home), style = CodeStyle, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -403,7 +405,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
             val typing = newName
             if (typing == null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { newName = "" }, enabled = error == null) { Text("New folder") }
+                    TextButton(onClick = { newName = "" }, enabled = error == null && !busy) { Text("New folder") }
                     Spacer(Modifier.weight(1f))
                     Row(Modifier.clickable { hidden = !hidden }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = hidden, onCheckedChange = { hidden = it })
@@ -414,7 +416,10 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = typing,
-                        onValueChange = { newName = it },
+                        onValueChange = {
+                            newName = it
+                            browse.clearAddError()
+                        },
                         placeholder = { Text("Folder name") },
                         singleLine = true,
                         isError = typing.isNotEmpty() && !Panel.folderNameOk(typing),
@@ -422,7 +427,7 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                         keyboardActions = KeyboardActions(onDone = { makeFolder() }),
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { makeFolder() }, enabled = Panel.folderNameOk(typing)) { Text("Create") }
+                    TextButton(onClick = { makeFolder() }, enabled = Panel.folderNameOk(typing) && !busy) { Text("Create") }
                     TextButton(onClick = { newName = null }) { Text("Cancel") }
                 }
             }
@@ -437,14 +442,22 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { adding = it },
+                        onValueChange = {
+                            adding = it
+                            browse.clearAddError()
+                        },
                         label = { Text("Project name") },
                         singleLine = true,
+                        isError = at.addError != null,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { adding = null }) { Text("Not now") }
+                    TextButton(onClick = {
+                        adding = null
+                        browse.clearAddError()
+                    }, enabled = !busy) { Text("Not now") }
                 }
             }
+            at.addError?.let { Text(it, style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
             Button(
                 onClick = { select() },
                 enabled = browse.canSelect(name),

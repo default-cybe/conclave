@@ -10,6 +10,7 @@ import dev.conclave.client.model.PermissionMode
 import dev.conclave.client.model.Project
 import dev.conclave.client.model.ProjectLocation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** PR #542 review: issue start order, Add and select, folder search names, settings load and routes, outgoing payloads. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ReviewFixesTest {
     private val setup = Start.Setup("coder", "opus", "mac", null)
 
@@ -34,16 +36,12 @@ class ReviewFixesTest {
         val ultra = Start.firstSend("use the v2 api", files = false, ultra = true, issue = true, command = false)
         assertEquals("use the v2 api", ultra.prompt)
         assertFalse(ultra.later)
-        // files still go after the start, without sending the note twice
-        val files = Start.firstSend("see the log", files = true, ultra = false, issue = true, command = false)
-        assertEquals("see the log", files.prompt)
-        assertTrue(files.later)
-        assertEquals("", files.laterText)
+        // never sent twice: no second send when it went with the start
+        assertEquals(Start.FirstSend("note", false), Start.firstSend("note", files = false, ultra = false, issue = true, command = false))
+        // files go after the start with the note, as on the web
+        assertEquals(Start.FirstSend(null, true), Start.firstSend("see the log", files = true, ultra = true, issue = true, command = false))
         // with no issue, Ultra still waits so the first turn runs in Ultra
-        val plain = Start.firstSend("go", files = false, ultra = true, issue = false, command = false)
-        assertNull(plain.prompt)
-        assertTrue(plain.later)
-        assertEquals("go", plain.laterText)
+        assertEquals(Start.FirstSend(null, true), Start.firstSend("go", files = false, ultra = true, issue = false, command = false))
     }
 
     @Test

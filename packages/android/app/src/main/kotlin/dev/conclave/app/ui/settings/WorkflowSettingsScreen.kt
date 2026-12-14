@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import dev.conclave.app.ui.common.ErrorBanner
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
@@ -37,10 +38,12 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.dismissLimitsMigration
 import dev.conclave.client.logic.LimitRow
 import dev.conclave.client.logic.WorkflowLimits
+import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.WorkflowRoutes
 import dev.conclave.client.resetWorkflowRoute
 import dev.conclave.client.undoLimitsMigration
 import dev.conclave.client.workflowRoutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -65,6 +68,8 @@ fun WorkflowSettingsScreen(onBack: () -> Unit) {
     var routes by remember { mutableStateOf<WorkflowRoutes?>(null) }
     var routesError by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
+    var cfgError by remember { mutableStateOf<String?>(null) }
+    var cfgTick by remember { mutableStateOf(0) }
     fun say(t: String) = scope.launch { snackbar.showSnackbar(t) }
     fun setHub(value: JsonElement, vararg keys: String) = scope.launch {
         try {
@@ -74,23 +79,41 @@ fun WorkflowSettingsScreen(onBack: () -> Unit) {
             say("Could not save. ${errorText(e)}")
         }
     }
-    LaunchedEffect(Unit) { cfg = runCatching { hub.api { it.config() }.config }.getOrNull() }
+    LaunchedEffect(cfgTick) {
+        cfgError = null
+        try {
+            cfg = hub.api { it.config() }.config
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cfg == null) cfgError = errorText(e)
+        }
+    }
     LaunchedEffect(tick) {
         try {
             routes = hub.api { it.workflowRoutes() }
             routesError = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             routesError = errorText(e)
         }
     }
     // the hub's config changes elsewhere: read it and the routes again
-    LaunchedEffect(Unit) { hub.events.collect { if (WorkflowLimits.rereadsRoutes(it)) { cfg = runCatching { hub.api { a -> a.config() }.config }.getOrNull(); tick++ } } }
+    // routes.updated: the routes and Hub load only, at most once a second
+    LaunchedEffect(Unit) {
+        hub.events.collect {
+            if (it is EngineEvent.ConfigUpdated) cfgTick++
+            if (WorkflowLimits.rereadsRoutes(it)) tick++
+        }
+    }
 
     Scaffold(topBar = { TopBar("Workflows and subagents", onBack = onBack) }, snackbarHost = { ToastHost(snackbar) }, containerColor = c.bg) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             val k = cfg
             if (k == null) {
-                Note(WorkflowLimits.loadNote(null))
+                val why = cfgError
+                if (why == null) Note(WorkflowLimits.loadNote(null)) else ErrorBanner(WorkflowLimits.loadNote(why), onRetry = { cfgTick++ })
                 return@Column
             }
             val r = routes

@@ -334,6 +334,15 @@ sealed class EngineEvent {
         override fun toString(): String = "ConfigUpdated"
     }
 
+    /** A workflow route's limit or load moved (at most once a second): Settings reads the routes again. */
+    @Serializable
+    @SerialName("routes.updated")
+    class RoutesUpdated : EngineEvent() {
+        override fun equals(other: Any?): Boolean = other is RoutesUpdated
+        override fun hashCode(): Int = 3
+        override fun toString(): String = "RoutesUpdated"
+    }
+
     /** An event type this app does not know yet. */
     @Serializable
     @SerialName("unknown")

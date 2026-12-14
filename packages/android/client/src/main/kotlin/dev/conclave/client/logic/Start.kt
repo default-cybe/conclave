@@ -171,13 +171,17 @@ object Start {
     /** Agent, model, device and folder of a new Code session. A null [cwd] means none is known yet: Code asks before it starts. */
     data class Setup(val agent: String, val model: String?, val device: String, val cwd: String?)
 
-    /** Code's first message: in the start call ([prompt]), or [laterText] sent once the session is set up ([later]). */
-    data class FirstSend(val prompt: String?, val later: Boolean, val laterText: String = "")
+    /** Code's first message: in the start call ([prompt]), or sent once the session is set up ([later]). */
+    data class FirstSend(val prompt: String?, val later: Boolean)
 
-    /** Files and Ultra wait for the session to be set up; a command runs after the start. */
+    /**
+     * Files and Ultra wait for the session to be set up; a command runs after
+     * the start. With an [issue] the hub starts the first turn at once, so
+     * Ultra does not hold the note back: it goes with the issue (web SessionStart).
+     */
     fun firstSend(text: String, files: Boolean, ultra: Boolean, issue: Boolean, command: Boolean): FirstSend {
-        val later = (files || ultra) && (text.isNotEmpty() || files)
-        return FirstSend(if (later || command) null else text.ifEmpty { null }, later, text)
+        val later = (files || (ultra && !issue)) && (text.isNotEmpty() || files)
+        return FirstSend(if (later || command) null else text.ifEmpty { null }, later)
     }
 
     /** The open issue a start from [repo] sends: the one picked, when it is of that repository. */

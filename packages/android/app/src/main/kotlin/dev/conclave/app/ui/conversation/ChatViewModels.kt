@@ -866,7 +866,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         sending.value = true
         viewModelScope.launch {
             try {
-                val (prompt, later, laterText) = Start.firstSend(text, files.isNotEmpty(), d.ultra, picked != null, command != null)
+                val (prompt, later) = Start.firstSend(text, files.isNotEmpty(), d.ultra, picked != null, command != null)
                 val repo = d.repo
                 val cwd = setup.cwd
                 // "Run in a worktree": only when the folder is in a git repository; otherwise the folder itself
@@ -917,7 +917,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
                 if (command != null) {
                     runCommand(s.id, command, text)
                 } else if (later) {
-                    hub.api { it.send(s.id, SendInput(text = laterText, attachments = files.ifEmpty { null })) }
+                    hub.api { it.send(s.id, SendInput(text = text, attachments = files.ifEmpty { null })) }
                 }
                 draft.value = ""
                 attachments.value = emptyList()

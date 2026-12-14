@@ -96,14 +96,17 @@ object Panel {
     /**
      * Search folders… (web FolderPicker.tsx FolderMenu): the recent rows and the
      * projects with a folder on the device, those whose name or path holds every
-     * word of [q] in any case. A project folder already in [recent] is not listed twice.
+     * word of [q] in any case. A project folder already in [recent] is not listed
+     * twice, and that recent row matches the project's name too.
      */
     fun searchFolders(recent: List<FolderRow>, projects: List<Project>, device: String, home: String?, q: String): List<FolderRow> {
         val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val norm = { p: String -> Locations.expandTilde(p, home).trimEnd('/') }
-        val extra = projects.flatMap { p -> p.locations.filter { it.device == device }.map { FolderRow(Locations.tildePath(it.path, home), p.name, null) } }
-            .filter { e -> recent.none { norm(it.path) == norm(e.path) } }
-        return (recent + extra).filter { r -> words.all { w -> r.name.lowercase().contains(w) || r.path.lowercase().contains(w) } }
+        val all = projects.flatMap { p -> p.locations.filter { it.device == device }.map { FolderRow(Locations.tildePath(it.path, home), p.name, null) } }
+        val hit = { name: String, path: String -> words.all { w -> name.lowercase().contains(w) || path.lowercase().contains(w) } }
+        val shown = recent.filter { r -> hit(r.name, r.path) || all.any { norm(it.path) == norm(r.path) && hit(it.name, r.path) } }
+        val extra = all.filter { e -> recent.none { norm(it.path) == norm(e.path) } && hit(e.name, e.path) }
+        return (shown + extra)
             .map { r -> if (r.detail == null && Locations.tildePath(r.path, home).let { it != r.name && it != "~/${r.name}" }) r.copy(detail = Locations.tildePath(r.path, home)) else r }
     }
 
