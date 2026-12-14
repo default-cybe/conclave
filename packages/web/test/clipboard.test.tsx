@@ -154,6 +154,21 @@ describe('useCopy', () => {
     await unmount();
   });
 
+  test('unmounted: the "Copied" reset timer is gone, so nothing runs after the DOM is torn down', async () => {
+    setClipboard(async () => undefined);
+    const { h, act, unmount } = await mount();
+    await act(async () => h.copy('ok'));
+    await unmount();
+    // the reset ran 1.5 s later in whatever file came next, with no window: "ReferenceError: window is not defined"
+    const was = g.window;
+    delete g.window;
+    try {
+      await Bun.sleep(1600);
+    } finally {
+      g.window = was;
+    }
+  });
+
   test('nothing copied: no Copied, a toast says how to copy by hand', async () => {
     setClipboard(async () => {
       throw new Error('NotAllowedError');

@@ -120,12 +120,20 @@ export async function copyAndTell(text: string, done?: string): Promise<boolean>
 
 export function useCopy(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // null once unmounted: no state update and no timer left running after the component is gone
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(undefined);
+  useEffect(() => {
+    timer.current = undefined;
+    return () => {
+      clearTimeout(timer.current ?? undefined);
+      timer.current = null;
+    };
+  }, []);
   return [
     copied,
     (text: string) => {
       void copyAndTell(text).then((ok) => {
-        if (!ok) return;
+        if (!ok || timer.current === null) return;
         setCopied(true);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setCopied(false), 1500);
