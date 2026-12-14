@@ -326,14 +326,19 @@ for t in light dark; do
   # Routines: the list with its day axis, then the demo routine's editor; Tasks: the list, then a task's sheet
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
-  await_text Menu 30 && panel Routines && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
+  # Routines and Tasks are panel rows of the Assistant tab only
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && await_text Routines 10 tap && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
   await_text "PR check" 10 tap && sleep 3 && shot "routine-editor-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
-  await_text Menu 30 && panel Tasks && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && await_text Tasks 10 tap && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
   await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
+  # back to the Chat tab, so the shots after this one see the panel as before
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  await_text Menu 15 tap && sleep 2 && await_text Chat 10 tap || true
+  close_panel
 done
 
 # Home with nothing waiting: the question answered and the push denied on the hub
