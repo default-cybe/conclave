@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Generation speed in the transcript on web, desktop, Android and iPad: while a reply streams, the live status line shows an estimated rate ("Thinking 9s · 42 tok/s", streamed text and thinking at about 4 characters per token over 5 s), and a finished reply's meta line shows its real speed from the hub ("61 tok/s": output tokens over the time after the first token, with the tokens, stream time and time to first token in the tooltip or long-press). Each assistant message's usage now carries `ttftMs` and `streamMs`. Settings > Appearance > Show generation speed (on by default) hides both.
+- Web and desktop app, matching the iPad: Edit on a queued message takes it off the queue and puts its words in the message box, after what you had typed. The phone layout has Steer next to the mic while a turn runs, to add your words to the running turn. Filter this list (in More, and in Sort and group on a phone) narrows the sidebar in place by title, or for a session by its agent, folder, project or device; Done or Escape closes it.
 
 ### Fixed
 

@@ -60,6 +60,8 @@ interface ChatUi {
   scrolled: boolean;
   /** The chat to open the Continue as a session dialog for. */
   continuing?: string;
+  /** Filter this list: the sidebar's filter words; undefined while the field is closed. */
+  sideFilter?: string;
 }
 
 const RAIL_KEY = 'conclave.chat.rail';
@@ -158,6 +160,11 @@ export function setRailOpen(open: boolean) {
   } catch {
     /* private mode: keep it for this tab */
   }
+}
+
+/** Open (""), type in, or close (undefined) the sidebar's filter field. */
+export function setSideFilter(q: string | undefined) {
+  set({ sideFilter: q });
 }
 
 export function setScrolled(v: boolean) {

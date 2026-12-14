@@ -13,6 +13,13 @@ export interface ComposeDetail {
   text?: string;
   /** Side by side has a composer per session: only this session's takes it. */
   sessionId: string;
+  /** Add the words on a new line after what the box holds, instead of replacing it (Edit on a queued message). */
+  append?: boolean;
+}
+
+/** The box after an append: the words alone in an empty box, else on a new line (iPad ChatModel.unqueue). */
+export function appendDraft(draft: string, text: string): string {
+  return draft ? `${draft}\n${text}` : text;
 }
 
 /**

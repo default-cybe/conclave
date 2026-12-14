@@ -191,6 +191,8 @@ export interface SideInput {
   waiting?: ReadonlySet<string>;
   now: number;
   limit?: number;
+  /** Filter this list: titles that have it, or for a session its agent, folder, project or device name (iPad Drawer.groups). */
+  query?: string;
 }
 
 /** How many rows Imported lists at most in the sidebar; All conversations has every one. */
@@ -208,7 +210,22 @@ export function sideGroups(i: SideInput): SideGroupOut[] {
   const waiting = i.waiting ?? new Set<string>();
   const imported = (i.show ?? 'all') === 'all' ? importedSessions(i.sessions, i.mode).slice(0, IMPORTED_LIMIT) : [];
   const tail = imported.length ? [{ key: IMPORTED_KEY, label: IMPORTED_WORDS, rows: imported.map((s) => rowOf(s, waiting, importedLabel(s, i.now))) }] : [];
-  return [...modeGroups(i), ...tail];
+  const needle = i.query?.trim().toLowerCase();
+  // a filter looks past the row limit, as the iPad's
+  const groups = [...modeGroups(needle ? { ...i, limit: Infinity } : i), ...tail];
+  if (!needle) return groups;
+  const byId = new Map(i.sessions.map((s) => [s.id, s]));
+  return groups
+    .map((g) => ({ ...g, rows: g.rows.filter((r) => sideMatches(byId.get(r.id), r.title, needle, /^[pd]:/.test(g.key) ? g.label : '')) }))
+    .filter((g) => g.rows.length);
+}
+
+/** A row a filter keeps: its title has the words, or a session's agent, folder or named group (a project or a device) does. */
+function sideMatches(s: Session | undefined, title: string, needle: string, group: string): boolean {
+  if (title.toLowerCase().includes(needle)) return true;
+  if (!s || s.kind === 'chat') return false;
+  const folder = (s.cwd ?? '').replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? '';
+  return [s.agent, folder, group].some((x) => x.toLowerCase().includes(needle));
 }
 
 function modeGroups(i: SideInput): SideGroupOut[] {
@@ -310,15 +327,17 @@ export function fromWords(parent: Pick<Session, 'title' | 'kind' | 'agent'> | un
 }
 
 /** Delegated work that is not archived, newest first, as rows. */
-export function delegatedRows(i: { sessions: Session[]; ctx: GroupContext; waiting?: ReadonlySet<string>; limit?: number; show?: SideShow }): DelegatedRow[] {
+export function delegatedRows(i: { sessions: Session[]; ctx: GroupContext; waiting?: ReadonlySet<string>; limit?: number; show?: SideShow; /** Keeps rows whose title, who and where, or origin has it (iPad Drawer.delegated). */ query?: string }): DelegatedRow[] {
   const waiting = i.waiting ?? new Set<string>();
   const byId = new Map(i.sessions.map((s) => [s.id, s]));
+  const needle = i.query?.trim().toLowerCase();
   return i.sessions
     .filter((s) => !s.archived && !s.incognito && isDelegated(s) && showKeeps(s, i.show ?? 'all', waiting))
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, i.limit ?? DELEGATED_LIMIT)
     .map((s) => {
       const from = fromWords(s.parentId ? byId.get(s.parentId) : undefined);
       return { ...rowOf(s, waiting), who: delegateWho(s, i.ctx), ...(from ? { from } : {}) };
-    });
+    })
+    .filter((r) => !needle || [r.title, r.who, r.from].some((x) => x?.toLowerCase().includes(needle)))
+    .slice(0, i.limit ?? DELEGATED_LIMIT);
 }
