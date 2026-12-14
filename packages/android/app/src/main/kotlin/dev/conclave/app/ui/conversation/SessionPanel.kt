@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -457,16 +459,14 @@ private fun FilesTab(vm: SessionPanelViewModel) {
     var group by rememberSaveable { mutableStateOf("all") }
     var viewing by remember { mutableStateOf<Pair<List<SessionFile>, Int>?>(null) }
     val options = listOf("all" to "All") + SessionDetails.GROUPS
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        options.forEachIndexed { i, (id, label) ->
-            SegmentedButton(
+    // chips size to their words, so "Screenshots" is never cut on a narrow phone
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { (id, label) ->
+            FilterChip(
                 selected = group == id,
                 onClick = { group = id },
                 enabled = id == "all" || list.any { it.group == id },
-                shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                // no check mark and meta text: four segments fit "Screenshots" on a 360dp phone
-                icon = {},
-                label = { Text(label, style = ConclaveType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text(label, maxLines = 1) },
             )
         }
     }
