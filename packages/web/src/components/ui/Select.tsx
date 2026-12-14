@@ -40,6 +40,7 @@ export function SelectMenu<T extends string>({
   id,
   invalid,
   after,
+  face,
 }: {
   value: T | undefined;
   onChange: (v: T) => void;
@@ -58,6 +59,8 @@ export function SelectMenu<T extends string>({
   invalid?: boolean;
   /** Rows after the options, under a separator (a link to where they are set). */
   after?: MenuItem[];
+  /** What the closed button shows in place of the value (an icon on a narrow row). */
+  face?: ReactNode;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -91,7 +94,7 @@ export function SelectMenu<T extends string>({
         className={className}
         onClick={() => setOpen((o) => !o)}
       >
-        {cur ? (cur.text ?? cur.label) : <span data-placeholder className="text-fg-3">{placeholder}</span>}
+        {face ?? (cur ? (cur.text ?? cur.label) : <span data-placeholder className="text-fg-3">{placeholder}</span>)}
       </PickerButton>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width={menuWidth} label={label}>
         <MenuList items={items} onDone={() => setOpen(false)} />
