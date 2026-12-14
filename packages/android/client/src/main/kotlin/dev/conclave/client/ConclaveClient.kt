@@ -424,6 +424,9 @@ class ConclaveClient(
     /** GET /api/clients: the apps paired to this account, signed out ones too (revoked). */
     suspend fun apps(): List<AppDto> = get(p("api", "clients"), ListSerializer(AppDto.serializer()))
 
+    /** DELETE /api/clients/:id: sign an app of this account out; this app's own id signs this app out. */
+    suspend fun revokeApp(id: String) = sendUnit("DELETE", p("api", "clients", id))
+
     // ---------------------------------------------------------------- remote access
 
     suspend fun remote(): RemoteStatus = get(p("api", "remote"), RemoteStatus.serializer())

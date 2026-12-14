@@ -78,6 +78,7 @@ import dev.conclave.client.PasswordRule
 import dev.conclave.client.logic.DeepLink
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.NetworkKind
+import dev.conclave.client.logic.SignIns
 import dev.conclave.client.motion.RopeMoment
 import kotlinx.coroutines.launch
 
@@ -101,6 +102,8 @@ private enum class Way { PASSWORD, CODE }
 fun PairingScreen(onDone: (() -> Unit)? = null) {
     val hub = LocalAppContainer.current.hub
     val pendingLink by hub.pendingLink.collectAsStateWithLifecycle()
+    val saved by hub.saved.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { hub.loadSaved() }
     // the form survives a rotation or a light/dark switch; the password is typed again
     var url by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
@@ -250,6 +253,17 @@ fun PairingScreen(onDone: (() -> Unit)? = null) {
             )
         }
 
+        // Add account (Settings, Your account) kept the sign ins before: one tap goes back (web Connect with ?connect=1)
+        if (onDone == null && !form && saved.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Signed in on this phone", style = ConclaveType.meta, color = c.fg3)
+                saved.forEach { s ->
+                    TextButton(onClick = { scope.launch { hub.switchTo(s) } }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Text("Back to ${SignIns.label(s)}", style = ConclaveType.button, color = c.fg)
+                    }
+                }
+            }
+        }
         if (!form) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = ConclaveType.body) }
             // Working state is a word, not a spinner (spec 10.4); the strip shows the wait.

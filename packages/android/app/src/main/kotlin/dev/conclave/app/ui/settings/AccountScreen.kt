@@ -30,13 +30,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.conclave.app.ui.common.ConfirmDialog
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.motion.ToastHost
 import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.Conclave
+import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.PeopleWords
+import dev.conclave.client.logic.SignIns
+import dev.conclave.client.model.AppDto
 import dev.conclave.client.me
 import dev.conclave.client.model.AccountUsage
 import dev.conclave.client.model.Device
@@ -67,6 +71,15 @@ fun AccountScreen(onBack: () -> Unit, onOpenRemote: () -> Unit, onOpenDefaults: 
     LaunchedEffect(Unit) { usage = runCatching { hub.api { it.myUsage() } }.getOrNull() }
     var busy by remember { mutableStateOf<String?>(null) }
     var ending by remember { mutableStateOf<Device?>(null) }
+    var apps by remember { mutableStateOf<List<AppDto>>(emptyList()) }
+    var revoking by remember { mutableStateOf<AppDto?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    val saved by hub.saved.collectAsStateWithLifecycle()
+    val clientId = LocalAppContainer.current.settings.state.collectAsStateWithLifecycle().value?.clientId
+    LaunchedEffect(Unit) {
+        hub.loadSaved()
+        apps = runCatching { hub.api { it.apps() } }.getOrDefault(emptyList())
+    }
 
     fun say(text: String) {
         scope.launch { snackbar.showSnackbar(text) }
@@ -202,7 +215,58 @@ fun AccountScreen(onBack: () -> Unit, onOpenRemote: () -> Unit, onOpenDefaults: 
             Group("Your computers")
             Note("Computers you paired. Pair a new one in Devices.")
             devices.filter { it.id != "local" }.forEach { d -> ComputerRow(d, onUnpair = { ending = d }) }
+
+            // web settings/signedin.tsx SignedInGroup: this account's apps, each with Sign out
+            Group("Signed in")
+            Note("Phones, browsers and apps signed in to your account. Sign one out to end its access.")
+            SignIns.signedIn(apps).forEach { a ->
+                val here = a.id == clientId
+                LabelHelp(a.name.ifBlank { SignIns.kind(a) } + if (here) " (this phone)" else "", SignIns.line(a) { Format.relative(it) }) {
+                    SmallButton("Sign out", danger = true, enabled = busy == null, onClick = { if (here) leaving = true else revoking = a })
+                }
+            }
+
+            // web people.tsx: the other sign ins this phone keeps, Add account and Sign out
+            Group("Accounts on this phone")
+            saved.forEach { s ->
+                LabelHelp(SignIns.label(s), "Kept on this phone. Switch to use it.") {
+                    SmallButton("Switch", enabled = busy == null, onClick = { scope.launch { hub.switchTo(s) } })
+                }
+            }
+            NavRow("Add account", "Sign in to another hub or person. This one stays on this phone to switch back.", onClick = { scope.launch { hub.addAccount() } })
+            NavRow("Sign out", "Ends this phone's sign in on the hub.", chevron = false, danger = true, onClick = { leaving = true })
         }
+    }
+
+    revoking?.let { a ->
+        ConfirmDialog(
+            title = "Sign out ${a.name.ifBlank { SignIns.kind(a) }}?",
+            text = "It stops working at once. It can sign in again with a code or the password.",
+            confirmLabel = "Sign out",
+            destructive = true,
+            onDismiss = { revoking = null },
+            onConfirm = {
+                revoking = null
+                scope.launch {
+                    runCatching { hub.api { it.revokeApp(a.id) } }.onFailure { say("Could not sign it out. ${errorText(it)}") }
+                    apps = runCatching { hub.api { it.apps() } }.getOrDefault(apps)
+                }
+            },
+        )
+    }
+
+    if (leaving) {
+        ConfirmDialog(
+            title = "Sign out as ${me?.let { it.displayName?.ifBlank { null } ?: it.name } ?: "you"}?",
+            text = if (saved.isEmpty()) "The hub ends this phone's sign in. Pair again to come back." else "The hub ends this phone's sign in, and the next account on this phone opens.",
+            confirmLabel = "Sign out",
+            destructive = true,
+            onDismiss = { leaving = false },
+            onConfirm = {
+                leaving = false
+                scope.launch { hub.signOutHere() }
+            },
+        )
     }
 
     ending?.let { d ->
