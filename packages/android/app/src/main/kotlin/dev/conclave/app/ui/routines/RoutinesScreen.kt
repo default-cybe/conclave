@@ -194,7 +194,7 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
 
     fun duplicate(r: Routine, onDone: (Routine) -> Unit) = action {
         val body = RoutineDraft.of(r).copy(name = "${r.name} copy", enabled = false).body(r.schedule)
-        val copy = hub.api { it.saveRoutine(null, if (r.watch != null) JsonObject(body + ("watch" to r.watch)) else body) }
+        val copy = hub.api { it.saveRoutine(null, r.watch?.let { w -> JsonObject(body + ("watch" to w)) } ?: body) }
         upsert(copy)
         onDone(copy)
     }
