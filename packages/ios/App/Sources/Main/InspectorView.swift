@@ -79,8 +79,9 @@ struct FilesPane: View {
             let list = try await client.files(sessionId)
             files = list
             error = nil
-            let pics = list.filter { FileWords.isPicture($0.mediaType) }.map { Self.media($0, sessionId) }
-            viewer.gallery = { pics }
+            // the viewer swipes through every file it can show: pictures, video, audio, PDF and text
+            let shown = list.filter { FileWords.viewerKind($0.mediaType, name: $0.name) != nil }.map { Self.media($0, sessionId) }
+            viewer.gallery = { shown }
         } catch {
             self.error = error.localizedDescription
         }
@@ -102,6 +103,7 @@ private struct FileRow: View {
     let media: MediaBlock
     let client: ConclaveClient
     @State private var opener = FileOpener()
+    @Environment(\.media) private var presenter
 
     var body: some View {
         HStack(spacing: 10) {
@@ -124,7 +126,10 @@ private struct FileRow: View {
         .padding(.horizontal, 6)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-        .onTapGesture { Task { await opener.open(media, name: file.name, client: client) } }
+        .onTapGesture {
+            if let presenter, FileWords.viewerKind(file.mediaType, name: file.name) != nil { presenter.open(media) }
+            else { Task { await opener.open(media, name: file.name, client: client) } }
+        }
         .fileOpener(opener)
     }
 }
