@@ -330,7 +330,8 @@ function assistant(sessionId: string, extra: Partial<Message> = {}): Message {
 
 function finish(m: Message, usage = { inputTokens: 24_000, outputTokens: 300, cacheReadTokens: 22_000 }) {
   m.stopReason = 'end_turn';
-  m.usage = usage;
+  // the hub's call timing, for the reply's tok/s (core session/stream.ts)
+  m.usage = { ...usage, ttftMs: 1_200, streamMs: 1_200 + Math.round((usage.outputTokens / 61) * 1000) };
   updateMessage(m);
   emit({
     type: 'usage.recorded',

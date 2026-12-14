@@ -121,6 +121,7 @@ import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Tasks
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.Message
+import dev.conclave.app.ui.conversation.TurnSpeedText
 import dev.conclave.client.model.MessageKind
 import dev.conclave.client.model.PermissionMode
 import dev.conclave.client.model.Role
@@ -444,6 +445,7 @@ fun ChatScreen(
                                         turn = turn,
                                         resumeAt = session?.resumeAt,
                                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                                        sessionId = sessionId,
                                     )
                                 }
                             }
@@ -477,6 +479,7 @@ fun ChatScreen(
                                                         },
                                                         onMore = { actionsFor = item.messages.last() },
                                                         quiet = !last,
+                                                        messages = item.messages,
                                                         extra = nextModel?.takeIf { o -> item.messages.any { it.id == o.reply.id } }?.let { o ->
                                                             { NextModelAct(busy = tryingNext, onClick = { vm.tryNextModel(o.reply) }) }
                                                         },
@@ -833,7 +836,7 @@ private fun copyToClipboard(context: Context, text: String) {
  * ("Try the next model" on a refused turn).
  */
 @Composable
-private fun TurnFoot(text: String, onRetry: (() -> Unit)?, onMore: () -> Unit, quiet: Boolean = false, extra: (@Composable () -> Unit)? = null) {
+private fun TurnFoot(text: String, onRetry: (() -> Unit)?, onMore: () -> Unit, quiet: Boolean = false, messages: List<Message> = emptyList(), extra: (@Composable () -> Unit)? = null) {
     val c = Conclave.colors
     val tint = if (quiet) c.fg4 else c.fg3
     val context = LocalContext.current
@@ -860,6 +863,8 @@ private fun TurnFoot(text: String, onRetry: (() -> Unit)?, onMore: () -> Unit, q
         IconButton(onClick = onMore, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(18.dp), tint = tint)
         }
+        // the exact speed of the turn, from the hub's usage (Settings, Appearance)
+        TurnSpeedText(messages, tint)
     }
 }
 

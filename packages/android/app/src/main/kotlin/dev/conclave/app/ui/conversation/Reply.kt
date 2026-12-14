@@ -491,11 +491,16 @@ fun ReplyView(
         // the last reply: the working line while it is written, then its icons; an earlier one: its icons, quieter
         if (isLast || !live) {
             Foot(reply, text, foot, live, startedAt, actions, quiet = !isLast, extra = extra) {
-                when {
-                    !live -> Unit
-                    waiting -> LiveStatus(LiveState.WAITING, mark = false)
-                    phase == LivePhase.WAITING -> LateThinking(startedAt)
-                    shownStep != null -> Steps(shownStep)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f, fill = false)) {
+                        when {
+                            !live -> Unit
+                            waiting -> LiveStatus(LiveState.WAITING, mark = false)
+                            phase == LivePhase.WAITING -> LateThinking(startedAt)
+                            shownStep != null -> Steps(shownStep)
+                        }
+                    }
+                    if (live && !waiting) reply.messages.firstOrNull()?.sessionId?.takeIf { it.isNotEmpty() }?.let { LiveSpeed(it) }
                 }
             }
         }
@@ -616,6 +621,8 @@ private fun Foot(
                 if (reply.user != null) FootIcon(Icons.Outlined.Refresh, "Retry", tint) { actions.retry(reply) }
                 extra?.invoke()
                 FootIcon(Icons.Outlined.MoreHoriz, "More actions", tint) { more = true }
+                // the exact speed of the reply, from the hub's usage (Settings, Appearance)
+                TurnSpeedText(reply.messages, tint)
             }
         }
     }

@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Generation speed in the transcript on web, desktop, Android and iPad: while a reply streams, the live status line shows an estimated rate ("Thinking 9s · 42 tok/s", streamed text and thinking at about 4 characters per token over 5 s), and a finished reply's meta line shows its real speed from the hub ("61 tok/s": output tokens over the time after the first token, with the tokens, stream time and time to first token in the tooltip or long-press). Each assistant message's usage now carries `ttftMs` and `streamMs`. Settings > Appearance > Show generation speed (on by default) hides both.
+
 ## [0.4.134] - 2026-12-14
 
 ### Added

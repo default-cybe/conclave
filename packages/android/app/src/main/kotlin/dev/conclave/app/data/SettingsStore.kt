@@ -75,6 +75,8 @@ data class AppSettings(
     val switchBrief: Boolean = false,
     /** Appearance, "Show pictures from tools in the transcript": a tool's screenshots as thumbnails under its row, on this phone. */
     val toolPictures: Boolean = Media.TOOL_PICTURES_DEFAULT,
+    /** Appearance, "Show generation speed": the live tok/s while a reply streams and the exact figure under it, on this phone. */
+    val showSpeed: Boolean = true,
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
@@ -163,6 +165,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val updateAtStartup = booleanPreferencesKey("update_at_startup")
         val switchBrief = booleanPreferencesKey("switch_brief")
         val toolPictures = booleanPreferencesKey("tool_pictures")
+        val showSpeed = booleanPreferencesKey("show_speed")
         val wrapProse = booleanPreferencesKey("wrap_prose")
         val wrapCode = booleanPreferencesKey("wrap_code")
     }
@@ -216,6 +219,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         updateAtStartup = p[Keys.updateAtStartup] ?: true,
         switchBrief = p[Keys.switchBrief] ?: false,
         toolPictures = p[Keys.toolPictures] ?: Media.TOOL_PICTURES_DEFAULT,
+        showSpeed = p[Keys.showSpeed] ?: true,
         wrapProse = p[Keys.wrapProse],
         wrapCode = p[Keys.wrapCode],
     )
@@ -277,6 +281,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setUpdateAtStartup(on: Boolean) = edit { it[Keys.updateAtStartup] = on }
     suspend fun setSwitchBrief(on: Boolean) = edit { it[Keys.switchBrief] = on }
     suspend fun setToolPictures(on: Boolean) = edit { it[Keys.toolPictures] = on }
+    suspend fun setShowSpeed(on: Boolean) = edit { it[Keys.showSpeed] = on }
     suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->

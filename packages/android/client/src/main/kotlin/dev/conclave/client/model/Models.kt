@@ -35,6 +35,10 @@ data class Usage(
     val costUsd: Double? = null,
     /** What the call is worth at the model's API prices; more than [costUsd] when a plan served it. */
     val apiValueUsd: Double? = null,
+    /** Ms from the request to the first streamed token of this model call. */
+    val ttftMs: Long? = null,
+    /** Ms from the request to the last event of this model call. */
+    val streamMs: Long? = null,
 )
 
 @Serializable

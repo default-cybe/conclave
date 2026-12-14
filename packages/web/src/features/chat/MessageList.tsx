@@ -31,6 +31,7 @@ import { permissionMeta } from './modes';
 import { LogRow } from './Log';
 import { ErrorBody, NoticeLine, SummaryLine } from './Notices';
 import { AssistantTurn, SecondOpinion, UserMessage } from './Turn';
+import { LiveSpeed } from './Speed';
 import { PendingMessages } from './Pending';
 import { DebateGroup, JuryGroup, type GroupUnit } from './Group';
 import { revealOnMount, toolInfo } from './ToolRows';
@@ -722,6 +723,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
               ) : (
                 <LiveStatus state={state} label={label} startedAt={liveSince} endedAt={endedAt} mark={false} className={cn('min-w-0', running && act.kind === 'thinking' && 'anim-fade')} />
               ))}
+            {running && words && <LiveSpeed sessionId={session.id} className="-ml-2" />}
           </span>
         </div>
       </div>

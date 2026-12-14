@@ -636,7 +636,7 @@ export function registerChat(ctx: MockCtx) {
     }
     if (!signal.stop) await stream(m, 'text', r.text, signal);
     m.stopReason = signal.stop ? 'aborted' : 'end_turn';
-    m.usage = { inputTokens: 3_400, outputTokens: 260, cacheReadTokens: 2_800 };
+    m.usage = { inputTokens: 3_400, outputTokens: 260, cacheReadTokens: 2_800, ttftMs: 900, streamMs: 5_200 };
     // a rewind may have dropped this reply; then it says nothing more
     if ((db.messages.get(sessionId) ?? []).some((x) => x.id === m.id)) send({ type: 'message.updated', message: structuredClone(m) });
     // a newer reply took over (rewind, then a new message): leave the state to it

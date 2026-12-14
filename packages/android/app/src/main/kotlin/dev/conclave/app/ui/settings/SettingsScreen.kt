@@ -370,6 +370,12 @@ fun SettingsScreen(
                 checked = s.toolPictures,
                 onChange = { on -> scope.launch { settingsStore.setToolPictures(on) } },
             )
+            ToggleRow(
+                title = "Show generation speed",
+                help = "Tokens a second while a reply is written, and the exact figure under it when it ends.",
+                checked = s.showSpeed,
+                onChange = { on -> scope.launch { settingsStore.setShowSpeed(on) } },
+            )
             // Home greets the owner by this name (hub config ui.name)
             val ownerName by hub.ownerName.collectAsStateWithLifecycle()
             NavRow("Your name", ownerName ?: "Not set", onClick = { editingName = true })

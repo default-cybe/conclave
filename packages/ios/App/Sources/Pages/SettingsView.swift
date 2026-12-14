@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage("theme") private var theme = "system"
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
+    @AppStorage(Speed.settingKey) private var showSpeed = true
     @AppStorage("textSize") private var textSize = "default"
     @AppStorage("density") private var density = "comfortable"
     @AppStorage("logos") private var logos = "brand"
@@ -96,6 +97,10 @@ struct SettingsView: View {
                 }
                 CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
                     Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
+                }
+                CardRow(label: "Show generation speed", detail: "Tokens per second while a reply streams, and the exact figure under a finished reply.") {
+                    Toggle("Show generation speed", isOn: $showSpeed).labelsHidden().tint(Tone.signal)
+                        .accessibilityIdentifier("setting-speed")
                 }
                 AppearanceRows(textSize: $textSize, density: $density, logos: $logos)
             }

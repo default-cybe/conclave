@@ -141,7 +141,18 @@ final class ChatModel {
         transcript = TranscriptReducer.merge(transcript, fetched)
     }
 
+    /// The live tok/s estimate from this chat's streamed text and thinking (LiveLine).
+    private(set) var speed = LiveRate()
+
+    #if DEBUG
+    /// CI screenshots (`-liveSpeed`): feed the estimate as a stream would, leaving the transcript as it is.
+    func feedSpeed(_ chars: Int) { speed.add(chars, at: Date().timeIntervalSince1970) }
+    #endif
+
     func apply(_ e: EngineEvent) {
+        if case .messageDelta(let d) = e, d.sessionId == sessionId, d.kind != .toolInput {
+            speed.add(d.text.count, at: Date().timeIntervalSince1970)
+        }
         transcript = TranscriptReducer.apply(transcript, e)
         if case .messageCreated(let m) = e, let o = outgoing, o.isAnswered(by: m) { outgoing = nil }
     }

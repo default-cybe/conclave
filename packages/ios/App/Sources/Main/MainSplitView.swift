@@ -145,6 +145,11 @@ struct MainSplitView: View {
                     hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 42, quote: "+  const ttl = 3600", text: "Read this from config, not a literal."))
                     hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 40, removed: true, quote: "-  if (!token) return", text: "Keep this guard."))
                 }
+                // `-liveSpeed`: 168 characters a second into the open chat's estimate, "· 42 tok/s" on its live line
+                if args.contains("-liveSpeed"), let id = selection {
+                    let c = hub.chat(id)
+                    Task { for _ in 0..<480 { c.feedSpeed(42); try? await Task.sleep(for: .milliseconds(250)) } }
+                }
                 // `-switchTo <ref>`: pick that model for the open chat, as the picker does (the price step)
                 if let ref = d.string(forKey: "switchTo"), let id = selection {
                     Task { try? await Task.sleep(for: .seconds(2)); await hub.pickModel(id, ref) }

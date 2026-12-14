@@ -46,6 +46,7 @@ export function AppearanceSection() {
   const motion = useUi((s) => s.motion);
   const textSize = useUi((s) => s.textSize);
   const toolImages = useUi((s) => s.toolImages);
+  const showSpeed = useUi((s) => s.showSpeed);
   const set = useUi((s) => s.set);
   // a member's greeting is their display name, set in Your account; the hub's ui.name is the owner's
   const owner = useIsOwner();
@@ -93,6 +94,9 @@ export function AppearanceSection() {
         <TextSizeRow value={textSize} onChange={(v) => set({ textSize: v })} size={size} />
         <SettingRow label="Show pictures from tools in the transcript" help="Screenshots and other pictures a tool returns show as thumbnails under their tool row, outside the fold. Off keeps them inside the fold only.">
           <OnOff label="Show pictures from tools in the transcript" size={size} checked={toolImages} onChange={(v) => set({ toolImages: v })} />
+        </SettingRow>
+        <SettingRow label="Show generation speed" help="Tokens per second next to the live status while a reply streams (an estimate from the text), and the real figure from the hub on the finished reply.">
+          <OnOff label="Show generation speed" size={size} checked={showSpeed} onChange={(v) => set({ showSpeed: v })} />
         </SettingRow>
         <SettingRow label="Density" help="Compact tightens rows and uses 13px body text.">
           <Segmented<Density>

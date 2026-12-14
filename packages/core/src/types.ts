@@ -368,6 +368,10 @@ export interface Usage {
   costUsd?: number;
   /** What the call is worth at the model's API prices; equal to costUsd unless a plan served it. */
   apiValueUsd?: number;
+  /** Time to the first streamed token, ms (session/stream.ts). The apps' tok/s is outputTokens over streamMs - ttftMs. */
+  ttftMs?: number;
+  /** The call's whole stream time, request to last event, ms. */
+  streamMs?: number;
 }
 
 export type StopReason =

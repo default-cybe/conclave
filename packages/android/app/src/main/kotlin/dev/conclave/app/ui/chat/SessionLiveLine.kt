@@ -21,6 +21,7 @@ import dev.conclave.app.ui.motion.LiveState
 import dev.conclave.app.ui.motion.LiveStatus
 import dev.conclave.app.ui.motion.Step
 import dev.conclave.app.ui.motion.Steps
+import dev.conclave.app.ui.conversation.LiveSpeed
 import dev.conclave.client.logic.SessionActivity
 import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.motion.KnotState
@@ -72,6 +73,8 @@ fun SessionLiveLine(
     resumeAt: Long?,
     modifier: Modifier = Modifier,
     quiet: Boolean = false,
+    /** Set: " · 42 tok/s" after the words while it runs (LiveSpeed). */
+    sessionId: String? = null,
 ) {
     val waiting = status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT
     val resuming = status == SessionStatus.WAITING_RESET
@@ -107,7 +110,8 @@ fun SessionLiveLine(
     ) {
         Knot(mark, size = 14.dp)
         Spacer(Modifier.width(8.dp))
-        Box(Modifier.weight(1f)) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+          Box(Modifier.weight(1f, fill = false)) {
             when {
                 step != null -> Steps(step)
                 waiting -> LiveStatus(LiveState.WAITING, label = if (status == SessionStatus.WAITING_INPUT) "Waiting on your answer" else "Waiting on you", mark = false)
@@ -123,6 +127,8 @@ fun SessionLiveLine(
                 }
                 else -> turn.done?.let { (start, end) -> LiveStatus(LiveState.DONE, startedAt = start, endedAt = end, mark = false) }
             }
+          }
+          if (sessionId != null && running && !waiting && !resuming) LiveSpeed(sessionId)
         }
     }
 }
