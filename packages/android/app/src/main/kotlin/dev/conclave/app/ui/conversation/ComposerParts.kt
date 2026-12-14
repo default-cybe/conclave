@@ -170,18 +170,27 @@ fun QuietRow(left: (@Composable RowScope.() -> Unit)?, right: @Composable RowSco
     SubcomposeLayout(modifier.fillMaxWidth()) { c ->
         val width = c.maxWidth
         val loose = c.copy(minWidth = 0, minHeight = 0)
-        val parts = { level: Int ->
-            subcompose(level) {
+        // a slot per level to measure, then the chosen level again in its own slot: a measurable is measured once,
+        // and plain measures, not intrinsics (some chips do not answer intrinsics)
+        val parts = { slot: Any, level: Int ->
+            subcompose(slot) {
                 CompositionLocalProvider(LocalQuietLevel provides level) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { if (left != null) left() }
                     Row(verticalAlignment = Alignment.CenterVertically, content = right)
                 }
             }
         }
-        val widths = (0 until QuietRowFit.MEASURED).map { level -> parts(level).sumOf { it.maxIntrinsicWidth(c.maxHeight) } }
-        val (l, r) = parts(QuietRowFit.level(widths, width))
-        // the right side gets what the left leaves, never less than its floor (the model's 96dp)
-        val rp = r.measure(loose.copy(maxWidth = maxOf(width - l.maxIntrinsicWidth(c.maxHeight), r.minIntrinsicWidth(c.maxHeight)).coerceIn(0, width)))
+        // the left side scrolls, so it is measured within the width; the right side at its full words
+        val natural = (0 until QuietRowFit.MEASURED).map { level ->
+            val (l, r) = parts(level, level)
+            l.measure(loose).width to r.measure(loose.copy(maxWidth = width * 4)).width
+        }
+        val level = QuietRowFit.level(natural.map { it.first + it.second }, width)
+        val (l, r) = parts("show", level)
+        // past the levels the model chip (weight) takes what the left leaves; the left keeps 96dp (the shield and
+        // the folder's start, scrolling) so the model never drops much under its 96dp floor
+        val leftWidth = natural[minOf(level, natural.lastIndex)].first
+        val rp = r.measure(loose.copy(maxWidth = (width - minOf(leftWidth, 96.dp.roundToPx())).coerceIn(0, width)))
         val lp = l.measure(loose.copy(maxWidth = (width - rp.width).coerceAtLeast(0)))
         val h = maxOf(40.dp.roundToPx(), lp.height, rp.height)
         layout(width, h) {

@@ -31,6 +31,11 @@ finish() {
     adb exec-out screencap -p >"$out/failed.png" 2>/dev/null || true
     [ -f "$work/ui.xml" ] && cp "$work/ui.xml" "$out/failed-ui.xml"
     adb logcat -d -t 600 >"$out/failed-logcat.txt" 2>/dev/null || true
+    # the app's own crash: the -t 600 tail is often all uiautomator by the time a wait gives up
+    adb logcat -d -b crash >"$out/failed-crash.txt" 2>/dev/null || true
+    echo "android: crash buffer:" >&2
+    cat "$out/failed-crash.txt" >&2 || true
+    adb logcat -d 2>/dev/null | grep -A30 FATAL >&2 || true
   fi
   rm -rf "$work"
 }
