@@ -34,6 +34,11 @@ extension ConclaveClient {
         try await send("PATCH", ["api", "sessions", id], JSONValue.object(patch.json))
     }
 
+    /// A PATCH with a body SessionPatch has no field for: /design's pick (DesignDirections.patch), a mode's setup.
+    public func patchSession(_ id: String, _ body: JSONValue) async throws -> Session {
+        try await send("PATCH", ["api", "sessions", id], body)
+    }
+
     public func deleteSession(_ id: String) async throws { try await sendUnit("DELETE", ["api", "sessions", id]) }
 
     /// The owner opened it: no longer unread.
@@ -118,9 +123,11 @@ extension ConclaveClient {
 
     /// One answer from `reviewer` on the conversation, without switching (Ask once).
     /// `includeDiff`: the menu's Second opinion also sends the session's changes (web ChatView SessionMenu).
-    public func secondOpinion(_ id: String, reviewer: String, includeDiff: Bool = false) async throws {
+    /// `messageId`: a reply's Ask another model reviews that reply (web TurnActions).
+    public func secondOpinion(_ id: String, reviewer: String, includeDiff: Bool = false, messageId: String? = nil) async throws {
         var body: JSONObject = ["reviewer": .string(reviewer), "includeTranscript": .bool(true)]
         if includeDiff { body["includeDiff"] = .bool(true) }
+        if let messageId { body["messageId"] = .string(messageId) }
         try await sendUnit("POST", ["api", "sessions", id, "second-opinion"], JSONValue.object(body))
     }
 

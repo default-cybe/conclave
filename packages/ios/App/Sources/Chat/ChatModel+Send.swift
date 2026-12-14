@@ -76,7 +76,16 @@ extension ChatModel {
             case "btw":
                 let q = Slash.argument(text)
                 guard !q.isEmpty else { draft = "/btw "; return }
-                notice = "Aside: " + (try await client.btw(sessionId, text: q)).answer
+                // its card shows at once and gets the answer; a refusal takes it off (web askBtw)
+                let card = BtwCard(question: q)
+                btws.append(card)
+                do {
+                    let a = try await client.btw(sessionId, text: q).answer
+                    if let i = btws.firstIndex(where: { $0.id == card.id }) { btws[i].answer = a.isEmpty ? "(no answer)" : a }
+                } catch {
+                    btws.removeAll { $0.id == card.id }
+                    throw error
+                }
             case "export":
                 exported = try await client.exportSession(sessionId).content
             default:

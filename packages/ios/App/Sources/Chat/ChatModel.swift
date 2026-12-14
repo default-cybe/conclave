@@ -2,6 +2,13 @@ import ConclaveKit
 import Foundation
 import Observation
 
+/// A /btw question and its answer (nil while the hub answers), over the composer (web store BtwCard).
+struct BtwCard: Identifiable, Equatable {
+    let id = UUID()
+    let question: String
+    var answer: String?
+}
+
 /// One open chat's transcript: the newest page first (trimmed), older pages on demand, live events on top.
 @MainActor @Observable
 final class ChatModel {
@@ -28,6 +35,10 @@ final class ChatModel {
     var notice: String?
     /// The Markdown /export made, for the share sheet.
     var exported: String?
+    /// /btw answers over the composer, each dismissible; never part of the transcript (web BtwCards).
+    var btws: [BtwCard] = []
+    /// Shift+Up in an empty box bumps it: the chat asks to edit your last message (web ChatComposer).
+    var editLast = 0
     /// ↑/↓ in the box walk the messages you sent (ChatModel+Send recallMove); a message's Edit edits one.
     @ObservationIgnored var recall = Recall()
     /// The chat's people (GET participants), nil until read or for a session; "Just talk" posts human

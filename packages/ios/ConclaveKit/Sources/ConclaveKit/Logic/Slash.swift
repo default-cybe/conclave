@@ -1,17 +1,227 @@
 import Foundation
 
-/// The composer's "/" menu (Android Start.slashMatches/commandOf, web slash.ts): the hub's commands
-/// plus /btw, which the client runs itself, then the agent's skills. A chat (no tools) lists only the
-/// built-ins that fit it; skills show in every mode unless the agent cannot load them (web slash.ts).
+/// The "/" menu of a composer (web features/chat/slash.ts, the same words): Commands (built in), Skills
+/// (what the agent can load, run as /<name> args) and Custom (the hub's and plugins' commands). Settings
+/// commands (/mcp, /hooks, /permissions, /agents, /skills, /model, /memory, /context, /cost, /status,
+/// /resume, /help, /design) open a sheet over the session; the others run, or wait for their arguments.
+/// A session in Chat mode (no tools) gets a smaller set. "@" lists files on the session's device.
+public enum SlashSection: String, Sendable, CaseIterable {
+    case commands, skills, custom
+    public var words: String {
+        switch self {
+        case .commands: "Commands"
+        case .skills: "Skills"
+        case .custom: "Custom"
+        }
+    }
+}
+
+/// The sheets a command opens over the session, with their titles (/mcp opens Connectors).
+public enum SlashSheet: String, Sendable, CaseIterable, Identifiable {
+    case help, mcp, hooks, permissions, agents, skills, model, memory, context, cost, status, resume, design
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .help: "Commands"
+        case .mcp: "Connectors"
+        case .hooks: "Hooks"
+        case .permissions: "Permissions"
+        case .agents: "Agents"
+        case .skills: "Skills"
+        case .model: "Model"
+        case .memory: "Memory"
+        case .context: "Context"
+        case .cost: "Cost"
+        case .status: "Status"
+        case .resume: "Resume"
+        case .design: "Design direction"
+        }
+    }
+}
+
+public struct SlashItem: Sendable, Hashable, Identifiable {
+    public var name: String
+    public var description: String
+    /// <x> is needed, [x] may follow.
+    public var arg: String?
+    public var section: SlashSection
+    /// Where a skill or a custom command comes from: a plugin or a folder.
+    public var source: String?
+    /// Opens this sheet (with no argument, for a command that also takes one).
+    public var sheet: SlashSheet?
+    /// Other names it answers to when typed in full (/agent for /agents).
+    public var aliases: [String] = []
+    /// The row that shows the rest of the commands, with how many it hides.
+    public var more: Int?
+    public var id: String { section.rawValue + ":" + name }
+
+    public init(_ name: String, _ description: String, arg: String? = nil, section: SlashSection = .commands, source: String? = nil, sheet: SlashSheet? = nil, aliases: [String] = [], more: Int? = nil) {
+        self.name = name
+        self.description = description
+        self.arg = arg
+        self.section = section
+        self.source = source
+        self.sheet = sheet
+        self.aliases = aliases
+        self.more = more
+    }
+}
+
+/// What picking an item does: open its sheet, put "/name " in the box for its arguments, run it, or list every command.
+public enum SlashPick: Sendable { case sheet, fill, run, more }
+
 public enum Slash {
+    /// The commands a bare "/" lists first, so skills show without scrolling (web TOP_COMMANDS).
+    public static let topCommands = ["btw", "clear", "compact", "context", "help", "mcp", "model", "permissions", "resume"]
+    /// Phones have room for fewer before the skills (web PHONE_TOP_COMMANDS).
+    public static let phoneTopCommands = ["btw", "compact", "context", "help", "mcp", "model"]
+
+    private static func b(_ name: String, _ description: String, _ arg: String? = nil, sheet: SlashSheet? = nil, chat: Bool, aliases: [String] = []) -> (SlashItem, Bool) {
+        (SlashItem(name, description, arg: arg, sheet: sheet, aliases: aliases), chat)
+    }
+
+    /// Built-in commands, by name (web BUILTINS); `chat`: it also fits Chat mode.
+    private static let builtins: [(SlashItem, Bool)] = [
+        b("agents", "Pick the agent for this session", "[name]", sheet: .agents, chat: false, aliases: ["agent"]),
+        b("btw", "Ask a side question; the running turn never sees it", "<question>", chat: true),
+        b("clear", "Start a new session with the same settings", chat: true),
+        b("compact", "Summarize older messages to free context", "[instructions]", chat: true),
+        b("context", "What fills the context now", sheet: .context, chat: false),
+        b("cost", "Tokens and cost of this session", sheet: .cost, chat: true),
+        b("cwd", "Change the working folder", "<path>", chat: false),
+        b("debate", "Let two models argue it out", "[question]", chat: false),
+        b("design", "Design direction for UI changes", sheet: .design, chat: false),
+        b("device", "Run tools on another device", "[device]", chat: false),
+        b("export", "Download this session", "[md|json]", chat: true),
+        b("fork", "Fork this session", chat: true),
+        b("handoff", "Switch this session to another model", "<provider/model>", chat: true),
+        b("help", "Commands and keys", sheet: .help, chat: true),
+        b("hooks", "Hooks: on or off, recipes", sheet: .hooks, chat: false),
+        b("init", "Write an AGENTS.md that explains this project", chat: false),
+        b("jury", "Ask a jury of models", "[question]", chat: false),
+        b("mcp", "Connectors: MCP servers for this session", sheet: .mcp, chat: false),
+        b("memory", "What it remembers here, and the memory switch", sheet: .memory, chat: true),
+        b("mode", "Agent, chat, plan, jury, debate or loop", "[mode]", chat: true),
+        b("model", "Model and effort", "[provider/model]", sheet: .model, chat: true),
+        b("move", "Copy this folder to the hub and run there", "hub --copy", chat: false),
+        b("new", "New session with the same agent", chat: true),
+        b("permissions", "Permission mode and rules", sheet: .permissions, chat: false),
+        b("resume", "Open an earlier session", sheet: .resume, chat: true),
+        b("review", "Second opinion on the last reply", "[model]", chat: false),
+        b("rewind", "Undo the last exchange", chat: true),
+        b("skills", "Skills this agent can load", sheet: .skills, chat: false),
+        b("status", "Model, agent, device, folder and hub", sheet: .status, chat: true),
+    ]
+
+    /// The built-in commands of a session in Chat mode (`chat`) or Code, in name order.
+    public static func builtinCommands(chat: Bool) -> [SlashItem] { builtins.filter { !chat || $0.1 }.map(\.0) }
+
+    /// A session in Chat mode (no tools), or a chat, gets the small set.
+    public static func chatMode(_ s: Session) -> Bool { s.mode == .chat || s.isChat }
+
+    /// The commands a chat's "/" lists (web CHAT_COMMANDS): the Chat-mode set without the sheets a chat has no place for.
+    public static let chatCommandNames = ["btw", "compact", "cost", "export", "fork", "model", "new", "rewind", "status"]
+    private static let chatWords = ["new": "Start a new chat", "fork": "Branch this chat from the last reply", "cost": "Tokens, cost and context of this chat", "status": "Model, plan and context of this chat", "export": "Download this chat"]
+    public static var chatCommands: [SlashItem] {
+        builtinCommands(chat: true).filter { chatCommandNames.contains($0.name) }.map { c in
+            var c = c
+            c.description = chatWords[c.name] ?? c.description
+            // /cost and /status open the context panel, /model the model menu
+            c.sheet = c.name == "cost" || c.name == "status" ? .context : c.name == "model" ? .model : nil
+            return c
+        }
+    }
+
+    /// True when the agent can load skills: its tool list names Skill, or it has none (all default tools).
+    public static func agentHasSkills(_ agent: AgentDef?) -> Bool {
+        guard let agent else { return true }
+        if agent.disallowedTools?.contains("Skill") == true { return false }
+        return agent.tools.map { $0.contains("Skill") } ?? true
+    }
+
+    /// The skills of the menu: Code lists them when the agent has the Skill tool; Chat mode whenever the
+    /// agent does not disallow Skill, as the hub loads them into the turn there.
+    public static func skillItems(chat: Bool, _ skills: [SkillInfo], agent: AgentDef?, taken: Set<String> = []) -> [SlashItem] {
+        let ok = chat ? agent?.disallowedTools?.contains("Skill") != true : agentHasSkills(agent)
+        guard ok else { return [] }
+        return skills.filter { !taken.contains($0.name) }
+            .map { SlashItem($0.name, $0.description, arg: "[args]", section: .skills, source: $0.plugin ?? ($0.source == "user" ? nil : $0.source)) }
+            .sorted { $0.name < $1.name }
+    }
+
+    /// Every item of a session's menu, in sections. A built-in wins over a custom command of the same
+    /// name, and a custom command over a skill. The hub's own built-ins (source builtin) are in Commands already.
+    public static func items(chat: Bool, skills: [SkillInfo], commands: [CommandDef], agent: AgentDef?, isChat: Bool = false) -> [SlashItem] {
+        let base = isChat ? chatCommands : builtinCommands(chat: chat)
+        var taken = Set(base.flatMap { [$0.name] + $0.aliases })
+        // a chat lists its commands and its skills only (web ChatComposer)
+        if isChat { return base + skillItems(chat: true, skills, agent: agent, taken: Set(chatCommandNames)) }
+        var seen = Set<String>()
+        let custom = commands.filter { $0.source != "builtin" && !taken.contains($0.name) && seen.insert($0.name).inserted }
+            .map { SlashItem($0.name, $0.description ?? "", arg: $0.argumentHint.flatMap { $0.isEmpty ? nil : $0 }, section: .custom, source: $0.source) }
+            .sorted { $0.name < $1.name }
+        for c in custom { taken.insert(c.name) }
+        return base + skillItems(chat: chat, skills, agent: agent, taken: taken) + custom
+    }
+
+    /// What the menu lists for what follows "/". Typing searches everything. A bare "/" lists the top
+    /// commands, a row for the rest, then every skill and custom command; `all` lists every command.
+    public static func menuList(_ items: [SlashItem], query: String, all: Bool = false, first: [String] = topCommands) -> [SlashItem] {
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { return filter(items, query) }
+        if all { return items }
+        let commands = items.filter { $0.section == .commands }
+        let top = commands.filter { first.contains($0.name) }
+        let hidden = commands.filter { !first.contains($0.name) }.map(\.name)
+        // a few of them by name, the ones people look for first
+        let named = ["agents", "hooks", "skills", "memory", "cost", "status", "export"].filter(hidden.contains).prefix(4)
+        let more = hidden.isEmpty ? [] : [SlashItem("more", named.map { "/" + $0 }.joined(separator: ", "), more: hidden.count)]
+        return top + more + items.filter { $0.section != .commands }
+    }
+
+    /// Items that match what follows "/", best match first in each section; the sections keep their order.
+    public static func filter(_ items: [SlashItem], _ query: String) -> [SlashItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return items }
+        return SlashSection.allCases.flatMap { section in
+            items.filter { $0.section == section }
+                .map { it in (it, ([Palette.fuzzy(q, it.name)] + it.aliases.map { Palette.fuzzy(q, $0) - 1 }).max() ?? -1) }
+                .filter { $0.1 >= 0 }
+                .enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+                .map(\.element.0)
+        }
+    }
+
+    /// The item a typed name names: its name or an alias, case does not matter.
+    public static func find(_ items: [SlashItem], _ name: String) -> SlashItem? {
+        let n = name.lowercased()
+        return items.first { $0.name.lowercased() == n } ?? items.first { $0.aliases.contains(n) }
+    }
+
+    public static func pickAction(_ item: SlashItem) -> SlashPick {
+        if item.more != nil { return .more }
+        if item.sheet != nil { return .sheet }
+        if item.section == .skills { return .fill }
+        if item.arg?.hasPrefix("<") == true { return .fill }
+        if item.section == .custom, item.arg != nil { return .fill }
+        return .run
+    }
+
+    /// The sections of a list, in order, for headings.
+    public static func sections(_ items: [SlashItem]) -> [(section: SlashSection, items: [SlashItem])] {
+        var out: [(section: SlashSection, items: [SlashItem])] = []
+        for it in items {
+            if let i = out.firstIndex(where: { $0.section == it.section }) { out[i].items.append(it) } else { out.append((it.section, [it])) }
+        }
+        return out
+    }
+
+    // MARK: The composer's current flat menu (until it moves onto `items`)
+
     /// Web BUILTINS' /btw: the hub answers it apart from the transcript, so it is not in /api/commands.
     public static let btw = CommandDef(name: "btw", description: "Ask a side question; the running turn never sees it", argumentHint: "<question>", source: "builtin", chat: true)
-
-    /// The commands a bare "/" lists first (web TOP_COMMANDS and PHONE_TOP_COMMANDS share these).
     static let top = ["btw", "compact", "cost", "init", "export", "clear"]
 
-    /// What the menu can offer here: /btw first, the hub's built-ins (a chat: only those that fit it), custom
-    /// ones, then skills (source "skill"). A command wins over a skill of the same name, as on the hub.
+    /// /btw first, the hub's built-ins (a chat: only those that fit it), custom ones, then skills.
     public static func available(_ commands: [CommandDef], chat: Bool, skills: [SkillInfo] = [], agent: AgentDef? = nil) -> [CommandDef] {
         var seen: Set<String> = ["btw"]
         var out = [btw]
@@ -27,23 +237,11 @@ public enum Slash {
         return out
     }
 
-    /// The agent can load skills: it does not disallow Skill (web agentHasSkills, every mode).
-    public static func hasSkills(_ agent: AgentDef?) -> Bool {
-        agent?.disallowedTools?.contains("Skill") != true
-    }
+    public static func hasSkills(_ agent: AgentDef?) -> Bool { agent?.disallowedTools?.contains("Skill") != true }
 
-    /// The name typed so far while the box holds "/" and one word; nil otherwise.
-    public static func query(_ text: String) -> String? {
-        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return nil }
-        return String(text.dropFirst())
-    }
-
-    /// The rows for what was typed: a bare "/" puts the top commands first; a name, the ones that
-    /// start with it, then the ones that contain it.
     public static func matches(_ text: String, _ commands: [CommandDef], max: Int = 8) -> [CommandDef] {
         guard let q = query(text)?.lowercased() else { return [] }
         if q.isEmpty {
-            // then the skills, so they show without typing (web menuList)
             let first = top.compactMap { n in commands.first { $0.name == n } }
             let skills = commands.filter { $0.source == "skill" }
             let rest = commands.filter { !top.contains($0.name) && $0.source != "skill" }
@@ -54,14 +252,25 @@ public enum Slash {
         return Array((starts + contains).prefix(max))
     }
 
-    /// The command a message is ("/compact keep the plan" is compact), when it names one offered; else nil.
-    /// A skill is nil: "/<skill> args" goes to the hub as a message, and the hub loads the skill.
+    /// The command a message is, when it names one offered (not a skill); else nil.
     public static func commandOf(_ text: String, _ commands: [CommandDef]) -> String? {
+        guard let c = command(text), commands.contains(where: { $0.name == c.name && $0.source != "skill" }) else { return nil }
+        return c.name
+    }
+
+    /// The name typed so far while the box holds "/" and one word; nil otherwise.
+    public static func query(_ text: String) -> String? {
+        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return nil }
+        return String(text.dropFirst())
+    }
+
+    /// A "/name args" message: the name and what followed it, trimmed. Nil for any other text.
+    public static func command(_ text: String) -> (name: String, arg: String)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("/") else { return nil }
         let name = String(t.dropFirst().prefix { !$0.isWhitespace })
-        guard !name.isEmpty, commands.contains(where: { $0.name == name && $0.source != "skill" }) else { return nil }
-        return name
+        guard !name.isEmpty else { return nil }
+        return (name, argument(t))
     }
 
     /// What follows the command's name ("/btw why?" gives "why?").
@@ -69,5 +278,102 @@ public enum Slash {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let space = t.firstIndex(where: \.isWhitespace) else { return "" }
         return t[space...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Commands the hub runs itself (core builtin-commands.ts): the client posts the line.
+    public static let hubRuns: Set<String> = ["clear", "compact", "cwd", "debate", "device", "export", "fork", "handoff", "init", "jury", "mode", "model", "move", "review"]
+
+    // MARK: "@" files on the session's device (web Composer.tsx useFileMatches)
+
+    /// What follows "@" in the word before the caret, or nil when no file is being named.
+    public static func atQuery(_ text: String, caret: Int? = nil) -> String? {
+        let before = String(text.prefix(caret ?? text.count))
+        guard let at = before.lastIndex(of: "@") else { return nil }
+        if at != before.startIndex, !before[before.index(before: at)].isWhitespace { return nil }
+        let rest = before[before.index(after: at)...]
+        return rest.contains(where: \.isWhitespace) ? nil : String(rest)
+    }
+
+    /// The folder to list for a query and the part of a name to filter by: "src/au" lists src and filters by "au".
+    public static func browseFor(cwd: String, query: String) -> (dir: String, needle: String) {
+        var base = cwd.isEmpty ? "~" : cwd
+        while base.count > 1, base.hasSuffix("/") { base.removeLast() }
+        guard let slash = query.lastIndex(of: "/") else { return (base, query) }
+        return (base + "/" + query[..<slash], String(query[query.index(after: slash)...]))
+    }
+
+    /// Folders first, then by name; filtered by `needle`; ten at most.
+    public static func fileMatches(_ list: [FileEntry], needle: String) -> [FileEntry] {
+        let sorted = list.sorted { ($0.type == "dir") != ($1.type == "dir") ? $0.type == "dir" : $0.name < $1.name }
+        guard !needle.isEmpty else { return Array(sorted.prefix(10)) }
+        return Array(sorted.map { ($0, Palette.fuzzy(needle, $0.name)) }.filter { $0.1 >= 0 }
+            .enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+            .map(\.element.0).prefix(10))
+    }
+
+    /// A path inside the session's folder, relative to it; any other stays whole.
+    public static func relPath(_ path: String, cwd: String?) -> String {
+        var base = cwd ?? ""
+        while base.hasSuffix("/") { base.removeLast() }
+        return !base.isEmpty && path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
+    }
+
+    /// The text with the "@query" at the end replaced by the file (a folder keeps a "/" to go on).
+    public static func insertFile(_ text: String, _ entry: FileEntry, cwd: String?) -> String {
+        guard let at = text.lastIndex(of: "@") else { return text }
+        return text[...at] + relPath(entry.path, cwd: cwd) + (entry.type == "dir" ? "/" : " ")
+    }
+}
+
+/// The design directions for UI work in a Code session (/design, core session/design-directions.ts):
+/// one pick, saved in session meta, that the agent reads as a short brief on its next turn.
+public enum DesignDirections {
+    public struct Direction: Sendable, Hashable, Identifiable {
+        public let id: String
+        public let label: String
+        public let detail: String
+    }
+
+    public static let all = [
+        Direction(id: "system", label: "This app's design system", detail: "Its own tokens, components and design docs."),
+        Direction(id: "minimal", label: "Minimal", detail: "Few elements, whitespace, one accent at most."),
+        Direction(id: "editorial", label: "Editorial", detail: "Type-led, like a well set magazine page."),
+        Direction(id: "dense", label: "Dense dashboard", detail: "Compact rows, aligned numbers, little padding."),
+        Direction(id: "playful", label: "Playful", detail: "Warmer color, rounder shapes, light motion."),
+        Direction(id: "reference", label: "Match a reference", detail: "A page or a screenshot to match."),
+    ]
+
+    /// A reference screenshot's size limit, decoded.
+    public static let imageMaxBytes = 5 * 1024 * 1024
+
+    /// The pick on a session's meta: its direction, the page URL and the screenshot's name.
+    public struct Pick: Sendable, Hashable {
+        public var direction: String
+        public var url: String?
+        public var image: String?
+    }
+
+    public static func read(_ meta: JSONObject?) -> Pick? {
+        guard let d = meta?["design"]?.object, let dir = d["direction"]?.string, all.contains(where: { $0.id == dir }) else { return nil }
+        let image = d["image"]?.object.flatMap { $0["mediaType"]?.string != nil ? ($0["name"]?.string ?? "screenshot") : nil }
+        return Pick(direction: dir, url: d["url"]?.string, image: image)
+    }
+
+    /// What + says under "Design direction…".
+    public static func plusDetail(_ meta: JSONObject?) -> String { read(meta) != nil ? "Set for this session" : "How UI changes should look" }
+
+    /// The line after Save.
+    public static func savedWords(_ direction: String?) -> String {
+        guard let direction else { return "Design direction cleared." }
+        return "Design direction: \(all.first { $0.id == direction }?.label ?? direction). The agent reads it on its next turn."
+    }
+
+    /// PATCH body: `design` null clears; a reference keeps its stored screenshot when `image` is nil, `.null` drops it.
+    public static func patch(_ direction: String?, url: String?, image: JSONValue?) -> JSONValue {
+        guard let direction else { return .object(["design": .null]) }
+        var d: [String: JSONValue] = ["direction": .string(direction)]
+        if let url { d["url"] = .string(url) }
+        if let image { d["image"] = image }
+        return .object(["design": .object(d)])
     }
 }

@@ -37,6 +37,7 @@ struct ComposerView: View {
         // Steer, as on the web: a Code session's running turn takes the words at its next step; Cmd+Return is Steer then
         let steers = !guest && !talk && PendingQueue.canSteer(session, ready: chat.canSend)
         VStack(alignment: .leading, spacing: 8) {
+            BtwCards(chat: chat)
             QueueRows(chat: chat)
             if let lost = chat.lostFile {
                 HStack {
@@ -69,6 +70,7 @@ struct ComposerView: View {
                     onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) },
                     recallTakes: { [chat] up, edge in chat.recallTakes(up: up, edge: edge) },
                     onRecall: { [chat] up, edge in chat.recallMove(up: up, edge: edge) },
+                    onEditLast: guest ? nil : { [chat] in chat.editLast += 1 },
                     focusTick: chat.focusBox
                 )
                 .padding(.horizontal, phone ? 16 : 14)
@@ -105,6 +107,17 @@ struct ComposerView: View {
                     .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
                     .accessibilityIdentifier("voice")
                     .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
+                    // a side question while the turn runs (/btw), next to Stop (web AskAside)
+                    if busy && !guest && chat.files.isEmpty && !chat.draft.lowercased().hasPrefix("/btw") {
+                        Button("Ask aside") {
+                            let rest = chat.draft.drop { $0.isWhitespace }
+                            chat.draft = "/btw " + rest
+                            chat.focusBox += 1
+                        }
+                        .buttonStyle(CVButton(look: .quiet, height: phone ? 36 : 26, size: phone ? 14 : 12))
+                        .accessibilityHint("Ask a side question. The running turn never sees it")
+                        .accessibilityIdentifier("ask-aside")
+                    }
                     if steers {
                         Button("Steer") { voice.stop(); Task { await chat.send(busy: true, steer: true) } }
                             .buttonStyle(CVButton(look: .quiet, height: phone ? 36 : 30, size: phone ? 15 : 13))
@@ -325,6 +338,32 @@ private struct SlashMenu: View {
         .frame(height: min(CGFloat(matches.count) * 44 + 8, 228))
         .panel(Tone.raise, radius: Radius.r3, border: Tone.rule2)
         .accessibilityIdentifier("slash-menu")
+    }
+}
+
+/// /btw answers over the composer: each dismissible, never part of the transcript the agent reads (web BtwCards).
+private struct BtwCards: View {
+    let chat: ChatModel
+
+    var body: some View {
+        ForEach(chat.btws) { c in
+            VStack(alignment: .leading, spacing: 2) {
+                Text("btw: " + c.question).font(.sans(12)).foregroundStyle(Tone.fg3)
+                if let a = c.answer { MarkdownView(a, scrollId: "btw") } else { Text("Thinking").font(.sans(14)).foregroundStyle(Tone.fg3) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 8).padding(.trailing, 20)
+            .panel(Tone.raise, radius: Radius.r2, border: Tone.rule)
+            .overlay(alignment: .topTrailing) {
+                Button { chat.btws.removeAll { $0.id == c.id } } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Tone.fg3)
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+            .accessibilityIdentifier("btw-card")
+        }
     }
 }
 

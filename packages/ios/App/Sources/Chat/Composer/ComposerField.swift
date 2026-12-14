@@ -15,6 +15,8 @@ struct ComposerField: UIViewRepresentable {
     /// message (ChatModel recallTakes), and the recall. False leaves the key to the caret.
     var recallTakes: (Bool, Bool) -> Bool = { _, _ in false }
     var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
+    /// Shift+Up in an empty box: edit your last message (web ChatComposer).
+    var onEditLast: (() -> Void)? = nil
     /// A change puts the cursor in the box (ChatModel.focusBox).
     var focusTick = 0
     private static let maxHeight: CGFloat = 200
@@ -52,6 +54,7 @@ struct ComposerField: UIViewRepresentable {
         v.onPasteImages = onPasteImages
         v.recallTakes = recallTakes
         v.onRecall = onRecall
+        v.onEditLast = onEditLast
         if v.focusTick != focusTick {
             v.focusTick = focusTick
             DispatchQueue.main.async { v.becomeFirstResponder() }
@@ -83,6 +86,7 @@ struct ComposerField: UIViewRepresentable {
         var onPasteImages: ([UIImage]) -> Void = { _ in }
         var recallTakes: (Bool, Bool) -> Bool = { _, _ in false }
         var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
+        var onEditLast: (() -> Void)?
         var focusTick = 0
         let placeholder = UILabel()
 
@@ -112,6 +116,11 @@ struct ComposerField: UIViewRepresentable {
             // only when it recalls: otherwise the arrow moves the caret as usual
             if recallTakes(true, onFirstLine) { out.append(arrow(UIKeyCommand.inputUpArrow, #selector(recallUp))) }
             if recallTakes(false, onLastLine) { out.append(arrow(UIKeyCommand.inputDownArrow, #selector(recallDown))) }
+            if onEditLast != nil, text.isEmpty {
+                let k = UIKeyCommand(title: "Edit last message", action: #selector(editLast), input: UIKeyCommand.inputUpArrow, modifierFlags: .shift)
+                k.wantsPriorityOverSystemBehavior = true
+                out.append(k)
+            }
             return out
         }
 
@@ -133,6 +142,7 @@ struct ComposerField: UIViewRepresentable {
 
         @objc private func send() { onSend() }
         @objc private func sendCmd() { (onSteer ?? onSend)() }
+        @objc private func editLast() { onEditLast?() }
         @objc private func recallUp() { show(onRecall(true, onFirstLine)) }
         @objc private func recallDown() { show(onRecall(false, onLastLine)) }
 

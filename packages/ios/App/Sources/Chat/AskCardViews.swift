@@ -9,6 +9,8 @@ struct ApprovalCard: View {
     let request: ApprovalRequest
     let viewing: String
     let onAnswer: (ApprovalResponse) async -> Void
+    /// A, S and D answer it from a keyboard (web ApprovalCard keys): only the first waiting card takes them.
+    var keys = false
     @State private var sent: String?
     @State private var denied = false
     @State private var details = false
@@ -56,9 +58,9 @@ struct ApprovalCard: View {
 
     @ViewBuilder private func buttons(_ phone: Bool) -> some View {
         let h: CGFloat = phone ? 44 : 30
-        answer("Allow once", "Allowed", .allowOnce, look: .solid, height: h)
-        if AskCards.wider(request) { answer(Asks.sessionLabel(request), Asks.sessionDone(request), .allowSession, look: .outline, height: h) }
-        answer("Deny", "Denied", .deny(), look: .quietFault, height: h)
+        answer("Allow once", "Allowed", .allowOnce, look: .solid, height: h, key: "a")
+        if AskCards.wider(request) { answer(Asks.sessionLabel(request), Asks.sessionDone(request), .allowSession, look: .outline, height: h, key: "s") }
+        answer("Deny", "Denied", .deny(), look: .quietFault, height: h, key: "d")
     }
 
     @ViewBuilder private func trailing(_ phone: Bool) -> some View {
@@ -73,7 +75,7 @@ struct ApprovalCard: View {
         }
     }
 
-    private func answer(_ title: String, _ done: String, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat) -> some View {
+    private func answer(_ title: String, _ done: String, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat, key: Character? = nil) -> some View {
         Button(title) {
             sent = done
             denied = r.decision == "deny"
@@ -85,6 +87,8 @@ struct ApprovalCard: View {
             }
         }
         .buttonStyle(CVButton(look: look, height: height, size: height > 40 ? 15 : 13))
+        // ViewThatFits draws the buttons once, so each key has one owner
+        .keyboardShortcut(keys ? key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
     }
 }
 

@@ -55,6 +55,38 @@ public enum SessionModes {
         return SessionPatch(mode: mode, modeConfig: c)
     }
 
+    // MARK: Jury, Debate and Loop setup in the composer row (web pickers.tsx JurorsPicker, DebatersPicker, LoopPicker)
+
+    /// A session's setup for its mode, its defaults filled in (modePatch's) where it has none yet.
+    public static func setup(_ mode: SessionMode, _ cfg: JSONObject?) -> JSONObject {
+        modePatch(mode, cfg).modeConfig?[mode.rawValue]?.object ?? [:]
+    }
+
+    /// The row's words: "4 jurors", "GPT-5.5 vs Claude Opus 5.5, 2 rounds", "Until bun test max 8".
+    public static func setupWords(_ mode: SessionMode, _ cfg: JSONObject?) -> String? {
+        let c = setup(mode, cfg)
+        switch mode {
+        case .jury:
+            let n = c["jurors"]?.array?.count ?? 0
+            return "\(n) \(n == 1 ? "juror" : "jurors")"
+        case .debate:
+            let r = Int(c["rounds"]?.number ?? 2)
+            return "\(ModelRefs.displayName(c["a"]?.string)) vs \(ModelRefs.displayName(c["b"]?.string)), \(r) \(r == 1 ? "round" : "rounds")"
+        case .loop:
+            let until = c["untilCommand"]?.string ?? c["untilText"]?.string.map { "output has “\($0)”" } ?? "done"
+            return "Until \(until) max \(Int(c["maxIterations"]?.number ?? 8))"
+        default:
+            return nil
+        }
+    }
+
+    /// The PATCH that saves one mode's setup, keeping the others.
+    public static func setupPatch(_ mode: SessionMode, _ value: JSONObject, _ cfg: JSONObject?) -> SessionPatch {
+        var c = cfg ?? [:]
+        c[mode.rawValue] = .object(value)
+        return SessionPatch(modeConfig: c)
+    }
+
     /// Ultra is for sessions in a working style, not chats.
     public static func takesUltra(_ s: Session) -> Bool { s.kind != .chat && s.mode != .chat }
     /// Bypass shows even in the Chat style, so it is never missed (web Composer.tsx permission).
