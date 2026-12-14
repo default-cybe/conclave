@@ -293,7 +293,9 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
-  # the session panel (title, then Details in the sheet): its cards, then the Files tab
+  # the session panel (title, then Details in the sheet): its cards, then the Files tab.
+  # Back first: the tapped line is open in its own sheet over the title
+  adb shell input keyevent KEYCODE_BACK && sleep 2
   if await_text "Fix login redirect" 15 tap && await_text Details 10 tap && await_text Environment 20; then
     sleep 2 && shot "session-panel-$t.png"
     await_text Files 10 tap && sleep 3 && shot "session-files-$t.png"
