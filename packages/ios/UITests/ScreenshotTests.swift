@@ -528,7 +528,11 @@ final class ScreenshotTests: XCTestCase {
     }
     /// The row chips under the box: permissions, folder and device, the plan's limits; the near-limit line above it.
     @MainActor func testComposerChipsDark() throws {
-        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer"]) { $0.buttons["folder-chip"] }
+        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer", "-nearLimit"]) { app in
+            XCTAssertTrue(app.buttons["folder-chip"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.descendants(matching: .any)["plan-chip"].waitForExistence(timeout: 10))
+            return Self.text(app, "92% used")
+        }
     }
     /// Code's "+": Design direction, its sheet with the six directions.
     @MainActor func testDesignDirectionLight() throws {
