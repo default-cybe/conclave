@@ -2,10 +2,18 @@ import Foundation
 
 /// The Usage page's ranges (Android UsageRange).
 public enum UsageRange: Int, Sendable, CaseIterable, Hashable {
-    case week = 7, month = 30, quarter = 90
+    case today = 1, week = 7, month = 30, quarter = 90
 
     public var days: Int { rawValue }
-    public var label: String { "\(rawValue) days" }
+    public var label: String { self == .today ? "Today" : "\(rawValue) days" }
+
+    /// web UsagePage rangeBounds: from the start of the range's first day to now, and the same length just before it.
+    public func bounds(now: Date, calendar: Calendar = .current) -> (from: Int64, to: Int64, prevFrom: Int64, prevTo: Int64) {
+        let first = calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now)) ?? now
+        let from = Int64(first.timeIntervalSince1970 * 1000)
+        let len = Int64(days) * 86_400_000
+        return (from, Int64(now.timeIntervalSince1970 * 1000), from - len, from - 1)
+    }
 }
 
 /// Numbers and words of the Usage page (Android logic/Format.kt, logic/Home.kt percent, web Meter.tsx windowLabel).
@@ -116,15 +124,25 @@ public enum UsageWords {
         limits.sorted { ($0.label.isEmpty ? $0.key : $0.label).localizedCaseInsensitiveCompare($1.label.isEmpty ? $1.key : $1.label) == .orderedAscending }
     }
 
-    /// The Totals tiles (Android KpiGrid): a plan's bill beside its worth at API prices.
-    public static func tiles(_ s: UsageSummary) -> [(label: String, value: String)] {
+    /// The Totals tiles (Android KpiGrid): a plan's bill beside its worth at API prices; with the range
+    /// before, the change on it under the bill, the worth and the calls (web SpendCards).
+    public static func tiles(_ s: UsageSummary, prev: UsageSummary? = nil) -> [(label: String, value: String, delta: String?)] {
         let t = s.totals
+        let p = prev?.totals
         let plans = ApiValue.planServed(t)
-        var out: [(label: String, value: String)] = [(plans ? "Billed" : "Cost", usd(t.costUsd))]
-        if plans { out.append(("At API prices", usd(ApiValue.worth(t.costUsd, t.apiValueUsd)))) }
-        out += [("Calls", "\(t.calls)"), ("Input tokens", tokens(t.inputTokens)), ("Output tokens", tokens(t.outputTokens)),
-                ("Cache hit rate", percent(s.cacheHitRate)), ("Saved by cache", usd(s.cacheSavingsUsd))]
+        var out: [(label: String, value: String, delta: String?)] = [(plans ? "Billed" : "Cost", usd(t.costUsd), delta(t.costUsd, p?.costUsd))]
+        if plans { out.append(("At API prices", usd(ApiValue.worth(t.costUsd, t.apiValueUsd)), delta(ApiValue.worth(t.costUsd, t.apiValueUsd), p.map { ApiValue.worth($0.costUsd, $0.apiValueUsd) }))) }
+        out += [("Calls", "\(t.calls)", delta(Double(t.calls), p.map { Double($0.calls) })), ("Input tokens", tokens(t.inputTokens), nil), ("Output tokens", tokens(t.outputTokens), nil),
+                ("Cache hit rate", percent(s.cacheHitRate), nil), ("Saved by cache", usd(s.cacheSavingsUsd), nil)]
         return out
+    }
+
+    /// web value.ts deltaWords: "up 25% on the range before", "same as before"; nil without both numbers.
+    public static func delta(_ cur: Double, _ prev: Double?) -> String? {
+        guard let prev, prev > 0, cur > 0 else { return nil }
+        let change = (cur - prev) / prev
+        if abs(change) < 0.005 { return "same as before" }
+        return "\(change > 0 ? "up" : "down") \(Int((abs(change) * 100).rounded()))% on the range before"
     }
 
     /// "Max $4.10, average $1.20" over the chart's days.

@@ -205,6 +205,9 @@ public struct UsageSummary: Sendable, Hashable, Codable {
     /// By source (api, chat, gateway, starter, claude-code...) and by purpose (turn, jury, title...).
     public var bySource: [UsageBucket] = []
     public var byPurpose: [UsageBucket] = []
+    /// Today's hours ("2026-12-14 07:00" keys) and the devices calls ran from; nil from hubs before them.
+    public var byHour: [UsageBucket]?
+    public var byDevice: [UsageBucket]?
     /// Fraction of input tokens served from cache.
     public var cacheHitRate: Double = 0
     public var cacheSavingsUsd: Double = 0
@@ -230,6 +233,8 @@ public struct UsageSummary: Sendable, Hashable, Codable {
         byAccount = (try? c.or(.byAccount, [UsageBucket]())) ?? []
         bySource = (try? c.or(.bySource, [UsageBucket]())) ?? []
         byPurpose = (try? c.or(.byPurpose, [UsageBucket]())) ?? []
+        byHour = try? c.opt(.byHour)
+        byDevice = try? c.opt(.byDevice)
         cacheHitRate = (try? c.or(.cacheHitRate, 0.0)) ?? 0
         cacheSavingsUsd = (try? c.or(.cacheSavingsUsd, 0.0)) ?? 0
         savedUsd = try? c.opt(.savedUsd)

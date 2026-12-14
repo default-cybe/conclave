@@ -85,6 +85,7 @@ struct AccountsOverviewTests {
         hub.enqueue(#"{"running":false,"findings":[{"id":"m","probe":"catalog_gap","waiting":true}],"gone":["old"]}"#)
         let d = try await c.discoverModels()
         #expect(d.findings.first?.gap == true && d.findings.first?.waiting == true && d.gone == ["old"])
+        _ = hub.take()
         hub.enqueue(#"{"extras":[],"existingIds":[],"templates":[]}"#)
         _ = try await c.removeModelExtra(vendor: "zai", id: "glm-5.1")
         let rm = try #require(hub.take())
@@ -93,5 +94,37 @@ struct AccountsOverviewTests {
         _ = try await c.editProviderKeys("openai", ["index": 0, "retry": true])
         let k = try #require(hub.take())
         #expect(k.method == "PATCH" && k.path == "/api/providers/openai/keys")
+    }
+
+    @Test func providerPickerAndAccess() {
+        #expect(Providers.pickerIds(["openai/gpt-5", "zai/glm", "openai/o4"], chosen: ["x"], provider: "openai") == ["gpt-5", "o4", "x"])
+        // turning one off from "all" lists the rest; turning it back on is "all" again ([])
+        #expect(Providers.toggleModel("a", on: false, ids: ["a", "b"], chosen: []) == ["b"])
+        #expect(Providers.toggleModel("a", on: true, ids: ["a", "b"], chosen: ["b"]) == [])
+        #expect(Providers.accessWords(ProviderAccess(provider: "openai", source: "own"), now: 0).0 == "Your key")
+        #expect(Providers.accessWords(ProviderAccess(provider: "openai", source: "hub", monthlyUsd: 5, spentUsd: 6), now: 0).0 == "Budget used")
+        #expect(Providers.accessWords(ProviderAccess(provider: "openai"), now: 0).0 == "No access")
+    }
+
+    @Test func usageParity() {
+        #expect(UsageWords.delta(125, 100) == "up 25% on the range before")
+        #expect(UsageWords.delta(100, 100) == "same as before")
+        #expect(UsageWords.delta(5, nil) == nil)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_765_700_000) // 2025-12-14 08:13 UTC
+        let b = UsageRange.week.bounds(now: now, calendar: cal)
+        #expect(b.to - b.from > 6 * 86_400_000 && b.prevTo == b.from - 1 && b.from - b.prevFrom == 7 * 86_400_000)
+        var s = UsageSummary()
+        s.byHour = [UsageBucket(key: "2025-12-14 07:00", calls: 3)]
+        let today = UsageRange.today.bounds(now: now, calendar: cal)
+        let hours = UsageBreakdown.slots(s, range: .today, from: today.from, to: today.to, calendar: cal)
+        #expect(hours.count == 24 && hours[7].bucket.calls == 3 && hours[9].future && !hours[8].future)
+        s.byDay = [UsageBucket(key: "2025-12-13", calls: 2)]
+        let days = UsageBreakdown.slots(s, range: .week, from: b.from, to: b.to, calendar: cal)
+        #expect(days.count == 7 && days[5].bucket.calls == 2 && days[6].bucket.calls == 0)
+        var st = AccountsStatus(accounts: [PlanAccount(id: "a", vendor: "anthropic")])
+        st.now = [.init(vendor: "anthropic", vendorName: "Claude"), .init(vendor: "openai", vendorName: "ChatGPT")]
+        #expect(st.blockedLines(fallback: nil, now: 0) == ["No Claude plan can take a call. Calls wait for the reset."])
     }
 }

@@ -71,6 +71,8 @@ struct SettingsView: View {
                     link("Accounts", "Your own plans: sign in, usage and order", .accounts)
                 }
                 link("Usage fallback", "Which model takes over when one is at its limit on every account", .limitfallback)
+                // the owner's refusal list (with accounts) is in Hub settings; a member's own is models only
+                if me?.isMember == true { link("Refusal fallback", "Which model to try when one refuses", .refusalfallback) }
                 link("Secrets", "Tokens MCP servers use by name", .secrets)
             }
             CardSection(title: "Assistant") {

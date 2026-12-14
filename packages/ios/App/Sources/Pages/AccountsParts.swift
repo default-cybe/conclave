@@ -293,3 +293,50 @@ private struct AddModelSheet: View {
         } catch { err = failed(error) }
     }
 }
+
+/// A member's API keys (web people.tsx MemberProvidersSection): per provider, whose key their calls use,
+/// and their own key to Save or Remove. Their keys stay on the hub in their own file.
+struct MemberProviderKeys: View {
+    let hub: HubModel
+    @State private var keys: [String: String] = [:]
+    @State private var busy: String?
+    @State private var line: String?
+
+    var body: some View {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let list = hub.me?.providers ?? []
+        CardSection(title: list.isEmpty ? "API keys" : "API keys  \(list.count)", note: line ?? "Your keys stay on the hub in your own file. Nobody else's calls use them.") {
+            if list.isEmpty { EmptyLine(text: "No providers on this hub yet.") }
+            ForEach(list) { p in
+                let w = Providers.accessWords(p, now: now)
+                CardRow(label: Providers.info(p.provider)?.name ?? p.name, detail: "\(w.0). \(w.2)", below: !p.ownKey) {
+                    if p.ownKey {
+                        Button(busy == p.provider ? "Removing" : "Remove my key") { Task { await save(p, nil) } }
+                            .buttonStyle(CVButton(look: .outline, height: 30, size: 12.5)).disabled(busy != nil)
+                    } else {
+                        HStack(spacing: 8) {
+                            SecureField("Your key", text: Binding(get: { keys[p.provider] ?? "" }, set: { keys[p.provider] = $0 }))
+                                .font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .padding(.horizontal, 12).frame(height: 36).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule2)
+                                .accessibilityLabel("Your \(p.name) key")
+                            let k = (keys[p.provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            Button(busy == p.provider ? "Saving" : "Save") { Task { await save(p, k) } }
+                                .buttonStyle(CVButton(look: .outline, height: 36)).disabled(k.isEmpty || busy != nil)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func save(_ p: ProviderAccess, _ value: String?) async {
+        busy = p.provider
+        defer { busy = nil }
+        do {
+            try await hub.client.setProviderKey(p.provider, value)
+            keys[p.provider] = nil
+            if let me = try? await hub.client.me() { hub.setMe(me) }
+            line = nil
+        } catch { line = failed(error) }
+    }
+}

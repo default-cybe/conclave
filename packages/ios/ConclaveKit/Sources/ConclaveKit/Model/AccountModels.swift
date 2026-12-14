@@ -395,6 +395,29 @@ public struct AccountsStatus: Sendable, Hashable, Decodable {
     public var refreshedAt: Int64?
     /// CLIProxyAPI's management answers: pause, Try now and the order reach it.
     public var management = false
+    /// Per vendor, the account the next call takes; none with `until` when every plan is blocked.
+    public var now: [AccountNow] = []
+
+    public struct AccountNow: Sendable, Hashable, Decodable {
+        public var vendor = ""
+        public var vendorName = ""
+        public var account: String?
+        public var until: Int64?
+        public init(vendor: String, vendorName: String, account: String? = nil, until: Int64? = nil) {
+            self.vendor = vendor
+            self.vendorName = vendorName
+            self.account = account
+            self.until = until
+        }
+        private enum K: String, CodingKey { case vendor, vendorName, account, until }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            vendor = try c.or(.vendor, "")
+            vendorName = try c.or(.vendorName, vendor)
+            account = try? c.opt(.account)
+            until = try? c.opt(.until)
+        }
+    }
 
     public init(accounts: [PlanAccount] = [], routes: [AccountRoute] = [], management: Bool = true) {
         self.accounts = accounts
@@ -402,13 +425,23 @@ public struct AccountsStatus: Sendable, Hashable, Decodable {
         self.management = management
     }
 
-    private enum K: String, CodingKey { case accounts, routes, refreshedAt, management }
+    private enum K: String, CodingKey { case accounts, routes, refreshedAt, management, now }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         accounts = try c.or(.accounts, [])
         routes = try c.or(.routes, [])
         refreshedAt = try? c.opt(.refreshedAt)
         management = try c.or(.management, false)
+        now = (try? c.or(.now, [AccountNow]())) ?? []
+    }
+
+    /// web UsagePage Limits blockedVendors: "No Claude plan can take a call until …" with where calls go.
+    /// `fallback`: the first model of an on Usage fallback list (web limitFallbackRoute).
+    public func blockedLines(fallback: String?, now ms: Int64) -> [String] {
+        now.filter { n in n.account == nil && accounts.contains { $0.vendor == n.vendor } }.map { n in
+            "No \(n.vendorName) plan can take a call" + (n.until.map { " until \(AccountWords.when($0, now: ms))" } ?? "") + ". "
+                + (fallback.map { "Calls go to \(ModelRefs.displayName($0))." } ?? "Calls wait for the reset.")
+        }
     }
 }
 

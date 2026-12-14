@@ -69,6 +69,7 @@ struct AccountsView: View {
                 }
                 perModel(s)
                 if let keys = overview?.apiKeys { ModelApiKeys(hub: hub, keys: keys) { Task { await loadOverview() } } }
+                if member { MemberProviderKeys(hub: hub) }
             } else if error == nil {
                 LoadingLine()
             }
