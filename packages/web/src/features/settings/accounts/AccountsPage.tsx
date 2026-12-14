@@ -7,12 +7,12 @@
  * On a computer the cards stack; on a phone each card is one line that opens
  * as a bottom sheet.
  */
-import { useEffect, useState, type ComponentType } from 'react';
+import { createContext, useContext, useEffect, useState, type ComponentType } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { AccountsOverview, GatewayKeyDto } from '@conclave/core/client';
 import { api } from '@/lib/api';
 import { useIsMobile, useLoad } from '@/lib/hooks';
-import { attempt, memberNow, toast } from '@/store/store';
+import { attempt, memberNow, toast, useHub } from '@/store/store';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog, Sheet } from '@/components/ui/Overlay';
 import { AccountsSection } from '../accounts';
@@ -21,6 +21,7 @@ import { MemberSubscriptionsSection } from '../member-plans';
 import { ProvidersSection } from '../providers';
 import { MemberProvidersSection } from '../people';
 import { ApiKeysGroup } from '../api-keys';
+import { accountsCard } from '../nav';
 
 /** "6 ready · 1 limited · 1 needs attention"; zero counts left out, ready always shown. */
 export function summaryLine(s: AccountsOverview['summary'], short = false): string {
@@ -28,14 +29,23 @@ export function summaryLine(s: AccountsOverview['summary'], short = false): stri
   return [`${s.ready} ready`, s.limited && `${s.limited} limited`, s.attention && `${s.attention} ${short ? (one ? 'issue' : 'issues') : one ? 'needs attention' : 'need attention'}`].filter(Boolean).join(' · ');
 }
 
+/** Reloads the page's overview (its counts and alerts). */
+const ReloadOverview = createContext<() => void>(() => {});
+
 /** Model API keys (SPEC §4): the owner's cgw_ keys, moved here from Gateway keys. */
 function TempKeys() {
   const keys = useLoad(() => api().gatewayKeys(), []);
   const [revoke, setRevoke] = useState<GatewayKeyDto | null>(null);
+  const reloadOverview = useContext(ReloadOverview);
+  // the overview counts these keys
+  const changed = () => {
+    keys.reload();
+    reloadOverview();
+  };
   if (!keys.data) return null;
   return (
     <>
-      <ApiKeysGroup keys={keys.data.filter((k) => k.kind === 'owner')} onChanged={() => keys.reload()} onRevoke={setRevoke} />
+      <ApiKeysGroup keys={keys.data.filter((k) => k.kind === 'owner')} onChanged={changed} onRevoke={setRevoke} />
       <ConfirmDialog
         open={!!revoke}
         onClose={() => setRevoke(null)}
@@ -45,7 +55,7 @@ function TempKeys() {
         busy="Revoking"
         onConfirm={async () => {
           if (revoke && (await attempt(() => api().revokeGatewayKey(revoke.id)))) {
-            keys.reload();
+            changed();
             toast({ title: `${revoke.name} revoked.` });
           }
         }}
@@ -79,7 +89,10 @@ function cards(member: boolean): Card[] {
 export function AccountsPage() {
   const mobile = useIsMobile();
   const member = memberNow();
-  const overview = useLoad(() => api().accountsOverview(), []);
+  // plan edits arrive as accounts.updated; provider key edits reload the config (configVersion)
+  const plans = useHub((s) => s.accounts);
+  const configVersion = useHub((s) => s.configVersion);
+  const overview = useLoad(() => api().accountsOverview(), [plans, configVersion]);
   const [open, setOpen] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const o = overview.data;
@@ -100,17 +113,20 @@ export function AccountsPage() {
   // a deep link (#cliproxy, the old pages' redirects) or an in-page link opens its card: a sheet on a phone, a scroll on a computer
   useEffect(() => {
     const follow = (scroll: boolean) => {
-      const id = location.hash.slice(1);
+      const hash = location.hash.slice(1);
+      const id = accountsCard(hash, member);
       if (!ids.split(',').includes(id)) return;
+      // an old link to a card this person lacks: point the address at the card it opens
+      if (id !== hash) history.replaceState(history.state, '', `${location.pathname}${location.search}#${id}`);
       if (mobile) setOpen(id);
-      else if (scroll) document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      else if (scroll || id !== hash) document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     };
     // on load the Settings page scrolls to the hash itself (useHashScroll)
     follow(false);
     const on = () => follow(true);
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
-  }, [mobile, ids]);
+  }, [mobile, ids, member]);
   const close = () => {
     setOpen(null);
     // the same link opens the sheet again
@@ -118,6 +134,7 @@ export function AccountsPage() {
   };
 
   return (
+    <ReloadOverview.Provider value={overview.reload}>
     <div className="space-y-9">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <p className="m-0 flex-1 text-[15px] text-fg-2 phone:basis-full phone:text-[14.5px]" role="status">
@@ -188,5 +205,6 @@ export function AccountsPage() {
         </Sheet>
       )}
     </div>
+    </ReloadOverview.Provider>
   );
 }

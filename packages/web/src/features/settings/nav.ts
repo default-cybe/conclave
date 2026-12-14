@@ -96,6 +96,11 @@ const MOVED: Record<string, string> = {
   providers: '/settings/accounts#api-keys',
 };
 
+/** The Accounts card a #hash opens: a member has no #cliproxy card, their sign-in is #sign-in. */
+export function accountsCard(hash: string, member: boolean): string {
+  return member && hash === 'cliproxy' ? 'sign-in' : hash;
+}
+
 /** Sections with pages under them (/settings/<section>/<item>). */
 export const ITEM_SECTIONS = new Set(['friends']);
 

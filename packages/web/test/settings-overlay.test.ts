@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { isSettingsPath, settingsMove, startTrail, type Move, type SettingsTrail } from '../src/lib/settingsRoute';
-import { groupSections, searchSections, settingsRedirect, SETTINGS_GROUPS } from '../src/features/settings/nav';
+import { accountsCard, groupSections, searchSections, settingsRedirect, SETTINGS_GROUPS } from '../src/features/settings/nav';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MODE_PAGES, MORE_ADVANCED, MORE_PAGES, NAV, OWNER_PAGES, PHONE_ADVANCED, PHONE_MORE, PHONE_PAGES, sidePages } from '../src/components/nav';
@@ -70,6 +70,16 @@ describe('where an address under /settings goes', () => {
   test('the old account pages open their card on the one Accounts page', () => {
     expect(settingsRedirect('subscriptions', undefined, known, false)).toBe('/settings/accounts#cliproxy');
     expect(settingsRedirect('providers', undefined, known, true, '?add=zai')).toBe('/settings/accounts?add=zai#api-keys');
+  });
+  test("a member's old subscription link opens their Sign in card", () => {
+    expect(accountsCard('cliproxy', true)).toBe('sign-in');
+    expect(accountsCard('cliproxy', false)).toBe('cliproxy');
+    expect(accountsCard('api-keys', true)).toBe('api-keys');
+  });
+  test('the overview reloads on plan events, key edits and model API key changes, not only Check now', () => {
+    const src = readFileSync(join(import.meta.dir, '../src/features/settings/accounts/AccountsPage.tsx'), 'utf8');
+    expect(src).toContain('api().accountsOverview(), [plans, configVersion]');
+    expect(src).toMatch(/const changed = \(\) => \{\s*keys\.reload\(\);\s*reloadOverview\(\);/);
   });
 });
 

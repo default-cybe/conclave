@@ -10,6 +10,7 @@ import type { AccountAlertDto, AccountDto, AccountHealthResult } from '../client
 import type { Routine } from '../types';
 import type { RoutineService } from '../scheduler/types';
 import { compareVersions } from '../update/manifest';
+import { OWNER_ID } from '../people/context';
 
 export const KV_HEALTH = 'accounts.health';
 const HOUR = 3_600_000;
@@ -26,24 +27,36 @@ export interface HealthProblem {
   after?: number;
 }
 
-const TOS = /terms of service|\btos\b|forbidden|banned|suspended|violat|\b403\b/i;
-const SIGNIN = /sign.?in|log.?in|expired|unauthori[sz]ed|\b401\b|refresh token|invalid_grant|re-?auth/i;
+// explicit ToS evidence only: a bare 403 or "Forbidden" is often a model the plan lacks, not a ban
+const TOS = /terms of service|\btos\b|acceptable use|banned|suspended|violat/i;
+const SIGNIN = /sign.?in|log.?in|expired|unauthori[sz]ed|\b401\b|refresh token|invalid_grant|re-?auth|auth_unavailable/i;
 
-/** The problems the accounts show now, by a key that stays the same while the problem lasts. */
-export function problemsOf(accounts: AccountDto[], now: number): HealthProblem[] {
+/** True when an error text says the vendor refused the account for its terms. */
+export const isTos = (text: string): boolean => TOS.test(text);
+
+function errorReason(a: AccountDto): 'tos' | 'signin' | 'error' {
+  const d = a.detail ?? '';
+  return TOS.test(d) ? 'tos' : SIGNIN.test(d) || a.gone ? 'signin' : 'error';
+}
+
+/**
+ * The problems the accounts show now, by a key that stays the same while the problem lasts.
+ * `open`: keys already told; a vendor block opens at 2 h left and stays open until routing resumes.
+ */
+export function problemsOf(accounts: AccountDto[], now: number, open: Set<string> = new Set()): HealthProblem[] {
   const out: HealthProblem[] = [];
   for (const a of accounts) {
     if (!a.enabled) continue;
     if (a.state === 'error') {
       const d = a.detail ?? '';
-      const reason = TOS.test(d) ? 'tos' : SIGNIN.test(d) || a.gone ? 'signin' : 'error';
+      const reason = errorReason(a);
       const title = reason === 'tos' ? `${a.label}: refused by ${a.vendorName}` : reason === 'signin' ? `${a.label}: sign-in expired` : `${a.label} stopped working`;
       out.push({
         key: `${a.id}:${reason}`,
         account: a.id,
         reason,
         title,
-        body: reason === 'tos' ? `${d || 'A terms of service refusal.'} The hub paused it so no other call goes to it.` : reason === 'signin' ? 'Sign in again in Settings > Accounts.' : d || 'Open Settings > Accounts.',
+        body: reason === 'tos' ? `${d || 'A terms of service refusal.'} The hub is pausing it so no other call goes to it.` : reason === 'signin' ? 'Sign in again in Settings > Accounts.' : d || 'Open Settings > Accounts.',
         ...(reason === 'tos' ? { urgent: true } : {}),
       });
     }
@@ -54,7 +67,8 @@ export function problemsOf(accounts: AccountDto[], now: number): HealthProblem[]
   // every enabled account of a vendor blocked for 2 h or more
   for (const vendor of new Set(accounts.map((a) => a.vendor))) {
     const on = accounts.filter((a) => a.vendor === vendor && a.enabled);
-    if (on.length && on.every((a) => (a.state === 'limited' || a.state === 'budget') && (a.until ?? 0) - now >= 2 * HOUR)) {
+    const min = open.has(`vendor:${vendor}:blocked`) ? 1 : 2 * HOUR;
+    if (on.length && on.every((a) => (a.state === 'limited' || a.state === 'budget') && (a.until ?? 0) - now >= min)) {
       out.push({ key: `vendor:${vendor}:blocked`, reason: 'blocked', title: `Every ${on[0].vendorName} account is blocked`, body: `The first one opens again in ${Math.round((Math.min(...on.map((a) => a.until!)) - now) / HOUR)} h. Saved resets follow your reset policy.` });
     }
   }
@@ -141,13 +155,14 @@ export function gapProblems(ids: string[]): HealthProblem[] {
 }
 
 /**
- * The plans the daily check tests with one token: an error in the last day,
- * a ToS refusal, or no numbers read for 7 days (observedAt comes from its
- * last answer). Healthy plans spend nothing.
+ * The plans the daily check tests with one token (SPEC §9): a sign-in failure
+ * (auth_unavailable) in the last day, a ToS refusal, or no successful request
+ * in 7 days. `used`: the plans with a recorded call in the last 7 days. Paused
+ * and healthy plans spend nothing.
  */
-export function suspects(accounts: AccountDto[], open: AccountAlertDto[], now: number): AccountDto[] {
-  const bad = new Set(open.filter((a) => a.account && (a.reason === 'signin' || a.reason === 'tos' || a.reason === 'error') && now - a.since <= 24 * HOUR).map((a) => a.account!));
-  return accounts.filter((a) => a.kind === 'subscription' && a.credential && !a.gone && (a.state === 'error' || bad.has(a.id) || !a.observedAt || now - a.observedAt >= 7 * 24 * HOUR));
+export function suspects(accounts: AccountDto[], open: AccountAlertDto[], now: number, used: Set<string>): AccountDto[] {
+  const bad = new Set(open.filter((a) => a.account && (a.reason === 'signin' || a.reason === 'tos') && now - a.since <= 24 * HOUR).map((a) => a.account!));
+  return accounts.filter((a) => a.kind === 'subscription' && a.enabled && a.credential && !a.gone && ((a.state === 'error' && errorReason(a) !== 'error') || bad.has(a.id) || !used.has(a.id)));
 }
 
 /** Provider API keys that were rejected or ran out of credit. */
@@ -165,9 +180,11 @@ export function keyProblems(pools: Array<{ provider: string; name: string; keys:
 /** The account-health routine, run in code (engine/create.ts): one line, and a notice when a check failed. */
 export async function runHealthRoutine(
   accounts: { checkHealth(): Promise<AccountHealthResult> },
-  routine: Pick<Routine, 'name' | 'notify'>,
+  routine: Pick<Routine, 'name' | 'notify' | 'accountId'>,
   notify: (n: { title: string; body: string; level: 'error' | 'success' }) => void,
 ): Promise<{ sessionId: string; summary?: string; error?: string }> {
+  // the check spends the owner's quota and names the owner's plans
+  if (routine.accountId && routine.accountId !== OWNER_ID) return { sessionId: '', error: "The account-health routine is the hub owner's." };
   try {
     const r = await accounts.checkHealth();
     const bad = r.checked.filter((c) => !c.ok);

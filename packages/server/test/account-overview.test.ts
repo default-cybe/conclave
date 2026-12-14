@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import type { AccountsOverview } from '@conclave/core/client/index.ts';
+import { KV_HEALTH } from '@conclave/core/accounts/health.ts';
 import { startHub, type TestHub } from './helpers';
 
 const PW = 'a long enough password';
@@ -43,10 +44,28 @@ test('the daily check says why nothing ran while CLIProxyAPI is off', async () =
 
 test("a member sees their own plans only, and cannot run the hub's check", async () => {
   await hub.api('/api/auth/password', { method: 'PUT', json: { password: PW } });
-  expect((await hub.api('/api/people', { method: 'POST', json: { name: 'bob', password: PW } })).status).toBe(200);
+  const made = await hub.api('/api/people', { method: 'POST', json: { name: 'bob', password: PW } });
+  expect(made.status).toBe(200);
+  const bob = ((await made.json()) as { person: { id: string } }).person.id;
+  // distinct plans: the owner's ready one, an open owner alert, and bob's own limited one
+  const ctx = hub.running.conclave.ctx;
+  const cred = (name: string, over: object = {}) => ({ name, provider: 'codex', email: `${name}@example.test`, disabled: false, windows: [], cooldowns: [], models: [{ id: 'gpt-5' }], authIndex: name, ...over });
+  ctx.cliproxy.accountService.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now(), credentials: [cred('owner-plan.json')] });
+  hub.engine.repos.kv.set(KV_HEALTH, { 'x:signin': { key: 'x:signin', account: 'x', reason: 'signin', title: 'owner plan: sign-in expired', since: 1, scope: 'plans', told: true } });
+  (ctx.cliproxy as unknown as { updater: object }).updater ??= {};
+  const mine = ctx.memberPlans.accounts(bob);
+  mine.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now(), credentials: [cred('bob-plan.json', { cooldowns: [{ reason: 'quota', until: Date.now() + 3_600_000 }] })] });
+  const ids = (s: { accounts: Array<{ id: string }> }) => s.accounts.map((a) => a.id);
+  const owner = (await (await hub.api('/api/accounts/overview')).json()) as AccountsOverview;
+  expect(owner.alerts.map((a) => a.key)).toEqual(['x:signin']);
   const login = (await (await hub.api('/api/login', { method: 'POST', token: null, json: { account: 'bob', password: PW, name: 'phone' } })).json()) as { token: string };
   const o = (await (await hub.api('/api/accounts/overview', { token: login.token })).json()) as AccountsOverview;
   expect(Object.keys(o).sort()).toEqual(['accounts', 'alerts', 'providerKeys', 'summary']);
+  expect(ids(o.accounts)).toEqual(ids(mine.status()));
+  expect(ids(o.accounts).some((id) => ids(owner.accounts).includes(id))).toBe(false);
+  expect(o.accounts.accounts.map((a) => a.credential)).toEqual(['bob-plan.json']);
+  expect(o.summary).toEqual({ ready: 0, limited: 1, attention: 0 });
+  expect(o.alerts).toEqual([]);
   expect(o.providerKeys).toEqual([]);
   expect((await hub.api('/api/accounts/health', { method: 'POST', token: login.token })).status).toBe(403);
 });

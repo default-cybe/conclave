@@ -157,6 +157,11 @@ function cleanExtra(input: Partial<RoutineInput>): Partial<RoutineInput> {
   return out as Partial<RoutineInput>;
 }
 
+/** The account-health check spends the owner's quota and names the owner's plans: never a member's routine. */
+function ownerBuiltin(extra: Partial<RoutineInput>, accountId: string): void {
+  if (extra.builtin === 'account-health' && accountId !== OWNER_ID) throw new Error("The account-health routine is the hub owner's.");
+}
+
 /** Apply cleaned extra fields: null removes the key. */
 function applyExtra(r: Routine, extra: Partial<RoutineInput>): Routine {
   const next = { ...r } as Record<string, unknown>;
@@ -262,6 +267,7 @@ export class Routines implements RoutineService {
     if (!input.prompt?.trim()) throw new Error('Routine prompt is required');
     parseSchedule(input.schedule, input.timezone);
     const extra = cleanExtra(input);
+    ownerBuiltin(extra, acct);
     const now = this.now();
     const base: Routine = {
       id: newId('rt'),
@@ -293,6 +299,7 @@ export class Routines implements RoutineService {
     if (!cur) throw new Error(`Routine not found: ${id}`);
     if (patch.device !== undefined) this.checkDevice(patch.device, cur.accountId ?? OWNER_ID);
     const extra = cleanExtra(patch);
+    ownerBuiltin(extra, cur.accountId ?? OWNER_ID);
     // only these fields: a PATCH body with "id" would write this routine over another one
     const clean = Object.fromEntries(PLAIN_FIELDS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]])) as Partial<RoutineInput>;
     for (const k of ['name', 'prompt'] as const) if (k in clean && (typeof clean[k] !== 'string' || !clean[k].trim())) throw new Error(`Routine ${k} is required`);

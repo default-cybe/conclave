@@ -61,7 +61,7 @@ import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@c
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
 import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
 import type { AccountAlertDto, AccountHealthResult, ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
-import { HealthWatch, ensureHealthRoutine, gapProblems, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
+import { HealthWatch, ensureHealthRoutine, gapProblems, isTos, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
 import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
@@ -452,6 +452,8 @@ export class CliproxyManager {
   private watchTimer?: ReturnType<typeof setTimeout>;
   private autoRun = false;
   private healthWatch?: HealthWatch;
+  /** Plans a ToS refusal is being paused for now. */
+  private readonly pausing = new Set<string>();
   /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
   restartMembers?: () => Promise<void>;
 
@@ -1357,6 +1359,8 @@ export class CliproxyManager {
 
   /** The minute timer: credentials, then plan usage and models that are due. */
   private async credTick(): Promise<void> {
+    // provider keys do not depend on CLIProxyAPI: checked even while it is off or unreadable
+    this.watchKeys();
     if (this.state !== 'on' || this.updating || !this.mgmt) return;
     try {
       await this.readCredentials();
@@ -1376,6 +1380,18 @@ export class CliproxyManager {
     return this.healthWatch;
   }
 
+  /** Provider keys rejected or out of credit, on the minute timer. */
+  private watchKeys(): void {
+    const health = this.health;
+    if (!health) return;
+    try {
+      const cfg = this.engine.config.get().providers ?? {};
+      health.observe('keys', keyProblems(providerKeyPools(this.engine.providersFor(undefined).keyPool(), cfg)), Date.now());
+    } catch (err) {
+      log.warn(`key health: ${(err as Error).message}`);
+    }
+  }
+
   /** After each credentials pass: tell the owner what changed, once. A ToS refusal pauses the plan at once. */
   private watchHealth(): void {
     const health = this.health;
@@ -1384,14 +1400,29 @@ export class CliproxyManager {
       const now = Date.now();
       const { accounts } = this.accountService.status();
       const paused = new Set(accounts.filter((a) => !a.enabled).map((a) => a.id));
-      for (const p of health.observe('plans', problemsOf(accounts, now), now, paused)) {
-        if (p.urgent && p.account) void this.setPaused(p.account, true).then(() => this.accountService.patch(p.account!, { enabled: false })).catch((err) => log.warn(`could not pause ${p.account} after a refusal: ${(err as Error).message}`));
-      }
-      const cfg = this.engine.config.get().providers ?? {};
-      health.observe('keys', keyProblems(providerKeyPools(this.engine.providersFor(undefined).keyPool(), cfg)), now);
+      health.observe('plans', problemsOf(accounts, now, new Set(health.open().map((a) => a.key))), now, paused);
       health.observe('plugins', pluginProblems(this.plugins, SUBSCRIPTION_PLUGINS), now);
+      this.enforceRefusals();
     } catch (err) {
       log.warn(`account health: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Pause every plan with an open ToS refusal that is still on. Runs on each
+   * pass, not only when the refusal is first told, so a failed write is tried
+   * again next minute.
+   */
+  private enforceRefusals(): void {
+    const on = new Set(this.accountService.status().accounts.filter((a) => a.enabled).map((a) => a.id));
+    for (const a of this.health?.open() ?? []) {
+      const id = a.account;
+      if (a.reason !== 'tos' || !id || !on.has(id) || this.pausing.has(id)) continue;
+      this.pausing.add(id);
+      void this.setPaused(id, true)
+        .then(() => this.accountService.patch(id, { enabled: false }))
+        .catch((err) => log.warn(`could not pause ${id} after a refusal, trying again next minute: ${(err as Error).message}`))
+        .finally(() => this.pausing.delete(id));
     }
   }
 
@@ -1415,7 +1446,10 @@ export class CliproxyManager {
     await this.readCredentials().catch(() => undefined);
     const now = Date.now();
     const plans = this.accountService.status().accounts.filter((a) => a.kind === 'subscription');
-    const list = suspects(plans, this.healthAlerts(), now);
+    // a recorded call in the last 7 days is a successful request (SPEC §9); a usage read is not
+    const used = new Set(this.engine.repos.usage.aggregate('account', { from: now - 7 * 86_400_000 }).map((b) => b.key));
+    const list = suspects(plans, this.healthAlerts(), now, used);
+    const refused = new Set<string>();
     const checked: AccountHealthResult['checked'] = [];
     for (const a of list) {
       const model = a.models[0]?.id;
@@ -1426,12 +1460,28 @@ export class CliproxyManager {
       try {
         const r = await mgmt.probeModel(a.credential, splitAccount(model).model);
         if (!r) return { checked, skipped: plans.length - list.length, note: 'This CLIProxyAPI cannot test a plan. Update it.' };
-        checked.push({ account: a.id, label: a.label, ok: r.status === 200, ...(r.status === 200 ? {} : { detail: `The test call failed (HTTP ${r.status}).` }) });
+        if (r.status !== 200 && isTos(r.text)) refused.add(a.id);
+        checked.push({ account: a.id, label: a.label, ok: r.status === 200, ...(r.status === 200 ? {} : { detail: refused.has(a.id) ? `Refused for its terms of service (HTTP ${r.status}).` : `The test call failed (HTTP ${r.status}).` }) });
       } catch (err) {
         checked.push({ account: a.id, label: a.label, ok: false, detail: (err as Error).message });
       }
     }
-    this.health?.observe('probe', checked.filter((c) => !c.ok).map((c) => ({ key: `${c.account}:probe`, account: c.account, reason: 'probe' as const, title: `${c.label}: test call failed`, body: c.detail ?? '' })), now);
+    // a plan not tested this time keeps its failure until a test passes
+    const tested = new Set(checked.map((c) => c.account));
+    const untested = new Set(plans.filter((a) => !tested.has(a.id)).map((a) => a.id));
+    this.health?.observe(
+      'probe',
+      checked
+        .filter((c) => !c.ok)
+        .map((c) =>
+          refused.has(c.account)
+            ? { key: `${c.account}:tos`, account: c.account, reason: 'tos' as const, title: `${c.label}: refused by its vendor`, body: `${c.detail} The hub is pausing it so no other call goes to it.`, urgent: true }
+            : { key: `${c.account}:probe`, account: c.account, reason: 'probe' as const, title: `${c.label}: test call failed`, body: c.detail ?? '' },
+        ),
+      now,
+      untested,
+    );
+    this.enforceRefusals();
     this.audit('accounts.health', `${checked.length} checked, ${checked.filter((c) => !c.ok).length} failing`);
     return { checked, skipped: plans.length - list.length };
   }
