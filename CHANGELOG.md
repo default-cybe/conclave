@@ -12,6 +12,8 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
+- Settings > Accounts: one page for every plan and API key (plans and their order, sign-in, models and CLIProxyAPI, API keys, model API keys). It replaces Subscriptions, Plan order and limits, Providers and the CLIProxyAPI part of Secrets; their old addresses open the matching card. Rows drag to reorder on a computer; on a phone each card opens as a sheet. `GET /api/accounts/overview` returns the whole page in one answer.
+- Account health: the 1-minute poll tells you once when a plan's sign-in expires, a plan is refused (it is paused at once), a saved reset expires within 48 h, a model list fails for a day, every plan of a vendor is blocked for 2 h, a key is rejected or out of credit, a plugin is behind its pin, or a new model cannot be routed yet, and once when it works again. A built-in "Account health" routine at 08:00 sends a 1-token test only to plans that look broken (`POST /api/accounts/health`).
 
 ### Fixed
 
