@@ -301,8 +301,25 @@ for t in light dark; do
   done
   adb shell wm density reset && sleep 3
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
+  # the composer send path (#465, #468): a reply while the session waits queues with Edit; Edit puts it back
+  # in the box; Ask aside turns the box into /btw. Never sent, and the box is emptied after
+  if await_text "Reply, sent after you answer" 10 tap; then
+    adb shell input text 'also%srun%slint' && sleep 1
+    await_text Send 10 tap && await_text Edit 15 && sleep 1 && shot "queued-$t.png" || true
+    await_text Edit 5 tap && await_text "also run lint" 10 && sleep 1 && shot "queue-edit-$t.png" || true
+    await_text "Ask aside" 10 tap && await_text "/btw*" 10 tap && sleep 1 && shot "aside-$t.png" || true
+    adb shell input keyevent KEYCODE_MOVE_END
+    # shellcheck disable=SC2046
+    adb shell input keyevent $(for _ in $(seq 24); do printf 'KEYCODE_DEL '; done)
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
+  # the chat is shared with Alice's project: Just talk on, then off again (#469)
+  await_text "Just talk" 15 tap && sleep 1 && shot "just-talk-$t.png" && await_text "Just talk" 5 tap || true
+  # the Code session's message sheet has Edit for your own message (#467)
+  open_link "conclave://session/$fix" && await_text "After login*" 15 tap && await_text "Rewind to here" 10 && sleep 1 && shot "message-sheet-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 1
   # Usage: limits first, then spend below the fold (#417)
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
