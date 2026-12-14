@@ -103,6 +103,19 @@ class RepoSessionTest {
     }
 
     @Test
+    fun `fix failing checks needs an open pull request whose checks failed`() {
+        val pr = ""","pushed":"current","pr":{"number":7,"url":"u","state":"open"}"""
+        assertTrue(RepoWords.canFixChecks(dto("""$pr,"ci":"failure"""")))
+        assertFalse(RepoWords.canFixChecks(dto("""$pr,"ci":"pending"""")))
+        assertFalse(RepoWords.canFixChecks(dto("""$pr,"ci":"failure","cleaned":true""")))
+        assertFalse(RepoWords.canFixChecks(dto("""$pr,"ci":"failure","online":false""")))
+        assertFalse(RepoWords.canFixChecks(dto("""$pr,"ci":"failure","pullRequests":false""")))
+        assertFalse(RepoWords.canFixChecks(dto(""","pr":{"number":7,"url":"u","state":"merged"},"ci":"failure"""")))
+        assertEquals("Sent 1 failed check to the agent.", RepoWords.fixSent(1))
+        assertEquals("Sent 3 failed checks to the agent.", RepoWords.fixSent(3))
+    }
+
+    @Test
     fun `the dialogs' words`() {
         assertEquals("2 files are not committed.", RepoWords.dirtyWords(2))
         assertEquals("1 file is not committed.", RepoWords.dirtyWords(1))

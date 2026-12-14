@@ -39,6 +39,7 @@ import dev.conclave.client.model.PushInput
 import dev.conclave.client.model.RepoSessionDto
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.repo
+import dev.conclave.client.fixChecks
 import dev.conclave.client.openPullRequest
 import dev.conclave.client.prDraft
 import dev.conclave.client.pushSession
@@ -57,7 +58,7 @@ import kotlinx.coroutines.launch
 class RepoViewModel(hub: HubRepository, private val sessionId: String) : HubViewModel(hub) {
     val repo = MutableStateFlow<RepoSessionDto?>(null)
 
-    /** Which action runs: "push", "draft", "pr", "clean", "check". */
+    /** Which action runs: "push", "draft", "pr", "clean", "check", "fix". */
     val busy = MutableStateFlow<String?>(null)
 
     /** The pull request the hub drafted, while its dialog is open. */
@@ -114,6 +115,12 @@ class RepoViewModel(hub: HubRepository, private val sessionId: String) : HubView
         draft.value = null
         repo.value = r
         say(RepoWords.opened(r))
+    }
+
+    /** Fix failing checks: the hub sends the agent the failed jobs with their links and log tails. */
+    fun fixChecks() = run("fix") {
+        val r = hub.api { it.fixChecks(sessionId) }
+        say(RepoWords.fixSent(r.checks))
     }
 
     fun cleanUp(force: Boolean, then: () -> Unit = {}) = run("clean") {

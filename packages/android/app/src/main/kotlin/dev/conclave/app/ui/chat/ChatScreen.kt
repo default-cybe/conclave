@@ -303,9 +303,12 @@ fun ChatScreen(
         bottomBar = {
             // over the keyboard; the composer's own bar padding gives way to it
             Column(Modifier.imePadding()) {
-                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction) }
+                // the agent is busy while it runs: the failed checks would wait behind its turn
+                val fix = repoLive?.takeIf { RepoWords.canFixChecks(it) && !running }?.let { { repoVm.fixChecks(); Unit } }
+                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction, onFix = fix) }
+                TodoStrip(live.todos)
                 session?.let { s -> LocationBanner(s, locVm, devices, onPickDevice = { pickDevice = true }) }
-                RunningTasksLine(tasks, work, live.toolResults)
+                RunningTasksLine(tasks, work, live.toolResults, asks = live.approvals + live.questions)
                 RetryProvider(session, live.messages, models)
                 val s = session
                 val info = hub.modelInfo(s?.model)
@@ -557,6 +560,7 @@ fun ChatScreen(
                 val r = repoLive
                 if (s.repo != null && r != null) {
                     val can = RepoWords.actions(r)
+                    if (RepoWords.canFixChecks(r) && !running) add(SheetAction("Fix failing checks", onClick = then { repoVm.fixChecks() }))
                     if (can.push) add(SheetAction("Push", onClick = then { repoAction(RepoAction.PUSH) }))
                     if (can.openPr) add(SheetAction("Open pull request", onClick = then { repoAction(RepoAction.OPEN_PR) }))
                     val prUrl = r.pr?.url
