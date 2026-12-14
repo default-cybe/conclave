@@ -311,6 +311,8 @@ fun ChatScreen(
                 TodoStrip(live.todos)
                 session?.let { s -> LocationBanner(s, locVm, devices, onPickDevice = { pickDevice = true }) }
                 RunningTasksLine(tasks, work, live.toolResults, asks = live.approvals + live.questions)
+                // the session's browser on the hub, live: Watch and Take over (web BrowserLive)
+                session?.let { BrowserLiveLine(it.id, live.messages, live.runningTools) }
                 RetryProvider(session, live.messages, models)
                 val s = session
                 val info = hub.modelInfo(s?.model)
@@ -602,12 +604,15 @@ fun ChatScreen(
             messages = live.messages,
             todos = live.todos,
             tasks = tasks,
+            runs = runs,
+            results = live.toolResults,
             info = hub.modelInfo(s.model),
             devices = devices,
             toasts = snackbar,
-            onRewound = {
+            onRewound = { rewound ->
                 details = false
-                vm.load(quiet = true)
+                // the hub cut the history: read it all again, not only what came after the old end
+                vm.rewound(rewound)
             },
             onDismiss = { details = false },
         )

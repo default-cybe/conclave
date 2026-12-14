@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,24 +63,27 @@ fun TodoStrip(todos: List<Todo>, modifier: Modifier = Modifier) {
         }
         if (open) {
             HorizontalDivider(thickness = 1.dp, color = c.rule)
-            todos.forEachIndexed { i, t ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text("${i + 1}", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.widthIn(min = 20.dp))
-                    Text(
-                        if (t.status == TodoStatus.IN_PROGRESS) t.activeForm ?: t.content else t.content,
-                        style = ConclaveType.meta,
-                        color = if (t.status == TodoStatus.COMPLETED) c.fg3 else c.fg,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    )
-                    Text(
-                        when (t.status) {
-                            TodoStatus.COMPLETED -> "done"
-                            TodoStatus.IN_PROGRESS -> "now"
-                            TodoStatus.PENDING -> ""
-                        },
-                        style = ConclaveType.meta,
-                        color = if (t.status == TodoStatus.IN_PROGRESS) c.signal else c.fg3,
-                    )
+            // a long plan scrolls in its own box, so the composer under it keeps its room
+            Column(Modifier.fillMaxWidth().heightIn(max = 168.dp).verticalScroll(rememberScrollState())) {
+                todos.forEachIndexed { i, t ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text("${i + 1}", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.widthIn(min = 20.dp))
+                        Text(
+                            if (t.status == TodoStatus.IN_PROGRESS) t.activeForm ?: t.content else t.content,
+                            style = ConclaveType.meta,
+                            color = if (t.status == TodoStatus.COMPLETED) c.fg3 else c.fg,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        )
+                        Text(
+                            when (t.status) {
+                                TodoStatus.COMPLETED -> "done"
+                                TodoStatus.IN_PROGRESS -> "now"
+                                TodoStatus.PENDING -> ""
+                            },
+                            style = ConclaveType.meta,
+                            color = if (t.status == TodoStatus.IN_PROGRESS) c.signal else c.fg3,
+                        )
+                    }
                 }
             }
         }

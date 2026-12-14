@@ -693,7 +693,7 @@ fun SubagentDetail(use: ToolUseBlock, result: ToolResultBlock?, child: Session?,
 
 /** Pause or Resume: paused work waits, kept across hub restarts, until Resume. A failed call shows nothing; the next event tells the state. */
 @Composable
-private fun PauseResume(paused: Boolean, pause: suspend (dev.conclave.client.ConclaveClient) -> Unit, resume: suspend (dev.conclave.client.ConclaveClient) -> Unit) {
+internal fun PauseResume(paused: Boolean, pause: suspend (dev.conclave.client.ConclaveClient) -> Unit, resume: suspend (dev.conclave.client.ConclaveClient) -> Unit) {
     val hub = LocalAppContainer.current.hub
     val scope = rememberCoroutineScope()
     TextButton(onClick = {

@@ -1,8 +1,23 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.LatestJob
 import dev.conclave.client.logic.PanelCard
+import dev.conclave.client.logic.RunningTask
 import dev.conclave.client.logic.SessionDetails
+import dev.conclave.client.logic.ThumbCache
+import dev.conclave.client.logic.Transcript
+import dev.conclave.client.logic.TranscriptReducer
+import dev.conclave.client.logic.UrlSource
 import dev.conclave.client.model.Checkpoint
+import dev.conclave.client.model.Role
+import dev.conclave.client.model.SessionStatus
+import dev.conclave.client.model.WorkflowRun
+import dev.conclave.client.model.WorkflowRunStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.assertFailsWith
 import dev.conclave.client.model.MemoryEntry
 import dev.conclave.client.model.Message
 import dev.conclave.client.model.Session
@@ -119,5 +134,90 @@ class SessionDetailsTest {
         val page = TextBlock("Here:\n```html\n<p>hi</p>\n```\nand\n```svg\n<svg/>\n```")
         assertEquals("<svg/>\n", SessionDetails.bytesOf(SessionFile(page = 1), page)?.decodeToString())
         assertEquals(true, SessionDetails.isMedia(SessionFile(mediaType = "video/mp4")))
+    }
+
+    @Test
+    fun restoreFrom10To3LoadsTheCutHistory() {
+        val ten = Transcript("s", messages = (1L..10L).map { Message("m$it", seq = it, role = Role.USER) })
+        val hub = (1L..3L).map { Message("m$it", seq = it, role = Role.USER) }
+        // the old path: a quiet reload after seq 10 gets nothing new, and 4..10 stay on screen
+        assertEquals(10, TranscriptReducer.reloadAfter(ten))
+        assertEquals(10, TranscriptReducer.loaded(ten, emptyList(), paged = false).messages.size)
+        // after a restore the transcript starts again and reads the hub's whole history
+        val cut = TranscriptReducer.rewound(ten)
+        assertNull(TranscriptReducer.reloadAfter(cut))
+        assertEquals(listOf(1L, 2L, 3L), TranscriptReducer.loaded(cut, hub, paged = true).messages.map { it.seq })
+    }
+
+    @Test
+    fun changesSayNotLoadedWhenTheHubFailed() {
+        assertEquals("Not loaded", SessionDetails.changesValue(emptyList(), 0, false, failed = true))
+        assertEquals("None", SessionDetails.changesValue(emptyList(), 0, false))
+    }
+
+    @Test
+    fun aNewerLoadCancelsTheOlderOne() = runTest {
+        val latest = LatestJob()
+        var shown = ""
+        latest.launch(this) {
+            delay(100)
+            shown = "old"
+        }
+        latest.launch(this) { shown = "new" }
+        advanceUntilIdle()
+        assertEquals("new", shown)
+    }
+
+    @Test
+    fun thumbsKeepOnlyWhatLoaded() = runTest {
+        val cache = ThumbCache<String>(max = 2)
+        var calls = 0
+        // a failure is not kept: the next try loads again and can succeed
+        assertFailsWith<IllegalStateException> { cache.get("a") { calls++; error("offline") } }
+        assertNull(cache.peek("a"))
+        assertEquals("A", cache.get("a") { calls++; "A" })
+        assertEquals("A", cache.get("a") { calls++; "again" })
+        assertEquals(2, calls)
+        // a cancel (the thumbnail scrolled away) is not kept either
+        assertFailsWith<CancellationException> { cache.get("b") { throw CancellationException("gone") } }
+        assertNull(cache.peek("b"))
+        // bounded: the least used goes first
+        cache.get("b") { "B" }
+        cache.get("c") { "C" }
+        assertEquals(2, cache.size())
+        assertNull(cache.peek("a"))
+    }
+
+    @Test
+    fun urlOnlyFilesNeverSendTheTokenAway() {
+        val hub = "https://hub.example"
+        assertContentEquals(byteArrayOf(1, 2, 3), (SessionDetails.urlSource("data:image/png;base64," + Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)), hub) as UrlSource.Inline).bytes)
+        assertEquals(UrlSource.Hub("https://hub.example/api/x?y=1"), SessionDetails.urlSource("/api/x?y=1", hub))
+        assertEquals(UrlSource.Hub("https://hub.example/api/x"), SessionDetails.urlSource("https://hub.example/api/x", hub))
+        assertEquals(UrlSource.Web("https://cdn.example/api/x.png"), SessionDetails.urlSource("https://cdn.example/api/x.png", hub))
+        assertEquals(UrlSource.Web("http://hub.example:8080/api/x"), SessionDetails.urlSource("http://hub.example:8080/api/x", hub))
+        assertNull(SessionDetails.urlSource("//evil.example/api/x", hub))
+        assertNull(SessionDetails.urlSource("javascript:alert(1)", hub))
+        assertNull(SessionDetails.urlSource("blob:https://hub.example/1", hub))
+    }
+
+    @Test
+    fun tasksSayPausedAndKeepWhatEnded() {
+        val s = Session("s")
+        assertEquals("paused", SessionDetails.taskWord(RunningTask.Flow(WorkflowRun("r", status = WorkflowRunStatus.PAUSED), null)))
+        assertEquals("running", SessionDetails.taskWord(RunningTask.Flow(WorkflowRun("r", status = WorkflowRunStatus.RUNNING), null)))
+        val task = use("t1", "Task", buildJsonObject { put("description", "Find the auth code") })
+        assertEquals("paused", SessionDetails.taskWord(RunningTask.Agent(task, Session("c", status = SessionStatus.PAUSED))))
+        val failedTask = use("t2", "Task", buildJsonObject { put("description", "Fix it") })
+        val messages = listOf(msg(1, task, failedTask, at = 50))
+        val results = mapOf("t1" to ToolResultBlock("t1", JsonPrimitive("Found it")), "t2" to ToolResultBlock("t2", JsonPrimitive("boom"), isError = true))
+        val runs = listOf(
+            WorkflowRun("w1", name = "deep-research", status = WorkflowRunStatus.DONE, sessionId = "s", finishedAt = 100),
+            WorkflowRun("w2", name = "live", status = WorkflowRunStatus.RUNNING, sessionId = "s"),
+            WorkflowRun("w3", name = "other", status = WorkflowRunStatus.DONE, sessionId = "x"),
+        )
+        val done = SessionDetails.finished(s, messages, results, runs, emptyList(), emptyList())
+        assertEquals(listOf("Workflow deep-research", "Subagent Find the auth code", "Subagent Fix it"), done.map { it.title })
+        assertEquals(listOf("done", "done", "failed"), done.map { it.word })
     }
 }

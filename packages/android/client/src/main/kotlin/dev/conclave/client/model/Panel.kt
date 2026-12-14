@@ -36,3 +36,23 @@ data class SessionFile(
     val call: String? = null,
     val url: String? = null,
 )
+
+/** GET /api/browser/sessions/:id: whether the session has a tab open, and whether the owner holds it. */
+@Serializable
+data class BrowserLiveState(
+    val open: Boolean = false,
+    /** The owner took over: the session's browser tools wait until Give back. */
+    val held: Boolean = false,
+    val url: String? = null,
+    val profile: String? = null,
+)
+
+/** One frame of the tab: a JPEG (base64) in the page's own pixel space. */
+@Serializable
+data class BrowserFrame(
+    val seq: Int = 0,
+    val url: String = "",
+    val width: Double = 0.0,
+    val height: Double = 0.0,
+    val data: String = "",
+)

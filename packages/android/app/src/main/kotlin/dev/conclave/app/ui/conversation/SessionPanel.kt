@@ -2,7 +2,10 @@
 
 package dev.conclave.app.ui.conversation
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +13,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,7 +49,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,11 +80,17 @@ import dev.conclave.client.logic.DiffFile
 import dev.conclave.client.logic.FileCardData
 import dev.conclave.client.logic.FileCards
 import dev.conclave.client.logic.Format
+import dev.conclave.client.logic.LatestJob
+import dev.conclave.client.logic.ThumbCache
 import dev.conclave.client.logic.PanelCard
 import dev.conclave.client.logic.RunningTask
 import dev.conclave.client.logic.SessionDetails
 import dev.conclave.client.logic.Tasks
 import dev.conclave.client.messageBlock
+import dev.conclave.client.pauseWorkflow
+import dev.conclave.client.resumeWorkflow
+import dev.conclave.client.stopWorkflow
+import dev.conclave.client.urlBytes
 import dev.conclave.client.model.Checkpoint
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.MemoryEntry
@@ -86,6 +99,10 @@ import dev.conclave.client.model.ModelInfo
 import dev.conclave.client.model.PermissionMode
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionFile
+import dev.conclave.client.model.SessionStatus
+import dev.conclave.client.model.ToolResultBlock
+import dev.conclave.client.model.WorkflowRun
+import dev.conclave.client.model.WorkflowRunStatus
 import dev.conclave.client.model.Todo
 import dev.conclave.client.model.TodoStatus
 import dev.conclave.client.model.repo
@@ -93,6 +110,7 @@ import dev.conclave.client.model.string
 import dev.conclave.client.sessionFile
 import dev.conclave.client.sessionFiles
 import dev.conclave.client.sessionShells
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -113,20 +131,53 @@ class SessionPanelViewModel(hub: HubRepository, private val sessionId: String) :
     val shells = MutableStateFlow<List<dev.conclave.client.model.ShellInfo>?>(null)
     val memories = MutableStateFlow<List<MemoryEntry>>(emptyList())
     val files = MutableStateFlow<List<SessionFile>?>(null)
+    /** Why the Files list or the Changes card did not load; null once they did. */
+    val filesError = MutableStateFlow<String?>(null)
+    val changesError = MutableStateFlow<String?>(null)
+    private val latest = LatestJob()
+    /** Decoded thumbnails of this session only, bounded. */
+    val thumbs = ThumbCache<android.graphics.Bitmap>()
 
-    fun load(changes: Boolean) {
-        viewModelScope.launch { runCatching { hub.api { it.sessionFiles(sessionId) } }.onSuccess { files.value = it } }
-        viewModelScope.launch { runCatching { hub.api { it.memories() } }.onSuccess { memories.value = it } }
-        viewModelScope.launch { runCatching { hub.api { it.sessionShells(sessionId) } }.onSuccess { shells.value = it } }
-        if (!changes) return
-        viewModelScope.launch { runCatching { hub.api { it.diff(sessionId) } }.onSuccess { diff.value = it } }
-        viewModelScope.launch { runCatching { hub.api { it.checkpoints(sessionId) } }.onSuccess { checkpoints.value = it.sortedByDescending { c -> c.createdAt } } }
+    private var withChanges = false
+
+    /** Reads it all again; a load still running is cancelled, so its older answer never lands last. */
+    fun load(changes: Boolean = withChanges) {
+        withChanges = changes
+        latest.launch(viewModelScope) {
+            launch { fetch(filesError) { hub.api { it.sessionFiles(sessionId) } }?.let { files.value = it } }
+            launch { runCatching { hub.api { it.memories() } }.onSuccess { memories.value = it } }
+            launch { runCatching { hub.api { it.sessionShells(sessionId) } }.onSuccess { shells.value = it } }
+            if (!changes) return@launch
+            launch { fetch(changesError) { hub.api { it.diff(sessionId) } }?.let { diff.value = it } }
+            launch { runCatching { hub.api { it.checkpoints(sessionId) } }.onSuccess { checkpoints.value = it.sortedByDescending { c -> c.createdAt } } }
+        }
+    }
+
+    private suspend fun <T> fetch(error: MutableStateFlow<String?>, get: suspend () -> T): T? = try {
+        get().also { error.value = null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        error.value = e.message ?: "The hub did not answer."
+        null
     }
 
     /** The session back to a checkpoint; messages after it leave, and with [files] the files go back too. */
-    fun restore(c: Checkpoint, files: Boolean, done: () -> Unit) = action(if (files) "Restored the session and its files." else "Restored the session.") {
-        hub.api { it.rewind(sessionId, c.seq, files) }
-        done()
+    fun restore(c: Checkpoint, files: Boolean, done: (Session) -> Unit) = action(if (files) "Restored the session and its files." else "Restored the session.") {
+        done(hub.api { it.rewind(sessionId, c.seq, files) })
+    }
+
+    /** Stop a running workflow or subagent (web StopButton). */
+    fun stop(t: RunningTask) = action(
+        when (t) {
+            is RunningTask.Flow -> "Stopping ${t.run.name}."
+            is RunningTask.Agent -> "Stopping the subagent."
+        },
+    ) {
+        when (t) {
+            is RunningTask.Flow -> hub.api { it.stopWorkflow(t.run.id) }
+            is RunningTask.Agent -> t.child?.let { c -> hub.api { it.abort(c.id) } }
+        }
     }
 
     /** The files back to a checkpoint; every message stays. */
@@ -135,9 +186,10 @@ class SessionPanelViewModel(hub: HubRepository, private val sessionId: String) :
         load(changes = true)
     }
 
-    /** A file's bytes: a shared file by its call, else the block it is in. */
+    /** A file's bytes: a shared file by its call, one listed by URL from there, else the block it is in. */
     suspend fun bytes(f: SessionFile): ByteArray {
         f.toolUseId?.let { id -> return hub.api { it.sessionFile(sessionId, id, f.image) }.first }
+        f.url?.let { u -> return hub.api { it.urlBytes(u) } }
         val block = hub.api { it.messageBlock(sessionId, f.messageId, f.index) }
         return withContext(Dispatchers.Default) { SessionDetails.bytesOf(f, block) } ?: throw IllegalStateException("${f.name} is no longer in the chat.")
     }
@@ -149,10 +201,12 @@ fun SessionPanelSheet(
     messages: List<Message>,
     todos: List<Todo>,
     tasks: List<RunningTask>,
+    runs: List<WorkflowRun>,
+    results: Map<String, ToolResultBlock>,
     info: ModelInfo?,
     devices: List<Device>,
     toasts: ToastState,
-    onRewound: () -> Unit,
+    onRewound: (Session) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = Conclave.colors
@@ -171,17 +225,18 @@ fun SessionPanelSheet(
                     SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 2), label = { Text(label) })
                 }
             }
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 6.dp, bottom = 24.dp)) {
-                if (tab == 1) {
-                    FilesTab(vm)
-                } else {
+            // Files is a lazy list: a long chat's thumbnails load as they scroll in, not all at once
+            if (tab == 1) {
+                FilesTab(vm)
+            } else {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 6.dp, bottom = 24.dp)) {
                     cards.forEach { card ->
                         when (card) {
                             PanelCard.CONTEXT -> ContextCard(session, messages, info)
                             PanelCard.ENVIRONMENT -> EnvironmentCard(session, devices)
                             PanelCard.PLAN -> PlanCard(todos)
                             PanelCard.CHANGES -> ChangesCard(vm, messages, onRewound)
-                            PanelCard.TASKS -> TasksCard(vm, messages, tasks)
+                            PanelCard.TASKS -> TasksCard(vm, session, messages, results, tasks, runs)
                             PanelCard.MEMORY -> MemoryCard(vm, messages, session.id)
                         }
                     }
@@ -220,6 +275,15 @@ private fun Card(id: String, title: String, value: String?, valueColor: androidx
 
 @Composable
 private fun Empty(text: String) = Text(text, style = ConclaveType.meta, color = Conclave.colors.fg3, modifier = Modifier.padding(vertical = 4.dp))
+
+/** A load that failed: why, in fault, and Try again. */
+@Composable
+private fun Retry(text: String, onRetry: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = ConclaveType.meta, color = Conclave.colors.fault, modifier = Modifier.weight(1f).padding(vertical = 4.dp))
+        TextButton(onClick = onRetry) { Text("Try again") }
+    }
+}
 
 /** One key and value line (web KV): the key 84dp wide in fg-3. */
 @Composable
@@ -322,9 +386,10 @@ private fun PlanCard(todos: List<Todo>) {
 }
 
 @Composable
-private fun ChangesCard(vm: SessionPanelViewModel, messages: List<Message>, onRewound: () -> Unit) {
+private fun ChangesCard(vm: SessionPanelViewModel, messages: List<Message>, onRewound: (Session) -> Unit) {
     val c = Conclave.colors
     val diff by vm.diff.collectAsStateWithLifecycle()
+    val error by vm.changesError.collectAsStateWithLifecycle()
     val checkpoints by vm.checkpoints.collectAsStateWithLifecycle()
     val files = remember(diff) { SessionDetails.diffFiles(diff?.diff ?: "") }
     val extra = ((diff?.files?.size ?: 0) - files.size).coerceAtLeast(0)
@@ -333,8 +398,10 @@ private fun ChangesCard(vm: SessionPanelViewModel, messages: List<Message>, onRe
     var restore by remember { mutableStateOf<Checkpoint?>(null) }
     var filesOnly by remember { mutableStateOf<Checkpoint?>(null) }
     var restoreFiles by remember { mutableStateOf(true) }
-    Card("changes", "Changes", SessionDetails.changesValue(files, extra, offline)) {
-        if (offline) Empty("Device offline: its changes cannot be read until it is back.")
+    val failed = diff == null && error != null
+    Card("changes", "Changes", SessionDetails.changesValue(files, extra, offline, failed), if (failed) c.fault else null) {
+        if (failed) Retry("The changes did not load. $error") { vm.load(changes = true) }
+        else if (offline) Empty("Device offline: its changes cannot be read until it is back.")
         else if (files.isEmpty() && extra == 0 && checkpoints.isEmpty()) Empty("Files it changes show up here, with a checkpoint before each change.")
         files.forEach { f ->
             Row(Modifier.fillMaxWidth().clickable { openFile = f }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -393,25 +460,58 @@ private fun ChangesCard(vm: SessionPanelViewModel, messages: List<Message>, onRe
 }
 
 @Composable
-private fun TasksCard(vm: SessionPanelViewModel, messages: List<Message>, running: List<RunningTask>) {
+private fun TasksCard(vm: SessionPanelViewModel, session: Session, messages: List<Message>, results: Map<String, ToolResultBlock>, running: List<RunningTask>, runs: List<WorkflowRun>) {
     val c = Conclave.colors
     val hubShells by vm.shells.collectAsStateWithLifecycle()
+    val sessions by LocalAppContainer.current.hub.sessions.collectAsStateWithLifecycle()
     val shells = remember(messages, hubShells) { SessionDetails.shells(messages, hubShells) }
     val live = shells.filter { it.state == "running" }
-    val finished = shells.filter { it.state != "running" }.reversed()
+    val finished = remember(session, messages, results, runs, sessions, shells) { SessionDetails.finished(session, messages, results, runs, sessions, shells) }
+    var folded by rememberSaveable { mutableStateOf(true) }
     val n = running.size + live.size
     Card("tasks", "Background tasks", if (n > 0) "$n running" else if (finished.isNotEmpty()) "${finished.size} finished" else "None", if (n > 0) c.signal else null) {
         if (n == 0 && finished.isEmpty()) Empty("Workflows, subagents and background shells it starts show up here while they run.")
-        running.forEach { t ->
-            val title = when (t) {
-                is RunningTask.Flow -> "Workflow ${t.run.name}"
-                is RunningTask.Agent -> "Subagent ${Tasks.description(t.use)}"
-            }
-            TaskLine(title, "running", c.signal)
-        }
+        running.forEach { t -> RunningLine(vm, t) }
         live.forEach { TaskLine("Shell ${it.description ?: it.command}", "${Format.relative(it.startedAt).removeSuffix(" ago")}, ${it.id}", c.signal) }
-        if (n > 0 && finished.isNotEmpty()) HorizontalDivider(color = c.rule, modifier = Modifier.padding(vertical = 6.dp))
-        finished.forEach { TaskLine("Shell ${it.description ?: it.command}", it.word, if (it.state == "failed") c.fault else c.fg3) }
+        if (finished.isEmpty()) return@Card
+        // folded under what runs; with nothing running the card is the list
+        if (n > 0) {
+            HorizontalDivider(color = c.rule, modifier = Modifier.padding(top = 6.dp))
+            TextButton(onClick = { folded = !folded }) { Text("${finished.size} finished", color = c.fg3) }
+        }
+        if (n == 0 || !folded) finished.forEach { TaskLine(it.title, it.word, if (it.failed) c.fault else c.fg3) }
+    }
+}
+
+/** A running workflow or subagent: its title, its state in a word ("paused" too), Pause or Resume, and Stop (web RunningRow). */
+@Composable
+private fun RunningLine(vm: SessionPanelViewModel, t: RunningTask) {
+    val c = Conclave.colors
+    val word = SessionDetails.taskWord(t)
+    val title = when (t) {
+        is RunningTask.Flow -> "Workflow ${t.run.name}"
+        is RunningTask.Agent -> "Subagent ${Tasks.description(t.use)}"
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = ConclaveType.meta, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(word, style = ConclaveType.micro, color = if (word == "running") c.signal else c.warn)
+        }
+        when (t) {
+            is RunningTask.Flow -> {
+                val st = t.run.status
+                if (st == WorkflowRunStatus.RUNNING || st == WorkflowRunStatus.PAUSED) {
+                    PauseResume(st == WorkflowRunStatus.PAUSED, pause = { it.pauseWorkflow(t.run.id) }, resume = { it.resumeWorkflow(t.run.id) })
+                }
+                TextButton(onClick = { vm.stop(t) }) { Text("Stop") }
+            }
+            is RunningTask.Agent -> t.child?.let { child ->
+                if (child.status != SessionStatus.WAITING_RESET) {
+                    PauseResume(child.status == SessionStatus.PAUSED, pause = { it.pauseSession(child.id) }, resume = { it.resumeSession(child.id) })
+                }
+                TextButton(onClick = { vm.stop(t) }) { Text("Stop") }
+            }
+        }
     }
 }
 
@@ -455,79 +555,124 @@ private fun SessionFile.item(vm: SessionPanelViewModel) =
 private fun FilesTab(vm: SessionPanelViewModel) {
     val c = Conclave.colors
     val files by vm.files.collectAsStateWithLifecycle()
+    val error by vm.filesError.collectAsStateWithLifecycle()
     val list = files.orEmpty()
     var group by rememberSaveable { mutableStateOf("all") }
     var viewing by remember { mutableStateOf<Pair<List<SessionFile>, Int>?>(null) }
     val options = listOf("all" to "All") + SessionDetails.GROUPS
-    // chips size to their words, so "Screenshots" is never cut on a narrow phone
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (id, label) ->
-            FilterChip(
-                selected = group == id,
-                onClick = { group = id },
-                enabled = id == "all" || list.any { it.group == id },
-                label = { Text(label, maxLines = 1) },
-            )
-        }
-    }
-    if (files != null && list.isEmpty()) Empty("Files shared in this chat, pictures from tools and what you attach show up here.")
     val open: (List<SessionFile>, SessionFile) -> Unit = { shown, f -> viewing = shown to shown.indexOf(f) }
-    if (group == "all") {
-        SessionDetails.GROUPS.forEach { (id, label) ->
-            val part = list.filter { it.group == id }
-            if (part.isNotEmpty()) FilesSection(vm, part, label, open)
+    val sections = if (group == "all") SessionDetails.GROUPS.map { (id, label) -> label to list.filter { it.group == id } }.filter { it.second.isNotEmpty() }
+    else listOf(null to list.filter { it.group == group })
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp)) {
+        item(key = "groups") {
+            // chips size to their words, so "Screenshots" is never cut on a narrow phone
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.forEach { (id, label) ->
+                    FilterChip(
+                        selected = group == id,
+                        onClick = { group = id },
+                        enabled = id == "all" || list.any { it.group == id },
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
         }
-    } else {
-        FilesSection(vm, list.filter { it.group == group }, null, open)
+        if (files == null && error != null) item(key = "error") { Retry("The files did not load. $error") { vm.load() } }
+        if (files != null && list.isEmpty()) item(key = "empty") { Empty("Files shared in this chat, pictures from tools and what you attach show up here.") }
+        sections.forEach { (title, part) ->
+            val media = part.filter(SessionDetails::isMedia)
+            val rest = part.filterNot(SessionDetails::isMedia)
+            if (title != null) item(key = "h:$title") { Text(title, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp)) }
+            items(media.chunked(3), key = { "r:" + it.first().key }) { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { f -> Thumb(vm, f, Modifier.weight(1f)) { open(part, f) } }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            items(rest, key = { "f:" + it.key }) { f ->
+                Column(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { open(part, f) }.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                    Text(f.name, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(f.size?.let { FileCards.sizeWords(it) }, clockTime(f.at)).joinToString(", "), style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+                }
+            }
+            item(key = "s:${title ?: group}") { Spacer(Modifier.height(10.dp)) }
+        }
     }
     viewing?.let { (shown, i) -> MediaViewer(shown.map { it.item(vm) }, i, onDismiss = { viewing = null }) }
 }
 
-@Composable
-private fun FilesSection(vm: SessionPanelViewModel, files: List<SessionFile>, title: String?, onOpen: (List<SessionFile>, SessionFile) -> Unit) {
-    val c = Conclave.colors
-    val media = files.filter(SessionDetails::isMedia)
-    val rest = files.filterNot(SessionDetails::isMedia)
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        if (title != null) Text(title, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
-        media.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { f -> Thumb(vm, f, Modifier.weight(1f)) { onOpen(files, f) } }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        rest.forEach { f ->
-            Column(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onOpen(files, f) }.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                Text(f.name, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(f.size?.let { FileCards.sizeWords(it) }, clockTime(f.at)).joinToString(", "), style = ConclaveType.meta, color = c.fg3, maxLines = 1)
-            }
-        }
-    }
-}
-
-/** Decoded thumbnails by file, so a scroll back does not fetch again. */
-private val thumbs = mutableStateMapOf<String, android.graphics.Bitmap?>()
-
-/** A square thumbnail; its bytes are fetched only once it is composed (on screen). */
+/**
+ * A square thumbnail: a picture, or a video's first frame. Its bytes load
+ * when its row scrolls in; a failed load says so, and a tap tries again.
+ */
 @Composable
 private fun Thumb(vm: SessionPanelViewModel, f: SessionFile, modifier: Modifier, onClick: () -> Unit) {
     val c = Conclave.colors
-    val key = f.key + f.messageId
-    LaunchedEffect(key) {
-        if (key in thumbs || f.mediaType.startsWith("video/")) return@LaunchedEffect
-        thumbs[key] = runCatching {
-            val bytes = vm.bytes(f)
-            withContext(Dispatchers.Default) {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 4 })
+    val key = f.key + "|" + f.messageId
+    val video = f.mediaType.startsWith("video/")
+    var bmp by remember(key) { mutableStateOf(vm.thumbs.peek(key)) }
+    var failed by remember(key) { mutableStateOf(false) }
+    var attempt by remember(key) { mutableStateOf(0) }
+    LaunchedEffect(key, attempt) {
+        if (bmp != null) return@LaunchedEffect
+        try {
+            bmp = vm.thumbs.get(key) {
+                val bytes = vm.bytes(f)
+                withContext(Dispatchers.Default) { (if (video) videoFrame(bytes) else picture(bytes)) ?: error("${f.name} has no picture.") }
             }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+        }
     }
-    val bmp = thumbs[key]
     Box(
-        modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(c.bgSunk).border(1.dp, c.rule, RoundedCornerShape(6.dp)).clickable(onClick = onClick),
+        modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(c.bgSunk).border(1.dp, c.rule, RoundedCornerShape(6.dp))
+            .clickable(onClickLabel = if (failed) "Load ${f.name} again" else "Open ${f.name}") {
+                if (failed) {
+                    failed = false
+                    attempt++
+                } else {
+                    onClick()
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
-        if (bmp != null) Image(bmp.asImageBitmap(), contentDescription = "Open ${f.name}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Text(if (key in thumbs) "Not loaded" else f.name.substringAfterLast('.').uppercase(), style = ConclaveType.micro, color = c.fg3)
+        bmp?.let { Image(it.asImageBitmap(), contentDescription = "Open ${f.name}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        if (bmp != null && video) Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(14.dp)).padding(4.dp))
+        if (bmp == null) Text(if (failed) "Not loaded. Tap to retry" else f.name.substringAfterLast('.').uppercase(), style = ConclaveType.micro, color = c.fg3, modifier = Modifier.padding(4.dp))
+    }
+}
+
+/** A picture's thumbnail, sampled down to about 256 px on its short side. */
+private fun picture(bytes: ByteArray): Bitmap? {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+    var sample = 1
+    while (minOf(o.outWidth, o.outHeight) / (sample * 2) >= 256) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+/** A video's first frame, from its bytes in memory, scaled to about 256 px. */
+private fun videoFrame(bytes: ByteArray): Bitmap? {
+    val r = MediaMetadataRetriever()
+    return try {
+        r.setDataSource(object : MediaDataSource() {
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (position >= bytes.size) return -1
+                val n = minOf(size.toLong(), bytes.size - position).toInt()
+                System.arraycopy(bytes, position.toInt(), buffer, offset, n)
+                return n
+            }
+            override fun getSize(): Long = bytes.size.toLong()
+            override fun close() = Unit
+        })
+        val frame = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+        val scale = 256f / maxOf(1, minOf(frame.width, frame.height))
+        if (scale >= 1f) frame else Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)
+    } catch (e: RuntimeException) {
+        null
+    } finally {
+        r.release()
     }
 }

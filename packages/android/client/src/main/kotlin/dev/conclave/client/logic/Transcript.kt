@@ -111,6 +111,13 @@ object TranscriptReducer {
     }
 
     /**
+     * After a rewind or a restore the hub cut the history: the transcript
+     * starts empty, so the next load reads everything again (a merge after
+     * the old last seq would keep the cut messages on screen).
+     */
+    fun rewound(t: Transcript): Transcript = Transcript(t.sessionId)
+
+    /**
      * Where a reload after a reconnect starts: just before the last reply
      * when it is still open here (it may have ended meanwhile, and that
      * update was missed), else after the newest message. Null loads everything.

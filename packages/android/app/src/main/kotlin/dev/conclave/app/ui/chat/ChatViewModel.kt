@@ -377,9 +377,13 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     }
 
     fun rewind(message: Message, restoreFiles: Boolean) = action("Rewound") {
-        val s = hub.api { it.rewind(sessionId, message.seq, restoreFiles) }
+        rewound(hub.api { it.rewind(sessionId, message.seq, restoreFiles) })
+    }
+
+    /** The hub cut the history (a rewind, or Restore in the session panel): load it all again. */
+    fun rewound(s: dev.conclave.client.model.Session) {
         _session.value = s
-        transcript.value = Transcript(sessionId)
+        transcript.update { TranscriptReducer.rewound(it) }
         load(quiet = true)
     }
 
