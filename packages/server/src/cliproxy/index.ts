@@ -416,6 +416,8 @@ export class CliproxyManager {
   private priorityRun?: Promise<void>;
   private parkRun?: Promise<void>;
   private parkQueue: Promise<unknown> = Promise.resolve();
+  /** A park was lifted: the next credentials read re-reads those plans' models now. */
+  private lifted = false;
   /** A saved reset being used: one at a time. */
   private resetRun?: Promise<string>;
   /** When the hub last used a saved reset by itself: everything is read again after it before another. */
@@ -1067,7 +1069,7 @@ export class CliproxyManager {
       if (not.length && not.length === creds.length && !out[model]?.unavailable) out[model] = { ...out[model], unavailable: not.length === 1 ? `Not on the ${this.planName(not[0])} plan` : 'Not on any of your plans' };
     }
     for (const c of this.raw) {
-      if (c.disabled) continue;
+      if (paused(c, parked)) continue;
       for (const m of this.creds.get(c.name)?.own ?? []) {
         if (m.hidden || (out[m.id] && !out[m.id].unavailable)) continue;
         const meta = { ...(m.name ? { name: m.name } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}) };
@@ -1163,6 +1165,13 @@ export class CliproxyManager {
     this.notOnSig = sig;
     // an account that left (or was paused) takes the models only its own list had
     if (notOnChanged || this.allModels().map((m) => m.id).join('\n') !== before) this.applyProvider();
+    // a plan back from a park (reset, Try now, Resume, sign-in, fresh read): its models and prefix now, not at the next 10 minute read
+    if (this.lifted) {
+      this.lifted = false;
+      void this.refreshModels()
+        .then(() => this.applyProvider())
+        .catch((err) => log.debug(`models after a park: ${(err as Error).message}`));
+    }
   }
 
   /** A model cooldown CLIProxyAPI put on one credential because the plan cannot run the model: that plan stops offering it. */
@@ -2186,12 +2195,15 @@ export class CliproxyManager {
           parked[c.name] = until;
           changed = true;
         }
-        if (parked[c.name] > now) continue;
+        // held only while a fresh usage read still shows the window full: a read that shows room, or none recent, enables it now (and it is read again)
+        if (until && parked[c.name] > now) continue;
+        const why = parked[c.name] <= now ? 'its limit reset' : 'no fresh usage read shows it full';
         try {
           if (c.disabled) await mgmt.setFields(c.name, { disabled: false });
           delete parked[c.name];
+          this.liftModels(c.name);
           changed = true;
-          log.info(`${this.planName(c)} is back in CLIProxyAPI after its limit reset`);
+          log.info(`${this.planName(c)} is back in CLIProxyAPI: ${why}`);
         } catch (err) {
           log.warn(`could not enable one account after its reset: ${(err as Error).message}`);
         }
@@ -2225,6 +2237,15 @@ export class CliproxyManager {
     if (!(name in p)) return;
     delete p[name];
     this.saveParked(p);
+    this.liftModels(name);
+  }
+
+  /** Its models are due: read at the next credentials read (a parked plan listed none, or an old prefix). */
+  private liftModels(name: string): void {
+    const s = this.cred(name);
+    s.modelsAt = 0;
+    s.ownAt = 0;
+    this.lifted = true;
   }
 
   /** Read everything now: credentials, every account's plan usage and models. For the Refresh button. */
@@ -2882,6 +2903,20 @@ export class CliproxyManager {
       log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; the models it could not run are offered again`);
     }
     if (again) (this.saveNotOn(), this.feedAccounts(), this.applyProvider());
+    // signed in again: the owner wants it now, so the hub's park goes and its old windows with it; a fresh read that is still full parks it again
+    const reparked = this.raw.filter((c) => c.name in this.parked() && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));
+    if (reparked.length) {
+      await this.parkSerial(async () => {
+        for (const c of reparked) {
+          await this.mgmt?.setFields(c.name, { disabled: false }).catch((err) => log.warn(`could not enable one account after its sign-in: ${(err as Error).message}`));
+          this.unpark(c.name);
+          const st = this.creds.get(c.name);
+          if (st) (st.windows = [], (st.usageNext = 0), (st.backoff = 0));
+          log.info(`${PROVIDER_ID}: ${this.planName(c)} was signed in again; it is no longer parked`);
+        }
+      });
+      await this.readCredentials().catch(() => undefined);
+    }
     // signed in again here (its file written since): Daybreak is tried on it again, with the hardware key the owner used
     // shortcut: a token refresh of a same-type plan during the sign-in looks the same; it costs one failed Daybreak call
     const marked = this.raw.filter((c) => this.marks().has(c.name) && c.provider === type && (!s.stamps.has(c.name) || c.updatedAt !== s.stamps.get(c.name)));
