@@ -536,7 +536,7 @@ final class ScreenshotTests: XCTestCase {
     }
     /// "@" in the box lists the files on the session's device.
     @MainActor func testFileMentionDark() throws {
-        try page("filemention", "dark", ["-openChat", "s2", "-emptyComposer", "-composerText", "@"]) { $0.otherElements["file-menu"] }
+        try page("filemention", "dark", ["-openChat", "s2", "-emptyComposer", "-composerText", "@"]) { Self.text($0, "package.json") }
     }
     /// A jury's setup chip and its panel: jurors, how the judge decides, the judge, the two switches.
     @MainActor func testModeSetupLight() throws {

@@ -278,8 +278,10 @@ private struct ModeSetupPanel: View {
 
     private func label(_ t: String) -> some View { Text(t).font(.sans(12, .medium)).foregroundStyle(Tone.fg2) }
 
-    private func modelMenu(_ value: String?, placeholder: String, _ pick: @escaping (String) -> Void) -> some View {
-        Menu {
+    private func modelMenu(_ given: String?, _ pick: @escaping (String) -> Void) -> some View {
+        // a chat with no model and no judge set: "Choose a model", as the web's ModelPicker
+        let value = given?.isEmpty == false ? given : nil
+        return Menu {
             ForEach(rows, id: \.ref) { r in
                 Button { pick(r.ref) } label: {
                     Text(r.label)
@@ -288,7 +290,7 @@ private struct ModeSetupPanel: View {
             }
         } label: {
             HStack {
-                Text(value.map { ModelRefs.displayName($0) } ?? placeholder).font(.sans(13)).foregroundStyle(Tone.fg)
+                Text(value.map { ModelRefs.displayName($0) } ?? "Choose a model").font(.sans(13)).foregroundStyle(value == nil ? Tone.fg3 : Tone.fg)
                 Spacer()
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
             }
@@ -301,7 +303,7 @@ private struct ModeSetupPanel: View {
         HStack {
             label("Judge")
             Spacer()
-            modelMenu(cfg["judge"]?.string ?? session.model, placeholder: "Judge") { set("judge", .string($0)) }.frame(width: 200)
+            modelMenu(cfg["judge"]?.string ?? session.model) { set("judge", .string($0)) }.frame(width: 200)
         }
     }
 
@@ -352,7 +354,7 @@ private struct ModeSetupPanel: View {
         ForEach(["a", "b"], id: \.self) { k in
             label(k == "a" ? "First speaker" : "Second speaker")
             HStack(spacing: 8) {
-                modelMenu(cfg[k]?.string, placeholder: "Model") { set(k, .string($0)) }
+                modelMenu(cfg[k]?.string) { set(k, .string($0)) }
                 let stance = k == "a" ? "stanceA" : "stanceB"
                 TextField("Argues for", text: Binding(get: { cfg[stance]?.string ?? "" }, set: { set(stance, $0.isEmpty ? nil : .string($0), now: false) }))
                     .font(.sans(13)).textFieldStyle(.roundedBorder).frame(width: 120)
@@ -399,7 +401,8 @@ struct FileMentionMenu: View {
         // ~ on one device is not ~ on another
         let key = session.device + ":" + b.dir
         let list = Slash.fileMatches(cache[key] ?? [], needle: b.needle)
-        Group {
+        // a VStack, not a Group: an empty Group has no view, so its .task never ran and nothing listed
+        VStack(spacing: 0) {
             if !list.isEmpty {
                 ScrollView {
                     VStack(spacing: 0) {
