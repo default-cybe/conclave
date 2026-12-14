@@ -18,3 +18,11 @@ test('account card shows model discovery failure and clears it after recovery', 
   expect(recovered).not.toContain('codex-models');
   expect(recovered).toContain('1 model');
 });
+
+test('the account name opens its drawer only when the list passes onOpen', () => {
+  const a: AccountDto = { id: 'codex-test', credential: 'codex-test.json', label: 'Test plan', vendor: 'openai', vendorName: 'ChatGPT', kind: 'subscription', enabled: true, state: 'ready', windows: [], models: [], saved: false };
+  const noop = () => {};
+  const html = (onOpen?: () => void) => renderToStaticMarkup(<AccountRow a={a} rank={1} first last now={0} busy={null} management={false} onMove={noop} onPause={noop} onTry={noop} onRefresh={noop} onRemove={noop} onBudget={noop} onRename={noop} onOpen={onOpen} noted all={[a]} onSaved={noop} />);
+  expect(html(noop)).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Test plan<\/button>/);
+  expect(html()).not.toContain('aria-haspopup="dialog"');
+});

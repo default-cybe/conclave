@@ -12,13 +12,15 @@
  * list (a plan without a short name gets the suggested one from the hub).
  * A plan's row has Refresh and, when it stopped working, Sign in again (the
  * Subscriptions sign-in); a saved plan whose sign-in is gone has Remove.
+ * The name opens a drawer (SPEC §8): short name, usage history, Rename, Remove.
  */
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, MoreHorizontal } from 'lucide-react';
 import type { AccountBudget, AccountDto, AccountRouteDto, AccountsStatus, SubscriptionsStatus } from '@conclave/core/client';
 import type { LimitWindow } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { useIsMobile, useNow } from '@/lib/hooks';
+import { useIsMobile, useLoad, useNow } from '@/lib/hooks';
+import { compact, usd } from '@/lib/format';
 import { cn } from '@/lib/text';
 import { MANAGEMENT_NOTE, REFUSAL_HINT, REFUSAL_SWITCH, STATE_WORD, VENDOR_LOGO, balanceWords, budgetWords, nowLine, planActions, resetWords, rowWindows, sharedModels, shortNameSuggestions, useAccounts, usedOf, windowName } from '@/lib/accounts';
 import { TONE_CLASS, useSubscriptions } from '@/lib/subscriptions';
@@ -34,7 +36,7 @@ import { ConfirmDialog, Dialog, Menu } from '@/components/ui/Overlay';
 import { TextAction } from '@/components/ui/Section';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { agoWords, errText, Group } from './parts';
-import { ShortNameRow, UnnamedPlans } from './shortname';
+import { ShortNameField, ShortNameRow, UnnamedPlans } from './shortname';
 import { StarterRow } from './starter';
 
 type Busy = { id: string; what: 'up' | 'down' | 'pause' | 'try' | 'refresh' } | null;
@@ -48,6 +50,7 @@ export function AccountsSection() {
   const [refreshing, setRefreshing] = useState(false);
   const [budgetFor, setBudgetFor] = useState<AccountDto | null>(null);
   const [renameFor, setRenameFor] = useState<AccountDto | null>(null);
+  const [infoFor, setInfoFor] = useState<string | null>(null);
 
   const vendors = useMemo(() => (status ? status.routes.filter((r) => !r.match) : []), [status]);
   const perModel = useMemo(() => (status ? status.routes.filter((r) => r.match) : []), [status]);
@@ -174,6 +177,7 @@ export function AccountsSection() {
         onRemove={() => setRemoveFor(a)}
         onBudget={() => setBudgetFor(a)}
         onRename={() => setRenameFor(a)}
+        onOpen={() => setInfoFor(a.id)}
         noted={!!status.starterNoted}
         all={status.accounts}
         suggestion={suggestions.get(a.id)}
@@ -232,10 +236,22 @@ export function AccountsSection() {
         </div>
       )}
 
-      {!status.management && <p className="m-0 max-w-[64ch] text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Pause, Try now, short names, {REFUSAL_SWITCH} and the order for signed in plans need CLIProxyAPI&apos;s management key. Add it in Subscriptions.</p>}
+      {!status.management && <p className="m-0 max-w-[64ch] text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Pause, Try now, short names, {REFUSAL_SWITCH} and the order for signed in plans need CLIProxyAPI&apos;s management key. Add it under Sign in, models and CLIProxyAPI.</p>}
 
       {budgetFor && <BudgetDialog a={budgetFor} onClose={() => setBudgetFor(null)} onSaved={set} />}
       {renameFor && <RenameDialog a={renameFor} onClose={() => setRenameFor(null)} onSaved={set} />}
+      {infoFor && byId.get(infoFor) && (
+        <AccountDrawer
+          a={byId.get(infoFor)!}
+          all={status.accounts}
+          management={status.management}
+          suggestion={suggestions.get(infoFor)}
+          onSaved={set}
+          onClose={() => setInfoFor(null)}
+          onRename={() => (setRenameFor(byId.get(infoFor)!), setInfoFor(null))}
+          onRemove={planActions(byId.get(infoFor)!, subs).remove ? () => (setRemoveFor(byId.get(infoFor)!), setInfoFor(null)) : undefined}
+        />
+      )}
       <ConfirmDialog
         open={!!removeFor}
         onClose={() => setRemoveFor(null)}
@@ -315,6 +331,7 @@ export function AccountRow({
   onRemove,
   onBudget,
   onRename,
+  onOpen,
   noted,
   all,
   suggestion,
@@ -338,6 +355,8 @@ export function AccountRow({
   onRemove: () => void;
   onBudget: () => void;
   onRename: () => void;
+  /** Opens the account's drawer; without it the name is plain text. */
+  onOpen?: () => void;
   /** The window starter's note was shown once already. */
   noted: boolean;
   all: AccountDto[];
@@ -390,7 +409,13 @@ export function AccountRow({
         <Logo id={VENDOR_LOGO[a.vendor]} tone="brand" size={18} fallbackName={a.vendorName} label={a.vendorName} className="mt-[1px]" />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className="truncate text-[13.5px] font-medium text-fg phone:text-[15px]">{a.label}</span>
+            {onOpen ? (
+              <button type="button" className="truncate text-left text-[13.5px] font-medium text-fg hov:underline phone:text-[15px]" onClick={onOpen} aria-haspopup="dialog">
+                {a.label}
+              </button>
+            ) : (
+              <span className="truncate text-[13.5px] font-medium text-fg phone:text-[15px]">{a.label}</span>
+            )}
             <span className={cn('state-word shrink-0 text-[12.5px] phone:text-[13.5px]', TONE_CLASS[word.tone])}>{word.word}</span>
           </span>
           {detail && <span className="block truncate text-[12px] text-fg-3 phone:text-[13px]">{detail}</span>}
@@ -692,6 +717,95 @@ function RenameDialog({ a, onClose, onSaved }: { a: AccountDto; onClose: () => v
           <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} autoFocus />
         </Field>
       </form>
+    </Dialog>
+  );
+}
+
+const HISTORY = [
+  [1, 'Last 24 hours'],
+  [7, 'Last 7 days'],
+  [30, 'Last 30 days'],
+] as const;
+
+/** One account's drawer (SPEC §8): short name, usage history, Rename, Remove. On a phone the Dialog is a bottom sheet. */
+export function AccountDrawer({
+  a,
+  all,
+  management,
+  suggestion,
+  onSaved,
+  onClose,
+  onRename,
+  onRemove,
+}: {
+  a: AccountDto;
+  all: AccountDto[];
+  management: boolean;
+  suggestion?: string;
+  onSaved: (s: AccountsStatus) => void;
+  onClose: () => void;
+  onRename: () => void;
+  onRemove?: () => void;
+}) {
+  // the usage report's byAccount bucket for this account, per range
+  const history = useLoad(() => Promise.all(HISTORY.map(([days]) => api().usage({ from: Date.now() - days * 86_400_000 }).then((u) => u.byAccount?.find((b) => b.key === a.id)))), [a.id]);
+  const sub = a.kind === 'subscription';
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={a.label}
+      description={sub ? [a.plan && `${a.vendorName} ${a.plan}`, a.email !== a.label && a.email].filter(Boolean).join(' · ') : `${a.vendorName} API key`}
+      footer={
+        <>
+          {onRemove && (
+            <Button variant="danger" onClick={onRemove} className="mr-auto">
+              Remove
+            </Button>
+          )}
+          <Button variant="quiet" onClick={onRename}>
+            Rename
+          </Button>
+          <Button variant="solid" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {sub && (
+          <section className="space-y-2">
+            <h3 className="m-0 text-[13px] font-medium text-fg-2">Short name</h3>
+            {management && a.credential ? (
+              <ShortNameField a={a} all={all} suggestion={suggestion} onSaved={onSaved} />
+            ) : (
+              <p className="m-0 text-[13px] text-fg-3">{a.prefix ? `${a.prefix}/` : 'None.'} Setting one needs CLIProxyAPI&apos;s management key.</p>
+            )}
+          </section>
+        )}
+        <section className="space-y-2">
+          <h3 className="m-0 text-[13px] font-medium text-fg-2">Usage</h3>
+          {history.error ? (
+            <p className="m-0 text-[13px] text-fault">{history.error}</p>
+          ) : !history.data ? (
+            <LoadingRows loading rows={3} />
+          ) : (
+            <dl className="m-0 divide-y divide-rule">
+              {HISTORY.map(([days, word], i) => {
+                const b = history.data![i];
+                return (
+                  <div key={days} className="flex items-baseline gap-3 py-2 text-[13px] phone:text-[14px]">
+                    <dt className="flex-1 whitespace-nowrap text-fg-2">{word}</dt>
+                    <dd className="num m-0 text-right text-fg">
+                      {b ? `${b.calls} ${b.calls === 1 ? 'call' : 'calls'} · ${compact(b.inputTokens + b.outputTokens)} tokens · ${usd(sub ? (b.apiValueUsd ?? b.costUsd) : b.costUsd)}${sub ? ' value' : ''}` : 'No calls'}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          )}
+        </section>
+      </div>
     </Dialog>
   );
 }
