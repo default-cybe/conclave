@@ -37,6 +37,9 @@ extension ConclaveClient {
 
     public func updateRoutine(_ id: String, _ input: RoutineInput) async throws -> Routine { try await send("PATCH", ["api", "routines", id], input) }
 
+    /// The editor's whole form: "" clears a field.
+    public func updateRoutine(_ id: String, _ input: JSONObject) async throws -> Routine { try await send("PATCH", ["api", "routines", id], JSONValue.object(input)) }
+
     public func deleteRoutine(_ id: String) async throws { try await sendUnit("DELETE", ["api", "routines", id]) }
 
     /// Answers once the run has its session; updates come as routine.run events.

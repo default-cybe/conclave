@@ -61,7 +61,7 @@ struct MainSplitView: View {
                         case .logs: LogsView(hub: hub)
                         case .memberdefaults: MemberDefaultsView(hub: hub)
                         case .files: FilesView(hub: hub)
-                        case .canvas: CanvasView(hub: hub, open: $canvasFile)
+                        case .canvas: CanvasView(hub: hub, open: $canvasFile, openSession: { open($0) })
                         case .reflect: ReflectView(hub: hub, back: { self.page = .settings }, open: { open($0) })
                         case .assistant: AssistantSettingsView(hub: hub) { self.page = .reflect }
                         case .remote: RemoteView(hub: hub) { self.page = .settings }
@@ -85,7 +85,7 @@ struct MainSplitView: View {
                         ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "") { selection = $0 }
                             .id(id)
                     } else if sideMode == "canvas", hub.me?.modeOn("canvas") != false {
-                        CanvasView(hub: hub, open: $canvasFile)
+                        CanvasView(hub: hub, open: $canvasFile, openSession: { open($0) })
                     } else {
                         // web Home: the greeting and a box in the sidebar's mode
                         HomeStart(hub: hub, open: { open($0) }, inbox: { page = .inbox }, page: { page = $0 })

@@ -13,6 +13,8 @@ struct CanvasView: View {
     @State private var line: String?
     /// The open file; the sidebar's Canvas mode opens one here too.
     @Binding var open: CanvasWords.File?
+    /// Ask the agent's Open the session.
+    var openSession: (String) -> Void = { _ in }
     @State private var creating = false
     /// New in folder: the sheet, and the computer and folder picked in it.
     @State fileprivate var picking = false
@@ -23,7 +25,7 @@ struct CanvasView: View {
 
     var body: some View {
         if let f = open {
-            CanvasGraphView(hub: hub, file: f, clip: $clip) { open = nil }.id(f.id)
+            CanvasGraphView(hub: hub, file: f, clip: $clip, openSession: openSession) { open = nil }.id(f.id)
         } else {
             list
         }
@@ -167,8 +169,13 @@ private struct CanvasGraphView: View {
     let hub: HubModel
     let file: CanvasWords.File
     @Binding var clip: CanvasWords.Clip?
+    let openSession: (String) -> Void
     let back: () -> Void
     @State private var view: WorkflowGraphView?
+    /// A failed block's Ask the agent (web AgentPanel): the sheet, its words, and a send on its way.
+    @State private var asking = false
+    @State private var askText = ""
+    @State private var askBusy = false
     /// Select: blocks picked for Copy or Delete (web canvas multi-select).
     @State private var selecting = false
     @State private var picked: Set<String> = []
@@ -230,6 +237,7 @@ private struct CanvasGraphView: View {
                     Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(6)
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
                 }
+                if let f = CanvasWords.firstFailed(g, runs) { failedCard(f.node, f.run) }
                 if file.isProgram, g.nodes.isEmpty, g.error == nil { EmptyLine(text: "No blocks yet. Add one to start.") }
                 ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
                     CardSection(title: s.0 ?? "Start") {
@@ -305,6 +313,88 @@ private struct CanvasGraphView: View {
     }
 
     static func blocks(_ n: Int) -> String { n == 1 ? "1 block" : "\(n) blocks" }
+
+    /// A failed block (web CanvasPage inspector): its error, Re-run (a program runs the whole file; a
+    /// workflow run replays from this node) and, for a program, Ask the agent.
+    private func failedCard(_ n: GraphNode, _ r: CanvasWords.NodeRun) -> some View {
+        let live = flowLive || busy
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(n.label.isEmpty ? n.id : n.label).font(.sans(13, .semibold)).foregroundStyle(Tone.fg)
+            Text(r.error ?? "failed").font(.mono(12)).foregroundStyle(Tone.fault).lineLimit(6).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if file.isProgram {
+                    Button("Re-run") { Task { await run() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(live)
+                } else if let runId = file.runId, !r.seqs.isEmpty {
+                    Button("Re-run from here") { Task { await rerun(runId, r.seqs) } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(live)
+                }
+                if file.isProgram {
+                    Button("Ask the agent") { askText = ""; asking = true }.buttonStyle(CVButton(look: .outline, height: 32))
+                        .accessibilityIdentifier("canvas-ask")
+                }
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .panel(Tone.raise, radius: Radius.r3, border: Tone.fault.opacity(0.5))
+        .sheet(isPresented: $asking) { askSheet(n, r) }
+    }
+
+    /// Ask the agent (web AgentPanel): the words go to the program's Code session with the file, the block
+    /// and the last error; the canvas reads the file again while it runs.
+    private func askSheet(_ n: GraphNode, _ r: CanvasWords.NodeRun) -> some View {
+        let path = "flows/\(flow?.name ?? file.workflowId).flow.ts"
+        return NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Say what to change, such as \u{201C}add a step that summarises the results\u{201D}. The agent edits \(path) in a Code session there, and the canvas shows the new file when it is done.")
+                    .font(.sans(13)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                Text(CanvasWords.agentWith(file: path, label: n.label.isEmpty ? nil : n.label, error: r.error != nil))
+                    .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                TextField("Ask the agent to change this file", text: $askText, axis: .vertical).lineLimit(3...8)
+                    .font(.sans(14)).padding(10).panel(Tone.raise, radius: Radius.r2, border: Tone.rule2)
+                    .accessibilityLabel("Ask the agent")
+                HStack {
+                    if let sid = file.sessionId {
+                        Button("Open the session") { asking = false; openSession(sid) }.font(.sans(12.5)).foregroundStyle(Tone.fg3).buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button("Send") { Task { await ask(path, n, r) } }.buttonStyle(CVButton(look: .solid, height: 32))
+                        .disabled(askText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || askBusy)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .navigationTitle("Ask the agent").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { asking = false } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func ask(_ path: String, _ n: GraphNode, _ r: CanvasWords.NodeRun) async {
+        guard let sid = file.sessionId else { return }
+        askBusy = true
+        defer { askBusy = false }
+        let msg = CanvasWords.agentMessage(askText, file: path, selection: [(label: n.label, lines: "lines \(n.start) to \(n.end)")], error: r.error)
+        do {
+            _ = try await hub.client.send(sid, SendInput(text: msg, whenBusy: "queue"))
+            asking = false
+            line = "Sent. The canvas shows the new file when the agent is done."
+            // the agent edits the file: read it again a few times while its turn goes on
+            for _ in 0..<30 where !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await load()
+            }
+        } catch {
+            line = "Did not send. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func rerun(_ runId: String, _ seqs: [Int]) async {
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await hub.client.rerunWorkflow(runId, seqs: seqs)
+            line = "Started. It shows under Recent runs."
+        } catch { line = "Did not start. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
 
     private func tapBlock(_ id: String) {
         guard selecting else { editing = id; return }

@@ -102,4 +102,36 @@ struct Parity14Tests {
         #expect(cross.count == 9 && abs(cross[4].y) < abs(h.pos[0].y) + abs(h.pos[2].y))
         #expect(MemoryHolo.link(h, g, 0, 1).count == 2)
     }
+
+    // #511: Ask the agent's message and line match the web's run.ts agentMessage and AgentPanel
+    @Test func canvasAsk() {
+        let m = CanvasWords.agentMessage("  fix it ", file: "flows/news.flow.ts", selection: [(label: "Fetch", lines: "lines 3 to 9")], error: "a\nb\nc\nd\ne\nf\ng")
+        #expect(m == "Canvas: I am editing flows/news.flow.ts. Edit that file to do what I ask; keep it a valid flow.\nSelected: Fetch (lines 3 to 9).\nThe last run failed: a\nb\nc\nd\ne\nf\n\nfix it")
+        #expect(CanvasWords.agentMessage("x", file: "wf.js").hasPrefix("Canvas: I am editing wf.js. Edit that file to do what I ask; keep it a valid workflow script.\n\nx"))
+        #expect(CanvasWords.agentWith(file: "flows/a.flow.ts", label: "Fetch", error: true) == "With flows/a.flow.ts, Fetch, the last error")
+        #expect(CanvasWords.agentWith(file: "flows/a.flow.ts", label: nil, error: false) == "With flows/a.flow.ts")
+    }
+
+    // #514: the editor's other fields read a routine and write what the hub's cleanExtra takes
+    @Test func routineForm() throws {
+        let r = try JSONDecoder().decode(Routine.self, from: Data(#"{"id":"r1","name":"N","schedule":"0 9 * * *","mode":"chat","sessionPolicy":"reuse","notify":"always","allow":["Bash(ls)"],"timeoutMin":15,"maxCostUsd":2.5,"webhookSecret":"s","watch":{"url":"x"}}"#.utf8))
+        let f = RoutineForm(r)
+        #expect(f.mode == "chat" && f.sessionPolicy == "reuse" && f.notify == "always" && f.onApproval == "deny")
+        #expect(f.allow == "Bash(ls)" && f.timeout == "15" && f.cost == "2.5" && r.isWatch)
+        var g = f
+        g.allow = " a \n\na\nb "
+        g.cost = ""
+        let b = g.body
+        #expect(b["allow"] == .array([.string("a"), .string("b")]))
+        #expect(b["maxCostUsd"] == .string("") && b["timeoutMin"] == .number(15))
+        #expect(RoutineForm.sessions(watch: true).count == 2 && RoutineForm.sessions(watch: false).last?.label == "Post into the Assistant chat")
+        #expect(RoutineForm.webhook(r, hub: "https://h/") == "curl -X POST 'https://h/api/routines/r1/trigger?secret=s'")
+        let now: Int64 = 1_765_800_000_000
+        var a = r
+        a.enabled = true
+        a.lastRunAt = now - 1000
+        a.nextRunAt = now + 1000
+        let m = RoutineDay.marks([a], now: now)
+        #expect(m.count == 2 && !m[0].scheduled && m[1].scheduled)
+    }
 }

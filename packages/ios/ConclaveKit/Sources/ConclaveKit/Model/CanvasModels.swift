@@ -218,6 +218,27 @@ public enum CanvasWords {
         public var startedAt: Int64?
         public var error: String?
         public var value: String?
+        /// A workflow run: the node's call seqs, what Re-run from here replays (web nodeRuns seqs).
+        public var seqs: [Int] = []
+    }
+
+    /// What Ask the agent sends (web canvas run.ts agentMessage): the file, the picked block, the last error, then the words.
+    public static func agentMessage(_ text: String, file: String, selection: [(label: String, lines: String)] = [], error: String? = nil) -> String {
+        var lines = ["Canvas: I am editing \(file). Edit that file to do what I ask; keep it a valid \(file.hasSuffix(".flow.ts") ? "flow" : "workflow script")."]
+        if !selection.isEmpty { lines.append("Selected: " + selection.map { "\($0.label) (\($0.lines))" }.joined(separator: ", ") + ".") }
+        if let error { lines.append("The last run failed: " + error.split(separator: "\n", omittingEmptySubsequences: false).prefix(6).joined(separator: "\n")) }
+        return lines.joined(separator: "\n") + "\n\n" + text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The Ask the agent box's line above it (web AgentPanel): "With flows/x.flow.ts, Fetch, the last error".
+    public static func agentWith(file: String, label: String?, error: Bool) -> String {
+        "With " + [file, label ?? "", error ? "the last error" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    /// The first failed block in the file's order, for its Re-run and Ask the agent.
+    public static func firstFailed(_ g: WorkflowGraph, _ runs: [String: NodeRun]) -> (node: GraphNode, run: NodeRun)? {
+        for n in g.nodes { if let r = runs[n.id], r.state == "failed" { return (n, r) } }
+        return nil
     }
 
     static let rank = ["failed", "waiting", "running", "parked", "queued", "done", "cached", "skipped"]
@@ -284,7 +305,8 @@ public enum CanvasWords {
                 state: state,
                 startedAt: live.compactMap(\.startedAt).min(),
                 error: list.first { $0.state == .failed }?.error,
-                value: list.last { ($0.state == .done || $0.state == .cached) && !($0.resultPreview ?? "").isEmpty }?.resultPreview.map { String($0.prefix(120)) })
+                value: list.last { ($0.state == .done || $0.state == .cached) && !($0.resultPreview ?? "").isEmpty }?.resultPreview.map { String($0.prefix(120)) },
+                seqs: list.map(\.seq))
         }
         return out
     }
