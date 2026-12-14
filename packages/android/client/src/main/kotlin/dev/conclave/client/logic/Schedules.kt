@@ -282,7 +282,7 @@ object Schedules {
                 val a = day(range[0])
                 val b = if (range.size == 2) day(range[1]) else null
                 if (a != null && b != null) {
-                    var i = a
+                    var i: Int = a
                     while (i != (b + 1) % 7) {
                         days.add(i)
                         i = (i + 1) % 7
