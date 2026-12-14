@@ -13,6 +13,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
 
+### Fixed
+
+- Subscriptions: a ChatGPT plan keeps its models in the model picker when CLIProxyAPI briefly lists none for it (while it registers the account again, or while the hub has parked the plan at a limit). Before, the empty list replaced the plan's models, and a parked plan was left out like a paused one, so a private plan next to a workspace plan of the same email (`andrew/`) showed no models and its window starter had no model to ask. A plan now also hides only what its own model list hides, and a log line about two plans of one email names the plan's credential, not the shared email.
+
 ## [0.4.133] - 2026-12-14
 
 ### Fixed
