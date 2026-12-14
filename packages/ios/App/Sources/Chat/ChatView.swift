@@ -103,13 +103,17 @@ struct ChatView: View {
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in
             // one ordered gallery of the chat's pictures and the files the viewer shows, with names and sizes
-            func items() -> [Gallery.Item] {
+            media.gallery = {
                 Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults) {
                     MediaBytes.fileURL(session: chat.sessionId, toolUseId: $0, image: $1)
-                }
+                }.map(\.media)
             }
-            media.gallery = { items().map(\.media) }
-            media.info = { m in MediaInfo(size: items().first { $0.media == m }?.size) }
+            media.info = { m in
+                let items = Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults) {
+                    MediaBytes.fileURL(session: chat.sessionId, toolUseId: $0, image: $1)
+                }
+                return MediaInfo(size: items.first { $0.media == m }?.size)
+            }
         }
         .background { copyCodeKey }
         .scrollPosition($position)
