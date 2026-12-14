@@ -67,5 +67,7 @@ class WorkflowLimitsTest {
         assertEquals(IssueRef("acme/widgets", 7), IssueRefs.parse("#7", "acme/widgets"))
         assertNull(IssueRefs.parse("7"))
         assertTrue(IssueRefs.sameRepo("Acme/Widgets", "acme/widgets"))
+        assertEquals("bug, ui · 1 comment", IssueRefs.detail(dev.conclave.client.model.GithubIssue(labels = listOf("bug", "ui"), comments = 1)))
+        assertEquals("3 comments", IssueRefs.detail(dev.conclave.client.model.GithubIssue(comments = 3)))
     }
 }

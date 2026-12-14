@@ -151,6 +151,8 @@ class ComposerModel(
     val commands: List<CommandDef> = emptyList(),
     /** A quiet line under the box ("Starting the session"). */
     val note: String? = null,
+    /** Send works with an empty box (an issue picked is the task, web sendEmpty). */
+    val sendEmpty: Boolean = false,
     /** Other models this conversation's work runs on: its subagents, Delegate jobs and workflow agents (child sessions). Their families join the limits chip. */
     val planModels: List<String> = emptyList(),
 )
@@ -523,7 +525,7 @@ private fun ComposerIcon(icon: ImageVector, label: String, enabled: Boolean, tin
 @Composable
 private fun SendButton(m: ComposerModel) {
     val c = Conclave.colors
-    val hasInput = m.draft.isNotBlank() || m.attachments.isNotEmpty()
+    val hasInput = m.draft.isNotBlank() || m.attachments.isNotEmpty() || m.sendEmpty
     val stop = m.running && !hasInput
     val enabled = stop || (hasInput && !m.busy)
     SendStopButton(

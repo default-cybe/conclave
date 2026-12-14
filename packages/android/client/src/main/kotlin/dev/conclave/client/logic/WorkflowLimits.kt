@@ -1,6 +1,7 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveJson
+import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.RaceResult
 import dev.conclave.client.model.RouteDto
 import dev.conclave.client.model.RunWait
@@ -95,7 +96,16 @@ object WorkflowLimits {
 /** An issue a search names (web lib/github.ts parseIssueRef): a link, owner/name#12, or #12 / 12 of [repo]. */
 data class IssueRef(val repo: String, val issue: Int)
 
+/** An issue to start a repo session from (web RepoPicker IssuePick); [title] is unset when it came from a pasted link. */
+data class IssuePick(val repo: String, val number: Int, val title: String? = null)
+
 object IssueRefs {
+    /** An issue row's second line: "bug, ui · 3 comments". */
+    fun detail(i: GithubIssue): String = listOf(
+        i.labels.joinToString(", "),
+        if (i.comments > 0) "${i.comments} comment${if (i.comments == 1) "" else "s"}" else "",
+    ).filter { it.isNotEmpty() }.joinToString(" · ")
+
     private val LINK = Regex("""^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)(?:[/?#].*)?$""", RegexOption.IGNORE_CASE)
     private val SHORT = Regex("""^([\w.-]+)/([\w.-]+)#(\d+)$""")
     private val NUMBER = Regex("""^#?(\d+)$""")
