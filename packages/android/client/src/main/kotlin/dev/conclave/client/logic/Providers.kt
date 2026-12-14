@@ -54,6 +54,24 @@ object Providers {
     /** The catalog providers the owner can still add a key for. */
     fun addable(rows: List<String>): List<KeyProvider> = KEYED.filter { it.id !in rows }
 
+    /** Coding agents the hub can run as engines, signed in on a computer (web lib/providers.ts HARNESS_LOGINS). */
+    val HARNESSES = listOf("claude-code" to "Claude Code", "codex" to "Codex", "gemini-cli" to "Gemini CLI", "opencode" to "OpenCode")
+
+    /** A custom provider's id from its name, never one in use (web customProviderId). */
+    fun customId(name: String, taken: Collection<String>): String {
+        val stem = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(40).trimEnd('-').ifEmpty { "custom" }
+        val used = taken.toSet() + KEYED.map { it.id } + HARNESSES.map { it.first } + "cliproxy"
+        if (stem !in used) return stem
+        return generateSequence(2) { it + 1 }.map { "$stem-$it" }.first { it !in used }
+    }
+
+    /** Why the custom provider form cannot look for models yet, or null (web customProviderProblem). */
+    fun customProblem(name: String, baseUrl: String): String? = when {
+        name.isBlank() -> "Give it a name."
+        !Regex("^https?://[^\\s/]+.*$").matches(baseUrl.trim()) -> "Enter the base URL, like https://api.example.com/v1."
+        else -> null
+    }
+
     /** A key test in words, as the web's ProviderResultWords: "Works, 7 models, 212 ms", "Rejected, 401", "Not set". */
     fun testWords(r: ProviderTestResult): Pair<String, Boolean> = when {
         r.ok -> ("Works, " + r.detail.replace(Regex("^Found\\s+", RegexOption.IGNORE_CASE), "") + (r.latencyMs?.let { ", $it ms" } ?: "")) to true

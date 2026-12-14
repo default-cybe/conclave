@@ -138,9 +138,9 @@ fun SettingsScreen(
     onScanCode: () -> Unit,
     onOpenFriends: () -> Unit = {},
     onOpenPage: (SettingsPage) -> Unit = {},
-    onOpenProviders: () -> Unit = {},
-    onOpenSubscriptions: () -> Unit = {},
     onOpenDefaults: () -> Unit = {},
+    /** accounts, limit-fallback, refusal-fallback, gateway or secrets. */
+    onOpen: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -264,10 +264,13 @@ fun SettingsScreen(
             NavRow("Refresh", null, chevron = false, onClick = { scope.launch { hub.refreshAll() } })
             NavRow("Sign out", null, chevron = false, danger = true, onClick = { confirmRepair = true })
 
-            // ---------------------------------------------------------------- AI connections (web Settings > Providers, Subscriptions)
+            // ---------------------------------------------------------------- AI connections (web Settings > Accounts, its fallbacks, Gateway keys, Secrets)
             Group("AI connections")
-            NavRow("Providers", if (isOwner) "Add, replace or remove an API key" else "Your own keys, or the hub's", onClick = onOpenProviders)
-            NavRow("Subscriptions", "Sign in to a Claude, ChatGPT or Gemini plan", onClick = onOpenSubscriptions)
+            NavRow("Accounts", "Plans, API keys, order, limits and CLIProxyAPI", onClick = { onOpen("accounts") })
+            NavRow("Limit fallback", "The models that take over when one is at its limit", onClick = { onOpen("limit-fallback") })
+            NavRow("Refusal fallback", "The models to try when one refuses", onClick = { onOpen("refusal-fallback") })
+            if (isOwner) NavRow("Gateway keys", "One key per CLI and computer", onClick = { onOpen("gateway") })
+            NavRow("Secrets", "Named values for MCP servers", onClick = { onOpen("secrets") })
 
             // the hub's defaults for the owner, a member's own (web Settings > Defaults)
             NavRow("Defaults", if (isOwner) "Models, tiers, limits and memory for new sessions" else "Your models, computer and memory", onClick = onOpenDefaults)

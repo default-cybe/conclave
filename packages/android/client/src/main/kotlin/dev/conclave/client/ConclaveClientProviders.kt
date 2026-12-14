@@ -54,6 +54,30 @@ suspend fun ConclaveClient.addProviderKey(provider: String, key: String, label: 
     if (!label.isNullOrBlank()) put("label", label.trim())
 }
 
+/** Replace the key at [index] in place: it keeps its place and, with no new label, its label. */
+suspend fun ConclaveClient.replaceProviderKey(provider: String, index: Int, key: String, label: String? = null) = editProviderKeys(provider, "PUT") {
+    put("key", key)
+    put("index", index)
+    if (!label.isNullOrBlank()) put("label", label.trim())
+}
+
+@Serializable
+data class ProbeResult(val ok: Boolean = false, val models: List<String> = emptyList(), val detail: String? = null)
+
+/** A custom endpoint's models ([type] openai or anthropic), before it is saved. */
+suspend fun ConclaveClient.probeProvider(type: String, baseUrl: String, apiKey: String?): ProbeResult = sendJson(
+    "POST", p("api", "providers", "probe"),
+    buildJsonObject { put("type", type); put("baseUrl", baseUrl); if (!apiKey.isNullOrBlank()) put("apiKey", apiKey) },
+    ProbeResult.serializer(),
+)
+
+/** One test call to [model] on a custom endpoint. */
+suspend fun ConclaveClient.probeProviderModel(type: String, baseUrl: String, apiKey: String?, model: String): ProbeResult = sendJson(
+    "POST", p("api", "providers", "probe-model"),
+    buildJsonObject { put("type", type); put("baseUrl", baseUrl); if (!apiKey.isNullOrBlank()) put("apiKey", apiKey); put("model", model) },
+    ProbeResult.serializer(),
+)
+
 /** Remove the key at [index]; the ones after it move up. */
 suspend fun ConclaveClient.removeProviderKey(provider: String, index: Int) = editProviderKeys(provider, "PUT") {
     put("key", JsonNull)

@@ -65,7 +65,156 @@ import dev.conclave.client.startSignIn
 import dev.conclave.client.subscriptions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import dev.conclave.client.probeProvider
+import dev.conclave.client.probeProviderModel
+import dev.conclave.client.replaceProviderKey
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.add
+
+/**
+ * A provider's switch, base URL and the models it shows in pickers (web
+ * settings/providers.tsx ProviderDetail). Every model checked saves an
+ * empty list, so new ones appear on their own.
+ */
+@Composable
+private fun ProviderDetail(
+    on: Boolean,
+    onOn: (Boolean) -> Unit,
+    baseUrl: String,
+    onBaseUrl: (String) -> Unit,
+    onSaveUrl: () -> Unit,
+    models: List<String>,
+    chosen: List<String>,
+    onModels: (List<String>) -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val c = Conclave.colors
+    Column(Modifier.padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("On", modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = on, onCheckedChange = onOn)
+        }
+        OutlinedTextField(value = baseUrl, onValueChange = onBaseUrl, label = { Text("Base URL") }, placeholder = { Text("The provider's default") }, singleLine = true, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = onSaveUrl) { Text("Save base URL") }
+        val all = (models + chosen).distinct()
+        if (all.isNotEmpty()) {
+            Text("Models in pickers", style = ConclaveType.meta, color = c.fg3)
+            all.forEach { m ->
+                val checked = chosen.isEmpty() || m in chosen
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = { v ->
+                        val now = (if (chosen.isEmpty()) all else chosen).let { if (v) it + m else it - m }.distinct()
+                        onModels(if (now.size == all.size) emptyList() else now)
+                    })
+                    Text(m, style = CodeStyle)
+                }
+            }
+        }
+        if (onRemove != null) TextButton(onClick = onRemove) { Text("Remove provider", color = c.fault) }
+    }
+}
+
+/**
+ * Add a custom provider (web CustomProviderDialog): name, wire, base URL and
+ * key; Find models lists the endpoint's models, a tap tests one, and only
+ * models that answered are saved. [onDone] gets the toast, or null on Cancel.
+ */
+@Composable
+private fun CustomProviderDialog(taken: Set<String>, onDone: (String?) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    val scope = rememberCoroutineScope()
+    val c = Conclave.colors
+    var name by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("openai") }
+    var url by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<String>?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val checks = remember { mutableStateMapOf<String, String>() }
+    var busy by remember { mutableStateOf(false) }
+    val problem = Providers.customProblem(name, url)
+    val passed = checks.filterValues { it == "ok" }.keys.toList()
+    fun reset() {
+        found = null
+        note = null
+        checks.clear()
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text("Custom provider") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("openai" to "OpenAI API", "anthropic" to "Anthropic API").forEach { (v, l) ->
+                        androidx.compose.material3.FilterChip(selected = type == v, onClick = { type = v; reset() }, label = { Text(l) })
+                    }
+                }
+                OutlinedTextField(value = url, onValueChange = { url = it; reset() }, label = { Text("Base URL") }, placeholder = { Text("https://api.example.com/v1") }, singleLine = true, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = key, onValueChange = { key = it; reset() }, label = { Text("API key, optional") }, singleLine = true, textStyle = CodeStyle, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                if (problem != null && name.isNotEmpty()) Text(problem, style = ConclaveType.meta, color = c.warn)
+                TextButton(enabled = problem == null && !busy, onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val r = hub.api { it.probeProvider(type, url.trim(), key.trim()) }
+                            found = r.models
+                            note = if (r.ok) null else r.detail
+                        } catch (e: Exception) {
+                            found = emptyList()
+                            note = errorText(e)
+                        }
+                        busy = false
+                    }
+                }) { Text(if (busy) "Looking" else "Find models") }
+                note?.let { Text(it, style = ConclaveType.meta, color = c.warn) }
+                found?.let { list ->
+                    if (list.isEmpty()) Text("No models listed.", style = ConclaveType.meta, color = c.fg3)
+                    else Text("Tap a model to test it. Only models that answer are added.", style = ConclaveType.meta, color = c.fg3)
+                    list.forEach { m ->
+                        NavRow(m, checks[m]?.let { if (it == "ok") "Works" else it } ?: "Not tested", chevron = false, onClick = {
+                            checks[m] = "Testing"
+                            scope.launch {
+                                checks[m] = runCatching { hub.api { it.probeProviderModel(type, url.trim(), key.trim(), m) } }.fold({ if (it.ok) "ok" else it.detail ?: "Failed" }, { errorText(it) })
+                            }
+                        })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = problem == null && passed.isNotEmpty() && !busy, onClick = {
+                scope.launch {
+                    busy = true
+                    val id = Providers.customId(name, taken)
+                    try {
+                        val entry = buildJsonObject {
+                            put("type", type)
+                            put("name", name.trim())
+                            put("baseUrl", url.trim())
+                            putJsonArray("models") { passed.forEach { add(it) } }
+                        }
+                        hub.api { it.updateConfig(patchAt(entry, "providers", id)) }
+                        val keyNote = if (key.isNotBlank()) runCatching { hub.api { it.setProviderKey(id, key.trim()) } }.exceptionOrNull()?.let { " Its key was not saved: ${errorText(it)}" }.orEmpty() else ""
+                        onDone("${name.trim()} added with ${passed.size} ${if (passed.size == 1) "model" else "models"}.$keyNote")
+                    } catch (e: Exception) {
+                        note = "Could not add. ${errorText(e)}"
+                    }
+                    busy = false
+                }
+            }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
+    )
+}
 
 /**
  * Settings, Providers (web settings/providers.tsx; a member's is people.tsx
@@ -88,6 +237,10 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
     var editing by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
+    // the owner's providers config (enabled, baseUrl, models), from GET /api/config
+    var cfgs by remember { mutableStateOf<JsonObject>(JsonObject(emptyMap())) }
+    val catalog by hub.models.collectAsStateWithLifecycle()
 
     fun say(t: String) {
         scope.launch { snackbar.showSnackbar(t) }
@@ -97,6 +250,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
         if (!isOwner) return hub.refreshCatalog()
         val r = hub.api { it.config() }
         withKeys = providersWithKeys(r.secrets)
+        cfgs = (r.config["providers"] as? JsonObject) ?: JsonObject(emptyMap())
         configured = ((r.config["providers"] as? JsonObject)?.filter { (_, v) -> (v as? JsonObject)?.get("type")?.toString()?.trim('"') != "acp" }?.keys).orEmpty()
     }
 
@@ -119,6 +273,21 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
         }
     }
 
+    /** One provider setting (web save({ providers: { [id]: ... } })); null removes the provider. */
+    fun setProvider(id: String, value: kotlinx.serialization.json.JsonElement, vararg keys: String) {
+        scope.launch {
+            try {
+                hub.api { it.updateConfig(patchAt(value, "providers", id, *keys)) }
+                load()
+                hub.refreshCatalog()
+            } catch (e: Exception) {
+                say("Could not save. ${errorText(e)}")
+            }
+        }
+    }
+    fun cfgOf(id: String) = cfgs[id] as? JsonObject
+    fun isOn(id: String) = (cfgOf(id)?.get("enabled") as? JsonPrimitive)?.booleanOrNull != false
+
     LaunchedEffect(isOwner) {
         runCatching { load() }.onFailure { say(errorText(it)) }
         if (isOwner) withKeys.forEach { id -> launch { test(id) } }
@@ -132,11 +301,16 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                 Group("API keys")
                 if (rows.isEmpty()) Note("No keys yet. Add one below, or sign in to an AI plan above.")
                 rows.forEach { id ->
-                    val name = Providers.name(id)
-                    val words = tests[id] ?: if (id in withKeys) "Key saved" to true else "Not set" to false
+                    val name = (cfgOf(id)?.get("name") as? JsonPrimitive)?.contentOrNull ?: Providers.name(id)
+                    val words = if (!isOn(id)) "Off" to false else tests[id] ?: if (id in withKeys) "Key saved" to true else "Not set" to false
                     NavRow(name, words.first, onClick = { editing = id })
                 }
                 NavRow("Add a provider", null, onClick = { adding = true })
+                Group("Coding agents as engines")
+                Note("Run Claude Code, Codex, Gemini CLI or OpenCode, signed in on a computer, as a model.")
+                Providers.HARNESSES.forEach { (id, name) ->
+                    ToggleRow(name, "Use $name as an engine", isOn(id)) { setProvider(JsonPrimitive(it), id, "enabled") }
+                }
                 Note("Keys live on the hub only, encrypted with the hub key. Phones and other computers never receive them. Each key is checked when this page opens: a list of models, never a paid request.")
             } else {
                 Group("Providers")
@@ -163,7 +337,10 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                             editing = p.id
                         })
                     }
-                    Note("Custom providers (any OpenAI or Anthropic compatible endpoint) are added in the web app: Settings, Providers.")
+                    NavRow("Custom provider", "Any OpenAI or Anthropic compatible endpoint", chevron = false, onClick = {
+                        adding = false
+                        custom = true
+                    })
                 }
             },
             confirmButton = { TextButton(onClick = { adding = false }) { Text("Close") } },
@@ -177,6 +354,9 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
         var label by remember(id) { mutableStateOf("") }
         // the owner's keys for this provider, in order (web settings/providers.tsx ProviderKeyList); a member has one key of their own
         var keys by remember(id) { mutableStateOf<List<ProviderKey>>(emptyList()) }
+        // a key changed in place keeps its place in the order
+        var replacing by remember(id) { mutableStateOf<Int?>(null) }
+        var baseUrl by remember(id) { mutableStateOf((cfgOf(id)?.get("baseUrl") as? JsonPrimitive)?.contentOrNull.orEmpty()) }
         fun edit(call: suspend (dev.conclave.client.ConclaveClient) -> dev.conclave.client.ProviderKeys) {
             scope.launch {
                 try {
@@ -204,6 +384,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                                     Providers.moved(keys.size, i, -1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Up") } }
                                     Providers.moved(keys.size, i, 1)?.let { o -> TextButton(onClick = { edit { it.orderProviderKeys(id, o) } }) { Text("Down") } }
                                     if (k.status != "working") TextButton(onClick = { edit { it.retryProviderKey(id, i) } }) { Text("Try again") }
+                                    TextButton(onClick = { replacing = i }) { Text("Change") }
                                     TextButton(onClick = { edit { it.removeProviderKey(id, i) } }) { Text("Remove", color = c.fault) }
                                 }
                             }
@@ -211,6 +392,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                     }
                     Text(
                         when {
+                            replacing != null -> "Paste the new key ${replacing!! + 1}. It keeps its place."
                             isOwner && keys.isNotEmpty() -> "Paste another key. Requests move to it when one is refused, rate limited or out of credit."
                             own -> "A key is saved. Paste a new one to replace it."
                             else -> "Paste the key from the provider's console."
@@ -237,12 +419,32 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                             removing = id
                         }) { Text(if (isOwner) "Remove key" else "Remove my key", color = c.fault) }
                     }
+                    if (isOwner) ProviderDetail(
+                        on = isOn(id),
+                        onOn = { setProvider(JsonPrimitive(it), id, "enabled") },
+                        baseUrl = baseUrl,
+                        onBaseUrl = { baseUrl = it },
+                        onSaveUrl = { setProvider(if (baseUrl.isBlank()) JsonNull else JsonPrimitive(baseUrl.trim()), id, "baseUrl") },
+                        models = catalog.firstOrNull { it.provider == id }?.models.orEmpty().map { it.id },
+                        chosen = (cfgOf(id)?.get("models") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                        onModels = { setProvider(JsonArray(it.map(::JsonPrimitive)), id, "models") },
+                        onRemove = if (Providers.info(id) == null) ({
+                            editing = null
+                            // its key goes with it, as on the web
+                            scope.launch { runCatching { hub.api { it.setProviderKey(id, null) } } }
+                            setProvider(JsonNull, id)
+                        }) else null,
+                    )
                 }
             },
             confirmButton = {
                 TextButton(enabled = key.isNotBlank(), onClick = {
                     editing = null
-                    if (isOwner && keys.isNotEmpty()) {
+                    val at = replacing
+                    if (isOwner && at != null) {
+                        edit { it.replaceProviderKey(id, at, key.trim(), label) }
+                        say("Key changed.")
+                    } else if (isOwner && keys.isNotEmpty()) {
                         edit { it.addProviderKey(id, key.trim(), label) }
                         say("Key added.")
                     } else saveKey(id, key.trim())
@@ -251,6 +453,15 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
             dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
         )
     }
+
+    if (custom) CustomProviderDialog(taken = cfgs.keys, onDone = { added ->
+        custom = false
+        if (added != null) scope.launch {
+            runCatching { load() }
+            hub.refreshCatalog()
+            say(added)
+        }
+    })
 
     removing?.let { id ->
         val name = Providers.name(id)

@@ -225,6 +225,12 @@ data class GatewayKey(
     val revoked: Boolean = false,
     /** Only set once, right after creation. */
     val key: String? = null,
+    /** owner: a model API key (SPEC §4); null: a plain per-CLI gateway key. */
+    val kind: String? = null,
+    val expiresAt: Long? = null,
+    val maxRequests: Long? = null,
+    val usedRequests: Long? = null,
+    val paused: Boolean = false,
 )
 
 @Serializable
