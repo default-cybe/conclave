@@ -15,6 +15,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Window starter: a ChatGPT plan no longer shows "No model to ask. Pick one." when its model list came back empty. An empty list now uses the catalog's cheapest model for the vendor. A plan with none of the cheap kinds (only Codex, Pro or Opus models) uses one of its other chat models. "Pick one" stays only for a plan that lists nothing but image or audio models.
 - Subscriptions: a ChatGPT plan keeps its models in the model picker when CLIProxyAPI briefly lists none for it (while it registers the account again, or while the hub has parked the plan at a limit). Before, the empty list replaced the plan's models, and a parked plan was left out like a paused one, so a private plan next to a workspace plan of the same email (`andrew/`) showed no models and its window starter had no model to ask. A plan now also hides only what its own model list hides, and a log line about two plans of one email names the plan's credential, not the shared email.
 
 ## [0.4.133] - 2026-12-14

@@ -221,15 +221,19 @@ function newerFirst(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+const STARTER_PREFIX: Record<string, string> = { anthropic: 'claude-', openai: 'gpt-', gemini: 'gemini-', zai: 'glm-' };
+
 /**
  * The models to ask, cheapest kind first and the newest of each kind first:
  * Claude the newest Haiku, then Sonnet; ChatGPT the newest Luna, then nano,
  * mini and the rest of GPT; Gemini Flash, then Flash-Lite; GLM (the Z.ai
- * Coding Plan) Flash, then Air. From the plan's own list when it was read,
- * else the catalog. Other plans: none.
+ * Coding Plan) Flash, then Air. None of those: any other chat model of the
+ * vendor the list has (a Codex-only or Opus-only plan). From the plan's own
+ * list when it was read, else (also when it came back empty) the catalog.
+ * Other plans, and lists with only image or audio models: none.
  */
 export function starterCandidates(vendor: string, models?: string[]): string[] {
-  const list = [...new Set((models ?? catalogEntries(vendor as never).map((e) => e.id)).map(bareModel))];
+  const list = [...new Set((models?.length ? models : catalogEntries(vendor as never).map((e) => e.id)).map(bareModel))];
   const pick = (test: (m: string) => boolean) => list.filter((m) => test(m.toLowerCase())).sort(newerFirst);
   const plain = (m: string) => !/thinking|image|audio|realtime|tts|search|oss/.test(m);
   let out: string[] = [];
@@ -243,6 +247,8 @@ export function starterCandidates(vendor: string, models?: string[]): string[] {
   } else if (vendor === 'zai') {
     out = [...pick((m) => m.startsWith('glm-') && m.includes('flash') && plain(m)), ...pick((m) => m.startsWith('glm-') && m.includes('air') && plain(m))];
   }
+  const prefix = STARTER_PREFIX[vendor];
+  if (!out.length && prefix) out = pick((m) => m.startsWith(prefix) && plain(m));
   return [...new Set(out)];
 }
 
@@ -397,7 +403,8 @@ export function decide(f: StarterFacts, all: StarterFacts[], mem: StarterMemory,
   const w5 = fiveHour(windowsWith(f, mem), model);
   if (!w5) return { state: 'never', reason: 'No 5 hour window' };
   if (!model) return { state: 'setup', reason: 'Pick a model' };
-  if (f.models && !f.models.some((m) => sameModel(m, model))) return { state: 'setup', reason: `Does not offer ${bareModel(model)}`, model };
+  // an empty list is one not read yet: the catalog's model goes, and a refusal moves on to the next
+  if (f.models?.length && !f.models.some((m) => sameModel(m, model))) return { state: 'setup', reason: `Does not offer ${bareModel(model)}`, model };
   const pinned = pinFor(f, all, model);
   if (!pinned) return { state: 'setup', reason: 'Cannot pin a request to it', model };
   const hours = hoursOf(f.starter, zone);
