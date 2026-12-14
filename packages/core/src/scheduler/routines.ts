@@ -149,7 +149,7 @@ function cleanExtra(input: Partial<RoutineInput>): Partial<RoutineInput> {
   }
   if (has('builtin')) {
     const v = input.builtin as unknown;
-    if (!blank(v) && v !== undefined && v !== 'daily-digest') throw new Error('builtin must be daily-digest');
+    if (!blank(v) && v !== undefined && v !== 'daily-digest' && v !== 'account-health') throw new Error('builtin must be daily-digest or account-health');
     out.builtin = blank(v) ? null : v;
   }
   // a watch's spec (watches/spec.ts): its url, profile, fields, filters and how it notifies

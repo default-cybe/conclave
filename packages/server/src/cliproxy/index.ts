@@ -60,7 +60,9 @@ import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
 import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
-import type { ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
+import type { AccountAlertDto, AccountHealthResult, ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
+import { HealthWatch, ensureHealthRoutine, keyProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
+import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
 import { logger } from '@conclave/core/util/log.ts';
@@ -449,6 +451,7 @@ export class CliproxyManager {
   );
   private watchTimer?: ReturnType<typeof setTimeout>;
   private autoRun = false;
+  private healthWatch?: HealthWatch;
   /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
   restartMembers?: () => Promise<void>;
 
@@ -577,6 +580,16 @@ export class CliproxyManager {
     // the window starter reads an account around a reset (core/src/accounts/starter.ts)
     this.accountService.setReader((id, o) => this.readAccount(id, o));
     this.offAccounts.push(() => this.accountService.setReader(undefined));
+    // the daily account-health routine (08:00) tests suspect plans only; the owner's hub makes it once
+    if (this.updater) {
+      this.accountService.setHealthCheck(() => this.healthCheck());
+      this.offAccounts.push(() => this.accountService.setHealthCheck(undefined));
+      try {
+        ensureHealthRoutine(this.engine.routines, this.engine.repos.kv);
+      } catch (err) {
+        log.warn(`could not make the account-health routine: ${(err as Error).message}`);
+      }
+    }
     this.reconcile();
   }
 
@@ -1353,6 +1366,73 @@ export class CliproxyManager {
     }
     await this.refreshUsage();
     await this.refreshModels();
+    this.watchHealth();
+  }
+
+  /** Account health alerts (core accounts/health.ts); the owner's hub only, a member's plans are not the owner's to hear about. */
+  private get health(): HealthWatch | undefined {
+    if (!this.updater) return undefined;
+    this.healthWatch ??= new HealthWatch(this.engine.repos.kv, (n) => this.engine.notifyEvent?.(n.level === 'error' ? 'errors' : 'limitReset', { ...n, link: '/settings/accounts' }));
+    return this.healthWatch;
+  }
+
+  /** After each credentials pass: tell the owner what changed, once. A ToS refusal pauses the plan at once. */
+  private watchHealth(): void {
+    const health = this.health;
+    if (!health) return;
+    try {
+      const now = Date.now();
+      const { accounts } = this.accountService.status();
+      const paused = new Set(accounts.filter((a) => !a.enabled).map((a) => a.id));
+      for (const p of health.observe('plans', problemsOf(accounts, now), now, paused)) {
+        if (p.urgent && p.account) void this.setPaused(p.account, true).then(() => this.accountService.patch(p.account!, { enabled: false })).catch((err) => log.warn(`could not pause ${p.account} after a refusal: ${(err as Error).message}`));
+      }
+      const cfg = this.engine.config.get().providers ?? {};
+      health.observe('keys', keyProblems(providerKeyPools(this.engine.providersFor(undefined).keyPool(), cfg)), now);
+    } catch (err) {
+      log.warn(`account health: ${(err as Error).message}`);
+    }
+  }
+
+  /** Installed CLIProxyAPI plugins (Kiro and the rest), for the Accounts page. */
+  pluginList(): Array<{ id: string; name: string; version?: string }> {
+    return this.plugins;
+  }
+
+  /** Open health problems, for the Accounts page. */
+  healthAlerts(): AccountAlertDto[] {
+    return this.health?.open() ?? [];
+  }
+
+  /**
+   * The daily check (POST /api/accounts/health, routine account-health): one
+   * 1-token credentials/verify per suspect plan only. Healthy plans spend nothing.
+   */
+  async healthCheck(): Promise<AccountHealthResult> {
+    const mgmt = this.mgmt;
+    if (this.state !== 'on' || !mgmt) return { checked: [], skipped: 0, note: 'CLIProxyAPI is not running, so no plan was checked.' };
+    await this.readCredentials().catch(() => undefined);
+    const now = Date.now();
+    const plans = this.accountService.status().accounts.filter((a) => a.kind === 'subscription');
+    const list = suspects(plans, this.healthAlerts(), now);
+    const checked: AccountHealthResult['checked'] = [];
+    for (const a of list) {
+      const model = a.models[0]?.id;
+      if (!model || !a.credential) {
+        checked.push({ account: a.id, label: a.label, ok: false, detail: 'It lists no model to test with.' });
+        continue;
+      }
+      try {
+        const r = await mgmt.probeModel(a.credential, splitAccount(model).model);
+        if (!r) return { checked, skipped: plans.length - list.length, note: 'This CLIProxyAPI cannot test a plan. Update it.' };
+        checked.push({ account: a.id, label: a.label, ok: r.status === 200, ...(r.status === 200 ? {} : { detail: `The test call failed (HTTP ${r.status}).` }) });
+      } catch (err) {
+        checked.push({ account: a.id, label: a.label, ok: false, detail: (err as Error).message });
+      }
+    }
+    this.health?.observe('probe', checked.filter((c) => !c.ok).map((c) => ({ key: `${c.account}:probe`, account: c.account, reason: 'probe' as const, title: `${c.label}: test call failed`, body: c.detail ?? '' })), now);
+    this.audit('accounts.health', `${checked.length} checked, ${checked.filter((c) => !c.ok).length} failing`);
+    return { checked, skipped: plans.length - list.length };
   }
 
   /** Soon after a 429: the credentials and the usage of the accounts that may be blocked. Debounced. */

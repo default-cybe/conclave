@@ -23,7 +23,7 @@
  * The cliproxy manager (server/src/cliproxy) feeds it the credentials,
  * their windows, cooldowns and models (setCliproxy).
  */
-import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
+import type { AccountDto, AccountHealthResult, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
 import type { ConfigStore } from '../config';
 import type { AccountBudget, AccountConfig, AccountRoute, AccountStarter, ProviderConfig } from '../config/schema';
 import type { Repos } from '../storage/repos';
@@ -135,6 +135,7 @@ export class AccountsService {
   private starterView?: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void };
   /** Reads one account again now (the cliproxy manager). */
   private reader?: (id: string, opts: { usage?: boolean }) => Promise<void>;
+  private healthCheck?: () => Promise<AccountHealthResult>;
 
   constructor(private readonly deps: AccountsDeps) {
     // header windows of API accounts survive a restart
@@ -430,6 +431,15 @@ export class AccountsService {
   setStarterView(v: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void } | undefined): void {
     this.starterView = v;
     this.changed();
+  }
+
+  /** The daily health check (health.ts), run by the cliproxy manager: the account-health routine calls it. */
+  setHealthCheck(fn: (() => Promise<AccountHealthResult>) | undefined): void {
+    this.healthCheck = fn;
+  }
+
+  checkHealth(): Promise<AccountHealthResult> {
+    return this.healthCheck ? this.healthCheck() : Promise.resolve({ checked: [], skipped: 0, note: 'CLIProxyAPI is not running, so no plan was checked.' });
   }
 
   /** The cliproxy manager reads one account again on request (the window starter, around a reset). */

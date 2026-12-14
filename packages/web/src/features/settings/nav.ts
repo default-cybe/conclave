@@ -12,7 +12,7 @@
  */
 export const SETTINGS_GROUPS: Array<{ label: string; ids: string[]; folded?: boolean }> = [
   { label: 'You', ids: ['account', 'appearance', 'modes', 'notifications'] },
-  { label: 'AI connections', ids: ['subscriptions', 'accounts', 'providers', 'secrets', 'defaults', 'permissions'] },
+  { label: 'AI connections', ids: ['accounts', 'secrets', 'defaults', 'permissions'] },
   { label: 'Assistant', ids: ['assistant', 'calmail', 'meetings', 'maps'] },
   { label: 'Tools and apps', ids: ['websearch', 'github', 'browser', 'apps'] },
   { label: 'Hub and people', ids: ['people', 'friends', 'remote', 'computer', 'about'] },
@@ -42,9 +42,7 @@ export function groupSections<T extends { id: string }>(sections: T[]): Array<{ 
 const KEYWORDS: Record<string, string> = {
   account: 'name password sign out switch email',
   people: 'members family invite person budget access',
-  providers: 'keys api plans logins anthropic openai',
-  subscriptions: 'claude chatgpt google plan sign in',
-  accounts: 'accounts limits reset budget order plan priority try now prefix window',
+  accounts: 'accounts limits reset budget order plan priority try now prefix window providers keys api logins anthropic openai subscriptions claude chatgpt google sign in cliproxyapi update models find health',
   refusal: 'refuse refused declined safety priority fallback next model',
   'limit-fallback': 'usage limit quota fallback chain next model',
   security: 'roles routing sec hunter validator refuter reporter recon exploit hunt lane',
@@ -93,6 +91,9 @@ const MOVED: Record<string, string> = {
   reflect: '/reflect',
   // Limit fallback's old id clashed with /usage
   usage: '/settings/limit-fallback',
+  // one Accounts page (SPEC §8): the old pages open its matching card
+  subscriptions: '/settings/accounts#cliproxy',
+  providers: '/settings/accounts#api-keys',
 };
 
 /** Sections with pages under them (/settings/<section>/<item>). */
@@ -106,7 +107,10 @@ export const ITEM_SECTIONS = new Set(['friends']);
  * Undefined: it stays.
  */
 export function settingsRedirect(section: string | undefined, item: string | undefined, known: string[], phone: boolean, search = ''): string | undefined {
-  if (section && MOVED[section]) return MOVED[section] + search;
+  if (section && MOVED[section]) {
+    const [path, hash] = MOVED[section].split('#');
+    return path + search + (hash ? `#${hash}` : '');
+  }
   if (!section) return phone ? undefined : `/settings/${known[0] ?? 'account'}`;
   if (!known.includes(section)) return phone ? '/settings' : `/settings/${known[0] ?? 'account'}`;
   if (item && !ITEM_SECTIONS.has(section)) return `/settings/${section}`;

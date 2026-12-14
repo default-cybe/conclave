@@ -34,7 +34,6 @@ import { useFocusTrap } from '@/components/ui/Overlay';
 import { closeSettings } from '@/lib/settingsRoute';
 import { OWNER_PAGES, PHONE_ADVANCED, PHONE_PAGES, useInboxCount } from '@/components/nav';
 import { groupSections, searchSections, settingsRedirect } from './nav';
-import { ProvidersSection } from './providers';
 import { DefaultsSection } from './defaults';
 import { MemberDefaultsSection } from './member-defaults';
 import { MemberPermissionsSection, PermissionsSection } from './permissions';
@@ -52,13 +51,11 @@ import { GithubSection } from './github';
 import { AboutSection, AppearanceSection, AuditSection, ModesSection } from './app';
 import { RemoteSection } from './remote';
 import { ComputerSection, showComputerSection } from './computer';
-import { SubscriptionsSection } from './subscriptions';
-import { MemberSubscriptionsSection } from './member-plans';
-import { AccountsSection } from './accounts';
+import { AccountsPage } from './accounts/AccountsPage';
 import { RefusalSection } from './refusal';
 import { UsageFallbackSection } from './usage-fallback';
 import { SecuritySection } from './security';
-import { MemberProvidersSection, PeopleSection, YourAccountSection } from './people';
+import { PeopleSection, YourAccountSection } from './people';
 import { useIsOwner } from '@/lib/people';
 import { useModeOn } from '@/features/home/modes';
 import { LogsSection } from './logs';
@@ -99,29 +96,13 @@ const ALL_SECTIONS: SectionDef[] = [
     owner: true,
   },
   {
-    id: 'providers',
-    label: 'Providers',
-    desc: 'API keys for providers you pay per use, and CLI logins. Keys stay on the hub.',
-    C: ProvidersSection,
-    width: 900,
-    member: { C: MemberProvidersSection, desc: "Which key your calls use: your own, or the hub's where the owner allows it." },
-  },
-  {
-    id: 'subscriptions',
-    label: 'Subscriptions',
-    desc: 'Sign in with a Claude, ChatGPT, Gemini or other plan you pay for. Its models appear in the model picker.',
-    C: SubscriptionsSection,
-    width: 900,
-    member: { C: MemberSubscriptionsSection, desc: 'Sign in to Claude, ChatGPT and other plans you pay for. Only your chats use them.' },
-  },
-  {
+    // one page for plans, sign-ins, API keys, model API keys and CLIProxyAPI (SPEC §8); the old ids redirect here (nav.ts MOVED)
     id: 'accounts',
-    label: 'Plan order and limits',
-    desc: 'Which plan or key takes each call, in your order, with each one\'s limits, reset times and budget.',
-    C: AccountsSection,
+    label: 'Accounts',
+    desc: 'Every plan and API key the hub may use: sign-ins, order, limits, resets, keys, models and CLIProxyAPI.',
+    C: AccountsPage,
     width: 900,
-    // a member's own plans, their order and limits: the same page
-    member: { C: AccountsSection, desc: 'Which of your plans takes each call, in your order, with their limits and reset times.' },
+    member: { C: AccountsPage, desc: 'Your own plans and keys: sign in, their order, limits and reset times.' },
   },
   {
     id: 'refusal',

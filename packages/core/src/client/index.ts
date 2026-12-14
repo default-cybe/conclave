@@ -194,7 +194,7 @@ export type * from './alerts';
 import type { CpaUpdateState, ModelDiscovery, ModelUpdateConfirm, SignInStartDto, SignInStatusDto, SubscriptionModelExtra, SubscriptionModelExtras, SubscriptionsSettingsInput, SubscriptionsStatus } from './subscriptions';
 export type * from './subscriptions';
 // ----- accounts and their order: Settings > Models > Accounts -----
-import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsStatus } from './accounts';
+import type { AccountHealthResult, AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput, AccountsOverview, AccountsStatus } from './accounts';
 export type * from './accounts';
 // ----- sharing a session: the sanitized export and the signed bundle (session/share.ts) -----
 import type { ConclaveBundle, RedactReport, ShareOptions } from './share';
@@ -2624,6 +2624,10 @@ export class ConclaveClient {
 
   // ----- accounts and their order: Settings > Models > Accounts -----
   accounts = () => this.request<AccountsStatus>('GET', '/api/accounts');
+  /** Settings > Accounts in one answer: plans, usage, resets, keys, CLIProxyAPI and open health alerts. */
+  accountsOverview = () => this.request<AccountsOverview>('GET', '/api/accounts/overview');
+  /** The daily health check now: a 1-token test call to suspect plans only. */
+  checkAccountHealth = () => this.request<AccountHealthResult>('POST', '/api/accounts/health');
   /** Read the plans' usage and the accounts again now. */
   refreshAccounts = () => this.request<AccountsStatus>('POST', '/api/accounts/refresh');
   /** The order for a vendor (or a model match): first used first. */

@@ -34,6 +34,12 @@ export type ProviderKeysUpdate = { key: string | null; label?: string; index?: n
 export const providerKeyDtos = (pool: KeyPool, id: string): ProviderKeyDto[] =>
   pool.list(id).map((k) => ({ ...(k.label ? { label: k.label } : {}), last4: keyLast4(k.key), status: k.mark?.status ?? 'working', ...(k.mark?.until ? { until: k.mark.until } : {}) }));
 
+/** Every configured provider that has a key saved, with its keys as Settings shows them (Accounts page, health alerts). */
+export const providerKeyPools = (pool: KeyPool, providers: Record<string, { name?: string }>): Array<{ provider: string; name: string; keys: ProviderKeyDto[] }> =>
+  Object.entries(providers)
+    .map(([id, p]) => ({ provider: id, name: p.name ?? id, keys: providerKeyDtos(pool, id) }))
+    .filter((p) => p.keys.length > 0);
+
 /** Settings' edits of a provider's keys; a refusal is a KeyListError in words to show. */
 export function editProviderKeys(slots: SecretSlots, meta: KeyMetaStore, id: string, u: ProviderKeysUpdate): void {
   if ('order' in u) {

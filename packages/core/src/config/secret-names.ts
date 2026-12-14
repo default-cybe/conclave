@@ -34,7 +34,7 @@ const MANAGED: Array<[RegExp, string]> = [
   [/^stt\./, 'Settings > Meetings'],
   [/^pim\./, 'Settings > Calendar and mail'],
   [/^mcp\..+\.oauth$/, 'Extensions > MCP servers, Connect'],
-  [/^cliproxy\./, 'Settings > Subscriptions'],
+  [/^cliproxy\./, 'Settings > Accounts'],
   [/^cloudflare\./, 'Settings > Remote access'],
   [/^browser\./, 'Settings > Browser'],
   [/^memory\./, 'Settings > Defaults, memory'],
