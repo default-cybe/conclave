@@ -1087,7 +1087,8 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
 
   // (k) limits for Usage (#417): two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour
   // limit and ChatGPT at its weekly one. The chats run on the fake model, which no account lists (its base URL is
-  // local), so they show no limit chip: the web mock's ?limits= shows those
+  // local), so they show no limit chip: the web mock's ?limits= shows those. The finished login fix is put on
+  // the full ChatGPT plan afterwards, so the phone composer shows the red limits chip beside the folder and model
   const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
   const readAt = Date.now();
   const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: readAt + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: readAt - 60_000 });
@@ -1100,6 +1101,9 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
       { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: readAt + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: readAt - 60_000 },
     ],
   });
+  // only the stored ref and mode change: the session has finished, so nothing runs on it. Bypass gives the
+  // composer's widest left side (the red Bypass chip, the folder and the device)
+  engine.updateSession(fix.id, { model: 'cliproxy/sam-gpt/gpt-6.1-sol', permissionMode: 'bypass' }, { quiet: true });
 
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));
