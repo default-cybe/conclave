@@ -464,7 +464,9 @@ private fun FilesTab(vm: SessionPanelViewModel) {
                 onClick = { group = id },
                 enabled = id == "all" || list.any { it.group == id },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
-                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                // no check mark and meta text: four segments fit "Screenshots" on a 360dp phone
+                icon = {},
+                label = { Text(label, style = ConclaveType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         }
     }
