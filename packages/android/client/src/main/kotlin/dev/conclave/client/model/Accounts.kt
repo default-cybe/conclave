@@ -55,7 +55,17 @@ data class AccountDto(
 
 /** An API key's spend cap and what it spent this period. */
 @Serializable
-data class AccountBudget(val usd: Double = 0.0, val period: String? = null, val spentUsd: Double = 0.0, val periodEnd: Long? = null)
+data class AccountBudget(
+    val usd: Double = 0.0,
+    val period: String? = null,
+    val spentUsd: Double = 0.0,
+    val periodEnd: Long? = null,
+    val resetDay: Int? = null,
+    val resetHour: Int? = null,
+    val tz: String? = null,
+    val warnAt: Int? = null,
+    val hardStop: Boolean? = null,
+)
 
 /** The window starter: one tiny call when a plan's window resets, so the next one starts early. */
 @Serializable

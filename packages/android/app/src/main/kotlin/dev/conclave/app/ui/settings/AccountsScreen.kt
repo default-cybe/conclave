@@ -8,6 +8,8 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -421,7 +423,33 @@ private fun AccountSheet(
                 if (a.kind == "api") {
                     val b = a.budget
                     Text(if (b == null) "No spend cap." else "Spent ${Format.usd(b.spentUsd)} of ${Format.usd(b.usd)} this ${b.period ?: "month"}.", color = c.fg3)
-                    if (b != null) TextButton(onClick = { patch("Spend cap removed.", buildJsonObject { put("budget", JsonNull) }) }) { Text("Remove spend cap") }
+                    // web BudgetDialog: amount, period and hard stop; the reset day, hour, zone and warning stay as saved
+                    var usd by remember(a.id) { mutableStateOf(b?.usd?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }.orEmpty()) }
+                    var period by remember(a.id) { mutableStateOf(b?.period ?: "month") }
+                    var stop by remember(a.id) { mutableStateOf(b?.hardStop != false) }
+                    val amount = usd.toDoubleOrNull()?.takeIf { it > 0 }
+                    OutlinedTextField(value = usd, onValueChange = { usd = it.filter { ch -> ch.isDigit() || ch == '.' }.take(10) }, label = { Text("Spend cap in US dollars") }, isError = usd.isNotEmpty() && amount == null, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("month" to "Month", "week" to "Week", "day" to "Day").forEach { (v, l) -> FilterChip(selected = period == v, onClick = { period = v }, label = { Text(l) }) }
+                    }
+                    ToggleRow("Stop calls when spent", "Off: you hear about it, calls go on.", stop) { stop = it }
+                    Row {
+                        TextButton(enabled = amount != null, onClick = {
+                            patch("Spend cap saved.", buildJsonObject {
+                                put("budget", buildJsonObject {
+                                    put("usd", amount)
+                                    put("period", period)
+                                    // a day of the month does not fit a week, so it is kept only for the same period
+                                    if (period == b?.period) b.resetDay?.let { put("resetDay", it) }
+                                    b?.resetHour?.let { put("resetHour", it) }
+                                    b?.tz?.let { put("tz", it) }
+                                    b?.warnAt?.let { put("warnAt", it) }
+                                    put("hardStop", stop)
+                                })
+                            })
+                        }) { Text("Save spend cap") }
+                        if (b != null) TextButton(onClick = { patch("Spend cap removed.", buildJsonObject { put("budget", JsonNull) }) }) { Text("Remove spend cap") }
+                    }
                 }
                 if (a.gone) TextButton(onClick = { act("remove", "Removed.") { hub.api { it.removeAccount(a.id) } } }) { Text("Remove", color = c.fault) }
             }

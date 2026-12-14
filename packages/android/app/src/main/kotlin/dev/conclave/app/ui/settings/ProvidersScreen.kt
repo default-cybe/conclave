@@ -274,7 +274,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
     }
 
     /** One provider setting (web save({ providers: { [id]: ... } })); null removes the provider. */
-    fun setProvider(id: String, value: kotlinx.serialization.json.JsonElement, vararg keys: String) {
+    fun setProvider(value: kotlinx.serialization.json.JsonElement, id: String, vararg keys: String) {
         scope.launch {
             try {
                 hub.api { it.updateConfig(patchAt(value, "providers", id, *keys)) }
@@ -427,7 +427,7 @@ fun ProvidersScreen(onBack: () -> Unit, onOpenSubscriptions: () -> Unit) {
                         onSaveUrl = { setProvider(if (baseUrl.isBlank()) JsonNull else JsonPrimitive(baseUrl.trim()), id, "baseUrl") },
                         models = catalog.firstOrNull { it.provider == id }?.models.orEmpty().map { it.id },
                         chosen = (cfgOf(id)?.get("models") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
-                        onModels = { setProvider(JsonArray(it.map(::JsonPrimitive)), id, "models") },
+                        onModels = { setProvider(JsonArray(it.map { m -> JsonPrimitive(m) }), id, "models") },
                         onRemove = if (Providers.info(id) == null) ({
                             editing = null
                             // its key goes with it, as on the web

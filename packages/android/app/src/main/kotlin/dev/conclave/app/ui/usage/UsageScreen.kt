@@ -73,6 +73,8 @@ import dev.conclave.client.model.UsageByChat
 import androidx.compose.foundation.clickable
 import dev.conclave.client.model.UsageBucket
 import dev.conclave.client.model.UsageSummary
+import dev.conclave.client.model.UsageRecord
+import androidx.compose.runtime.LaunchedEffect
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
@@ -300,10 +302,72 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                         }
                     }
                 }
+                RecentRequests(
+                    load = { hub.api { it.usageRecent(100) } },
+                    account = { id -> accounts?.accounts?.firstOrNull { it.id == id }?.label?.ifBlank { null } ?: id },
+                    device = { id -> devices.firstOrNull { it.id == id }?.name?.ifBlank { null } ?: id },
+                    now = now,
+                    onOpen = onOpenSession,
+                )
             }
         }
     }
 }
+
+/** The web's Recent requests: hidden until asked, the last 100 calls, 25 shown first; tap a row to open its session. */
+@Composable
+private fun RecentRequests(load: suspend () -> List<UsageRecord>, account: (String) -> String, device: (String) -> String, now: Long, onOpen: (String) -> Unit) {
+    val c = Conclave.colors
+    var open by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    var tries by remember { mutableIntStateOf(0) }
+    var list by remember { mutableStateOf<List<UsageRecord>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(open, tries) {
+        if (!open) return@LaunchedEffect
+        error = null
+        try {
+            list = load()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = errorText(e)
+        }
+    }
+    SectionHeader("Recent requests", trailing = { TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show recent requests") } })
+    if (!open) return
+    error?.let {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Couldn't load requests. $it", style = ConclaveType.meta, color = c.fault, modifier = Modifier.weight(1f))
+            TextButton(onClick = { tries++ }) { Text("Retry") }
+        }
+        return
+    }
+    val rows = list ?: return
+    if (rows.isEmpty()) {
+        Text("No requests yet", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(16.dp))
+        return
+    }
+    (if (all) rows else rows.take(25)).forEach { r ->
+        val meta = listOfNotNull(
+            Format.relative(r.ts, now),
+            r.account?.let(account),
+            r.device?.let(device),
+            r.latencyMs?.let { Format.durationShort(it) },
+            "value ${Format.usd(value(r))}${if (r.apiValueEstimated) " est." else ""}",
+        ).joinToString(" · ")
+        Column(Modifier.fillMaxWidth().clickable(enabled = r.sessionId != null) { r.sessionId?.let(onOpen) }.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModelName(r.model, modifier = Modifier.weight(1f), style = ConclaveType.rowTitle, color = c.fg, asModel = true)
+                Text(Format.usd(r.costUsd), style = ConclaveType.metaNum, color = c.fg)
+            }
+            Text(meta, style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+        }
+    }
+    if (!all && rows.size > 25) TextButton(onClick = { all = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${rows.size}") }
+}
+
+private fun value(r: UsageRecord): Double = ApiValue.worth(r.costUsd, r.apiValueUsd)
 
 /** What a bucket's calls were worth at API prices (its bill when no value is kept). */
 private fun value(b: UsageBucket): Double = ApiValue.worth(b.costUsd, b.apiValueUsd)
@@ -344,11 +408,15 @@ private fun SpendCards(s: UsageSummary, prev: UsageSummary? = null) {
 private fun CostChart(days: List<UsageBucket>) {
     var selected by remember(days) { mutableIntStateOf(-1) }
     var showTable by remember { mutableStateOf(false) }
+    // the web's Value / Requests switch: what the columns measure
+    var requests by remember { mutableStateOf(false) }
+    fun measure(d: UsageBucket) = if (requests) d.calls.toDouble() else value(d)
+    fun fmt(n: Double) = if (requests) String.format(java.util.Locale.US, "%.0f", n) else Format.usd(n)
     val paidColor = Conclave.colors.meterOn
     val planColor = Conclave.colors.meterOff
     val selectedColor = Conclave.colors.fg
     val axisColor = Conclave.colors.rule
-    val max = days.maxOfOrNull { value(it) }?.takeIf { it > 0 } ?: 1.0
+    val max = days.maxOfOrNull { measure(it) }?.takeIf { it > 0 } ?: 1.0
     fun words(d: UsageBucket) = "${shortKey(d.key)} · paid ${Format.usd(d.costUsd)} · plan ${Format.usd(value(d) - d.costUsd)} · ${d.calls} requests"
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -356,8 +424,12 @@ private fun CostChart(days: List<UsageBucket>) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !requests, onClick = { requests = false }, label = { Text("Value") })
+                FilterChip(selected = requests, onClick = { requests = true }, label = { Text("Requests") })
+            }
             val label = days.getOrNull(selected)?.let(::words)
-                ?: "Max ${Format.usd(max)}, average ${Format.usd(if (days.isEmpty()) 0.0 else days.sumOf { value(it) } / days.size)}"
+                ?: "Max ${fmt(max)}, average ${fmt(if (days.isEmpty()) 0.0 else days.sumOf { measure(it) } / days.size)}"
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             if (days.isEmpty()) {
@@ -381,8 +453,8 @@ private fun CostChart(days: List<UsageBucket>) {
                     val radius = CornerRadius(minOf(2.dp.toPx(), barWidth / 2))
                     days.forEachIndexed { i, d ->
                         val left = i * slot + gap / 2
-                        val paid = (d.costUsd / max).toFloat() * size.height
-                        val all = (value(d) / max).toFloat() * size.height
+                        val paid = if (requests) 0f else (d.costUsd / max).toFloat() * size.height
+                        val all = (measure(d) / max).toFloat() * size.height
                         if (all <= 0f) return@forEachIndexed
                         // Plan from the top of the column down, Paid over its lower part
                         drawRoundRect(if (i == selected) selectedColor else planColor, topLeft = Offset(left, size.height - all), size = Size(barWidth, all), cornerRadius = radius)
@@ -394,6 +466,7 @@ private fun CostChart(days: List<UsageBucket>) {
                 Row {
                     Text(shortKey(days.first().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
+                    if (!requests) {
                     Text("Paid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(paidColor) }
@@ -401,6 +474,7 @@ private fun CostChart(days: List<UsageBucket>) {
                     Text("Plan", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(planColor) }
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(shortKey(days.last().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
