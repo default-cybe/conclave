@@ -1092,7 +1092,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   const { accountsOf } = await import('../packages/core/src/accounts/attached.ts');
   const readAt = Date.now();
   const win = (name: string, usedPercent: number, resetsIn: number, windowMs: number) => ({ name, usedPercent, resetsAt: readAt + resetsIn, windowMs, kind: name === '5h' ? ('session' as const) : ('weekly' as const), source: 'oauth' as const, observedAt: readAt - 60_000 });
-  accountsOf(engine)?.setCliproxy({
+  const plans = {
     provider: 'cliproxy',
     management: true,
     refreshedAt: readAt,
@@ -1100,7 +1100,12 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
       { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: readAt - 60_000 },
       { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: readAt + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: readAt - 60_000 },
     ],
-  });
+  };
+  const accounts = accountsOf(engine);
+  accounts?.setCliproxy(plans);
+  // the hub's CLIProxyAPI is off here, so any later config change clears the plans (feedAccounts); put them back.
+  // A second identical set is a no-op, so this cannot loop
+  accounts?.onChange(() => accounts.setCliproxy(plans));
   // only the stored ref and mode change: the session has finished, so nothing runs on it. Bypass gives the
   // composer's widest left side (the red Bypass chip, the folder and the device)
   engine.updateSession(fix.id, { model: 'cliproxy/sam-gpt/gpt-6.1-sol', permissionMode: 'bypass' }, { quiet: true });
