@@ -9,7 +9,7 @@
  * page asks for the address from the browser bar, as on a phone or another
  * computer. ?subext=1: the busy hub uses an external CLIProxyAPI.
  */
-import type { CpaUpdateState, ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
+import type { CpaUpdateState, ModelDiscovery, ModelGroup, SignInStartDto, SignInStatusDto, SubscriptionAccountDto, SubscriptionModelExtra, SubscriptionModelGroupDto, SubscriptionProviderDto, SubscriptionsSettingsInput, SubscriptionsStatus } from '@conclave/core/client';
 import type { MockCtx } from './index';
 
 const PROVIDERS: Array<Omit<SubscriptionProviderDto, 'accounts'>> = [
@@ -186,6 +186,36 @@ export function registerSubscriptions(ctx: MockCtx) {
     publish();
     emit({ type: 'models.updated' });
     return modelState();
+  });
+
+  // Find new models (server cliproxy/discover.ts)
+  const t0 = Date.now();
+  let found: ModelDiscovery = { findings: [], gone: [], probes: 0 };
+  on('GET', '/api/models/discover', () => found);
+  on('POST', '/api/models/discover', async () => {
+    await sleep(900);
+    found = {
+      at: Date.now(),
+      probes: 4,
+      gone: [],
+      findings: [
+        { id: 'gpt-6.4-astra', account: 'me@example.com', vendor: 'codex-pro', probe: 'ok', firstSeen: t0, checkedAt: Date.now() },
+        { id: 'gpt-6.5-preview', account: 'me@example.com', vendor: 'codex-pro', probe: 'catalog_gap', firstSeen: t0, checkedAt: Date.now(), research: { verdict: 'update-cpa', tag: 'v8.1.23', summary: 'CLIProxyAPI v8.1.23 adds gpt-6.5-preview to the Codex catalog.', evidence: ['https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.1.23'], by: 'model' } },
+        { id: 'claude-opus-5-6', account: 'work@example.com', vendor: 'claude', probe: 'needs_newer_cpa', firstSeen: t0, checkedAt: Date.now(), research: { verdict: 'wait', summary: 'An open pull request adds the new request shape. No release has it yet.', evidence: ['https://github.com/router-for-me/CLIProxyAPI/pull/9021'], by: 'model' } },
+        { id: 'gpt-6.4-max', account: 'me@example.com', vendor: 'codex-pro', probe: 'not_on_plan', firstSeen: t0, checkedAt: Date.now() },
+      ],
+    };
+    return found;
+  });
+  on('POST', '/api/models/discover/:id/update', async () => {
+    await sleep(900);
+    upd = { ...upd, running: '8.1.23', candidate: undefined, phase: 'watching', canRollback: true };
+    publish();
+    return { ...status(), version: '8.1.23', local };
+  });
+  on('POST', '/api/models/discover/:id/wait', ({ params }) => {
+    found = { ...found, findings: found.findings.map((f) => (f.id === params[0] ? { ...f, waiting: true } : f)) };
+    return found;
   });
 
   on('PUT', '/api/subscriptions', async ({ body }) => {

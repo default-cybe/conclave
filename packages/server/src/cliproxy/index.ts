@@ -32,6 +32,9 @@ import { setFetchGate } from '@conclave/core/providers/http.ts';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import type { CliproxyConfig, ConclaveConfig, ProviderConfig } from '@conclave/core/config/index.ts';
 import type {
+  ModelDiscovery,
+  ModelFinding,
+  ModelUpdateConfirm,
   SignInStartDto,
   SignInStatusDto,
   SubscriptionAccountDto,
@@ -90,6 +93,7 @@ import {
   type Pin,
 } from './release';
 import { CliRunner, RunnerError, defaultSpawn, runHelp, type CliSpawner } from './runner';
+import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, MAX_RESEARCH, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
 
 const log = logger('cliproxy');
 
@@ -189,6 +193,8 @@ export interface CliproxyOptions extends PluginHost {
   drainMs?: number;
   holdMs?: number;
   watchMs?: number;
+  /** Find new models' research call (tests pass a fake; default: RESEARCH_MODEL, no tools). */
+  askModel?: (system: string, prompt: string) => Promise<string>;
 }
 
 interface SignIn {
@@ -224,6 +230,8 @@ interface CredState {
   /** Its models, each once (credentials/models lists a plan with a prefix twice). */
   models?: Array<{ id: string; name?: string }>;
   modelsAt?: number;
+  /** The last failed model list read: Find new models keeps the account's last good snapshot. */
+  modelsFailedAt?: number;
   /**
    * Its prefix (the plan's short name), from its model list, or as the hub
    * just wrote it. "" when it has none. CLIProxyAPI's credentials list never
@@ -1605,9 +1613,9 @@ export class CliproxyManager {
   }
 
   /** Each account's models, on sign-in and every 10 minutes. */
-  private async refreshModels(force = false, catalog = true): Promise<void> {
+  private async refreshModels(force = false, catalog = true, retryRefused = force): Promise<void> {
     // Refresh models asks the plans again: a model one refused gets another try
-    if (force && this.refused.size) (this.refused.clear(), this.applyProvider());
+    if (retryRefused && this.refused.size) (this.refused.clear(), this.applyProvider());
     const mgmt = this.mgmt;
     if (!mgmt || mgmt.apiVersion !== 'v8') return;
     const every = this.opts.modelsMs ?? 10 * 60_000;
@@ -1632,6 +1640,7 @@ export class CliproxyManager {
           changed = true;
         }
       } catch (err) {
+        s.modelsFailedAt = Date.now();
         log.debug(`models of one account: ${(err as Error).message}`);
       }
       // a ChatGPT plan's own list, as the Codex app reads it: CLIProxyAPI lists only what its catalog has for the plan
@@ -1783,6 +1792,182 @@ export class CliproxyManager {
       }
       return this.modelExtras();
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Find new models (SPEC §6, discover.ts)
+  // -------------------------------------------------------------------------
+
+  private discoverRun?: Promise<ModelDiscovery>;
+
+  /** The last run, as saved. */
+  discovery(): ModelDiscovery {
+    const d = this.engine.repos.kv.get<ModelDiscovery | null>(KV_DISCOVERY, null) ?? { findings: [], gone: [], probes: 0 };
+    return { ...d, ...(this.discoverRun ? { running: true } : {}) };
+  }
+
+  /**
+   * Refresh every account's list, diff it against the last snapshot, probe
+   * each new id once (1 token, one healthy account), classify, research the
+   * ids CLIProxyAPI cannot route. `manual`: the button, which researches every
+   * open gap; the 3-hourly run researches only a new gap. One run at a time.
+   */
+  discover(manual: boolean): Promise<ModelDiscovery> {
+    if (manual) this.requireMgmt();
+    this.discoverRun ??= this.doDiscover(manual).finally(() => (this.discoverRun = undefined));
+    return this.discoverRun;
+  }
+
+  /** The 3-hourly run (tick) and the run after a CLIProxyAPI update. */
+  private autoDiscover(force = false): void {
+    if (this.mode() === 'off' || this.state !== 'on' || !this.mgmt || this.discoverRun) return;
+    const at = this.engine.repos.kv.get<ModelDiscovery | null>(KV_DISCOVERY, null)?.at ?? 0;
+    if (!force && Date.now() - at < DISCOVER_MS) return;
+    void this.discover(false).catch((err) => log.warn(`find new models: ${(err as Error).message}`));
+  }
+
+  private async doDiscover(manual: boolean): Promise<ModelDiscovery> {
+    const mgmt = this.mgmt;
+    const kv = this.engine.repos.kv;
+    const now = Date.now();
+    const old = new Map((kv.get<ModelDiscovery | null>(KV_DISCOVERY, null)?.findings ?? []).map((f) => [f.id, f]));
+    if (!mgmt) return this.discovery();
+    // 1. refresh: each account's list and each ChatGPT plan's own list (codex-models); a model a plan refused stays refused
+    await this.refreshModels(true, true, false);
+    // 2. diff against the last snapshot; an account whose read failed keeps its last good list
+    const read: Record<string, string[] | undefined> = {};
+    for (const c of this.raw) {
+      const s = this.creds.get(c.name);
+      // an empty list is a failed read too, never "every model gone"
+      read[c.name] = !s?.models?.length || (s.modelsFailedAt ?? 0) >= now ? undefined : s.models.map((m) => m.id);
+    }
+    const { snapshot, added, gone } = diffSnapshot(kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null) ?? undefined, read, now);
+    kv.set(KV_SNAPSHOT, snapshot);
+    // a plan lists it, CLIProxyAPI does not
+    const unknown = this.raw.flatMap((c) => {
+      const s = this.creds.get(c.name);
+      const listed = new Set((s?.models ?? []).map((m) => m.id));
+      return c.disabled ? [] : (s?.own ?? []).filter((m) => !m.hidden && !RETIRED_ALIASES[m.id] && !listed.has(m.id)).map((m) => m.id);
+    });
+    const ids = [...new Set([...added, ...unknown, ...[...old.values()].filter((f) => !settled(f)).map((f) => f.id)])];
+    // 3. probe: one 1-token credentials/verify per id, on a healthy account that lists it; a suspect account is never probed
+    const suspect = (c: RawCredential) => !!(c.disabled || c.unavailable || c.status === 'error' || (c.nextRetryAfter ?? 0) > now || this.marks().has(c.name));
+    const findings: ModelFinding[] = [];
+    let probes = 0;
+    for (const id of ids) {
+      const prev = old.get(id);
+      const lists = this.raw.filter((c) => [...(this.creds.get(c.name)?.models ?? []), ...(this.creds.get(c.name)?.own ?? [])].some((m) => m.id === id));
+      const c = lists.find((x) => !suspect(x));
+      const base = { id, vendor: c ? this.sectionOf(c) : lists[0] ? this.sectionOf(lists[0]) : prev?.vendor ?? '', firstSeen: prev?.firstSeen ?? now, checkedAt: now, ...(prev?.waiting ? { waiting: true } : {}) };
+      if (!lists.length) continue; // no plan lists it any more
+      if (!c) {
+        findings.push({ ...base, probe: 'error', note: 'Not probed: every account that lists it is unhealthy or limited.' });
+        continue;
+      }
+      if (probes >= MAX_PROBES) {
+        findings.push({ ...base, account: c.label || c.provider, probe: prev?.probe ?? 'error', note: 'Not probed yet: the run probes at most 10 models.' });
+        continue;
+      }
+      probes++;
+      let probe: ModelFinding['probe'] = 'error';
+      let note: string | undefined;
+      try {
+        const r = await mgmt.probeModel(c.name, id);
+        if (r) probe = classifyProbe(r.status, r.text);
+        else note = 'This CLIProxyAPI cannot probe a model. Update it to 8.0.64 or newer.';
+      } catch {
+        note = 'The probe got no answer.';
+      }
+      // a plan refused it: the pickers grey it out (the plan's own list may still name it)
+      if (probe === 'not_on_plan') this.notEntitled(c.name, id);
+      findings.push({ ...base, account: c.label || c.provider, probe, ...(note ? { note } : {}), ...(prev?.research && prev.probe === probe ? { research: prev.research } : {}) });
+    }
+    // settled findings from earlier runs stay a week
+    for (const f of old.values()) if (settled(f) && !findings.some((x) => x.id === f.id) && now - f.checkedAt < 7 * DAY_MS) findings.push(f);
+    // 4. research: the button researches every gap; the timer only a new one; at most MAX_RESEARCH a run
+    const gap = (f: ModelFinding) => f.probe === 'catalog_gap' || f.probe === 'needs_newer_cpa';
+    let researched = 0;
+    for (const f of findings) {
+      const fresh = gap(f) && old.get(f.id)?.probe !== f.probe;
+      if (!gap(f) || !(manual || fresh) || researched >= MAX_RESEARCH || now < this.githubUntil) continue;
+      researched++;
+      // GitHub did not answer: the last research stands, not the rule fallback over nothing
+      const r = await this.research(f);
+      const prev = old.get(f.id)?.research;
+      if (r) f.research = r;
+      else if (prev) f.research = prev;
+    }
+    const out: ModelDiscovery = { at: now, findings: findings.slice(0, 50), gone, probes };
+    kv.set(KV_DISCOVERY, out);
+    // a verified new model is in the picker already (it is on the plan's list); say so once
+    const ready = findings.filter((f) => f.probe === 'ok' && old.get(f.id)?.probe !== 'ok');
+    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/subscriptions' });
+    const gaps = findings.filter((f) => gap(f) && old.get(f.id)?.probe !== f.probe);
+    if (gaps.length) this.engine.notifyEvent?.('updates', { title: `CLIProxyAPI cannot route ${gaps[0].id}${gaps.length > 1 ? ` and ${gaps.length - 1} more` : ''} yet`, body: 'Open Find new models to update CLIProxyAPI, add the model by hand, or wait.', level: 'warning', link: '/settings/subscriptions' });
+    this.audit('models.discover', `${probes} probes, ${added.length} new, ${gone.length} gone`);
+    if (ready.length) this.applyProvider();
+    this.publish();
+    return out;
+  }
+
+  /** After a GitHub 403 or 429: no research until then (doubles up to 6 h). */
+  private githubUntil = 0;
+  private githubBackoff = 0;
+
+  /** GitHub search, then one tool-less call to RESEARCH_MODEL over it as fenced data; the release-note rules when that fails. Undefined when GitHub did not answer. */
+  private async research(f: ModelFinding): Promise<ModelFinding['research'] | undefined> {
+    const { items, failed, limited } = await searchGithub(f.id, this.version ?? this.binary?.version, this.f, this.opts.githubApi);
+    if (limited) {
+      this.githubBackoff = Math.min(Math.max(this.githubBackoff * 2, 3_600_000), 6 * 3_600_000);
+      this.githubUntil = Date.now() + this.githubBackoff;
+    } else if (!failed) this.githubBackoff = 0;
+    if (failed) return undefined;
+    try {
+      const text = await this.askModel(RESEARCH_SYSTEM, researchPrompt(f.id, f.probe, items));
+      return parseResearch(text, items) ?? ruleVerdict(f.id, f.probe, items);
+    } catch (err) {
+      log.warn(`find new models research: ${(err as Error).message}`);
+      return ruleVerdict(f.id, f.probe, items);
+    }
+  }
+
+  private async askModel(system: string, prompt: string): Promise<string> {
+    if (this.opts.askModel) return this.opts.askModel(system, prompt);
+    const { streamCompletion } = await import('@conclave/core/session/stream.ts');
+    // pinned: this model and no other (owner, 2026-12-13); no tools, so GitHub text cannot make it act
+    const r = await streamCompletion(this.engine as unknown as Parameters<typeof streamCompletion>[0], RESEARCH_MODEL, { system: [{ text: system }], messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens: 800, signal: AbortSignal.timeout(120_000) }, { purpose: 'chore', pin: { provider: PROVIDER_ID, model: RESEARCH_MODEL.slice(PROVIDER_ID.length + 1) } });
+    return r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('');
+  }
+
+  /**
+   * Update CPA on a finding: the release its research named, through the
+   * updater (update()). A tag that fails the automatic updater's gates (age,
+   * trust, major) is not installed until the owner confirms what it is: the
+   * tag came from text on GitHub.
+   */
+  async updateForModel(actor: string, id: string, confirm = false): Promise<SubscriptionsStatus | ModelUpdateConfirm> {
+    const tag = this.discovery().findings.find((f) => f.id === id)?.research?.tag;
+    if (!tag) throw new HttpError(409, 'No CLIProxyAPI release is known to add this model. Run Find new models again.');
+    if (!this.updater) throw new HttpError(409, 'Only the CLIProxyAPI the hub runs updates itself.');
+    let g: Awaited<ReturnType<CpaUpdater['gates']>>;
+    try {
+      g = await this.updater.gates(tag, this.version ?? this.binary?.version);
+    } catch (err) {
+      throw new HttpError(502, (err as Error).message);
+    }
+    if (g.why.length && !confirm) return { confirm: { tag, ...(g.publishedAt ? { publishedAt: g.publishedAt } : {}), major: g.major, why: g.why } };
+    return this.update(actor, tag);
+  }
+
+  /** Wait on a finding: the 3-hourly run probes it again. */
+  waitForModel(id: string): ModelDiscovery {
+    const d = this.discovery();
+    const f = d.findings.find((x) => x.id === id);
+    if (!f) throw new HttpError(404, 'That model is not in the last Find new models run.');
+    f.waiting = true;
+    delete d.running;
+    this.engine.repos.kv.set(KV_DISCOVERY, d);
+    return this.discovery();
   }
 
   /**
@@ -2146,6 +2331,8 @@ export class CliproxyManager {
       if (this.catalog.path) await this.syncCatalog();
       this.publish();
       void this.autoUpdate();
+      // Find new models: refresh, diff and probe every 3 hours
+      this.autoDiscover();
     } catch (err) {
       if (this.mode() === 'external') {
         const gen = this.gen;
@@ -2430,6 +2617,8 @@ export class CliproxyManager {
       }, this.opts.watchMs ?? WATCH_MS);
       (this.watchTimer as { unref?: () => void }).unref?.();
       this.audit('subscriptions.update', `${from ?? 'none'} -> ${pin.version}`, actor);
+      // a new CLIProxyAPI may route models the old one could not
+      this.autoDiscover(true);
       return this.status();
     } finally {
       this.updating = false;

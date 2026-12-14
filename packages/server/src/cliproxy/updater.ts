@@ -192,6 +192,24 @@ export class CpaUpdater {
     return pin;
   }
 
+  /**
+   * Why `tag` would not pass the automatic updater's gates (stable, not bad,
+   * trusted, at least 24 h old, same major as `running`): an empty list when
+   * it passes. Reads the release list first.
+   */
+  async gates(tag: string, running: string | undefined): Promise<{ publishedAt?: number; major: boolean; why: string[] }> {
+    await this.check(true);
+    const rel = this.s.releases.find((r) => r.tag === tag);
+    const major = !!running && majorOf(tag) !== majorOf(`v${running}`);
+    const why: string[] = [];
+    if (!rel) why.push(`${tag} is not a stable release on GitHub`);
+    if (this.s.badTags.includes(tag)) why.push(`${tag} was rolled back before`);
+    if (!this.s.trusted) why.push('installing releases by itself is not turned on');
+    if (rel && this.now() - rel.publishedAt < MIN_AGE_MS) why.push(`it came out less than 24 hours ago`);
+    if (major) why.push(`it is a new major version (${majorOf(`v${running}`)} to ${majorOf(tag)})`);
+    return { ...(rel ? { publishedAt: rel.publishedAt } : {}), major, why };
+  }
+
   /** The Update button: `tag`, or the newest release. Throws words for the owner. */
   async manual(tag: string | undefined, running: string | undefined): Promise<Pin> {
     await this.check(true);
