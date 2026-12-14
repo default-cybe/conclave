@@ -84,6 +84,7 @@ enum MockHub {
             }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s4" { return (200, mapsMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "s19" { return (200, reelMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
@@ -568,6 +569,7 @@ enum MockHub {
          {"id":"s9","title":"Rust daemon sidecar review","agent":"coder","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(60))},
          {"id":"s15","title":"Kener status page theme","agent":"coder","cwd":"/home/conclave/work/kener-theme","status":"waiting_reset","resumeAt":\(ago(-90)),"updatedAt":\(ago(70))},
          {"id":"s10","title":"Grocery list for the week","kind":"chat","updatedAt":\(ago(120))},
+         {"id":"s19","title":"Sister's birthday Instagram reel","kind":"chat","updatedAt":\(ago(150))},
          {"id":"s6","title":"Sonarr episodes","agent":"coder","cwd":"/srv/media","status":"error","updatedAt":\(ago(200))},
          {"id":"s11","title":"Paper section 4 edits","kind":"chat","projectId":"p4","updatedAt":\(ago(260))},
          {"id":"s16","title":"Secure Coding homework 5 write-up","kind":"chat","updatedAt":\(ago(400))},
@@ -727,6 +729,25 @@ enum MockHub {
            {"type":"tool_result","toolUseId":"wb1","content":[{"type":"image","mediaType":"image/png","data":"\(png)"}]},
            {"type":"tool_result","toolUseId":"wr1","content":"7 items","meta":{"watch":{"kind":"items","source":"https://example.org/bikes?max=1500","currency":"USD","offer":true,"items":[\(items)]}}}]},
          {"id":"w4","sessionId":"s18","seq":4,"role":"assistant","content":[{"type":"text","text":"Seven bikes fit. The Canyon is the best value. Want me to watch this search daily?"}]}
+        ]
+        """
+    }
+
+    /// s19's transcript: one stretch of work (ffmpeg, a Read of the contact sheet, ShareFile of the reel) under a
+    /// fold, the contact sheet as a thumbnail and the reel as a file card under it. meta.file as the hub writes it: no toolUseId.
+    static var reelMessages: String {
+        """
+        [
+         {"id":"rl1","sessionId":"s19","seq":1,"role":"user","content":[{"type":"text","text":"Make a birthday reel for my sister from these photos, about a minute, 1080p."}]},
+         {"id":"rl2","sessionId":"s19","seq":2,"role":"assistant","content":[
+           {"type":"tool_use","id":"rb1","name":"Bash","input":{"command":"ffmpeg -y -i cut.txt -vf scale=1080:1920 out/reel.mp4","description":"Render the reel"}},
+           {"type":"tool_use","id":"rr1","name":"Read","input":{"file_path":"/home/kai/reel/out/contact-sheet.png"}},
+           {"type":"tool_use","id":"rs1","name":"ShareFile","input":{"path":"/home/kai/reel/out/reel.mp4","title":"Final reel"}}]},
+         {"id":"rl3","sessionId":"s19","seq":3,"role":"user","content":[
+           {"type":"tool_result","toolUseId":"rb1","content":"53.2 s, 1080x1920"},
+           {"type":"tool_result","toolUseId":"rr1","content":[{"type":"image","mediaType":"image/png","data":"\(png)"}]},
+           {"type":"tool_result","toolUseId":"rs1","content":"Shared reel.mp4 (18.4 MB) with the owner as a file card.","meta":{"file":{"path":"/home/kai/reel/out/reel.mp4","device":"local","name":"reel.mp4","mediaType":"video/mp4","size":19293798,"title":"Final reel"}}}]},
+         {"id":"rl4","sessionId":"s19","seq":4,"role":"assistant","content":[{"type":"text","text":"Final reel attached: 53 seconds, Full HD vertical."}]}
         ]
         """
     }

@@ -113,8 +113,9 @@ struct SharedFile {
     let title: String?
 
     init?(_ result: ToolResultBlock?) {
+        // the hub's meta.file has no toolUseId: the result's own names the bytes (Android FileCards.of)
         guard let result, !result.isError, let f = result.meta?["file"],
-              let id = f["toolUseId"]?.string, !id.isEmpty, let name = f["name"]?.string else { return nil }
+              let id = result.toolUseId.isEmpty ? f["toolUseId"]?.string : result.toolUseId, !id.isEmpty, let name = f["name"]?.string else { return nil }
         toolUseId = id
         self.name = name
         mediaType = f["mediaType"]?.string ?? "application/octet-stream"

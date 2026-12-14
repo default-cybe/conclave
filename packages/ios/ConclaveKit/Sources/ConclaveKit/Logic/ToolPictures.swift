@@ -24,6 +24,17 @@ public enum ToolPictures {
         return kinds.contains(t)
     }
 
+    /// The ShareFile calls whose file is a card under the work, outside any fold (Android FileCards.cards,
+    /// web FileCards): every shared file but a picture, videos and PDFs too. The hub's meta.file has no
+    /// toolUseId; the result's own names the bytes.
+    public static func cards(_ calls: [ToolUseBlock], results: [String: ToolResultBlock]) -> [String] {
+        calls.filter { c in
+            guard c.name == "ShareFile", let r = results[c.id], !r.isError, let f = r.meta?["file"], f["name"]?.string != nil,
+                  !r.toolUseId.isEmpty || f["toolUseId"]?.string != nil else { return false }
+            return !sharedPicture(r)
+        }.map(\.id)
+    }
+
     /// The row for these calls. `fileURL(toolUseId)` names a shared file's bytes for the media viewer.
     public static func row(_ calls: [ToolUseBlock], results: [String: ToolResultBlock], tools: Bool, fileURL: (String) -> String) -> [Thumb] {
         var shared: [(src: Source, thumb: Thumb)] = []

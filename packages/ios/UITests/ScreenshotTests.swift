@@ -1060,6 +1060,10 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testWatchCardLight() throws { try page("watchcard", "light", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
     @MainActor func testWatchCardDark() throws { try page("watchcard", "dark", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
 
+    /// s19: a folded stretch of work that ended in ShareFile of an .mp4: the contact sheet as a thumbnail, the reel as a file card under the fold.
+    @MainActor func testChatFilesLight() throws { try page("chatfiles", "light", ["-openChat", "s19"]) { $0.buttons["file-card"] } }
+    @MainActor func testChatFilesDark() throws { try page("chatfiles", "dark", ["-openChat", "s19"]) { $0.buttons["file-card"] } }
+
     /// s10: "Browser open on wholefoodsmarket.com" over the composer, and Watch with the page live.
     @MainActor func testBrowserLineLight() throws { try page("browserline", "light", ["-openChat", "s10"]) { $0.buttons["browser-live"] } }
     @MainActor func testBrowserLiveLight() throws { try page("browserlive", "light", ["-openChat", "s10", "-openBrowser"]) { Self.text($0, "Watching") } }
