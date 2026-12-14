@@ -262,6 +262,7 @@ routes=$(field sessions.routes)
 chat=$(field sessions.chat)
 run=$(field workflowRun)
 mem=$(field memoryItem)
+mtg=$(field meeting)
 
 for t in light dark; do
   theme "$t"
@@ -283,7 +284,7 @@ for t in light dark; do
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
   # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
+  for page in Providers Subscriptions Defaults Meetings; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
@@ -335,6 +336,12 @@ for t in light dark; do
   await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && { await_text Tasks 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Tasks 10 tap; }; } && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
   await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
+  # a meeting tomorrow: Start now, the prep and "Also include chats" below the fold
+  if [ -n "$mtg" ] && [ "$mtg" != null ]; then
+    open_link "conclave://meeting/$mtg" && await_text "Start now" 20 && sleep 2 && shot "meeting-$t.png" || true
+    adb shell input swipe 600 2200 600 700 300 && sleep 2 && shot "meeting-prep-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  fi
   # back to the Chat tab, so the shots after this one see the panel as before
   adb shell input keyevent KEYCODE_BACK && sleep 2
   await_text Menu 15 tap && sleep 2 && await_text Chat 10 tap || true

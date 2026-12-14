@@ -86,6 +86,8 @@ data class PrepView(
     val sources: PrepSources? = null,
     val error: String? = null,
     val estimate: JsonObject? = null,
+    /** "Also include chats": the chats ticked on top of the folder's (11.4.1). */
+    val extra: List<String> = emptyList(),
 )
 
 /** One device and folder pair the form can pick (11.3.1). */
@@ -110,9 +112,58 @@ data class SteeringPreset(val id: String = "", val label: String = "", val text:
 @Serializable
 data class SteeringPresets(val presets: List<SteeringPreset> = emptyList())
 
-/** GET /api/meetings/:id/notes; the phone shows only [markdown]. */
+/** One action item of the notes: [who] is "me" for the owner's own. */
 @Serializable
-data class MeetingNotes(val summary: String = "", val markdown: String = "")
+data class ActionItem(val who: String = "", val what: String = "", val due: String? = null, val taskId: String? = null)
+
+/** GET /api/meetings/:id/notes (core meeting/wire.ts MeetingNotes). */
+@Serializable
+data class MeetingNotes(
+    val summary: String = "",
+    val decisions: List<String> = emptyList(),
+    val actionItems: List<ActionItem> = emptyList(),
+    val openQuestions: List<String> = emptyList(),
+    val markdown: String = "",
+)
+
+/** One final line of the transcript; [channel] is "me" or "them". */
+@Serializable
+data class Segment(val seq: Int = 0, val channel: String = "them", val text: String = "", val final: Boolean = true)
+
+/** One live answer (core MeetingAnswer); its text is the session message [messageId]. Times are hub clock. */
+@Serializable
+data class MeetingAnswer(
+    val id: String = "",
+    val messageId: String = "",
+    val question: String = "",
+    /** streaming, done, cancelled or failed. */
+    val state: String = "done",
+    val createdAt: Long = 0,
+    val firstTokenAt: Long? = null,
+    val model: String? = null,
+    val segmentEndAt: Long? = null,
+    val receivedAt: Long? = null,
+    val requestAt: Long? = null,
+    val doneAt: Long? = null,
+    val speechEndAt: Long? = null,
+    val finalAt: Long? = null,
+    val paintedAt: Long? = null,
+)
+
+/** GET /api/meetings/:id: the meeting's transcript and answers next to its row (read apart from [Meeting]). */
+@Serializable
+data class MeetingTranscript(val segments: List<Segment> = emptyList(), val answers: List<MeetingAnswer> = emptyList())
+
+/** One event of GET /api/meetings/calendar. */
+@Serializable
+data class MeetingCalendarEvent(val id: String = "", val start: Long = 0)
+
+@Serializable
+data class MeetingCalendar(val events: List<MeetingCalendarEvent> = emptyList())
+
+/** POST /api/meetings/stt-test. */
+@Serializable
+data class SttTestResult(val ok: Boolean = false, val message: String = "")
 
 @Serializable
 data class MeetingList(val meetings: List<Meeting> = emptyList())

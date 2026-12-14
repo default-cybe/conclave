@@ -999,6 +999,10 @@ async function runHub(root: string): Promise<void> {
   await api.createTask({ title: 'Review the billing PR', status: 'review', priority: 3, project: 'fernway-web', agent: 'reviewer' });
   await api.createTask({ title: 'Fix the login redirect', status: 'doing', priority: 1, project: 'fernway-web', labels: ['auth'], agent: 'coder' });
   await api.createTask({ title: 'Plan next week', status: 'inbox', labels: ['planning'] });
+  // a meeting tomorrow, so the meeting page shows Start now and "Also include chats" (no prep runs: autoPrep off)
+  const meeting = await api
+    .request<{ id: string }>('POST', '/api/meetings', { device: mac, cwd: repo, title: 'Fernway demo review', agenda: 'Walk Alice through the login fix.', scheduledAt: Date.now() + 26 * 3600_000, durationMin: 30, tz: 'UTC', autoPrep: false })
+    .then((m) => m.id, () => undefined);
 
   // (a) a finished coding session with a diff and a test run
   const fix = await api.createSession({
@@ -1206,7 +1210,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     process.exit(0);
   }
 
-  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
+  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session }, workflowRun, memoryItem, meeting, friends, shares, sharedProjects, github: github.url };
   if (opts.info) writeFileSync(opts.info, JSON.stringify(info, null, 2) + '\n');
 
   const web = running.conclave.webDir ? `${hub}/#token=${token}` : 'not built (bun run --filter @conclave/web build, then start this again)';
