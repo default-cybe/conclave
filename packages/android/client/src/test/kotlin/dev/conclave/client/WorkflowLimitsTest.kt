@@ -22,6 +22,24 @@ class WorkflowLimitsTest {
     }
 
     @Test
+    fun `race and branch words match the web`() {
+        val win = dev.conclave.client.model.RaceArm(arm = "a", ran = true, passed = true, files = 1, score = 9.0)
+        assertEquals("Check passed, 1 file changed, score 9, wf/a", WorkflowLimits.winnerLine(win, "wf/a"))
+        assertEquals("made no change", WorkflowLimits.armWord(dev.conclave.client.model.RaceArm(arm = "b")))
+        assertEquals("check passed, score 7.5", WorkflowLimits.armWord(dev.conclave.client.model.RaceArm(ran = true, passed = true, score = 7.5)))
+        assertEquals("check failed", WorkflowLimits.armWord(dev.conclave.client.model.RaceArm(ran = true)))
+        assertEquals("Apply a's change to the run folder?", WorkflowLimits.keepTitle("apply", "a", ""))
+        assertEquals(
+            "Its branch is merged into feat/x, pushed, and a pull request opens. Nothing merges on GitHub. After that, the other 2 branches are deleted.",
+            WorkflowLimits.keepBody("pr", "feat/x", 2),
+        )
+        assertEquals("Opened pull request #4" to "Deleted the other branch.", WorkflowLimits.kept(dev.conclave.client.model.KeepWinnerResult(ok = true, discarded = 1, pr = dev.conclave.client.model.RacePr(4)), "a"))
+        assertEquals("Delete", WorkflowLimits.branchConfirm("discard", "wf/b").third)
+        assertEquals("Fix, 2 files changed, 0123456789", WorkflowLimits.branchLine("Fix", 2, "0123456789abc"))
+        assertEquals("Cherry-pick did not apply", WorkflowLimits.branchDone("cherry-pick", "wf/b", false))
+    }
+
+    @Test
     fun `limit values follow the hub's range`() {
         val conc = WorkflowLimits.ROWS[0]
         val hub = WorkflowLimits.ROWS[2]

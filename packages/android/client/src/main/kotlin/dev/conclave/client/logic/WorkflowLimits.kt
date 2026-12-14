@@ -2,6 +2,8 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveJson
 import dev.conclave.client.model.GithubIssue
+import dev.conclave.client.model.KeepWinnerResult
+import dev.conclave.client.model.RaceArm
 import dev.conclave.client.model.RaceResult
 import dev.conclave.client.model.RouteDto
 import dev.conclave.client.model.RunWait
@@ -91,6 +93,56 @@ object WorkflowLimits {
     }
 
     fun files(n: Int): String = if (n == 1) "1 file changed" else "$n files changed"
+
+    /** The winner's line: "Check passed, Opus 5.5, 3 files changed, score 9, wf/race-a". */
+    fun winnerLine(a: RaceArm, branch: String?): String = listOfNotNull(
+        "Check passed",
+        a.model?.let { ModelRefs.displayName(it) },
+        a.files?.let { files(it) },
+        a.score?.let { "score ${num(it)}" },
+        branch,
+    ).filter { it.isNotEmpty() }.joinToString(", ")
+
+    /** Another racer: "made no change", "check passed, score 7" or "check failed". */
+    fun armWord(a: RaceArm): String = when {
+        !a.ran -> "made no change"
+        a.passed -> "check passed" + (a.score?.let { ", score ${num(it)}" } ?: "")
+        else -> "check failed"
+    }
+
+    private fun num(d: Double): String = if (d == Math.floor(d) && !d.isInfinite()) d.toLong().toString() else d.toString()
+
+    /** Keep winner's confirm, [how] "apply" or "pr"; [open] the other racers' branches still kept. */
+    fun keepTitle(how: String, arm: String, folder: String): String =
+        if (how == "pr") "Open a pull request with $arm's change?" else "Apply $arm's change to ${folder.ifEmpty { "the run folder" }}?"
+
+    fun keepBody(how: String, repoBranch: String?, open: Int): String =
+        (if (how == "pr") "Its branch is merged into ${repoBranch ?: "the session branch"}, pushed, and a pull request opens. Nothing merges on GitHub." else "Its branch is merged into the checked out branch. A conflict aborts and changes nothing.") +
+            if (open > 0) " After that, the other ${if (open == 1) "branch is" else "$open branches are"} deleted." else ""
+
+    /** What Keep winner says after: the title and the line under it. */
+    fun kept(r: KeepWinnerResult, arm: String?): Pair<String, String> =
+        (r.pr?.let { "Opened pull request #${it.number}" } ?: "Applied ${arm ?: "the winner"}") to
+            if (r.discarded > 0) "Deleted the other ${if (r.discarded == 1) "branch" else "${r.discarded} branches"}." else ""
+
+    /** A kept branch's confirm for merge, cherry-pick or discard: title, body and the button. */
+    fun branchConfirm(action: String, branch: String): Triple<String, String, String> = when (action) {
+        "discard" -> Triple("Delete branch $branch?", "Its commits stay in the reflog for a while; the run view keeps the record.", "Delete")
+        "merge" -> Triple("Merge $branch into the current branch?", APPLY_BODY, "Merge")
+        else -> Triple("Cherry-pick the commits of $branch?", APPLY_BODY, "Cherry-pick")
+    }
+    private const val APPLY_BODY = "This changes the working tree of the run folder on its device. A conflict aborts and changes nothing."
+
+    /** A branch row's second line: "Fix the bug, 2 files changed, 0123456789". */
+    fun branchLine(label: String, files: Int?, commit: String?): String =
+        label + (files?.let { ", ${files(it)}" } ?: "") + (commit?.let { ", ${it.take(10)}" } ?: "")
+
+    /** After a branch action: the ok line, or the title of the failure. */
+    fun branchDone(action: String, branch: String, ok: Boolean): String = when {
+        !ok -> "${when (action) { "merge" -> "Merge"; "cherry-pick" -> "Cherry-pick"; else -> "Discard" }} did not apply"
+        action == "discard" -> "Deleted $branch"
+        else -> "Applied $branch"
+    }
 }
 
 /** An issue a search names (web lib/github.ts parseIssueRef): a link, owner/name#12, or #12 / 12 of [repo]. */

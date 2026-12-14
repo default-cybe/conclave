@@ -78,4 +78,15 @@ object Launch {
         // declared fields win over an extra of the same name, as on web
         return LaunchArgs(JsonObject(extras + typed))
     }
+
+    /** Budget's output tokens (web RunSheet): "500k", "2m" or a number; 0 for empty (no ceiling); null when it does not read. */
+    fun budgetTokens(text: String): Long? {
+        val t = text.trim()
+        if (t.isEmpty()) return 0
+        val m = Regex("""^(\d+(?:\.\d+)?)\s*([km]?)$""", RegexOption.IGNORE_CASE).find(t) ?: return null
+        val n = m.groupValues[1].toDouble() * when (m.groupValues[2].lowercase()) { "m" -> 1e6; "k" -> 1e3; else -> 1.0 }
+        return Math.round(n)
+    }
+
+    const val BUDGET_ERROR = "Write a number of tokens, like 500k or 2m."
 }
