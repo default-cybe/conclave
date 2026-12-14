@@ -407,7 +407,7 @@ function useHubProviders(): Array<{ id: string; name: string }> {
 /** Access to the hub's keys: a checkbox per provider and an optional monthly budget. */
 function AccessFields({ value, onChange }: { value: Record<string, { on: boolean; budget: string }>; onChange: (v: Record<string, { on: boolean; budget: string }>) => void }) {
   const providers = useHubProviders();
-  if (!providers.length) return <p className="text-[13px] text-fg-3">The hub has no keys to share yet. Add one in Settings, Providers.</p>;
+  if (!providers.length) return <p className="text-[13px] text-fg-3">The hub has no keys to share yet. Add one in Settings, Accounts.</p>;
   return (
     <div className="flex flex-col gap-3">
       {providers.map((p) => {

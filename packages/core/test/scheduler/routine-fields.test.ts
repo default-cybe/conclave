@@ -51,6 +51,14 @@ describe('routine fields from ECOSYSTEM.md 2.3', () => {
 
   const base = { name: 'Disk health', prompt: 'Check disks', schedule: '15 6 * * 3' };
 
+  test("account-health is the owner's: a member can neither make one nor turn a routine into one", () => {
+    const { routines } = mk();
+    expect(() => routines.create({ ...base, builtin: 'account-health' }, 'acc_bob')).toThrow("The account-health routine is the hub owner's.");
+    const mine = routines.create(base, 'acc_bob');
+    expect(() => routines.update(mine.id, { builtin: 'account-health' })).toThrow("The account-health routine is the hub owner's.");
+    expect(routines.create({ ...base, builtin: 'account-health' }).builtin).toBe('account-health');
+  });
+
   test('new fields are stored, read back and cleared', () => {
     const { routines, repos } = mk();
     const r = routines.create({

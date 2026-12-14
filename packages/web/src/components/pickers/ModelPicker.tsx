@@ -817,7 +817,7 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
         <div>
           {/* stuck at the sticky heading's foot (h-8, phone h-9): rows slide under it softly */}
           <div aria-hidden className="fade-line top-8 phone:top-9" />
-          {items.length === 0 && <p className="px-2 py-4 text-[13px] text-fg-3">{q.trim() ? `No model matches "${q}".` : 'No models yet. Add a key in Settings, Providers.'}</p>}
+          {items.length === 0 && <p className="px-2 py-4 text-[13px] text-fg-3">{q.trim() ? `No model matches "${q}".` : 'No models yet. Add a key in Settings, Accounts.'}</p>}
           {items.map((it, i) => {
             const on = i === sel;
             if (it.kind === 'head')
@@ -937,7 +937,7 @@ export function ModelList({ value, values, onChange, onChangeMany, harnesses = t
                       onClick={(e) => {
                         e.stopPropagation();
                         onDone?.();
-                        navigate('/settings/providers');
+                        navigate('/settings/accounts#api-keys');
                       }}
                     >
                       Add key

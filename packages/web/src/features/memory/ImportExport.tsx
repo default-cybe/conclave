@@ -344,7 +344,7 @@ function FileLine({ f, home, dry }: { f: FileRow; home?: string; dry: boolean })
 
 /** What to do about a file that failed: the small model, the file's permissions, or the device. */
 function fileHint(error: string): string {
-  if (/\b401\b|\b403\b|authentication|api[ -]?key|x-api-key/i.test(error)) return 'The small model could not run. Check its provider key in Settings, Providers, or pick another small model in Settings, Defaults.';
+  if (/\b401\b|\b403\b|authentication|api[ -]?key|x-api-key/i.test(error)) return 'The small model could not run. Check its provider key in Settings, Accounts, or pick another small model in Settings, Defaults.';
   if (/EACCES|permission denied/i.test(error)) return 'Conclave cannot read this file on that device. Check its owner and permissions.';
   if (/rate limit|\b429\b/i.test(error)) return 'The small model hit a rate limit. Try again in a minute.';
   if (/timed out|timeout/i.test(error)) return 'The device or the model was too slow. Try again.';

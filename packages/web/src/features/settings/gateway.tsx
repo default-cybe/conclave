@@ -20,7 +20,6 @@ import { Tabs } from '@/components/ui/Tags';
 import { Table, type Column } from '@/components/ui/Table';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
 import { agoWords, Group, save, SettingRow } from './parts';
-import { ApiKeysGroup } from './api-keys';
 
 type Cli = 'claude' | 'codex' | 'opencode';
 
@@ -167,7 +166,6 @@ export function GatewaySection() {
 
   return (
     <div className="space-y-9">
-      {keys.data && <ApiKeysGroup keys={keys.data.filter((k) => k.kind === 'owner')} onChanged={() => keys.reload()} onRevoke={setRevoke} />}
       <Group title="Keys" count={list.filter((k) => !k.revoked).length} action={{ label: 'New key', onClick: () => setCreate(true) }} rows={false}>
         <LoadingRows loading={keys.loading && !keys.data} rows={3} />
         {keys.data && (

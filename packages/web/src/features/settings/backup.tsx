@@ -352,8 +352,8 @@ function Done({ r, onLeave }: { r: RestoreResult; onLeave: () => void }) {
         <p className="m-0 text-fg-2">
           Add keys again for {andList(r.missingKeys.map((p) => providerName(p)))} in{' '}
           {/* before setup is done, Settings sends the owner back to setup; its Connect a model step takes keys too */}
-          <Link href={onboarded ? '/settings/providers' : '/setup/model'} className="link" onClick={onLeave}>
-            Providers
+          <Link href={onboarded ? '/settings/accounts#api-keys' : '/setup/model'} className="link" onClick={onLeave}>
+            Accounts
           </Link>
           .
         </p>

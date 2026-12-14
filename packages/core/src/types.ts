@@ -447,7 +447,7 @@ export interface Routine {
   /** Id of the template this routine was made from (scheduler/templates.ts); template upgrades follow it. */
   template?: string;
   /** A routine the hub runs in code instead of an agent session (memory/digest.ts). */
-  builtin?: 'daily-digest';
+  builtin?: 'daily-digest' | 'account-health';
   /** A watch: the hub keeps the items each run reports and says what changed (watches/service.ts). */
   watch?: import('./watches/types').WatchSpec;
 }

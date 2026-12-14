@@ -793,9 +793,9 @@ export function FailedWords({ session, user }: { session: Session; user?: Messag
           Switch model
         </Button>
         {/* the hub names Settings, Providers when a key is missing or refused */}
-        {/Settings, Providers/.test(reason) && (
-          <ButtonLink href="/settings/providers" variant="quiet" size="sm">
-            Open Providers
+        {/Settings, (Providers|Accounts)/.test(reason) && (
+          <ButtonLink href="/settings/accounts#api-keys" variant="quiet" size="sm">
+            Open Accounts
           </ButtonLink>
         )}
       </div>

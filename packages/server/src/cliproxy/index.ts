@@ -60,7 +60,9 @@ import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
 import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
-import type { ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
+import type { AccountAlertDto, AccountHealthResult, ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
+import { HealthWatch, ensureHealthRoutine, gapProblems, isTos, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
+import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
 import { logger } from '@conclave/core/util/log.ts';
@@ -451,6 +453,9 @@ export class CliproxyManager {
   );
   private watchTimer?: ReturnType<typeof setTimeout>;
   private autoRun = false;
+  private healthWatch?: HealthWatch;
+  /** Plans a ToS refusal is being paused for now. */
+  private readonly pausing = new Set<string>();
   /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
   restartMembers?: () => Promise<void>;
 
@@ -579,6 +584,16 @@ export class CliproxyManager {
     // the window starter reads an account around a reset (core/src/accounts/starter.ts)
     this.accountService.setReader((id, o) => this.readAccount(id, o));
     this.offAccounts.push(() => this.accountService.setReader(undefined));
+    // the daily account-health routine (08:00) tests suspect plans only; the owner's hub makes it once
+    if (this.updater) {
+      this.accountService.setHealthCheck(() => this.healthCheck());
+      this.offAccounts.push(() => this.accountService.setHealthCheck(undefined));
+      try {
+        ensureHealthRoutine(this.engine.routines, this.engine.repos.kv);
+      } catch (err) {
+        log.warn(`could not make the account-health routine: ${(err as Error).message}`);
+      }
+    }
     this.reconcile();
   }
 
@@ -1269,7 +1284,7 @@ export class CliproxyManager {
     this.accounts = this.raw.map((x) => this.toAccount(x));
     const label = name ?? this.toAccount(c).label ?? this.planName(c);
     log.warn(`${PROVIDER_ID}: ${label} needs a hardware-key sign-in for Daybreak; Daybreak skips it until it is signed in again`);
-    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/subscriptions' });
+    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/accounts#cliproxy' });
     this.feedAccounts();
     this.applyProvider();
     this.publish();
@@ -1353,6 +1368,8 @@ export class CliproxyManager {
 
   /** The minute timer: credentials, then plan usage and models that are due. */
   private async credTick(): Promise<void> {
+    // provider keys do not depend on CLIProxyAPI: checked even while it is off or unreadable
+    this.watchKeys();
     if (this.state !== 'on' || this.updating || !this.mgmt) return;
     try {
       await this.readCredentials();
@@ -1362,6 +1379,120 @@ export class CliproxyManager {
     }
     await this.refreshUsage();
     await this.refreshModels();
+    this.watchHealth();
+  }
+
+  /** Account health alerts (core accounts/health.ts); the owner's hub only, a member's plans are not the owner's to hear about. */
+  private get health(): HealthWatch | undefined {
+    if (!this.updater) return undefined;
+    this.healthWatch ??= new HealthWatch(this.engine.repos.kv, (n) => this.engine.notifyEvent?.(n.level === 'error' ? 'errors' : 'limitReset', { ...n, link: '/settings/accounts' }));
+    return this.healthWatch;
+  }
+
+  /** Provider keys rejected or out of credit, on the minute timer. */
+  private watchKeys(): void {
+    const health = this.health;
+    if (!health) return;
+    try {
+      const cfg = this.engine.config.get().providers ?? {};
+      health.observe('keys', keyProblems(providerKeyPools(this.engine.providersFor(undefined).keyPool(), cfg)), Date.now());
+    } catch (err) {
+      log.warn(`key health: ${(err as Error).message}`);
+    }
+  }
+
+  /** After each credentials pass: tell the owner what changed, once. A ToS refusal pauses the plan at once. */
+  private watchHealth(): void {
+    const health = this.health;
+    if (!health) return;
+    try {
+      const now = Date.now();
+      const { accounts } = this.accountService.status();
+      const paused = new Set(accounts.filter((a) => !a.enabled).map((a) => a.id));
+      health.observe('plans', problemsOf(accounts, now, new Set(health.open().map((a) => a.key))), now, paused);
+      health.observe('plugins', pluginProblems(this.plugins, SUBSCRIPTION_PLUGINS), now);
+      this.enforceRefusals();
+    } catch (err) {
+      log.warn(`account health: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Pause every plan with an open ToS refusal that is still on. Runs on each
+   * pass, not only when the refusal is first told, so a failed write is tried
+   * again next minute.
+   */
+  private enforceRefusals(): void {
+    const on = new Set(this.accountService.status().accounts.filter((a) => a.enabled).map((a) => a.id));
+    for (const a of this.health?.open() ?? []) {
+      const id = a.account;
+      if (a.reason !== 'tos' || !id || !on.has(id) || this.pausing.has(id)) continue;
+      this.pausing.add(id);
+      void this.setPaused(id, true)
+        .then(() => this.accountService.patch(id, { enabled: false }))
+        .catch((err) => log.warn(`could not pause ${id} after a refusal, trying again next minute: ${(err as Error).message}`))
+        .finally(() => this.pausing.delete(id));
+    }
+  }
+
+  /** Installed CLIProxyAPI plugins (Kiro and the rest), for the Accounts page. */
+  pluginList(): Array<{ id: string; name: string; version?: string }> {
+    return this.plugins;
+  }
+
+  /** Open health problems, for the Accounts page. */
+  healthAlerts(): AccountAlertDto[] {
+    return this.health?.open() ?? [];
+  }
+
+  /**
+   * The daily check (POST /api/accounts/health, routine account-health): one
+   * 1-token credentials/verify per suspect plan only. Healthy plans spend nothing.
+   */
+  async healthCheck(): Promise<AccountHealthResult> {
+    const mgmt = this.mgmt;
+    if (this.state !== 'on' || !mgmt) return { checked: [], skipped: 0, note: 'CLIProxyAPI is not running, so no plan was checked.' };
+    await this.readCredentials().catch(() => undefined);
+    const now = Date.now();
+    const plans = this.accountService.status().accounts.filter((a) => a.kind === 'subscription');
+    // a recorded call in the last 7 days is a successful request (SPEC §9); a usage read is not
+    const used = new Set(this.engine.repos.usage.aggregate('account', { from: now - 7 * 86_400_000 }).map((b) => b.key));
+    const list = suspects(plans, this.healthAlerts(), now, used);
+    const refused = new Set<string>();
+    const checked: AccountHealthResult['checked'] = [];
+    for (const a of list) {
+      const model = a.models[0]?.id;
+      if (!model || !a.credential) {
+        checked.push({ account: a.id, label: a.label, ok: false, detail: 'It lists no model to test with.' });
+        continue;
+      }
+      try {
+        const r = await mgmt.probeModel(a.credential, splitAccount(model).model);
+        if (!r) return { checked, skipped: plans.length - list.length, note: 'This CLIProxyAPI cannot test a plan. Update it.' };
+        if (r.status !== 200 && isTos(r.text)) refused.add(a.id);
+        checked.push({ account: a.id, label: a.label, ok: r.status === 200, ...(r.status === 200 ? {} : { detail: refused.has(a.id) ? `Refused for its terms of service (HTTP ${r.status}).` : `The test call failed (HTTP ${r.status}).` }) });
+      } catch (err) {
+        checked.push({ account: a.id, label: a.label, ok: false, detail: (err as Error).message });
+      }
+    }
+    // a plan not tested this time keeps its failure until a test passes
+    const tested = new Set(checked.map((c) => c.account));
+    const untested = new Set(plans.filter((a) => !tested.has(a.id)).map((a) => a.id));
+    this.health?.observe(
+      'probe',
+      checked
+        .filter((c) => !c.ok)
+        .map((c) =>
+          refused.has(c.account)
+            ? { key: `${c.account}:tos`, account: c.account, reason: 'tos' as const, title: `${c.label}: refused by its vendor`, body: `${c.detail} The hub is pausing it so no other call goes to it.`, urgent: true }
+            : { key: `${c.account}:probe`, account: c.account, reason: 'probe' as const, title: `${c.label}: test call failed`, body: c.detail ?? '' },
+        ),
+      now,
+      untested,
+    );
+    this.enforceRefusals();
+    this.audit('accounts.health', `${checked.length} checked, ${checked.filter((c) => !c.ok).length} failing`);
+    return { checked, skipped: plans.length - list.length };
   }
 
   /** Soon after a 429: the credentials and the usage of the accounts that may be blocked. Debounced. */
@@ -1926,9 +2057,9 @@ export class CliproxyManager {
     kv.set(KV_DISCOVERY, out);
     // a verified new model is in the picker already (it is on the plan's list); say so once
     const ready = findings.filter((f) => f.probe === 'ok' && old.get(f.id)?.probe !== 'ok');
-    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/subscriptions' });
-    const gaps = findings.filter((f) => gap(f) && old.get(f.id)?.probe !== f.probe);
-    if (gaps.length) this.engine.notifyEvent?.('updates', { title: `CLIProxyAPI cannot route ${gaps[0].id}${gaps.length > 1 ? ` and ${gaps.length - 1} more` : ''} yet`, body: 'Open Find new models to update CLIProxyAPI, add the model by hand, or wait.', level: 'warning', link: '/settings/subscriptions' });
+    if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/accounts#cliproxy' });
+    // a new catalog gap is told once (health watch, deduped across restarts); a member's hub has none
+    this.health?.observe('gaps', gapProblems(findings.filter(gap).map((f) => f.id)), now, undefined, { group: true });
     this.audit('models.discover', `${probes} probes, ${added.length} new, ${gone.length} gone`);
     if (ready.length) this.applyProvider();
     this.publish();
@@ -2717,7 +2848,7 @@ export class CliproxyManager {
     const back = rollback(home, this.opts.platform);
     this.updater?.end(back ? 'rolledback' : 'failed', why, bad);
     this.audit('subscriptions.update', `${why}${back ? `; back on ${installedBinary(home, this.opts.platform)?.version ?? 'the copy before'}` : ''}`, actor);
-    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/subscriptions' });
+    if (actor === 'hub') this.engine.notifyEvent?.('errors', { title: 'CLIProxyAPI update rolled back', body: why, level: 'error', link: '/settings/accounts#cliproxy' });
     this.binary = undefined;
     await this.launch(++this.gen).catch((e) => this.setState('error', undefined, (e as Error).message));
     // a member restarted during the watch runs the new program
