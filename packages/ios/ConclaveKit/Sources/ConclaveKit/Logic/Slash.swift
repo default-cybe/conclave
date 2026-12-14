@@ -182,13 +182,20 @@ public enum Slash {
     public static func filter(_ items: [SlashItem], _ query: String) -> [SlashItem] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return items }
-        return SlashSection.allCases.flatMap { section in
-            items.filter { $0.section == section }
-                .map { it in (it, ([Palette.fuzzy(q, it.name)] + it.aliases.map { Palette.fuzzy(q, $0) - 1 }).max() ?? -1) }
-                .filter { $0.1 >= 0 }
-                .enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
-                .map(\.element.0)
+        func score(_ it: SlashItem) -> Double {
+            var best = Palette.fuzzy(q, it.name)
+            for a in it.aliases { best = max(best, Palette.fuzzy(q, a) - 1) }
+            return best
         }
+        return SlashSection.allCases.flatMap { section in ranked(items.filter { $0.section == section }, score) }
+    }
+
+    /// Matches (score >= 0), best first; equal scores keep their order.
+    static func ranked<T>(_ xs: [T], _ score: (T) -> Double) -> [T] {
+        let scored: [(offset: Int, item: T, score: Double)] = xs.enumerated().map { ($0.offset, $0.element, score($0.element)) }
+        let kept = scored.filter { $0.score >= 0 }
+        let sorted = kept.sorted { a, b in a.score != b.score ? a.score > b.score : a.offset < b.offset }
+        return sorted.map(\.item)
     }
 
     /// The item a typed name names: its name or an alias, case does not matter.
@@ -306,9 +313,7 @@ public enum Slash {
     public static func fileMatches(_ list: [FileEntry], needle: String) -> [FileEntry] {
         let sorted = list.sorted { ($0.type == "dir") != ($1.type == "dir") ? $0.type == "dir" : $0.name < $1.name }
         guard !needle.isEmpty else { return Array(sorted.prefix(10)) }
-        return Array(sorted.map { ($0, Palette.fuzzy(needle, $0.name)) }.filter { $0.1 >= 0 }
-            .enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
-            .map(\.element.0).prefix(10))
+        return Array(ranked(sorted) { Palette.fuzzy(needle, $0.name) }.prefix(10))
     }
 
     /// A path inside the session's folder, relative to it; any other stays whole.

@@ -93,16 +93,17 @@ public enum SessionModes {
     public static func showsPermissions(_ s: Session) -> Bool { s.mode != .chat || s.permissionMode == .bypass }
 
     /// web optionsChanges: what differs from the defaults, memory first so "No memory" is never left
-    /// out, then Security, the style, Ultra, permissions, Same model and Cyber access.
+    /// out, then Security, the style, Ultra, a custom agent, Same model and Cyber access. Permissions
+    /// have their own chip on the row.
     public static func changes(_ s: Session, security: Bool, cyber: Bool) -> [String] {
         let memoryWord: [Memory: String] = [.use: "Memory, use only", .off: "No memory"]
-        let perm = showsPermissions(s) && s.permissionMode != .default ? permissions.first { $0.mode == s.permissionMode }?.label : nil
+        let custom = StartMode.of(s) == .code && !s.agent.isEmpty && s.agent != StartMode.codeAgent ? s.agent : nil
         let parts: [String?] = [
             s.incognito == true ? nil : memoryWord[memory(s.chat)],
             security && s.chat?.security == true ? "Security" : nil,
             s.mode == .agent ? nil : styles.first { $0.mode == s.mode }?.label,
             takesUltra(s) && s.ultra == true ? "Ultra" : nil,
-            perm,
+            custom,
             s.chat?.sameModel == true ? "Same model" : nil,
             cyber && s.chat?.cyber != nil ? CyberAccess.label(s.chat?.cyber) : nil,
         ]

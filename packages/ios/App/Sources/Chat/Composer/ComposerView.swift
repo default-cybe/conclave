@@ -19,6 +19,8 @@ struct ComposerView: View {
     /// The context ring's panel and tap count, here and not in the ring (see ContextRing.open).
     @State private var contextOpen = false
     @State private var contextTaps = 0
+    @State private var plans = PlanWatch()
+    @State private var design = false
     /// `-realVoice`: the mock hub's mic test runs real dictation (permission asks, Simulator without a mic).
     private static let probe = ProcessInfo.processInfo.arguments.contains("-mockHub") && !ProcessInfo.processInfo.arguments.contains("-realVoice")
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -37,6 +39,7 @@ struct ComposerView: View {
         // Steer, as on the web: a Code session's running turn takes the words at its next step; Cmd+Return is Steer then
         let steers = !guest && !talk && PendingQueue.canSteer(session, ready: chat.canSend)
         VStack(alignment: .leading, spacing: 8) {
+            if let session, !guest { LimitHeadsUpLine(watch: plans, session: session) { chat.openModel += 1 } }
             BtwCards(chat: chat)
             QueueRows(chat: chat)
             if let lost = chat.lostFile {
@@ -56,6 +59,10 @@ struct ComposerView: View {
             }
             let slash = Slash.matches(chat.draft, chat.commands)
             if !slash.isEmpty { SlashMenu(matches: slash) { chat.draft = "/" + $0.name + " " } }
+            // "@" lists files on the session's device (web Composer); a chat has none
+            else if let session, !session.isChat, let q = Slash.atQuery(chat.draft) {
+                FileMentionMenu(hub: hub, session: session, query: q) { chat.draft = Slash.insertFile(chat.draft, $0, cwd: session.cwd) }
+            }
             let phone = Metrics(sizeClass).compact
             // web desktop: radius 5, rule-2 line, sunk; phone (PhoneBox, Android): radius 24 on surface-2, a line only in light
             let radius = phone ? Radius.box : Radius.r2
@@ -86,7 +93,7 @@ struct ComposerView: View {
                         Text("Your turns: " + (hub.seats[chat.sessionId].flatMap { $0.model.isEmpty ? nil : ModelRefs.displayName($0.model) } ?? "your default model"))
                             .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
                     } else if let session {
-                        ModelMenu(hub: hub, session: session)
+                        ModelMenu(hub: hub, session: session, openTick: chat.openModel)
                         // how a turn runs: style, permissions, memory, Same model, Security (web OptionsChip)
                         OptionsMenu(hub: hub, session: session)
                     }
@@ -140,6 +147,17 @@ struct ComposerView: View {
             .background(phone ? Tone.surface2 : Tone.sunk, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(line, lineWidth: dropping ? 2 : 1))
             .animation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce), value: dropping)
+            // web Composer's row chips: permissions, the mode's setup, folder and device; the plans' limits at the right
+            if let session, !guest {
+                HStack(spacing: 4) {
+                    if !session.isChat && SessionModes.showsPermissions(session) { PermissionChip(hub: hub, session: session) }
+                    ModeSetupChip(hub: hub, session: session)
+                    if !session.isChat { FolderChip(hub: hub, chat: chat, session: session) }
+                    Spacer(minLength: 0)
+                    PlanChip(watch: plans, session: session)
+                }
+                .padding(.horizontal, 2)
+            }
         }
         .onDrop(of: [.item], isTargeted: $dropping) { providers in
             Task {
@@ -154,11 +172,19 @@ struct ComposerView: View {
         // CI screenshots: `-openContext` opens the context panel once the composer is laid out, so the
         // panel has its picture on both devices apart from the tap shots
         .task {
-            guard ProcessInfo.processInfo.arguments.contains("-openContext") else { return }
+            let args = ProcessInfo.processInfo.arguments
+            guard args.contains("-openContext") || args.contains("-openDesign") || args.contains("-composerText") else { return }
             try? await Task.sleep(for: .seconds(2))
-            contextOpen = true
+            if args.contains("-openContext") { contextOpen = true }
+            if args.contains("-openDesign") { design = true }
+            // `-composerText @`: the box holds that text, for the "@" files menu's picture
+            if let i = args.firstIndex(of: "-composerText"), i + 1 < args.count { chat.draft = args[i + 1] }
         }
+        .task { await plans.run(hub.client) }
         .onDisappear { voice.stop() }
+        .sheet(isPresented: $design) {
+            if let session { DesignSheet(hub: hub, chat: chat, session: session) }
+        }
         .sheet(item: Binding(get: { chat.exported.map(ExportedText.init(text:)) }, set: { chat.exported = $0?.text })) { e in
             ShareSheet(items: [e.text]).presentationDetents([.medium, .large])
         }
@@ -203,6 +229,14 @@ struct ComposerView: View {
                 Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
             }
             Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
+            // Code's design direction (web Composer plus)
+            if let session, StartMode.of(session) == .code, !hub.isGuest(chat.sessionId) {
+                Button { design = true } label: {
+                    Text("Design direction…")
+                    Text(DesignDirections.plusDetail(session.meta))
+                }
+                .accessibilityIdentifier("plus-design")
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: phone ? 20 : 16, weight: .regular))

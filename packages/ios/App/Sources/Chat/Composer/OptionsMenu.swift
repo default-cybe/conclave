@@ -2,8 +2,8 @@ import ConclaveKit
 import SwiftUI
 
 /// The composer's Options chip, as the web's OptionsChip: how a turn runs. Its panel holds the working
-/// style (Agent, Chat, Plan, then Jury, Debate, Loop and Ultra under "More styles"), Permissions for a
-/// session, Memory, then this conversation's switches (Same model for all work, Security) and Cyber
+/// style (Agent, Chat, Plan, then Jury, Debate, Loop and Ultra under "More styles"), Code's Agent,
+/// Memory (permissions are their own chip on the row), then this conversation's switches (Same model for all work, Security) and Cyber
 /// access where the model takes a program. The chip says "Options" at the defaults, else what changed
 /// ("No memory, Security +1"). A popover on iPad, a sheet on a phone.
 struct OptionsMenu: View {
@@ -67,7 +67,7 @@ private struct OptionsPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 styleSection
-                if SessionModes.showsPermissions(session) { rule; permissionSection }
+                if StartMode.of(session) == .code { rule; agentSection }
                 if session.incognito != true { rule; memorySection }
                 rule
                 turnSection
@@ -145,12 +145,14 @@ private struct OptionsPanel: View {
         }
     }
 
-    @ViewBuilder private var permissionSection: some View {
-        heading("Permissions")
-        ForEach(SessionModes.permissions, id: \.mode) { p in
-            // Bypass reads red wherever it shows, so it is never missed
-            row(p.label, p.line, on: p.mode == session.permissionMode, tint: p.mode == .bypass ? Tone.fault : Tone.fg, id: "options-perm-\(p.mode.rawValue)") {
-                if p.mode != session.permissionMode { patch(SessionPatch(permissionMode: p.mode)) }
+    /// Code's agent: the default coding agent, then the custom ones (web OptionsChip agent).
+    @ViewBuilder private var agentSection: some View {
+        let customs = AgentPicks.customAgents(hub.agents, picked: session.agent).filter { $0.name != StartMode.securityAgent }
+        let rows = [(StartMode.codeAgent, "The default. Hands work to its subagents itself")] + customs.map { ($0.name, $0.description) }
+        heading("Agent")
+        ForEach(rows, id: \.0) { r in
+            row(r.0, r.1, on: r.0 == session.agent, id: "options-agent-\(r.0)") {
+                if r.0 != session.agent { Task { _ = await hub.place(session.id, SessionPlacePatch(agent: r.0)) } }
             }
         }
     }

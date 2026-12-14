@@ -115,6 +115,8 @@ final class ChatModel {
     var focus: String?
     /// Bumped to put the cursor in the composer (a jury's Ask all a follow-up).
     var focusBox = 0
+    /// A change opens the composer's model picker.
+    var openModel = 0
     /// iPad: the Preview column beside this chat is open (web usePreviewOpen).
     var previewOpen = false
 
