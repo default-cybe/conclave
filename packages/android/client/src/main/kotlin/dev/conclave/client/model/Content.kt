@@ -121,6 +121,10 @@ data class ToolResultMeta(
     val file: JsonObject? = null,
     /** GenerateImage: the pictures it saved, each shaped like [file], read by FileCards.kt. */
     val files: JsonArray? = null,
+    /** Bash run_in_background, BashOutput, KillShell: the shell and its state (the session panel's Background tasks). */
+    val shellId: JsonElement? = null,
+    /** Any JSON: another tool's meta may carry a number here, which must not break the message. */
+    val status: JsonElement? = null,
 )
 
 /** One web search result in [ToolResultMeta.results]. */

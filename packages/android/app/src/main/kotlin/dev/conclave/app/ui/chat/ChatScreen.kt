@@ -241,6 +241,8 @@ fun ChatScreen(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var checkpoints by remember { mutableStateOf(false) }
+    // the session panel: Details and Files (web ContextPanel)
+    var details by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var pickingLane by remember { mutableStateOf(false) }
     var modeSetup by remember { mutableStateOf(false) }
@@ -542,6 +544,7 @@ fun ChatScreen(
                 if (running) add(SheetAction("Stop", onClick = then { vm.stop() }))
                 // delegated work (docs/DESIGN.md 43): a normal session of its kind from now on
                 if (Delegated.isDelegated(s)) add(SheetAction(Delegated.MOVE, onClick = then { vm.moveToMainList() }))
+                add(SheetAction("Details", onClick = then { details = true }))
                 add(SheetAction("Rename", onClick = then { renaming = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
                 if (!running) add(SheetAction("Compact", onClick = then { vm.runCommand("/compact") }))
@@ -590,6 +593,23 @@ fun ChatScreen(
                 if (!s.isChat) add(SheetAction("Move to hub (copy folder)", onClick = then { vm.moveToHub() }))
                 add(SheetAction("Delete", danger = true, onClick = then { deleting = true }))
             },
+        )
+    }
+
+    if (details && s != null) {
+        dev.conclave.app.ui.conversation.SessionPanelSheet(
+            s,
+            messages = live.messages,
+            todos = live.todos,
+            tasks = tasks,
+            info = hub.modelInfo(s.model),
+            devices = devices,
+            toasts = snackbar,
+            onRewound = {
+                details = false
+                vm.load(quiet = true)
+            },
+            onDismiss = { details = false },
         )
     }
 
