@@ -9,7 +9,8 @@ struct SettingsView: View {
     var open: (SidePage) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @AppStorage("theme") private var theme = "system"
-    @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage("motion") private var motion: String?
+    @AppStorage("reduceMotion") private var legacyReduce = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @AppStorage(Speed.settingKey) private var showSpeed = true
     @AppStorage("textSize") private var textSize = "default"
@@ -92,8 +93,9 @@ struct SettingsView: View {
                 CardRow(label: "Theme") {
                     Segmented(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: $theme)
                 }
-                CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. The system setting also turns it on.") {
-                    Toggle("", isOn: $reduceMotion).labelsHidden().tint(Tone.signal)
+                CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. System follows the iPad's setting.") {
+                    Segmented(options: AppearanceWords.motions, selection: Binding(get: { AppearanceWords.motion(motion, legacy: legacyReduce) }, set: { motion = $0 }))
+                        .accessibilityIdentifier("setting-motion")
                 }
                 CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
                     Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
