@@ -731,7 +731,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testAccountsMemberLight() throws {
         try page("accountsmember", "light", ["-openPage", "settings", "-member"]) { app in
             Self.openAccounts(app)
-            let actions = app.buttons["personal actions"]
+            // the plan repeats in each per model order, so its menu button does too
+            let actions = app.buttons["personal actions"].firstMatch
             XCTAssertTrue(actions.waitForExistence(timeout: 12), "the plan's actions")
             XCTAssertFalse(app.buttons["accounts-check"].exists, "Check now is the owner's")
             // the exact title: work's short name help mentions "Window starter" too
