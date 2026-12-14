@@ -31,6 +31,11 @@ finish() {
     adb exec-out screencap -p >"$out/failed.png" 2>/dev/null || true
     [ -f "$work/ui.xml" ] && cp "$work/ui.xml" "$out/failed-ui.xml"
     adb logcat -d -t 600 >"$out/failed-logcat.txt" 2>/dev/null || true
+    # the app's own crash: the -t 600 tail is often all uiautomator by the time a wait gives up
+    adb logcat -d -b crash >"$out/failed-crash.txt" 2>/dev/null || true
+    echo "android: crash buffer:" >&2
+    cat "$out/failed-crash.txt" >&2 || true
+    adb logcat -d 2>/dev/null | grep -A30 FATAL >&2 || true
   fi
   rm -rf "$work"
 }
@@ -288,6 +293,13 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
+  # one line under the box. The density override makes the 1440px screen that many dp wide
+  for dp in 360 390; do
+    adb shell wm density $((1440 * 160 / dp)) && sleep 3
+    open_link "conclave://session/$(field sessions.conclaveHub)" && sleep 3 && shot "quiet-row-${dp}dp-$t.png"
+  done
+  adb shell wm density reset && sleep 3
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"

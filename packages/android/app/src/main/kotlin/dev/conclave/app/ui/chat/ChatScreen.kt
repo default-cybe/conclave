@@ -87,6 +87,8 @@ import dev.conclave.app.ui.conversation.SheetRow
 import dev.conclave.app.ui.conversation.SwitchRow
 import dev.conclave.app.ui.conversation.deviceLabel
 import dev.conclave.app.ui.conversation.folderLabel
+import dev.conclave.app.ui.conversation.LocalQuietLevel
+import dev.conclave.app.ui.conversation.placeWords
 import dev.conclave.app.ui.conversation.memoryModeOf
 import dev.conclave.app.ui.friends.FriendShareLine
 import dev.conclave.app.ui.friends.SendToFriendSheet
@@ -364,7 +366,7 @@ fun ChatScreen(
                                 // the folder and the computer as one chip: "conclave · MacBook" (web Where.tsx FolderChip)
                                 val folder = coding && s.repo == null
                                 if (folder || showComputer) {
-                                    val words = listOfNotNull(if (folder) folderLabel(s.cwd) else null, if (showComputer) deviceLabel(s.device, devices) else null).joinToString(" · ")
+                                    val words = placeWords(if (folder) folderLabel(s.cwd) else null, if (showComputer) deviceLabel(s.device, devices) else null, s.device, LocalQuietLevel.current)
                                     QuietChip(if (folder) words else "on $words", onClickLabel = "Change where it works", onClick = {
                                         when {
                                             folder && showComputer -> pickWhere = true

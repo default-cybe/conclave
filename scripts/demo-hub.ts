@@ -1110,8 +1110,10 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     management: true,
     refreshedAt: readAt,
     credentials: [
-      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: readAt - 60_000 },
+      { name: 'claude-sam@example.com.json', provider: 'claude', email: 'sam@example.com', plan: 'Max 5x', prefix: 'sam-claude', disabled: false, windows: [win('5h', 78, 85 * 60_000, 5 * 3_600_000), win('7d', 46, 3 * 86_400_000, 7 * 86_400_000), win('budget', 97, 9 * 86_400_000, 30 * 86_400_000)], cooldowns: [], models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }], observedAt: readAt - 60_000 },
       { name: 'codex-sam@example.com.json', provider: 'codex', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gpt', disabled: false, windows: [win('5h', 12, 4 * 3_600_000, 5 * 3_600_000), win('7d', 100, 2 * 86_400_000, 7 * 86_400_000)], cooldowns: [{ reason: 'quota', until: readAt + 2 * 86_400_000 }], models: [{ id: 'gpt-6.1-sol' }], observedAt: readAt - 60_000 },
+      { name: 'gemini-sam@example.com.json', provider: 'gemini-cli', email: 'sam@example.com', plan: 'Pro', prefix: 'sam-gem', disabled: false, windows: [win('5h', 31, 2 * 3_600_000, 5 * 3_600_000)], cooldowns: [], models: [{ id: 'gemini-3.1-pro' }], observedAt: readAt - 60_000 },
+      { name: 'kimi-sam@example.com.json', provider: 'kimi', email: 'sam@example.com', plan: 'Plus', prefix: 'sam-kimi', disabled: false, windows: [win('7d', 22, 4 * 86_400_000, 7 * 86_400_000)], cooldowns: [], models: [{ id: 'kimi-k3' }], observedAt: readAt - 60_000 },
     ],
   };
   const accounts = accountsOf(engine);
@@ -1122,6 +1124,13 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // only the stored ref and mode change: the session has finished, so nothing runs on it. Bypass gives the
   // composer's widest left side (the red Bypass chip, the folder and the device)
   engine.updateSession(fix.id, { model: 'cliproxy/sam-gpt/gpt-6.1-sol', permissionMode: 'bypass' }, { quiet: true });
+  // the owner's phone row (#455 follow-up): Bypass, "conclave" on the hub, "budget 97% +2" (two subagents on Gemini
+  // and Kimi), Opus High, Options and the ring, which must stay one line on a 360-390dp phone
+  engine.updateSession(conclave.hub, { model: 'cliproxy/sam-claude/claude-opus-5-5', permissionMode: 'bypass', chat: { thinking: 'high' } }, { quiet: true });
+  const hubSession = engine.getSession(conclave.hub)!;
+  for (const model of ['cliproxy/sam-gem/gemini-3.1-pro', 'cliproxy/sam-kimi/kimi-k3']) {
+    engine.repos.sessions.insert({ ...hubSession, id: `ses_demo_${randomBytes(6).toString('hex')}`, title: `Check the tests on ${model.split('/').pop()}`, agent: 'coder', model, parentId: hubSession.id, tags: ['subagent'], pinned: false, archived: false, chat: undefined, meta: { subagent: true } });
+  }
 
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));

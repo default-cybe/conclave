@@ -38,6 +38,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { OnOff, Segmented } from '@/components/ui/Field';
 import { costWord, stateWord } from '@/features/chat/panel';
 import { MODES, MORE_STYLES, STYLE_HEADING } from '@/features/chat/modes';
+import { nextQuietLevel, QUIET, QuietLevel, useQuietLevel } from './quietLevel';
 import { ULTRA_LINE } from '@/features/workflows/UltraSwitch';
 import { memoryItems, type MemoryMode } from './incognito';
 import { PickerButton, SelectMenu } from '@/components/ui/Select';
@@ -188,11 +189,13 @@ export function ModelEffort({ className, session, ...p }: PickerProps & { classN
   const [open, setOpen] = useState(false);
   const e = useModelEffort(p.model);
   const words = modelEffortWords(p.model, effortShown(p.value, e, p.follow), e);
+  // the phone row's last step to one line: the model truncates, never under 96px
+  const short = useQuietLevel() >= QUIET.MODEL_SHORT;
   const u = useContextUse(session, p.model);
   const use = session ? `${u.window ? `, ${100 - Math.round(u.share * 100)}% context left` : ''}, ${u.word}` : '';
   return (
     <>
-      <PickerButton ref={ref} look="text" lead={p.sameModel ? <SameModelDot /> : undefined} data-chip="model" title={`${words}${use}`} aria-label={`Model and effort, ${words}${p.sameModel ? ', same model for all work' : ''}${use}`} aria-haspopup="dialog" aria-expanded={open} className={cn(CHIP, className)} onClick={() => setOpen((o) => !o)}>
+      <PickerButton ref={ref} look="text" lead={p.sameModel ? <SameModelDot /> : undefined} data-chip="model" title={`${words}${use}`} aria-label={`Model and effort, ${words}${p.sameModel ? ', same model for all work' : ''}${use}`} aria-haspopup="dialog" aria-expanded={open} className={cn(CHIP, short ? 'min-w-[96px] shrink' : 'shrink-0', className)} onClick={() => setOpen((o) => !o)}>
         {words}
       </PickerButton>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} placement="top-end" width={400} maxHeight={520} label="Model and effort" sheetTitle="Model and effort">
@@ -381,21 +384,46 @@ export function AskAside({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** The quiet row under the box: the left side, then the chips, the model and the ring at the right. Phones (`wrap`): one run that wraps, as the mock. */
+/** The quiet row under the box: the left side, then the chips, the model and the ring at the right. Phones (`wrap`): always one line, the chips compact until it fits (quietLevel.ts). */
 export function QuietRow({ left, right, wrap }: { left?: ReactNode; right: ReactNode; wrap?: boolean }) {
-  if (wrap)
-    return (
-      <div data-chip-row="" className="mt-1 flex flex-wrap items-center gap-x-1 px-1 text-[13px] text-fg-3">
-        {left}
-        {right}
-      </div>
-    );
+  if (wrap) return <PhoneQuietRow left={left} right={right} />;
   return (
     // with the chips the row can outgrow a narrow column: the right side goes under the left, nothing is cut to "Ask bef..."
     <div className="mt-1 flex min-h-[26px] flex-wrap items-center gap-x-2 px-0.5 text-[12px] text-fg-3">
       <div className="-my-1 flex min-w-0 items-center gap-0.5 py-1 [&>*]:shrink-0">{left}</div>
       <div className="ml-auto flex shrink-0 items-center gap-0.5">{right}</div>
     </div>
+  );
+}
+
+/** The phone's row: one line; while it overflows the chips step down a level (QuietLevel), only the model chip may shrink. */
+function PhoneQuietRow({ left, right }: { left?: ReactNode; right: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useRef(0);
+  const [level, setLevel] = useState(0);
+  const [, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const changed = el.clientWidth !== seen.current;
+    seen.current = el.clientWidth;
+    const next = nextQuietLevel(level, changed, el.scrollWidth > el.clientWidth);
+    if (next !== level) setLevel(next);
+  });
+  return (
+    <QuietLevel.Provider value={level}>
+      <div ref={ref} data-chip-row="" data-quiet-level={level} className="mt-1 flex flex-nowrap items-center gap-x-1 overflow-hidden px-1 text-[13px] text-fg-3 [&>*:not([data-chip=model])]:shrink-0">
+        {left}
+        {right}
+      </div>
+    </QuietLevel.Provider>
   );
 }
 
@@ -512,6 +540,7 @@ export function optionsWords(changes: string[]): string {
 export function OptionsChip({ style, agent, memory, web, turn }: { style?: StyleOption; agent?: AgentOption; memory?: { value: MemoryMode; onChange: (m: MemoryMode) => void }; web?: WebOption; turn?: TurnOption }) {
   const [fold, setFold] = useState<boolean>();
   const phone = useIsMobile();
+  const quiet = useQuietLevel();
   const cyberChoices = useCyberChoices(turn?.onCyber ? turn.model : undefined);
   const items: MenuItem[] = [];
   if (style) {
@@ -553,8 +582,8 @@ export function OptionsChip({ style, agent, memory, web, turn }: { style?: Style
   }
   if (!items.length) return null;
   const changes = optionsChanges({ style, agent, memory: memory?.value, web, turn: turn && { ...turn, onCyber: cyberChoices?.length ? turn.onCyber : undefined } });
-  // a phone's row stays one line: at the defaults Options is an icon; a change ("No memory") is always in words
-  const words = phone && !changes.length ? <Settings2 className="size-4" strokeWidth={1.75} aria-hidden /> : optionsWords(changes);
+  // a phone's row stays one line: at the defaults Options is an icon, and so is a change once the row is short of room
+  const words = phone && (!changes.length || quiet >= QUIET.OPTIONS_ICON) ? <Settings2 className="size-4" strokeWidth={1.75} aria-hidden /> : optionsWords(changes);
   // a change from the defaults reads a step brighter than the quiet row, "No memory" among them
   return <ChipMenu label="Options" words={words} spoken={changes.length ? changes.join(', ') : 'all at their defaults'} items={items} width={320} className={changes.length ? 'text-fg' : undefined} onClose={() => setFold(undefined)} />;
 }

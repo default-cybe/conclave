@@ -59,6 +59,8 @@ import dev.conclave.app.ui.conversation.QuietChip
 import dev.conclave.app.ui.conversation.StartModes
 import dev.conclave.app.ui.conversation.deviceLabel
 import dev.conclave.app.ui.conversation.folderLabel
+import dev.conclave.app.ui.conversation.LocalQuietLevel
+import dev.conclave.app.ui.conversation.placeWords
 import dev.conclave.app.ui.motion.ToastHost
 import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.Conclave
@@ -337,7 +339,7 @@ fun HomeScreen(
                             // the repository or folder and the computer as one chip (web Where.tsx FolderChip): "conclave · MacBook"
                             val cwd = setup.cwd
                             val place = if (r != null) RepoWords.startWords(r, code.base) else if (cwd == null) "Choose folder" else folderLabel(cwd)
-                            val words = if (showDevice) "$place · " + deviceLabel(setup.device, devices, info?.name) else place
+                            val words = placeWords(place, if (showDevice) deviceLabel(setup.device, devices, info?.name) else null, setup.device, LocalQuietLevel.current)
                             QuietChip(words, onClickLabel = if (r != null) "Change the repository or computer" else "Change the folder or computer", strong = r == null && cwd == null, maxWidth = 240.dp, onClick = {
                                 whereGithub = r != null
                                 where = true

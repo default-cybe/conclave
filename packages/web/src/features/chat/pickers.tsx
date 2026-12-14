@@ -18,6 +18,8 @@ import { placeName } from '@/features/home/start';
 import { computerList } from '@/features/home/Where';
 import { FolderMenu, useOpenFolder } from '@/features/home/FolderPicker';
 import { MODES, MORE_STYLES, PERMISSION_MODES, STYLE_HEADING } from './modes';
+import { ShieldAlert } from 'lucide-react';
+import { QUIET, useQuietLevel } from '@/features/conversation/quietLevel';
 
 export { AgentPicker } from '@/components/pickers/Pickers';
 
@@ -125,10 +127,14 @@ export function DeviceFolderPicker({
 // ---------------------------------------------------------------------------
 
 export function PermissionPicker({ value, onChange, look = 'text', className }: { value: PermissionMode; onChange: (m: PermissionMode) => void; look?: 'text' | 'field'; className?: string; placement?: string }) {
+  // the phone row short of room: Bypass is a red shield, never hidden
+  const quiet = useQuietLevel();
+  const shield = value === 'bypass' && look === 'text' && quiet >= QUIET.BYPASS_ICON;
   return (
     <SelectMenu
       look={look}
-      label="Permissions"
+      label={shield ? 'Permission: Bypass' : 'Permissions'}
+      face={shield ? <ShieldAlert className="size-4" strokeWidth={1.75} aria-hidden /> : undefined}
       // Bypass reads as a red chip wherever the row shows it, so it is never missed (design review #6)
       className={cn(value === 'bypass' && look === 'text' && 'bg-[color-mix(in_oklab,var(--fault)_14%,transparent)] px-2 font-medium text-fault hov:bg-[color-mix(in_oklab,var(--fault)_22%,transparent)] hov:text-fault aria-expanded:text-fault', className)}
       value={value}
