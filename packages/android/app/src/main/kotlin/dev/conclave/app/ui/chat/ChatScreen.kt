@@ -286,7 +286,10 @@ fun ChatScreen(
             else -> slashSheet = sh
         }
     }
-    fun share() = vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
+    fun share(arg: String) {
+        val (format, type) = Slash.exportFormat(arg)
+        vm.export(format) { _, text -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, text), "Share session")) }
+    }
     /** A new session like this one (/new: same agent, model, device; /clear: the same settings too), opened. */
     fun fresh(same: Boolean) {
         val ss = session ?: return
@@ -312,11 +315,12 @@ fun ChatScreen(
         when (it.name) {
             "agents" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.setAgent(arg) } else openSheet(SlashSheet.AGENTS)
             "model", "handoff" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.pickModel(arg) } else openSheet(SlashSheet.MODEL)
-            "export" -> { vm.draft.value = ""; share() }
+            "export" -> { vm.draft.value = ""; share(arg) }
+            "jury", "debate" -> { vm.draft.value = ""; vm.modeThenAsk(Slash.modeOf(it.name)!!, arg) }
             "new" -> fresh(same = false)
             "clear" -> fresh(same = true)
             "fork" -> { vm.draft.value = ""; vm.forkNow(onOpenChat) }
-            "rewind" -> { vm.draft.value = ""; live.messages.lastOrNull { m -> m.role == Role.USER }?.let { m -> vm.rewind(m, restoreFiles = false) } }
+            "rewind" -> { vm.draft.value = ""; Slash.rewindSeq(live.messages)?.let { seq -> vm.rewindTo(seq) } }
             "btw" -> if (arg.isEmpty()) vm.draft.value = "/btw " else vm.send()
             else -> {
                 val sh = it.sheet

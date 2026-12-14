@@ -136,14 +136,14 @@ fun SlashSheets(sheet: SlashSheet, s: Session, items: List<SlashItem>, skills: L
                 }
             }
             SlashSheet.HOOKS -> {
-                var ov by remember { mutableStateOf<HooksOverview?>(null) }
-                LaunchedEffect(s.id) { ov = runCatching { hub.api { it.hooks(if (s.device == "local") s.cwd else null) } }.getOrDefault(HooksOverview()) }
+                var ov by remember { mutableStateOf<Result<HooksOverview>?>(null) }
+                LaunchedEffect(s.id) { ov = runCatching { hub.api { it.hooks(if (s.device == "local") s.cwd else null) } } }
                 val o = ov
-                val used = o?.events?.filter { it.groups.isNotEmpty() }.orEmpty()
+                val none = o?.let { Slash.hooksLine(it) }
                 when {
                     o == null -> LoadingBox()
-                    used.isEmpty() -> Line("No hooks run in this session.")
-                    else -> used.forEach { e ->
+                    none != null -> Line(none)
+                    else -> o.getOrThrow().events.filter { it.groups.isNotEmpty() }.forEach { e ->
                         Heading(e.event, e.groups.sumOf { it.hooks.size })
                         e.groups.forEach { g ->
                             g.hooks.forEach { h ->
@@ -202,14 +202,17 @@ fun SlashSheets(sheet: SlashSheet, s: Session, items: List<SlashItem>, skills: L
             }
             SlashSheet.RESUME -> {
                 val sessions by hub.sessions.collectAsStateWithLifecycle()
-                val list = sessions.filter { it.id != s.id && !it.isIncognito && it.parentId == null && !it.isChat }.sortedByDescending { it.updatedAt }
-                val same = list.filter { it.cwd == s.cwd && it.device == s.device }.take(12)
-                val rest = (list - same.toSet()).take(15)
-                if (list.isEmpty()) Line("No other sessions yet.")
-                if (same.isNotEmpty()) Heading("In ${dev.conclave.client.logic.Paths.shortPath(s.cwd)}", same.size)
-                same.forEach { o -> ChoiceRow(o.title.ifBlank { "New session" }, false, detail = Format.relative(o.updatedAt), onClick = { onClose(); a.onOpenSession(o.id) }) }
-                if (rest.isNotEmpty()) Heading("Recent", rest.size)
-                rest.forEach { o -> ChoiceRow(o.title.ifBlank { "New session" }, false, detail = Format.relative(o.updatedAt), onClick = { onClose(); a.onOpenSession(o.id) }) }
+                val projects by hub.projects.collectAsStateWithLifecycle()
+                val devices by hub.devices.collectAsStateWithLifecycle()
+                val groups = remember(sessions, projects, devices, s) { Slash.resumeGroups(s, sessions, projects, devices) }
+                if (groups.isEmpty()) Line("No other sessions yet.")
+                groups.forEach { (label, list) ->
+                    Heading(label, list.size)
+                    list.forEach { o ->
+                        val where = devices.firstOrNull { it.id == o.device }?.name ?: o.device
+                        ChoiceRow(o.title.ifBlank { "New session" }, false, detail = "$where, ${Format.relative(o.updatedAt)}", onClick = { onClose(); a.onOpenSession(o.id) })
+                    }
+                }
             }
             SlashSheet.DESIGN -> DesignBody(s, a.onDesign, onClose)
             SlashSheet.MCP, SlashSheet.CONTEXT -> Unit

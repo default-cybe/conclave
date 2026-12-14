@@ -248,27 +248,48 @@ object Slash {
     // What the built-in commands do (web chat/Composer.tsx runBuiltin)
     // -----------------------------------------------------------------------
 
-    /** /rewind: the seq the hub keeps up to, or null with nothing to undo. */
-    fun rewindSeq(messages: List<Message>): Long? = messages.lastOrNull { it.role == Role.USER }?.seq
+    /**
+     * /rewind (web actions.ts rewindLast): the hub keeps messages up to the
+     * seq sent, so the last prompt goes too with its seq - 1. A hub reminder
+     * is not a prompt. Null with nothing to undo.
+     */
+    fun rewindSeq(messages: List<Message>): Long? =
+        messages.lastOrNull { it.role == Role.USER && it.content.visibleText().isNotBlank() }?.let { it.seq - 1 }
 
-    /** /jury and /debate: the mode they switch to before the question goes. */
-    fun modeOf(name: String): SessionMode? = null
-
-    /** /export [md|json]: the format the hub writes and the share sheet's type. */
-    fun exportFormat(arg: String): Pair<String, String> = "md" to "text/markdown"
-
-    /** The /hooks sheet's line when it lists no hooks; null when there are some to list. */
-    fun hooksLine(result: Result<HooksOverview>): String? {
-        val o = result.getOrDefault(HooksOverview())
-        return if (o.events.none { it.groups.isNotEmpty() }) "No hooks run in this session." else null
+    /** /jury and /debate: the mode they switch to before the question goes as a message (web runBuiltin). */
+    fun modeOf(name: String): SessionMode? = when (name) {
+        "jury" -> SessionMode.JURY
+        "debate" -> SessionMode.DEBATE
+        else -> null
     }
 
-    /** /resume: the other sessions, in groups with a heading. */
+    /** /export [md|json]: the format the hub writes and the share sheet's type. */
+    fun exportFormat(arg: String): Pair<String, String> = if (arg == "json") "json" to "application/json" else "md" to "text/markdown"
+
+    /** The /hooks sheet's line when it lists no hooks; null when there are some to list. A refusal or an error is not "none". */
+    fun hooksLine(result: Result<HooksOverview>): String? {
+        val e = result.exceptionOrNull()
+        if (e is ConclaveApiException && e.status == 403) return "Only the hub's owner can see its hooks."
+        if (e != null) return "Could not load hooks: ${e.message ?: e.javaClass.simpleName}"
+        return if (result.getOrThrow().events.none { it.groups.isNotEmpty() }) "No hooks run in this session." else null
+    }
+
+    /**
+     * /resume (web SessionSheets.tsx ResumeSheet): sessions of this project
+     * (Drawer.projectGroup, any of its folders), then the rest. Subagents,
+     * a workflow's agents, chats and incognito ones stay out.
+     */
     fun resumeGroups(s: Session, sessions: List<Session>, projects: List<Project>, devices: List<Device>): List<Pair<String, List<Session>>> {
-        val list = sessions.filter { it.id != s.id && !it.isIncognito && it.parentId == null && !it.isChat }.sortedByDescending { it.updatedAt }
-        val same = list.filter { it.cwd == s.cwd && it.device == s.device }.take(12)
+        val byProject = projects.associateBy { it.id }
+        val byDevice = devices.associateBy { it.id }
+        val (mine, label) = Drawer.projectGroup(s, byProject, byDevice)
+        val list = sessions
+            .filter { it.id != s.id && !it.isIncognito && !Delegated.underParent(it) && !it.isChat && it.meta?.get("workflow") == null }
+            .sortedByDescending { it.updatedAt }
+        val none = mine == Drawer.CHATS || mine == Drawer.NO_PROJECT
+        val same = if (none) emptyList() else list.filter { Drawer.projectGroup(it, byProject, byDevice).first == mine }.take(12)
         val rest = (list - same.toSet()).take(15)
-        return listOf("In ${Paths.shortPath(s.cwd)}" to same, "Recent" to rest).filter { it.second.isNotEmpty() }
+        return listOf("In $label" to same, "Recent" to rest).filter { it.second.isNotEmpty() }
     }
 
     // -----------------------------------------------------------------------
@@ -325,7 +346,7 @@ object Slash {
     }
 
     /** The key a folder's listing is kept and fetched under. */
-    fun listKey(device: String?, dir: String): String = dir
+    fun listKey(device: String?, dir: String): String = "$device\u0000$dir"
 
     /** Folders first, then by name; filtered by [needle]; ten at most. */
     fun fileMatches(list: List<FileEntry>, needle: String): List<FileEntry> {

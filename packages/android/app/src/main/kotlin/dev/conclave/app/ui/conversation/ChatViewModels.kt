@@ -24,6 +24,7 @@ import dev.conclave.client.logic.DraftStore
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareIn
+import dev.conclave.client.logic.Slash
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Transcript
@@ -552,8 +553,8 @@ class ChatThreadViewModel(
 
     /** /rewind: the last exchange goes, on the hub and here (web actions.ts rewindLast). */
     fun rewindLast() = action {
-        val last = transcript.value.messages.lastOrNull { it.role == Role.USER && it.content.visibleText().isNotBlank() } ?: return@action
-        onSession(hub.api { it.rewind(sessionId, last.seq - 1) })
+        val seq = Slash.rewindSeq(transcript.value.messages) ?: return@action
+        onSession(hub.api { it.rewind(sessionId, seq) })
         val msgs = hub.api { it.messages(sessionId, limit = TranscriptReducer.PAGE, trim = true) }
         transcript.value = TranscriptReducer.loaded(Transcript(sessionId), msgs, paged = true)
     }
@@ -765,10 +766,10 @@ class ChatThreadViewModel(
         onDone()
     }
 
-    /** Markdown of the whole chat, for sharing. */
-    fun export(onReady: (String, String) -> Unit) = action {
-        val r = hub.api { it.exportSession(sessionId, "md") }
-        onReady(r.filename.ifBlank { "chat.md" }, r.content)
+    /** The whole chat as Markdown or JSON (/export [md|json]), for sharing. */
+    fun export(format: String = "md", onReady: (String, String) -> Unit) = action {
+        val r = hub.api { it.exportSession(sessionId, format) }
+        onReady(r.filename.ifBlank { "chat.$format" }, r.content)
     }
 }
 

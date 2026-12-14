@@ -300,14 +300,16 @@ fun ChatComposer(
     // "@" files: the word before the caret, listed from the session's device (each folder read once)
     val browse = sl?.browse
     val atQuery = if (slash.isEmpty() && browse != null) Slash.atQuery(field.text.toString(), field.selection.end) else null
-    val listed = remember(sl?.device) { mutableStateMapOf<String, List<FileEntry>>() }
+    val listed = remember { mutableStateMapOf<String, List<FileEntry>>() }
     val fileItems = if (atQuery == null || browse == null) {
         emptyList()
     } else {
         val (dir, needle) = Slash.browseFor(sl?.cwd.orEmpty(), atQuery)
-        LaunchedEffect(dir) {
-            if (dir in listed) return@LaunchedEffect
-            listed[dir] = try {
+        // keyed by device too: the same folder on another device is read again
+        val key = Slash.listKey(sl?.device, dir)
+        LaunchedEffect(key) {
+            if (key in listed) return@LaunchedEffect
+            listed[key] = try {
                 browse(dir)
             } catch (e: CancellationException) {
                 throw e
@@ -315,7 +317,7 @@ fun ChatComposer(
                 emptyList()
             }
         }
-        Slash.fileMatches(listed[dir].orEmpty(), needle)
+        Slash.fileMatches(listed[key].orEmpty(), needle)
     }
     val shape = RoundedCornerShape(24.dp)
     Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)) {

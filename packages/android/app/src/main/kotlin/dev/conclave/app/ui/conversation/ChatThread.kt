@@ -277,9 +277,12 @@ fun ChatThreadScreen(
     }
     val chatMenu = remember(skills, agents, s?.agent) { Slash.chatMenu(skills, agents.firstOrNull { it.name == (s?.agent ?: "chat") }) }
     var contextOpen by remember { mutableStateOf(false) }
-    fun share() = vm.export { _, md ->
-        val send = Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md)
-        context.startActivity(Intent.createChooser(send, "Share chat"))
+    fun share(arg: String) {
+        val (format, type) = Slash.exportFormat(arg)
+        vm.export(format) { _, text ->
+            val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, text)
+            context.startActivity(Intent.createChooser(send, "Share chat"))
+        }
     }
     /** A chat's built-in command (Slash.CHAT_COMMANDS), with what followed its name. */
     fun runChatCommand(name: String, arg: String) {
@@ -289,7 +292,7 @@ fun ChatThreadScreen(
             "compact" -> vm.compact(arg)
             "rewind" -> vm.rewindLast()
             "fork" -> branchFrom(null)
-            "export" -> share()
+            "export" -> share(arg)
             "new" -> onNewChat()
             "model" -> if (arg.isNotEmpty()) vm.setModel(arg) else pick = Pick.Model
             "cost", "status" -> contextOpen = true
