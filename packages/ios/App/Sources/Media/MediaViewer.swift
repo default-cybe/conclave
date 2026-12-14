@@ -98,6 +98,8 @@ struct MediaViewer: View {
     @State private var pdfs: [Int: PDFDocument] = [:]
     /// A text file's first 512 KB, and whether it was cut there.
     @State private var texts: [Int: (text: String, cut: Bool)] = [:]
+    /// An SVG's page (FileWords.svgDocument): drawn only as an <img>, as Android's SvgPage.
+    @State private var svgs: [Int: String] = [:]
     @State private var note: String?
     @State private var shareItem: URL?
     @Environment(\.dismiss) private var dismiss
@@ -117,6 +119,8 @@ struct MediaViewer: View {
                     Group {
                         if let player = players[i] {
                             VideoPlayer(player: player).padding(.top, 56)
+                        } else if let page = svgs[i] {
+                            SVGView(page: page).padding(.top, 56).accessibilityLabel(m.title ?? "Drawing")
                         } else if let doc = pdfs[i] {
                             PDFPages(document: doc).padding(.top, 56)
                         } else if let t = texts[i] {
@@ -178,8 +182,10 @@ struct MediaViewer: View {
                     .font(.sans(12)).monospacedDigit().foregroundStyle(.white.opacity(0.45)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if kind == .image || kind == .video { icon("arrow.down.to.line", "Save to Photos") { save() } }
-            if kind == .image { icon("doc.on.doc", "Copy picture") { copy() } }
+            // an SVG is no photo: Share only
+            let svg = m.mediaType.lowercased().hasPrefix("image/svg+xml")
+            if (kind == .image && !svg) || kind == .video { icon("arrow.down.to.line", "Save to Photos") { save() } }
+            if kind == .image && !svg { icon("doc.on.doc", "Copy picture") { copy() } }
             icon("square.and.arrow.up", "Share") { share() }
             if let jump = info.jump {
                 Menu {
@@ -237,12 +243,18 @@ struct MediaViewer: View {
             players[i] = AVPlayer(url: url)
             return
         }
-        guard images[i] == nil else { return }
+        guard images[i] == nil, svgs[i] == nil else { return }
         guard let data = await MediaBytes.load(m, client) else { failed.insert(i); return }
+        if m.mediaType.lowercased().hasPrefix("image/svg+xml") {
+            if Int64(data.count) <= FileWords.svgMax { svgs[i] = FileWords.svgDocument(data, description: m.title ?? "Drawing") } else { failed.insert(i) }
+            return
+        }
         // decoded at a size that still zooms sharp, never whole: a phone screenshot is far over this
         let px = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2
         if let cg = await Task.detached(operation: { PictureView.thumbnail(data, maxPixels: min(px, 4096)) }).value {
             images[i] = UIImage(cgImage: cg)
+        } else {
+            failed.insert(i)
         }
     }
 

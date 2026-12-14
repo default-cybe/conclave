@@ -83,4 +83,16 @@ struct TranscriptCardsTests {
         #expect(WorkflowWords.phaseWords(p[1]) == "1 of 4 done, 1 running, 1 waiting, 1 failed")
         #expect(WorkflowWords.phaseWords(p[2]) == "")
     }
+
+    @Test func svgDrawsOnlyAsAnImageUpTo2MB() {
+        #expect(FileWords.inlineSvg("image/svg+xml", size: 1024))
+        #expect(FileWords.inlineSvg("image/svg+xml", size: nil))
+        #expect(!FileWords.inlineSvg("image/svg+xml", size: FileWords.svgMax + 1))
+        #expect(!FileWords.inlineSvg("image/png", size: 10))
+        let page = FileWords.svgDocument(Data("<svg><script>x</script></svg>".utf8), description: "a \"b\" <c>")
+        #expect(page.contains("content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\""))
+        #expect(page.contains("alt=\"a &quot;b&quot; &lt;c&gt;\""))
+        #expect(page.contains("src=\"data:image/svg+xml;base64,\(Data("<svg><script>x</script></svg>".utf8).base64EncodedString())\""))
+        #expect(!page.contains("<script>"))
+    }
 }

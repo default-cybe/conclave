@@ -46,13 +46,14 @@ struct TerminalView: View {
     }
 }
 
-/// A memory call's line (web Reply.tsx): what a search found, the fact a save kept with Undo, the
-/// note a forget retired struck through.
+/// A memory call's line (web Reply.tsx): what a search found, the fact a save kept with Undo and
+/// Edit, the note a forget retired struck through.
 struct MemoryLine: View {
     let row: MemoryRows.Row
     let client: ConclaveClient
     @State private var undone = false
     @State private var error: String?
+    @State private var editing: MemoryEntry?
 
     var body: some View {
         switch row {
@@ -74,10 +75,19 @@ struct MemoryLine: View {
                 if let id, !undone {
                     Button("Undo") { Task { await undo(id) } }.foregroundStyle(Tone.signal).buttonStyle(.plain)
                         .accessibilityIdentifier("memory-undo")
+                    Button("Edit") { Task { await edit(id) } }.foregroundStyle(Tone.fg3).buttonStyle(.plain)
+                        .accessibilityIdentifier("memory-edit")
                 }
                 if let error { Text(error).foregroundStyle(Tone.fault).lineLimit(1) }
             }
             .font(.sans(13))
+            .sheet(item: $editing) { m in
+                MemoryEditSheet(entry: m, save: { input in
+                    do { _ = try await client.updateMemory(m.id, input); return nil } catch { return error.localizedDescription }
+                }, delete: {
+                    do { try await client.deleteMemory(m.id); undone = true; return nil } catch { return error.localizedDescription }
+                })
+            }
         case .retired(let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Retired a note").foregroundStyle(Tone.fg3)
@@ -93,6 +103,15 @@ struct MemoryLine: View {
         do {
             try await client.deleteMemory(id)
             undone = true
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// The web's Edit opens the note on the Memory page; here its edit sheet opens in place.
+    /// shortcut: the hub has no GET /api/memory/:id, so the note is found among the newest 200; add the route if older notes need it.
+    private func edit(_ id: String) async {
+        do {
+            guard let m = try await client.memories().first(where: { $0.id == id }) else { error = "Could not find this note."; return }
+            editing = m
         } catch { self.error = error.localizedDescription }
     }
 }

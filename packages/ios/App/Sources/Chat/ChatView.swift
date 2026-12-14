@@ -835,6 +835,10 @@ struct DiffView: View {
     @State private var draft = ""
     @Environment(ChatModel.self) private var chat: ChatModel?
     private var numbers: [Int?] { ToolRowWords.lineNumbers(lines) }
+    /// The file whose language colours the lines: the path, else the diff's "+++ b/..." line.
+    private var lang: String? {
+        path ?? lines.first { $0.kind == .meta && $0.text.hasPrefix("+++ ") }.map { String($0.text.dropFirst(4)) }
+    }
 
     var body: some View {
         let shown = all ? lines : Array(lines.prefix(200))
@@ -891,6 +895,14 @@ struct DiffView: View {
         if let sign, let first = text.characters.indices.first {
             text[first..<text.characters.index(after: first)].foregroundColor = sign
         }
+        // syntax colours on the code after the sign, as the web's highlight.js (Code.tsx Diff)
+        if l.kind == .add || l.kind == .del || l.kind == .context, l.text.count > 1 {
+            let chars = text.characters
+            for s in Syntax.spans(String(l.text.dropFirst()), path: lang) {
+                let a = chars.index(chars.startIndex, offsetBy: s.start + 1), b = chars.index(chars.startIndex, offsetBy: s.end + 1)
+                text[a..<b].foregroundColor = Self.synColor(s.tok)
+            }
+        }
         // the line's number in fg-3, as the web's diff (Code.tsx lineNo)
         let no = numbers.indices.contains(i) ? numbers[i].map(String.init) ?? "" : ""
         var num = AttributedString(no.padding(toLength: max(no.count, 4), withPad: " ", startingAt: 0) + " ")
@@ -901,6 +913,16 @@ struct DiffView: View {
             .padding(.horizontal, 10)
             .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
             .background(sign?.opacity(0.11) ?? Color.clear)
+    }
+
+    private static func synColor(_ t: Syntax.Tok) -> Color {
+        switch t {
+        case .keyword: Tone.synKeyword
+        case .string: Tone.synString
+        case .number: Tone.synNumber
+        case .type: Tone.synType
+        case .comment: Tone.fg3
+        }
     }
 }
 

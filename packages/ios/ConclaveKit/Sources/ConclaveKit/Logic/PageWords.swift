@@ -67,6 +67,27 @@ public enum FileWords {
         [kind(mediaType, name: name), size.map(self.size)].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// Largest SVG a card draws inline (web words.ts SVG_PREVIEW_MAX, Android FileCards.SVG_MAX).
+    public static let svgMax: Int64 = 2 * 1024 * 1024
+
+    /// An SVG the card draws inline when it is small enough (size unknown: checked once the bytes came).
+    public static func inlineSvg(_ mediaType: String, size: Int64?) -> Bool {
+        mediaType.lowercased().hasPrefix("image/svg+xml") && (size ?? 0) <= svgMax
+    }
+
+    /// The page that draws an SVG (Android FileCards.svgDocument): one <img> whose source is the bytes as
+    /// base64 data:image/svg+xml, so the SVG is only ever an image (no script, no loads) and its bytes
+    /// never become markup. The description is escaped for the alt.
+    public static func svgDocument(_ data: Data, description: String) -> String {
+        let alt = description.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
+        return "<!doctype html><html><head><meta charset=\"utf-8\">"
+            + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
+            + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            + "<style>html,body{margin:0;height:100%;background:transparent}img{display:block;width:100%;height:100%;object-fit:contain}</style>"
+            + "</head><body><img alt=\"\(alt)\" src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\"></body></html>"
+    }
+
     public static func isPicture(_ mediaType: String) -> Bool {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
     }
