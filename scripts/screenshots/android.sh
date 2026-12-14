@@ -181,10 +181,10 @@ scroll_tap() {
   await_text "$1" 5 tap
 }
 
-# Back closes the side panel when it is open ("Group by" shows only there); deep links leave it open,
+# Back closes the side panel when it is open ("Sort and group" shows only there, #443); deep links leave it open,
 # so a panel left open would cover every shot after it
 close_panel() {
-  if dump && find_text "Group by" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  if dump && find_text "Sort and group" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
   return 0
 }
 
@@ -273,7 +273,7 @@ for t in light dark; do
   # after a cold start the hub's data arrives in parts; "2 need you" under the greeting means it is in
   await_text "2 need you" 30
   shot "home-$t.png"
-  await_text Menu 15 tap && sleep 2 && await_text "Group by" 10 && shot "panel-$t.png"
+  await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
   await_text Chats 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
@@ -294,7 +294,7 @@ for t in light dark; do
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
   { await_text Menu 30 && panel Sam && await_text Workflows 15 tap && await_text "Run a workflow" 20 tap \
-    && await_text review-login-fix 20 tap && await_text Budget 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
+    && await_text review-changes 20 tap && await_text Budget 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
@@ -346,7 +346,9 @@ for t in light dark; do
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
   await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
   # the Code place sheet from "+" (#506): Search folders…, then Browse… with Show hidden and New folder
-  if await_text "Add files and more" 10 tap && await_text "A folder" 10 tap && await_text "Search folders…" 15 tap; then
+  # with a repository picked, the first "A folder" tap only drops it and a second opens the sheet
+  if await_text "Add files and more" 10 tap && await_text "A folder" 10 tap && sleep 2 \
+    && { { dump && find_text "Search folders…" >/dev/null; } || await_text "A folder" 10 tap; } && await_text "Search folders…" 15 tap; then
     adb shell input text con && sleep 3 && shot "folder-search-$t.png"
     # the keyboard goes first, then the rows
     adb shell input keyevent KEYCODE_BACK && sleep 1
@@ -356,7 +358,7 @@ for t in light dark; do
   fi
   # a repository's open issues under Start from (#505); the issue picked shows as "Add a note for #7"
   { await_text "Add files and more" 10 tap && await_text "A GitHub repository" 10 tap && await_text fernway/portal 20 tap \
-    && scroll_tap "Sessions time out*" && sleep 2 && shot "code-issue-$t.png"; } || true
+    && scroll_tap "#7 Sessions time out*" && sleep 2 && shot "code-issue-$t.png"; } || true
   adb shell input keyevent KEYCODE_BACK && sleep 1
   dump && find_text "Add a note for #7" >/dev/null && shot "code-issue-composer-$t.png" || true
   await_text Chat 10 tap || true

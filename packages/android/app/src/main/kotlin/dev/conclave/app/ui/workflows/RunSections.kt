@@ -95,6 +95,8 @@ internal fun RunControlsRow(run: WorkflowRun, hubOverflow: Boolean, onSet: (kotl
                 value = ctl?.priority ?: "normal",
                 options = listOf("low" to "Low", "normal" to "Normal", "high" to "High"),
                 onChange = { v -> onSet(buildJsonObject { put("priority", if (v == "normal") JsonNull else JsonPrimitive(v)) }) },
+                // Segmented fills the row by itself and would squeeze the label to one letter a line
+                modifier = Modifier.weight(2.5f),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
