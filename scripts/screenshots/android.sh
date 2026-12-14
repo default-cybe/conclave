@@ -287,6 +287,11 @@ for t in light dark; do
   # each page, then Back to Settings
   for page in Goals "Side by side" Providers Subscriptions Defaults; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
+    # a goal's detail: the progress log and its subgoals with Complete and Reopen (demo-hub's Run a 10k)
+    if [ "$page" = Goals ] && await_text "Run a 10k" 15 tap && await_text Progress 15; then
+      sleep 2 && shot "goal-$t.png"
+      adb shell input keyevent KEYCODE_BACK && sleep 2
+    fi
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
   # the finished session: its tool calls as one line, then the line open

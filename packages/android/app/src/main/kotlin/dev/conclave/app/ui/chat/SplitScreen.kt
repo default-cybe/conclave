@@ -3,7 +3,6 @@ package dev.conclave.app.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,6 +19,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,14 +28,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.SectionHeader
 import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.logic.ColumnStores
 import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.Split
 
@@ -52,8 +60,12 @@ fun SplitScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val sessions by hub.sessions.collectAsStateWithLifecycle()
     val ids = remember(me, sessions) { Split.shown(me?.preferences?.splitView, sessions) }
     val byId = remember(sessions) { sessions.associateBy { it.id } }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = maxWidth >= 840.dp
+    // each column's models live while it shows: a removed one stops taking events and marking replies seen
+    val stores: SplitStores = viewModel(key = "split-columns") { SplitStores() }
+    SideEffect { stores.columns.keep(ids) }
+    Box(Modifier.fillMaxSize()) {
+        // the window's width, as AppRoot's for the side panel: a 1024dp tablet gets columns next to the panel
+        val columns = Split.columns(LocalConfiguration.current.screenWidthDp)
         Scaffold(topBar = {
             TopBar("Side by side", onBack = onBack, actions = {
                 if (columns) Text("${ids.size} of ${Split.MAX}", style = ConclaveType.metaNum, color = c.fg3, modifier = Modifier.padding(end = 8.dp))
@@ -90,7 +102,10 @@ fun SplitScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                                     TextButton(onClick = { hub.saveSplit(Split.remove(ids, id)) }) { Text("Remove") }
                                 }
                                 Box(Modifier.weight(1f)) {
-                                    ChatScreen(sessionId = id, onBack = { hub.saveSplit(Split.remove(ids, id)) }, onOpenChat = onOpen)
+                                    val owner = remember(stores, id) { object : ViewModelStoreOwner { override val viewModelStore = stores.columns.of(id) } }
+                                    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                                        ChatScreen(sessionId = id, onBack = { hub.saveSplit(Split.remove(ids, id)) }, onOpenChat = onOpen)
+                                    }
                                 }
                             }
                         }
@@ -99,6 +114,13 @@ fun SplitScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             }
         }
     }
+}
+
+/** One ViewModelStore per column, kept across rotation, cleared when the column goes or the page closes. */
+class SplitStores : ViewModel() {
+    val columns = ColumnStores(make = ::ViewModelStore, clear = ViewModelStore::clear)
+
+    override fun onCleared() = columns.clearAll()
 }
 
 /** Add session: the recent sessions not on screen yet; when full the leftmost column makes room. */

@@ -7,6 +7,7 @@ import dev.conclave.client.ConnectionState
 import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
+import dev.conclave.client.logic.SplitSaves
 import dev.conclave.client.HubKeys
 import dev.conclave.client.LiveEvent
 import dev.conclave.client.alertAction
@@ -747,19 +748,32 @@ class HubRepository(
         }
     }
 
-    /** Side by side: at once on screen, then on the hub (PATCH /api/me splitView); a refusal puts the old list back (web saveSplit). */
+    private val splitSaves = SplitSaves()
+
+    /**
+     * Side by side: at once on screen, then on the hub (PATCH /api/me splitView), one at a time
+     * with the client of the pairing that made the pick (web saveSplit). A refusal puts back what
+     * the hub took, only for that pairing's newest pick (SplitSaves).
+     */
     fun saveSplit(ids: List<String>) {
         val m = me.value ?: return
-        val before = m.preferences.splitView
+        val c = _client.value ?: return
+        // the token names the pairing: a new address keeps it, another account changes it
+        val pairing = c.token ?: return
+        val n = splitSaves.begin(pairing, m.preferences.splitView)
         me.value = m.copy(preferences = m.preferences.copy(splitView = ids))
         scope.launch {
-            try {
-                api { it.updateMe(MePatch(splitView = ids)) }
+            val ok = try {
+                splitSaves.inTurn { c.updateMe(MePatch(splitView = ids)) }
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                me.value?.let { now -> me.value = now.copy(preferences = now.preferences.copy(splitView = before)) }
                 lastError.value = e.message ?: "Could not save Side by side"
+                false
+            }
+            splitSaves.end(n, pairing, ids, ok, _client.value?.token)?.let { back ->
+                me.value?.let { now -> me.value = now.copy(preferences = now.preferences.copy(splitView = back)) }
             }
         }
     }

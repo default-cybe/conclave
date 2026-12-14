@@ -1098,6 +1098,13 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // (j) a calendar, and two focus blocks the assistant proposed for tomorrow, waiting on Today
   const calendar = await seedCalendar(api, sessionState);
 
+  // (j2) a goal with a note and two subgoals, one done, for the Goals page and its detail
+  const tenK = await api.createGoal({ title: 'Run a 10k', area: 'health', nextStep: 'Three easy runs this week', targetDate: '2027-03-01' });
+  await api.addGoalEntry(tenK.id, { text: 'Ran 5k without stopping' });
+  const shoes = await api.createGoal({ title: 'Buy running shoes', parentId: tenK.id });
+  await api.updateGoal(shoes.id, { status: 'done' });
+  await api.createGoal({ title: 'Base miles: 20 km a week', parentId: tenK.id });
+
   // (k) limits for Usage (#417): two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour
   // limit and ChatGPT at its weekly one. The chats run on the fake model, which no account lists (its base URL is
   // local), so they show no limit chip: the web mock's ?limits= shows those. The finished login fix is put on

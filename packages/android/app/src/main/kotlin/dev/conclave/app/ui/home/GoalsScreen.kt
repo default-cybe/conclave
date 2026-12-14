@@ -229,17 +229,13 @@ private fun GoalSheet(id: String, onDismiss: () -> Unit) {
         scope.launch {
             busy = true
             try {
-                op()
-                line = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                line = "Could not save. ${errorText(e)}"
+                GoalWords.change({ line = it }, { "Could not save. ${errorText(it)}" }, op)
             } finally {
                 busy = false
             }
         }
     }
+    var subgoal by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(id) { load() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
@@ -263,7 +259,7 @@ private fun GoalSheet(id: String, onDismiss: () -> Unit) {
                         val t = note.trim()
                         run {
                             hub.api { it.addGoalEntry(id, t) }
-                            note = ""
+                            note = GoalWords.afterAdd(note, t)
                             load()
                         }
                     }, enabled = !busy && note.isNotBlank()) { Text(if (busy) "Adding" else "Add") }
@@ -287,13 +283,38 @@ private fun GoalSheet(id: String, onDismiss: () -> Unit) {
                         }, onDismiss = { confirm = false })
                     }
                 }
-                if (g.subgoals.isNotEmpty()) {
-                    SectionHeader("Subgoals", Modifier.padding(horizontal = 0.dp))
+                // a top goal's parts (web GoalDetail Subgoals): add one, Complete or Reopen each; goals nest one level
+                if (g.parent == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeader("Subgoals", Modifier.padding(horizontal = 0.dp).weight(1f))
+                        if (subgoal == null) TextButton(onClick = { subgoal = "" }, enabled = !busy) { Text(if (g.subgoals.isEmpty()) "Add a subgoal" else "Add") }
+                    }
+                    if (g.subgoals.isEmpty() && subgoal == null) Text("None. Split a big goal into parts you can finish in a week or two.", style = ConclaveType.body, color = c.fg3, modifier = Modifier.padding(vertical = 6.dp))
                     g.subgoals.forEach { s ->
-                        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (s.done) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, contentDescription = if (s.done) "Done" else null, tint = c.fg3, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text(s.title, style = ConclaveType.body, color = if (s.done) c.fg3 else c.fg)
+                            Text(s.title, style = ConclaveType.body, color = if (s.done) c.fg3 else c.fg, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                run {
+                                    hub.api { it.updateGoal(s.id, buildJsonObject { put("status", GoalWords.toggled(s)) }) }
+                                    load()
+                                }
+                            }, enabled = !busy) { Text(GoalWords.subgoalAction(s)) }
+                        }
+                    }
+                    subgoal?.let { t ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            OutlinedTextField(t, { subgoal = it }, placeholder = { Text("A part you can finish in a week or two") }, singleLine = true, enabled = !busy, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                val title = t.trim()
+                                run {
+                                    hub.api { it.createGoal(buildJsonObject { put("title", title); put("parentId", id) }) }
+                                    subgoal = null
+                                    load()
+                                }
+                            }, enabled = !busy && t.isNotBlank()) { Text(if (busy) "Adding" else "Add") }
+                            TextButton(onClick = { subgoal = null }, enabled = !busy) { Text("Cancel") }
                         }
                     }
                 }
@@ -304,7 +325,7 @@ private fun GoalSheet(id: String, onDismiss: () -> Unit) {
                 Spacer(Modifier.size(12.dp))
                 TextButton(onClick = {
                     run {
-                        hub.api { it.updateGoal(id, buildJsonObject { put("status", if (g.goal.done) "active" else "done") }) }
+                        hub.api { it.updateGoal(id, buildJsonObject { put("status", GoalWords.toggled(g.goal)) }) }
                         load()
                     }
                 }) { Text(if (g.goal.done) "Reopen" else "Mark done") }
