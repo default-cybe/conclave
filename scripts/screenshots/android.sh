@@ -282,9 +282,10 @@ for t in light dark; do
   await_text "Inbox, *" 15 tap && sleep 3 && shot "inbox-$t.png"
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
-  # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
-    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+  # Settings' Goals (Automation) and Side by side (Advanced), then AI connections and Defaults below the Hub rows;
+  # each page, then Back to Settings
+  for page in Goals "Side by side" Providers Subscriptions Defaults; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
   # the finished session: its tool calls as one line, then the line open
