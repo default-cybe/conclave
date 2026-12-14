@@ -604,6 +604,17 @@ data class SendInput(
     val pendingId: String? = null,
     /** "drop": the sender chose to go without a file the hub could not read (the 409 named it). */
     val attachmentLoss: String? = null,
+    /** Just talk in a shared chat: the words go to everyone and start no AI turn. */
+    val justTalk: Boolean? = null,
+)
+
+/** One person in a shared chat (GET /api/sessions/:id/participants); only what Just talk reads. */
+@Serializable
+data class ChatParticipant(
+    val accountId: String,
+    val name: String = "",
+    /** "invited", "active", "left", "removed" or "declined". */
+    val state: String = "active",
 )
 
 /**

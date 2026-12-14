@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
+- Android composer send path matches web: the near-limit heads-up line over the box (Switch model, dismiss until the window resets), any file dropped on the composer joins the message (tablets, multi-window), Edit on a queued message puts its words back in the box, Steer adds the box's words to the running turn in Code sessions, Ask aside turns the box into a `/btw` question and the answers show as dismissible cards over the box, Just talk in shared chats sends to everyone with no AI reply, and Edit in a Code session's message sheet rewinds and puts your words back in the box.
 - Generation speed in the transcript on web, desktop, Android and iPad: while a reply streams, the live status line shows an estimated rate ("Thinking 9s · 42 tok/s", streamed text and thinking at about 4 characters per token over 5 s), and a finished reply's meta line shows its real speed from the hub ("61 tok/s": output tokens over the time after the first token, with the tokens, stream time and time to first token in the tooltip or long-press). Each assistant message's usage now carries `ttftMs` and `streamMs`. Settings > Appearance > Show generation speed (on by default) hides both.
 
 ### Fixed

@@ -96,6 +96,22 @@ object PendingQueue {
     fun btwQuestion(text: String): String? = BTW.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.ifEmpty { null }
 
     private val BTW = Regex("^/btw\\s+([\\s\\S]*)$", RegexOption.IGNORE_CASE)
+    private val BTW_START = Regex("^/btw\\b", RegexOption.IGNORE_CASE)
+
+    /** Ask aside shows while the box does not already start with /btw (web Composer). */
+    fun showsAskAside(draft: String): Boolean = !BTW_START.containsMatchIn(draft)
+
+    /** Ask aside: the box's words become a /btw question (web AskAside). */
+    fun asideDraft(draft: String): String = "/btw " + draft.trimStart()
+
+    /** Edit on a waiting message: its words join what is in the box on a new line (iPad unqueue edit). */
+    fun editInto(draft: String, text: String): String = if (draft.isEmpty()) text else draft + "\n" + text
+
+    /** A chat with other people in it, in or invited (web useSharedChat): Just talk shows. */
+    fun isShared(rows: List<dev.conclave.client.model.ChatParticipant>): Boolean = rows.any { it.state == "active" || it.state == "invited" }
+
+    /** A /btw answer over the composer; [answer] is null while the hub answers. */
+    data class BtwCard(val id: String, val question: String, val answer: String? = null)
 
     /** The label a stored message keeps when it was sent while the session worked (meta.whenBusy), else null. */
     fun storedWord(meta: JsonObject?): String? = when ((meta?.get("whenBusy") as? JsonPrimitive)?.contentOrNull) {

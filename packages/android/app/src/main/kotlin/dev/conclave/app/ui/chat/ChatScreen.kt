@@ -181,6 +181,7 @@ fun ChatScreen(
     val sending by vm.sending.collectAsStateWithLifecycle()
     val lossAsk by vm.lossAsk.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
+    val btws by vm.btws.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val models by hub.models.collectAsStateWithLifecycle()
     val agents by hub.agents.collectAsStateWithLifecycle()
@@ -234,6 +235,8 @@ fun ChatScreen(
     var actionsFor by remember { mutableStateOf<Message?>(null) }
     var pickFor by remember { mutableStateOf<Pair<PickFor, Message?>?>(null) }
     var rewindFor by remember { mutableStateOf<Message?>(null) }
+    /** Your message to edit: it and what follows leave, its words go back in the box. */
+    var editFor by remember { mutableStateOf<Message?>(null) }
     /** An earlier turn to run again: it and what came after it go, so it asks first. */
     var retryFor by remember { mutableStateOf<Message?>(null) }
     var showTodos by remember { mutableStateOf(false) }
@@ -324,7 +327,7 @@ fun ChatScreen(
                         onModel = { vm.pickModel(it) },
                         running = running,
                         busy = sending,
-                        placeholder = if (running) "Queue a message" else Start.placeholder(StartMode.CODE),
+                        placeholder = if (running) "Reply or steer" else if (waitingOnYou) "Reply, sent after you answer" else Start.placeholder(StartMode.CODE),
                         // a message that is one of the hub's commands runs as that command
                         onSend = {
                             when (command) {
@@ -342,6 +345,11 @@ fun ChatScreen(
                             }
                         },
                         onStop = vm::stop,
+                        onSteer = vm::steer,
+                        askAside = running || waitingOnYou,
+                        btws = btws,
+                        onDismissBtw = vm::dismissBtw,
+                        headsUp = s?.status != SessionStatus.WAITING_RESET,
                         rim = rim,
                         effort = info?.effort,
                         effortValue = s?.chat?.thinking,
@@ -455,7 +463,7 @@ fun ChatScreen(
                             // never one whose message is in the list already: a key twice would end the screen
                             val taken = rows.flatMapTo(HashSet()) { r -> (r as? ChatItem.User)?.let { PendingQueue.pendingIds(it.message) }.orEmpty() }
                             items(queued.filter { it.id !in taken }.asReversed(), key = { PendingQueue.key(it.id) }) { p ->
-                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) })
+                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) }, onEdit = { vm.editQueued(p) })
                             }
                             // a message that took a waiting one's place keeps its row (the same key), so nothing moves or rises
                             items(rows.asReversed(), key = { (it as? ChatItem.User)?.let { u -> PendingQueue.keyOf(u.message) } ?: it.key }) { item ->
@@ -698,6 +706,23 @@ fun ChatScreen(
                 actionsFor = null
                 rewindFor = m
             },
+            onEdit = if (m.role == Role.USER && m.content.visibleText().isNotBlank()) ({
+                actionsFor = null
+                editFor = m
+            }) else null,
+        )
+    }
+
+    editFor?.let { m ->
+        ConfirmDialog(
+            title = "Edit this message?",
+            text = "Everything after it leaves the session, and the text goes back into the composer.",
+            confirmLabel = "Edit",
+            onConfirm = {
+                vm.editSent(m)
+                editFor = null
+            },
+            onDismiss = { editFor = null },
         )
     }
 
@@ -884,10 +909,13 @@ private fun MessageActionsSheet(
     onFork: () -> Unit,
     onRewind: () -> Unit,
     onSendToFriend: (() -> Unit)? = null,
+    /** Your message: rewind to before it and put its words back in the box (web Turn.tsx Edit). */
+    onEdit: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Conclave.colors.bgRaise) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             if (message.role == Role.USER) SheetRow("Copy", onClick = onCopy)
+            if (onEdit != null) SheetRow("Edit", onClick = onEdit)
             if (message.role == Role.ASSISTANT) SheetRow("Ask another model", onClick = onAskAnother)
             SheetRow("Fork from here", onClick = onFork)
             SheetRow("Rewind to here", onClick = onRewind)
