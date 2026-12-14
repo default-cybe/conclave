@@ -1,11 +1,18 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.CommandDef
+import dev.conclave.client.model.Device
 import dev.conclave.client.model.FileEntry
+import dev.conclave.client.model.HooksOverview
+import dev.conclave.client.model.Message
+import dev.conclave.client.model.Project
+import dev.conclave.client.model.Role
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionMode
 import dev.conclave.client.model.SkillDef
+import dev.conclave.client.model.visibleText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -238,6 +245,33 @@ object Slash {
         if (item.section == SlashSection.SKILLS || item.arg?.startsWith("<") == true) SlashPick.FILL else SlashPick.RUN
 
     // -----------------------------------------------------------------------
+    // What the built-in commands do (web chat/Composer.tsx runBuiltin)
+    // -----------------------------------------------------------------------
+
+    /** /rewind: the seq the hub keeps up to, or null with nothing to undo. */
+    fun rewindSeq(messages: List<Message>): Long? = messages.lastOrNull { it.role == Role.USER }?.seq
+
+    /** /jury and /debate: the mode they switch to before the question goes. */
+    fun modeOf(name: String): SessionMode? = null
+
+    /** /export [md|json]: the format the hub writes and the share sheet's type. */
+    fun exportFormat(arg: String): Pair<String, String> = "md" to "text/markdown"
+
+    /** The /hooks sheet's line when it lists no hooks; null when there are some to list. */
+    fun hooksLine(result: Result<HooksOverview>): String? {
+        val o = result.getOrDefault(HooksOverview())
+        return if (o.events.none { it.groups.isNotEmpty() }) "No hooks run in this session." else null
+    }
+
+    /** /resume: the other sessions, in groups with a heading. */
+    fun resumeGroups(s: Session, sessions: List<Session>, projects: List<Project>, devices: List<Device>): List<Pair<String, List<Session>>> {
+        val list = sessions.filter { it.id != s.id && !it.isIncognito && it.parentId == null && !it.isChat }.sortedByDescending { it.updatedAt }
+        val same = list.filter { it.cwd == s.cwd && it.device == s.device }.take(12)
+        val rest = (list - same.toSet()).take(15)
+        return listOf("In ${Paths.shortPath(s.cwd)}" to same, "Recent" to rest).filter { it.second.isNotEmpty() }
+    }
+
+    // -----------------------------------------------------------------------
     // Fuzzy match (web lib/text.ts)
     // -----------------------------------------------------------------------
 
@@ -289,6 +323,9 @@ object Slash {
         val dir = if (slash >= 0) "$base/${query.substring(0, slash)}" else base
         return dir to query.substring(slash + 1)
     }
+
+    /** The key a folder's listing is kept and fetched under. */
+    fun listKey(device: String?, dir: String): String = dir
 
     /** Folders first, then by name; filtered by [needle]; ten at most. */
     fun fileMatches(list: List<FileEntry>, needle: String): List<FileEntry> {

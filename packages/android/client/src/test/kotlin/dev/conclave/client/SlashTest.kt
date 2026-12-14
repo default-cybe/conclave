@@ -8,7 +8,17 @@ import dev.conclave.client.logic.SlashSheet
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.FileEntry
+import dev.conclave.client.model.HookEventInfo
+import dev.conclave.client.model.HookGroup
+import dev.conclave.client.model.HooksOverview
+import dev.conclave.client.model.Message
+import dev.conclave.client.model.Project
+import dev.conclave.client.model.ProjectLocation
+import dev.conclave.client.model.Role
+import dev.conclave.client.model.Session
+import dev.conclave.client.model.SessionMode
 import dev.conclave.client.model.SkillDef
+import dev.conclave.client.model.TextBlock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -104,6 +114,57 @@ class SlashTest {
         assertEquals(listOf("a.ts"), Slash.fileMatches(list, "a.").map { it.name })
         assertEquals("see @src/ x" to 9, Slash.insertFile("see @sr x", 7, FileEntry("src", "/w/src", "dir"), "/w"))
         assertEquals("@/etc/hosts " to 12, Slash.insertFile("@ho", 3, FileEntry("hosts", "/etc/hosts"), "/w"))
+    }
+
+    @Test fun aFolderOnAnotherDeviceIsListedAgain() {
+        assertTrue(Slash.listKey("mac", "/w/p") != Slash.listKey("hub", "/w/p"))
+        assertEquals(Slash.listKey("mac", "/w/p"), Slash.listKey("mac", "/w/p"))
+    }
+
+    private fun msg(seq: Long, role: Role, text: String) = Message("m$seq", seq = seq, role = role, content = listOf(TextBlock(text)))
+
+    @Test fun rewindDropsTheLastPromptToo() {
+        // the hub keeps seq <= the one sent, so the prompt itself needs seq - 1; a hub reminder is not a prompt
+        val list = listOf(msg(1, Role.USER, "hi"), msg(2, Role.ASSISTANT, "hello"), msg(3, Role.USER, "fix it"), msg(4, Role.ASSISTANT, "done"), msg(5, Role.USER, "<system-reminder>x</system-reminder>"))
+        assertEquals(2L, Slash.rewindSeq(list))
+        assertNull(Slash.rewindSeq(listOf(msg(1, Role.ASSISTANT, "hello"))))
+    }
+
+    @Test fun juryAndDebateSetTheModeThenAsk() {
+        assertEquals(SessionMode.DEBATE, Slash.modeOf("debate"))
+        assertEquals(SessionMode.JURY, Slash.modeOf("jury"))
+        assertNull(Slash.modeOf("review"))
+    }
+
+    @Test fun exportTakesTheFormat() {
+        assertEquals("json" to "application/json", Slash.exportFormat("json"))
+        assertEquals("md" to "text/markdown", Slash.exportFormat(""))
+        assertEquals("md" to "text/markdown", Slash.exportFormat("md"))
+    }
+
+    @Test fun hooksSaysWhyItListsNone() {
+        assertEquals("No hooks run in this session.", Slash.hooksLine(Result.success(HooksOverview())))
+        val used = HooksOverview(listOf(HookEventInfo("Stop", groups = listOf(HookGroup()))))
+        assertNull(Slash.hooksLine(Result.success(used)))
+        assertEquals("Only the hub's owner can see its hooks.", Slash.hooksLine(Result.failure(ConclaveApiException(403, "forbidden"))))
+        assertEquals("Could not load hooks: down", Slash.hooksLine(Result.failure(java.io.IOException("down"))))
+    }
+
+    @Test fun resumeMatchesTheWeb() {
+        val proj = Project("p1", name = "fernway", locations = listOf(ProjectLocation("p1", device = "mac", path = "/w/fernway")))
+        val me = Session("me", cwd = "/w/fernway", device = "mac", updatedAt = 1)
+        val other = listOf(
+            Session("sub", cwd = "/w/fernway/src", device = "mac", updatedAt = 9), // another folder of the project
+            Session("flow", cwd = "/w/fernway", device = "mac", updatedAt = 8, meta = buildJsonObject { putJsonObject("workflow") { put("runId", "r1") } }),
+            Session("child", cwd = "/w/fernway", device = "mac", updatedAt = 7, parentId = "me"),
+            Session("moved", cwd = "/w/fernway", device = "mac", updatedAt = 6, parentId = "me", meta = buildJsonObject { putJsonObject("movedFrom") { put("x", 1) } }),
+            Session("else", cwd = "/w/other", device = "mac", updatedAt = 5),
+        )
+        val groups = Slash.resumeGroups(me, other, listOf(proj), emptyList())
+        assertEquals(listOf("In fernway" to listOf("sub", "moved"), "Recent" to listOf("else")), groups.map { (k, v) -> k to v.map { it.id } })
+        // no folder: no "In" group
+        val home = Session("h", cwd = "~", device = "mac")
+        assertEquals(listOf("Recent"), Slash.resumeGroups(home, other, listOf(proj), emptyList()).map { it.first })
     }
 
     @Test fun fuzzyMatchesTheWeb() {
