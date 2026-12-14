@@ -154,6 +154,21 @@ describe('useCopy', () => {
     await unmount();
   });
 
+  test('unmounted: the Copied reset does not fire after the component is gone', async () => {
+    setClipboard(async () => undefined);
+    const { h, act, unmount } = await mount();
+    await act(async () => h.copy('ok'));
+    await unmount();
+    // a setState after unmount reads window.event; with no window it throws into whatever runs next
+    const w = g.window;
+    delete g.window;
+    try {
+      await Bun.sleep(1700);
+    } finally {
+      g.window = w;
+    }
+  });
+
   test('nothing copied: no Copied, a toast says how to copy by hand', async () => {
     setClipboard(async () => {
       throw new Error('NotAllowedError');
