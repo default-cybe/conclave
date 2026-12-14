@@ -115,6 +115,23 @@ describe('hours and models', () => {
     expect(decide(own, [own], { failures: 0 }, T('2026-10-23T10:00:00Z'), 'UTC').model).toBe('claude-sonnet-5-5');
   });
 
+  test('a ChatGPT plan gets a model; an empty list uses the catalog; only image models ask to pick', () => {
+    const now = T('2026-10-23T10:00:00Z');
+    const plan = (models: string[]): StarterFacts => ({ ...claude({ models, windows: [w5(T('2026-10-23T12:00:00Z'), now - MIN)] }), id: 'andrew', vendor: 'openai', prefix: 'andrew' });
+    const andrew = plan(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-image-2.6-flare']);
+    expect(starterCandidates('openai', andrew.models)).not.toContain('gpt-image-2.6-flare');
+    expect(decide(andrew, [andrew], { failures: 0 }, now, 'UTC')).toMatchObject({ state: 'scheduled', pinned: 'andrew/gpt-6.3-astra' });
+    // a list that came back empty (a failed read) falls back to the catalog's cheapest
+    const empty = plan([]);
+    expect(starterCandidates('openai', [])).toEqual(starterCandidates('openai'));
+    expect(decide(empty, [empty], { failures: 0 }, now, 'UTC')).toMatchObject({ state: 'scheduled', model: starterCandidates('openai')[0] });
+    // only Codex or Opus: still a chat model; only image models: nothing to ask
+    expect(starterCandidates('openai', ['gpt-5.3-codex'])).toEqual(['gpt-5.3-codex']);
+    expect(starterCandidates('anthropic', ['claude-opus-5-5'])).toEqual(['claude-opus-5-5']);
+    const images = plan(['gpt-image-2.6-flare']);
+    expect(decide(images, [images], { failures: 0 }, now, 'UTC')).toMatchObject({ state: 'setup', reason: 'Pick a model' });
+  });
+
   test('errors in a few words, and what each means', () => {
     expect(classifyError(new ProviderError('rate_limit', 'Too many requests', { status: 429 }))).toEqual({ kind: 'stop', words: '429' });
     expect(classifyError(new ProviderError('auth', 'invalid x-api-key sk-ant-oat01-not-real', { status: 401 }))).toEqual({ kind: 'stop', words: 'Sign-in failed' });
