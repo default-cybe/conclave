@@ -18,6 +18,9 @@ import dev.conclave.client.model.ChatSettingsPatch
 import dev.conclave.client.model.CreateSessionInput
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.DevicePatch
+import dev.conclave.client.model.DeviceUpdate
+import dev.conclave.client.model.DeviceUpdates
+import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.model.DiffResult
 import dev.conclave.client.model.DocumentBlock
 import dev.conclave.client.model.ExportResult
@@ -118,6 +121,7 @@ import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -278,6 +282,21 @@ class ConclaveClient(
             throw ConclaveApiException(response.code, msg, text, retryAfter(response.header("retry-after")))
         }
         return bytes to (response.header("content-type") ?: "")
+    }
+
+    /** [method] with raw [bytes] of [contentType] as the body (a profile picture), the reply as [de]. The same checks as [call]. */
+    internal suspend fun <T> sendBytes(method: String, segments: List<String>, bytes: ByteArray, contentType: String, de: KSerializer<T>): T {
+        val reqBuilder = Request.Builder().url(url(segments, emptyMap())).method(method, bytes.toRequestBody(contentType.toMediaTypeOrNull()))
+        if (token != null) {
+            identity?.ensure(this)
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        val (response, text) = http.newCall(reqBuilder.build()).readText()
+        if (!response.isSuccessful) {
+            val msg = errorMessage(text) ?: response.message.ifBlank { "HTTP ${response.code}" }
+            throw ConclaveApiException(response.code, msg, text, retryAfter(response.header("retry-after")))
+        }
+        return json.decodeFromString(de, text)
     }
 
     private fun errorMessage(text: String): String? = try {
@@ -789,6 +808,17 @@ class ConclaveClient(
         send("PATCH", p("api", "devices", id), DevicePatch.serializer(), patch, Device.serializer())
 
     suspend fun deleteDevice(id: String) = sendUnit("DELETE", p("api", "devices", id))
+
+    /** Each device agent against the hub's version (owner only). */
+    suspend fun deviceUpdates(): List<DeviceUpdate> = get(p("api", "devices", "updates"), DeviceUpdates.serializer()).devices
+
+    /** The device agent downloads the hub's version, checks its signature, replaces itself and restarts. */
+    suspend fun updateDeviceDaemon(id: String): DeviceUpdate = call("POST", p("api", "devices", id, "update"), emptyMap(), null, DeviceUpdate.serializer())!!
+
+    suspend fun importOffers(): List<ImportOffer> = get(p("api", "import", "offers"), ListSerializer(ImportOffer.serializer()))
+
+    /** Not now: the hub closes the offer for good. */
+    suspend fun dismissImportOffer(device: String) = sendUnit("POST", p("api", "import", "offers", device, "dismiss"))
 
     suspend fun browse(device: String, path: String): List<FileEntry> =
         get(p("api", "devices", device, "files"), ListSerializer(FileEntry.serializer()), mapOf("path" to path))

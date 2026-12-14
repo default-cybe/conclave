@@ -77,6 +77,12 @@ data class AppSettings(
     val toolPictures: Boolean = Media.TOOL_PICTURES_DEFAULT,
     /** Appearance, "Show generation speed": the live tok/s while a reply streams and the exact figure under it, on this phone. */
     val showSpeed: Boolean = true,
+    /** Appearance, Logos: "brand" colors where the model or provider is the subject of a row, or "mono". */
+    val logos: String = "brand",
+    /** Appearance, Density: "comfortable" or "compact" (the whole app's text a step smaller). */
+    val density: String = "comfortable",
+    /** Appearance, Reduce motion: "system", "reduce" (On) or "full" (Off). */
+    val motion: String = "system",
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
@@ -166,6 +172,9 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val switchBrief = booleanPreferencesKey("switch_brief")
         val toolPictures = booleanPreferencesKey("tool_pictures")
         val showSpeed = booleanPreferencesKey("show_speed")
+        val logos = stringPreferencesKey("logos")
+        val density = stringPreferencesKey("density")
+        val motion = stringPreferencesKey("motion")
         val wrapProse = booleanPreferencesKey("wrap_prose")
         val wrapCode = booleanPreferencesKey("wrap_code")
     }
@@ -220,6 +229,9 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         switchBrief = p[Keys.switchBrief] ?: false,
         toolPictures = p[Keys.toolPictures] ?: Media.TOOL_PICTURES_DEFAULT,
         showSpeed = p[Keys.showSpeed] ?: true,
+        logos = p[Keys.logos] ?: "brand",
+        density = p[Keys.density] ?: "comfortable",
+        motion = p[Keys.motion] ?: "system",
         wrapProse = p[Keys.wrapProse],
         wrapCode = p[Keys.wrapCode],
     )
@@ -282,6 +294,12 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setSwitchBrief(on: Boolean) = edit { it[Keys.switchBrief] = on }
     suspend fun setToolPictures(on: Boolean) = edit { it[Keys.toolPictures] = on }
     suspend fun setShowSpeed(on: Boolean) = edit { it[Keys.showSpeed] = on }
+
+    suspend fun setLogos(v: String) = edit { it[Keys.logos] = v }
+
+    suspend fun setDensity(v: String) = edit { it[Keys.density] = v }
+
+    suspend fun setMotion(v: String) = edit { it[Keys.motion] = v }
     suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->
