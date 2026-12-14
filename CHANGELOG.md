@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Editing a message in a Code session (and Retry, Rewind or Restore) now drops that message and everything after it from the open transcript as soon as the hub confirms the rewind. Before, the old message and its reply stayed on screen next to the edited one until a reload (web and desktop app; Android and iPad already reloaded the transcript).
+
 ## [0.4.134] - 2026-12-14
 
 ### Added

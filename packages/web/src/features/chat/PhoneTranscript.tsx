@@ -26,7 +26,7 @@ import { Link, useLocation } from 'wouter';
 import { ChevronRight } from 'lucide-react';
 import type { Message, Session, ToolUseBlock } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, toolResultsFor, upsertSession, useHub, useQueue } from '@/store/store';
+import { attempt, rewoundTo, toolResultsFor, upsertSession, useHub, useQueue } from '@/store/store';
 import { cn } from '@/lib/text';
 import { fileName, hhmm } from '@/lib/format';
 import { AsciiField } from '@/components/ascii/AsciiField';
@@ -675,7 +675,7 @@ export function TurnIcons({ session, messages, text, quiet, extra }: { session: 
           if (!user) return;
           const s = await attempt(() => api().rewind(session.id, user.seq - 1, files));
           if (!s) return;
-          upsertSession(s);
+          rewoundTo(s, user.seq - 1);
           await attempt(() => api().send(session.id, { text: msgText(user) }));
         }}
       >
@@ -691,7 +691,7 @@ export function TurnIcons({ session, messages, text, quiet, extra }: { session: 
         busy="Rewinding"
         onConfirm={async () => {
           const s = await attempt(() => api().rewind(session.id, last.seq, files));
-          if (s) upsertSession(s);
+          if (s) rewoundTo(s, last.seq);
         }}
       >
         <Checkbox className="mt-3" checked={files} onChange={setFiles} label="Restore files too" description="Undo file changes made after this turn." />

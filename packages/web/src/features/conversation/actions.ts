@@ -6,7 +6,7 @@
 import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadMessages, sendQueued, toast, upsertSession, useHub } from '@/store/store';
+import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
@@ -259,7 +259,7 @@ export async function rewindLast(session: Session) {
   const lastUser = [...list].reverse().find((m) => m.role === 'user' && m.content.some((b) => b.type === 'text' && !isReminder(b)));
   if (!lastUser) return;
   const s = await attempt(() => api().rewind(session.id, lastUser.seq - 1));
-  if (s) upsertSession(s);
+  if (s) rewoundTo(s, lastUser.seq - 1);
 }
 
 /** Undo a "Saved to memory" row: the note leaves memory. */
