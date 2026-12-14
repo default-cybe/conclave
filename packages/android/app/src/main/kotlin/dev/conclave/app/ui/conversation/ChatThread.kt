@@ -99,7 +99,11 @@ import dev.conclave.client.logic.StopCards
 import dev.conclave.client.logic.TodayWords
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareWords
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashPick
+import dev.conclave.client.logic.SlashSection
 import dev.conclave.client.logic.Start
+import dev.conclave.client.ConnectionState
 import dev.conclave.client.model.ApprovalRequest
 import dev.conclave.client.model.ImageBlock
 import dev.conclave.client.model.Message
@@ -263,6 +267,40 @@ fun ChatThreadScreen(
             ChatHandoff.note(fork.id, "Branched. The original is in $where.", sessionId)
             onOpenChat(fork.id)
         }
+    }
+
+    // the "/" menu of a chat (web conversation/ChatComposer.tsx): its own commands, then the skills its agent can load
+    val agents by hub.agents.collectAsStateWithLifecycle()
+    var skills by remember { mutableStateOf<List<dev.conclave.client.model.SkillDef>>(emptyList()) }
+    LaunchedEffect(connection) {
+        if (connection == ConnectionState.OPEN) skills = runCatching { hub.api { it.skills() } }.getOrDefault(skills)
+    }
+    val chatMenu = remember(skills, agents, s?.agent) { Slash.chatMenu(skills, agents.firstOrNull { it.name == (s?.agent ?: "chat") }) }
+    var contextOpen by remember { mutableStateOf(false) }
+    fun share() = vm.export { _, md ->
+        val send = Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md)
+        context.startActivity(Intent.createChooser(send, "Share chat"))
+    }
+    /** A chat's built-in command (Slash.CHAT_COMMANDS), with what followed its name. */
+    fun runChatCommand(name: String, arg: String) {
+        vm.draft.value = ""
+        when (name) {
+            "btw" -> if (arg.isEmpty()) vm.draft.value = "/btw " else { vm.draft.value = "/btw $arg"; vm.send() }
+            "compact" -> vm.compact(arg)
+            "rewind" -> vm.rewindLast()
+            "fork" -> branchFrom(null)
+            "export" -> share()
+            "new" -> onNewChat()
+            "model" -> if (arg.isNotEmpty()) vm.setModel(arg) else pick = Pick.Model
+            "cost", "status" -> contextOpen = true
+        }
+    }
+    /** A typed "/name args": a chat command or a skill runs here; false sends it as a message. */
+    fun runChatLine(line: String): Boolean {
+        val (name, arg) = Slash.command(line) ?: return false
+        val item = Slash.findSlash(chatMenu, name) ?: return false
+        if (item.section == SlashSection.SKILLS) vm.runSkill(line) else runChatCommand(item.name, arg)
+        return true
     }
 
     val canSendToFriend = s != null && ShareWords.canSend(s)
@@ -502,8 +540,12 @@ fun ChatThreadScreen(
                     s != null -> RimState.DONE
                     else -> RimState.IDLE
                 },
-                placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply",
-                onSend = vm::send,
+                placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply, or type / for commands",
+                onSend = { if (attachments.isNotEmpty() || !runChatLine(draft)) vm.send() },
+                // a command that needs nothing more runs at once; one that needs words, or a skill, waits for them
+                slash = if (s != null) SlashModel(chatMenu, sectioned = false, onPick = { item ->
+                    if (Slash.chatPick(item) == SlashPick.FILL) vm.draft.value = "/${item.name} " else runChatCommand(item.name, "")
+                }) else null,
                 onStop = vm::stop,
                 // subagents, Delegate jobs and workflow agents the app knows of: their families join the limits chip
                 planModels = s?.let { p -> allSessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
@@ -514,6 +556,7 @@ fun ChatThreadScreen(
         )
     }
 
+    if (contextOpen && s != null) ContextSheet(ContextUse.of(live.messages, s, hub.modelInfo(s.model)), onUsage = onOpenUsage, onDismiss = { contextOpen = false })
     if (sheet && s != null) {
         fun then(block: () -> Unit): () -> Unit = {
             sheet = false

@@ -87,6 +87,7 @@ import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Slash
 import dev.conclave.client.logic.SlashItem
+import dev.conclave.client.logic.SlashSection
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.FileEntry
@@ -454,7 +455,8 @@ fun SlashMenu(matches: List<SlashItem>, onPick: (SlashItem) -> Unit, headings: B
     val c = Conclave.colors
     MenuBox("Commands") {
         matches.forEachIndexed { i, s ->
-            if (headings && (i == 0 || matches[i - 1].section != s.section)) {
+            // a chat's list (no headings) still heads its skills, as the web does
+            if ((headings || s.section != SlashSection.COMMANDS) && (i == 0 || matches[i - 1].section != s.section)) {
                 if (i > 0) HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 4.dp))
                 Text(s.section.words, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = if (i == 0) 4.dp else 8.dp, bottom = 2.dp))
             }

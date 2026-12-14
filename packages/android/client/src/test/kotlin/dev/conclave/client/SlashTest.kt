@@ -86,6 +86,10 @@ class SlashTest {
         assertTrue(Slash.chatMatches(menu, "/pdf now").isEmpty())
         assertEquals(SlashPick.RUN, Slash.chatPick(menu.first { it.name == "rewind" }))
         assertEquals(SlashPick.FILL, Slash.chatPick(menu.first { it.name == "pdf" }))
+        // a typed chat command or skill runs; a session-only command goes as a message
+        assertEquals("compact" to "keep the code", Slash.command("/compact keep the code"))
+        assertEquals(SlashSection.SKILLS, Slash.findSlash(menu, "PDF")?.section)
+        assertEquals(null, Slash.findSlash(menu, "cwd"))
     }
 
     @Test fun atFiles() {

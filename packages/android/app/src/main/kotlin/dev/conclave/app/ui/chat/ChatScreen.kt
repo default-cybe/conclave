@@ -173,6 +173,8 @@ fun ChatScreen(
     onOpenFriend: ((String) -> Unit)? = null,
     onOpenShare: ((String) -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
+    onOpenAgents: (() -> Unit)? = null,
+    onOpenMemory: (() -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -717,8 +719,8 @@ fun ChatScreen(
                         onMemory = vm::setMemory,
                         onDesign = vm::setDesign,
                         onOpenSession = onOpenChat,
-                        onOpenAgents = null,
-                        onOpenMemory = null,
+                        onOpenAgents = onOpenAgents,
+                        onOpenMemory = onOpenMemory,
                     ),
                     onClose = { slashSheet = null },
                 )

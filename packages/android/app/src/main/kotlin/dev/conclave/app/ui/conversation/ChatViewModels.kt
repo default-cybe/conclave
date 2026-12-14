@@ -542,7 +542,21 @@ class ChatThreadViewModel(
     fun stop() = action { hub.api { it.abort(sessionId) } }
 
     /** Compact from the chat sheet: older messages become a summary, so the chat has room again. */
-    fun compact() = action { hub.api { it.command(sessionId, "/compact") }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    fun compact(instructions: String = "") = action { hub.api { it.command(sessionId, "/compact $instructions".trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+
+    /** /<skill> args from the "/" menu: the hub loads the skill into this turn (web ChatComposer.tsx). */
+    fun runSkill(line: String) {
+        draft.value = ""
+        action { hub.api { it.command(sessionId, line.trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    }
+
+    /** /rewind: the last exchange goes, on the hub and here (web actions.ts rewindLast). */
+    fun rewindLast() = action {
+        val last = transcript.value.messages.lastOrNull { it.role == Role.USER && it.content.visibleText().isNotBlank() } ?: return@action
+        onSession(hub.api { it.rewind(sessionId, last.seq - 1) })
+        val msgs = hub.api { it.messages(sessionId, limit = TranscriptReducer.PAGE, trim = true) }
+        transcript.value = TranscriptReducer.loaded(Transcript(sessionId), msgs, paged = true)
+    }
     fun pause() = action { hub.api { it.pauseSession(sessionId) } }
     fun resume() = action { hub.api { it.resumeSession(sessionId) } }
 
