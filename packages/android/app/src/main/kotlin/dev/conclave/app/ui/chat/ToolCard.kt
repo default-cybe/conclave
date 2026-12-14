@@ -260,7 +260,7 @@ fun DiffView(lines: List<DiffLine>, path: String? = null, maxLines: Int = 200) {
         Column(Modifier.padding(vertical = 6.dp)) {
             shown.forEachIndexed { i, line ->
                 if (line.kind == DiffLine.Kind.HUNK) {
-                    Text(line.text, style = CodeStyle, color = c.fg3, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                    Text(Diffs.hunkLabel(line.text), style = CodeStyle, color = c.fg3, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
                     return@forEachIndexed
                 }
                 val picked = pick?.contains(i) == true

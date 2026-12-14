@@ -18,6 +18,12 @@ data class DiffLine(val kind: Kind, val text: String, val oldNo: Int? = null, va
 object Diffs {
 
     private val HUNK = Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)""")
+    private val HUNK_TAIL = Regex("""^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(.*)""")
+    // file headers the web drops too (lib/text.ts parseDiff), so they never get a line number
+    private val HEADER = Regex("""^(diff |index |new file|deleted file|similarity|rename |old mode|new mode|Index:|=+$)""")
+
+    /** What a hunk row shows: the text after "@@ -a,b +c,d @@" (a function name, often nothing), as the web; "@@ edit 1 @@" stays. */
+    fun hunkLabel(text: String): String = HUNK_TAIL.find(text)?.groupValues?.get(1)?.trim() ?: text
 
     /**
      * Each line with its place in the old and new file, from the hunk
@@ -50,7 +56,7 @@ object Diffs {
     }.map { line ->
         val kind = when {
             line.startsWith("+++") || line.startsWith("---") -> DiffLine.Kind.META
-            line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") -> DiffLine.Kind.META
+            HEADER.containsMatchIn(line) -> DiffLine.Kind.META
             line.startsWith("@@") -> DiffLine.Kind.HUNK
             line.startsWith("+") -> DiffLine.Kind.ADD
             line.startsWith("-") -> DiffLine.Kind.DEL
