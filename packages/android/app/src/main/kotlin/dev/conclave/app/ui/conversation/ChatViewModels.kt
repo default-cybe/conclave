@@ -396,13 +396,13 @@ class ChatThreadViewModel(
     }
 
     /** Answer an approval at the end of the chat, its own or a subagent's: the hub resolves it where it was asked. */
-    fun resolveApproval(id: String, response: ApprovalResponse) = action {
+    fun resolveApproval(id: String, response: ApprovalResponse) = attempt {
         val taken = hub.resolveApproval(id, response)
         transcript.update { t -> t.copy(approvals = t.approvals.filterNot { it.id == id }) }
         if (!taken) say(EXPIRED)
     }
 
-    fun answer(questionId: String, answers: Map<String, String>) = action {
+    fun answer(questionId: String, answers: Map<String, String>) = attempt {
         val taken = hub.answerQuestion(questionId, answers)
         transcript.update { t -> t.copy(questions = t.questions.filterNot { it.id == questionId }) }
         if (!taken) say(EXPIRED)
