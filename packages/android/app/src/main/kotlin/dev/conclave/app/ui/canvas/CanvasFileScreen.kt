@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -125,6 +126,8 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
     var selected by remember { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
+    var goAsk by remember { mutableIntStateOf(0) }
+    var offScreen by remember { mutableStateOf(false) }
     LaunchedEffect(made) { made?.let { selected = it; vm.made.value = null } }
     fun go(queued: Boolean) {
         when {
@@ -176,6 +179,7 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
                 v == null -> LoadingBox()
                 else -> {
                     val now by rememberNow(if (v.live) 1_000 else 60_000)
+                    val goTarget = remember(v.graph, v.blocks) { CanvasLayout.goTarget(v.graph.nodes.map { n -> n.id to (v.blocks.firstOrNull { it.id == n.id }?.state ?: BlockState.IDLE) }) }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(v.meta, style = ConclaveType.meta, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -184,11 +188,12 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
                             Spacer(Modifier.weight(1f))
                             if (v.editable) Text(CanvasEdit.saveWords(save), style = ConclaveType.meta, color = if (save is CanvasEdit.SaveState.Failed) c.fault else c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (v.library) TextButton(onClick = { vm.duplicateToEdit() }) { Text("Duplicate to edit") }
+                            CanvasLayout.goLabel(goTarget?.second, offScreen)?.let { TextButton(onClick = { goAsk++ }) { Text(it) } }
                         }
                         v.graphError?.let { Text(it, style = CodeStyle, color = c.fault) }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        GraphCanvas(v, positions, selected, onSelect = { selected = it }, onMove = if (v.editable) vm::move else null)
+                        GraphCanvas(v, positions, selected, onSelect = { selected = it }, onMove = if (v.editable) vm::move else null, go = goTarget?.first, goAsk = goAsk, onOffScreen = { offScreen = it })
                         if (v.graph.nodes.isEmpty()) {
                             Text(
                                 if (v.editable) "Tap Nodes to add a block" else "This file has no statements the canvas can show yet.",
@@ -198,7 +203,7 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
                             )
                         }
                         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (v.editable) FloatButton("Nodes") { sheet = "nodes" }
+                            FloatButton("Nodes") { sheet = "nodes" }
                             FloatButton(if (queue.isEmpty()) "Output" else "Output (${queue.size})") { sheet = "output" }
                             if (v.agent) FloatButton("Agent") { vm.openAgent(); sheet = "agent" }
                         }
@@ -224,7 +229,8 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
             val items = if (v.program) specs.groupBy { it.family }.flatMap { (fam, l) -> listOf<Any>(fam) + l } else CanvasEdit.WORKFLOW_INSERTS.map { FlowBlockSpec(it.first, it.second, it.third) }
             for (i in items) {
                 if (i is String) SectionHeader(i)
-                else if (i is FlowBlockSpec) Column(Modifier.fillMaxWidth().clickable { sheet = null; vm.add(i.block) }.heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 8.dp)) {
+                // read only (a library workflow or a run): the blocks are listed, not added
+                else if (i is FlowBlockSpec) Column(Modifier.fillMaxWidth().clickable(enabled = v.editable) { sheet = null; vm.add(i.block) }.heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(i.title.ifBlank { i.block }, style = ConclaveType.rowTitle, color = c.fg)
                     if (i.help.isNotBlank()) Text(i.help, style = ConclaveType.meta, color = c.fg3, maxLines = 2)
                 }
@@ -307,7 +313,16 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
  * selects; on a tablet a long-press drag moves a node (saved to the layout).
  */
 @Composable
-private fun GraphCanvas(v: CanvasView, saved: Map<String, LayoutPos>, selected: String?, onSelect: (String?) -> Unit, onMove: ((String, LayoutPos) -> Unit)?) {
+private fun GraphCanvas(
+    v: CanvasView,
+    saved: Map<String, LayoutPos>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    onMove: ((String, LayoutPos) -> Unit)?,
+    go: String?,
+    goAsk: Int,
+    onOffScreen: (Boolean) -> Unit,
+) {
     val c = Conclave.colors
     val vertical = LocalConfiguration.current.screenWidthDp < 600
     val layout = remember(v.graph, saved, vertical) { CanvasLayout.placed(v.graph, vertical, saved) }
@@ -328,10 +343,27 @@ private fun GraphCanvas(v: CanvasView, saved: Map<String, LayoutPos>, selected: 
             }
             .clickable(indication = null, interactionSource = null) { onSelect(null) },
     ) {
-        // open centred on a phone's column, else at the start of the graph
-        LaunchedEffect(vertical, maxWidth) {
-            if (vertical) pan = Offset(((maxWidth.value - CanvasLayout.NODE_W.toFloat() - 32f) / 2f).coerceAtLeast(8f) * px, 12f * px)
-            else pan = Offset(16f * px, 16f * px)
+        val w = maxWidth.value.toDouble()
+        val h = maxHeight.value.toDouble()
+        fun show(at: CanvasLayout.View) {
+            pan = Offset((at.x * px).toFloat(), (at.y * px).toFloat())
+            scale = at.zoom.toFloat()
+        }
+        // open as the web's canvas: a phone on the running, waiting or failed block with what feeds it above;
+        // a tablet readable with the start on screen. A blank file's first block opens the view again
+        val empty = v.graph.nodes.isEmpty()
+        LaunchedEffect(vertical, w, h, empty) {
+            val focus = CanvasLayout.focusNode(v.graph.nodes.map { it.id to (blocks[it.id]?.state ?: BlockState.IDLE) })?.let { layout.pos[it] }
+            show(if (vertical) CanvasLayout.focusViewport(focus ?: LayoutPos(0.0, 0.0), layout.bounds, w, h) else CanvasLayout.deskViewport(layout.bounds, focus, w, h))
+        }
+        // Go to: whether its block is off screen after every pan or zoom; each press pans there and selects it
+        val goPos = go?.let { layout.pos[it] }
+        val off = goPos != null && !CanvasLayout.onScreen(goPos, CanvasLayout.View(pan.x / px.toDouble(), pan.y / px.toDouble(), scale.toDouble()), w, h)
+        LaunchedEffect(off) { onOffScreen(off) }
+        LaunchedEffect(goAsk) {
+            if (goAsk == 0 || goPos == null || go == null) return@LaunchedEffect
+            show(if (vertical) CanvasLayout.focusViewport(goPos, layout.bounds, w, h) else CanvasLayout.centerOn(goPos, w, h, scale.toDouble()))
+            onSelect(go)
         }
         Box(Modifier.graphicsLayer { translationX = pan.x; translationY = pan.y; scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }) {
             fun at(id: String): LayoutPos? = layout.pos[id]?.let { p -> drag?.takeIf { it.first == id }?.let { LayoutPos(p.x + it.second.x / px / scale, p.y + it.second.y / px / scale) } ?: p }

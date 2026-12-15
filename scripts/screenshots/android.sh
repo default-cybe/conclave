@@ -445,6 +445,15 @@ for t in light dark; do
   # Recent runs sit under the library, below the fold
   adb shell input swipe 600 2400 600 400 300 && sleep 2
   await_text "review-login-fix" 15 tap && await_text "Run of review-login-fix*" 20 && sleep 3 && shot "canvas-run-$t.png"
+  # Canvas editing (#511): New makes a blank program; Nodes lists the blocks; a picked block opens its inspector
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  if await_text Menu 30 && panel Canvas && await_text "Library workflows" 20 && await_text New 10 tap && await_text "Tap Nodes to add a block" 20; then
+    sleep 2 && shot "canvas-program-new-$t.png"
+    await_text Nodes 10 tap && await_text "Read file" 15 && sleep 2 && shot "canvas-nodes-$t.png" || true
+    await_text "Read file" 10 tap && await_text "Read file: *" 20 && sleep 2 && shot "canvas-inspector-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 2 && shot "canvas-program-block-$t.png" || true
+  fi
   # Memory > Map: the tree, the rings, the 3D clusters and timeline, and an item's sheet over the tree and 3D
   open_link "conclave://memory-map?view=tree" && await_text Rings 20 && sleep 2 && shot "memory-map-tree-$t.png"
   open_link "conclave://memory-map?view=rings" && await_text Rings 20 && sleep 2 && shot "memory-map-rings-$t.png"

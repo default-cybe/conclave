@@ -1,5 +1,6 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.BlockState
 import dev.conclave.client.logic.CanvasEdit
 import dev.conclave.client.logic.CanvasLayout
 import dev.conclave.client.model.FlowArg
@@ -119,5 +120,26 @@ class CanvasEditTest {
         val dragged = CanvasLayout.placed(g, vertical = false, saved = mapOf("a" to LayoutPos(5000.0, 0.0)))
         assertTrue(dragged.pos.getValue("a").x < auto.pos.getValue("c").x)
         assertEquals(LayoutPos(16.0, 24.0), CanvasLayout.snap(LayoutPos(13.0, 21.0)))
+    }
+
+    @Test
+    fun opensOnTheLiveBlockAndGoToReachesTheFailedOne() {
+        val s = listOf("a" to BlockState.DONE, "b" to BlockState.FAILED, "c" to BlockState.RUNNING)
+        assertEquals("c", CanvasLayout.focusNode(s))
+        assertEquals("b" to BlockState.FAILED, CanvasLayout.goTarget(s))
+        assertNull(CanvasLayout.goTarget(listOf("a" to BlockState.DONE)))
+        assertEquals("Go to failed block", CanvasLayout.goLabel(BlockState.FAILED, offScreen = true))
+        assertNull(CanvasLayout.goLabel(BlockState.FAILED, offScreen = false))
+        // a tall column: the node at 60% of the pane, clamped so the graph's ends stay on screen
+        val graph = CanvasLayout.Band("", 0.0, 0.0, 280.0, 2000.0)
+        val v = CanvasLayout.focusViewport(LayoutPos(16.0, 1000.0), graph, 400.0, 800.0)
+        assertEquals(60.0, v.x)
+        assertEquals(800.0 * 0.6 - (1000.0 + CanvasLayout.NODE_H / 2), v.y)
+        assertTrue(CanvasLayout.onScreen(LayoutPos(16.0, 1000.0), v, 400.0, 800.0))
+        assertFalse(CanvasLayout.onScreen(LayoutPos(16.0, 0.0), v, 400.0, 800.0))
+        assertEquals(800.0 - 12.0 - 2000.0, CanvasLayout.focusViewport(LayoutPos(16.0, 1900.0), graph, 400.0, 800.0).y)
+        // a short wide graph on a tablet: readable zoom, the start at the left
+        val d = CanvasLayout.deskViewport(CanvasLayout.Band("", 0.0, 0.0, 3000.0, 200.0), null, 1000.0, 700.0)
+        assertEquals(CanvasLayout.View(24.0, 250.0, 1.0), d)
     }
 }

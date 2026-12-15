@@ -211,7 +211,7 @@ fun CanvasListScreen(onOpen: (CanvasFile) -> Unit) {
                         EmptyState(
                             Icons.Outlined.AccountTree,
                             "No programs or workflows yet",
-                            "New makes a blank program. Add its blocks on the web, or ask the agent in a Code session for one.",
+                            "New makes a blank program. Add its blocks with Nodes, or ask the agent for one.",
                         )
                     }
                 }

@@ -121,4 +121,57 @@ object CanvasLayout {
 
     /** A dropped node snaps to an 8-unit grid, as the web's snap. */
     fun snap(p: LayoutPos): LayoutPos = LayoutPos(Math.round(p.x / 8.0) * 8.0, Math.round(p.y / 8.0) * 8.0)
+
+    // Where the canvas opens and the Go to button, as the web's canvas/model.ts
+
+    /** The node the phone opens on: the running one, else one waiting on you, else the first failed one. */
+    fun focusNode(states: List<Pair<String, BlockState>>): String? =
+        listOf(BlockState.RUNNING, BlockState.WAITING, BlockState.FAILED).firstNotNullOfOrNull { w -> states.firstOrNull { it.second == w }?.first }
+
+    /** The block Go to reaches: the first failed one, else the first running one. */
+    fun goTarget(states: List<Pair<String, BlockState>>): Pair<String, BlockState>? =
+        listOf(BlockState.FAILED, BlockState.RUNNING).firstNotNullOfOrNull { w -> states.firstOrNull { it.second == w } }
+
+    /** Go to's words: only when there is a target and it is off screen. */
+    fun goLabel(target: BlockState?, offScreen: Boolean): String? = if (target != null && offScreen) "Go to ${target.word} block" else null
+
+    data class View(val x: Double, val y: Double, val zoom: Double)
+
+    /** Whether any part of the node at [p] shows in a [w] by [h] pane at [v]. */
+    fun onScreen(p: LayoutPos, v: View, w: Double, h: Double): Boolean {
+        val l = p.x * v.zoom + v.x
+        val t = p.y * v.zoom + v.y
+        return l + NODE_W * v.zoom > 0 && l < w && t + NODE_H * v.zoom > 0 && t < h
+    }
+
+    const val READ_ZOOM = 0.55
+
+    /** A tablet's first view: the height's fit (1:1 at most, READ_ZOOM at least), the start at the left, a narrow graph centred. */
+    fun deskViewport(graph: Band, focus: LayoutPos?, w: Double, h: Double, pad: Double = 24.0): View {
+        if (graph.w == 0.0 && graph.h == 0.0) return View(pad, pad, 1.0)
+        val zoom = max(READ_ZOOM, min(1.0, (h - pad * 2) / max(graph.h, 1.0)))
+        val x = if (graph.w * zoom <= w - pad * 2) (w - graph.w * zoom) / 2 - graph.x * zoom else pad - graph.x * zoom
+        val y = when {
+            graph.h * zoom <= h - pad * 2 -> (h - graph.h * zoom) / 2 - graph.y * zoom
+            focus != null -> h / 2 - (focus.y + NODE_H / 2) * zoom
+            else -> pad - graph.y * zoom
+        }
+        return View(x, y, zoom)
+    }
+
+    /** A tablet's Go to: the node in the middle, at least READ_ZOOM. */
+    fun centerOn(node: LayoutPos, w: Double, h: Double, zoom: Double): View {
+        val z = max(READ_ZOOM, zoom)
+        return View(w / 2 - (node.x + NODE_W / 2) * z, h / 2 - (node.y + NODE_H / 2) * z, z)
+    }
+
+    /** The phone's view of [node]: the graph's column centred, the node at about 60% down with what feeds it above. */
+    fun focusViewport(node: LayoutPos, graph: Band, w: Double, h: Double, zoom: Double = 1.0, pad: Double = 12.0): View {
+        val gw = graph.w * zoom
+        val gh = graph.h * zoom
+        val x = if (gw + pad * 2 <= w) (w - gw) / 2 - graph.x * zoom else w / 2 - (node.x + NODE_W / 2) * zoom
+        val y = if (gh + pad * 2 <= h) pad - graph.y * zoom
+        else min(pad - graph.y * zoom, max(h - pad - (graph.y + graph.h) * zoom, h * 0.6 - (node.y + NODE_H / 2) * zoom))
+        return View(x, y, zoom)
+    }
 }
