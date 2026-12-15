@@ -1515,6 +1515,8 @@ export class CliproxyManager {
    * (after a 429 on a call) and `force` (Refresh) read now; a backoff still holds.
    */
   refreshUsage(opts: { force?: boolean; due?: boolean; only?: string } = {}): Promise<void> {
+    // a read running now may have skipped this account or read it before the change: force and due wait for it, then read themselves
+    if (this.usageRun && (opts.force || opts.due)) return this.usageRun.catch(() => undefined).then(() => this.refreshUsage(opts));
     this.usageRun ??= this.doRefreshUsage(opts).finally(() => (this.usageRun = undefined));
     return this.usageRun;
   }
