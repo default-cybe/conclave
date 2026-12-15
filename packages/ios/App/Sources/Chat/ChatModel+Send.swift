@@ -24,7 +24,8 @@ extension ChatModel {
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
-    func send(busy: Bool, dropLost: Bool = false) async {
+    /// [steer]: the words join the running turn at its next step instead of waiting for it to end.
+    func send(busy: Bool, steer: Bool = false, dropLost: Bool = false) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = self.files
         guard !text.isEmpty || !files.isEmpty else { return }
@@ -41,8 +42,9 @@ extension ChatModel {
         let talk = shared && justTalk
         if busy && !talk {
             let id = PendingQueue.newId()
-            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: "queue", at: nowMs()))
-            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: "queue", pendingId: id, attachmentLoss: loss))
+            let when = steer ? "steer" : "queue"
+            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: when, at: nowMs()))
+            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: when, pendingId: id, attachmentLoss: loss))
             transcript = TranscriptReducer.answered(transcript, id, r)
             if r == nil { restore(text, files, "Could not queue the message.") }
             return
@@ -178,6 +180,11 @@ extension ChatModel {
             if let data { out.append(Attachment(mediaType: media.mediaType, data: data, name: name)) }
         }
         return out
+    }
+
+    /// Send on a message Stop held: it runs next (web sendHeld).
+    func sendHeld(_ item: QueuedMessage) async {
+        do { try await client.sendQueued(sessionId, pendingId: item.id) } catch { sendError = error.localizedDescription }
     }
 
     /// Takes a waiting message off; [edit] puts its words back in the composer.

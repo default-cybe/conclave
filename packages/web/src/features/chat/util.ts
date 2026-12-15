@@ -15,6 +15,11 @@ export interface ComposeDetail {
   sessionId: string;
 }
 
+/** The box after an append: the words alone in an empty box, else on a new line (iPad ChatModel.unqueue); no words leave it as it was. */
+export function appendDraft(draft: string, text: string): string {
+  return draft && text ? `${draft}\n${text}` : draft || text;
+}
+
 /**
  * Context the hub adds to a user message for the model only: recalled notes
  * and hook output, in a <system-reminder> text block (core session/transcript.ts).
