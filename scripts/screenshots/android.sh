@@ -162,6 +162,33 @@ await_text() {
   return 1
 }
 
+# the mode picker ("What to start: Chat", web ModeSwitch on a phone): open it and pick the mode $1
+pick() {
+  await_text "What to start*" 10 tap && sleep 1 && await_text "$1" 10 tap
+}
+
+# open the side panel and pick the mode $1 in its picker, then close the panel
+panel_pick() {
+  local ok=0
+  await_text Menu 15 tap && sleep 2 && pick "$1" || ok=1
+  sleep 1
+  close_panel
+  return $ok
+}
+
+# the account menu (web AccountMenu.tsx): the account row at the panel's foot (the demo owner is Sam), then its item $1
+account() {
+  await_text Menu 15 tap && sleep 2 && await_text Sam 10 tap && sleep 1 && await_text "$1" 10 tap
+}
+
+# a long press on the text $1 (a panel row's menu)
+long_press() {
+  local xy
+  dump && xy=$(find_text "$1") || { echo "android: \"$1\" is not on screen" >&2; return 1; }
+  # shellcheck disable=SC2086
+  adb shell input swipe $xy $xy 900
+}
+
 # open the side panel with the Menu button and tap the row $1 in it
 panel() {
   local ok=0
@@ -275,11 +302,21 @@ for t in light dark; do
   await_text "2 need you" 30
   shot "home-$t.png"
   await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
-  # the panel's mode switch is Chat, Assistant, Code (no Chats row any more)
+  # the account row's menu; Back closes it and leaves the panel open (#485)
+  { await_text Sam 10 tap && await_text "Log out" 10 && sleep 1 && shot "account-menu-$t.png"; } || true
+  dump && find_text "Log out" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+  # the mode picker, then Code's groups with "+" and a row's long-press menu, then Security's hunts (#485)
+  { pick Code && sleep 1 && await_text "What to start: Code" 10 && sleep 2 && shot "panel-code-$t.png"; } || true
+  { long_press "Fix login redirect" && await_text Archive 10 && sleep 1 && shot "row-menu-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2; } || true
+  { pick Security && sleep 1 && await_text "What to start: Security" 10 && sleep 2 && shot "panel-security-$t.png"; } || true
+  # a group's "+": Home in Security, starting in that group's folder; then the panel again
+  { await_text "New session in *" 10 tap && sleep 3 && shot "group-plus-$t.png" && await_text Menu 15 tap && sleep 2; } || true
+  # the panel's mode picker: Chat, Assistant, Code, Security, Canvas
+  await_text "What to start*" 10 tap && sleep 1 && await_text Canvas 10 && shot "mode-picker-$t.png"
   await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
-  panel Code && sleep 3 && shot "code-$t.png"
+  panel_pick Code && sleep 3 && shot "code-$t.png"
   # the Inbox is the top bar's button ("Inbox, 8 waiting"), not a panel row
   await_text "Inbox, *" 15 tap && sleep 3 && shot "inbox-$t.png"
   # Search: the command palette, empty (Recent and Actions), then with words typed; Cancel closes it
@@ -289,8 +326,8 @@ for t in light dark; do
     await_text Cancel 5 tap || adb shell input keyevent KEYCODE_BACK
     sleep 2
   fi
-  # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
-  panel Sam && sleep 3 && shot "settings-$t.png"
+  # Settings opens from the account menu at the panel's foot, not from a panel row
+  account Settings && sleep 3 && shot "settings-$t.png"
   # Settings' Devices, Your account, People, Defaults and Meetings; each page, then Back to Settings
   for page in Devices "Your account" People Defaults Meetings; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
@@ -330,8 +367,22 @@ for t in light dark; do
   # Workflows > Run a workflow: the launch form with Device, Folder and Budget (#509). A fresh Settings, scrolled to the top
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
-  { await_text Menu 30 && panel Sam && await_text Workflows 15 tap && await_text "Run a workflow" 20 tap \
+  { await_text Menu 30 && account Settings && await_text Workflows 15 tap && await_text "Run a workflow" 20 tap \
     && await_text review-changes 20 tap && await_text Device 15 && sleep 2 && shot "workflow-launch-$t.png"; } || true
+  # the account menu's Report a problem: Settings > Logs (#485). A fresh start, so the top bar has Menu
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  { await_text Menu 30 && account "Report a problem" && await_text "Download logs" 20 && sleep 2 && shot "logs-$t.png"; } || true
+  # All conversations at the panel's end, then List options and Pinned only with its note and Reset (#485)
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  if await_text Menu 30 tap && sleep 2 && scroll_tap "All conversations" && await_text "List options" 20; then
+    sleep 2 && shot "all-$t.png"
+    { await_text "List options" 5 tap && await_text "Pinned only" 10 && sleep 1 && shot "all-options-$t.png" \
+      && await_text "Pinned only" 5 tap && await_text Reset 10 && sleep 1 && shot "all-pinned-$t.png"; } || true
+    # the options are kept on the phone: back to the default view
+    await_text Reset 5 tap || true
+  fi
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
@@ -441,7 +492,11 @@ for t in light dark; do
   # Canvas: the files, then the demo's run as block cards. A fresh start, so the top bar has Menu, not Back
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
-  await_text Menu 30 && panel Canvas && await_text "Library workflows" 20 && sleep 2 && shot "canvas-list-$t.png"
+  await_text Menu 30 && panel_pick Canvas && await_text "Library workflows" 20 && sleep 2 && shot "canvas-list-$t.png"
+  # the panel over Canvas lists its programs and workflows (#485)
+  { await_text Menu 15 tap && await_text "All of Canvas" 10 && sleep 1 && shot "panel-canvas-$t.png"; } || true
+  close_panel
+  dump && find_text "All of Canvas" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
   # Recent runs sit under the library, below the fold
   adb shell input swipe 600 2400 600 400 300 && sleep 2
   await_text "review-login-fix" 15 tap && await_text "Run of review-login-fix*" 20 && sleep 3 && shot "canvas-run-$t.png"
@@ -458,12 +513,12 @@ for t in light dark; do
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
   # Routines and Tasks are panel rows of the Assistant tab only; the Assistant tap may close the panel
-  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && { await_text Routines 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Routines 10 tap; }; } && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && pick Assistant && sleep 2 && { await_text Routines 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Routines 10 tap; }; } && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
   await_text "PR check" 10 tap && sleep 3 && shot "routine-editor-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
-  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && { await_text Tasks 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Tasks 10 tap; }; } && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && pick Assistant && sleep 2 && { await_text Tasks 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Tasks 10 tap; }; } && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
   await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
   # a meeting tomorrow: Start now, the prep and "Also include chats" below the fold
@@ -474,7 +529,7 @@ for t in light dark; do
   fi
   # back to the Chat tab, so the shots after this one see the panel as before
   adb shell input keyevent KEYCODE_BACK && sleep 2
-  await_text Menu 15 tap && sleep 2 && await_text Chat 10 tap || true
+  await_text Menu 15 tap && sleep 2 && pick Chat || true
   close_panel
 done
 
@@ -493,7 +548,7 @@ for t in light dark; do
   sleep 4
   shot "home-empty-$t.png"
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
-  await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
+  pick Code && sleep 3 && shot "home-code-$t.png" || true
   # the Code place sheet from "+" (#506): Search folders…, then Browse… with Show hidden and New folder
   # with a repository picked, the first "A folder" tap only drops it and a second opens the sheet
   if await_text "Add files and more" 10 tap && await_text "A folder" 10 tap && sleep 2 \
@@ -510,8 +565,22 @@ for t in light dark; do
     && scroll_tap "#7 Sessions time out*" && sleep 2 && shot "code-issue-$t.png"; } || true
   adb shell input keyevent KEYCODE_BACK && sleep 1
   dump && find_text "Add a note for #7" >/dev/null && shot "code-issue-composer-$t.png" || true
-  await_text Chat 10 tap || true
+  pick Chat || true
   if [ -n "$repo" ]; then open_link "conclave://session/$repo" && await_text "Fix failing checks" 20 && sleep 2 && shot "repo-fix-checks-$t.png" || true; fi
+done
+
+# a tablet (#485): 900dp wide, so the panel always shows. Canvas lists its files in it; the fold button
+# leaves a strip of icons, and the strip's button opens the panel again (the fold is kept on the device)
+for t in light dark; do
+  theme "$t"
+  adb shell wm density $((1440 * 160 / 900)) && sleep 3
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  { await_text "Fold the side panel" 30 && sleep 3 && shot "tablet-panel-$t.png"; } || true
+  { await_text "Canvas.*" 10 tap && await_text "All of Canvas" 20 && sleep 2 && shot "tablet-canvas-$t.png" && await_text "Chat.*" 10 tap && sleep 2; } || true
+  { await_text "Fold the side panel" 10 tap && await_text "Open the side panel" 10 && sleep 2 && shot "tablet-folded-$t.png"; } || true
+  await_text "Open the side panel" 5 tap || true
+  adb shell wm density reset && sleep 3
 done
 theme light
 ls -l "$out"

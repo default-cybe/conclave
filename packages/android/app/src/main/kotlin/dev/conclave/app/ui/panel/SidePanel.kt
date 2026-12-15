@@ -252,8 +252,11 @@ fun SidePanel(
             // Canvas is in the switch but is a page, not a StartMode: sharing into the app offers only the modes that start a conversation.
             // Security and Canvas turned off in Settings (Modes) leave the switch, unless in use; More modes opens Settings
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ModeSwitch(mode, onChange = onMode, modifier = Modifier.weight(1f).padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes)
+                // a tablet's panel (it has the fold button) shows the icon row, as the web sidebar; a phone's the picker
+                val tablet = onFold != null
+                ModeSwitch(mode, onChange = onMode, modifier = (if (tablet) Modifier else Modifier.weight(1f)).padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes, compact = tablet)
                 if (onFold != null) {
+                    Spacer(Modifier.weight(1f))
                     IconButton(onClick = onFold, modifier = Modifier.padding(top = 12.dp)) {
                         Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Fold the side panel", tint = c.fg2)
                     }
