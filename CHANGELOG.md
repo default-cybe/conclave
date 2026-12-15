@@ -7,6 +7,24 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+
+## [0.4.142] - 2026-12-15
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
+
+## [0.4.141] - 2026-12-15
+
+### Added
+
+- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
+
 ## [0.4.140] - 2026-12-15
 
 ### Added

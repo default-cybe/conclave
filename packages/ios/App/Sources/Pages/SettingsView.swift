@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage("reduceMotion") private var legacyReduce = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @AppStorage(Speed.settingKey) private var showSpeed = true
+    @AppStorage(Diagrams.settingKey) private var diagrams = true
     @AppStorage("textSize") private var textSize = "default"
     @AppStorage("density") private var density = "comfortable"
     @AppStorage("logos") private var logos = "brand"
@@ -119,6 +120,10 @@ struct SettingsView: View {
                 CardRow(label: "Show generation speed", detail: "Tokens per second while a reply streams, and the exact figure under a finished reply.") {
                     Toggle("Show generation speed", isOn: $showSpeed).labelsHidden().tint(Tone.signal)
                         .accessibilityIdentifier("setting-speed")
+                }
+                CardRow(label: "Draw diagrams in chat", detail: "Mermaid diagrams and SVG pictures in a reply draw as pictures. Off shows their code.") {
+                    Toggle("Draw diagrams in chat", isOn: $diagrams).labelsHidden().tint(Tone.signal)
+                        .accessibilityIdentifier("setting-diagrams")
                 }
                 AppearanceRows(textSize: $textSize, density: $density, logos: $logos)
             }

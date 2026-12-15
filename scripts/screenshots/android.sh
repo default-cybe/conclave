@@ -413,6 +413,15 @@ for t in light dark; do
   await_text /fork 10
   shot "slash-chat-$t.png"
   adb shell input keyevent KEYCODE_DEL && adb shell input keyevent KEYCODE_BACK && sleep 1
+  # diagrams in chat (Diagram.kt): the chat opens at its end, the broken block as code with its quiet line under
+  # the sequence diagram; then up to the flowchart. Mermaid draws one block at a time, so the line shows last
+  diagrams=$(field sessions.diagrams)
+  if [ -n "$diagrams" ]; then
+    adb logcat -c 2>/dev/null || true
+    open_link "conclave://chat/$diagrams" && await_text "Could not draw this diagram" 150 && sleep 3 && shot "diagrams-$t.png" || true
+    adb logcat -d -s Diagram:* > "$out/diagram-log-$t.txt" 2>/dev/null || true
+    adb shell input swipe 600 900 600 2000 300 && sleep 2 && shot "diagrams-top-$t.png" || true
+  fi
   # Riley joins the chat (a shared chat): Just talk on, then off again, and Riley leaves (#469)
   riley=$(curl -fsS -H "authorization: Bearer $token" "$hub/api/people" | python3 -c 'import json,sys; print(next((p["id"] for p in json.load(sys.stdin) if p["name"] == "riley"), ""))' || true)
   if [ -n "$riley" ] && curl -fsS -X POST -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"party\":\"account:$riley\"}" "$hub/api/sessions/$chat/participants" >/dev/null; then
@@ -462,7 +471,8 @@ for t in light dark; do
     sleep 2 && shot "extensions-$t.png"
     await_text Overview 10 tap && await_text Loaded 20 && sleep 2 && shot "extensions-overview-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
-    await_text Skills 10 tap && await_text Learned 20 && sleep 2 && shot "extensions-skills-$t.png" || true
+    # Learned sits below the fold under the demo skills, so wait for one of those
+    await_text Skills 10 tap && await_text release-notes 20 && sleep 2 && shot "extensions-skills-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
     await_text Commands 10 tap && sleep 3 && shot "extensions-commands-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1

@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/text';
 import { CodeBlock } from '@/components/ui/Code';
 import { InkReveal } from '@/components/motion/InkReveal';
+import { useUi } from '@/store/ui';
+import { Diagram, diagramKind } from '@/features/conversation/Diagram';
 
 /** A markdown image from a model shows as a link: loading it would send its URL, and whatever an injected prompt put in it, to that host. */
 export function ImageLink({ src, alt }: { src?: string | Blob; alt?: string }) {
@@ -32,6 +34,7 @@ const components: Components = {
   pre: ({ children }) => <>{children}</>,
   code: ({ className, children, node, ...rest }) => {
     const source = useContext(Source);
+    const draw = useUi((s) => s.diagrams);
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const closed = source === null || start === undefined || end === undefined || isCodeFenceClosed(source.slice(start, end));
@@ -40,7 +43,10 @@ const components: Components = {
     const isBlock = Boolean(m) || text.includes('\n');
     if (!isBlock) return <code {...rest}>{children}</code>;
     const lang = m?.[1]?.toLowerCase();
-    return <CodeBlock code={text.replace(/\n$/, '')} lang={lang} closed={closed} title={lang ? undefined : 'text'} className="my-3" />;
+    const code = text.replace(/\n$/, '');
+    const block = <CodeBlock code={code} lang={lang} closed={closed} title={lang ? undefined : 'text'} className="my-3" />;
+    const kind = diagramKind(lang, code);
+    return kind && closed && draw ? <Diagram kind={kind} source={code} code={block} /> : block;
   },
   a: ({ href, children }) => (
     <a href={href} target="_blank" rel="noreferrer noopener">

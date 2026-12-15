@@ -57,7 +57,8 @@ struct PreviewSheet: View {
 }
 
 /// The page itself. Built again when scripts change (the setting is fixed per web view).
-private struct SandboxPage: UIViewRepresentable {
+/// A diagram in a reply shows in one too, scripts off (DiagramView).
+struct SandboxPage: UIViewRepresentable {
     let html: String
     let scripts: Bool
 

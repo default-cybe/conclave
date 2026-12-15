@@ -12,6 +12,8 @@ import { useCopy } from '@/lib/hooks';
 import { highlight } from '@/lib/highlight';
 import { Swap } from '@/components/motion';
 import { ImageLink, isCodeFenceClosed, useThrottledText } from '@/features/chat/Markdown';
+import { useUi } from '@/store/ui';
+import { Diagram, diagramKind } from './Diagram';
 import { openPreview, useChatUi } from './state';
 import './chat.css';
 
@@ -20,9 +22,7 @@ type PreviewLang = 'html' | 'svg';
 /** html and svg blocks preview; an xml block previews when its first element is <svg>. */
 export function previewLang(lang: string | undefined, code: string): PreviewLang | undefined {
   if (lang === 'html' || lang === 'htm') return 'html';
-  if (lang === 'svg') return 'svg';
-  if (lang === 'xml' && /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(code)) return 'svg';
-  return undefined;
+  return diagramKind(lang, code) === 'svg' ? 'svg' : undefined;
 }
 
 const LANG_WORD: Record<string, string> = { sh: 'sh', bash: 'bash', zsh: 'zsh', ts: 'ts', tsx: 'tsx', js: 'js', py: 'python', python: 'python', html: 'html', svg: 'svg', css: 'css', json: 'json', http: 'http', caddyfile: 'caddyfile', yaml: 'yaml', yml: 'yaml', toml: 'toml', sql: 'sql', go: 'go', rust: 'rust', rs: 'rust' };
@@ -68,6 +68,7 @@ const Source = createContext<{ text: string; id: string; streaming?: boolean }>(
 
 function BlockCode({ className, children, node }: { className?: string; children?: ReactNode; node?: { position?: { start: { offset?: number }; end: { offset?: number } } } }) {
   const src = useContext(Source);
+  const draw = useUi((s) => s.diagrams);
   const m = /language-([\w+-]+)/.exec(className ?? '');
   const text = String(children ?? '');
   const isBlock = Boolean(m) || text.includes('\n');
@@ -78,7 +79,11 @@ function BlockCode({ className, children, node }: { className?: string; children
   const raw = start !== undefined && end !== undefined ? src.text.slice(start, end).trimEnd() : '';
   // while streaming, an open fence runs to the end of the text; the block is closed once its last line is a fence
   const closed = isCodeFenceClosed(raw);
-  return <ChatCode code={text.replace(/\n$/, '')} lang={lang} closed={closed} streaming={src.streaming} previewKey={`${src.id}:${start ?? 0}`} />;
+  const code = text.replace(/\n$/, '');
+  const block = <ChatCode code={code} lang={lang} closed={closed} streaming={src.streaming} previewKey={`${src.id}:${start ?? 0}`} />;
+  const kind = diagramKind(lang, code);
+  // a fence still streaming shows its code: half a diagram does not parse
+  return kind && closed && draw ? <Diagram kind={kind} source={code} code={block} /> : block;
 }
 
 const components: Components = {
