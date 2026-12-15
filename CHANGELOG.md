@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Android Canvas edits programs and your own workflows as the web does: the free graph canvas (pan, pinch, drag on a tablet), Nodes to add blocks, an inspector to set inputs, wires, names, labels, models and prompts, Duplicate, Remove, Undo and Redo, file rename, and Duplicate to edit for library workflows. A failed node has Re-run and Ask the agent, and an Agent sheet sends the file to a Code session (#511).
+
 ## [0.4.141] - 2026-12-15
 
 ### Added

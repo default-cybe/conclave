@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 // Canvas mode DTOs (docs/design/CANVAS-MODE.md): the parts of
-// packages/core/src/client/graph.ts and flows.ts the phone reads. Only what
-// the read-only canvas shows; unknown keys are ignored.
+// packages/core/src/client/graph.ts and flows.ts the phone reads and edits.
+// Unknown keys are ignored.
 
 @Serializable
 data class GraphSpan(val start: Int = 0, val end: Int = 0)
@@ -15,9 +15,26 @@ data class GraphSpan(val start: Int = 0, val end: Int = 0)
 @Serializable
 data class GraphInnerCall(val name: String = "", val line: Int = 0, val label: String? = null)
 
-/** A literal option of an agent node; only the label is read here. */
+/** A literal option of an agent node, or one string part of its prompt. */
 @Serializable
 data class GraphLiteral(val value: JsonElement? = null)
+
+/** One input of a flow block: a literal setting, a wire ([ref], [field]), or [locked] (computed, not editable here). */
+@Serializable
+data class FlowArg(
+    val value: JsonElement? = null,
+    val ref: String? = null,
+    val field: String? = null,
+    val locked: String? = null,
+)
+
+/** A wire: the name [from] declares, read by [to]. */
+@Serializable
+data class GraphEdge(val from: String, val to: String, val name: String = "")
+
+/** Where the owner dragged a node (the layout side file), in canvas units. */
+@Serializable
+data class LayoutPos(val x: Double = 0.0, val y: Double = 0.0)
 
 @Serializable
 data class GraphNode(
@@ -35,6 +52,16 @@ data class GraphNode(
     val opts: Map<String, GraphLiteral>? = null,
     /** Flow block: the catalog entry, e.g. fetchUrl. */
     val block: String? = null,
+    /** Names the statement declares, the sources of its wires. */
+    val declares: List<String> = emptyList(),
+    /** Flow block: its inputs by name. */
+    val args: Map<String, FlowArg>? = null,
+    /** Agent: the string literals of the prompt. */
+    val promptParts: List<GraphLiteral>? = null,
+    /** Why the prompt cannot be edited, when it cannot. */
+    val promptLocked: String? = null,
+    /** The statement's exact text. */
+    val source: String = "",
 )
 
 @Serializable
@@ -42,6 +69,7 @@ data class WorkflowGraph(
     val name: String = "",
     val phases: List<String> = emptyList(),
     val nodes: List<GraphNode> = emptyList(),
+    val edges: List<GraphEdge> = emptyList(),
     /** A program that does not parse says why. */
     val error: String? = null,
 )
@@ -50,11 +78,56 @@ data class WorkflowGraph(
 @Serializable
 data class WorkflowGraphView(
     val graph: WorkflowGraph = WorkflowGraph(),
+    /** sha256 of the script: the baseSha of an edit. */
+    val sha: String = "",
     val source: WorkflowSource = WorkflowSource.USER,
     val editable: Boolean = false,
     val readOnly: String? = null,
     val stale: List<String> = emptyList(),
     val workflowId: String? = null,
+    val layout: Map<String, LayoutPos>? = null,
+)
+
+/** POST /api/workflows/:id/graph/(edit|insert|remove|restore). */
+@Serializable
+data class GraphEditResult(
+    val sha: String = "",
+    val diff: String = "",
+    val view: WorkflowGraphView = WorkflowGraphView(),
+    /** insert: the new node's id. */
+    val nodeId: String? = null,
+)
+
+/** One input of a block kind: its widget (text, number, toggle, combo) and the default a new block gets. */
+@Serializable
+data class FlowInputSpec(
+    val name: String,
+    val widget: String = "text",
+    val default: JsonElement? = null,
+    val options: List<String>? = null,
+    val help: String? = null,
+)
+
+/** A block kind of the catalog (GET /api/graph/nodes?use=program). */
+@Serializable
+data class FlowBlockSpec(
+    val block: String,
+    val title: String = "",
+    val help: String = "",
+    val family: String = "",
+    val inputs: List<FlowInputSpec> = emptyList(),
+    val output: Boolean = true,
+    val ownerOnly: Boolean? = null,
+)
+
+/** POST /api/sessions/:id/flows/:name/graph/(op|restore). */
+@Serializable
+data class FlowEditResult(
+    val sha: String = "",
+    val diff: String = "",
+    val view: FlowView = FlowView(),
+    /** insert: the new node's id; rename: the block's new id. */
+    val nodeId: String? = null,
 )
 
 /** The last value or error a program block had in a run. */
@@ -97,6 +170,8 @@ data class FlowView(
     val name: String = "",
     val path: String = "",
     val graph: WorkflowGraph = WorkflowGraph(),
+    val sha: String = "",
+    val layout: Map<String, LayoutPos>? = null,
     val lastRun: FlowRunView? = null,
 )
 
