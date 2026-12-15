@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { firstUserText, startTestEngine, toolResults, type RequestBody, type TestEngine } from './harness';
 import { noHarnesses, runScript } from '../workflows/helpers';
 import type { Session } from '../../src/types';
+import { resumeParkedSubagent } from '../../src/engine/subagent';
 
 let t: TestEngine | undefined;
 afterEach(async () => {
@@ -86,7 +87,7 @@ describe('an agent whose model the provider cannot serve', () => {
     expect(wf.model).toBe('gone/claude-opus-5-5');
   });
 
-  test('a workflow agent whose model the provider cannot serve falls back to the session model', async () => {
+  test('a workflow agent on a named provider/model the provider cannot serve fails, never moves to the session model', async () => {
     t = await startTestEngine({
       script: [[{ text: 'unused' }]],
       extraProviders: { gone: ['claude-fable-5-1'] },
@@ -98,10 +99,51 @@ describe('an agent whose model the provider cannot serve', () => {
     });
     noHarnesses(t.engine);
     const run = await runScript(t, `export const meta = { name: 'dead', description: 'x' }\nreturn await agent('WF-JOB', { model: 'gone/claude-fable-5-1' })`);
-    expect(run.status).toBe('done');
-    expect(run.result).toBe('fell back');
+    expect(run.result).not.toBe('fell back');
     const wf = t.engine.listSessions({}).find((c) => c.tags?.includes('workflow'))!;
-    expect(wf.model).toBe('mock/claude-sonnet-5-5');
+    expect(wf.model).toBe('gone/claude-fable-5-1');
+    expect(wf.meta?.pinnedModel).toBe(true);
+  });
+
+  test('a Task child on a named cliproxy/gpt model that errors stays on it and fails clearly, never moves to an anthropic model', async () => {
+    t = await startTestEngine({
+      script: [[{ tool: 'Task', input: { description: 'child job', prompt: 'CHILD-JOB: check it', subagent_type: 'general-purpose', model: 'cliproxy/gpt-5.5' } }], [{ text: 'done' }]],
+      extraProviders: { cliproxy: ['gpt-5.5'] },
+      route: (body, _text, provider) => (!isChild(body) ? undefined : provider === 'cliproxy' ? { status: 404, type: 'not_found_error', error: 'model: gpt-5.5' } : [{ text: 'ran on anthropic' }]),
+    });
+    const s = await t.engine.createSession({ cwd: t.cwd, agent: 'general-purpose', permissionMode: 'bypass' });
+    await t.run(s.id, 'go');
+    const child = t.engine.listSessions({ parentId: s.id })[0];
+    expect(child.model).toBe('cliproxy/gpt-5.5');
+    expect(child.meta?.pinnedModel).toBe(true);
+    const res = toolResults(t.engine, s.id).find((r) => r.name === 'Task')!;
+    expect(res.content).not.toContain('ran on anthropic');
+    expect(res.content).toContain('was named for this job, so it did not move to another model');
+    expect(t.requests.filter((r, i) => isChild(JSON.parse(r)) && t!.requestProviders[i] !== 'cliproxy')).toHaveLength(0);
+  });
+
+  test('a Task child on a named cliproxy/gpt model at its usage limit waits for the reset and resumes on the same model', async () => {
+    let limited = true;
+    t = await startTestEngine({
+      script: [[{ tool: 'Task', input: { description: 'child job', prompt: 'CHILD-JOB: check it', subagent_type: 'general-purpose', model: 'cliproxy/gpt-5.5' } }], [{ text: 'done' }]],
+      extraProviders: { cliproxy: ['gpt-5.5'] },
+      // a usage fallback to another family, and the adaptive kill switch: before the fix the child took it
+      overrides: { limits: { autoResume: true, fallbacks: { 'cliproxy/gpt-5.5': ['mock/claude-opus-5-5'] } }, workflows: { adaptive: false } } as never,
+      route: (body, _text, provider) => (!isChild(body) ? undefined : provider === 'cliproxy' ? (limited ? { status: 429, type: 'usage_limit_reached', error: 'The usage limit has been reached. Try again in 2 hours.' } : [{ text: 'GPT-DONE' }]) : [{ text: 'ran on anthropic' }]),
+    });
+    const s = await t.engine.createSession({ cwd: t.cwd, agent: 'general-purpose', permissionMode: 'bypass' });
+    await t.run(s.id, 'go');
+    const child = t.engine.listSessions({ parentId: s.id })[0];
+    expect(child.model).toBe('cliproxy/gpt-5.5');
+    expect(child.status).toBe('waiting_reset');
+    expect((child.meta?.background as { waitingReset?: boolean }).waitingReset).toBe(true);
+    // the reset: it runs on, still on gpt, and reports to the parent
+    limited = false;
+    await resumeParkedSubagent(t.engine, child);
+    expect(t.engine.getSession(child.id)!.model).toBe('cliproxy/gpt-5.5');
+    expect(t.engine.getMessages(child.id).some((m) => m.role === 'assistant' && JSON.stringify(m.content).includes('GPT-DONE'))).toBe(true);
+    expect((t.engine.getSession(child.id)!.meta?.background as { state?: string }).state).toBe('completed');
+    expect(t.requests.filter((r, i) => isChild(JSON.parse(r)) && t!.requestProviders[i] !== 'cliproxy')).toHaveLength(0);
   });
 
   test('any other error still fails the call', async () => {

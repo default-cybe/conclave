@@ -1069,7 +1069,8 @@ export class SessionRunner {
     // a member's session walks the member's own list (session/member-fallbacks.ts), never the owner's
     const plan = refusalPlanFor(engine, this.session.accountId, engine.agentFor(this.session));
     // "Try the next model" on a reply a marked plan or a list entry refused starts after that step
-    const walk = plan && (plan.auto || opts.refusal) ? new RefusalWalk(engine, this.session, plan, refusalStepOf(opts.refusal?.reply)) : undefined;
+    // a child on a model the owner named (meta.pinnedModel) never walks to another model on its own
+    const walk = plan && ((plan.auto && this.session.meta?.pinnedModel !== true) || opts.refusal) ? new RefusalWalk(engine, this.session, plan, refusalStepOf(opts.refusal?.reply)) : undefined;
     /** The notice of the step running now ("X declined. Trying Y."): it becomes "X declined. Answered by Y." */
     let stepNotice: { id: string; from?: string; meta: Record<string, unknown> } | undefined;
     /** The last refused reply, dropped while the next entry runs: it stands again when no entry can answer. */

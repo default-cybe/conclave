@@ -374,7 +374,8 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   // the call named): only another plan for the same model (above), else it parks. workflows.adaptive false keeps 0.4.116's
   // behaviour exactly: the usage fallback list applies to every model, pinned or not
   const source = session?.meta?.modelSource as ModelSource | undefined;
-  const pinned = adaptiveOn(engine.config.get()) && !!session && (!!modelPin(engine, session) || !!session.meta?.pinnedModel || source === 'explicit' || source === 'pin');
+  // a model the owner named (meta.pinnedModel: a Delegate or a Task or workflow call that named a provider/model) waits even then
+  const pinned = !!session && (session.meta?.pinnedModel === true || (adaptiveOn(engine.config.get()) && (!!modelPin(engine, session) || source === 'explicit' || source === 'pin')));
   // a tier agent at its usage limit: the same tier in another family, back after the reset (switchBackModel reads limitFallback)
   const parent = session?.parentId ? engine.repos.sessions.get(session.parentId) : undefined;
   const tier = tierOf(typeof session?.meta?.askedModel === 'string' ? session.meta.askedModel : undefined);
