@@ -175,7 +175,7 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                 ToggleRow("Past session summaries", "Recall may bring back what earlier sessions did.", flag("recallEpisodes", false)) { setFlag("recallEpisodes", it) }
                 ToggleRow("Save what sessions learn", "After a turn, new facts about you are saved as notes.", flag("autoExtract", true)) { setFlag("autoExtract", it) }
             }
-            if (!memoryOnly && isOwner) Note("Hidden models, plan fallback lists and the prompt cache are in the web app: Settings, Defaults.")
+            if (!memoryOnly && isOwner) Note("Hidden models and the prompt cache are in the web app: Settings, Defaults. The fallback lists are in Settings.")
         }
     }
 

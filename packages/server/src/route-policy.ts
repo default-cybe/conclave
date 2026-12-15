@@ -522,6 +522,9 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'DELETE /api/subscriptions/accounts/:name': 'self',
   'POST /api/subscriptions/accounts/:name/refresh': 'self',
   'GET /api/accounts': 'self',
+  // a member sees their own plans; the hub's keys, CLIProxyAPI and alerts are the owner's only
+  'GET /api/accounts/overview': 'self',
+  'POST /api/accounts/health': 'admin',
   'POST /api/accounts/refresh': 'self',
   'PUT /api/accounts/order': 'self',
   'PATCH /api/accounts/:id': 'self',

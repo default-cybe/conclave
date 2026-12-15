@@ -89,8 +89,14 @@ public struct LimitWindow: Sendable, Hashable, Codable {
     public var remaining: Double?
     public var limit: Double?
     public var resetsAt: Int64?
+    /// session, weekly, monthly, rate, budget or extra; nil: read from the name (Limits.windowKind).
+    public var kind: String?
+    /// How long the window is, for the pace (Limits.windowPace).
+    public var windowMs: Int64?
 
-    public init(name: String = "", usedPercent: Double? = nil, remaining: Double? = nil, limit: Double? = nil, resetsAt: Int64? = nil) {
+    public init(name: String = "", usedPercent: Double? = nil, remaining: Double? = nil, limit: Double? = nil, resetsAt: Int64? = nil, kind: String? = nil, windowMs: Int64? = nil) {
+        self.kind = kind
+        self.windowMs = windowMs
         self.name = name
         self.usedPercent = usedPercent
         self.remaining = remaining
@@ -105,6 +111,8 @@ public struct LimitWindow: Sendable, Hashable, Codable {
         remaining = try? c.opt(.remaining)
         limit = try? c.opt(.limit)
         resetsAt = try? c.opt(.resetsAt)
+        kind = try? c.opt(.kind)
+        windowMs = try? c.opt(.windowMs)
     }
 }
 
@@ -202,6 +210,9 @@ public struct UsageSummary: Sendable, Hashable, Codable {
     /// By source (api, chat, gateway, starter, claude-code...) and by purpose (turn, jury, title...).
     public var bySource: [UsageBucket] = []
     public var byPurpose: [UsageBucket] = []
+    /// Today's hours ("2026-12-14 07:00" keys) and the devices calls ran from; nil from hubs before them.
+    public var byHour: [UsageBucket]?
+    public var byDevice: [UsageBucket]?
     /// Fraction of input tokens served from cache.
     public var cacheHitRate: Double = 0
     public var cacheSavingsUsd: Double = 0
@@ -227,6 +238,8 @@ public struct UsageSummary: Sendable, Hashable, Codable {
         byAccount = (try? c.or(.byAccount, [UsageBucket]())) ?? []
         bySource = (try? c.or(.bySource, [UsageBucket]())) ?? []
         byPurpose = (try? c.or(.byPurpose, [UsageBucket]())) ?? []
+        byHour = try? c.opt(.byHour)
+        byDevice = try? c.opt(.byDevice)
         cacheHitRate = (try? c.or(.cacheHitRate, 0.0)) ?? 0
         cacheSavingsUsd = (try? c.or(.cacheSavingsUsd, 0.0)) ?? 0
         savedUsd = try? c.opt(.savedUsd)

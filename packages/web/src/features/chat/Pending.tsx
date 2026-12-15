@@ -13,12 +13,13 @@ import { useRef } from 'react';
 import { X } from 'lucide-react';
 import type { QueuedMessage, Session } from '@conclave/core/types';
 import type { Attachment } from '@conclave/core/client';
-import { dismissBtw, pendingPreview, removeQueued, sendHeld, useHub } from '@/store/store';
+import { dismissBtw, pendingPreview, removeQueued, sendHeld, toast, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { hhmm } from '@/lib/format';
 import { BUBBLE, BubbleText } from '@/components/ui/Bubble';
 import { ActionText, LogRow } from './Log';
 import { Markdown } from './Markdown';
+import { putBack } from '@/features/conversation/state';
 
 /** The label a waiting message wears. */
 export function pendingWord(item: Pick<QueuedMessage, 'whenBusy' | 'held'>): string {
@@ -32,6 +33,34 @@ export function SendHeld({ sessionId, item, className }: { sessionId: string; it
   return (
     <button type="button" onClick={() => void sendHeld(sessionId, item.id)} className={cn('tap text-[12px] text-fg-2 hov:text-fg', className)}>
       Send
+    </button>
+  );
+}
+
+/** Edit can give the files back: none, or this app sent them and still has them (another device's are only names here). */
+export function canEditQueued(item: Pick<QueuedMessage, 'id' | 'attachments'>): boolean {
+  const n = item.attachments?.length ?? 0;
+  return !n || (pendingPreview(item.id)?.length ?? 0) >= n;
+}
+
+/**
+ * Edit (iPad QueueRows): take a waiting message off and put its words, after
+ * what is in the box, and its files back in the session's composer, even one
+ * not on screen now. One that already started stays in the transcript.
+ */
+export async function editQueued(sessionId: string, item: QueuedMessage): Promise<void> {
+  // removeQueued drops the files it kept: read them first
+  const files = pendingPreview(item.id) ?? [];
+  const r = await removeQueued(sessionId, item.id);
+  if (r === 'started') toast({ title: 'That message already started.', level: 'error' });
+  else if (r === 'removed') putBack(sessionId, item.text, files);
+}
+
+export function EditQueued({ sessionId, item, className }: { sessionId: string; item: QueuedMessage; className?: string }) {
+  if (!canEditQueued(item)) return null;
+  return (
+    <button type="button" onClick={() => void editQueued(sessionId, item)} className={cn('tap text-[12px] text-fg-2 hov:text-fg', className)}>
+      Edit
     </button>
   );
 }
@@ -104,6 +133,7 @@ function PendingMessage({ item, session, enter }: { item: QueuedMessage; session
             </ActionText>
             <span className="ml-1 text-[12px] text-fg-3">{pendingWord(item)}</span>
             <SendHeld sessionId={session.id} item={item} className="ml-2" />
+            <EditQueued sessionId={session.id} item={item} className="ml-2" />
           </div>
           {item.text && (
             <div className={cn(BUBBLE, 'min-w-0 max-w-[min(85%,520px)]')}>
@@ -147,6 +177,7 @@ export function PhonePending({ session, items }: { session: Session; items: Queu
         </button>
         {pendingWord(item)}
         <SendHeld sessionId={session.id} item={item} className="text-[13px]" />
+        <EditQueued sessionId={session.id} item={item} className="text-[13px]" />
       </span>
     </div>
   ));

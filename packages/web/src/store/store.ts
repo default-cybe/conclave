@@ -649,8 +649,11 @@ export async function sendHeld(sessionId: string, id: string): Promise<void> {
   if (!(await attempt(() => api().sendQueued(sessionId, id)))) set((s) => ({ queues: { ...s.queues, [sessionId]: held(s.queues[sessionId], true) } }));
 }
 
-/** Take a waiting message off before it runs. It leaves at once; if the hub refuses, it comes back and the toast says why. */
-export async function removeQueued(sessionId: string, id: string): Promise<void> {
+/**
+ * Take a waiting message off before it runs. It leaves at once; if the hub refuses, it comes back and the toast says why.
+ * Says what happened: removed, started (its turn took it, or it is gone), or failed.
+ */
+export async function removeQueued(sessionId: string, id: string): Promise<'removed' | 'started' | 'failed'> {
   const before = get();
   const mark = queueEvents.get(sessionId) ?? 0;
   const hub = before.queues[sessionId];
@@ -659,16 +662,18 @@ export async function removeQueued(sessionId: string, id: string): Promise<void>
   try {
     await api().unqueue(sessionId, id);
     previews.delete(id);
+    return 'removed';
   } catch (e) {
     const status = e instanceof ApiError ? e.status : 0;
     // its turn started (it is in the transcript now), or it is gone already
-    if (status === 409 || status === 404) return;
+    if (status === 409 || status === 404) return 'started';
     set((s) => ({
       // the list as it was, unless the hub sent a newer one meanwhile
       queues: (queueEvents.get(sessionId) ?? 0) === mark && hub ? { ...s.queues, [sessionId]: hub } : s.queues,
       sending: mine ? { ...s.sending, [sessionId]: [...(s.sending[sessionId] ?? []), mine] } : s.sending,
     }));
     toast({ title: e instanceof Error ? e.message : String(e), level: 'error' });
+    return 'failed';
   }
 }
 
@@ -961,6 +966,17 @@ export async function reloadConfig() {
 
 export function upsertSession(s: Session) {
   set((st) => ({ sessions: { ...st.sessions, [s.id]: s } }));
+}
+
+/** The hub rewound `s` to `seq` (Edit, Retry, Rewind, Restore): it dropped every message after it, so the held transcript drops them too. */
+export function rewoundTo(s: Session, seq: number) {
+  // the rewind stopped the turn: no call of it runs on, the dropped ones included
+  settleTools(s.id);
+  set((st) => {
+    const list = st.messages[s.id] ?? [];
+    const gone = list.filter((m) => m.seq > seq).map((m) => m.id);
+    return { sessions: { ...st.sessions, [s.id]: s }, messages: { ...st.messages, [s.id]: list.filter((m) => m.seq <= seq) }, streaming: stopStreaming(st.streaming, gone) };
+  });
 }
 
 /** Your seat in a shared chat (SHARED-WITH-MEMBERS.md 6): kept by the chat's id, out of the session list. */

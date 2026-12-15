@@ -516,7 +516,10 @@ async function streamCall(
         }
         if (ev.type === 'done') {
           final = { content: ev.content, stopReason: ev.stopReason, usage: ev.usage, latencyMs: Date.now() - started };
-          if (target.sessionId) noteCallTiming(target.sessionId, (firstAt || Date.now()) - started, final.latencyMs);
+          const ttftMs = (firstAt || Date.now()) - started;
+          if (target.sessionId) noteCallTiming(target.sessionId, ttftMs, final.latencyMs);
+          // the apps' end-of-reply tok/s rides on the message's usage (types.ts Usage)
+          final.usage = { ...final.usage, ttftMs, streamMs: final.latencyMs };
           // asked for a Cyber access program and served another (no approval on this plan): one notice per session and pair
           const asked = req.accessPrograms?.cyber;
           const served = ev.accessPrograms?.cyber;

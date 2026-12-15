@@ -55,22 +55,55 @@ public enum SessionModes {
         return SessionPatch(mode: mode, modeConfig: c)
     }
 
+    // MARK: Jury, Debate and Loop setup in the composer row (web pickers.tsx JurorsPicker, DebatersPicker, LoopPicker)
+
+    /// A session's setup for its mode, its defaults filled in (modePatch's) where it has none yet.
+    public static func setup(_ mode: SessionMode, _ cfg: JSONObject?) -> JSONObject {
+        modePatch(mode, cfg).modeConfig?[mode.rawValue]?.object ?? [:]
+    }
+
+    /// The row's words: "4 jurors", "GPT-5.5 vs Claude Opus 5.5, 2 rounds", "Until bun test max 8".
+    public static func setupWords(_ mode: SessionMode, _ cfg: JSONObject?) -> String? {
+        let c = setup(mode, cfg)
+        switch mode {
+        case .jury:
+            let n = c["jurors"]?.array?.count ?? 0
+            return "\(n) \(n == 1 ? "juror" : "jurors")"
+        case .debate:
+            let r = Int(c["rounds"]?.number ?? 2)
+            return "\(ModelRefs.displayName(c["a"]?.string)) vs \(ModelRefs.displayName(c["b"]?.string)), \(r) \(r == 1 ? "round" : "rounds")"
+        case .loop:
+            let until = c["untilCommand"]?.string ?? c["untilText"]?.string.map { "output has “\($0)”" } ?? "done"
+            return "Until \(until) max \(Int(c["maxIterations"]?.number ?? 8))"
+        default:
+            return nil
+        }
+    }
+
+    /// The PATCH that saves one mode's setup, keeping the others.
+    public static func setupPatch(_ mode: SessionMode, _ value: JSONObject, _ cfg: JSONObject?) -> SessionPatch {
+        var c = cfg ?? [:]
+        c[mode.rawValue] = .object(value)
+        return SessionPatch(modeConfig: c)
+    }
+
     /// Ultra is for sessions in a working style, not chats.
     public static func takesUltra(_ s: Session) -> Bool { s.kind != .chat && s.mode != .chat }
     /// Bypass shows even in the Chat style, so it is never missed (web Composer.tsx permission).
     public static func showsPermissions(_ s: Session) -> Bool { s.mode != .chat || s.permissionMode == .bypass }
 
     /// web optionsChanges: what differs from the defaults, memory first so "No memory" is never left
-    /// out, then Security, the style, Ultra, permissions, Same model and Cyber access.
+    /// out, then Security, the style, Ultra, a custom agent, Same model and Cyber access. Permissions
+    /// have their own chip on the row.
     public static func changes(_ s: Session, security: Bool, cyber: Bool) -> [String] {
         let memoryWord: [Memory: String] = [.use: "Memory, use only", .off: "No memory"]
-        let perm = showsPermissions(s) && s.permissionMode != .default ? permissions.first { $0.mode == s.permissionMode }?.label : nil
+        let custom = StartMode.of(s) == .code && !s.agent.isEmpty && s.agent != StartMode.codeAgent ? s.agent : nil
         let parts: [String?] = [
             s.incognito == true ? nil : memoryWord[memory(s.chat)],
             security && s.chat?.security == true ? "Security" : nil,
             s.mode == .agent ? nil : styles.first { $0.mode == s.mode }?.label,
             takesUltra(s) && s.ultra == true ? "Ultra" : nil,
-            perm,
+            custom,
             s.chat?.sameModel == true ? "Same model" : nil,
             cyber && s.chat?.cyber != nil ? CyberAccess.label(s.chat?.cyber) : nil,
         ]

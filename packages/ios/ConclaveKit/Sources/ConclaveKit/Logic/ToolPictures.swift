@@ -11,6 +11,12 @@ public enum ToolPictures {
         public var caption: String?
         /// The ShareFile call it came from: its file card is not drawn again.
         public var shared: String?
+
+        public init(media: MediaBlock, caption: String? = nil, shared: String? = nil) {
+            self.media = media
+            self.caption = caption
+            self.shared = shared
+        }
     }
 
     /// The setting's key (web store/ui.ts toolImages, on by default).
@@ -24,11 +30,25 @@ public enum ToolPictures {
         return kinds.contains(t)
     }
 
+    /// The ShareFile calls whose file is a card under the work, outside any fold (Android FileCards.cards,
+    /// web FileCards): every shared file but a picture, videos and PDFs too. The hub's meta.file has no
+    /// toolUseId; the result's own names the bytes.
+    public static func cards(_ calls: [ToolUseBlock], results: [String: ToolResultBlock]) -> [String] {
+        calls.filter { c in
+            guard c.name == "ShareFile", let r = results[c.id], !r.isError, let f = r.meta?["file"], f["name"]?.string != nil,
+                  !r.toolUseId.isEmpty || f["toolUseId"]?.string != nil else { return false }
+            return !sharedPicture(r)
+        }.map(\.id)
+    }
+
     /// The row for these calls. `fileURL(toolUseId)` names a shared file's bytes for the media viewer.
-    public static func row(_ calls: [ToolUseBlock], results: [String: ToolResultBlock], tools: Bool, fileURL: (String) -> String) -> [Thumb] {
+    /// `made`: names GenerateImage saved in the reply (GeneratedImages.madeInReply); sharing one adds no thumbnail.
+    public static func row(_ calls: [ToolUseBlock], results: [String: ToolResultBlock], tools: Bool, made: Set<String> = [],
+                           fileURL: (String) -> String) -> [Thumb] {
         var shared: [(src: Source, thumb: Thumb)] = []
         for c in calls where c.name == "ShareFile" {
-            guard let r = results[c.id], sharedPicture(r), let f = r.meta?["file"], let name = f["name"]?.string else { continue }
+            guard let r = results[c.id], sharedPicture(r), let f = r.meta?["file"], let name = f["name"]?.string,
+                  !made.contains(GeneratedImages.base(name)) else { continue }
             let id = f["toolUseId"]?.string ?? c.id
             let src = Source(name, named(c.input))
             if shared.contains(where: { same($0.src, src) }) { continue }
@@ -59,6 +79,11 @@ public enum ToolPictures {
             out.append(s.thumb)
         }
         return out
+    }
+
+    /// The pictures GenerateImage calls made, for one grid under the work, outside any fold (web FileCards ImageGrid).
+    public static func generated(_ calls: [ToolUseBlock], results: [String: ToolResultBlock]) -> [GeneratedImages.Picture] {
+        calls.flatMap { GeneratedImages.of($0, results[$0.id]) }
     }
 
     /// A file as a row matches it: its name lowercased, and its path when known.

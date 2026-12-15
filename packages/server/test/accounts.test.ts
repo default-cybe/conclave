@@ -1084,7 +1084,7 @@ describe('builtin: a ChatGPT plan\'s own models reach CLIProxyAPI through its ca
       expect(Object.keys(saved())).toEqual([cred]);
       // once, with the name the owner gave the plan (renamed above), and a link to Subscriptions
       expect(notes).toHaveLength(1);
-      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/subscriptions' });
+      expect(notes[0]).toMatchObject({ title: 'ChatGPT Pro: Daybreak needs a hardware-key sign-in', link: '/settings/accounts#cliproxy' });
       expect(notes[0].body).toStartWith('ChatGPT Pro is approved for Daybreak Blue, but its sign-in did not use your hardware key.');
       expect(JSON.stringify(notes)).not.toContain('SECRET');
       expect((await row())?.hardwareKey).toBe(true);
@@ -1125,8 +1125,18 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   const parked = () => hub.engine.repos.kv.get<Record<string, number>>('cliproxy.parked', {});
   const disables = (name: string) => mgmtCalls().filter((c) => c.path === 'fields' && c.name === name && 'disabled' in c.fields);
   const cooldown = (ms: number) => [{ scope: 'credential', reason: 'quota', retry_at: new Date(Date.now() + ms).toISOString() }];
-  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals). */
-  const full = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
+  /** A full 5 hour window, as the plan's own headers say it (CLIProxyAPI's quota signals): never parks on its own. */
+  const fullSignals = (ms: number) => ({ 'x-codex-primary-used-percent': '100', 'x-codex-primary-window-minutes': '300', 'x-codex-primary-reset-after-seconds': String(Math.round(ms / 1000)) });
+  /** The plan's usage read (wham/usage) with its 5 hour window at this percent. */
+  const usageAt = (pct: number, ms = 2 * 3600_000) => ({ usage: { plan_type: 'plus', rate_limit: { primary_window: { used_percent: pct, limit_window_seconds: 18_000, reset_after_seconds: Math.round(ms / 1000) }, secondary_window: { used_percent: 0, limit_window_seconds: 604_800, reset_after_seconds: 500_000 } } } });
+  /** A full 5 hour window in the usage read, read now; once parked the file goes back to room, so a read after the reset finds it free. */
+  const park = async (name: string, extra: Record<string, unknown> = {}) => {
+    write(name, { ...read(name), ...usageAt(100), ...extra });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => read(name).disabled === true && name in parked(), 8000, `${name} parked`);
+    write(name, { ...read(name), ...usageAt(0) });
+  };
+  const models = () => hub.engine.config.get().providers.cliproxy.models ?? [];
 
   beforeAll(async () => {
     writeFileSync(wrapper, `#!/bin/sh\nFAKE_CPA_MGMT_LOG='${mgmtLog}' exec '${process.execPath}' '${FAKE}' "$@"\n`);
@@ -1156,10 +1166,9 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
 
   test("a full 5h window sets disabled and enables it at the reset; CLIProxyAPI's own cooldown after short 429s leaves it alone", async () => {
     await until(async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.filter((a) => a.models.length).length >= 5, 8000, 'models read');
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
     // repeated short 429s: CLIProxyAPI cools the account down for hours (#313), which is not a usage window
     write('codex-short@example.test.json', { ...read('codex-short@example.test.json'), cooldowns: cooldown(2 * 3600_000) });
-    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'the long block parked');
+    await park('codex-long@example.test.json');
     expect(parked()['codex-long@example.test.json']).toBeGreaterThan(Date.now() + 3600_000);
     // parked shows as limited with its reset, not as paused by the owner
     const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
@@ -1181,8 +1190,7 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   }, 30_000);
 
   test("the owner's pause of a parked account wins: it stays disabled and leaves the record", async () => {
-    write('codex-long@example.test.json', { ...read('codex-long@example.test.json'), signals: full(2 * 3600_000) });
-    await until(() => read('codex-long@example.test.json').disabled === true, 8000, 'parked again');
+    await park('codex-long@example.test.json');
     const r = await hub.api('/api/accounts/codex-long@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
     expect(parked()['codex-long@example.test.json']).toBeUndefined();
@@ -1199,10 +1207,10 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
   test('a pause made while a sync awaits CLIProxyAPI stays paused through the reset', async () => {
     // usage read under the earlier tests' moved clock would outrank the signals below: read it again now
     await hub.api('/api/accounts/refresh', { method: 'POST' });
-    write('codex-race@example.test.json', { ...read('codex-race@example.test.json'), signals: full(2 * 3600_000) });
-    await until(() => read('codex-race@example.test.json').disabled === true && 'codex-race@example.test.json' in parked(), 8000, 'race parked');
+    await park('codex-race@example.test.json');
     // the next sync parks a slow account: it holds a copy of the record while CLIProxyAPI answers
-    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), signals: full(2 * 3600_000), fields_delay_ms: 1500 });
+    write('codex-slow@example.test.json', { ...read('codex-slow@example.test.json'), ...usageAt(100), fields_delay_ms: 1500 });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
     await until(() => 'codex-slow@example.test.json' in parked(), 8000, 'the slow sync started');
     const r = await hub.api('/api/accounts/codex-race@example.test', { method: 'PATCH', body: JSON.stringify({ enabled: false }), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
@@ -1232,6 +1240,129 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     expect(r.status).toBe(200);
     await until(() => read(name).disabled === false && !(name in parked()), 8000, 'enabled after the reset');
   }, 30_000);
+
+  test('a full window in response headers never parks while the usage read shows room (the andrew case)', async () => {
+    const name = 'codex-andrew@example.test.json';
+    write(name, { type: 'codex', email: 'andrew@example.test', plan_type: 'plus', prefix: 'andrew', ...usageAt(0), signals: fullSignals(2 * 3600_000) });
+    await until(() => models().includes('andrew/gpt-6.1-sol'), 8000, 'andrew models listed');
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await Bun.sleep(800);
+    expect(name in parked()).toBe(false);
+    expect(read(name).disabled).toBeFalsy();
+    write(name, { ...read(name), signals: undefined });
+  }, 20_000);
+
+  test("a parked plan's models stay in the list, and its account shows limited with the reset", async () => {
+    const name = 'codex-andrew@example.test.json';
+    await park(name);
+    await hub.api('/api/models/refresh', { method: 'POST' });
+    await Bun.sleep(400);
+    expect(models()).toContain('andrew/gpt-6.1-sol');
+    const st = (await (await hub.api('/api/accounts')).json()) as AccountsStatus;
+    const a = st.accounts.find((x) => x.id === 'codex-andrew@example.test')!;
+    expect(a).toMatchObject({ enabled: true, state: 'limited' });
+    expect(a.until).toBeGreaterThan(Date.now() + 3600_000);
+  }, 20_000);
+
+  test('a park is lifted, before its reset, once no fresh usage read shows the window full, and a fresh 0% read keeps it on', async () => {
+    const name = 'codex-andrew@example.test.json';
+    if (!(name in parked())) await park(name);
+    // 20 minutes on: the read that parked it is stale, the reset is still 100 minutes away
+    const real = Date.now.bind(Date);
+    const clock = spyOn(Date, 'now').mockImplementation(() => real() + 20 * 60_000);
+    try {
+      await until(() => read(name).disabled === false && !(name in parked()), 8000, 'lifted on a stale read');
+      await hub.api('/api/accounts/refresh', { method: 'POST' });
+      await Bun.sleep(800);
+      expect(read(name).disabled).toBe(false);
+      expect(name in parked()).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  }, 20_000);
+
+  test('signing in again clears the park record for that plan', async () => {
+    const name = 'codex-andrew@example.test.json';
+    await park(name);
+    const start = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'codex' } });
+    const s = (await start.json()) as { state: string; callbackHost: string };
+    const done = await hub.api(`/api/subscriptions/signin/${s.state}/callback`, { method: 'POST', json: { url: `http://${s.callbackHost}/auth/callback?code=ok:andrew@example.test:andrew&state=${s.state}` } });
+    expect(((await done.json()) as { status: string }).status).toBe('ok');
+    await until(() => read(name).disabled !== true && !(name in parked()), 8000, 'unparked by the sign-in');
+    await Bun.sleep(800);
+    expect(name in parked()).toBe(false);
+  }, 30_000);
+
+  test('Try now on a parked plan reads its models again at once, without a refresh (the live andrew case)', async () => {
+    const name = 'codex-back@example.test.json';
+    write(name, { type: 'codex', email: 'back@example.test', plan_type: 'plus', prefix: 'back', ...usageAt(0) });
+    await until(() => models().includes('back/gpt-6.1-sol'), 8000, 'back models listed');
+    await park(name);
+    // while parked CLIProxyAPI lists nothing for it, so the hub cannot learn what changed
+    write(name, { ...read(name), extra_models: ['gpt-6.2-new'] });
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    expect(models()).not.toContain('back/gpt-6.2-new');
+    expect((await hub.api('/api/accounts/codex-back@example.test/try', { method: 'POST' })).status).toBe(200);
+    await until(() => models().includes('back/gpt-6.2-new'), 5000, 'models read again after Try now');
+  }, 30_000);
+});
+
+describe('two ChatGPT plans of one email (private and workspace) keep their own models', () => {
+  const dir = mkdtempSync(join(scratch, 'same-email-'));
+  const wrapper = join(dir, 'cli-proxy-api');
+  let hub: TestHub;
+  const PVT = 'codex-8128a040-kahir@andrew.cmu.edu-plus.json';
+  const EDU = 'codex-f93cac7d-kahir@andrew.cmu.edu-edu-plus.json';
+  const authDir = () => join(hub.engine.home, 'cliproxy', 'auth');
+  const write = (name: string, acct: Record<string, unknown>) => writeFileSync(join(authDir(), name), JSON.stringify({ access_token: 'at-fake-SECRET', refresh_token: 'rt-fake-SECRET', ...acct }));
+  const read = (name: string) => JSON.parse(readFileSync(join(authDir(), name), 'utf8'));
+  const ids = () => hub.engine.config.get().providers.cliproxy?.models ?? [];
+  const meta = () => hub.engine.config.get().providers.cliproxy?.modelMeta ?? {};
+  const accountModels = async (id: string) => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.find((a) => a.id === id)?.models.map((m) => m.id) ?? [];
+  const later = new Date(Date.now() + 3600_000).toISOString();
+  const pvt = { type: 'codex', email: 'kahir@andrew.cmu.edu', plan_type: 'plus', prefix: 'andrew', chatgpt_account_id: 'acct-pvt' };
+  const edu = { type: 'codex', email: 'kahir@andrew.cmu.edu', plan_type: 'edu', prefix: 'kahiredu', chatgpt_account_id: 'acct-edu', cooldowns: [{ scope: 'model', model_key: 'gpt-6-astra', reason: 'model_not_supported', retry_at: later }] };
+
+  beforeAll(async () => {
+    writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' "$@"\n`);
+    chmodSync(wrapper, 0o755);
+    hub = startHub({ cliproxy: { credentialsMs: 200, modelsMs: 200, usageMs: [60_000, 60_000], random: () => 0, readyTimeoutMs: 15_000 } }, { models: { cliproxy: { mode: 'builtin', binary: wrapper } } } as any);
+    await until(async () => ((await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus).state === 'on', 15_000, 'the hub to run the fake');
+    write(PVT, pvt);
+    write(EDU, edu);
+  }, 30_000);
+
+  afterAll(async () => {
+    await hub?.stop();
+  });
+
+  test("the workspace plan's not-on mark stays on it; an empty list or a park keeps the private plan's models", async () => {
+    await until(() => ids().includes('andrew/gpt-6-astra') && ids().includes('kahiredu/gpt-6.1-sol'), 8000, 'both plans listed');
+    await until(() => meta()['kahiredu/gpt-6-astra']?.unavailable, 8000, 'the workspace mark');
+    expect(meta()['kahiredu/gpt-6-astra']).toEqual({ unavailable: 'Not on the kahiredu plan' });
+    expect(meta()['andrew/gpt-6-astra']?.unavailable).toBeUndefined();
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+
+    // CLIProxyAPI registers the private plan again and lists nothing for a while: its last good list stays
+    write(PVT, { ...pvt, models_empty: true });
+    await Bun.sleep(1200);
+    expect(ids()).toContain('andrew/gpt-6-astra');
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+    expect(svcPrefix()).toBe('andrew');
+
+    // the hub parks it for a full window (disabled in CLIProxyAPI, which then lists nothing): limited, not gone
+    hub.engine.repos.kv.set('cliproxy.parked', { [PVT]: Date.now() + 3600_000 });
+    write(PVT, { ...pvt, disabled: true });
+    await until(() => read(PVT).disabled === true, 8000, 'parked');
+    await Bun.sleep(1200);
+    expect(ids()).toContain('andrew/gpt-6.1-sol');
+    expect(await accountModels('codex-8128a040-kahir@andrew.cmu.edu-plus')).toEqual(['gpt-6-astra', 'gpt-6.1-sol']);
+    // the workspace plan is untouched
+    expect(ids()).toContain('kahiredu/gpt-6.1-sol');
+    expect(meta()['kahiredu/gpt-6-astra']).toEqual({ unavailable: 'Not on the kahiredu plan' });
+  }, 30_000);
+
+  const svcPrefix = () => accountsOf(hub.engine)!.status().accounts.find((a) => a.id === 'codex-8128a040-kahir@andrew.cmu.edu-plus')?.prefix;
 });
 
 void appendFileSync;

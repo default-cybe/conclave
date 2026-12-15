@@ -264,9 +264,9 @@ export function ErrorBody({ session, lastPrompt, enter }: { session: Session; la
           Switch model
         </Button>
         {/* the hub names Settings, Providers when a key is missing or refused */}
-        {/Settings, Providers/.test(reason) && (
-          <ButtonLink href="/settings/providers" variant="quiet">
-            Open Providers
+        {/Settings, (Providers|Accounts)/.test(reason) && (
+          <ButtonLink href="/settings/accounts#api-keys" variant="quiet">
+            Open Accounts
           </ButtonLink>
         )}
       </div>

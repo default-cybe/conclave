@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { isSettingsPath, settingsMove, startTrail, type Move, type SettingsTrail } from '../src/lib/settingsRoute';
-import { groupSections, searchSections, settingsRedirect, SETTINGS_GROUPS } from '../src/features/settings/nav';
+import { accountsCard, groupSections, searchSections, settingsRedirect, SETTINGS_GROUPS } from '../src/features/settings/nav';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MODE_PAGES, MORE_ADVANCED, MORE_PAGES, NAV, OWNER_PAGES, PHONE_ADVANCED, PHONE_MORE, PHONE_PAGES, sidePages } from '../src/components/nav';
@@ -54,7 +54,7 @@ describe('the page under Settings', () => {
 });
 
 describe('where an address under /settings goes', () => {
-  const known = ['account', 'providers', 'friends', 'about'];
+  const known = ['account', 'accounts', 'friends', 'about'];
   test('bare /settings opens the first section on a computer, the index on a phone', () => {
     expect(settingsRedirect(undefined, undefined, known, false)).toBe('/settings/account');
     expect(settingsRedirect(undefined, undefined, known, true)).toBeUndefined();
@@ -65,14 +65,28 @@ describe('where an address under /settings goes', () => {
     expect(settingsRedirect('mcp', undefined, known, false, '?add=1')).toBe('/extensions/mcp?add=1');
     expect(settingsRedirect('about', 'x', known, false)).toBe('/settings/about');
     expect(settingsRedirect('friends', 'frd_a', known, false)).toBeUndefined();
-    expect(settingsRedirect('providers', undefined, known, false)).toBeUndefined();
+    expect(settingsRedirect('accounts', undefined, known, false)).toBeUndefined();
+  });
+  test('the old account pages open their card on the one Accounts page', () => {
+    expect(settingsRedirect('subscriptions', undefined, known, false)).toBe('/settings/accounts#cliproxy');
+    expect(settingsRedirect('providers', undefined, known, true, '?add=zai')).toBe('/settings/accounts?add=zai#api-keys');
+  });
+  test("a member's old subscription link opens their Sign in card", () => {
+    expect(accountsCard('cliproxy', true)).toBe('sign-in');
+    expect(accountsCard('cliproxy', false)).toBe('cliproxy');
+    expect(accountsCard('api-keys', true)).toBe('api-keys');
+  });
+  test('the overview reloads on plan events, key edits and model API key changes, not only Check now', () => {
+    const src = readFileSync(join(import.meta.dir, '../src/features/settings/accounts/AccountsPage.tsx'), 'utf8');
+    expect(src).toContain('api().accountsOverview(), [plans, configVersion]');
+    expect(src).toMatch(/const changed = \(\) => \{\s*keys\.reload\(\);\s*reloadOverview\(\);/);
   });
 });
 
 describe("the index's groups and search", () => {
   const sections = [
     { id: 'account', label: 'Your account', desc: 'Your name and password.' },
-    { id: 'providers', label: 'Providers', desc: 'Keys and plans the hub signs in with.' },
+    { id: 'accounts', label: 'Accounts', desc: 'Keys and plans the hub signs in with.' },
     { id: 'remote', label: 'Remote access', desc: 'How your phone reaches this hub.' },
     { id: 'about', label: 'About', desc: 'This hub and this client.' },
     { id: 'newthing', label: 'New thing', desc: 'A section no group names.' },
@@ -86,16 +100,16 @@ describe("the index's groups and search", () => {
     expect(g[2].items.map((x) => x.id)).toEqual(['remote', 'about']);
   });
 
-  test("the report's tree: all 31 section ids once each, every one a real section, and only Advanced folded", () => {
+  test("the report's tree: all 29 section ids once each, every one a real section, and only Advanced folded", () => {
     const ids = SETTINGS_GROUPS.flatMap((g) => g.ids);
-    expect(ids.length).toBe(31);
-    expect(new Set(ids).size).toBe(31);
+    expect(ids.length).toBe(29);
+    expect(new Set(ids).size).toBe(29);
     const src = readFileSync(join(import.meta.dir, '../src/features/settings/SettingsPage.tsx'), 'utf8');
     for (const id of ids) expect(src).toContain(`id: '${id}',`);
     expect(SETTINGS_GROUPS.filter((g) => g.folded).map((g) => g.label)).toEqual(['Advanced']);
     expect(SETTINGS_GROUPS.find((g) => g.label === 'Advanced')!.ids).toEqual(['refusal', 'limit-fallback', 'security', 'gateway', 'workflows', 'logs']);
     // Plan order and limits and Secrets sit next to Subscriptions and Providers; Modes has its own row under You
-    expect(SETTINGS_GROUPS.find((g) => g.label === 'AI connections')!.ids).toEqual(['subscriptions', 'accounts', 'providers', 'secrets', 'defaults', 'permissions']);
+    expect(SETTINGS_GROUPS.find((g) => g.label === 'AI connections')!.ids).toEqual(['accounts', 'secrets', 'defaults', 'permissions']);
     expect(SETTINGS_GROUPS.find((g) => g.label === 'You')!.ids).toEqual(['account', 'appearance', 'modes', 'notifications']);
     expect(groupSections([{ id: 'logs' }]).map((g) => [g.label, g.folded])).toEqual([['Advanced', true]]);
     // limit-fallback no longer clashes with /usage; the old address still goes there
@@ -105,7 +119,7 @@ describe("the index's groups and search", () => {
 
   test('the old group names and the new ones still find their sections', () => {
     const all = [...sections, { id: 'refusal', label: 'Refusal fallback', desc: '' }, { id: 'gateway', label: 'Gateway keys', desc: '' }, { id: 'logs', label: 'Logs', desc: '' }];
-    expect(searchSections(all, 'models').map((x) => x.id)).toEqual(['providers', 'refusal']);
+    expect(searchSections(all, 'models').map((x) => x.id)).toEqual(['accounts', 'refusal']);
     expect(searchSections(all, 'customize').map((x) => x.id)).toEqual(['gateway']);
     expect(searchSections(all, 'platform').map((x) => x.id)).toEqual(['remote', 'about', 'logs']);
     expect(searchSections(all, 'advanced').map((x) => x.id)).toEqual(['refusal', 'gateway', 'logs']);
@@ -128,8 +142,9 @@ describe("the index's groups and search", () => {
     expect(searchSections(sections, '').length).toBe(5);
     expect(searchSections(sections, 'remote').map((x) => x.id)).toEqual(['remote']);
     expect(searchSections(sections, 'tailscale').map((x) => x.id)).toEqual(['remote']);
-    expect(searchSections(sections, 'update').map((x) => x.id)).toEqual(['about']);
-    expect(searchSections(sections, 'KEYS hub').map((x) => x.id)).toEqual(['providers']);
+    // Accounts holds the CLIProxyAPI updates since PR 9
+    expect(searchSections(sections, 'update').map((x) => x.id)).toEqual(['accounts', 'about']);
+    expect(searchSections(sections, 'KEYS hub').map((x) => x.id)).toEqual(['accounts']);
     expect(searchSections(sections, 'nothing like this')).toEqual([]);
   });
 

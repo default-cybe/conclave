@@ -510,13 +510,41 @@ final class ScreenshotTests: XCTestCase {
             return Self.text(app, "345K of 1M")
         }
     }
+    /// Generation speed: s2 running with "· 42 tok/s" on its live line (`-liveSpeed` feeds the estimate).
+    /// The finished reply's exact "61 tok/s" (1220 tokens in 20 s, MockHub) shows under s1's m2 in the answer shot.
+    @MainActor func testLiveSpeedLight() throws {
+        try page("livespeed", "light", ["-openChat", "s2", "-emptyComposer", "-liveSpeed"]) { Self.text($0, "tok/s") }
+    }
+    @MainActor func testLiveSpeedDark() throws {
+        try page("livespeed", "dark", ["-openChat", "s2", "-emptyComposer", "-liveSpeed"]) { Self.text($0, "tok/s") }
+    }
     /// The context panel itself, opened by `-openContext` (no tap): its picture on iPad and iPhone.
     @MainActor func testContextPanelLight() throws {
         try page("contextpanel", "light", ["-openChat", "s1", "-emptyComposer", "-openContext"]) { Self.text($0, "345K of 1M") }
     }
     /// The composer's Options on a coding session: working style, permissions, memory, Same model, Security.
     @MainActor func testComposerOptionsLight() throws {
-        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Ask before edits") }
+        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Agent") }
+    }
+    /// The row chips under the box: permissions, folder and device, the plan's limits; the near-limit line above it.
+    @MainActor func testComposerChipsDark() throws {
+        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer", "-nearLimit"]) { app in
+            XCTAssertTrue(app.buttons["folder-chip"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.descendants(matching: .any)["plan-chip"].waitForExistence(timeout: 10))
+            return Self.text(app, "92% used")
+        }
+    }
+    /// Code's "+": Design direction, its sheet with the six directions.
+    @MainActor func testDesignDirectionLight() throws {
+        try page("designdirection", "light", ["-openChat", "s2", "-emptyComposer", "-openDesign"]) { Self.text($0, "No direction") }
+    }
+    /// "@" in the box lists the files on the session's device.
+    @MainActor func testFileMentionDark() throws {
+        try page("filemention", "dark", ["-openChat", "s2", "-emptyComposer", "-composerText", "@"]) { Self.text($0, "package.json") }
+    }
+    /// A jury's setup chip and its panel: jurors, how the judge decides, the judge, the two switches.
+    @MainActor func testModeSetupLight() throws {
+        try page("modesetup", "light", ["-openChat", "j1", "-emptyComposer", "-openSetup"]) { Self.text($0, "How the judge decides") }
     }
     /// The sidebar grouped by project from the project list, with "Group by" by the list heading.
     @MainActor func testSidebarGroupLight() throws {
@@ -682,7 +710,7 @@ final class ScreenshotTests: XCTestCase {
     /// Subscriptions, scrolled to the owner's setup: mode, models, version with Update.
     @MainActor func testSubscriptionsSetupLight() throws {
         try page("subscriptionssetup", "light", ["-openPage", "subscriptions"]) { app in
-            let up = app.buttons["Update to 6.9.4"]
+            let up = app.buttons["Update to v6.9.4"]
             for _ in 0..<6 where !(up.exists && up.isHittable) { app.swipeUp() }
             return up
         }
@@ -715,8 +743,97 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testReflectLight() throws { try page("reflect", "light", ["-openPage", "reflect"]) { Self.text($0, "no, use pnpm here") } }
     @MainActor func testRemoteLight() throws { try page("remote", "light", ["-openPage", "remote"]) { Self.text($0, "Wi-Fi 192.168.1.20") } }
     @MainActor func testPeopleLight() throws { try page("people", "light", ["-openPage", "people"]) { Self.text($0, "Sam Lee") } }
-    @MainActor func testAccountsLight() throws { try page("accounts", "light", ["-openPage", "accounts"]) { Self.text($0, "At its limit") } }
-    @MainActor func testAccountsDark() throws { try page("accounts", "dark", ["-openPage", "accounts"]) { Self.text($0, "Window starter") } }
+    /// Settings, then Accounts: the owner's Check now, a saved reset's Use and the window starter.
+    @MainActor func testAccountsLight() throws { try accounts("light") }
+    @MainActor func testAccountsDark() throws { try accounts("dark") }
+    @MainActor private func accounts(_ appearance: String) throws {
+        try page("accounts", appearance, ["-openPage", "settings"]) { app in
+            Self.openAccounts(app)
+            XCTAssertTrue(app.buttons["accounts-check"].waitForExistence(timeout: 12), "Check now")
+            XCTAssertTrue(app.staticTexts["Window starter"].waitForExistence(timeout: 5), "the owner's window starter")
+            return Self.text(app, "At its limit")
+        }
+    }
+    /// A member's Accounts: their plans without Check now, the window starter or "Use when a model refuses",
+    /// which the hub refuses for them (routes-accounts.ts).
+    @MainActor func testAccountsMemberLight() throws {
+        try page("accountsmember", "light", ["-openPage", "settings", "-member"]) { app in
+            Self.openAccounts(app)
+            // the plan repeats in each per model order, so its menu button does too
+            let actions = app.buttons["personal actions"].firstMatch
+            XCTAssertTrue(actions.waitForExistence(timeout: 12), "the plan's actions")
+            XCTAssertFalse(app.buttons["accounts-check"].exists, "Check now is the owner's")
+            // the exact title: work's short name help mentions "Window starter" too
+            XCTAssertFalse(app.staticTexts["Window starter"].exists, "the starter is the owner's")
+            actions.tap()
+            let rename = app.buttons["Rename"]
+            XCTAssertTrue(rename.waitForExistence(timeout: 5), "the menu")
+            XCTAssertFalse(app.buttons["Use when a model refuses"].exists, "the refusal switch is the owner's")
+            return rename
+        }
+    }
+    /// A failed saved reset keeps its error, not "saved reset used".
+    @MainActor func testAccountsResetFailLight() throws {
+        try page("accountsresetfail", "light", ["-openPage", "accounts", "-resetFails"]) { app in
+            let use = app.buttons["Use…"]
+            if use.waitForExistence(timeout: 12) {
+                for _ in 0..<6 where !use.isHittable { app.swipeUp() }
+                use.tap()
+            }
+            let ok = app.buttons["Use reset"]
+            if ok.waitForExistence(timeout: 5) { ok.tap() }
+            return Self.text(app, "No saved reset left on this plan.")
+        }
+    }
+    /// Check now finds work's sign-in broken: the plan row says so, not only the counts.
+    @MainActor func testAccountsCheckLight() throws {
+        try page("accountscheck", "light", ["-openPage", "accounts"]) { app in
+            let check = app.buttons["accounts-check"]
+            if check.waitForExistence(timeout: 12) { sleep(1); check.tap() }
+            return app.staticTexts["Not working"]
+        }
+    }
+    /// Sign in and API keys stay on Accounts: stacked on an iPad, a sheet over the page on a phone.
+    @MainActor func testAccountsLinksLight() throws {
+        try page("accountslinks", "light", ["-openPage", "accounts"]) { app in
+            if prefix == "ipad" {
+                let custom = app.buttons["add-custom-provider"]
+                for _ in 0..<12 where !(custom.exists && custom.isHittable) { app.swipeUp() }
+                return custom
+            }
+            let link = app.buttons["accounts-subscriptions"]
+            if link.waitForExistence(timeout: 12) { link.tap() }
+            let title = app.staticTexts["Subscriptions"]
+            XCTAssertTrue(title.waitForExistence(timeout: 8), "the sheet")
+            title.swipeDown(velocity: .fast)
+            XCTAssertTrue(app.buttons["accounts-check"].waitForExistence(timeout: 8), "back on Accounts")
+            return link
+        }
+    }
+    /// A key's Change form open: the other keys cannot move or go, so Save never lands on the wrong key.
+    @MainActor func testProviderKeyEditLight() throws {
+        try page("providerkeyedit", "light", ["-openPage", "providers"]) { app in
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Anthropic'")).firstMatch
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let first = app.buttons["Key 1 actions"]
+            XCTAssertTrue(first.waitForExistence(timeout: 8), "the keys")
+            first.tap()
+            let change = app.buttons["Change"]
+            if change.waitForExistence(timeout: 5) { change.tap() }
+            let second = app.buttons["Key 2 actions"]
+            XCTAssertTrue(app.secureTextFields["Anthropic API key"].waitForExistence(timeout: 5), "the form")
+            XCTAssertFalse(second.isEnabled, "key 2 locked while key 1's form is open")
+            return second
+        }
+    }
+
+    /// Settings' Accounts row, as a person gets there.
+    @MainActor private static func openAccounts(_ app: XCUIApplication) {
+        let row = app.buttons["settings-accounts"]
+        guard row.waitForExistence(timeout: 12) else { return }
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.tap()
+    }
     /// Plan order scrolled to Per model and Add an order for a model; the key's budget line above.
     @MainActor func testBudgetsLight() throws {
         try page("budgets", "light", ["-openPage", "accounts"]) { app in
@@ -1059,6 +1176,10 @@ final class ScreenshotTests: XCTestCase {
     /// s18: a browser screenshot as a thumbnail under its call, and the watch card of 7 bikes with Watch this daily.
     @MainActor func testWatchCardLight() throws { try page("watchcard", "light", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
     @MainActor func testWatchCardDark() throws { try page("watchcard", "dark", ["-openChat", "s18"]) { $0.buttons["watch-daily"] } }
+
+    /// s19: a folded stretch of work that ended in ShareFile of an .mp4: the contact sheet as a thumbnail, the reel as a file card under the fold.
+    @MainActor func testChatFilesLight() throws { try page("chatfiles", "light", ["-openChat", "s19"]) { $0.buttons["file-card"] } }
+    @MainActor func testChatFilesDark() throws { try page("chatfiles", "dark", ["-openChat", "s19"]) { $0.buttons["file-card"] } }
 
     /// s10: "Browser open on wholefoodsmarket.com" over the composer, and Watch with the page live.
     @MainActor func testBrowserLineLight() throws { try page("browserline", "light", ["-openChat", "s10"]) { $0.buttons["browser-live"] } }

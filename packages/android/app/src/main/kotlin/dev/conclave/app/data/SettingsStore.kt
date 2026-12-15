@@ -56,6 +56,8 @@ data class AppSettings(
     val inboxClearedAt: Long = 0,
     /** The Map's streams: full, quiet or lines (docs/DESIGN.md 29), remembered on this phone. */
     val mapStreams: String = "full",
+    /** Search's commands used lately on this phone, newest first (client logic/Palette.kt). */
+    val paletteRecent: List<String> = emptyList(),
     /** Chat, Assistant or Code: the switch at the top, remembered on this phone (StartMode.wire). */
     val startMode: String? = null,
     /** Group by in the side panel: project, device or time. */
@@ -75,6 +77,14 @@ data class AppSettings(
     val switchBrief: Boolean = false,
     /** Appearance, "Show pictures from tools in the transcript": a tool's screenshots as thumbnails under its row, on this phone. */
     val toolPictures: Boolean = Media.TOOL_PICTURES_DEFAULT,
+    /** Appearance, "Show generation speed": the live tok/s while a reply streams and the exact figure under it, on this phone. */
+    val showSpeed: Boolean = true,
+    /** Appearance, Logos: "brand" colors where the model or provider is the subject of a row, or "mono". */
+    val logos: String = "brand",
+    /** Appearance, Density: "comfortable" or "compact" (the whole app's text a step smaller). */
+    val density: String = "comfortable",
+    /** Appearance, Reduce motion: "system", "reduce" (On) or "full" (Off). */
+    val motion: String = "system",
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
@@ -147,6 +157,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val codeUltra = booleanPreferencesKey("code_ultra")
         val inboxClearedAt = longPreferencesKey("inbox_cleared_at")
         val mapStreams = stringPreferencesKey("map_streams")
+        val paletteRecent = stringPreferencesKey("palette_recent")
         val codeRepo = stringPreferencesKey("code_repo")
         val codeBase = stringPreferencesKey("code_base")
         val codeWorktree = booleanPreferencesKey("code_worktree")
@@ -163,6 +174,10 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val updateAtStartup = booleanPreferencesKey("update_at_startup")
         val switchBrief = booleanPreferencesKey("switch_brief")
         val toolPictures = booleanPreferencesKey("tool_pictures")
+        val showSpeed = booleanPreferencesKey("show_speed")
+        val logos = stringPreferencesKey("logos")
+        val density = stringPreferencesKey("density")
+        val motion = stringPreferencesKey("motion")
         val wrapProse = booleanPreferencesKey("wrap_prose")
         val wrapCode = booleanPreferencesKey("wrap_code")
     }
@@ -205,6 +220,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         ),
         inboxClearedAt = p[Keys.inboxClearedAt] ?: 0L,
         mapStreams = p[Keys.mapStreams] ?: "full",
+        paletteRecent = p[Keys.paletteRecent]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty(),
         startMode = p[Keys.startMode],
         drawerGroup = GroupBy.from(p[Keys.drawerGroup]),
         drawerGroupChat = p[Keys.drawerGroupChat]?.let { GroupBy.from(it) } ?: GroupBy.TIME,
@@ -216,6 +232,10 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         updateAtStartup = p[Keys.updateAtStartup] ?: true,
         switchBrief = p[Keys.switchBrief] ?: false,
         toolPictures = p[Keys.toolPictures] ?: Media.TOOL_PICTURES_DEFAULT,
+        showSpeed = p[Keys.showSpeed] ?: true,
+        logos = p[Keys.logos] ?: "brand",
+        density = p[Keys.density] ?: "comfortable",
+        motion = p[Keys.motion] ?: "system",
         wrapProse = p[Keys.wrapProse],
         wrapCode = p[Keys.wrapCode],
     )
@@ -269,6 +289,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setAskedNotificationPermission() = edit { it[Keys.askedNotifications] = true }
     suspend fun setInboxClearedAt(ts: Long) = edit { it[Keys.inboxClearedAt] = ts }
     suspend fun setMapStreams(mode: String) = edit { it[Keys.mapStreams] = mode }
+    suspend fun setPaletteRecent(list: List<String>) = edit { it[Keys.paletteRecent] = list.joinToString("\n") }
     suspend fun setStartMode(wire: String) = edit { it[Keys.startMode] = wire }
     suspend fun setDrawerGroup(by: GroupBy, chat: Boolean) = edit { it[if (chat) Keys.drawerGroupChat else Keys.drawerGroup] = by.wire }
     suspend fun setDrawerSort(sort: SortBy, chat: Boolean) = edit { it[if (chat) Keys.drawerSortChat else Keys.drawerSort] = sort.wire }
@@ -277,6 +298,13 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setUpdateAtStartup(on: Boolean) = edit { it[Keys.updateAtStartup] = on }
     suspend fun setSwitchBrief(on: Boolean) = edit { it[Keys.switchBrief] = on }
     suspend fun setToolPictures(on: Boolean) = edit { it[Keys.toolPictures] = on }
+    suspend fun setShowSpeed(on: Boolean) = edit { it[Keys.showSpeed] = on }
+
+    suspend fun setLogos(v: String) = edit { it[Keys.logos] = v }
+
+    suspend fun setDensity(v: String) = edit { it[Keys.density] = v }
+
+    suspend fun setMotion(v: String) = edit { it[Keys.motion] = v }
     suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->

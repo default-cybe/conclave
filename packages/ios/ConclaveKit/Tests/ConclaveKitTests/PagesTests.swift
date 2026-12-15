@@ -23,6 +23,25 @@ struct PagesTests {
         #expect(Gallery.pictures([a, a], toolResults: [:]).count == 1)
     }
 
+    @Test func theChatGalleryHoldsFilesInOrderWithNamesAndSizes() throws {
+        let a = try msg(#"{"id":"m1","role":"user","content":[{"type":"image","mediaType":"image/png","data":"AAAA"},{"type":"document","mediaType":"application/pdf","data":"QUJD","title":"spec.pdf"}]}"#)
+        let b = try msg(#"{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"g","name":"GenerateImage","input":{}},{"type":"tool_use","id":"s1","name":"ShareFile","input":{}},{"type":"tool_use","id":"s2","name":"ShareFile","input":{}},{"type":"tool_use","id":"s3","name":"ShareFile","input":{}}]}"#)
+        let results = [
+            "g": ToolResultBlock(toolUseId: "g", meta: ["files": [["name": "fox.png", "mediaType": "image/png"]], "images": ["/out/fox.png"]]),
+            "s1": ToolResultBlock(toolUseId: "s1", meta: ["file": ["name": "report.md", "mediaType": "text/markdown", "size": 900]]),
+            // the generated picture shared again is the same picture
+            "s2": ToolResultBlock(toolUseId: "s2", meta: ["file": ["name": "fox.png", "mediaType": "image/png"]]),
+            // a zip has no viewer page
+            "s3": ToolResultBlock(toolUseId: "s3", meta: ["file": ["name": "a.zip", "mediaType": "application/zip"]]),
+        ]
+        let items = Gallery.items([a, b], toolResults: results) { "f:\($0)/\($1.map(String.init) ?? "-")" }
+        #expect(items.map { $0.media.title ?? $0.media.data ?? "" } == ["AAAA", "spec.pdf", "fox.png", "report.md"])
+        #expect(items[1].size == 3 && items[3].size == 900)
+        #expect(items[2].media.url == "f:g/0" && items[3].media.url == "f:s1/-")
+        // a card's tap (no name on its block) finds its place by the bytes it names
+        #expect(Gallery.index(of: MediaBlock(mediaType: "text/markdown", url: "f:s1/-"), in: items.map(\.media)) == 3)
+    }
+
     @Test func aFailedOrTextOnlyResultHasNoPictures() {
         #expect(Gallery.pictures(nil).isEmpty)
         #expect(Gallery.pictures(ToolResultBlock(content: "just text")).isEmpty)
@@ -40,6 +59,10 @@ struct PagesTests {
         #expect(FileWords.facts("application/octet-stream", size: 10, name: "backup.sh") == "SH, 10 B")
         #expect(FileWords.isPicture("Image/JPEG; q=1"))
         #expect(!FileWords.isPicture("image/svg+xml"))
+        // a video is a thumbnail in the Files grid too (web FilesTab isMedia)
+        #expect(FileWords.isTile("Video/MP4"))
+        #expect(FileWords.isTile("image/png"))
+        #expect(!FileWords.isTile("application/pdf"))
     }
 
     @Test func filesGroupInTheWebsOrderAndSaveUnderASafeName() {

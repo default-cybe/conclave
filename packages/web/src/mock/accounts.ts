@@ -275,6 +275,25 @@ export function registerAccounts(ctx: MockCtx) {
 
   on('GET', '/api/accounts', () => status());
 
+  // Settings > Accounts in one answer (server routes-accounts.ts)
+  on('GET', '/api/accounts/overview', () => {
+    const s = status();
+    const on = s.accounts.filter((a) => a.enabled);
+    return {
+      summary: { ready: on.filter((a) => a.state === 'ready' || a.state === 'unknown').length, limited: on.filter((a) => ['limited', 'cooldown', 'budget'].includes(a.state)).length, attention: on.filter((a) => a.state === 'error').length },
+      accounts: s,
+      cliproxy: { mode: 'builtin', state: 'on', version: '8.1.23', plugins: [{ id: 'kiro4cpa', name: 'Kiro', version: '1.0.11' }] },
+      providerKeys: [{ provider: 'openai', name: 'OpenAI', keys: [{ label: 'key1', last4: 'a1b2', status: 'working' }, { last4: 'c3d4', status: 'cooloff', until: Date.now() + 40_000 }] }],
+      apiKeys: [],
+      alerts: on.filter((a) => a.state === 'error').map((a) => ({ key: `${a.id}:signin`, account: a.id, reason: 'signin', title: `${a.label}: sign-in expired`, since: Date.now() - 3_600_000 })),
+    };
+  });
+
+  on('POST', '/api/accounts/health', async () => {
+    await sleep(600);
+    return { checked: [], skipped: status().accounts.length };
+  });
+
   on('POST', '/api/accounts/refresh', async () => {
     await sleep(700);
     refreshedAt = Date.now();

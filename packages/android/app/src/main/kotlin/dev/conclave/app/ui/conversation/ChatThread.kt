@@ -92,6 +92,7 @@ import dev.conclave.client.logic.ChatLive
 import dev.conclave.client.logic.ChatUnit
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.LivePhase
+import dev.conclave.client.logic.MessageFocus
 import dev.conclave.client.logic.ModelRefs
 import dev.conclave.client.logic.NextModel
 import dev.conclave.client.logic.StopCard
@@ -99,7 +100,11 @@ import dev.conclave.client.logic.StopCards
 import dev.conclave.client.logic.TodayWords
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareWords
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashPick
+import dev.conclave.client.logic.SlashSection
 import dev.conclave.client.logic.Start
+import dev.conclave.client.ConnectionState
 import dev.conclave.client.model.ApprovalRequest
 import dev.conclave.client.model.ImageBlock
 import dev.conclave.client.model.Message
@@ -190,6 +195,9 @@ fun ChatThreadScreen(
     val aliases by vm.aliases.collectAsStateWithLifecycle()
     val thoughtMs by vm.thoughtMs.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
+    val btws by vm.btws.collectAsStateWithLifecycle()
+    val shared by vm.shared.collectAsStateWithLifecycle()
+    val justTalk by vm.justTalk.collectAsStateWithLifecycle()
     val me by hub.me.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val groups by hub.models.collectAsStateWithLifecycle()
@@ -265,6 +273,43 @@ fun ChatThreadScreen(
         }
     }
 
+    // the "/" menu of a chat (web conversation/ChatComposer.tsx): its own commands, then the skills its agent can load
+    val agents by hub.agents.collectAsStateWithLifecycle()
+    var skills by remember { mutableStateOf<List<dev.conclave.client.model.SkillDef>>(emptyList()) }
+    LaunchedEffect(connection) {
+        if (connection == ConnectionState.OPEN) skills = runCatching { hub.api { it.skills() } }.getOrDefault(skills)
+    }
+    val chatMenu = remember(skills, agents, s?.agent) { Slash.chatMenu(skills, agents.firstOrNull { it.name == (s?.agent ?: "chat") }) }
+    var contextOpen by remember { mutableStateOf(false) }
+    fun share(arg: String) {
+        val (format, type) = Slash.exportFormat(arg)
+        vm.export(format) { _, text ->
+            val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, text)
+            context.startActivity(Intent.createChooser(send, "Share chat"))
+        }
+    }
+    /** A chat's built-in command (Slash.CHAT_COMMANDS), with what followed its name. */
+    fun runChatCommand(name: String, arg: String) {
+        vm.draft.value = ""
+        when (name) {
+            "btw" -> if (arg.isEmpty()) vm.draft.value = "/btw " else { vm.draft.value = "/btw $arg"; vm.send() }
+            "compact" -> vm.compact(arg)
+            "rewind" -> vm.rewindLast()
+            "fork" -> branchFrom(null)
+            "export" -> share(arg)
+            "new" -> onNewChat()
+            "model" -> if (arg.isNotEmpty()) vm.setModel(arg) else pick = Pick.Model
+            "cost", "status" -> contextOpen = true
+        }
+    }
+    /** A typed "/name args": a chat command or a skill runs here; false sends it as a message. */
+    fun runChatLine(line: String): Boolean {
+        val (name, arg) = Slash.command(line) ?: return false
+        val item = Slash.findSlash(chatMenu, name) ?: return false
+        if (item.section == SlashSection.SKILLS) vm.runSkill(line) else runChatCommand(item.name, arg)
+        return true
+    }
+
     val canSendToFriend = s != null && ShareWords.canSend(s)
     val actions = remember(units, canSendToFriend) {
         ReplyActions(
@@ -323,6 +368,15 @@ fun ChatThreadScreen(
 
     val listState = rememberLazyListState()
     OlderOnTop(listState, vm::loadOlder)
+    // a message search hit (Search): scroll to it, paging back until it is loaded
+    val focus by hub.focusMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(focus, rows) {
+        val (sid, mid) = focus?.takeIf { it.first == sessionId } ?: return@LaunchedEffect
+        val i = rows.indexOfFirst { it is Row2.Unit2 && mid in MessageFocus.ids(it.unit) }
+        if (i < 0) return@LaunchedEffect vm.loadOlder()
+        listState.scrollToItem(i)
+        if (hub.focusMessage.value?.first == sid) hub.focusMessage.value = null
+    }
     val reduced = reducedMotion()
     // sending brings you back to the bottom, a message queued behind a running reply too (its id is the newest last)
     val newestQueued = queued.lastOrNull()?.id
@@ -350,7 +404,7 @@ fun ChatThreadScreen(
             } else {
                 // one column of at most 720dp, centered on tablets; its text at the Text size of Settings, Appearance.
                 // The chat is a session on the hub: its shared files load from it (FileCards.kt, ToolFold.kt), as on the web.
-                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s, progress = live.toolProgress)) {
+                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s).live(live), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
@@ -362,13 +416,13 @@ fun ChatThreadScreen(
                                 is Row2.Bottom -> Spacer(Modifier.height(12.dp))
                                 is Row2.Question -> QuestionPrompt(
                                     row.e.item,
-                                    onAnswer = { vm.answer(row.e.item.id, it) },
+                                    onAnswer = { vm.answer(row.e.item.id, it).await() },
                                     modifier = gapItem().gapRow(row.e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),
                                     viewing = sessionId,
                                 )
                                 is Row2.Approval -> ApprovalPrompt(
                                     row.e.item,
-                                    onDecide = { vm.resolveApproval(row.e.item.id, it) },
+                                    onDecide = { vm.resolveApproval(row.e.item.id, it).await() },
                                     onConfirm = approvalHold::confirm,
                                     modifier = gapItem().gapRow(row.e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),
                                     viewing = sessionId,
@@ -412,6 +466,8 @@ fun ChatThreadScreen(
                                         label = PendingQueue.pendingWord(row.item.whenBusy, row.item.held),
                                         onRemove = { vm.removeQueued(row.item.id) },
                                         onSend = if (row.item.held) ({ vm.sendHeld(row.item.id) }) else null,
+                                        // only when its files can come back: another device's or a restart's are on the hub only
+                                        onEdit = if (PendingQueue.canEdit(row.item, local)) ({ vm.editQueued(row.item) }) else null,
                                     )
                                 }
                                 is Row2.Unit2 -> {
@@ -466,6 +522,9 @@ fun ChatThreadScreen(
         }
         val sw = s?.chatSettings ?: dev.conclave.client.model.ChatSettings()
         val info = hub.modelInfo(s?.model)
+        val comments by vm.comments.list.collectAsStateWithLifecycle()
+        val commentsSending by vm.comments.sending.collectAsStateWithLifecycle()
+        dev.conclave.app.ui.chat.CommentTray(comments, running, commentsSending, onSend = { vm.sendComments(running) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
         ChatComposer(
             ComposerModel(
                 draft = draft,
@@ -502,9 +561,19 @@ fun ChatThreadScreen(
                     s != null -> RimState.DONE
                     else -> RimState.IDLE
                 },
-                placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply",
-                onSend = vm::send,
+                placeholder = if (shared && justTalk) "Message everyone, no AI reply" else if (running) "Reply, it will be sent when this one finishes" else "Reply, or type / for commands",
+                onSend = { if (attachments.isNotEmpty() || !runChatLine(draft)) vm.send() },
+                // a command that needs nothing more runs at once; one that needs words, or a skill, waits for them
+                slash = if (s != null) SlashModel(chatMenu, sectioned = false, onPick = { item ->
+                    if (Slash.chatPick(item) == SlashPick.FILL) vm.draft.value = "/${item.name} " else runChatCommand(item.name, "")
+                }) else null,
                 onStop = vm::stop,
+                askAside = (running || waitingOnYou) && s != null,
+                btws = btws,
+                onDismissBtw = vm::dismissBtw,
+                justTalk = justTalk,
+                onJustTalk = if (shared) ({ vm.justTalk.value = it }) else null,
+                headsUp = s?.status != SessionStatus.WAITING_RESET,
                 // subagents, Delegate jobs and workflow agents the app knows of: their families join the limits chip
                 planModels = s?.let { p -> allSessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
             ),
@@ -514,6 +583,7 @@ fun ChatThreadScreen(
         )
     }
 
+    if (contextOpen && s != null) ContextSheet(ContextUse.of(live.messages, s, hub.modelInfo(s.model)), onUsage = onOpenUsage, onDismiss = { contextOpen = false })
     if (sheet && s != null) {
         fun then(block: () -> Unit): () -> Unit = {
             sheet = false
@@ -786,8 +856,11 @@ private fun UnitView(
             val text = unit.message.content.plainText().ifBlank { unit.message.author ?: "Notice" }
             val result = unit.result
             // a background task that reported back: its compact row that opens to the report
+            val finding = dev.conclave.client.logic.Findings.of(unit.message)
             if (result != null) {
                 dev.conclave.app.ui.chat.AgentResultLine(result)
+            } else if (finding != null) {
+                dev.conclave.app.ui.chat.FindingCard(finding, inset = 0.dp)
             } else if (failed && isLastUnit && isErrorNotice(unit)) {
                 FailedLine(reason = text.removePrefix("Error: "), onRetry = onRetryLast, onSwitch = actions.switchModel, mark = failedMark)
             } else if (nextModel != null && nextModel.notice.id == unit.message.id) {

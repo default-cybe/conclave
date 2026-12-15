@@ -53,6 +53,7 @@ import { attachRoutes } from '../limits/attached';
 import { migrateLimits } from '../limits/migrate';
 import { attachCanvasQueue } from '../canvas/queue';
 import { AccountsService } from '../accounts/service';
+import { runHealthRoutine } from '../accounts/health';
 import { PimService, attachPim, PROPOSALS_PRUNE_JOB, type PimHost } from '../pim';
 import { reminder } from '../session/transcript';
 import { setAccounts } from '../accounts/attached';
@@ -256,9 +257,11 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
     run: (routine, run, extra, hooks) =>
       routine.builtin === 'daily-digest' && digest
         ? digest.run(routine)
-        : isWatch(routine) && watches
-          ? watches.run(routine, run, hooks, (r, h) => runRoutine(engine, r, run, extra, h))
-          : runRoutine(engine, routine, run, extra, hooks),
+        : routine.builtin === 'account-health'
+          ? runHealthRoutine(accounts, routine, (n) => engine.notifyEvent('errors', n))
+          : isWatch(routine) && watches
+            ? watches.run(routine, run, hooks, (r, h) => runRoutine(engine, r, run, extra, h))
+            : runRoutine(engine, routine, run, extra, hooks),
     // a precheck starting with @ is built into the hub (@heartbeat, @reflection)
     precheck: (routine, command) => {
       const own = assistantForEngine(engine, routine.accountId ?? OWNER_ID);

@@ -35,6 +35,10 @@ data class Usage(
     val costUsd: Double? = null,
     /** What the call is worth at the model's API prices; more than [costUsd] when a plan served it. */
     val apiValueUsd: Double? = null,
+    /** Ms from the request to the first streamed token of this model call. */
+    val ttftMs: Long? = null,
+    /** Ms from the request to the last event of this model call. */
+    val streamMs: Long? = null,
 )
 
 @Serializable
@@ -281,6 +285,20 @@ data class Routine(
     val nextRunAt: Long? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /** Permission rules for this routine's sessions only. */
+    val allow: List<String> = emptyList(),
+    val deny: List<String> = emptyList(),
+    /** deny or wait: what a scheduled run does when a call needs approval. */
+    val onApproval: String? = null,
+    val precheck: String? = null,
+    /** Minutes; the hub takes any number above 0, such as 0.5. */
+    val timeoutMin: Double? = null,
+    val maxCostUsd: Double? = null,
+    /** The suggestion it was made from (Suggested routines). */
+    val suggestion: String? = null,
+    val template: String? = null,
+    /** Set on a watch (web features/watches). */
+    val watch: kotlinx.serialization.json.JsonObject? = null,
 )
 
 @Serializable
@@ -358,6 +376,8 @@ data class UsageRecord(
     val purpose: String? = null,
     /** The account (models.accounts id) that served it. */
     val account: String? = null,
+    /** The device that made the call. */
+    val device: String? = null,
 )
 
 @Serializable
@@ -581,7 +601,32 @@ data class MachineInfo(
     /** Versions of useful CLIs found on PATH. */
     val clis: Map<String, String> = emptyMap(),
     val capabilities: List<String> = emptyList(),
+    /** What the device agent says about itself. */
+    val daemon: DaemonSelf? = null,
 )
+
+/** core DaemonSelf: "rust" or "node", and its version. */
+@Serializable
+data class DaemonSelf(val impl: String = "", val version: String = "")
+
+/** GET /api/devices/updates: each daemon against the hub's version (owner only). */
+@Serializable
+data class DeviceUpdate(
+    val deviceId: String = "",
+    val current: String? = null,
+    val target: String = "",
+    /** self, app or manual */
+    val mode: String = "self",
+    val behind: Boolean = false,
+    val why: String? = null,
+    /** sent, updating, done or failed */
+    val state: String? = null,
+    val message: String? = null,
+    val at: Long? = null,
+)
+
+@Serializable
+data class DeviceUpdates(val devices: List<DeviceUpdate> = emptyList())
 
 @Serializable
 data class Device(

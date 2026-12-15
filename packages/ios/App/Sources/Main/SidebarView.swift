@@ -224,7 +224,7 @@ struct SidebarView: View {
                     .disabled(creating)
                     .accessibilityIdentifier("nav-new")
             }
-            NavRow(icon: "tray", label: "Inbox", m: m, count: hub.approvals.count + hub.questions.count, on: page == .inbox) { page = .inbox }
+            NavRow(icon: "tray", label: "Inbox", m: m, count: hub.inboxCount, on: page == .inbox) { page = .inbox }
                 .accessibilityIdentifier("nav-inbox")
             // web sidePages: Meetings when it is on, with a live dot or "in 42m" (useMeetingHint)
             if meetingsOn { meetingsRow }

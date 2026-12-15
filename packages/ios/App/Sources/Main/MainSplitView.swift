@@ -2,7 +2,7 @@ import ConclaveKit
 import SwiftUI
 
 /// The pages the sidebar opens besides chats.
-enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations, split, audit, limitfallback, logs }
+enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations, split, audit, limitfallback, refusalfallback, logs }
 
 /// The iPad layout: sidebar, transcript and an inspector. On iPhone and in a narrow window it
 /// collapses to a stack. Each window keeps its own selection.
@@ -58,6 +58,7 @@ struct MainSplitView: View {
                         case .backup: BackupView(hub: hub)
                         case .audit: AuditView(hub: hub)
                         case .limitfallback: LimitFallbackView(hub: hub)
+                        case .refusalfallback: LimitFallbackView(hub: hub, refusal: true)
                         case .logs: LogsView(hub: hub)
                         case .memberdefaults: MemberDefaultsView(hub: hub)
                         case .files: FilesView(hub: hub)
@@ -68,7 +69,7 @@ struct MainSplitView: View {
                         case .people: PeopleView(hub: hub) { self.page = .settings }
                         case .accounts: AccountsView(hub: hub) { self.page = .settings }
                         case .secrets: SecretsView(hub: hub, member: hub.me?.isMember ?? false) { self.page = .settings }
-                        case .search: SearchView(hub: hub, seed: searchSeed, page: { self.page = $0 }) { open($0) }
+                        case .search: SearchView(hub: hub, seed: searchSeed, current: selection, page: { self.page = $0 }) { open($0) }
                         case .conversations: ConversationsView(hub: hub, open: { open($0) }) { searchSeed = $0; self.page = .search }
                         case .memory: MemoryView(hub: hub) { open($0) }
                         case .usage: UsageView(hub: hub) { open($0) }
@@ -146,6 +147,11 @@ struct MainSplitView: View {
                     hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 42, quote: "+  const ttl = 3600", text: "Read this from config, not a literal."))
                     hub.chat(id).addComment(LineComment(path: "packages/web/src/auth/session.ts", line: 40, removed: true, quote: "-  if (!token) return", text: "Keep this guard."))
                 }
+                // `-liveSpeed`: 168 characters a second into the open chat's estimate, "· 42 tok/s" on its live line
+                if args.contains("-liveSpeed"), let id = selection {
+                    let c = hub.chat(id)
+                    Task { for _ in 0..<480 { c.feedSpeed(42); try? await Task.sleep(for: .milliseconds(250)) } }
+                }
                 // `-switchTo <ref>`: pick that model for the open chat, as the picker does (the price step)
                 if let ref = d.string(forKey: "switchTo"), let id = selection {
                     Task { try? await Task.sleep(for: .seconds(2)); await hub.pickModel(id, ref) }
@@ -162,7 +168,11 @@ struct MainSplitView: View {
                 DeviceNotices.shared.visible = page == nil ? s : nil
             }
             // a tapped banner opens its chat
-            .onAppear { DeviceNotices.shared.onOpen = { open($0) } }
+            .onAppear {
+                DeviceNotices.shared.onOpen = { open($0) }
+                // a banner's Allow or Deny answers without opening the app (Android's notification actions)
+                DeviceNotices.shared.resolve = { id, r in try? await hub.client.resolveApproval(id, r) }
+            }
             .onChange(of: page, initial: true) { _, p in
                 if p != nil { column = .detail }
                 if p != .search { searchSeed = "" }

@@ -166,12 +166,14 @@ fun rememberSystemReducedMotion(): Boolean {
 
 /** Reduced motion for this place in the tree: draw a still frame instead of moving. */
 @Composable
-fun reducedMotion(): Boolean = LocalReducedMotion.current ?: rememberSystemReducedMotion()
+fun reducedMotion(): Boolean = LocalReducedMotion.current ?: dev.conclave.client.logic.Appearance.reduced(dev.conclave.app.ui.theme.LocalMotionPref.current, rememberSystemReducedMotion())
 
 /** Reads the setting once for everything under it. */
 @Composable
 fun ProvideReducedMotion(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalReducedMotion provides rememberSystemReducedMotion(), content = content)
+    // Settings, Appearance, Reduce motion: On or Off over the phone's "Remove animations"
+    val reduced = dev.conclave.client.logic.Appearance.reduced(dev.conclave.app.ui.theme.LocalMotionPref.current, rememberSystemReducedMotion())
+    CompositionLocalProvider(LocalReducedMotion provides reduced, content = content)
 }
 
 /**

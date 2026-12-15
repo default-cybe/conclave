@@ -23,7 +23,7 @@
  * The cliproxy manager (server/src/cliproxy) feeds it the credentials,
  * their windows, cooldowns and models (setCliproxy).
  */
-import type { AccountDto, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
+import type { AccountDto, AccountHealthResult, AccountNowDto, AccountOrderInput, AccountPatch, AccountRouteDto, AccountsStatus, ResetsDto, StarterDto } from '../client/accounts';
 import type { ConfigStore } from '../config';
 import type { AccountBudget, AccountConfig, AccountRoute, AccountStarter, ProviderConfig } from '../config/schema';
 import type { Repos } from '../storage/repos';
@@ -108,6 +108,8 @@ interface Acct {
 const API_FAMILIES = new Set(['anthropic', 'openai', 'gemini', 'zai']);
 /** How long a session keeps its inferred account without a call. */
 const STICKY_MS = 6 * 3_600_000;
+/** A usage read older than this does not hold a plan parked: plans are read every 5 to 10 minutes. */
+const PARK_READ_MS = 15 * 60_000;
 /** A 429 with no reset: treat the account as blocked this long, until the next read says more. */
 const BLIND_BLOCK_MS = 60_000;
 
@@ -135,6 +137,7 @@ export class AccountsService {
   private starterView?: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void };
   /** Reads one account again now (the cliproxy manager). */
   private reader?: (id: string, opts: { usage?: boolean }) => Promise<void>;
+  private healthCheck?: () => Promise<AccountHealthResult>;
 
   constructor(private readonly deps: AccountsDeps) {
     // header windows of API accounts survive a restart
@@ -430,6 +433,15 @@ export class AccountsService {
   setStarterView(v: { view: (f: StarterFacts, all: StarterFacts[]) => StarterDto; noted: () => boolean; onEnable: () => void } | undefined): void {
     this.starterView = v;
     this.changed();
+  }
+
+  /** The daily health check (health.ts), run by the cliproxy manager: the account-health routine calls it. */
+  setHealthCheck(fn: (() => Promise<AccountHealthResult>) | undefined): void {
+    this.healthCheck = fn;
+  }
+
+  checkHealth(): Promise<AccountHealthResult> {
+    return this.healthCheck ? this.healthCheck() : Promise.resolve({ checked: [], skipped: 0, note: 'CLIProxyAPI is not running, so no plan was checked.' });
   }
 
   /** The cliproxy manager reads one account again on request (the window starter, around a reset). */
@@ -761,7 +773,8 @@ export class AccountsService {
       const vs = a.facts.models.map((m) => {
         const v = this.view(a, now, m.id);
         // only a known full 5h, weekly or monthly window parks (#313): never CLIProxyAPI's own cooldowns after short 429s, a per-minute window, or the hub's guess from a 429
-        const usage = v.windows.filter((w) => ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
+        // and only the plan's own usage read, fresh: a header signal from one response (a 400, the starter's ping) or an old read never parks; a parked plan whose read goes stale is enabled and read again
+        const usage = v.windows.filter((w) => w.source === 'oauth' && now - (w.observedAt ?? 0) <= PARK_READ_MS && ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
         return assess({ ...v, windows: usage, cooldowns: [], blockedUntil: undefined }, now, m.id);
       });
       // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error

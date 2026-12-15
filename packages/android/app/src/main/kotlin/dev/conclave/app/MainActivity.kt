@@ -85,7 +85,13 @@ class MainActivity : FragmentActivity() {
             // the app's screens and back stack outlive the lock screen: unlocking returns where it was, not to Home
             val kept = rememberSaveableStateHolder()
             val s = settings
-            ConclaveTheme(mode = s?.theme ?: ThemeMode.SYSTEM, textSize = s?.textSize ?: TextSize.DEFAULT) {
+            ConclaveTheme(
+                mode = s?.theme ?: ThemeMode.SYSTEM,
+                textSize = s?.textSize ?: TextSize.DEFAULT,
+                logos = s?.logos ?: "brand",
+                density = s?.density ?: "comfortable",
+                motion = s?.motion ?: "system",
+            ) {
                 // System bar icons follow the app theme, not only the system one.
                 val dark = isDarkScheme()
                 LaunchedEffect(dark) {

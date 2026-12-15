@@ -21,6 +21,7 @@ import { CompanyMark } from '@/components/logo';
 import { LimitGauge, LimitRow, STALE_MS, ago, limitTone, useLimitThresholds, windowLabel, type LimitTone } from '@/components/ui/Meter';
 import { STATE_WORD, chatFamilies, limitFallbackRoute, markedName, resetWords, rowWindows, sessionPlan, useAccounts, usedOf, type ChatFamily, type PlanReason, type PlanUse } from '@/lib/accounts';
 import { Row } from './ComposerParts';
+import { QUIET, useQuietLevel } from './quietLevel';
 import { useGuest } from '@/features/chat/shared';
 
 /** A child session still at work: its model is in use. */
@@ -136,6 +137,7 @@ export function PlanChips({ session, model }: { session?: Session; model?: strin
   const t = useLimitThresholds();
   const now = useNow(30_000);
   const mobile = useIsMobile();
+  const quiet = useQuietLevel();
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const shown = fams.flatMap((f) => {
@@ -146,7 +148,9 @@ export function PlanChips({ session, model }: { session?: Session; model?: strin
   // a phone has room for one; a desktop for three, the most urgent first when there are more
   const room = mobile ? 1 : 3;
   const list = shown.length > room ? [...shown].sort((x, y) => RANK[y.w.tone] - RANK[x.w.tone] || (y.w.pct ?? 100) - (x.w.pct ?? 100)).slice(0, room) : shown;
-  const more = shown.length - list.length;
+  // the phone row short of room: the bars and "97%" only, the rest is in the sheet
+  const short = quiet >= QUIET.LIMITS_SHORT;
+  const more = short ? 0 : shown.length - list.length;
   const several = shown.length > 1;
   const spoken = shown.map(({ f, w }) => `${f.vendorName} ${w.text}`).join(', ');
   return (
@@ -154,9 +158,9 @@ export function PlanChips({ session, model }: { session?: Session; model?: strin
       <button ref={ref} type="button" data-chip="plan" aria-label={`Limits: ${spoken}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex h-6 min-w-0 shrink items-center gap-2.5 rounded-[var(--r-1)] px-1.5 text-[12px] hov:bg-hover phone:h-9 phone:gap-1.5 phone:px-1 phone:text-[13px]">
         {list.map(({ f, w }) => (
           <span key={f.vendor} title={w.title} className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', TONE_TEXT[w.tone])}>
-            {several && <CompanyMark provider={vendorMark(f.vendor)} size={12} className="shrink-0" />}
+            {several && !short && <CompanyMark provider={vendorMark(f.vendor)} size={12} className="shrink-0" />}
             {w.pct !== undefined && <LimitGauge value={w.pct} segments={6} label={f.vendorName} dim={w.tone === 'dim'} className="w-[26px] shrink-0 phone:h-1.5" />}
-            <span className="num truncate">{several || mobile ? w.short : w.text}</span>
+            <span className="num truncate">{short && w.pct !== undefined ? `${w.pct}%` : several || mobile ? w.short : w.text}</span>
           </span>
         ))}
         {more > 0 && <span className="num shrink-0 text-fg-3">+{more}</span>}

@@ -407,10 +407,26 @@ describe('gatewayBlocks: what the hub parks in CLIProxyAPI (#313)', () => {
     expect(blocks({ windows: signals, cooldowns: [{ reason: 'quota', until: t + 4 * H }] }, t).size).toBe(0);
   });
 
-  test('a real 5h or 7d limit parks the plan until its reset', () => {
+  test('a real 5h or 7d limit from a fresh usage read parks the plan until its reset', () => {
     const t = Date.parse('2026-12-13T09:00:00Z');
-    expect(blocks({ windows: [{ name: '5h', usedPercent: 100, resetsAt: t + 2 * H, source: 'oauth' }] }, t).get('claude-a.json')).toBe(t + 2 * H);
-    expect(blocks({ windows: [{ name: '7d', usedPercent: 100, resetsAt: t + 30 * H, source: 'headers' }] }, t).get('claude-a.json')).toBe(t + 30 * H);
+    expect(blocks({ windows: [{ name: '5h', usedPercent: 100, resetsAt: t + 2 * H, source: 'oauth', observedAt: t - 60_000 }] }, t).get('claude-a.json')).toBe(t + 2 * H);
+    expect(blocks({ windows: [{ name: '7d', usedPercent: 100, resetsAt: t + 30 * H, source: 'oauth', observedAt: t }] }, t).get('claude-a.json')).toBe(t + 30 * H);
+  });
+
+  test('a full window from response headers (a 400, the window starter ping) or a stale read never parks', () => {
+    const t = Date.parse('2026-12-14T04:53:55Z');
+    // the andrew case: a header signal said 5h full while the usage read said 0%
+    expect(blocks({ windows: [{ name: '5h', usedPercent: 100, resetsAt: t + 2 * H, source: 'headers', observedAt: t }] }, t).size).toBe(0);
+    expect(blocks({ windows: [{ name: '5h', usedPercent: 100, resetsAt: t + 2 * H, source: 'oauth', observedAt: t - 20 * 60_000 }] }, t).size).toBe(0);
+    expect(blocks({ windows: [{ name: '5h', usedPercent: 0, resetsAt: t + 2 * H, source: 'oauth', observedAt: t }, { name: '7d', usedPercent: 0, resetsAt: t + 30 * H, source: 'oauth', observedAt: t }] }, t).size).toBe(0);
+  });
+
+  test('a plan that refused one model (HTTP 400) is never parked', () => {
+    const t = Date.parse('2026-12-14T04:53:27Z');
+    const { svc } = setup({ t });
+    svc.setCliproxy({ provider: 'cliproxy', management: true, credentials: [cred('codex-a.json', { provider: 'codex', prefix: 'andrew', models: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-6.1-sol' }], notOn: ['gpt-6.3-astra'], windows: [{ name: '5h', usedPercent: 0, resetsAt: t + 2 * H, source: 'oauth', observedAt: t }] })] });
+    svc.noteRefusal('cliproxy', 'andrew/gpt-6.3-astra', 'Your plan refused it', 'codex-a');
+    expect(svc.gatewayBlocks().size).toBe(0);
   });
 
   test('a full window on one model family (7d fable) does not park the plan', () => {

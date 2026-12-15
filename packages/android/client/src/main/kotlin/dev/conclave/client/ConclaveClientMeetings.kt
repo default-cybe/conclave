@@ -7,6 +7,14 @@ import dev.conclave.client.model.MeetingFolders
 import dev.conclave.client.model.MeetingInput
 import dev.conclave.client.model.MeetingList
 import dev.conclave.client.model.MeetingNotes
+import dev.conclave.client.model.MeetingCalendar
+import dev.conclave.client.model.MeetingCalendarEvent
+import dev.conclave.client.model.MeetingTranscript
+import dev.conclave.client.model.SttTestResult
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.putJsonArray
 import dev.conclave.client.model.PrepView
 import dev.conclave.client.model.SteeringPreset
 import dev.conclave.client.model.SteeringPresets
@@ -14,8 +22,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 // Meetings and their prep (docs/design/MEETING-MODE.md 11.6), the routes of
-// packages/server/src/routes-meetings.ts. The phone never listens: none of
-// the segments or answer calls are here.
+// packages/server/src/routes-meetings.ts. The phone never listens: it only
+// reads the transcript and answers, never posts segments or asks for one.
 
 /** [view]: upcoming, now, past or all. [before] pages Past. A 0.4.51 hub ignores both and answers every meeting. */
 suspend fun ConclaveClient.meetings(view: String? = null, limit: Int? = null, before: Long? = null): List<Meeting> =
@@ -34,15 +42,44 @@ suspend fun ConclaveClient.updateMeeting(id: String, patch: MeetingInput): Meeti
 
 suspend fun ConclaveClient.deleteMeeting(id: String) = sendUnit("DELETE", p("api", "meetings", id))
 
-/** An ended meeting's notes as Markdown; 404 before wrap-up. */
-suspend fun ConclaveClient.meetingNotes(id: String): String = get(p("api", "meetings", id, "notes"), MeetingNotes.serializer()).markdown
+/** The detail's final transcript lines and answers (the same GET as [meeting]). */
+suspend fun ConclaveClient.meetingTranscript(id: String): MeetingTranscript = get(p("api", "meetings", id), MeetingTranscript.serializer())
+
+/** An ended meeting's notes; 404 before wrap-up. */
+suspend fun ConclaveClient.meetingNotes(id: String): MeetingNotes = get(p("api", "meetings", id, "notes"), MeetingNotes.serializer())
+
+/** "Start now" on a scheduled meeting: ready for the desktop app to listen (11.5). */
+suspend fun ConclaveClient.armMeeting(id: String): Meeting = sendJson("POST", p("api", "meetings", id, "arm"), null, Meeting.serializer())
+
+/** "End meeting": listening stops and the hub writes the notes. */
+suspend fun ConclaveClient.endMeeting(id: String): Meeting = sendJson("POST", p("api", "meetings", id, "end"), null, Meeting.serializer())
+
+/** The calendar's events from [from] to [to]: the moved-event prompt finds the linked one here. */
+suspend fun ConclaveClient.meetingCalendar(from: Long, to: Long): List<MeetingCalendarEvent> =
+    get(p("api", "meetings", "calendar"), MeetingCalendar.serializer(), mapOf("from" to from, "to" to to)).events
+
+/** "Also include chats": the whole ticked list each time. */
+suspend fun ConclaveClient.prepExtra(id: String, sessionIds: List<String>) =
+    sendUnit("PUT", p("api", "meetings", id, "prep", "extra"), buildJsonObject { putJsonArray("sessionIds") { sessionIds.forEach { add(it) } } })
+
+/** Settings, Meetings "Test": the hub tries the saved key ([provider] deepgram or assemblyai). */
+suspend fun ConclaveClient.sttTest(provider: String): SttTestResult =
+    sendJson("POST", p("api", "meetings", "stt-test"), buildJsonObject { put("provider", provider) }, SttTestResult.serializer())
+
+/** A hub secret of [kind] ("values" for stt.deepgram): saved, or removed with null. */
+suspend fun ConclaveClient.setSecret(kind: String, key: String, value: String?) =
+    sendUnit("PUT", p("api", "secrets"), buildJsonObject {
+        put("kind", kind)
+        put("key", key)
+        put("value", value?.let(::JsonPrimitive) ?: JsonNull)
+    })
 
 /** "Save to memory": the notes as one memory; the meeting comes back with its memoryId. 409 before wrap-up. */
 suspend fun ConclaveClient.saveMeetingToMemory(id: String): Meeting = sendJson("POST", p("api", "meetings", id, "memory"), null, Meeting.serializer())
 
-/** "Open as chat": a new chat ([to] chat) or Code session ([to] code) holding the meeting's prep, notes and transcript. */
-suspend fun ConclaveClient.meetingToChat(id: String, to: String = "chat"): Session =
-    sendJson("POST", p("api", "meetings", id, "chat"), buildJsonObject { put("to", to) }, Session.serializer())
+/** "Open in chat": a new chat ([to] chat) or Code session ([to] code), or with [sessionId] a message in that chat, holding the meeting's prep, notes and transcript. */
+suspend fun ConclaveClient.meetingToChat(id: String, to: String = "chat", sessionId: String? = null): Session =
+    sendJson("POST", p("api", "meetings", id, "chat"), buildJsonObject { if (sessionId != null) put("sessionId", sessionId) else put("to", to) }, Session.serializer())
 
 /** The account's known device and folder pairs, newest first. */
 suspend fun ConclaveClient.meetingFolders(q: String? = null): List<MeetingFolder> =

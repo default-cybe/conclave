@@ -18,6 +18,11 @@ final class HubModel {
     private(set) var questions: [QuestionRequest] = []
     /// A stuck turn, two chats on one file (GET /api/alerts).
     private(set) var alerts: [AlertItem] = []
+    /// Friends' requests, notes, shares and project invites, and import offers: the Inbox's rows and count (owner only).
+    private(set) var friendRows: [FriendInboxRow] = []
+    private(set) var offers: [ImportOffer] = []
+    /// The sidebar's Inbox count, as the web's useInboxCount.
+    var inboxCount: Int { InboxFilter.waiting(approvals: approvals.count, questions: questions.count, alerts: alerts.count, offers: offers.count, friends: friendRows) }
     /// Bumps when a session under another changes (a subagent starts, runs, ends): the Tasks pane reads again.
     private(set) var childTick = 0
     /// Bumps on device.updated and device.deleted: the Devices page reads again.
@@ -94,6 +99,19 @@ final class HubModel {
         await loadAsks()
         await loadAccount()
         await loadShared()
+        await loadInboxExtras()
+    }
+
+    /// Friends' rows and import offers; a member gets none.
+    func loadInboxExtras() async {
+        guard me?.isMember != true else { friendRows = []; offers = []; return }
+        async let f = try? client.friends()
+        async let s = try? client.receivedShares()
+        async let p = try? client.sharedProjects()
+        async let o = try? client.importOffers()
+        let (fs, ss, ps, os) = await (f, s, p, o)
+        friendRows = FriendInboxWords.rows(friends: fs ?? [], shares: ss ?? [], projects: ps ?? [])
+        offers = os ?? []
     }
 
     /// Invites and chats someone else owns; each such chat joins the list by its own read, as the web's
@@ -245,6 +263,8 @@ final class HubModel {
             hubCopy[p.sessionId] = p
         case .other(let type) where type == "alert.raised" || type == "alert.cleared":
             Task { alerts = (try? await client.alerts()) ?? alerts }
+        case .other(let type) where type.hasPrefix("friend.") || type == "import.offer":
+            Task { await loadInboxExtras() }
         case .approvalResolved, .questionAnswered:
             // the event names the one that asked, not where it showed: read the list again
             Task { await loadAsks() }
@@ -280,14 +300,19 @@ final class HubModel {
     }
 
     /// An answer from the Inbox; the list is read again once the hub took it.
-    func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
-        do { try await client.resolveApproval(a.id, r) } catch { self.error = error.localizedDescription }
+    /// Whether it went through; false (the error said) when the request failed and the card stays.
+    @discardableResult func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async -> Bool {
+        var ok = true
+        do { try await client.resolveApproval(a.id, r) } catch { self.error = error.localizedDescription; ok = false }
         await loadAsks()
+        return ok
     }
 
-    func answer(_ q: QuestionRequest, _ answers: [String: String]) async {
-        do { try await client.answerQuestion(q.id, answers) } catch { self.error = error.localizedDescription }
+    @discardableResult func answer(_ q: QuestionRequest, _ answers: [String: String]) async -> Bool {
+        var ok = true
+        do { try await client.answerQuestion(q.id, answers) } catch { self.error = error.localizedDescription; ok = false }
         await loadAsks()
+        return ok
     }
 
     func loadModels() async {
@@ -348,7 +373,7 @@ final class HubModel {
     func askOnce(_ id: String, _ model: String) async {
         switchStep = nil
         do {
-            try await client.secondOpinion(id, reviewer: model)
+            try await client.secondOpinion(id, reviewer: model, includeTranscript: true)
             chat(id).notice = "Asked \(ModelRefs.displayName(model)) once."
         } catch {
             self.error = error.localizedDescription

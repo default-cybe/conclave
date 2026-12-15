@@ -47,4 +47,26 @@ struct WatchCardsTests {
         let off = ToolPictures.row([read, shot, share], results: results, tools: false) { "f:" + $0 }
         #expect(off.map(\.media.url) == ["f:s1"])
     }
+
+    // the hub's meta.file as ShareFile writes it: no toolUseId (core files/share.ts SharedFileMeta)
+    @Test func everySharedFileButAPictureIsACard() {
+        func share(_ id: String, _ name: String, _ type: String, poster: Bool = false) -> (ToolUseBlock, ToolResultBlock) {
+            var f: JSONObject = ["path": .string("/w/out/" + name), "device": "local", "name": .string(name), "mediaType": .string(type), "size": 1000]
+            if poster { f["poster"] = "/w/out/poster.png" }
+            return (ToolUseBlock(id: id, name: "ShareFile", input: ["path": .string("out/" + name)]), ToolResultBlock(toolUseId: id, meta: ["file": .object(f)]))
+        }
+        let calls = [share("v1", "reel.mp4", "video/mp4", poster: true), share("v2", "clip.mp4", "video/mp4"),
+                     share("p1", "plan.pdf", "application/pdf"), share("i1", "sheet.png", "image/png"), share("z1", "photos.zip", "application/zip")]
+        let read = ToolUseBlock(id: "r1", name: "Read", input: ["file_path": "/w/out/contact-sheet.png"])
+        var results = Dictionary(uniqueKeysWithValues: calls.map { ($0.0.id, $0.1) })
+        results["r1"] = ToolResultBlock(toolUseId: "r1", content: [["type": "image", "mediaType": "image/png", "data": "AAAA"]])
+        let uses = [read] + calls.map { $0.0 }
+        // a video with or without a poster, a PDF and an archive are cards; the picture is a thumbnail only
+        #expect(ToolPictures.cards(uses, results: results) == ["v1", "v2", "p1", "z1"])
+        #expect(ToolPictures.row(uses, results: results, tools: true) { "f:" + $0 }.compactMap(\.shared) == ["i1"])
+        // a failed share and a share with no result yet draw nothing
+        results["v2"] = ToolResultBlock(toolUseId: "v2", isError: true, meta: results["v2"]?.meta)
+        results["p1"] = nil
+        #expect(ToolPictures.cards(uses, results: results) == ["v1", "z1"])
+    }
 }

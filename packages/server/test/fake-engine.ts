@@ -41,6 +41,8 @@ import { builtinAgentDefault } from '@conclave/core/extensions/builtin-agents.ts
 import { mcpConnectPlan } from '@conclave/core/extensions/cli-sync.ts';
 import { mcpFromClaude } from '@conclave/core/extensions/compat.ts';
 import { EngineError } from '@conclave/core/engine/errors.ts';
+import { providerKeyPool } from '@conclave/core/providers/pooled.ts';
+import { memoryMeta } from '@conclave/core/providers/key-pool.ts';
 import { createBackup, restoreBackup } from '@conclave/core/engine/backup.ts';
 import { exportSession as exportShared } from '@conclave/core/session/share.ts';
 import type { McpStatus } from '@conclave/core/client/index.ts';
@@ -67,6 +69,7 @@ export interface FakeEngine extends EngineApi {
 export function createFakeEngine(overrides: Partial<ConclaveConfig> = {}): FakeEngine {
   const home = mkdtempSync(join(tmpdir(), 'conclave-server-test-'));
   const config = new ConfigStore(home);
+  const keyMeta = memoryMeta();
   // update() rather than constructor overrides: overrides do not survive later updates
   config.update({ ...overrides, server: { ...config.get().server, ...(overrides.server ?? {}), token: 'owner-token-0123456789abcdef' } });
   const repos = new Repos(openDb(':memory:'));
@@ -276,7 +279,8 @@ export function createFakeEngine(overrides: Partial<ConclaveConfig> = {}): FakeE
     sessionAccount,
     memoryFor,
     memoryAdminFor,
-    providersFor: () => ({ groups: async () => [] }) as never,
+    // the hub's saved keys as the real registry reads them (Settings > Accounts, health alerts)
+    providersFor: () => ({ groups: async () => [], keyPool: () => providerKeyPool({ get: (n) => config.storedKey(n), set: (n, v) => config.setSecret('providers', n, v) }, keyMeta) }) as never,
     isUsable: () => true,
     // the real check is core session/member-fallbacks.ts (tested there); here a model under owner-only/ is one the member cannot call
     checkMemberFallbacks: (_acct, patch) => {

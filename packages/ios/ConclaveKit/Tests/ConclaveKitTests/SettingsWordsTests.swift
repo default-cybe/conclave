@@ -11,6 +11,19 @@ struct SettingsWordsTests {
         #expect(AppearanceWords.densitySteps("comfortable") == 0)
     }
 
+    @Test func reduceMotionThreeWay() {
+        // only System reads the OS; Off moves even when iOS asks for less
+        #expect(AppearanceWords.reduceMotion("system", system: true))
+        #expect(!AppearanceWords.reduceMotion("system", system: false))
+        #expect(AppearanceWords.reduceMotion("on", system: false))
+        #expect(!AppearanceWords.reduceMotion("off", system: true))
+        // the old Boolean: true is On, false is System, until a choice is stored
+        #expect(AppearanceWords.motion(nil, legacy: true) == "on")
+        #expect(AppearanceWords.motion(nil, legacy: false) == "system")
+        #expect(AppearanceWords.motion("off", legacy: true) == "off")
+        #expect(AppearanceWords.motion("odd", legacy: false) == "system")
+    }
+
     @Test func auditFiltersAndCSV() {
         let rows = [
             AuditEntry(id: "1", ts: 0, sessionId: "s1", device: "d1", actor: "Kai · phone", action: "approve", detail: "Bash(\"ls\"), ok"),

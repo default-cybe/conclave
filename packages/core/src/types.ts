@@ -368,6 +368,10 @@ export interface Usage {
   costUsd?: number;
   /** What the call is worth at the model's API prices; equal to costUsd unless a plan served it. */
   apiValueUsd?: number;
+  /** Time to the first streamed token, ms (session/stream.ts). The apps' tok/s is outputTokens over streamMs - ttftMs. */
+  ttftMs?: number;
+  /** The call's whole stream time, request to last event, ms. */
+  streamMs?: number;
 }
 
 export type StopReason =
@@ -447,7 +451,7 @@ export interface Routine {
   /** Id of the template this routine was made from (scheduler/templates.ts); template upgrades follow it. */
   template?: string;
   /** A routine the hub runs in code instead of an agent session (memory/digest.ts). */
-  builtin?: 'daily-digest';
+  builtin?: 'daily-digest' | 'account-health';
   /** A watch: the hub keeps the items each run reports and says what changed (watches/service.ts). */
   watch?: import('./watches/types').WatchSpec;
 }

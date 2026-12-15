@@ -24,6 +24,10 @@ test('the turn line has ttftMs and streamMs for each model call', async () => {
     // the scripted tool reply waited 30 ms before its first event (call order varies with the title chore)
     expect(Math.max(...ttftMs)).toBeGreaterThanOrEqual(25);
     ttftMs.forEach((v, i) => expect(streamMs[i]).toBeGreaterThanOrEqual(v));
+    // each reply's usage carries its call's timing to the apps (their tok/s)
+    const replies = t.engine.repos.messages.list(s.id).filter((m) => m.role === 'assistant' && m.usage);
+    expect(replies.length).toBeGreaterThanOrEqual(2);
+    for (const m of replies) expect(m.usage!.streamMs!).toBeGreaterThanOrEqual(m.usage!.ttftMs!);
   } finally {
     setLogTap(prev);
     await t.close();

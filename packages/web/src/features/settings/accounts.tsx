@@ -3,7 +3,7 @@
  * use, in the owner's order per vendor. A line says which account takes the
  * next call and why the ones before it were passed over. Each row has its
  * plan, state, small meters (5 hours, week, week Opus, budget) with reset
- * times, the models it reaches, and Move up, Move down, Pause, Try now and
+ * times, the models it reaches, a drag handle (a computer), and Move up, Move down, Pause, Try now and
  * Budget. The hub writes the order to CLIProxyAPI as priorities, so Account
  * 1 serves until it is blocked, then Account 2, then the API key. A plan's
  * row also has its short name (./shortname.tsx) and its window starter
@@ -12,13 +12,15 @@
  * list (a plan without a short name gets the suggested one from the hub).
  * A plan's row has Refresh and, when it stopped working, Sign in again (the
  * Subscriptions sign-in); a saved plan whose sign-in is gone has Remove.
+ * The name opens a drawer (SPEC §8): short name, usage history, Rename, Remove.
  */
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, MoreHorizontal } from 'lucide-react';
 import type { AccountBudget, AccountDto, AccountRouteDto, AccountsStatus, SubscriptionsStatus } from '@conclave/core/client';
 import type { LimitWindow } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { useIsMobile, useNow } from '@/lib/hooks';
+import { useIsMobile, useLoad, useNow } from '@/lib/hooks';
+import { compact, usd } from '@/lib/format';
 import { cn } from '@/lib/text';
 import { MANAGEMENT_NOTE, REFUSAL_HINT, REFUSAL_SWITCH, STATE_WORD, VENDOR_LOGO, balanceWords, budgetWords, nowLine, planActions, resetWords, rowWindows, sharedModels, shortNameSuggestions, useAccounts, usedOf, windowName } from '@/lib/accounts';
 import { TONE_CLASS, useSubscriptions } from '@/lib/subscriptions';
@@ -34,7 +36,7 @@ import { ConfirmDialog, Dialog, Menu } from '@/components/ui/Overlay';
 import { TextAction } from '@/components/ui/Section';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { agoWords, errText, Group } from './parts';
-import { ShortNameRow, UnnamedPlans } from './shortname';
+import { ShortNameField, ShortNameRow, UnnamedPlans } from './shortname';
 import { StarterRow } from './starter';
 
 type Busy = { id: string; what: 'up' | 'down' | 'pause' | 'try' | 'refresh' } | null;
@@ -48,10 +50,15 @@ export function AccountsSection() {
   const [refreshing, setRefreshing] = useState(false);
   const [budgetFor, setBudgetFor] = useState<AccountDto | null>(null);
   const [renameFor, setRenameFor] = useState<AccountDto | null>(null);
+  const [infoFor, setInfoFor] = useState<string | null>(null);
 
   const vendors = useMemo(() => (status ? status.routes.filter((r) => !r.match) : []), [status]);
   const perModel = useMemo(() => (status ? status.routes.filter((r) => r.match) : []), [status]);
   const [adding, setAdding] = useState(false);
+  // dragging a row by its handle sets the order (a computer; a phone keeps Move up and Move down)
+  const mobile = useIsMobile();
+  const [drag, setDrag] = useState<{ id: string; route: string } | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   if (!status) return error ? <p className="m-0 text-[14px] text-fault">{error}</p> : <LoadingRows loading rows={6} />;
 
   const run = async (b: NonNullable<Busy>, call: () => Promise<AccountsStatus>, done?: string) => {
@@ -63,6 +70,14 @@ export function AccountsSection() {
       toast({ title: `Failed. ${errText(e)}`, level: 'error' });
     }
     setBusy(null);
+  };
+  const moveTo = (r: AccountRouteDto, id: string, target: string) => {
+    const order = [...r.order];
+    const from = order.indexOf(id);
+    const to = order.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    order.splice(to, 0, ...order.splice(from, 1));
+    void run({ id, what: from > to ? 'up' : 'down' }, () => api().setAccountOrder({ vendor: r.vendor, ...(r.match ? { match: r.match } : {}), order }));
   };
   const move = (r: AccountRouteDto, id: string, by: -1 | 1) => {
     const order = [...r.order];
@@ -96,17 +111,18 @@ export function AccountsSection() {
     return (
       <div className="space-y-4">
         <p className="m-0 max-w-[60ch] text-[14px] leading-[1.5] text-fg-2">
-          {memberNow() ? 'No plans of yours yet. Sign in to one in Settings > Subscriptions, and it shows up here.' : 'No accounts yet. Sign in to a plan you pay for, or add an API key, and each one shows up here in the order the hub uses them.'}
+          {memberNow() ? 'No plans of yours yet. Sign in to one under Sign in, and it shows up here.' : 'No accounts yet. Sign in to a plan you pay for, or add an API key, and each one shows up here in the order the hub uses them.'}
         </p>
         <div className="flex flex-wrap gap-2">
-          <ButtonLink href="/settings/subscriptions" variant="outline">
-            {memberNow() ? 'Open Subscriptions' : 'Sign in to a plan'}
-          </ButtonLink>
+          {/* the cards are on this page: the hash opens one (AccountsPage) */}
+          <Button variant="outline" onClick={() => (location.hash = memberNow() ? 'sign-in' : 'cliproxy')}>
+            Sign in to a plan
+          </Button>
           {/* a member's Accounts lists only their own plans: an API key of theirs never shows here */}
           {!memberNow() && (
-            <ButtonLink href="/settings/providers" variant="quiet">
+            <Button variant="quiet" onClick={() => (location.hash = 'api-keys')}>
               Add an API key
-            </ButtonLink>
+            </Button>
           )}
         </div>
       </div>
@@ -117,10 +133,27 @@ export function AccountsSection() {
   const shared = sharedModels(status);
   const rowsOf = (r: AccountRouteDto) => {
     const list = r.order.map((id) => byId.get(id)).filter((a): a is AccountDto => !!a);
+    const route = `${r.vendor}:${r.match ?? ''}`;
+    const mine = drag?.route === route;
     return list.map((a, i) => (
-      <AccountRow
+      <div
         key={a.id}
+        className={cn(mine && drag.id === a.id && 'opacity-50', mine && over === a.id && drag.id !== a.id && 'shadow-[inset_0_2px_0_var(--signal)]')}
+        onDragOver={(e) => {
+          if (!mine) return;
+          e.preventDefault();
+          setOver(a.id);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (mine) moveTo(r, drag.id, a.id);
+          setDrag(null);
+          setOver(null);
+        }}
+      >
+      <AccountRow
         a={a}
+        grip={mobile || list.length < 2 ? undefined : { onStart: () => setDrag({ id: a.id, route }), onEnd: () => (setDrag(null), setOver(null)) }}
         rank={i + 1}
         first={i === 0}
         last={i === list.length - 1}
@@ -144,11 +177,13 @@ export function AccountsSection() {
         onRemove={() => setRemoveFor(a)}
         onBudget={() => setBudgetFor(a)}
         onRename={() => setRenameFor(a)}
+        onOpen={() => setInfoFor(a.id)}
         noted={!!status.starterNoted}
         all={status.accounts}
         suggestion={suggestions.get(a.id)}
         onSaved={set}
       />
+      </div>
     ));
   };
   return (
@@ -201,10 +236,22 @@ export function AccountsSection() {
         </div>
       )}
 
-      {!status.management && <p className="m-0 max-w-[64ch] text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Pause, Try now, short names, {REFUSAL_SWITCH} and the order for signed in plans need CLIProxyAPI&apos;s management key. Add it in Subscriptions.</p>}
+      {!status.management && <p className="m-0 max-w-[64ch] text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">Pause, Try now, short names, {REFUSAL_SWITCH} and the order for signed in plans need CLIProxyAPI&apos;s management key. Add it under Sign in, models and CLIProxyAPI.</p>}
 
       {budgetFor && <BudgetDialog a={budgetFor} onClose={() => setBudgetFor(null)} onSaved={set} />}
       {renameFor && <RenameDialog a={renameFor} onClose={() => setRenameFor(null)} onSaved={set} />}
+      {infoFor && byId.get(infoFor) && (
+        <AccountDrawer
+          a={byId.get(infoFor)!}
+          all={status.accounts}
+          management={status.management}
+          suggestion={suggestions.get(infoFor)}
+          onSaved={set}
+          onClose={() => setInfoFor(null)}
+          onRename={() => (setRenameFor(byId.get(infoFor)!), setInfoFor(null))}
+          onRemove={planActions(byId.get(infoFor)!, subs).remove ? () => (setRemoveFor(byId.get(infoFor)!), setInfoFor(null)) : undefined}
+        />
+      )}
       <ConfirmDialog
         open={!!removeFor}
         onClose={() => setRemoveFor(null)}
@@ -284,12 +331,16 @@ export function AccountRow({
   onRemove,
   onBudget,
   onRename,
+  onOpen,
   noted,
   all,
   suggestion,
   onSaved,
+  grip,
 }: {
   a: AccountDto;
+  /** The drag handle's start and end (the list does the drop); none on a phone. */
+  grip?: { onStart: () => void; onEnd: () => void };
   rank: number;
   first: boolean;
   last: boolean;
@@ -304,6 +355,8 @@ export function AccountRow({
   onRemove: () => void;
   onBudget: () => void;
   onRename: () => void;
+  /** Opens the account's drawer; without it the name is plain text. */
+  onOpen?: () => void;
   /** The window starter's note was shown once already. */
   noted: boolean;
   all: AccountDto[];
@@ -339,10 +392,30 @@ export function AccountRow({
         <span className="num mt-[1px] w-4 shrink-0 text-right text-[12.5px] text-fg-3" aria-label={`Number ${rank} in the order`}>
           {rank}
         </span>
+        {grip && (
+          <span
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              grip.onStart();
+            }}
+            onDragEnd={grip.onEnd}
+            className="-mx-1 mt-[1px] cursor-grab text-fg-4 hover:text-fg-2"
+            aria-hidden
+          >
+            <GripVertical className="size-4" strokeWidth={1.75} />
+          </span>
+        )}
         <Logo id={VENDOR_LOGO[a.vendor]} tone="brand" size={18} fallbackName={a.vendorName} label={a.vendorName} className="mt-[1px]" />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className="truncate text-[13.5px] font-medium text-fg phone:text-[15px]">{a.label}</span>
+            {onOpen ? (
+              <button type="button" className="truncate text-left text-[13.5px] font-medium text-fg hov:underline phone:text-[15px]" onClick={onOpen} aria-haspopup="dialog">
+                {a.label}
+              </button>
+            ) : (
+              <span className="truncate text-[13.5px] font-medium text-fg phone:text-[15px]">{a.label}</span>
+            )}
             <span className={cn('state-word shrink-0 text-[12.5px] phone:text-[13.5px]', TONE_CLASS[word.tone])}>{word.word}</span>
           </span>
           {detail && <span className="block truncate text-[12px] text-fg-3 phone:text-[13px]">{detail}</span>}
@@ -644,6 +717,95 @@ function RenameDialog({ a, onClose, onSaved }: { a: AccountDto; onClose: () => v
           <Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} autoFocus />
         </Field>
       </form>
+    </Dialog>
+  );
+}
+
+const HISTORY = [
+  [1, 'Last 24 hours'],
+  [7, 'Last 7 days'],
+  [30, 'Last 30 days'],
+] as const;
+
+/** One account's drawer (SPEC §8): short name, usage history, Rename, Remove. On a phone the Dialog is a bottom sheet. */
+export function AccountDrawer({
+  a,
+  all,
+  management,
+  suggestion,
+  onSaved,
+  onClose,
+  onRename,
+  onRemove,
+}: {
+  a: AccountDto;
+  all: AccountDto[];
+  management: boolean;
+  suggestion?: string;
+  onSaved: (s: AccountsStatus) => void;
+  onClose: () => void;
+  onRename: () => void;
+  onRemove?: () => void;
+}) {
+  // the usage report's byAccount bucket for this account, per range
+  const history = useLoad(() => Promise.all(HISTORY.map(([days]) => api().usage({ from: Date.now() - days * 86_400_000 }).then((u) => u.byAccount?.find((b) => b.key === a.id)))), [a.id]);
+  const sub = a.kind === 'subscription';
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={a.label}
+      description={sub ? [a.plan && `${a.vendorName} ${a.plan}`, a.email !== a.label && a.email].filter(Boolean).join(' · ') : `${a.vendorName} API key`}
+      footer={
+        <>
+          {onRemove && (
+            <Button variant="danger" onClick={onRemove} className="mr-auto">
+              Remove
+            </Button>
+          )}
+          <Button variant="quiet" onClick={onRename}>
+            Rename
+          </Button>
+          <Button variant="solid" onClick={onClose}>
+            Done
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {sub && (
+          <section className="space-y-2">
+            <h3 className="m-0 text-[13px] font-medium text-fg-2">Short name</h3>
+            {management && a.credential ? (
+              <ShortNameField a={a} all={all} suggestion={suggestion} onSaved={onSaved} />
+            ) : (
+              <p className="m-0 text-[13px] text-fg-3">{a.prefix ? `${a.prefix}/` : 'None.'} Setting one needs CLIProxyAPI&apos;s management key.</p>
+            )}
+          </section>
+        )}
+        <section className="space-y-2">
+          <h3 className="m-0 text-[13px] font-medium text-fg-2">Usage</h3>
+          {history.error ? (
+            <p className="m-0 text-[13px] text-fault">{history.error}</p>
+          ) : !history.data ? (
+            <LoadingRows loading rows={3} />
+          ) : (
+            <dl className="m-0 divide-y divide-rule">
+              {HISTORY.map(([days, word], i) => {
+                const b = history.data![i];
+                return (
+                  <div key={days} className="flex items-baseline gap-3 py-2 text-[13px] phone:text-[14px]">
+                    <dt className="flex-1 whitespace-nowrap text-fg-2">{word}</dt>
+                    <dd className="num m-0 text-right text-fg">
+                      {b ? `${b.calls} ${b.calls === 1 ? 'call' : 'calls'} · ${compact(b.inputTokens + b.outputTokens)} tokens · ${usd(sub ? (b.apiValueUsd ?? b.costUsd) : b.costUsd)}${sub ? ' value' : ''}` : 'No calls'}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          )}
+        </section>
+      </div>
     </Dialog>
   );
 }

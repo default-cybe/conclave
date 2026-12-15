@@ -44,7 +44,7 @@ export function KeyPlans({ accounts, now }: { accounts: AccountDto[]; now: numbe
   const plans = accounts.filter((a) => a.subscription);
   if (!plans.length) return null;
   return (
-    <Group title="Plans with an API key" count={plans.length} help="These plans use an API key, not a sign-in. Change the key in Settings > Providers.">
+    <Group title="Plans with an API key" count={plans.length} help="These plans use an API key, not a sign-in. Change the key under API keys below.">
       {plans.map((a) => (
         <div key={a.id} className="py-3">
           <span className="block text-[13.5px] font-medium text-fg phone:text-[15px]">{a.plan ?? a.label}</span>

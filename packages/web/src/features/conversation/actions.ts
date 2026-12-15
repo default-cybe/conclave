@@ -6,7 +6,7 @@
 import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadMessages, sendQueued, toast, upsertSession, useHub } from '@/store/store';
+import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
@@ -22,6 +22,8 @@ export interface Outgoing {
   attachments: Attachment[];
   /** A shared chat: your words to the others, no AI turn (SHARED-WITH-MEMBERS.md 10.1). */
   justTalk?: boolean;
+  /** While a reply runs: join it at its next step (Steer) instead of waiting for it to end. */
+  whenBusy?: 'queue' | 'steer';
 }
 
 const FADE_MS = 120;
@@ -160,7 +162,7 @@ export async function sendTo(session: Session, out: Outgoing): Promise<boolean> 
   announceSent(session.id);
   // while a reply runs it shows at once at the end, Queued, until its turn takes it (CHAT-AND-MOTION 2.11)
   // Just talk starts no turn, so it never waits behind one
-  if (running && !out.justTalk) return !!(await sendQueued(session.id, { text: out.text, attachments, whenBusy: 'queue' }));
+  if (running && !out.justTalk) return !!(await sendQueued(session.id, { text: out.text, attachments, whenBusy: out.whenBusy ?? 'queue' }));
   setPending(session.id, pendingFor(out, known));
   const r = await sendChosen(session.id, { text: out.text, attachments, ...(out.justTalk ? { justTalk: true } : {}) }, () => setPending(session.id, undefined));
   if (!r) {
@@ -259,7 +261,7 @@ export async function rewindLast(session: Session) {
   const lastUser = [...list].reverse().find((m) => m.role === 'user' && m.content.some((b) => b.type === 'text' && !isReminder(b)));
   if (!lastUser) return;
   const s = await attempt(() => api().rewind(session.id, lastUser.seq - 1));
-  if (s) upsertSession(s);
+  if (s) rewoundTo(s, lastUser.seq - 1);
 }
 
 /** Undo a "Saved to memory" row: the note leaves memory. */

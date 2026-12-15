@@ -33,6 +33,61 @@ public enum Gallery {
         }
         return out
     }
+
+    /// One thing the chat's viewer swipes to, with the size its card knows.
+    public struct Item: Sendable, Hashable {
+        public var media: MediaBlock
+        public var size: Int64?
+
+        public init(media: MediaBlock, size: Int64? = nil) {
+            self.media = media
+            self.size = size
+        }
+    }
+
+    /// Every picture and file of the chat the viewer can show, once, in reading order (web ImageViewer
+    /// gallery with the file cards): pictures and documents in messages, and at each call its pictures,
+    /// the pictures GenerateImage made and the file ShareFile handed over, by name. A ShareFile of a
+    /// generated picture is that picture. `fileURL(toolUseId, image)` names a tool file's bytes.
+    public static func items(_ messages: [Message], toolResults: [String: ToolResultBlock], fileURL: (String, Int?) -> String) -> [Item] {
+        let made = GeneratedImages.names(messages, toolResults)
+        var out: [Item] = []
+        var seen = Set<String>()
+        func add(_ m: MediaBlock, _ size: Int64? = nil) {
+            guard FileWords.viewKind(m.mediaType, name: m.title ?? "") != .other, seen.insert(key(m)).inserted else { return }
+            out.append(Item(media: m, size: size))
+        }
+        for msg in messages where msg.kind != .notice {
+            for b in msg.content {
+                switch b {
+                case .image(let m) where m.data != nil || m.url != nil: add(m)
+                case .document(let m) where m.data != nil || m.url != nil:
+                    var d = m
+                    if d.title?.isEmpty != false { d.title = "Document." + (m.mediaType.split(separator: "/").last.map(String.init) ?? "pdf") }
+                    add(d, m.data.map { Int64($0.count * 3 / 4) })
+                case .toolUse(let u):
+                    let r = toolResults[u.id]
+                    pictures(r).forEach { add($0) }
+                    for p in GeneratedImages.of(u, r) { add(MediaBlock(mediaType: p.mediaType, url: fileURL(p.toolUseId, p.index), title: p.name)) }
+                    if u.name == "ShareFile", let r, !r.isError, let f = r.meta?["file"], let name = f["name"]?.string, !made.contains(GeneratedImages.base(name)) {
+                        let id = r.toolUseId.isEmpty ? (f["toolUseId"]?.string ?? u.id) : r.toolUseId
+                        add(MediaBlock(mediaType: f["mediaType"]?.string ?? "application/octet-stream", url: fileURL(id, nil), title: name),
+                            f["size"]?.number.map { Int64($0) })
+                    }
+                default: break
+                }
+            }
+        }
+        return out
+    }
+
+    /// Where a tapped thumbnail or card sits in the gallery: the same bytes, whatever title it carries.
+    public static func index(of m: MediaBlock, in items: [MediaBlock]) -> Int? {
+        let k = key(m)
+        return items.firstIndex { key($0) == k }
+    }
+
+    static func key(_ m: MediaBlock) -> String { m.url ?? m.data ?? "" }
 }
 
 /// Words for files (Android logic/FileCards.kt, web files/words.ts).
@@ -67,9 +122,90 @@ public enum FileWords {
         [kind(mediaType, name: name), size.map(self.size)].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// Largest SVG a card draws inline (web words.ts SVG_PREVIEW_MAX, Android FileCards.SVG_MAX).
+    public static let svgMax: Int64 = 2 * 1024 * 1024
+
+    /// An SVG the card draws inline when it is small enough (size unknown: checked once the bytes came).
+    public static func inlineSvg(_ mediaType: String, size: Int64?) -> Bool {
+        mediaType.lowercased().hasPrefix("image/svg+xml") && (size ?? 0) <= svgMax
+    }
+
+    /// The page that draws an SVG (Android FileCards.svgDocument): one <img> whose source is the bytes as
+    /// base64 data:image/svg+xml, so the SVG is only ever an image (no script, no loads) and its bytes
+    /// never become markup. The description is escaped for the alt.
+    public static func svgDocument(_ data: Data, description: String) -> String {
+        let alt = description.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
+        return "<!doctype html><html><head><meta charset=\"utf-8\">"
+            + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">"
+            + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            + "<style>html,body{margin:0;height:100%;background:transparent}img{display:block;width:100%;height:100%;object-fit:contain}</style>"
+            + "</head><body><img alt=\"\(alt)\" src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\"></body></html>"
+    }
+
+    /// Most of a text file the viewer lays out; past it, it says so (Android Media.TEXT_MAX).
+    public static let textMax = 64 * 1024
+
     public static func isPicture(_ mediaType: String) -> Bool {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
     }
+
+    /// How the media viewer shows a file (web ImageViewer mediaKind, FileView viewerFor, Android Media.kind).
+    public enum ViewKind: Sendable, Equatable {
+        case image, video, audio, pdf, text, other
+        /// `image` under the viewerKind name.
+        public static let picture = ViewKind.image
+    }
+    public typealias ViewerKind = ViewKind
+
+    private static let textTypes = #"^application/([\w.-]+\+)?(json|xml|javascript|x-javascript|typescript|yaml|x-yaml|toml|x-sh|sql)$"#
+    private static let textExts: Set<String> = ["md", "markdown", "mdx", "json", "csv", "tsv", "txt", "log", "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs",
+                                                "swift", "kt", "java", "c", "h", "cpp", "hpp", "cs", "sh", "bash", "zsh", "yml", "yaml", "toml", "xml", "html", "css",
+                                                "scss", "sql", "ini", "conf", "lua", "php", "pl", "r", "dart", "vue", "svelte"]
+
+    public static func viewKind(_ mediaType: String, name: String = "") -> ViewKind {
+        let t = mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        let ext = name.contains(".") ? name.split(separator: ".").last.map { $0.lowercased() } ?? "" : ""
+        if t.hasPrefix("image/") { return .image }
+        if t.hasPrefix("video/") { return .video }
+        if t.hasPrefix("audio/") { return .audio }
+        if t == "application/pdf" || ext == "pdf" { return .pdf }
+        if t.hasPrefix("text/") || t.range(of: textTypes, options: .regularExpression) != nil || textExts.contains(ext) { return .text }
+        return .other
+    }
+
+    /// `viewKind`, nil for a file the viewer cannot show (Quick Look or download instead).
+    public static func viewerKind(_ mediaType: String, name: String = "") -> ViewKind? {
+        let k = viewKind(mediaType, name: name)
+        return k == .other ? nil : k
+    }
+
+    /// The viewer bar's second line: "PNG, 14.2 KB, 2 of 5" (web ImageViewer facts).
+    public static func viewerFacts(_ mediaType: String, size: Int64?, name: String = "", index: Int, count: Int) -> String {
+        [facts(mediaType, size: size, name: name), count > 1 ? "\(index + 1) of \(count)" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// What the Files viewer swipes through: the files the current filter shows, in the pane's order
+    /// (each section's grid, then its rows), but files it cannot show.
+    public static func viewerOrder(_ files: [SessionFile], _ group: String) -> [SessionFile] {
+        filtered(files, group).flatMap { g in g.files.filter { isGridMedia($0.mediaType) } + g.files.filter { !isGridMedia($0.mediaType) } }
+            .filter { viewKind($0.mediaType, name: $0.name) != .other }
+    }
+
+    /// The Files tab's filter: "all" or a group's raw value (web FilesTab Segmented).
+    public static func filtered(_ files: [SessionFile], _ group: String) -> [(title: String, files: [SessionFile])] {
+        guard let g = FileGroup(rawValue: group) else { return groups(files) }
+        let f = files.filter { $0.group == g }
+        return f.isEmpty ? [] : [("", f)]
+    }
+
+    /// A tile in the grid: pictures and videos (web FilesTab isMedia); the rest are rows.
+    public static func isGridMedia(_ mediaType: String) -> Bool {
+        isPicture(mediaType) || mediaType.lowercased().hasPrefix("video/")
+    }
+
+    /// `isGridMedia` under its other name: a picture, or a video by its first frame.
+    public static func isTile(_ mediaType: String) -> Bool { isGridMedia(mediaType) }
 
     /// The web Files tab's groups in its order, each named; empty groups are left out.
     public static func groups(_ files: [SessionFile]) -> [(title: String, files: [SessionFile])] {

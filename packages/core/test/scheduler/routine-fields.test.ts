@@ -51,6 +51,23 @@ describe('routine fields from ECOSYSTEM.md 2.3', () => {
 
   const base = { name: 'Disk health', prompt: 'Check disks', schedule: '15 6 * * 3' };
 
+  test("account-health is the owner's: a member can neither make one nor turn a routine into one", () => {
+    const { routines } = mk();
+    expect(() => routines.create({ ...base, builtin: 'account-health' }, 'acc_bob')).toThrow("The account-health routine is the hub owner's.");
+    const mine = routines.create(base, 'acc_bob');
+    expect(() => routines.update(mine.id, { builtin: 'account-health' })).toThrow("The account-health routine is the hub owner's.");
+    expect(routines.create({ ...base, builtin: 'account-health' }).builtin).toBe('account-health');
+  });
+
+  test('a blank model, device, folder or zone clears the override on update', () => {
+    const { routines, repos } = mk();
+    const r = routines.create({ ...base, model: 'anthropic/claude-x', device: 'local', cwd: '~/src', timezone: 'Europe/Berlin', timeoutMin: 0.5 });
+    routines.update(r.id, { model: '', device: '', cwd: '', timezone: '' });
+    const back = repos.routines.get(r.id)!;
+    expect([back.model, back.device, back.cwd, back.timezone]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(back.timeoutMin).toBe(0.5);
+  });
+
   test('new fields are stored, read back and cleared', () => {
     const { routines, repos } = mk();
     const r = routines.create({

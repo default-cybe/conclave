@@ -24,13 +24,28 @@ extension ChatModel {
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
-    func send(busy: Bool, dropLost: Bool = false) async {
+    /// [steer]: the words join the running turn at its next step instead of waiting for it to end.
+    func send(busy: Bool, steer: Bool = false, dropLost: Bool = false) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = self.files
         guard !text.isEmpty || !files.isEmpty else { return }
         recall.reset()
-        // a message that is one of the offered commands runs on the hub, never goes to the model as text
-        if files.isEmpty, let name = Slash.commandOf(text, commands) { return await runSlash(name, text) }
+        // /btw before the command list (it may still be loading); a command is never sent to the model as text
+        switch Slash.route(text, files: files.count, items: items) {
+        case .message: break
+        case .refuse(let why):
+            // the words and the files stay: nothing is lost by a tap on Ask aside
+            sendError = why
+            return
+        case .btw(let q): return await runSlash("btw", q, text)
+        case .export: return await runSlash("export", "", text)
+        case .hub: return await runSlash("", "", text)
+        case .app(let name, let arg):
+            draft = ""
+            sendError = nil
+            appCommand = AppCommand(name: name, arg: arg)
+            return
+        }
         draft = ""
         notice = nil
         self.files = []
@@ -41,8 +56,9 @@ extension ChatModel {
         let talk = shared && justTalk
         if busy && !talk {
             let id = PendingQueue.newId()
-            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: "queue", at: nowMs()))
-            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: "queue", pendingId: id, attachmentLoss: loss))
+            let when = steer ? "steer" : "queue"
+            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: when, at: nowMs()))
+            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: when, pendingId: id, attachmentLoss: loss))
             transcript = TranscriptReducer.answered(transcript, id, r)
             if r == nil { restore(text, files, "Could not queue the message.") }
             return
@@ -65,16 +81,24 @@ extension ChatModel {
 
     /// "/btw question" asks aside (POST btw); every other command goes to POST command. The hub's
     /// line comes back as the composer's notice; /export opens the share sheet instead.
-    private func runSlash(_ name: String, _ text: String) async {
+    private func runSlash(_ name: String, _ q: String, _ text: String) async {
         draft = ""
         sendError = nil
         notice = nil
         do {
             switch name {
             case "btw":
-                let q = Slash.argument(text)
                 guard !q.isEmpty else { draft = "/btw "; return }
-                notice = "Aside: " + (try await client.btw(sessionId, text: q)).answer
+                // its card shows at once and gets the answer; a refusal takes it off (web askBtw)
+                let card = BtwCard(question: q)
+                btws.append(card)
+                do {
+                    let a = try await client.btw(sessionId, text: q).answer
+                    if let i = btws.firstIndex(where: { $0.id == card.id }) { btws[i].answer = a.isEmpty ? "(no answer)" : a }
+                } catch {
+                    btws.removeAll { $0.id == card.id }
+                    throw error
+                }
             case "export":
                 exported = try await client.exportSession(sessionId).content
             default:
@@ -87,20 +111,33 @@ extension ChatModel {
         }
     }
 
-    /// The hub's commands and the skills for the "/" menu, read once per chat.
-    func loadCommands(chat: Bool, agent: AgentDef?) async {
-        guard commands.isEmpty else { return }
+    /// The menu's items: the built-ins at once, then the hub's custom commands and the skills (web slashItems).
+    func loadCommands(_ s: Session?, agent: AgentDef?) async {
+        let chat = s.map(Slash.chatMode) ?? false, isChat = s?.isChat ?? false
+        items = Slash.items(chat: chat, skills: [], commands: [], agent: agent, isChat: isChat)
         let c = client
         async let list = try? c.commands()
         async let skills = try? c.skillList()
         let (l, k) = await (list, skills)
-        commands = Slash.available(l ?? [], chat: chat, skills: k ?? [], agent: agent)
+        items = Slash.items(chat: chat, skills: k ?? [], commands: l ?? [], agent: agent, isChat: isChat)
+    }
+
+    /// What the "/" menu lists for the box now; empty when the box is not "/word".
+    func slashShown(phone: Bool) -> [SlashItem] {
+        guard let q = Slash.query(draft) else { return [] }
+        return Slash.menuList(items, query: q, all: allCommands, first: phone ? Slash.phoneTopCommands : Slash.topCommands)
+    }
+
+    /// /rewind: the last exchange leaves, its words come back to the box (web rewindLast).
+    func rewindLast(busy: Bool) async {
+        guard let user = SessionActions.lastUser(transcript.messages) else { return }
+        await edit(user, busy: busy)
     }
 
     /// Whether ↑ or ↓ recalls a sent message here (Recall): never while the "/" menu is open.
     /// False leaves the key to the caret. `edge`: the caret is on the first line (↑) or the last (↓).
     func recallTakes(up: Bool, edge: Bool) -> Bool {
-        guard Slash.matches(draft, commands).isEmpty else { return false }
+        guard slashShown(phone: false).isEmpty else { return false }
         return recall.takes(up: up, text: draft, edge: edge, count: Recall.history(transcript.messages).count)
     }
 
@@ -180,6 +217,11 @@ extension ChatModel {
         return out
     }
 
+    /// Send on a message Stop held: it runs next (web sendHeld).
+    func sendHeld(_ item: QueuedMessage) async {
+        do { try await client.sendQueued(sessionId, pendingId: item.id) } catch { sendError = error.localizedDescription }
+    }
+
     /// Takes a waiting message off; [edit] puts its words back in the composer.
     func unqueue(_ item: QueuedMessage, edit: Bool) async {
         transcript = TranscriptReducer.removed(transcript, item.id)
@@ -197,23 +239,30 @@ extension ChatModel {
         if edit { draft = draft.isEmpty ? item.text : draft + "\n" + item.text }
     }
 
-    func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
+    /// Whether it went through; false (sendError says why) when the request failed and the card stays.
+    @discardableResult func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async -> Bool {
         do {
             try await client.resolveApproval(a.id, r)
             transcript.approvals.removeAll { $0.id == a.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return true
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             sendError = error.localizedDescription
+            return false
         }
     }
 
-    func answer(_ q: QuestionRequest, _ answers: [String: String]) async {
+    @discardableResult func answer(_ q: QuestionRequest, _ answers: [String: String]) async -> Bool {
         do {
             try await client.answerQuestion(q.id, answers)
             transcript.questions.removeAll { $0.id == q.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-        } catch { sendError = error.localizedDescription }
+            return true
+        } catch {
+            sendError = error.localizedDescription
+            return false
+        }
     }
 
     /// Approvals, questions and the queue waiting here when the chat opens; later ones come as events.

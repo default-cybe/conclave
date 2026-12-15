@@ -149,12 +149,17 @@ function cleanExtra(input: Partial<RoutineInput>): Partial<RoutineInput> {
   }
   if (has('builtin')) {
     const v = input.builtin as unknown;
-    if (!blank(v) && v !== undefined && v !== 'daily-digest') throw new Error('builtin must be daily-digest');
+    if (!blank(v) && v !== undefined && v !== 'daily-digest' && v !== 'account-health') throw new Error('builtin must be daily-digest or account-health');
     out.builtin = blank(v) ? null : v;
   }
   // a watch's spec (watches/spec.ts): its url, profile, fields, filters and how it notifies
   if (has('watch') && input.watch !== undefined) out.watch = blank(input.watch) ? null : cleanWatchSpec(input.watch);
   return out as Partial<RoutineInput>;
+}
+
+/** The account-health check spends the owner's quota and names the owner's plans: never a member's routine. */
+function ownerBuiltin(extra: Partial<RoutineInput>, accountId: string): void {
+  if (extra.builtin === 'account-health' && accountId !== OWNER_ID) throw new Error("The account-health routine is the hub owner's.");
 }
 
 /** Apply cleaned extra fields: null removes the key. */
@@ -262,6 +267,7 @@ export class Routines implements RoutineService {
     if (!input.prompt?.trim()) throw new Error('Routine prompt is required');
     parseSchedule(input.schedule, input.timezone);
     const extra = cleanExtra(input);
+    ownerBuiltin(extra, acct);
     const now = this.now();
     const base: Routine = {
       id: newId('rt'),
@@ -293,6 +299,7 @@ export class Routines implements RoutineService {
     if (!cur) throw new Error(`Routine not found: ${id}`);
     if (patch.device !== undefined) this.checkDevice(patch.device, cur.accountId ?? OWNER_ID);
     const extra = cleanExtra(patch);
+    ownerBuiltin(extra, cur.accountId ?? OWNER_ID);
     // only these fields: a PATCH body with "id" would write this routine over another one
     const clean = Object.fromEntries(PLAIN_FIELDS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]])) as Partial<RoutineInput>;
     for (const k of ['name', 'prompt'] as const) if (k in clean && (typeof clean[k] !== 'string' || !clean[k].trim())) throw new Error(`Routine ${k} is required`);
@@ -301,6 +308,8 @@ export class Routines implements RoutineService {
     // a watch that moved to another site browses only that site (watches/rules.ts)
     if (extra.watch && next.allow) next.allow = syncWatchAllow(next.allow, extra.watch);
     if ('timezone' in clean && !clean.timezone) next.timezone = undefined;
+    // "" or null clears an override: the agent's model and device, the home folder
+    for (const k of ['model', 'device', 'cwd'] as const) if (k in clean && !clean[k]) delete next[k];
     if (clean.schedule !== undefined) next.schedule = clean.schedule.trim();
     const timing = clean.schedule !== undefined || 'timezone' in clean || clean.enabled !== undefined;
     if (timing) parseSchedule(next.schedule, next.timezone);

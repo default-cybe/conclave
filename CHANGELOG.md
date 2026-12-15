@@ -11,7 +11,72 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
+- iPad navigation, settings and pages match the web: the sidebar has a Meetings row, Tasks and Goals under the Assistant, the web's More pages and an Advanced fold, and the account menu has Usage and Report a problem with a new Settings > Logs page. Friends shows the invite as a QR code and scans one. The map has Streams. The folder browser has New folder and Add as project, and a new Code session can start from a GitHub repository, branch and issue or run in a worktree. Tasks move between columns by drag or [ and ], the memory map has a 3D Timeline, the routine editor has every web field with a Today axis on the list, and a failed canvas block offers Re-run and Ask the agent.
+
+## [0.4.139] - 2026-12-15
+
+### Added
+
+- Android Code start, folder picker and workflow runs match the web: Start from GitHub lists the repository's open issues to pick one for the next session. Search folders covers recent and project folders, and Browse… has Show hidden, New folder and Add as project. The run dialog asks for Device, Folder and Budget, and the run view has Winner and Branches actions, the wait strip and the run's own limits. A new owner-only Settings screen, Workflows and subagents, holds speed, routes, hub load and runaway guards.
+- Android Routines, Tasks and Meetings match the web: a full routine editor (schedule in words or cron, next runs, who and where, limits, webhook), the list with last outcome and the Today axis, templates and suggestions. Tasks has the status and project filters, the detail sheet, Start a session and Review with a model. Meetings has Start now, End meeting, the calendar-moved prompt, notes as sections, answers, transcript, Open in chat and Settings > Meetings.
+- iPad composer and chat actions match the web: Steer on a running Code session, Send on a held message, Ask aside with dismissible /btw answer cards, Ask another model on a reply, A/S/D on the first approval card and Shift+Up to edit your last message. The composer row has the Permissions, folder and device, and limits chips, the near-limit heads-up line, "@" file mentions, Design direction… in Code's + menu, and a Jury, Debate and Loop setup chip you can edit mid-session.
+- iPad transcript matches the web: tool rows show their state word, live command output, folded terminal output, web search links and diffs with line numbers and syntax colours. The memory row has Undo and Edit, GenerateImage and Workflow calls get their own cards, and an SVG draws in its file card. The Files tab has the All, Generated, Screenshots and Uploaded filter with video thumbnails, and the tasks line shows the pet, a workflow's phases and Pause or Resume.
+
+## [0.4.138] - 2026-12-15
+
+### Added
+
+- Android session panel matches the web: Details in the session sheet opens Details and Files tabs, with cards by the session's kind (Context, Environment, Plan, Changes with checkpoints, Background tasks, Memory used). Files lists every file of the conversation grouped Generated, Screenshots and Uploaded, pictures and videos as a grid. The plan shows as a strip above the composer, the running tasks line says ", waiting on you" in amber, and "Fix failing checks" sends a pull request's failed checks to the agent.
+- Android navigation matches the web and iPad: Goals (active goals by area with next step, due date, subgoals and open tasks, a detail with the progress log, Edit, Mark done or Reopen) is a row in the Assistant side panel and a page in Settings. Side by side shows 2 to 4 sessions as columns on a tablet, saved to your account. Side panel rows show their state as a word and unread titles in bold.
+- Android Search (the command palette) matches the web: Actions, Chats, Sessions, Pages, Agents, Models and Memory, the `>` `@` `#` limits, Recent commands, and lists to switch the model, agent or style and to run a routine or a workflow. The Inbox has the Show filter, past chats offers from a newly paired computer, and two panes on a tablet with Deny selected. Chat mode lists chats shared with you and invites to accept or decline. iPad Search gets the same sub lists.
+- Android Settings match the web: Hold notifications, per device Rename, Edit roots, Remove and Update, the import offer card, People for the owner (Add person, Access, Password, Invite link, Disable, Remove), Your account (picture, names, email, password, usage, your computers), and Appearance (Logos, Density, Reduce motion). A member's name field now saves their own display name.
+
+## [0.4.137] - 2026-12-15
+
+### Added
+
+- Android composer matches the web's "/" and "@" menus: a session's "/" menu has Commands, Skills and Custom sections with the web's words, and settings commands (/help, /status, /cost, /resume, /memory, /skills, /hooks, /agents, /permissions, /model, /context, /mcp, /design) open sheets. A chat's "/" menu lists the chat commands and the agent's skills. "@" lists files in the session folder, folders first, and inserts the path. Design direction is in Code's + menu and `/design`.
+- Android transcript matches the web: tool rows show live elapsed time, "waiting on you", "denied" and "exit N", the last 8 lines of a running command, tappable web search results, and diffs with line numbers and syntax colours. MemoryForget shows the retired note struck through. Tap diff line numbers to leave line comments, collected in a tray over the composer (Send to agent or Queue for agent). A `finding` notice shows as the finding card.
+- Android and iPad approval and question cards match the web: a live "Waiting 2 min", the agent's reason, "Show the changes" with the diff, and "Always allow…" names the rule before it saves it. Several questions step one at a time ("1 of 2") and send together. A card stays busy until its request ends, and a failed send can be tried again. The media viewer plays audio, pages PDFs, shows text files, and has Copy picture (and Jump to message on iPad).
+
+### Fixed
+
+- Accounts: Refresh (and a read after a limit or Try now) now reads plan usage again even when a timed read is already running. Before, it waited for that read, which could have skipped the plan or read it before the change, so a full window was seen up to a read later.
+
+## [0.4.136] - 2026-12-15
+
+### Added
+
+- Android: Settings > Accounts, from the same `GET /api/accounts/overview` answer as the web. Plans per vendor in route order with their windows, saved resets and spend caps, and a sheet per plan (rename, short name, order, on/off, window starter, saved reset, Try now). CLIProxyAPI setup, update and roll back; Find new models and Add model by hand; model API keys; providers (replace a key, base URL, custom providers); limit and refusal fallback; gateway keys.
+- iPad and iPhone: one Accounts page in Settings replaces Providers, Subscriptions and Plan order. It has the summary, Check now, health alerts, usage meters per window, models per plan, saved resets, plan and per model order, model API keys, the CLIProxyAPI updater and Find new models.
+- Web and desktop app, matching the iPad: Edit on a queued message takes it off the queue and puts its words in the message box, after what you had typed. The phone layout has Steer next to the mic while a turn runs, to add your words to the running turn. A Chat has Steer too while a reply runs and the box has words, and Cmd+Enter (Ctrl+Enter) steers there. Filter this list (in More, and in Sort and group on a phone) narrows the sidebar in place by title, or for a session by its agent, folder, project or device; Done or Escape closes it.
+- Android composer send path matches web: the near-limit heads-up line over the box (Switch model, dismiss until the window resets), any file dropped on the composer joins the message (a `.txt` file too; tablets, multi-window), Edit on a queued message puts its words back in the box (only when this app still holds its files), Steer (or Ctrl/Cmd+Enter on a keyboard) adds the box's words to the running turn in Code sessions while commands and `/btw` keep their own route, Ask aside turns the box into a `/btw` question (never with files) and the answers show as dismissible cards over the box, Just talk in shared chats sends to everyone with no AI reply (files are refused before anything goes, and a failed send keeps the switch on and the words in the box), and Edit in a Code session's message sheet rewinds and puts your words back in the box.
+
+## [0.4.135] - 2026-12-14
+
+### Added
+
+- Settings > Accounts: one page for every plan and API key (plans and their order, sign-in, models and CLIProxyAPI, API keys, model API keys). It replaces Subscriptions, Plan order and limits, Providers and the CLIProxyAPI part of Secrets; their old addresses open the matching card. Rows drag to reorder on a computer; on a phone each card opens as a sheet. A plan's name opens its drawer: short name, calls, tokens and cost for the last day, week and month, Rename and Remove. `GET /api/accounts/overview` returns the whole page in one answer.
+- Account health: the 1-minute poll tells you once when a plan's sign-in expires, a plan is refused (it is paused at once), a saved reset expires within 48 h, a model list fails for a day, every plan of a vendor is blocked for 2 h, a key is rejected or out of credit, a plugin is behind its pin, or a new model cannot be routed yet, and once when it works again. A built-in "Account health" routine at 08:00 sends a 1-token test only to plans that look broken (`POST /api/accounts/health`).
+- Generation speed in the transcript on web, desktop, Android and iPad: while a reply streams, the live status line shows an estimated rate ("Thinking 9s · 42 tok/s", streamed text and thinking at about 4 characters per token over 5 s), and a finished reply's meta line shows its real speed from the hub ("61 tok/s": output tokens over the time after the first token, with the tokens, stream time and time to first token in the tooltip or long-press). Each assistant message's usage now carries `ttftMs` and `streamMs`. Settings > Appearance > Show generation speed (on by default) hides both.
+
+### Fixed
+
+- The chip row under the message box stays on one line on a phone (Android and the web phone layout). When the full words do not fit, it compacts in order: Options becomes an icon, the limits chip shows only its bars and percent ("97%"), the folder chip leaves out the hub ("conclave"), Bypass becomes a red shield (read as "Permission: Bypass"), and last the model chip truncates. Every chip stays visible and opens its picker. The iPad row was already one line.
+- Editing a message in a Code session (and Retry, Rewind or Restore) now drops that message and everything after it from the open transcript as soon as the hub confirms the rewind. Before, the old message and its reply stayed on screen next to the edited one until a reload (web and desktop app; Android and iPad already reloaded the transcript).
+- iPad and iPhone: a file the agent shares (a video, PDF, archive or any file that is not a picture) always shows its file card, with open and download, under the steps and outside the fold, as on the web and Android. Before, the app looked for the call's id inside the file's details, where the hub never puts it, so no card showed; and a share inside a group of steps put its card inside the folded group. Shared pictures stay thumbnails.
+
+## [0.4.134] - 2026-12-14
+
+### Added
+
 - Native iPad and iPhone app, phase 1 (`packages/ios`): ConclaveKit, a Swift port of the Android client (REST, hub identity check, pairing, password login, live socket with replay, paged transcript with `trim=1` and block reads), with its tests; a SwiftUI app with a connect screen and an empty split view; CI on an iPad simulator (`.github/workflows/ios.yml`). Design in `docs/design/IOS-NATIVE.md`.
+
+### Fixed
+
+- Subscriptions: a plan is parked in CLIProxyAPI only when its own usage read from the last 15 minutes shows a full 5 hour, weekly or monthly window. A full window in one response's headers (a 400 for one model, the window starter's ping) never parks it; before, such a header parked the owner's ChatGPT Plus plan while its card showed 0%. A park is lifted at once when no fresh read shows the window full, and signing the plan in again clears it, as Try now and Pause/Resume already did. A parked plan's models stay in the picker, shown as limited with the reset time. When a park is lifted (its reset, Try now, Resume, a new sign-in or a fresh read), the hub reads that plan's models again at once, so its models and short name come back without Refresh models.
+- Window starter: a ChatGPT plan no longer shows "No model to ask. Pick one." when its model list came back empty. An empty list now uses the catalog's cheapest model for the vendor. A plan with none of the cheap kinds (only Codex, Pro or Opus models) uses one of its other chat models. "Pick one" stays only for a plan that lists nothing but image or audio models.
+- Subscriptions: a ChatGPT plan keeps its models in the model picker when CLIProxyAPI briefly lists none for it (while it registers the account again, or while the hub has parked the plan at a limit). Before, the empty list replaced the plan's models, and a parked plan was left out like a paused one, so a private plan next to a workspace plan of the same email (`andrew/`) showed no models and its window starter had no model to ask. A plan now also hides only what its own model list hides, and a log line about two plans of one email names the plan's credential, not the shared email.
 
 ## [0.4.133] - 2026-12-14
 

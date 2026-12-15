@@ -8,6 +8,10 @@ import SwiftUI
 struct LiveLine: View {
     let session: Session?
     let transcript: Transcript
+    /// The chat's streamed tok/s estimate, shown after the words while it runs.
+    var speed = LiveRate()
+    /// Settings > Appearance > Show generation speed.
+    @AppStorage(Speed.settingKey) private var showSpeed = true
     @State private var turnStart: Date?
     @State private var done: (Date, Date)?
     @State private var wasLive = false
@@ -25,6 +29,11 @@ struct LiveLine: View {
                     .opacity(live && !reduce ? 0.55 + 0.45 * abs(sin(ctx.date.timeIntervalSince1970 * 1.6)) : live || waiting ? 1 : 0.55)
                 words(now: ctx.date)
                     .font(.sans(13)).lineLimit(1).truncationMode(.middle)
+                let rate = live && showSpeed ? Speed.rateWords(speed.rate(at: ctx.date.timeIntervalSince1970)) : ""
+                if !rate.isEmpty {
+                    Text("· " + rate).font(.sans(13)).foregroundStyle(Tone.fg2).lineLimit(1).fixedSize()
+                        .accessibilityIdentifier("live-speed")
+                }
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 28)

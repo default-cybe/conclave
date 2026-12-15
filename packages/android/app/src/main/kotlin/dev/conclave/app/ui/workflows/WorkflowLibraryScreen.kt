@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material3.AlertDialog
@@ -18,15 +20,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +56,7 @@ import dev.conclave.client.deleteWorkflowPreset
 import dev.conclave.client.logic.Launch
 import dev.conclave.client.logic.LaunchArgs
 import dev.conclave.client.logic.LaunchForm
-import dev.conclave.client.model.StartWorkflowInput
+import dev.conclave.client.logic.Start
 import dev.conclave.client.model.WorkflowPreset
 import dev.conclave.client.model.WorkflowRun
 import dev.conclave.client.model.WorkflowSummary
@@ -118,11 +123,11 @@ class LibraryViewModel(hub: HubRepository) : HubViewModel(hub) {
         }
     }
 
-    fun start(workflow: WorkflowSummary, args: JsonElement?, onStarted: (WorkflowRun) -> Unit) {
+    fun start(workflow: WorkflowSummary, args: JsonElement?, place: LaunchPlace, onStarted: (WorkflowRun) -> Unit) {
         action {
             starting.value = true
             try {
-                val run = hub.api { it.startWorkflow(StartWorkflowInput(name = workflow.id, args = args)) }
+                val run = hub.api { it.startWorkflow(Launch.startInput(workflow.id, args, place.device, place.cwd, place.tokens)) }
                 onStarted(run)
             } finally {
                 starting.value = false
@@ -132,7 +137,7 @@ class LibraryViewModel(hub: HubRepository) : HubViewModel(hub) {
 }
 
 @Composable
-fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
+fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit, start: String? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: LibraryViewModel = viewModel { LibraryViewModel(hub) }
     val list by vm.list.collectAsStateWithLifecycle()
@@ -142,6 +147,15 @@ fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
     var picked by remember { mutableStateOf<WorkflowSummary?>(null) }
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
+    // Search's Run a workflow: that workflow's launch form, once the list is in
+    var started by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        val w = list?.firstOrNull { it.id == start && it.runnable } ?: return@LaunchedEffect
+        if (started) return@LaunchedEffect
+        started = true
+        picked = w
+        vm.open(w)
+    }
 
     Scaffold(topBar = { TopBar("Workflow library", onBack = onBack) }, snackbarHost = { ToastHost(snackbar) }) { padding ->
         val l = list
@@ -180,8 +194,9 @@ fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
             onDismiss = { picked = null },
             onSavePreset = { name, args -> vm.savePreset(w, name, args) },
             onRemovePreset = { p -> vm.removePreset(w, p) },
-            onStart = { args ->
-                vm.start(w, args) { run ->
+            askPlace = true,
+            onStart = { args, place ->
+                vm.start(w, args, place) { run ->
                     picked = null
                     onOpenRun(run.id)
                 }
@@ -190,7 +205,13 @@ fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
     }
 }
 
-/** The launch form: typed fields from meta.args, or a JSON box when the script declares none, plus presets. Canvas uses it too, with [confirm] Queue for Queue run. */
+/** Where a run works (web RunSheet): the device, its folder (empty: the device's home) and a token ceiling (0: none). */
+data class LaunchPlace(val device: String = "local", val cwd: String = "", val tokens: Long = 0)
+
+/**
+ * The launch form: typed fields from meta.args, or a JSON box when the script declares none, plus presets.
+ * With [askPlace], Device, Folder and Budget as on the web's run sheet. Canvas uses it too, with [confirm] Queue for Queue run.
+ */
 @Composable
 internal fun LaunchDialog(
     workflow: WorkflowSummary,
@@ -199,9 +220,17 @@ internal fun LaunchDialog(
     onDismiss: () -> Unit,
     onSavePreset: (String, JsonElement?) -> Unit,
     onRemovePreset: (WorkflowPreset) -> Unit,
-    onStart: (JsonElement?) -> Unit,
+    onStart: (JsonElement?, LaunchPlace) -> Unit,
     confirm: String = "Start",
+    askPlace: Boolean = false,
 ) {
+    val hub = LocalAppContainer.current.hub
+    val devices by hub.devices.collectAsStateWithLifecycle()
+    val info by hub.hubInfo.collectAsStateWithLifecycle()
+    var device by remember { mutableStateOf(Start.HUB) }
+    var cwd by remember { mutableStateOf("") }
+    var budget by remember { mutableStateOf("") }
+    var budgetError by remember { mutableStateOf<String?>(null) }
     val schema = workflow.argsSchema
     val texts = remember { mutableStateMapOf<String, String>() }
     val bools = remember { mutableStateMapOf<String, Boolean>() }
@@ -231,7 +260,7 @@ internal fun LaunchDialog(
         onDismissRequest = onDismiss,
         title = { Text("Run ${workflow.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(workflow.description, style = ConclaveType.body)
                 if (presets.isNotEmpty()) {
                     Text("Presets", style = ConclaveType.section)
@@ -277,6 +306,38 @@ internal fun LaunchDialog(
                         },
                     ) { Text("Save") }
                 }
+                if (askPlace) {
+                    Text("Device", style = ConclaveType.section)
+                    // online computers only, the hub first (web DevicePicker onlineOnly)
+                    Start.computers(devices).filter { it.online || it.id == Start.HUB }.forEach { d ->
+                        Row(Modifier.fillMaxWidth().clickable { device = d.id }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = device == d.id, onClick = { device = d.id })
+                            Text(Start.placeName(d.id, devices, info?.name), style = ConclaveType.body)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = cwd,
+                        onValueChange = { cwd = it },
+                        label = { Text("Folder") },
+                        placeholder = { Text("~/code/conclave") },
+                        supportingText = { Text("The repository or folder it works in. Empty: the device's home.") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = budget,
+                        onValueChange = {
+                            budget = it
+                            budgetError = null
+                        },
+                        label = { Text("Budget") },
+                        placeholder = { Text("2m") },
+                        isError = budgetError != null,
+                        supportingText = { Text(budgetError ?: "A hard ceiling on output tokens: agent calls after it stop. Empty: no ceiling.") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -284,7 +345,9 @@ internal fun LaunchDialog(
                 enabled = !starting,
                 onClick = {
                     val r = currentArgs()
-                    if (r.error == null) onStart(r.args)
+                    val tokens = Launch.budgetTokens(budget)
+                    if (tokens == null) budgetError = Launch.BUDGET_ERROR
+                    if (r.error == null && tokens != null) onStart(r.args, LaunchPlace(device, cwd, tokens))
                 },
             ) { Text(if (starting) "Starting…" else confirm) }
         },

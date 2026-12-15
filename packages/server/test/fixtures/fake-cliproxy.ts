@@ -140,6 +140,8 @@ interface Account {
   /** codex: the plan's own model list as ChatGPT's Codex models address gives it (slugs, or full entries). */
   codex_models?: Array<string | Record<string, unknown>>;
   codex_models_etag?: string;
+  /** credentials/models lists nothing, as while CLIProxyAPI registers the account again. */
+  models_empty?: boolean;
   /** More models CLIProxyAPI registers for it (as the real one lists codex-auto-review and GPT Image for a ChatGPT plan). */
   extra_models?: string[];
   /** Models the plan itself refuses: a call answers Anthropic's 404 not_found_error, as a Claude plan without the model does. */
@@ -404,6 +406,8 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
     if (p === '/credentials/models' && req.method === 'GET') {
       const a = accounts().find((x) => x.name === url.searchParams.get('name'));
       if (!a) return json({ error: 'auth file not found' }, 404, mgmtHeaders);
+      // a disabled account is unregistered from the model registry (sdk/cliproxy/service_models.go), so the real one lists nothing
+      if (a.acct.disabled || a.acct.models_empty) return json({ models: [] }, 200, mgmtHeaders);
       return json({ models: idsOf(a.acct).map(([id, owner]) => ({ id, display_name: id.slice(id.lastIndexOf('/') + 1), type: a.acct.type, owned_by: owner })) }, 200, mgmtHeaders);
     }
     if (p === '/credentials/fields' && req.method === 'PATCH') {

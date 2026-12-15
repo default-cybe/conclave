@@ -7,6 +7,8 @@
  */
 import type { AccountBudget, AccountStarter } from '../config/schema';
 import type { LimitWindow } from '../types';
+import type { CpaUpdateState, SubscriptionsMode, SubscriptionsState } from './subscriptions';
+import type { GatewayKeyDto } from './index';
 
 export type { AccountBudget, AccountStarter };
 
@@ -188,6 +190,50 @@ export interface AccountsStatus {
   management: boolean;
   /** The owner has turned a window starter on before, so the page has shown its note. */
   starterNoted?: boolean;
+}
+
+/** One open health problem (core/src/accounts/health.ts): what the owner was told, and since when. */
+export interface AccountAlertDto {
+  key: string;
+  /** The account it is about; vendor-wide and key problems have none. */
+  account?: string;
+  reason: 'signin' | 'tos' | 'error' | 'blocked' | 'reset' | 'models' | 'key' | 'probe' | 'plugin' | 'gap';
+  title: string;
+  since: number;
+}
+
+/**
+ * GET /api/accounts/overview: everything Settings > Accounts shows, in one
+ * answer, so the phone apps draw the page from it. Keys and tokens never
+ * appear: provider keys come as last 4 characters and a state.
+ */
+export interface AccountsOverview {
+  /** "6 ready · 1 limited · 1 needs attention". */
+  summary: { ready: number; limited: number; attention: number };
+  accounts: AccountsStatus;
+  /** The owner's CLIProxyAPI: mode, version, updater, plugins. Absent for a member. */
+  cliproxy?: {
+    mode: SubscriptionsMode;
+    state: SubscriptionsState;
+    version?: string;
+    updater?: CpaUpdateState;
+    plugins: Array<{ id: string; name: string; version?: string }>;
+  };
+  /** Pay-per-use provider keys, in order, each with its state. */
+  providerKeys: Array<{ provider: string; name: string; keys: Array<{ label?: string; last4: string; status: 'working' | 'credit' | 'cooloff' | 'rejected'; until?: number }> }>;
+  /** The owner's model API keys (cgw_, kind owner). Absent for a member. */
+  apiKeys?: GatewayKeyDto[];
+  /** Health problems the owner was told about and that are still open. */
+  alerts: AccountAlertDto[];
+}
+
+/** POST /api/accounts/health: the daily check. Only suspect plans get a 1-token test call. */
+export interface AccountHealthResult {
+  checked: Array<{ account: string; label: string; ok: boolean; detail?: string }>;
+  /** Plans that looked healthy and spent nothing. */
+  skipped: number;
+  /** Why nothing ran (CLIProxyAPI off, no management key). */
+  note?: string;
 }
 
 /** PUT /api/accounts/order. */
