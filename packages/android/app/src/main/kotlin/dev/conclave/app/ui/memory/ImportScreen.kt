@@ -6,8 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import android.provider.OpenableColumns
+import dev.conclave.client.uploadBody
+import java.io.IOException
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -149,7 +150,11 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
     val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = uri.lastPathSegment?.substringAfterLast('/') ?: "export"
-            vm.upload(uploadSource, name) { withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("The file could not be read.") } }
+            vm.upload(uploadSource, name) {
+                val cr = context.contentResolver
+                val size = cr.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L } ?: -1L
+                uploadBody(size) { cr.openInputStream(uri) ?: throw IOException("The file could not be read.") }
+            }
         }
     }
     LaunchedEffect(dev, source, since, hideImported, showSkipped) { vm.scan(dev) }

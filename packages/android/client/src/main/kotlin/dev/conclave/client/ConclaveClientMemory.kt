@@ -9,7 +9,14 @@ import dev.conclave.client.model.MemoryExport
 import dev.conclave.client.model.MemoryExportWritten
 import dev.conclave.client.model.MemoryFileImport
 import dev.conclave.client.model.MemorySyncResult
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -78,4 +85,37 @@ suspend fun ConclaveClient.exportMemoryTo(dir: String, device: String, layout: S
 
 /** A claude.ai or ChatGPT export ([source] claude-ai or chatgpt): the zip, or its conversations.json, as raw bytes. */
 suspend fun ConclaveClient.uploadImport(source: String, bytes: ByteArray, name: String, contentType: String = "application/octet-stream"): ImportUpload =
-    sendBytes("POST", p("api", "import", "upload"), bytes, contentType, ImportUpload.serializer(), mapOf("source" to source, "name" to name.take(200)))
+    uploadImport(source, bytes.toRequestBody(contentType.toMediaTypeOrNull()), name)
+
+/** The same, streamed from [body] (see [uploadBody]) so a large export never sits in memory. */
+suspend fun ConclaveClient.uploadImport(source: String, body: RequestBody, name: String): ImportUpload =
+    sendBody("POST", p("api", "import", "upload"), body, ImportUpload.serializer(), mapOf("source" to source, "name" to name.take(200)))
+
+/** The hub's cap on one export upload (core import/upload.ts UPLOAD_MAX_BYTES). */
+const val UPLOAD_MAX_BYTES = 1024L * 1024 * 1024
+
+/**
+ * A request body read from [open] as it is sent, at most [max] bytes. [length] is the file's size
+ * when known (-1 when not): over [max] fails before a byte is read, and a stream longer than it says fails too.
+ * Each send opens the stream again, so OkHttp may retry it.
+ */
+fun uploadBody(length: Long, max: Long = UPLOAD_MAX_BYTES, contentType: String = "application/octet-stream", open: () -> InputStream): RequestBody {
+    if (length > max) throw IOException("The file is over ${max / (1024 * 1024)} MB. Split the export and upload the parts.")
+    val limit = if (length >= 0) length else max
+    return object : RequestBody() {
+        override fun contentType() = contentType.toMediaTypeOrNull()
+        override fun contentLength() = length
+        override fun writeTo(sink: BufferedSink) {
+            open().source().use { src ->
+                var total = 0L
+                while (true) {
+                    val n = src.read(sink.buffer, 64 * 1024)
+                    if (n == -1L) break
+                    total += n
+                    if (total > limit) throw IOException(if (length >= 0) "The file changed while it was sent." else "The file is over ${max / (1024 * 1024)} MB. Split the export and upload the parts.")
+                    sink.emitCompleteSegments()
+                }
+            }
+        }
+    }
+}

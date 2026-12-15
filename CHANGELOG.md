@@ -12,7 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Android Memory matches the web: Notes shows profile notes first, filters by scope, and links each note to the chat it came from or the file it was imported from. New Connections, Share and Import & export tabs add, test, sync and remove memory connections, give each CLI its MCP setup with a gateway key, and import or export memory files on a device. The memory map has a time scrubber that fades items written after the chosen day. Import past chats uploads a claude.ai or ChatGPT export from a file.
-- Android meetings listen on the device: Listen on this device streams the phone's microphone to the hub's speech to text provider (or Android's own recognizer when the hub uses Local), with Pause, Resume, End meeting, Answer now and Stop on an answer, as on the iPad.
+- Android meetings listen on the device: Listen on this device streams the phone's microphone to the hub's speech to text provider (or, when the hub uses Local, Android's on-device recognizer on Android 12 or later; the audio never leaves the phone), with Pause, Resume, End meeting, Answer now and Stop on an answer, as on the iPad.
 
 ## [0.4.141] - 2026-12-15
 

@@ -16,6 +16,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import dev.conclave.client.ConclaveApiException
+import dev.conclave.client.logic.ListenWords
 import dev.conclave.client.logic.MeetingRecord
 import dev.conclave.client.model.Session
 import kotlinx.coroutines.delay
@@ -135,7 +137,7 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
                     // shortcut: the phone has no segment or answer events, so the record reloads on each update; add them if a live view is wanted
                     is EngineEvent.MeetingUpdated -> if (e.meeting.id == id) {
                         val was = meeting.value?.status
-                        meeting.value = e.meeting
+                        show(e.meeting)
                         loadRecord(e.meeting)
                         if (was != e.meeting.status && e.meeting.status == "ended") loadNotes()
                     }
@@ -221,6 +223,12 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
         }
     }
 
+    /** The meeting as the hub has it; ended or failed elsewhere, the panel goes and so does the mic. */
+    private fun show(m: Meeting) {
+        meeting.value = m
+        if (ListenWords.over(m.status)) listener?.closeAll()
+    }
+
     fun pauseListening() {
         viewModelScope.launch { listener?.pause() }
     }
@@ -240,8 +248,11 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
             if (m.status != "live" && m.status != "paused" && listener?.phase?.value != MeetingListener.Phase.LISTENING) return
             delay(2_000)
             runCatching { hub.api { it.meeting(id) } }.onSuccess {
-                meeting.value = it
+                show(it)
                 loadRecord(it)
+            }.onFailure {
+                // deleted elsewhere
+                if ((it as? ConclaveApiException)?.status == 404) listener?.closeAll()
             }
         }
     }

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -17,6 +18,8 @@ import dev.conclave.app.data.HubRepository
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.armMeeting
 import dev.conclave.client.endMeeting
+import dev.conclave.client.meetingTranscript
+import dev.conclave.client.logic.ListenEpoch
 import dev.conclave.client.logic.ListenWords
 import dev.conclave.client.logic.SegmentOutbox
 import dev.conclave.client.logic.SegmentSeq
@@ -33,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -71,6 +75,7 @@ class MeetingListener(
     private var mapper: SttMapper? = null
     private val seq = SegmentSeq()
     private val outbox = SegmentOutbox()
+    private val epoch = ListenEpoch()
     private var t0 = 0L
     private var offset = 0L
     private var uploader: Job? = null
@@ -91,29 +96,40 @@ class MeetingListener(
             return fail("Turn on Microphone for Conclave in the Settings app.")
         }
         phase.value = Phase.STARTING
+        val e = epoch.next()
         try {
             if (m.status == "scheduled" || m.status == "preparing") hub.api { it.armMeeting(meetingId) }
             if (resuming) hub.api { it.setMeetingStatus(meetingId, "live") }
+            // a reopened meeting goes on after its stored finals: the hub drops a final whose seq it has
+            if (m.status == "live" || m.status == "paused") seq.resume(hub.api { it.meetingTranscript(meetingId) }.segments)
+            if (!epoch.isCurrent(e)) return
             if (t0 == 0L) t0 = now()
-            openStream()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return fail(words(e))
+            openStream(e)
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            if (!epoch.isCurrent(e)) return
+            return fail(words(x))
         }
+        if (!epoch.isCurrent(e)) return
         phase.value = Phase.LISTENING
         if (uploader == null) uploader = scope.launch { uploadLoop() }
     }
 
     /** The provider's socket, or the on-device recognizer when the hub says Local (409). */
-    private suspend fun openStream() {
+    private suspend fun openStream(e: Long) {
         offset = now() - t0
         val t = try {
             hub.api { it.sttToken(meetingId) }
-        } catch (e: Exception) {
-            if (ListenWords.tokenLocal(e)) return startOnDevice()
-            throw e
+        } catch (x: CancellationException) {
+            throw x
+        } catch (x: Exception) {
+            if (!epoch.isCurrent(e)) return
+            if (ListenWords.tokenLocal(x)) return startOnDevice()
+            throw x
         }
+        // stopped, paused or ended while the token was on its way: the mic stays closed
+        if (!epoch.isCurrent(e)) return
         val req = t.request() ?: throw SttError("The speech to text address is not a websocket.")
         onDevice.value = false
         token = t
@@ -150,7 +166,11 @@ class MeetingListener(
                 rec.startRecording()
                 while (isActive) {
                     val n = rec.read(buf, 0, buf.size)
-                    if (n > 0) ws.send(buf.toByteString(0, n))
+                    // the socket is closing or gone: reconnect (or stop) rather than read the mic into nothing
+                    if (n > 0 && !ws.send(buf.toByteString(0, n))) {
+                        scope.launch(Dispatchers.Main) { dropped(ws, SttError("The speech to text connection closed.")) }
+                        break
+                    }
                 }
             } finally {
                 runCatching { rec.stop() }
@@ -159,10 +179,12 @@ class MeetingListener(
         }
     }
 
+    /** Local means the audio stays on the phone: only the on-device recognizer, never the default one, which may use a server. */
     private fun startOnDevice() {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) throw SttError("Speech recognition is not available on this device now.")
+        val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null
+        r ?: throw SttError("Speech to text on this device needs Android 12 or later with on-device recognition. Add a Deepgram or AssemblyAI key in Settings, Meetings.")
         onDevice.value = true
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).also { it.setRecognitionListener(OnDevice()) }
+        recognizer = r.also { it.setRecognitionListener(OnDevice()) }
         nextTurn()
     }
 
@@ -205,6 +227,8 @@ class MeetingListener(
                 // silence: the next turn listens again
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> nextTurn()
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Turn on Microphone for Conclave in the Settings app.")
+                // no on-device model for this language: retrying never helps
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> fail("This device has no on-device speech model for its language.")
                 else -> scope.launch {
                     delay(500)
                     nextTurn()
@@ -233,8 +257,13 @@ class MeetingListener(
             scope.launch(Dispatchers.Main) { dropped(webSocket, t) }
         }
 
+        // our own close clears [socket] first, so any close of the active socket is the provider's, even a normal one
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            scope.launch(Dispatchers.Main) { dropped(webSocket, SttError(reason.ifBlank { "closed ($code)" })) }
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            scope.launch(Dispatchers.Main) { if (code != 1000) dropped(webSocket, SttError(reason.ifBlank { "closed ($code)" })) }
+            scope.launch(Dispatchers.Main) { dropped(webSocket, SttError(reason.ifBlank { "closed ($code)" })) }
         }
     }
 
@@ -246,10 +275,11 @@ class MeetingListener(
         ws.cancel()
         failures += 1
         if (failures >= 3) return fail("Speech to text stopped. " + words(e))
+        val again = epoch.next()
         delay(1_000)
-        if (phase.value != Phase.LISTENING) return
+        if (!epoch.isCurrent(again) || phase.value != Phase.LISTENING) return
         try {
-            openStream()
+            openStream(again)
         } catch (e: CancellationException) {
             throw e
         } catch (x: Exception) {
@@ -284,6 +314,12 @@ class MeetingListener(
     }
 
     suspend fun pause() {
+        // backgrounded while starting: the late answer never opens the mic
+        if (phase.value == Phase.STARTING) {
+            stopAudio()
+            phase.value = Phase.IDLE
+            return
+        }
         if (phase.value != Phase.LISTENING) return
         stopAudio()
         phase.value = Phase.PAUSED
@@ -294,11 +330,27 @@ class MeetingListener(
         }
     }
 
-    /** End the meeting: the rest of the text goes up first, then the hub writes the notes. */
+    /**
+     * End the meeting: every waiting segment goes up first, then the hub writes the notes. A failed
+     * post keeps the text and the meeting running, so End again sends it.
+     */
     suspend fun end(): Meeting? {
         stopAudio()
-        val rest = outbox.take()
-        if (rest.isNotEmpty()) runCatching { hub.api { it.postSegments(meetingId, clientId(context), t0, rest) } }
+        // the uploader puts its in-flight batch back when cancelled
+        uploader?.cancelAndJoin()
+        uploader = null
+        try {
+            outbox.drain { b -> hub.api { it.postSegments(meetingId, clientId(context), t0, b) } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // ended or deleted elsewhere: nothing more can go up
+            if (!ListenWords.stops(e)) {
+                closeAll()
+                error.value = "The last words did not reach the hub: " + words(e) + " Tap End meeting again."
+                return null
+            }
+        }
         closeAll()
         return try {
             hub.api { it.endMeeting(meetingId) }
@@ -309,6 +361,7 @@ class MeetingListener(
     }
 
     private fun stopAudio() {
+        epoch.next()
         audio?.cancel()
         audio = null
         keeper?.cancel()

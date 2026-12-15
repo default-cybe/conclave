@@ -139,11 +139,13 @@ fun MemoryTreeCanvas(ix: MemoryIndex, center: String, picked: String?, onPick: (
                     view = MapViews.clamp(next, current.bounds.let { LBox(it[0], it[1], it[2], it[3]) }, size.width / d.toDouble(), size.height / d.toDouble())
                 }
             }
-            .pointerInput(center) {
+            .pointerInput(center, cut) {
                 detectTapGestures(onTap = { pos ->
                     val v = view ?: return@detectTapGestures
                     val (wx, wy) = MapViews.toWorld(v, pos.x / d.toDouble(), pos.y / d.toDouble())
                     val hit = MemoryMaps.hit(current, wx, wy, 8.0 / v.k) ?: return@detectTapGestures
+                    // an item written after the scrubber's cut is faded and takes no taps, as in 3D
+                    if (cut != null && (hit.item?.at ?: 0L) > cut) return@detectTapGestures
                     when (hit.t.kind) {
                         MTKind.AREA, MTKind.GROUP -> open = if (hit.id in open) open - hit.id else open + hit.id
                         MTKind.MORE -> hit.t.key?.let { k -> more = more + (k to (more[k] ?: 0) + MemoryMaps.MORE_STEP) }
@@ -423,7 +425,7 @@ fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: St
                     dist = (dist / zoom).coerceIn(holo.extent * 0.35, holo.extent * 5)
                 }
             }
-            .pointerInput(holo) {
+            .pointerInput(holo, gone) {
                 detectTapGestures(onTap = { pos ->
                     var best = -1
                     var bd = 22f * d

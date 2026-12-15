@@ -2,6 +2,7 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.Meeting
+import dev.conclave.client.model.Segment
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -173,6 +174,12 @@ class SegmentSeq {
         if (t.final) next += 1
         return s
     }
+
+    /** Reopened on a meeting that has text: go on after its last "them" final, as the hub ignores a stored final's seq. */
+    fun resume(stored: List<Segment>) {
+        val last = stored.filter { it.final && it.channel == "them" }.maxOfOrNull { it.seq } ?: return
+        next = maxOf(next, last + 1)
+    }
 }
 
 /**
@@ -210,6 +217,20 @@ class SegmentOutbox {
         return out
     }
 
+    /** Post every waiting segment, batch by batch; a failed post puts its batch back and throws, so nothing is lost. */
+    suspend fun drain(post: suspend (List<MeetingSegment>) -> Unit) {
+        while (true) {
+            val batch = take()
+            if (batch.isEmpty()) return
+            try {
+                post(batch)
+            } catch (e: Throwable) {
+                putBack(batch)
+                throw e
+            }
+        }
+    }
+
     /** A failed post puts its batch back in front. */
     @Synchronized
     fun putBack(batch: List<MeetingSegment>) {
@@ -221,7 +242,22 @@ class SegmentOutbox {
     }
 }
 
+/**
+ * Which start or reconnect is current. Stop, pause and end move it on, so a token or arm
+ * that answers after them sees it is stale and never opens the mic.
+ */
+class ListenEpoch {
+    private var n = 0L
+
+    fun next(): Long = ++n
+
+    fun isCurrent(e: Long) = e == n
+}
+
 object ListenWords {
+    /** A meeting past listening (ended elsewhere, or failed): the mic must close. */
+    fun over(status: String) = status == "ending" || status == "ended" || status == "failed"
+
     /** Whether this device can start or join listening: another app holds a live meeting. */
     fun canListen(m: Meeting, holder: String?, me: String): Boolean = when (m.status) {
         "scheduled", "preparing", "ready" -> true

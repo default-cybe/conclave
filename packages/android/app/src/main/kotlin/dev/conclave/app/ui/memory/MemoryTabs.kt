@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -583,7 +584,8 @@ fun MemoryFilesTab(onPastChats: () -> Unit) {
     var cwd by remember { mutableStateOf("") }
     var force by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var preview by remember { mutableStateOf<MemoryFileImport?>(null) }
+    // the preview with the exact request it answered: Import sends that request, never the form's newer fields
+    var preview by remember { mutableStateOf<Pair<Triple<String, String, Boolean>, MemoryFileImport>?>(null) }
     var done by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showMissing by remember { mutableStateOf(false) }
@@ -596,14 +598,16 @@ fun MemoryFilesTab(onPastChats: () -> Unit) {
     var written by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(device, cwd, force) { preview = null; done = null; error = null }
     LaunchedEffect(layout, includeImported) { export = null; exportError = null; written = null }
+    val form by rememberUpdatedState(Triple(device, cwd.trim(), force))
 
-    fun run(dry: Boolean) {
+    fun run(ask: Triple<String, String, Boolean>, dry: Boolean) {
         busy = if (dry) "preview" else "import"
         scope.launch {
             try {
-                val r = hub.api { it.importMemoryFiles(device, cwd.trim(), force, dry) }
+                val r = hub.api { it.importMemoryFiles(ask.first, ask.second, ask.third, dry) }
                 error = null
-                if (dry) { preview = r; done = null } else { preview = null; done = MemoryFileWords.imported(r, name(device)) }
+                // a preview of fields changed since is stale: drop it
+                if (dry) { if (ask == form) { preview = ask to r; done = null } } else { preview = null; done = MemoryFileWords.imported(r, name(ask.first)) }
             } catch (e: Exception) {
                 error = "Failed. " + errorText(e)
             }
@@ -624,9 +628,9 @@ fun MemoryFilesTab(onPastChats: () -> Unit) {
             Text("Read files again even if they did not change", Modifier.weight(1f))
             Switch(force, { force = it })
         }
-        Button(enabled = busy == null, onClick = { run(true) }) { Text(if (busy == "preview") "Reading" else "Preview") }
+        Button(enabled = busy == null, onClick = { run(form, true) }) { Text(if (busy == "preview") "Reading" else "Preview") }
         error?.let { Hint(it, Conclave.colors.fault) }
-        preview?.let { r ->
+        preview?.let { (ask, r) ->
             val found = r.files.filter { it.status != "missing" }
             val missing = r.files.filter { it.status == "missing" }
             SectionHeader("Files, ${found.size}")
@@ -652,7 +656,7 @@ fun MemoryFilesTab(onPastChats: () -> Unit) {
                 r.proposedUpdates.forEach { u -> Column { Text(u.content); Hint("From ${MemoryFileWords.tilde(u.file)}") } }
             }
             val label = MemoryFileWords.importLabel(r)
-            if (label != null) Button(enabled = busy == null, onClick = { run(false) }) { Text(if (busy == "import") "Importing" else label) } else Hint("Nothing new to import.", Conclave.colors.fg2)
+            if (label != null) Button(enabled = busy == null, onClick = { run(ask, false) }) { Text(if (busy == "import") "Importing" else label) } else Hint("Nothing new to import.", Conclave.colors.fg2)
             MemoryFileWords.dropped(r.dropped)?.let { Hint(it) }
         }
         done?.let { Hint(it, Conclave.colors.ok) }

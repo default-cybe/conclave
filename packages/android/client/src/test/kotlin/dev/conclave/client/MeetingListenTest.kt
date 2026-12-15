@@ -1,5 +1,6 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.ListenEpoch
 import dev.conclave.client.logic.ListenWords
 import dev.conclave.client.logic.MeetingSegment
 import dev.conclave.client.logic.SegmentOutbox
@@ -9,6 +10,8 @@ import dev.conclave.client.logic.SttMapper
 import dev.conclave.client.logic.SttToken
 import dev.conclave.client.logic.SttTurn
 import dev.conclave.client.model.Meeting
+import dev.conclave.client.model.Segment
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,9 +93,50 @@ class MeetingListenTest {
         assertEquals(SegmentOutbox.CAPACITY, box.items.size)
         assertEquals(2000, MeetingSegment.of(0, 0, 0, "y".repeat(3000), true).text.length)
 
+        // 20 segments of 4,120 counted bytes: the 48 KiB cap stops the batch at 11, before the 32 limit
         val big = SegmentOutbox()
-        repeat(3) { big.push(MeetingSegment.of(it, 0, 0, "z".repeat(2000), true)) }
-        assertEquals(3, big.take().size)
+        repeat(20) { big.push(MeetingSegment.of(it, 0, 0, "z".repeat(2000), true)) }
+        assertEquals((0 until 11).toList(), big.take().map { it.seq })
+        assertEquals((11 until 20).toList(), big.items.map { it.seq })
+    }
+
+    @Test
+    fun resumeGoesOnAfterTheStoredFinals() {
+        val seq = SegmentSeq()
+        // the hub keeps "them" finals up to 4; a partial and the "me" channel do not count
+        seq.resume(listOf(Segment(seq = 2), Segment(seq = 4), Segment(seq = 9, final = false), Segment(seq = 7, channel = "me")))
+        assertEquals(5, seq.segment(SttTurn("again", true, 0, 1), 0, 0).seq)
+        seq.resume(emptyList())
+        assertEquals(6, seq.next)
+        seq.resume(listOf(Segment(seq = 1)))
+        assertEquals(6, seq.next) // never back
+    }
+
+    @Test
+    fun drainPostsEveryBatchAndKeepsAFailedOne() = runTest {
+        val box = SegmentOutbox()
+        repeat(70) { box.push(MeetingSegment.of(it, 0, 0, "w", true)) }
+        val posted = mutableListOf<Int>()
+        box.drain { b -> posted += b.map { it.seq } }
+        assertEquals((0 until 70).toList(), posted)
+        assertTrue(box.items.isEmpty())
+
+        repeat(70) { box.push(MeetingSegment.of(100 + it, 0, 0, "w", true)) }
+        var calls = 0
+        assertFailsWith<IllegalStateException> {
+            box.drain { if (++calls == 2) error("offline") }
+        }
+        // the first batch went up; the failed one is back in front of the rest
+        assertEquals((132 until 170).toList(), box.items.map { it.seq })
+    }
+
+    @Test
+    fun staleEpochNeverOpens() {
+        val e = ListenEpoch()
+        val start = e.next()
+        assertTrue(e.isCurrent(start))
+        e.next() // pause or stop while the token was on its way
+        assertFalse(e.isCurrent(start))
     }
 
     @Test
@@ -107,6 +151,8 @@ class MeetingListenTest {
         assertFalse(ListenWords.tokenLocal(ConclaveApiException(500, "x")))
         assertTrue(ListenWords.stops(ConclaveApiException(404, "gone")))
         assertFalse(ListenWords.stops(ConclaveApiException(503, "busy")))
+        assertTrue(listOf("ending", "ended", "failed").all(ListenWords::over))
+        assertFalse(listOf("scheduled", "preparing", "ready", "live", "paused").any(ListenWords::over))
     }
 
     @Test

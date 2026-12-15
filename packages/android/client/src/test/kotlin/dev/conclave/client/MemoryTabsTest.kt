@@ -28,6 +28,10 @@ class MemoryTabsTest {
         val b = MemoryEntry(id = "b", kind = MemoryKind.PROFILE, importance = 0.2)
         val c = MemoryEntry(id = "c", kind = MemoryKind.PROFILE, importance = 0.9)
         assertEquals(listOf("c", "b", "a"), MemoryConnectionWords.ordered(listOf(a, b, c)).map { it.id })
+        // equally important: the more used one first, whatever the input order
+        val less = MemoryEntry(id = "less", kind = MemoryKind.PROFILE, importance = 0.5, useCount = 1)
+        val more = MemoryEntry(id = "more", kind = MemoryKind.PROFILE, importance = 0.5, useCount = 7)
+        assertEquals(listOf("more", "less"), MemoryConnectionWords.ordered(listOf(less, more)).map { it.id })
     }
 
     @Test

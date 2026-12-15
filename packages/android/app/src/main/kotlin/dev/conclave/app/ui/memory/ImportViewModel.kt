@@ -30,6 +30,7 @@ import dev.conclave.client.resumeImport
 import dev.conclave.client.startImport
 import dev.conclave.client.undoImport
 import kotlinx.coroutines.CancellationException
+import okhttp3.RequestBody
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,14 +85,15 @@ class ImportViewModel(hub: HubRepository) : HubViewModel(hub) {
     val uploading = MutableStateFlow(false)
 
     /**
-     * Upload an export ([source] claude-ai or chatgpt) and pick it as the device.
-     * shortcut: reads the whole file into memory, as sendBytes takes a ByteArray; stream it if exports pass ~200 MB.
+     * Upload an export ([source] claude-ai or chatgpt) and pick it as the device. [body] streams the
+     * file (uploadBody), so a large export never sits in memory.
      */
-    fun upload(source: String, name: String, read: suspend () -> ByteArray) {
+    fun upload(source: String, name: String, body: () -> RequestBody) {
         uploading.value = true
         action {
             try {
-                val r = hub.api { it.uploadImport(source, read(), name) }
+                val b = body()
+                val r = hub.api { it.uploadImport(source, b, name) }
                 uploads.update { listOf(r to name) + it }
                 say("Found ${r.items} ${ImportWords.sourceName(r.source)} conversations. Pick the ones to import below.")
                 device.value = "upload:${r.uploadId}"

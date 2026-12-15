@@ -287,8 +287,11 @@ class ConclaveClient(
     }
 
     /** [method] with raw [bytes] of [contentType] as the body (a profile picture), the reply as [de]. The same checks as [call]. */
-    internal suspend fun <T> sendBytes(method: String, segments: List<String>, bytes: ByteArray, contentType: String, de: KSerializer<T>, query: Map<String, Any?> = emptyMap()): T {
-        val reqBuilder = Request.Builder().url(url(segments, query)).method(method, bytes.toRequestBody(contentType.toMediaTypeOrNull()))
+    internal suspend fun <T> sendBytes(method: String, segments: List<String>, bytes: ByteArray, contentType: String, de: KSerializer<T>, query: Map<String, Any?> = emptyMap()): T =
+        sendBody(method, segments, bytes.toRequestBody(contentType.toMediaTypeOrNull()), de, query)
+
+    internal suspend fun <T> sendBody(method: String, segments: List<String>, body: okhttp3.RequestBody, de: KSerializer<T>, query: Map<String, Any?> = emptyMap()): T {
+        val reqBuilder = Request.Builder().url(url(segments, query)).method(method, body)
         if (token != null) {
             identity?.ensure(this)
             reqBuilder.header("Authorization", "Bearer $token")
