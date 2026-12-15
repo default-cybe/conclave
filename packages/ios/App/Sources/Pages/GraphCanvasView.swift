@@ -40,11 +40,11 @@ struct GraphCanvasView: View {
 
     /// The viewport with a pan or pinch in progress put over it.
     private func live(_ size: CGSize) -> GraphLayout.Viewport {
-        let z = min(max(vp.zoom * pinch, 0.1), 1.6)
+        let z = min(max(vp.zoom * Double(pinch), 0.1), 1.6)
         // a pinch zooms about the canvas's middle
-        let cx = size.width / 2, cy = size.height / 2
+        let cx = Double(size.width) / 2, cy = Double(size.height) / 2
         let k = z / vp.zoom
-        return GraphLayout.Viewport(x: cx - (cx - vp.x) * k + pan.width, y: cy - (cy - vp.y) * k + pan.height, zoom: z)
+        return GraphLayout.Viewport(x: cx - (cx - vp.x) * k + Double(pan.width), y: cy - (cy - vp.y) * k + Double(pan.height), zoom: z)
     }
 
     var body: some View {
@@ -77,15 +77,15 @@ struct GraphCanvasView: View {
     private var panGesture: some Gesture {
         DragGesture(minimumDistance: 4)
             .updating($pan) { g, s, _ in s = g.translation }
-            .onEnded { g in vp.x += g.translation.width; vp.y += g.translation.height }
+            .onEnded { g in vp.x += Double(g.translation.width); vp.y += Double(g.translation.height) }
     }
 
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .updating($pinch) { g, s, _ in s = g.magnification }
             .onEnded { g in
-                let z = min(max(vp.zoom * g.magnification, 0.1), 1.6)
-                let cx = canvasSize.width / 2, cy = canvasSize.height / 2
+                let z = min(max(vp.zoom * Double(g.magnification), 0.1), 1.6)
+                let cx = Double(canvasSize.width) / 2, cy = Double(canvasSize.height) / 2
                 vp = GraphLayout.Viewport(x: cx - (cx - vp.x) * z / vp.zoom, y: cy - (cy - vp.y) * z / vp.zoom, zoom: z)
             }
     }
@@ -103,10 +103,10 @@ struct GraphCanvasView: View {
             let r = max(0.6, 0.6 * v.zoom)
             var x = v.x.truncatingRemainder(dividingBy: gap)
             if x < 0 { x += gap }
-            while x < size.width {
+            while x < Double(size.width) {
                 var y = v.y.truncatingRemainder(dividingBy: gap)
                 if y < 0 { y += gap }
-                while y < size.height {
+                while y < Double(size.height) {
                     ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(Tone.rule2))
                     y += gap
                 }
@@ -138,7 +138,7 @@ struct GraphCanvasView: View {
                 guard let a = l.pos[e.from], let b = l.pos[e.to] else { continue }
                 let from = screen(vertical ? GraphPoint(x: a.x + w / 2, y: a.y + h) : GraphPoint(x: a.x + w, y: a.y + h / 2), v)
                 let to = screen(vertical ? GraphPoint(x: b.x + w / 2, y: b.y) : GraphPoint(x: b.x, y: b.y + h / 2), v)
-                let bend = max(40 * v.zoom, Double(vertical ? abs(to.y - from.y) : abs(to.x - from.x)) / 2)
+                let bend = CGFloat(max(40 * v.zoom, Double(vertical ? abs(to.y - from.y) : abs(to.x - from.x)) / 2))
                 var path = Path()
                 path.move(to: from)
                 if vertical { path.addCurve(to: to, control1: CGPoint(x: from.x, y: from.y + bend), control2: CGPoint(x: to.x, y: to.y - bend)) }
@@ -192,7 +192,7 @@ struct GraphCanvasView: View {
                         // the block's place when the drag began; later changes add to it
                         let start = dragging?.id == n.id ? dragStart : p
                         if dragging?.id != n.id { dragStart = p }
-                        dragging = (n.id, GraphPoint(x: start.x + g.translation.width / vp.zoom, y: start.y + g.translation.height / vp.zoom))
+                        dragging = (n.id, GraphPoint(x: start.x + Double(g.translation.width) / vp.zoom, y: start.y + Double(g.translation.height) / vp.zoom))
                     }.onEnded { _ in
                         if let d = dragging { onMove(d.id, GraphLayout.snap(d.at)) }
                         dragging = nil
@@ -221,7 +221,7 @@ struct GraphCanvasView: View {
 
     private func zoom(by k: Double, _ size: CGSize) {
         let z = min(max(vp.zoom * k, 0.1), 1.6)
-        let cx = size.width / 2, cy = size.height / 2
+        let cx = Double(size.width) / 2, cy = Double(size.height) / 2
         withAnimation(.easeOut(duration: 0.15)) { vp = GraphLayout.Viewport(x: cx - (cx - vp.x) * z / vp.zoom, y: cy - (cy - vp.y) * z / vp.zoom, zoom: z) }
     }
 
@@ -229,7 +229,7 @@ struct GraphCanvasView: View {
     /// phone's column centred at full size.
     private func fit(_ size: CGSize, _ l: GraphLayout.Layout) {
         guard size.width > 0, size.height > 0 else { return }
-        if vertical { vp = GraphLayout.Viewport(x: max(8, (size.width - (GraphLayout.nodeW + 32)) / 2), y: 12, zoom: 1); return }
+        if vertical { vp = GraphLayout.Viewport(x: max(8, (Double(size.width) - (GraphLayout.nodeW + 32)) / 2), y: 12, zoom: 1); return }
         vp = GraphLayout.deskViewport(GraphLayout.bounds(l), focus: focus.flatMap { l.pos[$0] }, canvas: (Double(size.width), Double(size.height)))
     }
 
@@ -249,7 +249,7 @@ struct GraphCanvasView: View {
                     ctx.fill(Path(CGRect(x: ox + p.x * k, y: oy + p.y * k, width: GraphLayout.nodeW * k, height: GraphLayout.nodeH * k)), with: .color(c.opacity(0.8)))
                 }
                 // the part on screen
-                let r = CGRect(x: ox + (-v.x / v.zoom) * k, y: oy + (-v.y / v.zoom) * k, width: size.width / v.zoom * k, height: size.height / v.zoom * k)
+                let r = CGRect(x: ox + (-v.x / v.zoom) * k, y: oy + (-v.y / v.zoom) * k, width: Double(size.width) / v.zoom * k, height: Double(size.height) / v.zoom * k)
                 ctx.stroke(Path(r), with: .color(Tone.signal), lineWidth: 1.5)
             }
             .frame(width: mw, height: mh)
@@ -258,8 +258,8 @@ struct GraphCanvasView: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { g in
                 // the touched point becomes the canvas's middle
-                let gx = (g.location.x - ox) / k, gy = (g.location.y - oy) / k
-                vp = GraphLayout.Viewport(x: size.width / 2 - gx * vp.zoom, y: size.height / 2 - gy * vp.zoom, zoom: vp.zoom)
+                let gx = (Double(g.location.x) - ox) / k, gy = (Double(g.location.y) - oy) / k
+                vp = GraphLayout.Viewport(x: Double(size.width) / 2 - gx * vp.zoom, y: Double(size.height) / 2 - gy * vp.zoom, zoom: vp.zoom)
             })
             .accessibilityLabel("Minimap")
         }
