@@ -43,6 +43,19 @@ struct WorkflowLimitsTests {
         #expect(r.routes.first?.p50Ms == 4201)
     }
 
+    // server routes-workflows.ts GET /api/workflows/routes: host from core limits/host.ts, migration from limits/migrate.ts
+    @Test func routesDecodeHostAndMigration() throws {
+        let json = #"{"adaptive":false,"routes":[],"host":{"load1":3.4,"cores":2,"memAvailable":2469606195.2,"memTotal":8589934592,"rss":1,"at":1,"commands":{"running":3,"waiting":1,"cap":4},"admission":{"waiting":2,"busy":true}},"liveAgents":27,"hubMax":128,"migration":{"done":true,"prev":{"concurrency":8}}}"#
+        let r = try JSONDecoder().decode(WorkflowRoutes.self, from: Data(json.utf8))
+        #expect(r.adaptive == false)
+        #expect(r.host?.commands.cap == 4)
+        #expect(r.host?.admission.busy == true)
+        #expect(r.migration.prev == ["concurrency": 8])
+        let none = try JSONDecoder().decode(WorkflowRoutes.self, from: Data(#"{"routes":[],"host":null,"migration":{"done":true}}"#.utf8))
+        #expect(none.host == nil)
+        #expect(none.migration.done && none.migration.prev == nil)
+    }
+
     @Test func toolWords() throws {
         let perms: JSONValue = .object(["allow": .array([.string("Bash"), .string("Read")]), "deny": .array([.string("Edit")])])
         let moved = ExtensionToolWords.moveRule(perms, tool: "Bash", to: "deny")

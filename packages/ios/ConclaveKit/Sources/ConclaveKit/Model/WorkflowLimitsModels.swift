@@ -97,6 +97,10 @@ public struct WorkflowRoutes: Sendable, Hashable, Decodable {
     public struct Migration: Sendable, Hashable, Decodable {
         public var done = false
         public var prev: [String: Int]?
+        public init(done: Bool = false, prev: [String: Int]? = nil) {
+            self.done = done
+            self.prev = prev
+        }
     }
 
     public var adaptive = true
