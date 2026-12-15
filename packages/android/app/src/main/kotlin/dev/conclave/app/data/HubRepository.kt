@@ -16,6 +16,7 @@ import dev.conclave.client.alerts
 import dev.conclave.client.friendInbox
 import dev.conclave.client.friends
 import dev.conclave.client.projects
+import dev.conclave.client.sharedProjects
 import dev.conclave.client.receivedShares
 import dev.conclave.client.sentShares
 import dev.conclave.client.chatInvites
