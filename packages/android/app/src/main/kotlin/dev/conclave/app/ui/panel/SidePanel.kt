@@ -105,7 +105,6 @@ import dev.conclave.client.acceptChatInvite
 import dev.conclave.client.declineChatInvite
 import dev.conclave.client.model.ChatInviteCard
 import dev.conclave.client.logic.RecentDot
-import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.ShowFilter
 import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
