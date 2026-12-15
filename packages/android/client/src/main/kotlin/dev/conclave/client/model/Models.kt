@@ -362,6 +362,8 @@ data class UsageRecord(
     val purpose: String? = null,
     /** The account (models.accounts id) that served it. */
     val account: String? = null,
+    /** The device that made the call. */
+    val device: String? = null,
 )
 
 @Serializable

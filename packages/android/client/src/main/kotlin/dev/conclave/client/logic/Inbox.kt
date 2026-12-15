@@ -154,6 +154,45 @@ object Inbox {
      */
     fun approvalWider(tool: String, noAlways: Boolean): Boolean = !noAlways && tool != PULL_REQUEST
 
+    /** "Waiting 42 s", "Waiting 2 min", "Waiting 1h 5m": how long an approval has waited, as the web's waitWords. */
+    fun waitWords(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return "Waiting " + when {
+            s < 60 -> "$s s"
+            s < 3600 -> "${s / 60} min"
+            else -> Format.durationShort(ms)
+        }
+    }
+
+    /** The rule "Always allow" saves: the hub's suggestion, else the tool with any input. */
+    fun alwaysRule(tool: String, suggestedRule: String?): String = suggestedRule ?: "$tool(*)"
+
+    /**
+     * An edit's changes as a unified diff, as the web's editDiff: the call's
+     * own diff, else old_string and new_string as one hunk, else a Write's
+     * content as added lines. Null when the call carries none (a shell
+     * command, a fetch).
+     */
+    fun approvalDiff(input: JsonObject?): String? {
+        fun s(k: String) = input?.string(k)?.ifEmpty { null }
+        s("diff")?.let { return it }
+        val old = s("old_string")
+        val new = s("new_string")
+        val path = s("file_path") ?: s("path") ?: "file"
+        if (old == null && new == null) {
+            // a Write: the whole new file, every line added (as Diffs.forTool shows it)
+            val content = input?.string("content") ?: return null
+            val n = content.split("\n")
+            return (listOf("--- /dev/null", "+++ b/$path", "@@ -0,0 +1,${n.size} @@") + n.map { "+$it" }).joinToString("\n")
+        }
+        val o = (old ?: "").split("\n")
+        val n = (new ?: "").split("\n")
+        return (listOf("--- a/$path", "+++ b/$path", "@@ -1,${o.size} +1,${n.size} @@") + o.map { "-$it" } + n.map { "+$it" }).joinToString("\n")
+    }
+
+    /** "1 of 2" beside a question when one request asks several, stepped one at a time; null for one. */
+    fun questionStep(step: Int, total: Int): String? = if (total > 1) "${step + 1} of $total" else null
+
     private fun pathOf(input: JsonObject?): String? =
         (input?.string("file_path") ?: input?.string("notebook_path"))?.trim()?.ifEmpty { null }
 
@@ -292,4 +331,64 @@ object Inbox {
         val agents = if (r.counts.running > 1) WorkflowWords.agents(r.counts.running) else null
         return meta(state, phase, agents, deviceName)
     }
+}
+
+/**
+ * A question prompt's state (web QuestionCard): the step on screen, the
+ * answers so far, the current step's picks and typed words, and whether
+ * the answers are on their way. A step's picks and words clear only when
+ * it moves on, so a send the hub did not take keeps them to send again.
+ */
+data class QuestionFlow(
+    val total: Int,
+    val step: Int = 0,
+    val answers: Map<String, String> = emptyMap(),
+    val picked: List<String> = emptyList(),
+    val reply: String = "",
+    val sending: Boolean = false,
+) {
+    /** A multiple choice tap: picks or unpicks [label]. */
+    fun pick(label: String): QuestionFlow = if (sending) this else copy(picked = if (label in picked) picked - label else picked + label)
+
+    fun type(text: String): QuestionFlow = copy(reply = text)
+
+    /**
+     * Answers the step's [question] with [value]: the next step, or on the
+     * last one the whole set to send, once (null while one is on its way).
+     */
+    fun answer(question: String, value: String): Pair<QuestionFlow, Map<String, String>?> {
+        if (sending) return this to null
+        val all = answers + (question to value)
+        if (step < total - 1) return copy(step = step + 1, answers = all, picked = emptyList(), reply = "") to null
+        return copy(answers = all, sending = true) to all
+    }
+
+    /**
+     * The send finished. [ok]: it went through and the prompt leaves, still
+     * sending. Failed: ready to send again, the last step's picks and words kept.
+     */
+    fun settled(ok: Boolean): QuestionFlow = if (ok) this else copy(sending = false)
+}
+
+/** The answers an approval prompt gives. */
+enum class ApprovalChoice { ONCE, SESSION, ALWAYS, DENY }
+
+/**
+ * An approval prompt's state: the answer tapped (held while it is on its
+ * way, so a second tap sends nothing) and whether "Always allow this?" is
+ * open. Cancelling that sends nothing.
+ */
+data class ApprovalFlow(val decided: ApprovalChoice? = null, val confirmingAlways: Boolean = false) {
+    /** Taps [c]: the new state and whether to send it (not while an answer is on its way). */
+    fun decide(c: ApprovalChoice): Pair<ApprovalFlow, Boolean> =
+        if (decided != null) this to false else ApprovalFlow(decided = c) to true
+
+    fun askAlways(): ApprovalFlow = if (decided != null) this else copy(confirmingAlways = true)
+
+    fun cancelAlways(): ApprovalFlow = copy(confirmingAlways = false)
+
+    fun confirmAlways(): Pair<ApprovalFlow, Boolean> = cancelAlways().decide(ApprovalChoice.ALWAYS)
+
+    /** The answer's request finished. [ok]: the prompt leaves, still confirmed. Failed: ready to answer again. */
+    fun settled(ok: Boolean): ApprovalFlow = if (ok) this else copy(decided = null)
 }

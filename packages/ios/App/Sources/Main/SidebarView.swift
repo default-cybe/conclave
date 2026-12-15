@@ -220,7 +220,7 @@ struct SidebarView: View {
                     .disabled(creating)
                     .accessibilityIdentifier("nav-new")
             }
-            NavRow(icon: "tray", label: "Inbox", m: m, count: hub.approvals.count + hub.questions.count, on: page == .inbox) { page = .inbox }
+            NavRow(icon: "tray", label: "Inbox", m: m, count: hub.inboxCount, on: page == .inbox) { page = .inbox }
                 .accessibilityIdentifier("nav-inbox")
             // the Assistant's home and its schedules, where the assistant is used (web AssistantHome)
             if start == .assistant {

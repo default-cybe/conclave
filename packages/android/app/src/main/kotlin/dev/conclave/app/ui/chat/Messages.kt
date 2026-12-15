@@ -145,9 +145,9 @@ fun UserMessage(message: Message, onTap: () -> Unit) {
  * and the label stays where it was.
  */
 @Composable
-fun PendingUserMessage(item: QueuedMessage, local: List<Attachment>?, onRemove: () -> Unit, onSend: () -> Unit = {}) {
+fun PendingUserMessage(item: QueuedMessage, local: List<Attachment>?, onRemove: () -> Unit, onSend: () -> Unit = {}, onEdit: (() -> Unit)? = null) {
     val c = Conclave.colors
-    SessionBubble(label = PendingQueue.pendingWord(item.whenBusy, item.held), onRemove = onRemove, onSend = if (item.held) onSend else null) {
+    SessionBubble(label = PendingQueue.pendingWord(item.whenBusy, item.held), onRemove = onRemove, onSend = if (item.held) onSend else null, onEdit = onEdit) {
         if (item.text.isNotBlank()) Text(item.text, style = ConclaveType.chat, color = c.fg)
         if (local != null) {
             local.forEach { a ->
@@ -162,7 +162,7 @@ fun PendingUserMessage(item: QueuedMessage, local: List<Attachment>?, onRemove: 
 
 /** The bubble of your message and its quiet line: the label, after an x when it can be taken back. A tap runs [onTap]. */
 @Composable
-private fun SessionBubble(label: String?, onTap: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, onSend: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+private fun SessionBubble(label: String?, onTap: (() -> Unit)? = null, onRemove: (() -> Unit)? = null, onSend: (() -> Unit)? = null, onEdit: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = Conclave.colors
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), contentAlignment = Alignment.CenterEnd) {
         val max = maxWidth * 0.85f
@@ -188,6 +188,8 @@ private fun SessionBubble(label: String?, onTap: (() -> Unit)? = null, onRemove:
                         }
                     }
                     Text(label, style = ConclaveType.meta, color = c.fg3)
+                    // waiting: Edit takes it off and puts its words back in the box (iPad QueueRows)
+                    if (onEdit != null) Text("Edit", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.clickable(onClickLabel = "Edit", onClick = onEdit).padding(horizontal = 10.dp, vertical = 4.dp))
                     // one Stop held: Send runs it
                     if (onSend != null) Text("Send", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.clickable(onClickLabel = "Send", onClick = onSend).padding(horizontal = 10.dp, vertical = 4.dp))
                 }
@@ -418,6 +420,8 @@ fun NoticeLine(
         AgentResultLine(result, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         return
     }
+    // a Security mode finding: its card, not the line
+    dev.conclave.client.logic.Findings.of(message)?.let { FindingCard(it); return }
     val text = message.content.plainText().ifBlank { message.author ?: "Notice" }
     val waiting = session?.status == SessionStatus.WAITING_RESET && isLatestNotice
     val resumeAt = session?.resumeAt

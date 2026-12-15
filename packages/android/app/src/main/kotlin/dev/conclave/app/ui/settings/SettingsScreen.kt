@@ -106,6 +106,7 @@ enum class SettingsPage(val label: String) {
     SESSIONS("Sessions"),
     TASKS("Tasks"),
     ROUTINES("Routines"),
+    GOALS("Goals"),
     WORKFLOWS("Workflows"),
     AGENTS("Agents"),
     MEMORY("Memory"),
@@ -115,14 +116,15 @@ enum class SettingsPage(val label: String) {
     USAGE("Usage"),
     DEVICES("Devices"),
     MAP("Map"),
+    SPLIT("Side by side"),
 }
 
 /** The sections of pages at the top of Settings, under quiet headings, in this order. Devices is under Hub; Agents and Map under Advanced (the web's More, Advanced). */
 private val PAGE_SECTIONS = listOf(
     "Conversations" to listOf(SettingsPage.INBOX, SettingsPage.CHATS, SettingsPage.SESSIONS),
-    "Automation" to listOf(SettingsPage.TASKS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
+    "Automation" to listOf(SettingsPage.TASKS, SettingsPage.GOALS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
     "Memory and usage" to listOf(SettingsPage.MEMORY, SettingsPage.REFLECT, SettingsPage.IMPORT, SettingsPage.USAGE),
-    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP),
+    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP, SettingsPage.SPLIT),
 )
 
 /**
@@ -140,11 +142,11 @@ fun SettingsScreen(
     onScanCode: () -> Unit,
     onOpenFriends: () -> Unit = {},
     onOpenPage: (SettingsPage) -> Unit = {},
-    onOpenProviders: () -> Unit = {},
-    onOpenSubscriptions: () -> Unit = {},
     onOpenDefaults: () -> Unit = {},
     onOpenPeople: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
+    /** accounts, limit-fallback, refusal-fallback, gateway or secrets. */
+    onOpen: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -273,10 +275,13 @@ fun SettingsScreen(
             NavRow("Refresh", null, chevron = false, onClick = { scope.launch { hub.refreshAll() } })
             NavRow("Sign out", null, chevron = false, danger = true, onClick = { confirmRepair = true })
 
-            // ---------------------------------------------------------------- AI connections (web Settings > Providers, Subscriptions)
+            // ---------------------------------------------------------------- AI connections (web Settings > Accounts, its fallbacks, Gateway keys, Secrets)
             Group("AI connections")
-            NavRow("Providers", if (isOwner) "Add, replace or remove an API key" else "Your own keys, or the hub's", onClick = onOpenProviders)
-            NavRow("Subscriptions", "Sign in to a Claude, ChatGPT or Gemini plan", onClick = onOpenSubscriptions)
+            NavRow("Accounts", "Plans, API keys, order, limits and CLIProxyAPI", onClick = { onOpen("accounts") })
+            NavRow("Limit fallback", "The models that take over when one is at its limit", onClick = { onOpen("limit-fallback") })
+            NavRow("Refusal fallback", "The models to try when one refuses", onClick = { onOpen("refusal-fallback") })
+            if (isOwner) NavRow("Gateway keys", "One key per CLI and computer", onClick = { onOpen("gateway") })
+            NavRow("Secrets", "Named values for MCP servers", onClick = { onOpen("secrets") })
 
             // the hub's defaults for the owner, a member's own (web Settings > Defaults)
             NavRow("Defaults", if (isOwner) "Models, tiers, limits and memory for new sessions" else "Your models, computer and memory", onClick = onOpenDefaults)
@@ -671,6 +676,14 @@ private class Choice(val title: String, val help: String, val options: List<Pair
 private val HOLD_OPTIONS = listOf("0" to "Never", "60" to "1 min", "300" to "5 min")
 private const val HOLD_HELP = "While you are using Conclave on any device, only approvals, questions and failures go out. A window left alone for longer than this stops counting."
 private const val MOTION_HELP = "On keeps the mark and the wave still and turns off transitions. System follows this device. Off keeps motion even when the device asks to reduce it."
+
+/** Copy a key or token marked sensitive, so the clipboard preview and keyboards do not show it (Android 13+). */
+internal fun copySensitive(context: android.content.Context, label: String, text: String) {
+    val clip = android.content.ClipData.newPlainText(label, text)
+    // ClipDescription.EXTRA_IS_SENSITIVE (API 33); its literal works on older versions too, as Android documents
+    clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+}
 
 /** A group's label; every group after the [first] has a separator above it. */
 @Composable

@@ -143,6 +143,10 @@ enum MockHub {
         if path == "/api/pairing" {
             return (200, #"{"code":"K7QM-4XPD","url":"https://hub.mock.test","deepLink":"conclave://pair?url=https%3A%2F%2Fhub.mock.test&code=K7QM-4XPD","expiresAt":\#(Int64(Date().timeIntervalSince1970 * 1000) + 582_000),"fingerprint":"9f3ac1e07b52d4e8"}"#)
         }
+        // `-member`: Sam, a member, with the hub's Anthropic key
+        if path == "/api/me", method == "GET", ProcessInfo.processInfo.arguments.contains("-member") {
+            return (200, #"{"id":"m1","name":"sam","displayName":"Sam Lee","role":"member","preferences":{},"providers":[{"provider":"anthropic","name":"Anthropic","source":"hub","monthlyUsd":10,"spentUsd":3.2}]}"#)
+        }
         // the owner's real shape: sign-in name "owner", the name to show set apart, several people
         if path == "/api/me" { return (200, method == "PATCH" ? #"{"ok":true}"# : #"{"id":"owner","name":"owner","displayName":"Kai","role":"owner","email":"kai@dymnitguys.com","people":true,"preferences":{"defaultModel":"anthropic/claude-opus-5-5","splitView":["s2","s3"]}}"#) }
         if path == "/api/me/usage" { return (200, #"{"week":{"from":1,"tokens":412000,"costUsd":3.4},"month":{"from":1,"tokens":1830000,"costUsd":14.2}}"#) }
@@ -150,6 +154,10 @@ enum MockHub {
         if path == "/api/config" {
             if method == "PATCH" { return (200, #"{"ok":true}"#) }
             return (200, #"{"config":{"ui":{"name":"Kai","onboarded":true},"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"],"env":{"GITHUB_TOKEN":"${secret:github}"}},"notion":{"type":"http","url":"https://mcp.notion.com/mcp","headers":{"Authorization":"Bearer ${secret:notion}"}}},"smallModel":"anthropic/claude-haiku-5","providers":{"anthropic":{"type":"anthropic"},"explabs":{"type":"openai","name":"Experiential Labs","baseUrl":"https://api.explabs.dev/v1","models":["exp-large"]}},"models":{"tiers":{"deep":"anthropic/claude-opus-5-5"},"sameModel":true,"limitFallback":{"enabled":true,"models":["openai/gpt-5.5","zai/glm-5"]},"refusalFallback":{"enabled":true,"entries":[{"model":"openai/gpt-5.5"},{"model":"cliproxy/claude-opus-5-5","account":"sub:claude-kai"}]}},"limits":{"autoResume":true,"maxSteps":250,"subagentMaxSteps":100,"stuck":{"minutes":5},"routine":{"tokens":1000000,"minutes":120},"session":{"costUsd":2.5}},"cache":{"ttl":"auto"},"permissions":{"onFileConflict":"warn"},"memory":{"enabled":true},"notifications":{"idleSeconds":300,"on":{"sessionDone":false}},"security":{"roles":{"sec-hunter":{"model":"anthropic/claude-opus-5-5","fallback":["anthropic/claude-sonnet-5-5"]}}}},"user":{},"secrets":{"providers":["anthropic","zai"],"keyed":["openrouter"]}}"#)
+        }
+        // a provider's keys: two, so a key can move while another's form is open
+        if path.hasPrefix("/api/providers/"), path.hasSuffix("/keys") {
+            return (200, #"{"keys":[{"label":"personal","last4":"a1b2","status":"working"},{"label":"lab","last4":"9f0c","status":"working"}]}"#)
         }
         if path.hasPrefix("/api/providers/"), path.hasSuffix("/test") {
             if path.contains("zai") { return (200, #"{"ok":false,"detail":"HTTP 401 Unauthorized"}"#) }
@@ -371,7 +379,19 @@ enum MockHub {
         }
         if path.hasPrefix("/api/accounts") {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
-            return (200, #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":42,"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"limited","detail":"Weekly limit","windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#)
+            // `-resetFails`: ChatGPT refuses the saved reset
+            if path.hasSuffix("/reset"), ProcessInfo.processInfo.arguments.contains("-resetFails") { return (409, #"{"error":"No saved reset left on this plan."}"#) }
+            // Check now finds work's sign-in broken; later reads show it
+            if path == "/api/accounts/health" {
+                checked.withLock { $0 = true }
+                return (200, #"{"checked":[{"account":"sub:claude-work","label":"work","ok":false,"detail":"401"}],"skipped":1}"#)
+            }
+            let workState = checked.withLock { $0 } ? "error" : "limited"
+            let plans = #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":42,"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"\#(workState)","detail":"Weekly limit","resets":{"how":"api","available":2,"credits":[{"id":"cr1","expiresAt":\#(now + 432_000_000)}],"auto":false},"windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#
+            if path == "/api/accounts/overview" {
+                return (200, #"{"summary":{"ready":2,"limited":1,"attention":1},"accounts":\#(plans),"cliproxy":{"mode":"builtin","state":"on","version":"6.9.3","updater":{"channel":"off","trusted":false,"candidate":{"tag":"v6.9.4","publishedAt":\#(now - 86_400_000)},"phase":"idle","canRollback":true},"plugins":[]},"providerKeys":[{"provider":"openai","name":"OpenAI","keys":[{"label":"key1","last4":"a1b2","status":"working"}]}],"apiKeys":[{"id":"k9","name":"n8n","prefix":"cgw_8f2a","kind":"owner","createdAt":1,"revoked":false,"network":["tailscale","lan"],"usedRequests":12,"maxRequests":500,"budgetPeriod":"day","usedTokens":40000,"expiresAt":\#(now + 259_200_000)}],"alerts":[{"key":"a1","account":"sub:claude-work","reason":"blocked","title":"work: blocked 2 days by its weekly limit","since":\#(now - 3_600_000)}]}"#)
+            }
+            return (200, plans)
         }
         if path == "/api/clients" {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -379,9 +399,11 @@ enum MockHub {
         }
         if path.hasPrefix("/api/clients/") { return (200, #"{"ok":true}"#) }
         if path == "/api/subscriptions" {
-            return (200, #"{"mode":"builtin","state":"on","version":"6.9.3","management":true,"providers":[{"id":"claude","name":"Claude","plan":"Claude Pro or Max","accounts":1},{"id":"codex","name":"ChatGPT","plan":"ChatGPT Plus or Pro","accounts":0},{"id":"gemini","name":"Gemini","plan":"Gemini with a Google account","flow":"redirect","accounts":0},{"id":"qwen","name":"Qwen","plan":"Qwen Code","flow":"device","more":true}],"accounts":[{"name":"claude-kai.json","provider":"claude","providerName":"Claude","label":"kai@dymnitguys.com","state":"active","canRefresh":true},{"name":"claude-work.json","provider":"claude","providerName":"Claude","label":"work account","state":"unavailable","detail":"Weekly limit, resets Monday"}],"models":[{"account":"","label":"Claude","models":[{"id":"claude-opus-5-5","ref":"cliproxy/claude-opus-5-5","name":"Claude Opus 5.5"},{"id":"claude-sonnet-5-5","ref":"cliproxy/claude-sonnet-5-5","name":"Claude Sonnet 5.5"}]}],"binary":{"path":"/var/lib/conclave/cliproxy/cli-proxy-api","managed":true,"verified":true},"pinned":{"version":"6.9.4","repo":"github.com/router-for-me/CLIProxyAPI"},"update":{"version":"6.9.4"}}"#)
+            return (200, #"{"mode":"builtin","state":"on","version":"6.9.3","management":true,"providers":[{"id":"claude","name":"Claude","plan":"Claude Pro or Max","accounts":1},{"id":"codex","name":"ChatGPT","plan":"ChatGPT Plus or Pro","accounts":0},{"id":"gemini","name":"Gemini","plan":"Gemini with a Google account","flow":"redirect","accounts":0},{"id":"qwen","name":"Qwen","plan":"Qwen Code","flow":"device","more":true}],"accounts":[{"name":"claude-kai.json","provider":"claude","providerName":"Claude","label":"kai@dymnitguys.com","state":"active","canRefresh":true},{"name":"claude-work.json","provider":"claude","providerName":"Claude","label":"work account","state":"unavailable","detail":"Weekly limit, resets Monday"}],"models":[{"account":"","label":"Claude","models":[{"id":"claude-opus-5-5","ref":"cliproxy/claude-opus-5-5","name":"Claude Opus 5.5"},{"id":"claude-sonnet-5-5","ref":"cliproxy/claude-sonnet-5-5","name":"Claude Sonnet 5.5"}]}],"binary":{"path":"/var/lib/conclave/cliproxy/cli-proxy-api","managed":true,"verified":true},"pinned":{"version":"6.9.4","repo":"github.com/router-for-me/CLIProxyAPI"},"updater":{"channel":"off","trusted":false,"candidate":{"tag":"v6.9.4","url":"https://github.com/router-for-me/CLIProxyAPI/releases/tag/v6.9.4"},"phase":"idle","canRollback":true}}"#)
         }
         if path == "/api/memory/digest" { return (200, #"{"enabled":true,"time":"02:30","timezone":"America/New_York","schedule":"30 2 * * *","writes":true,"lastNote":{"date":"2026-12-05","at":1,"lines":14}}"#) }
+        if path == "/api/models/discover" { return (200, #"{"at":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"running":false,"probes":3,"gone":[],"findings":[{"id":"gpt-6.4","account":"main","vendor":"openai","probe":"needs_newer_cpa","research":{"verdict":"update-cpa","tag":"v6.9.4","summary":"v6.9.4 adds gpt-6.4 to the catalog.","evidence":[]}}]}"#) }
+        if path == "/api/subscriptions/models/extra" { return (200, #"{"extras":[{"id":"glm-5.1","vendor":"zai","like":"glm-5","name":"GLM 5.1"}],"existingIds":["glm-5"],"templates":[{"id":"glm-5","vendor":"zai","name":"GLM 5","contextWindow":200000,"reasoning":true}]}"#) }
         if path == "/api/providers/probe" { return (200, #"{"ok":true,"models":["exp-large","exp-small"]}"#) }
         if path == "/api/providers/probe-model" { return (200, #"{"ok":true,"detail":"Answered in 0.8 s"}"#) }
         if path == "/api/logs/client" { return (200, #"{"accepted":1}"#) }
@@ -512,6 +534,9 @@ enum MockHub {
         }
     }
 
+    /// Check now ran on Accounts.
+    private static let checked = OSAllocatedUnfairLock(initialState: false)
+
     /// PATCHed sessions as JSON, so a model pick outlives the next list load. JSON Data keeps the lock state Sendable.
     private static let edited = OSAllocatedUnfairLock(initialState: [String: Data]())
 
@@ -621,15 +646,18 @@ enum MockHub {
     // a minimal one-page PDF with one line of text, for Quick Look
     private static let pdf = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 120]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 44>>stream\nBT /F1 18 Tf 20 60 Td (iPad plan) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
 
-    static let approvals = """
-    [{"id":"ap1","sessionId":"s1-sub","rootSessionId":"s1","tool":"Bash","summary":"Run: xcodegen generate","suggestedRule":"Bash(xcodegen:*)",
-      "input":{"command":"xcodegen generate"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
-    """
+    // waiting two minutes, with the agent's reason (the web's ApprovalCard)
+    static var approvals: String { """
+    [{"id":"ap1","sessionId":"s1-sub","rootSessionId":"s1","tool":"Bash","summary":"Run: xcodegen generate","suggestedRule":"Bash(xcodegen:*)","createdAt":\(ago(2.0 / 60)),
+      "input":{"command":"xcodegen generate","description":"Regenerate the Xcode project after the new files"},"from":{"sessionId":"s1-sub","agent":"builder","label":"build the app","chain":["s1-sub"]}}]
+    """ }
 
+    // two questions in one request: the card steps them, "1 of 2"
     static let questions = """
     [{"id":"q1","sessionId":"s1","questions":[{"question":"Which layout should the iPad open with?","header":"Layout","options":[
       {"label":"Sidebar and chat","description":"Two columns, the list always in view"},
-      {"label":"Chat only","description":"The sidebar slides in on demand"}]}]}]
+      {"label":"Chat only","description":"The sidebar slides in on demand"}]},
+      {"question":"Which parts should it build first?","header":"Scope","multiSelect":true,"options":[{"label":"Chat"},{"label":"Inbox"},{"label":"Settings"}]}]}]
     """
 
     static let models = """

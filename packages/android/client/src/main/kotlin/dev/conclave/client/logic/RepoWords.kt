@@ -100,6 +100,13 @@ object RepoWords {
         else -> null
     }
 
+    /** Fix failing checks: an open pull request whose checks failed, while the worktree is there and GitHub is connected (the web's canFixChecks). */
+    fun canFixChecks(r: RepoSessionDto): Boolean =
+        !r.cleaned && r.online && r.pullRequests != false && r.pr?.state == PrState.OPEN && r.ci == CiState.FAILURE
+
+    /** "Sent 2 failed checks to the agent." */
+    fun fixSent(checks: Int): String = "Sent $checks failed ${if (checks == 1) "check" else "checks"} to the agent."
+
     /** A folder worktree ("Run in a worktree") with commits not merged yet: Merge into its base. */
     fun canMerge(r: RepoSessionDto): Boolean = r.folder && !r.cleaned && r.online && r.canMerge
 

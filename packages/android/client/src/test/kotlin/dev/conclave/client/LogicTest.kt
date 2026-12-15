@@ -287,6 +287,13 @@ class ToolsTest {
             listOf(DiffLine.Kind.META, DiffLine.Kind.META, DiffLine.Kind.HUNK, DiffLine.Kind.CONTEXT, DiffLine.Kind.DEL, DiffLine.Kind.ADD),
             lines.map { it.kind },
         )
+        // the hub's patch header ("Index: …" and a rule of =) is a header, not numbered code
+        val patch = Diffs.number(Diffs.parse("Index: /a/x.ts\n=====\n--- /a/x.ts\n+++ /a/x.ts\n@@ -1,1 +1,2 @@ fun\n a\n+b\n"))
+        assertEquals(listOf(DiffLine.Kind.META, DiffLine.Kind.META, DiffLine.Kind.META, DiffLine.Kind.META, DiffLine.Kind.HUNK, DiffLine.Kind.CONTEXT, DiffLine.Kind.ADD), patch.map { it.kind })
+        assertEquals(listOf(1, 2), patch.mapNotNull { it.number })
+        assertEquals("fun", Diffs.hunkLabel("@@ -1,1 +1,2 @@ fun"))
+        assertEquals("", Diffs.hunkLabel("@@ -1 +1 @@"))
+        assertEquals("@@ edit 1 @@", Diffs.hunkLabel("@@ edit 1 @@"))
         val edit = ToolUseBlock("t", "Edit", buildJsonObject { put("old_string", "a\nb"); put("new_string", "c") })
         assertEquals(listOf("-a", "-b", "+c"), Diffs.forTool(edit, null)!!.map { it.text })
         val withMeta = ToolResultBlock("t", JsonPrimitive("ok"), meta = dev.conclave.client.model.ToolResultMeta(diff = "+only"))

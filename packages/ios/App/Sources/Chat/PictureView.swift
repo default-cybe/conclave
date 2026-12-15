@@ -1,3 +1,4 @@
+import AVFoundation
 import ConclaveKit
 import ImageIO
 import SwiftUI
@@ -27,16 +28,17 @@ struct PictureView: View {
                     if let tile {
                         Color.clear.overlay(alignment: .top) { Image(uiImage: image).resizable().scaledToFill() }
                             .frame(width: tile.width, height: tile.height)
+                            .overlay { if video { Image(systemName: "play.circle.fill").font(.system(size: 22)).foregroundStyle(.white).shadow(radius: 2) } }
                     } else {
                         Image(uiImage: image).resizable().scaledToFit()
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Picture, opens full screen")
+                .accessibilityLabel(video ? "Video, opens full screen" : "Picture, opens full screen")
                 .accessibilityIdentifier("picture")
             } else {
                 RoundedRectangle(cornerRadius: 12).fill(Tone.sunk)
-                    .overlay { failed ? AnyView(Image(systemName: "photo").foregroundStyle(Tone.fg3)) : AnyView(ProgressView()) }
+                    .overlay { failed ? AnyView(Image(systemName: video ? "film" : "photo").foregroundStyle(Tone.fg3)) : AnyView(ProgressView()) }
                     .frame(width: tile?.width ?? side, height: tile?.height ?? side * 0.66)
             }
         }
@@ -52,12 +54,28 @@ struct PictureView: View {
             return
         }
         let px = side * scale
-        let thumb = await Task.detached { Self.thumbnail(data, maxPixels: px) }.value
+        let thumb: CGImage?
+        if video {
+            thumb = await Self.videoFrame(data, name: media.title ?? "video", mediaType: media.mediaType, maxPixels: px)
+        } else {
+            thumb = await Task.detached { Self.thumbnail(data, maxPixels: px) }.value
+        }
         guard let thumb else {
             failed = true
             return
         }
         image = UIImage(cgImage: thumb)
+    }
+
+    private var video: Bool { media.mediaType.hasPrefix("video/") }
+
+    /// A video's first frame at display size (web FilesTab Thumb, Android videoFrame).
+    nonisolated static func videoFrame(_ data: Data, name: String, mediaType: String, maxPixels: CGFloat) async -> CGImage? {
+        guard let url = MediaBytes.file(data, name: name, mediaType: mediaType) else { return nil }
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: maxPixels, height: maxPixels)
+        return try? await gen.image(at: .zero).image
     }
 
     nonisolated static func thumbnail(_ data: Data, maxPixels: CGFloat) -> CGImage? {

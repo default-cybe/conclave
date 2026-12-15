@@ -56,6 +56,8 @@ data class AppSettings(
     val inboxClearedAt: Long = 0,
     /** The Map's streams: full, quiet or lines (docs/DESIGN.md 29), remembered on this phone. */
     val mapStreams: String = "full",
+    /** Search's commands used lately on this phone, newest first (client logic/Palette.kt). */
+    val paletteRecent: List<String> = emptyList(),
     /** Chat, Assistant or Code: the switch at the top, remembered on this phone (StartMode.wire). */
     val startMode: String? = null,
     /** Group by in the side panel: project, device or time. */
@@ -155,6 +157,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val codeUltra = booleanPreferencesKey("code_ultra")
         val inboxClearedAt = longPreferencesKey("inbox_cleared_at")
         val mapStreams = stringPreferencesKey("map_streams")
+        val paletteRecent = stringPreferencesKey("palette_recent")
         val codeRepo = stringPreferencesKey("code_repo")
         val codeBase = stringPreferencesKey("code_base")
         val codeWorktree = booleanPreferencesKey("code_worktree")
@@ -217,6 +220,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         ),
         inboxClearedAt = p[Keys.inboxClearedAt] ?: 0L,
         mapStreams = p[Keys.mapStreams] ?: "full",
+        paletteRecent = p[Keys.paletteRecent]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty(),
         startMode = p[Keys.startMode],
         drawerGroup = GroupBy.from(p[Keys.drawerGroup]),
         drawerGroupChat = p[Keys.drawerGroupChat]?.let { GroupBy.from(it) } ?: GroupBy.TIME,
@@ -285,6 +289,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setAskedNotificationPermission() = edit { it[Keys.askedNotifications] = true }
     suspend fun setInboxClearedAt(ts: Long) = edit { it[Keys.inboxClearedAt] = ts }
     suspend fun setMapStreams(mode: String) = edit { it[Keys.mapStreams] = mode }
+    suspend fun setPaletteRecent(list: List<String>) = edit { it[Keys.paletteRecent] = list.joinToString("\n") }
     suspend fun setStartMode(wire: String) = edit { it[Keys.startMode] = wire }
     suspend fun setDrawerGroup(by: GroupBy, chat: Boolean) = edit { it[if (chat) Keys.drawerGroupChat else Keys.drawerGroup] = by.wire }
     suspend fun setDrawerSort(sort: SortBy, chat: Boolean) = edit { it[if (chat) Keys.drawerSortChat else Keys.drawerSort] = sort.wire }
