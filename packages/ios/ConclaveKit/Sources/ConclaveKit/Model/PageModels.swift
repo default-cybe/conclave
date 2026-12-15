@@ -209,6 +209,8 @@ public struct Me: Sendable, Hashable, Codable {
     public var role = "owner"
     public var email: String?
     public var preferences = MePreferences()
+    /// Whose key each provider's calls use (a member's API keys section).
+    public var providers: [ProviderAccess] = []
 
     public init(id: String = "", name: String = "", role: String = "owner", preferences: MePreferences = MePreferences()) {
         self.id = id
@@ -225,6 +227,7 @@ public struct Me: Sendable, Hashable, Codable {
         role = try c.or(.role, "owner")
         email = try c.opt(.email)
         preferences = (try? c.opt(.preferences)) ?? MePreferences()
+        providers = (try? c.or(.providers, [ProviderAccess]())) ?? []
     }
 
     public var isMember: Bool { role == "member" }
