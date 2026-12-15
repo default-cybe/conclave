@@ -111,12 +111,15 @@ fun Logo(
     size: Dp = 14.dp,
     tint: Color = LocalContentColor.current,
     label: String? = null,
+    /** The model or provider is the subject of the row (web tone="brand"): its maker's color while Appearance, Logos is Brand colors. */
+    brand: Boolean = false,
 ) {
     if (id == null) {
         Monogram(fallbackName, modifier, size, label)
         return
     }
-    Icon(painterResource(id.drawable()), contentDescription = label, modifier = modifier.size(size), tint = tint)
+    val color = if (brand && dev.conclave.app.ui.theme.LocalLogoBrand.current) dev.conclave.client.logic.Appearance.brandColor(id)?.let { Color(it) } ?: tint else tint
+    Icon(painterResource(id.drawable()), contentDescription = label, modifier = modifier.size(size), tint = color)
 }
 
 /** One or two letters in a hairline square, for providers without a mark (spec 8.5). */
@@ -144,8 +147,8 @@ fun Monogram(name: String, modifier: Modifier = Modifier, size: Dp = 14.dp, labe
 
 /** Model family mark for a model ref: anthropic/claude-sonnet-5-5 shows Claude. */
 @Composable
-fun ModelMark(model: String?, modifier: Modifier = Modifier, size: Dp = 14.dp, tint: Color = LocalContentColor.current, label: String? = null) {
-    Logo(Logos.model(model), ModelRefs.displayName(model).ifEmpty { model.orEmpty() }, modifier, size, tint, label)
+fun ModelMark(model: String?, modifier: Modifier = Modifier, size: Dp = 14.dp, tint: Color = LocalContentColor.current, label: String? = null, brand: Boolean = false) {
+    Logo(Logos.model(model), ModelRefs.displayName(model).ifEmpty { model.orEmpty() }, modifier, size, tint, label, brand)
 }
 
 /** Harness mark (Claude Code, Codex, Gemini CLI, OpenCode). Always one color. */
@@ -156,8 +159,8 @@ fun HarnessMark(harness: String?, modifier: Modifier = Modifier, size: Dp = 14.d
 
 /** Company mark for a provider, plan or limit id: claude-max shows Anthropic. */
 @Composable
-fun CompanyMark(provider: String?, modifier: Modifier = Modifier, size: Dp = 16.dp, tint: Color = LocalContentColor.current, label: String? = null) {
-    Logo(Logos.company(provider), ModelRefs.providerName(provider), modifier, size, tint, label)
+fun CompanyMark(provider: String?, modifier: Modifier = Modifier, size: Dp = 16.dp, tint: Color = LocalContentColor.current, label: String? = null, brand: Boolean = false) {
+    Logo(Logos.company(provider), ModelRefs.providerName(provider), modifier, size, tint, label, brand)
 }
 
 @Composable
@@ -241,5 +244,5 @@ fun CompanyName(
     if (provider.isNullOrBlank()) return
     val tint = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } }
     val text = name?.ifBlank { null } ?: ModelRefs.providerName(provider)
-    MarkAndName({ CompanyMark(provider, size = size, tint = tint) }, text, modifier, size, style, tint, showMark = true)
+    MarkAndName({ CompanyMark(provider, size = size, tint = tint, brand = true) }, text, modifier, size, style, tint, showMark = true)
 }

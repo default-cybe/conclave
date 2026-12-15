@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.conclave.app.R
+import dev.conclave.client.logic.Appearance
 import dev.conclave.client.logic.TextSize
 
 /**
@@ -331,6 +332,12 @@ enum class ThemeMode(val wire: String, val label: String) {
 /** The Text size picked in Settings, Appearance. Only a transcript reads it ([chatDensity]). */
 val LocalTextSize = staticCompositionLocalOf { TextSize.DEFAULT }
 
+/** Settings, Appearance, Logos is Brand colors: marks that ask for it ([dev.conclave.app.ui.common.Logo] brand) take their maker's color. */
+val LocalLogoBrand = staticCompositionLocalOf { true }
+
+/** Settings, Appearance, Reduce motion: "system", "reduce" or "full" (ui.motion.reducedMotion reads it). */
+val LocalMotionPref = staticCompositionLocalOf { "system" }
+
 /**
  * The density for a transcript (a session's turns, a chat's replies): its
  * sp, so replies, your messages, tool rows and code, at the Text size on
@@ -353,8 +360,14 @@ fun chatDensity(): Density {
 fun ConclaveTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     textSize: TextSize = TextSize.DEFAULT,
+    logos: String = Appearance.BRAND,
+    density: String = "comfortable",
+    motion: String = "system",
     content: @Composable () -> Unit,
 ) {
+    // Density, Compact: the whole app's text a step smaller, on top of the phone's font size
+    val d = LocalDensity.current
+    val appDensity = remember(d, density) { Density(d.density, Appearance.fontScale(density, d.fontScale)) }
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.DARK -> true
@@ -367,6 +380,9 @@ fun ConclaveTheme(
         LocalConclaveColors provides tokens,
         LocalExtraColors provides extra,
         LocalTextSize provides textSize,
+        LocalLogoBrand provides (logos == Appearance.BRAND),
+        LocalMotionPref provides motion,
+        LocalDensity provides appDensity,
     ) {
         MaterialTheme(colorScheme = scheme, typography = ConclaveTypography, content = content)
     }

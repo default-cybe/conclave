@@ -32,11 +32,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Schedule
@@ -44,6 +42,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -54,6 +53,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,10 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -84,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.app.data.HubProblem
 import dev.conclave.app.ui.common.ConfirmDialog
+import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.common.Glyphs
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.hubName
@@ -100,8 +98,14 @@ import dev.conclave.client.logic.DelegatedRow
 import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.GroupBy
 import dev.conclave.client.logic.Meetings
+import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.Recent
+import dev.conclave.client.logic.SharedChatWords
+import dev.conclave.client.acceptChatInvite
+import dev.conclave.client.declineChatInvite
+import dev.conclave.client.model.ChatInviteCard
 import dev.conclave.client.logic.RecentDot
+import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.ShowFilter
 import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
@@ -114,7 +118,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The side panel, simple as the Claude app's: New and Search at the top
- * (Search becomes a field that narrows the list), the Chat, Assistant and
+ * (Search opens the command palette, [onSearch]), the Chat, Assistant and
  * Code switch, then the conversations of that [mode] in groups (Group by:
  * project, device or time), Delegated work (a Delegate call's sessions, in
  * every mode, folding), and at the foot the account row (avatar, name,
@@ -122,8 +126,9 @@ import kotlinx.coroutines.launch
  * except Meetings under Search while it is on (docs/design/MEETING-MODE.md
  * 11.1) and Today, Tasks and Routines in Assistant mode (Drawer.pages); the Inbox count is
  * in the top bar. [currentId] marks the open
- * conversation, [inSettings] the account row. Closed ([open] false), the
- * panel lets go of its search, and so of the keyboard.
+ * conversation, [inSettings] the account row. In Chat mode, "Shared with
+ * you" lists chats someone else owns and invites with Accept and Decline
+ * (web features/chat/shared.tsx).
  */
 @Composable
 fun SidePanel(
@@ -135,6 +140,7 @@ fun SidePanel(
     onOpen: (id: String, chat: Boolean) -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onSearch: () -> Unit = {},
     open: Boolean = true,
     inMeetings: Boolean = false,
     onMeetings: () -> Unit = {},
@@ -146,6 +152,8 @@ fun SidePanel(
     onTasks: () -> Unit = {},
     inCanvas: Boolean = false,
     onCanvas: () -> Unit = {},
+    inGoals: Boolean = false,
+    onGoals: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -165,15 +173,17 @@ fun SidePanel(
     val sort = if (mode == StartMode.ASSISTANT) SortBy.ACTIVITY else (if (chatList) settings?.drawerSortChat else settings?.drawerSort) ?: SortBy.ACTIVITY
     val show = if (mode == StartMode.ASSISTANT) ShowFilter.ALL else (if (chatList) settings?.drawerShowChat else settings?.drawerShow) ?: ShowFilter.ALL
     val waitingIds = remember(approvals, questions) { (approvals.map { it.sessionId } + questions.map { it.sessionId }).toSet() }
-    // Search: a field in place of its row, until closed or a conversation opens
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val groups = remember(sessions, waitingIds, mode, by, sort, show, projects, devices, searching, query) {
-        Drawer.groups(sessions, mode, by, sort = sort, show = show, waiting = waitingIds, projects = projects, devices = devices, query = if (searching) query else "")
+    // a chat someone else owns lists under Shared with you, not with your own (web Sidebar.tsx)
+    val sharedChats by hub.sharedChats.collectAsStateWithLifecycle()
+    val invites by hub.chatInvites.collectAsStateWithLifecycle()
+    val own = remember(sessions, sharedChats) { sharedChats.map { it.chatId }.toSet().let { ids -> if (ids.isEmpty()) sessions else sessions.filterNot { it.id in ids } } }
+    val shared = remember(sessions, sharedChats) { sharedChats.mapNotNull { card -> sessions.firstOrNull { it.id == card.chatId }?.let { card to it } } }
+    val groups = remember(own, waitingIds, mode, by, sort, show, projects, devices) {
+        Drawer.groups(own, mode, by, sort = sort, show = show, waiting = waitingIds, projects = projects, devices = devices)
     }
-    // Delegated work: its own group in every mode; Search looks in it too, folded or not
-    val delegated = remember(sessions, waitingIds, devices, searching, query, show) {
-        Drawer.delegated(sessions, waitingIds, devices, query = if (searching) query else "", show = show)
+    // Delegated work: its own group in every mode
+    val delegated = remember(own, waitingIds, devices, show) {
+        Drawer.delegated(own, waitingIds, devices, show = show)
     }
     // Assistant mode: the hub makes its home thread on the first ask; an older hub answers null (404) and the list stays as it was
     val hasHome = remember(sessions) { Drawer.homeOf(sessions) != null }
@@ -184,54 +194,33 @@ fun SidePanel(
     // long press on a conversation: Delete, after a confirm
     var deleting by remember { mutableStateOf<Recent?>(null) }
     val context = LocalContext.current
-    val finding = searching && query.isNotBlank()
-    fun endSearch() {
-        searching = false
-        query = ""
-    }
-    LaunchedEffect(open) { if (!open) endSearch() }
 
     Column(modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             // the home thread is the one Assistant conversation: no New in Assistant mode then
             if (!(mode == StartMode.ASSISTANT && hasHome)) {
-                PanelRow("New", selected = false, onClick = {
-                    endSearch()
-                    onNew()
-                }, strong = true, leading = {
+                PanelRow("New", selected = false, onClick = onNew, strong = true, leading = {
                     Icon(Glyphs.NewChat, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                 })
             }
-            if (searching) {
-                SearchField(query, onChange = { query = it }, onClose = ::endSearch)
-            } else {
-                PanelRow("Search", selected = false, onClick = { searching = true }, strong = true, leading = {
-                    Icon(Icons.Outlined.Search, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                })
-            }
+            // the command palette (web CommandPalette.tsx), full screen as on a phone
+            PanelRow("Search", selected = false, onClick = onSearch, strong = true, leading = {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+            })
             // Meetings while it is on (web Settings, Appearance, Modes); Today, Tasks and Routines in Assistant only (Settings has Tasks and Routines in every mode)
             Drawer.pages(mode, Start.modeOn(me?.preferences, "meetings") || inMeetings).forEach { p ->
                 when (p) {
-                    Drawer.Page.MEETINGS -> MeetingsRow(open, selected = inMeetings, onClick = {
-                        endSearch()
-                        onMeetings()
-                    })
-                    Drawer.Page.TODAY -> PanelRow("Today", selected = inToday, strong = true, onClick = {
-                        endSearch()
-                        onToday()
-                    }, leading = {
+                    Drawer.Page.MEETINGS -> MeetingsRow(open, selected = inMeetings, onClick = onMeetings)
+                    Drawer.Page.TODAY -> PanelRow("Today", selected = inToday, strong = true, onClick = onToday, leading = {
                         Icon(Icons.Outlined.WbSunny, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })
-                    Drawer.Page.TASKS -> PanelRow("Tasks", selected = inTasks, strong = true, onClick = {
-                        endSearch()
-                        onTasks()
-                    }, leading = {
+                    Drawer.Page.TASKS -> PanelRow("Tasks", selected = inTasks, strong = true, onClick = onTasks, leading = {
                         Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })
-                    Drawer.Page.ROUTINES -> PanelRow("Routines", selected = inRoutines, strong = true, onClick = {
-                        endSearch()
-                        onRoutines()
-                    }, leading = {
+                    Drawer.Page.GOALS -> PanelRow("Goals", selected = inGoals, strong = true, onClick = onGoals, leading = {
+                        Icon(Icons.Outlined.Flag, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+                    })
+                    Drawer.Page.ROUTINES -> PanelRow("Routines", selected = inRoutines, strong = true, onClick = onRoutines, leading = {
                         Icon(Icons.Outlined.Schedule, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })
                 }
@@ -239,10 +228,7 @@ fun SidePanel(
             // Canvas is a page here, not a StartMode: sharing into the app offers only the modes that start a conversation.
             // Turned off in Settings (web, Appearance, Modes): no row, unless Canvas is the page open
             if (Start.modeOn(me?.preferences, "canvas") || inCanvas) {
-                PanelRow("Canvas", selected = inCanvas, strong = true, onClick = {
-                    endSearch()
-                    onCanvas()
-                }, leading = {
+                PanelRow("Canvas", selected = inCanvas, strong = true, onClick = onCanvas, leading = {
                     Icon(Icons.Outlined.AccountTree, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                 })
             }
@@ -263,11 +249,10 @@ fun SidePanel(
                     )
                 }
             }
-            if (groups.isEmpty() && !(finding && delegated.isNotEmpty())) {
+            if (groups.isEmpty()) {
                 item(key = "empty") {
                     Text(
                         when {
-                            finding -> "Nothing matches."
                             show != ShowFilter.ALL -> show.emptyWords
                             mode == StartMode.CHAT -> "No chats yet."
                             else -> "No sessions yet."
@@ -293,31 +278,66 @@ fun SidePanel(
                     PanelRow(
                         r.title,
                         selected = r.id == currentId,
-                        onClick = {
-                            endSearch()
-                            onOpen(r.id, r.chat)
-                        },
+                        onClick = { onOpen(r.id, r.chat) },
                         onLongClick = { deleting = r },
+                        unread = r.unread,
                         trailing = {
                             // an imported chat's source and original date (Imported.kt)
                             r.note?.let { Text(it, style = ConclaveType.meta.copy(fontSize = 12.sp), color = c.fg3, maxLines = 1) }
-                            Dot(r.dot)
+                            // the state as a word, as the web's StateText: running in signal, waiting in amber
+                            Panel.stateWord(r.dot)?.let { w -> Text(w, style = ConclaveType.meta.copy(fontSize = 12.sp), color = if (r.dot == RecentDot.RUNNING) c.signal else c.warn, maxLines = 1) }
                         },
                     )
                 }
             }
             if (delegated.isNotEmpty()) {
-                val shown = !delegatedFolded || finding
+                val shown = !delegatedFolded
                 item(key = "h:delegated") {
                     DelegatedHeading(open = shown, onToggle = { delegatedFolded = !delegatedFolded })
                 }
                 if (shown) {
                     items(delegated, key = { "d:" + it.id }) { r ->
-                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = {
-                            endSearch()
-                            onOpen(r.id, false)
-                        })
+                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = { onOpen(r.id, false) })
                     }
+                }
+            }
+            // chats someone else owns, and invites to accept (SHARED-WITH-MEMBERS.md 6), in Chat mode as on the web
+            if (mode == StartMode.CHAT && (shared.isNotEmpty() || invites.isNotEmpty())) {
+                item(key = "h:shared") {
+                    Text(
+                        SharedChatWords.HEADING,
+                        style = GroupHeadStyle,
+                        color = c.fg,
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = GroupHeadTop, bottom = 4.dp).semantics { heading() },
+                    )
+                }
+                items(shared, key = { "sh:" + it.first.chatId }) { (card, s) ->
+                    SharedRow(Panel.title(s), SharedChatWords.cardLine(card), selected = s.id == currentId, onClick = { onOpen(s.id, true) })
+                }
+                items(invites, key = { "inv:" + it.chatId }) { card ->
+                    InviteRow(
+                        card,
+                        onAccept = {
+                            scope.launch {
+                                runCatching { hub.api { it.acceptChatInvite(card.chatId) } }
+                                    .onSuccess {
+                                        Toast.makeText(context, "Joined.", Toast.LENGTH_SHORT).show()
+                                        hub.reloadSharedChats()
+                                    }
+                                    .onFailure { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() }
+                            }
+                        },
+                        onDecline = {
+                            scope.launch {
+                                runCatching { hub.api { it.declineChatInvite(card.chatId) } }
+                                    .onSuccess {
+                                        Toast.makeText(context, "Declined.", Toast.LENGTH_SHORT).show()
+                                        hub.chatInvites.value = hub.chatInvites.value.filterNot { it.chatId == card.chatId }
+                                    }
+                                    .onFailure { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() }
+                            }
+                        },
+                    )
                 }
             }
             item(key = "foot") { Spacer(Modifier.size(12.dp)) }
@@ -415,39 +435,36 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
     }
 }
 
-/** Search, open: the field with its focus, and X to close it. */
+/** A chat someone else owns: its title, then "Maya's chat, Participant" (web SharedChatsGroup). 56dp to touch. */
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+private fun SharedRow(title: String, line: String, selected: Boolean, onClick: () -> Unit) {
     val c = Conclave.colors
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(c.surface2)
-            .padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(if (selected) c.surface2 else Color.Transparent)
+            .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = c.fg3, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            singleLine = true,
-            textStyle = ConclaveType.body.copy(fontSize = 16.sp, color = c.fg),
-            cursorBrush = SolidColor(c.signal),
-            modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Search" },
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) Text("Search", style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg3, maxLines = 1)
-                    inner()
-                }
-            },
-        )
-        IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.Close, contentDescription = "Close search", tint = c.fg3, modifier = Modifier.size(18.dp))
+        Text(title, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(line, style = ConclaveType.meta, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** An invite: the title and who invited you, with Accept and Decline under them, so a long title never squeezes them. */
+@Composable
+private fun InviteRow(card: ChatInviteCard, onAccept: () -> Unit, onDecline: () -> Unit) {
+    val c = Conclave.colors
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp)) {
+        Text(card.title, style = ConclaveType.body, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(SharedChatWords.inviteLine(card), style = ConclaveType.meta, color = c.fg3)
+        Row(Modifier.offset(x = (-12).dp)) {
+            TextButton(onClick = onAccept) { Text("Accept", style = ConclaveType.button.copy(fontWeight = FontWeight.SemiBold), color = c.fg) }
+            TextButton(onClick = onDecline) { Text("Decline", style = ConclaveType.button, color = c.fg2) }
         }
     }
 }
@@ -583,6 +600,7 @@ private fun PanelRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    unread: Boolean = false,
 ) {
     val c = Conclave.colors
     Row(
@@ -602,7 +620,7 @@ private fun PanelRow(
         }
         Text(
             label,
-            style = if (strong) ConclaveType.rowTitle.copy(fontSize = 16.sp) else ConclaveType.body,
+            style = if (strong) ConclaveType.rowTitle.copy(fontSize = 16.sp) else if (unread) ConclaveType.body.copy(fontWeight = FontWeight.SemiBold) else ConclaveType.body,
             color = c.fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

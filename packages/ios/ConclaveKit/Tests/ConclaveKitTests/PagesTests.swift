@@ -40,6 +40,10 @@ struct PagesTests {
         #expect(FileWords.facts("application/octet-stream", size: 10, name: "backup.sh") == "SH, 10 B")
         #expect(FileWords.isPicture("Image/JPEG; q=1"))
         #expect(!FileWords.isPicture("image/svg+xml"))
+        // a video is a thumbnail in the Files grid too (web FilesTab isMedia)
+        #expect(FileWords.isTile("Video/MP4"))
+        #expect(FileWords.isTile("image/png"))
+        #expect(!FileWords.isTile("application/pdf"))
     }
 
     @Test func filesGroupInTheWebsOrderAndSaveUnderASafeName() {

@@ -197,8 +197,8 @@ function Words({ text }: { text: string }) {
   return <>{tokens.map((t, i) => (/^\s+$/.test(t) ? ' ' : <span key={i} className={t.length > 28 ? '[overflow-wrap:anywhere]' : 'whitespace-nowrap'}>{t}</span>))}</>;
 }
 
-/** A unified diff for Edit and Write inputs. */
-function editDiff(a: ApprovalRequest): string | undefined {
+/** A unified diff for Edit and Write inputs: the call's diff, old and new text, else a Write's whole file as added. */
+export function editDiff(a: ApprovalRequest): string | undefined {
   const i = a.input;
   if (str(i.diff)) return i.diff as string;
   const path = str(i.file_path) ?? str(i.path) ?? 'file';
@@ -208,6 +208,10 @@ function editDiff(a: ApprovalRequest): string | undefined {
     const o = (oldS ?? '').split('\n');
     const n = (newS ?? '').split('\n');
     return [`--- a/${path}`, `+++ b/${path}`, `@@ -1,${o.length} +1,${n.length} @@`, ...o.map((l) => `-${l}`), ...n.map((l) => `+${l}`)].join('\n');
+  }
+  if (typeof i.content === 'string') {
+    const n = i.content.split('\n');
+    return ['--- /dev/null', `+++ b/${path}`, `@@ -0,0 +1,${n.length} @@`, ...n.map((l) => `+${l}`)].join('\n');
   }
   return undefined;
 }

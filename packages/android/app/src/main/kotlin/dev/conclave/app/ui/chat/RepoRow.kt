@@ -34,7 +34,8 @@ import dev.conclave.client.model.SessionRepo
 /**
  * A repo session over the composer (docs/DESIGN.md 30): the repository and
  * its branch, then where things stand ([live]'s sentence once the hub
- * answers), and the one action a phone keeps here (Clean up, else Open pull
+ * answers), and the one action a phone keeps here (Fix failing checks when a
+ * check of the open pull request failed, else Clean up, else Open pull
  * request, else Push); the conversation sheet has the rest. A tap on the
  * words opens the pull request on GitHub.
  */
@@ -45,6 +46,8 @@ fun RepoRow(
     live: RepoSessionDto? = null,
     busy: String? = null,
     onAction: ((RepoAction) -> Unit)? = null,
+    /** Fix failing checks, when it is offered now (RepoWords.canFixChecks and the agent is not busy). */
+    onFix: (() -> Unit)? = null,
 ) {
     val c = Conclave.colors
     val context = LocalContext.current
@@ -76,6 +79,9 @@ fun RepoRow(
             }
             val main = live?.let { RepoWords.mainAction(RepoWords.actions(it)) }
             when {
+                onFix != null -> Button(onClick = onFix, enabled = busy == null, colors = solidButtonColors(), modifier = Modifier.padding(start = 12.dp).heightIn(min = 44.dp)) {
+                    Swap(on = busy == "fix", off = { Text("Fix failing checks", maxLines = 1) }) { Text("Sending", maxLines = 1) }
+                }
                 main != null && onAction != null -> {
                     val working = when (main) {
                         RepoAction.PUSH -> if (busy == "push") "Pushing" else null

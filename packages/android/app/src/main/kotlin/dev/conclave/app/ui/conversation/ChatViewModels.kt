@@ -25,6 +25,7 @@ import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.IssuePick
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareIn
+import dev.conclave.client.logic.Slash
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Transcript
@@ -174,6 +175,14 @@ class ChatThreadViewModel(
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
     private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments) { say(it) }
 
+    /** Comments on diff lines, in the tray over the composer (LineComments.kt). */
+    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId)
+
+    /** Send to agent: the tray's comments as one message, queued while a turn runs. */
+    fun sendComments(busy: Boolean) {
+        action { comments.send { text -> hub.api { it.send(sessionId, SendInput(text = text, whenBusy = if (busy) "queue" else null)) } } }
+    }
+
     /** A file the hub could not read: its words, while the owner chooses to send without it. */
     val lossAsk = MutableStateFlow<String?>(null)
 
@@ -197,6 +206,16 @@ class ChatThreadViewModel(
 
     /** The files this app sent with a waiting message, so its bubble shows the pictures before the hub has stored them. */
     val previews = MutableStateFlow<Map<String, List<Attachment>>>(emptyMap())
+
+    /** /btw answers over the composer (web BtwCards). */
+    val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
+    private var btwSeq = 0
+
+    /** Other people are in this chat or invited: Just talk shows (web useSharedChat). */
+    val shared = MutableStateFlow(false)
+
+    /** Just talk is on: the next send goes to everyone and starts no AI turn. */
+    val justTalk = MutableStateFlow(false)
 
     /** The model asked for a second opinion, until its aside arrives. */
     val asking = MutableStateFlow<Pair<String, String>?>(null)
@@ -363,6 +382,8 @@ class ChatThreadViewModel(
                 val approvals = Asks.of(hub.approvals.value, sessionId)
                 val questions = runCatching { hub.api { it.questions() } }.getOrNull()?.let { Asks.of(it, sessionId) }
                 transcript.update { t -> t.copy(approvals = approvals, questions = questions ?: t.questions) }
+                // its people: a hub from before shared chats has none to say
+                runCatching { hub.api { it.chatParticipants(sessionId) } }.getOrNull()?.let { shared.value = PendingQueue.isShared(it) }
                 // opened while a reply runs: time it from the message that asked
                 if (s.status == SessionStatus.RUNNING && turnStartedAt.value == null) {
                     val all = transcript.value.messages
@@ -396,13 +417,13 @@ class ChatThreadViewModel(
     }
 
     /** Answer an approval at the end of the chat, its own or a subagent's: the hub resolves it where it was asked. */
-    fun resolveApproval(id: String, response: ApprovalResponse) = action {
+    fun resolveApproval(id: String, response: ApprovalResponse) = attempt {
         val taken = hub.resolveApproval(id, response)
         transcript.update { t -> t.copy(approvals = t.approvals.filterNot { it.id == id }) }
         if (!taken) say(EXPIRED)
     }
 
-    fun answer(questionId: String, answers: Map<String, String>) = action {
+    fun answer(questionId: String, answers: Map<String, String>) = attempt {
         val taken = hub.answerQuestion(questionId, answers)
         transcript.update { t -> t.copy(questions = t.questions.filterNot { it.id == questionId }) }
         if (!taken) say(EXPIRED)
@@ -439,12 +460,20 @@ class ChatThreadViewModel(
         val text = draft.value.trim()
         val files = attachments.value
         if (text.isEmpty() && files.isEmpty()) return
-        // /btw: a side question, never the turn or the queue; the answer shows as a line
+        // /btw: a side question, never the turn or the queue; the answer shows as a card over the box
         val btw = if (files.isEmpty()) PendingQueue.btwQuestion(text) else null
         if (btw != null) {
             draft.value = ""
-            action { say("btw: " + hub.api { it.btw(sessionId, btw) }.answer) }
+            askBtw(btw)
             return
+        }
+        // a /btw with files never reaches the turn as a message
+        PendingQueue.asideRefusal(text, files.size)?.let { return say(it) }
+        // Just talk starts no turn, so it never waits behind one and shows no thinking line
+        if (shared.value && justTalk.value) {
+            // the hub refuses its files: say so before the box clears, and nothing goes to the AI
+            PendingQueue.talkRefusal(files.size)?.let { return say(it) }
+            return sendTalk(text)
         }
         // a reply runs (or waits on you), or the last send has not reached the hub yet: this one waits its turn
         val status = _session.value?.status
@@ -481,6 +510,41 @@ class ChatThreadViewModel(
         }
     }
 
+    /** A side question: its card shows at once and gets the answer, or goes with a line when the hub refuses. */
+    private fun askBtw(question: String) {
+        val id = "btw${++btwSeq}"
+        btws.update { it + PendingQueue.BtwCard(id, question) }
+        viewModelScope.launch {
+            try {
+                val a = hub.api { it.btw(sessionId, question) }.answer
+                btws.update { l -> l.map { if (it.id == id) it.copy(answer = a.ifEmpty { "(no answer)" }) else it } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                btws.update { l -> l.filterNot { it.id == id } }
+                say(errorText(e))
+            }
+        }
+    }
+
+    fun dismissBtw(id: String) = btws.update { l -> l.filterNot { it.id == id } }
+
+    /** Just talk: words to everyone, no AI turn. The switch stays on (web conversation, iPad), so a retry goes the same way. */
+    private fun sendTalk(text: String) {
+        draft.value = ""
+        viewModelScope.launch {
+            try {
+                hub.api { it.send(sessionId, SendInput(text = text, justTalk = true)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                draft.value = PendingQueue.restore(draft.value, emptyList(), text, emptyList()).first
+                justTalk.value = true
+                say(errorText(e) + " Your message is back in the box.")
+            }
+        }
+    }
+
     private fun sendQueued(text: String, files: List<Attachment>) {
         val id = PendingQueue.newId()
         transcript.update { TranscriptReducer.sent(it, PendingQueue.item(id, text, files, "queue", System.currentTimeMillis())) }
@@ -490,12 +554,13 @@ class ChatThreadViewModel(
         attachments.value = emptyList()
         viewModelScope.launch {
             val r = try {
-                hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = "queue", pendingId = id)) }
+                hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, "queue")) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
+                draft.value = t
+                attachments.value = f
                 say(errorText(e) + " Your message is back in the box.")
                 null
             }
@@ -506,6 +571,32 @@ class ChatThreadViewModel(
 
     /** Send on one Stop held: the hub runs it in its place, and its session.queue updates the row. */
     fun sendHeld(id: String) = action { hub.api { it.sendQueued(sessionId, id) } }
+
+    /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
+    fun editQueued(item: QueuedMessage) {
+        // unqueue drops the hub's copy of its files: edit only what this app can put back whole
+        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
+        val before = transcript.value
+        transcript.update { TranscriptReducer.removed(it, item.id) }
+        viewModelScope.launch {
+            try {
+                hub.api { it.unqueue(sessionId, item.id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // it already ran or left: nothing to edit
+                if (e is dev.conclave.client.ConclaveApiException && (e.status == 404 || e.status == 409)) say("That message already started.")
+                else {
+                    transcript.update { TranscriptReducer.unremoved(it, before, item.id) }
+                    say(errorText(e))
+                }
+                return@launch
+            }
+            draft.value = PendingQueue.editInto(draft.value, item.text)
+            previews.value[item.id]?.let { files -> attachments.update { it + files } }
+            previews.update { it - item.id }
+        }
+    }
 
     /** Take a waiting message off before it goes. It leaves at once; if the hub refuses, it comes back and a line says why. */
     fun removeQueued(id: String) {
@@ -542,7 +633,21 @@ class ChatThreadViewModel(
     fun stop() = action { hub.api { it.abort(sessionId) } }
 
     /** Compact from the chat sheet: older messages become a summary, so the chat has room again. */
-    fun compact() = action { hub.api { it.command(sessionId, "/compact") }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    fun compact(instructions: String = "") = action { hub.api { it.command(sessionId, "/compact $instructions".trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+
+    /** /<skill> args from the "/" menu: the hub loads the skill into this turn (web ChatComposer.tsx). */
+    fun runSkill(line: String) {
+        draft.value = ""
+        action { hub.api { it.command(sessionId, line.trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    }
+
+    /** /rewind: the last exchange goes, on the hub and here (web actions.ts rewindLast). */
+    fun rewindLast() = action {
+        val seq = Slash.rewindSeq(transcript.value.messages) ?: return@action
+        onSession(hub.api { it.rewind(sessionId, seq) })
+        val msgs = hub.api { it.messages(sessionId, limit = TranscriptReducer.PAGE, trim = true) }
+        transcript.value = TranscriptReducer.loaded(Transcript(sessionId), msgs, paged = true)
+    }
     fun pause() = action { hub.api { it.pauseSession(sessionId) } }
     fun resume() = action { hub.api { it.resumeSession(sessionId) } }
 
@@ -751,10 +856,10 @@ class ChatThreadViewModel(
         onDone()
     }
 
-    /** Markdown of the whole chat, for sharing. */
-    fun export(onReady: (String, String) -> Unit) = action {
-        val r = hub.api { it.exportSession(sessionId, "md") }
-        onReady(r.filename.ifBlank { "chat.md" }, r.content)
+    /** The whole chat as Markdown or JSON (/export [md|json]), for sharing. */
+    fun export(format: String = "md", onReady: (String, String) -> Unit) = action {
+        val r = hub.api { it.exportSession(sessionId, format) }
+        onReady(r.filename.ifBlank { "chat.$format" }, r.content)
     }
 }
 

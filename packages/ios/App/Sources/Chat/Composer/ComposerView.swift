@@ -34,6 +34,8 @@ struct ComposerView: View {
         let talk = chat.shared && chat.justTalk
         // Stop while it runs and the box is empty, as Android; with words in it, Send queues them
         let stops = busy && !chat.canSend && chat.outgoing == nil
+        // Steer, as on the web: a Code session's running turn takes the words at its next step; Cmd+Return is Steer then
+        let steers = !guest && !talk && PendingQueue.canSteer(session, ready: chat.canSend)
         VStack(alignment: .leading, spacing: 8) {
             QueueRows(chat: chat)
             if let lost = chat.lostFile {
@@ -63,6 +65,7 @@ struct ComposerView: View {
                     text: $chat.draft,
                     placeholder: talk ? "Message everyone, no AI reply" : busy ? "Reply, it will be sent when this one finishes" : "Reply",
                     onSend: { Task { await chat.send(busy: busy) } },
+                    onSteer: steers ? { _ = Task { await chat.send(busy: true, steer: true) } } : nil,
                     onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) },
                     recallTakes: { [chat] up, edge in chat.recallTakes(up: up, edge: edge) },
                     onRecall: { [chat] up, edge in chat.recallMove(up: up, edge: edge) },
@@ -102,7 +105,14 @@ struct ComposerView: View {
                     .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
                     .accessibilityIdentifier("voice")
                     .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
-                    SendStop(stops: stops, ready: chat.canSend, phone: phone) {
+                    if steers {
+                        Button("Steer") { voice.stop(); Task { await chat.send(busy: true, steer: true) } }
+                            .buttonStyle(CVButton(look: .quiet, height: phone ? 36 : 30, size: phone ? 15 : 13))
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .accessibilityHint("Add this to the running turn now")
+                            .accessibilityIdentifier("steer")
+                    }
+                    SendStop(stops: stops, ready: chat.canSend, phone: phone, shortcut: !steers) {
                         voice.stop()
                         Task { if stops { await chat.stop() } else { await chat.send(busy: busy) } }
                     }
@@ -206,6 +216,8 @@ private struct SendStop: View {
     let stops: Bool
     let ready: Bool
     let phone: Bool
+    /// Cmd+Return sends; off while Steer has it.
+    var shortcut = true
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -227,7 +239,7 @@ private struct SendStop: View {
         }
         .buttonStyle(.plain)
         .disabled(!solid)
-        .keyboardShortcut(stops ? "." : .return, modifiers: .command)
+        .keyboardShortcut(stops ? KeyboardShortcut(".", modifiers: .command) : shortcut ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .accessibilityLabel(stops ? "Stop" : "Send")
         .animation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce), value: solid)
         .animation(Motion.of(.spring(response: 0.28, dampingFraction: 0.8), reduce: reduce), value: stops)
@@ -328,6 +340,8 @@ private struct QueueRows: View {
                     Text(PendingQueue.pendingWord(q.whenBusy, held: q.held)).font(.sans(12)).foregroundStyle(Tone.fg3)
                 }
                 Spacer()
+                // Send now: a message Stop held runs next (web SendHeld)
+                if q.held { Button("Send") { Task { await chat.sendHeld(q) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5)) }
                 Button("Edit") { Task { await chat.unqueue(q, edit: true) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
                 Button { Task { await chat.unqueue(q, edit: false) } } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .medium)) }
                     .buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))

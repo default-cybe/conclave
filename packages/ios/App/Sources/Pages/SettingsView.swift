@@ -1,4 +1,5 @@
 import ConclaveKit
+import PhotosUI
 import SwiftUI
 
 /// Settings essentials (Android SettingsScreen, web Settings): Account, Defaults (your own, from
@@ -9,7 +10,8 @@ struct SettingsView: View {
     var open: (SidePage) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @AppStorage("theme") private var theme = "system"
-    @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage("motion") private var motion: String?
+    @AppStorage("reduceMotion") private var legacyReduce = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @AppStorage(Speed.settingKey) private var showSpeed = true
     @AppStorage("textSize") private var textSize = "default"
@@ -20,6 +22,13 @@ struct SettingsView: View {
     @AppStorage("privacy.hide") private var hide = false
     @AppStorage(DeviceNotices.key) private var notify = false
     @State private var notifyDenied = false
+    @State private var tested = false
+    /// Your account (web YourAccountSection): picture, a member's password, and your usage.
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var password = ""
+    @State private var busy: String?
+    @State private var usage: AccountUsage?
+    @State private var saved: String?
     @State private var error: String?
     @State private var confirmForget = false
     @State private var setupAgain = false
@@ -34,6 +43,8 @@ struct SettingsView: View {
             CardSection(title: "Account") {
                 CardRow("Signed in as", me.map { "\(account.name), \($0.isMember ? "member" : "owner")" } ?? "…")
                 if let email = me?.email, !email.isEmpty { CardRow("Email", email) }
+                if let m = me { pictureRow(m) }
+                if me?.isMember == true { passwordRow }
                 CardRow("Hub", info?.name.isEmpty == false ? info!.name : model.pairing?.hubName ?? "Conclave")
                 CardRow("Address", model.pairing?.addresses.first ?? "", mono: true)
                 CardRow(label: "Sign out", detail: "Signs this device out on the hub and forgets it here. Pair again to come back.") {
@@ -47,6 +58,12 @@ struct SettingsView: View {
                 }
                 // a member's other defaults are theirs alone (web member-defaults.tsx); the owner's are the hub's
                 if me?.isMember == true { link("More of your defaults", "Agent, computer, small and second opinion models, hidden models, memory", .memberdefaults) }
+            }
+            if let usage {
+                CardSection(title: "Your usage", note: "Every model call of yours. Weeks start Monday.") {
+                    CardRow("This week", ProfileWords.periodLine(usage.week))
+                    CardRow("This month", ProfileWords.periodLine(usage.month))
+                }
             }
             SignedInSection(hub: hub)
             if me?.isMember == false {
@@ -65,15 +82,15 @@ struct SettingsView: View {
             }
             CardSection(title: "Models and plans") {
                 if me?.isMember == false {
-                    link("Providers", "API keys for Anthropic, OpenAI, Z.ai and others", .providers)
-                    link("Subscriptions", "Sign in to a Claude, ChatGPT or Gemini plan instead of a key", .subscriptions)
-                    link("Plan order and limits", "Which plan or key takes a call, and what happens at a limit", .accounts)
+                    link("Accounts", "Plans and API keys: limits, resets, health, models, CLIProxyAPI and model API keys", .accounts)
                     link("Gateway keys", "Let CLIs on other machines use the hub's models", .gateway)
                 } else if me?.isMember == true {
                     // a member's own plans (web member-plans.tsx): the same page, on their own CLIProxyAPI
-                    link("Your plans", "Sign in to your own Claude, ChatGPT or Gemini plan", .subscriptions)
+                    link("Accounts", "Your own plans: sign in, usage and order", .accounts)
                 }
                 link("Usage fallback", "Which model takes over when one is at its limit on every account", .limitfallback)
+                // the owner's refusal list (with accounts) is in Hub settings; a member's own is models only
+                if me?.isMember == true { link("Refusal fallback", "Which model to try when one refuses", .refusalfallback) }
                 link("Secrets", "Tokens MCP servers use by name", .secrets)
             }
             CardSection(title: "Assistant") {
@@ -92,8 +109,9 @@ struct SettingsView: View {
                 CardRow(label: "Theme") {
                     Segmented(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: $theme)
                 }
-                CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. The system setting also turns it on.") {
-                    Toggle("", isOn: $reduceMotion).labelsHidden().tint(Tone.signal)
+                CardRow(label: "Reduce motion", detail: "Cards and messages appear without moving. System follows the iPad's setting.") {
+                    Segmented(options: AppearanceWords.motions, selection: Binding(get: { AppearanceWords.motion(motion, legacy: legacyReduce) }, set: { motion = $0 }))
+                        .accessibilityIdentifier("setting-motion")
                 }
                 CardRow(label: "Show pictures from tools", detail: "Screenshots and pictures a tool returned, as thumbnails under its work. Pictures shared with you always show.") {
                     Toggle("Show pictures from tools", isOn: $toolPictures).labelsHidden().tint(Tone.signal)
@@ -120,6 +138,11 @@ struct SettingsView: View {
                         guard on else { notify = false; return }
                         Task { let ok = await DeviceNotices.shared.requestPermission(); notify = ok; notifyDenied = !ok }
                     })).labelsHidden().tint(Tone.signal)
+                }
+                CardRow(label: "Send a test", detail: tested ? "Sent. It shows as a banner, or in Notification Center." : "A banner as the hub's would look.") {
+                    Button("Send a test") { Task { let ok = await DeviceNotices.shared.sendTest(); tested = ok; notifyDenied = !ok } }
+                        .buttonStyle(CVButton(look: .outline, height: 28))
+                        .accessibilityIdentifier("notify-test")
                 }
             }
             CardSection(title: "Privacy", note: "The hub token is kept in the iOS Keychain on this device only and is never in a backup.") {
@@ -149,12 +172,26 @@ struct SettingsView: View {
                     .buttonStyle(CVButton(look: .outline, height: 28))
                 }
             }
+            if let saved { Text(saved).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
             if let error { Text(error).font(.sans(12.5)).foregroundStyle(Tone.fault) }
         }
         .task {
             await hub.loadModels()
             await hub.loadAccount()
+            usage = try? await hub.client.myUsage()
             await loadLater()
+        }
+        .onChange(of: avatarItem) { _, item in
+            guard let item else { return }
+            avatarItem = nil
+            Task {
+                await account("picture", done: "Picture saved.") {
+                    guard let raw = try await item.loadTransferable(type: Data.self) else { throw ProfileWords.ProfileError.unreadable }
+                    // HEIC, a big PNG: a JPEG of 512 px off the main thread, under the hub's 512 KB
+                    let jpeg = try await Task.detached { try ProfileWords.avatarJPEG(raw) }.value
+                    _ = try await hub.client.setAvatar(jpeg)
+                }
+            }
         }
         .refreshable { await hub.loadAccount() }
         .fullScreenCover(isPresented: $setupAgain) { SetupView(hub: hub) { setupAgain = false } }
@@ -162,6 +199,56 @@ struct SettingsView: View {
             Button("Sign out", role: .destructive) { Task { await model.signOut() } }
         } message: {
             Text("The hub stops accepting this device's token and the app forgets the hub. Chats stay on the hub.")
+        }
+    }
+
+    private func pictureRow(_ m: Me) -> some View {
+        // PhotosPicker's label closure is Sendable: the word is worked out here, on the main actor
+        let word = busy == "picture" ? "Saving" : m.avatarVersion == nil ? "Upload" : "Change"
+        return CardRow(label: "Picture", detail: "People on this hub see it. Any picture works; the app makes it small.") {
+            HStack(spacing: 8) {
+                PersonInitial(name: account.name, size: 32, picture: PeopleControl.picture(hub, m.id, m.avatarVersion))
+                PhotosPicker(selection: $avatarItem, matching: .images) {
+                    Text(word).font(.sans(13, .medium))
+                }
+                .buttonStyle(CVButton(look: .outline, height: 28)).disabled(busy != nil)
+                .accessibilityIdentifier("avatar-pick")
+                if m.avatarVersion != nil {
+                    Button("Remove") { Task { await account("picture", done: "Picture removed.") { try await hub.client.removeAvatar() } } }
+                        .buttonStyle(CVButton(look: .quietFault, height: 28)).disabled(busy != nil)
+                }
+            }
+        }
+    }
+
+    /// A member's own password (PUT /api/auth/password); the owner's is in Remote access, with the hub token.
+    private var passwordRow: some View {
+        CardRow(label: "Password", detail: "At least \(InviteLink.minPassword) characters. Your other apps stay signed in.") {
+            HStack(spacing: 8) {
+                SecureField("New password", text: $password)
+                    .font(.sans(14)).textContentType(.newPassword).frame(maxWidth: 180)
+                    .accessibilityIdentifier("member-password")
+                Button(busy == "password" ? "Saving" : "Change") {
+                    Task { await account("password", done: "Password changed.") { _ = try await hub.client.setHubPassword(password); password = "" } }
+                }
+                .buttonStyle(CVButton(look: .solid, height: 28))
+                .disabled(password.count < InviteLink.minPassword || busy != nil)
+            }
+        }
+    }
+
+    /// One account change: busy while it runs, the account read again after, its line or the hub's words.
+    private func account(_ what: String, done: String, _ run: () async throws -> Void) async {
+        busy = what
+        defer { busy = nil }
+        do {
+            try await run()
+            await hub.loadAccount()
+            saved = done
+            error = nil
+        } catch {
+            saved = nil
+            self.error = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 

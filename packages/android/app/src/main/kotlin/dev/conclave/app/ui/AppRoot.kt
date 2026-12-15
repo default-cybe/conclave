@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -92,6 +93,7 @@ import dev.conclave.app.ui.meetings.MeetingDetailScreen
 import dev.conclave.app.ui.meetings.MeetingFormScreen
 import dev.conclave.app.ui.meetings.MeetingsScreen
 import dev.conclave.app.ui.memory.ImportScreen
+import dev.conclave.app.ui.search.SearchScreen
 import dev.conclave.app.ui.memory.MemoryMapScreen
 import dev.conclave.app.ui.memory.MemoryScreen
 import dev.conclave.app.ui.motion.Launch
@@ -151,6 +153,8 @@ object Routes {
 
     // the pages Settings opens (the side panel lists only the conversations), and Settings
     const val TASKS = "tasks"
+    const val GOALS = "goals"
+    const val SPLIT = "sessions/split"
     const val USAGE = "usage"
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
@@ -162,6 +166,11 @@ object Routes {
     const val REMOTE = "remote"
     const val PROVIDERS = "providers"
     const val SUBSCRIPTIONS = "subscriptions"
+    const val ACCOUNTS = "accounts"
+    const val LIMIT_FALLBACK = "limit-fallback"
+    const val REFUSAL_FALLBACK = "refusal-fallback"
+    const val GATEWAY = "gateway"
+    const val SECRETS = "secrets"
 
     /** Settings, Workflows and subagents (owner). */
     const val WORKFLOW_SETTINGS = "workflow-settings"
@@ -173,14 +182,20 @@ object Routes {
     /** Workflow runs, newest first; with ?session= only that session's runs. */
     const val WORKFLOW_RUNS = "workflow-runs?session={session}"
 
-    /** The workflow library and its launch form. */
-    const val WORKFLOW_LIBRARY = "workflow-library"
+    /** The workflow library and its launch form; with ?run= that workflow's form open (Search, Run a workflow). */
+    const val WORKFLOW_LIBRARY = "workflow-library?run={run}"
+    fun workflowLibrary(run: String? = null) = if (run == null) "workflow-library" else "workflow-library?run=${android.net.Uri.encode(run)}"
 
     /** One workflow run: phases, agents, the result. */
     const val WORKFLOW_RUN = "workflow-run/{id}"
 
-    /** Memory, Import past chats. */
-    const val IMPORT = "memory/import"
+    /** Memory, Import past chats; with ?device= that computer picked (an import offer's Import). */
+    const val IMPORT = "memory/import?device={device}"
+    fun importChats(device: String? = null) = if (device == null) "memory/import" else "memory/import?device=${android.net.Uri.encode(device)}"
+
+    /** Settings, People (the owner's) and Your account (everyone's). */
+    const val PEOPLE = "people"
+    const val ACCOUNT = "account"
 
     /** Memory, Map: all memory as one picture (Tree, Rings, 3D), as the web's /memory/map. */
     const val MEMORY_MAP = "memory/map?view={view}&item={item}"
@@ -234,6 +249,35 @@ object Routes {
     }
     fun memoryMap(view: String? = null, item: String? = null) =
         "memory/map?view=${android.net.Uri.encode(view.orEmpty())}&item=${android.net.Uri.encode(item.orEmpty())}"
+
+    /** Where Search's page keys go (client Palette.PAGES, plus pair, import and workflow-library). */
+    fun ofPage(key: String): String? = when (key) {
+        "inbox" -> INBOX
+        "today" -> TODAY
+        "chats" -> chats()
+        "sessions" -> code()
+        "tasks" -> TASKS
+        "workflows" -> workflowRuns()
+        "workflow-library" -> workflowLibrary()
+        "agents" -> AGENTS
+        "routines" -> ROUTINES
+        "memory" -> MEMORY
+        "import" -> importChats()
+        "map" -> MAP
+        "canvas" -> CANVAS
+        "meetings" -> MEETINGS
+        "friends" -> friends()
+        "shares" -> SHARES
+        "usage" -> USAGE
+        "devices" -> DEVICES
+        "pair" -> PAIR
+        "settings" -> SETTINGS
+        "providers" -> PROVIDERS
+        "subscriptions" -> SUBSCRIPTIONS
+        "remote" -> REMOTE
+        "reflect" -> REFLECT
+        else -> null
+    }
 }
 
 /**
@@ -251,10 +295,12 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
     SettingsPage.REFLECT -> push(Routes.REFLECT)
-    SettingsPage.IMPORT -> push(Routes.IMPORT)
+    SettingsPage.IMPORT -> push(Routes.importChats())
     SettingsPage.USAGE -> push(Routes.USAGE)
     SettingsPage.DEVICES -> push(Routes.DEVICES)
     SettingsPage.MAP -> push(Routes.MAP)
+    SettingsPage.GOALS -> push(Routes.GOALS)
+    SettingsPage.SPLIT -> push(Routes.SPLIT)
 }
 
 @Composable
@@ -408,6 +454,11 @@ private fun MainScaffold() {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
+            is DeepLink.Settings -> {
+                nav.navigate(link.route(hub.me.value?.isOwner == true)) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
             DeepLink.Today -> {
                 nav.navigate(Routes.TODAY) { launchSingleTop = true }
                 hub.pendingLink.value = null
@@ -416,6 +467,7 @@ private fun MainScaffold() {
     }
 
     val openId = if (route == Routes.CHAT || route == Routes.SESSION) backStack?.arguments?.getString("id") else null
+    var searching by rememberSaveable { mutableStateOf(false) }
     // New in the bar: an open conversation's own mode, a chat's places Chat, the Code list Code, else the switch's
     fun newMode(): StartMode = Start.newMode(
         remembered = StartModes.mode.value,
@@ -448,6 +500,7 @@ private fun MainScaffold() {
                     onNew = { close { startNew(StartModes.mode.value) } },
                     onOpen = { id, chat -> close { openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id)) } },
                     onSettings = { close { navigateTop(nav, Routes.SETTINGS) } },
+                    onSearch = { close { searching = true } },
                     inMeetings = route == Routes.MEETINGS,
                     onMeetings = { close { navigateTop(nav, Routes.MEETINGS) } },
                     inRoutines = route == Routes.ROUTINES,
@@ -458,6 +511,8 @@ private fun MainScaffold() {
                     onTasks = { close { navigateTop(nav, Routes.TASKS) } },
                     inCanvas = route?.startsWith(Routes.CANVAS) == true,
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
+                    inGoals = route == Routes.GOALS,
+                    onGoals = { close { navigateTop(nav, Routes.GOALS) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -513,6 +568,35 @@ private fun MainScaffold() {
                         if (s.id != openId) openFromPanel(nav, if (s.isChat) Routes.chat(s.id) else Routes.session(s.id))
                     },
                     onCancel = { hub.pendingShare.value = null },
+                )
+            }
+            // Search: the command palette over the screen, as the web's on a phone
+            if (searching) {
+                BackHandler { searching = false }
+                SearchScreen(
+                    currentId = openId,
+                    onClose = { searching = false },
+                    onOpen = { id ->
+                        val chat = hub.sessions.value.firstOrNull { it.id == id }?.isChat == true
+                        openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id))
+                    },
+                    onGo = { key -> Routes.ofPage(key)?.let { navigateTop(nav, it) } },
+                    // a message hit: the chat opens and scrolls back to it (ChatThread, ChatScreen)
+                    onMessage = { id, message ->
+                        hub.focusMessage.value = id to message
+                        val chat = hub.sessions.value.firstOrNull { it.id == id }?.isChat == true
+                        openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id))
+                    },
+                    // a memory: found and opened on the Memory page, as the map's Open in Notes
+                    onMemory = { id, text ->
+                        navigateTop(nav, Routes.MEMORY)
+                        nav.currentBackStackEntry?.savedStateHandle?.set("focus", "$id\u0000$text")
+                    },
+                    onWorkflow = { id -> navigateTop(nav, Routes.workflowLibrary(id)) },
+                    onNew = { m ->
+                        StartModes.set(m)
+                        startNew(m)
+                    },
                 )
             }
             // another machine at the hub's address: nothing was sent; over everything until an address proves the key
@@ -656,6 +740,9 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
                     onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
                     onOpenUsage = openUsage,
+                    onOpenSplit = { nav.navigate(Routes.SPLIT) },
+                    onOpenAgents = { nav.navigate(Routes.AGENTS) },
+                    onOpenMemory = { nav.navigate(Routes.MEMORY) },
                 )
             }
             composable(Routes.INBOX) {
@@ -663,9 +750,12 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenChat = openChat,
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShare = { id -> nav.navigate(Routes.share(id)) },
+                    onImport = { device -> nav.navigate(Routes.importChats(device)) },
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
+            composable(Routes.GOALS) { dev.conclave.app.ui.home.GoalsScreen(onBack = back) }
+            composable(Routes.SPLIT) { dev.conclave.app.ui.chat.SplitScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.session(id)) }) }
             composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }) }
             composable(Routes.REFLECT) { ReflectScreen(onBack = back) }
             composable(Routes.AGENTS) { AgentsScreen(onBack = back, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) }) }
@@ -678,7 +768,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
                 MemoryScreen(
                     onBack = back,
-                    onImport = { nav.navigate(Routes.IMPORT) },
+                    onImport = { nav.navigate(Routes.importChats()) },
                     onMap = { nav.navigate(Routes.memoryMap()) { launchSingleTop = true } },
                     onSettings = { push(Routes.defaults(memory = true)) },
                     focus = focus,
@@ -710,7 +800,9 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     },
                 )
             }
-            composable(Routes.IMPORT) { ImportScreen(onBack = back) }
+            composable(Routes.IMPORT, arguments = listOf(navArgument("device") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                ImportScreen(onBack = back, device = entry.arguments?.getString("device"))
+            }
             composable(
                 Routes.WORKFLOW_RUNS,
                 arguments = listOf(
@@ -721,12 +813,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     },
                 ),
             ) { entry ->
-                WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.WORKFLOW_LIBRARY) })
+                WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.workflowLibrary()) })
             }
             composable(Routes.WORKFLOW_RUN, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat)
             }
-            composable(Routes.WORKFLOW_LIBRARY) { WorkflowLibraryScreen(onBack = back, onOpenRun = openRun) }
+            composable(Routes.WORKFLOW_LIBRARY, arguments = listOf(navArgument("run") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                WorkflowLibraryScreen(onBack = back, onOpenRun = openRun, start = entry.arguments?.getString("run"))
+            }
             composable(Routes.CANVAS) { CanvasListScreen(onOpen = { f -> nav.navigate(Routes.canvasFile(f)) }) }
             composable(
                 Routes.CANVAS_PROGRAM,
@@ -754,7 +848,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 }
                 CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back)
             }
-            composable(Routes.DEVICES) { DevicesScreen(onBack = back) }
+            composable(Routes.DEVICES) {
+                DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) })
+            }
+            composable(Routes.PEOPLE) { dev.conclave.app.ui.settings.PeopleScreen(onBack = back) }
+            composable(Routes.ACCOUNT) { dev.conclave.app.ui.settings.AccountScreen(onBack = back, onOpenRemote = { push(Routes.REMOTE) }, onOpenDefaults = { push(Routes.defaults()) }) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     onBack = back,
@@ -762,10 +860,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenFriends = { nav.navigate(Routes.friends()) },
                     onOpenPage = { page -> openPage(page, top = { r -> navigateTop(nav, r) }, push = push) },
-                    onOpenProviders = { push(Routes.PROVIDERS) },
-                    onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) },
                     onOpenDefaults = { push(Routes.defaults()) },
                     onOpenWorkflowSettings = { push(Routes.WORKFLOW_SETTINGS) },
+                    onOpenPeople = { push(Routes.PEOPLE) },
+                    onOpenAccount = { push(Routes.ACCOUNT) },
+                    onOpen = { route -> push(route) },
                 )
             }
             composable(Routes.DEFAULTS, arguments = listOf(navArgument("memory") { type = NavType.BoolType; defaultValue = false })) { entry ->
@@ -774,6 +873,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.PROVIDERS) { dev.conclave.app.ui.settings.ProvidersScreen(onBack = back, onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) }) }
             composable(Routes.WORKFLOW_SETTINGS) { dev.conclave.app.ui.settings.WorkflowSettingsScreen(onBack = back) }
             composable(Routes.SUBSCRIPTIONS) { dev.conclave.app.ui.settings.SubscriptionsScreen(onBack = back) }
+            composable(Routes.ACCOUNTS) { dev.conclave.app.ui.settings.AccountsScreen(onBack = back, onOpenSignIn = { push(Routes.SUBSCRIPTIONS) }, onOpenKeys = { push(Routes.PROVIDERS) }) }
+            composable(Routes.LIMIT_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = true, onBack = back) }
+            composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
+            composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
+            composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
             composable(Routes.MAP) {

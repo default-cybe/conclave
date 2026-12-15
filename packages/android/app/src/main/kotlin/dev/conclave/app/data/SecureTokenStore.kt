@@ -11,6 +11,7 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import dev.conclave.client.logic.SignIns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -70,6 +71,17 @@ class SecureTokenStore(context: Context) {
         open(encoded, KEY_ASSOCIATED_DATA)
     }
 
+    /** The other sign ins this phone keeps to switch to (Your account, Accounts on this phone), sealed like the token. */
+    suspend fun loadSaved(): List<SignIns.Saved> = withContext(Dispatchers.IO) {
+        SignIns.decode(store.data.first()[SAVED]?.let { open(it, SAVED_ASSOCIATED_DATA) })
+    }
+
+    suspend fun saveSaved(list: List<SignIns.Saved>) = withContext(Dispatchers.IO) {
+        val sealed = if (list.isEmpty()) null else seal(SignIns.encode(list), SAVED_ASSOCIATED_DATA)
+        store.edit { if (sealed != null) it[SAVED] = sealed else it.remove(SAVED) }
+    }
+
+    /** The sign in in use is forgotten; the kept ones stay. */
     suspend fun clear() = withContext(Dispatchers.IO) {
         store.edit {
             it.remove(TOKEN)
@@ -89,6 +101,8 @@ class SecureTokenStore(context: Context) {
     private companion object {
         val TOKEN = stringPreferencesKey("hub_token")
         val HUB_KEY = stringPreferencesKey("hub_key")
+        val SAVED = stringPreferencesKey("saved_sign_ins")
+        val SAVED_ASSOCIATED_DATA = "conclave.hub.saved".toByteArray(Charsets.UTF_8)
         const val KEYSET_NAME = "conclave_token_keyset"
         const val KEYSET_PREFS = "conclave_keyset_prefs"
         const val MASTER_KEY_URI = "android-keystore://conclave_master_key"

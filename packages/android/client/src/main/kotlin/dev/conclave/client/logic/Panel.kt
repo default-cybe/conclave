@@ -15,8 +15,8 @@ import java.time.ZoneId
 /** The dot after a recent: none, running (small, pulsing) or waiting on you (accent). */
 enum class RecentDot { NONE, RUNNING, WAITING }
 
-/** One of the panel's recents: title only, and its dot. */
-data class Recent(val id: String, val title: String, val chat: Boolean, val dot: RecentDot, val note: String? = null)
+/** One of the panel's recents: title only, its dot, and whether a reply came since it was last opened (bold). */
+data class Recent(val id: String, val title: String, val chat: Boolean, val dot: RecentDot, val note: String? = null, val unread: Boolean = false, val pinned: Boolean = false)
 
 /** A group of a list: "Pinned", "Today", "Previous 7 days", a month. */
 data class ListGroup(val key: String, val title: String, val sessions: List<Session>)
@@ -47,6 +47,13 @@ object Panel {
         asked || s.status == SessionStatus.WAITING_APPROVAL || s.status == SessionStatus.WAITING_INPUT -> RecentDot.WAITING
         s.status == SessionStatus.RUNNING -> RecentDot.RUNNING
         else -> RecentDot.NONE
+    }
+
+    /** A row's state as a word (web StateText, SPEC 0.4 rule 2): "running" or "waiting"; null when idle. */
+    fun stateWord(dot: RecentDot): String? = when (dot) {
+        RecentDot.RUNNING -> "running"
+        RecentDot.WAITING -> "waiting"
+        RecentDot.NONE -> null
     }
 
     /** The title a row shows: the session's own, or "New chat" and "New session" until it has one. */

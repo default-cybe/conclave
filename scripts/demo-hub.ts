@@ -341,7 +341,23 @@ function scenarios(repo: string): Scenario[] {
       match: 'Push fix/login so I can open a PR',
       steps: [
         { blocks: [{ text: 'Checking what is on the branch first.' }, { tool: 'Bash', input: { command: 'git log --oneline -3', description: 'Show the last commits' } }] },
-        { blocks: [{ text: 'Two commits ahead of main. Pushing the branch now.' }, { tool: 'Bash', input: { command: 'git push origin fix/login', description: 'Push fix/login' } }] },
+        {
+          blocks: [
+            { text: 'Two commits ahead of main. Pushing the branch now.' },
+            // a plan left open, so the screenshots show the todo strip above the composer
+            {
+              tool: 'TodoWrite',
+              input: {
+                todos: [
+                  { content: 'Check the commits on fix/login', activeForm: 'Checking the commits on fix/login', status: 'completed' },
+                  { content: 'Push fix/login', activeForm: 'Pushing fix/login', status: 'in_progress' },
+                  { content: 'Open the pull request', activeForm: 'Opening the pull request', status: 'pending' },
+                ],
+              },
+            },
+            { tool: 'Bash', input: { command: 'git push origin fix/login', description: 'Push fix/login' } },
+          ],
+        },
         { blocks: [{ text: 'Pushed. Open the PR from fix/login when you are ready.' }] },
       ],
     },
@@ -362,6 +378,16 @@ function scenarios(repo: string): Scenario[] {
                     options: [
                       { label: 'Keep it as an alias (Recommended)', description: '/api/session keeps working and answers like /api/v2/sessions until the apps update' },
                       { label: 'Remove it', description: 'Only /api/v2/sessions answers; iOS 2.3 and older lose the session list' },
+                    ],
+                  },
+                  // a second question, so the card steps "1 of 2" in the screenshots
+                  {
+                    question: 'Note the move in the changelog?',
+                    header: 'Changelog',
+                    multiSelect: false,
+                    options: [
+                      { label: 'Yes, under Changed', description: 'One line naming the new routes and the alias' },
+                      { label: 'No', description: 'Leave the changelog as it is' },
                     ],
                   },
                 ],
@@ -1100,6 +1126,13 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   // (j) a calendar, and two focus blocks the assistant proposed for tomorrow, waiting on Today
   const calendar = await seedCalendar(api, sessionState);
 
+  // (j2) a goal with a note and two subgoals, one done, for the Goals page and its detail
+  const tenK = await api.createGoal({ title: 'Run a 10k', area: 'health', nextStep: 'Three easy runs this week', targetDate: '2027-03-01' });
+  await api.addGoalEntry(tenK.id, { text: 'Ran 5k without stopping' });
+  const shoes = await api.createGoal({ title: 'Buy running shoes', parentId: tenK.id });
+  await api.updateGoal(shoes.id, { status: 'done' });
+  await api.createGoal({ title: 'Base miles: 20 km a week', parentId: tenK.id });
+
   // (k) limits for Usage (#417): two signed in plans as CLIProxyAPI would report them, Claude near its 5 hour
   // limit and ChatGPT at its weekly one. The chats run on the fake model, which no account lists (its base URL is
   // local), so they show no limit chip: the web mock's ?limits= shows those. The finished login fix is put on
@@ -1133,6 +1166,41 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   for (const model of ['cliproxy/sam-gem/gemini-3.1-pro', 'cliproxy/sam-kimi/kimi-k3']) {
     engine.repos.sessions.insert({ ...hubSession, id: `ses_demo_${randomBytes(6).toString('hex')}`, title: `Check the tests on ${model.split('/').pop()}`, agent: 'coder', model, parentId: hubSession.id, tags: ['subagent'], pinned: false, archived: false, chat: undefined, meta: { subagent: true } });
   }
+  // a Security mode hunt (#482): a finding notice as the security-hunt workflow posts it, for the apps' finding card
+  const hunt = `ses_demo_${randomBytes(6).toString('hex')}`;
+  engine.repos.sessions.insert({ ...engine.getSession(fix.id)!, id: hunt, title: 'Security hunt on fernway-web', tags: [], pinned: false, archived: false, chat: undefined, meta: undefined });
+  engine.addMessage(hunt, { role: 'user', kind: 'normal', content: [{ type: 'text', text: 'Run security-hunt on fernway-web, source lane.' }] });
+  engine.addMessage(hunt, {
+    role: 'assistant',
+    kind: 'notice',
+    content: [{ type: 'text', text: 'Finding 1 confirmed: Login sends users to any site' }],
+    meta: {
+      type: 'finding',
+      n: 1,
+      title: 'Login sends users to any site',
+      state: 'confirmed',
+      where: 'src/auth/redirect.ts:4',
+      summary: 'afterLogin returned next as given, so ?next=//evil.example left the site.',
+      oracle: {
+        model: 'zai/glm-5.3',
+        on: 'sec-lab-fernway',
+        runs: [
+          { label: 'Run 1 of 3', detail: '?next=//evil.example, 302 to evil.example', pass: true },
+          { label: 'Run 2 of 3', detail: 'fresh session, same result', pass: true },
+          { label: 'Own path', detail: '?next=/billing, 302 to /billing', pass: true },
+        ],
+        evidence: 'GET /login?next=//evil.example HTTP/1.1\n\nHTTP/1.1 302 Found\nLocation: //evil.example',
+      },
+      refuter: {
+        model: 'openai/gpt-5.5',
+        votes: [
+          { lens: 'Reachability', vote: 'holds', reason: 'Anyone can send a login link.' },
+          { lens: 'Downstream check', vote: 'holds', reason: 'No later filter on Location.' },
+        ],
+        assumptions: [{ text: 'The live app runs this build.', tested: false, how: 'Needs the live host.' }],
+      },
+    },
+  });
 
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));
@@ -1203,7 +1271,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     process.exit(0);
   }
 
-  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
+  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
   if (opts.info) writeFileSync(opts.info, JSON.stringify(info, null, 2) + '\n');
 
   const web = running.conclave.webDir ? `${hub}/#token=${token}` : 'not built (bun run --filter @conclave/web build, then start this again)';

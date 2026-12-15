@@ -24,7 +24,7 @@ extension ConclaveClient {
     /// GET /api/auth/password: whether a hub password is set (a backup to pairing codes).
     public func passwordStatus() async throws -> PasswordStatus { try await get(["api", "auth", "password"]) }
 
-    /// PUT /api/auth/password (owner only): 12 characters or more.
+    /// PUT /api/auth/password: 12 characters or more. The owner's (with the hub token) or a member's own.
     public func setHubPassword(_ password: String) async throws -> PasswordStatus {
         try await send("PUT", ["api", "auth", "password"], JSONValue.object(["password": .string(password)]))
     }

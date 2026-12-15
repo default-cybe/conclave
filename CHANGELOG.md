@@ -7,6 +7,13 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Web and desktop app, matching the iPad: Edit on a queued message takes it off the queue and puts its words in the message box, after what you had typed. The phone layout has Steer next to the mic while a turn runs, to add your words to the running turn. A Chat has Steer too while a reply runs and the box has words, and Cmd+Enter (Ctrl+Enter) steers there. Filter this list (in More, and in Sort and group on a phone) narrows the sidebar in place by title, or for a session by its agent, folder, project or device; Done or Escape closes it.
+- Android composer send path matches web: the near-limit heads-up line over the box (Switch model, dismiss until the window resets), any file dropped on the composer joins the message (a `.txt` file too; tablets, multi-window), Edit on a queued message puts its words back in the box (only when this app still holds its files), Steer (or Ctrl/Cmd+Enter on a keyboard) adds the box's words to the running turn in Code sessions while commands and `/btw` keep their own route, Ask aside turns the box into a `/btw` question (never with files) and the answers show as dismissible cards over the box, Just talk in shared chats sends to everyone with no AI reply (files are refused before anything goes, and a failed send keeps the switch on and the words in the box), and Edit in a Code session's message sheet rewinds and puts your words back in the box.
+
 ## [0.4.135] - 2026-12-14
 
 ### Added

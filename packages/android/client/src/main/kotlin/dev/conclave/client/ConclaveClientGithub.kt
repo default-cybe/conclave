@@ -1,6 +1,7 @@
 package dev.conclave.client
 
 import dev.conclave.client.model.CleanupInput
+import dev.conclave.client.model.FixChecksResult
 import dev.conclave.client.model.FolderGit
 import dev.conclave.client.model.MergeInput
 import dev.conclave.client.model.WorktreeSessionInput
@@ -64,6 +65,10 @@ suspend fun ConclaveClient.prDraft(id: String): PrDraft = get(p("api", "sessions
 
 suspend fun ConclaveClient.openPullRequest(id: String, input: OpenPrInput): RepoSessionDto =
     send("POST", p("api", "sessions", id, "repo", "pr"), OpenPrInput.serializer(), input, RepoSessionDto.serializer())
+
+/** Send the agent the open pull request's failed checks, with their links and log tails. */
+suspend fun ConclaveClient.fixChecks(id: String): FixChecksResult =
+    sendJson("POST", p("api", "sessions", id, "repo", "fix-checks"), buildJsonObject { }, FixChecksResult.serializer())
 
 /** Remove the worktree; the branch stays on GitHub. With discard the local branch goes too. */
 suspend fun ConclaveClient.cleanupSession(id: String, input: CleanupInput = CleanupInput()): RepoSessionDto =

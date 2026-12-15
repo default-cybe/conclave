@@ -6,6 +6,7 @@ import UserNotifications
 /// a question or a failed turn, posted from the hub's live stream. A free Apple ID has no push, and
 /// iOS stops the stream once the app is in the background, so these come while Conclave is open
 /// (another chat, another page, Split View or Slide Over); the Inbox holds the rest.
+/// shortcut: no delivery while the app is closed, until the app is signed for APNs and the hub sends push (#490).
 @MainActor
 final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     static let shared = DeviceNotices()
@@ -15,10 +16,43 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: ((String) -> Void)?
     /// The chat on screen: nothing is posted for it.
     var visible: String?
+    /// Answers an approval from its banner's Allow or Deny (MainSplitView sets it with the hub's client).
+    var resolve: ((String, ApprovalResponse) async -> Void)?
 
     var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
 
-    func install() { UNUserNotificationCenter.current().delegate = self }
+    /// Allow and Deny on an approval banner (Android's notification actions). Both ask to unlock first:
+    /// a tool run is not allowed from a locked screen.
+    func install() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([UNNotificationCategory(
+            identifier: NoticeActions.approvalCategory,
+            actions: [
+                UNNotificationAction(identifier: NoticeActions.allow, title: "Allow", options: [.authenticationRequired]),
+                UNNotificationAction(identifier: NoticeActions.deny, title: "Deny", options: [.authenticationRequired, .destructive]),
+            ],
+            intentIdentifiers: []
+        )])
+    }
+
+    /// Settings' Send a test: a banner as the hub's would look; false when iOS has them off.
+    func sendTest() async -> Bool {
+        guard await requestPermission() else { return false }
+        let c = UNMutableNotificationContent()
+        c.title = NoticeActions.testTitle
+        c.body = NoticeActions.testBody
+        c.sound = .default
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: c, trigger: nil))
+        return true
+    }
+
+    /// False when no hub is open yet to answer it; the chat opens instead.
+    private func answer(_ id: String, _ r: ApprovalResponse) async -> Bool {
+        guard let resolve else { return false }
+        await resolve(id, r)
+        return true
+    }
 
     /// Ask iOS once; false when the owner said no (Settings then says where to change it).
     func requestPermission() async -> Bool {
@@ -33,6 +67,10 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
         c.sound = .default
         c.threadIdentifier = sid
         c.userInfo = ["session": sid]
+        if case .approvalRequested(let a) = e {
+            c.categoryIdentifier = NoticeActions.approvalCategory
+            c.userInfo["approval"] = a.id
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
@@ -55,7 +93,12 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let sid = response.notification.request.content.userInfo["session"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if let id = info["approval"] as? String, let reply = NoticeActions.response(response.actionIdentifier),
+           await answer(id, reply) {
+            return
+        }
+        guard let sid = info["session"] as? String else { return }
         await MainActor.run { onOpen?(sid) }
     }
 }

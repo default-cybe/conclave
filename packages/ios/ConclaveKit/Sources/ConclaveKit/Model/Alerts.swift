@@ -71,7 +71,7 @@ extension ConclaveClient {
 
 /// The Inbox's filter and Earlier (web chat/Earlier.tsx, Android logic/Inbox.kt).
 public enum InboxFilter: String, CaseIterable, Sendable {
-    case all, approvals, questions, alerts, results
+    case all, approvals, questions, alerts, friends, results
     public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 
     public var empty: String {
@@ -80,11 +80,18 @@ public enum InboxFilter: String, CaseIterable, Sendable {
         case .approvals: "No approvals waiting."
         case .questions: "No questions waiting."
         case .alerts: "No alerts. A session that stops making progress, or two chats editing one file, shows up here."
+        case .friends: "Nothing from friends. Their notes, shares and requests land here."
         case .results: "Nothing finished today."
         }
     }
 
     public func shows(_ f: InboxFilter) -> Bool { self == .all || self == f }
+
+    /// What waits in the Inbox (web useInboxCount, Android rememberInboxCount): approvals, questions,
+    /// alerts, import offers, and what friends sent (a note counts each).
+    public static func waiting(approvals: Int, questions: Int, alerts: Int, offers: Int, friends: [FriendInboxRow]) -> Int {
+        approvals + questions + alerts + offers + friends.reduce(0) { $0 + $1.count }
+    }
 }
 
 extension InboxWords {

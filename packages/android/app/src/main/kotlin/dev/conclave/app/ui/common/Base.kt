@@ -8,7 +8,9 @@ import dev.conclave.app.data.HubRepository
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.logic.RemoteWords
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -54,6 +56,19 @@ abstract class HubViewModel(protected val hub: HubRepository) : ViewModel() {
             throw e
         } catch (e: Exception) {
             say(errorText(e))
+        }
+    }
+
+    /** As [action], and says whether it went through: false when it failed (and said why). */
+    protected fun attempt(block: suspend () -> Unit): Deferred<Boolean> = viewModelScope.async {
+        try {
+            block()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            say(errorText(e))
+            false
         }
     }
 }

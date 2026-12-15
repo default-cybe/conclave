@@ -26,10 +26,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,7 +137,7 @@ class LibraryViewModel(hub: HubRepository) : HubViewModel(hub) {
 }
 
 @Composable
-fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
+fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit, start: String? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: LibraryViewModel = viewModel { LibraryViewModel(hub) }
     val list by vm.list.collectAsStateWithLifecycle()
@@ -145,6 +147,15 @@ fun WorkflowLibraryScreen(onBack: () -> Unit, onOpenRun: (String) -> Unit) {
     var picked by remember { mutableStateOf<WorkflowSummary?>(null) }
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
+    // Search's Run a workflow: that workflow's launch form, once the list is in
+    var started by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        val w = list?.firstOrNull { it.id == start && it.runnable } ?: return@LaunchedEffect
+        if (started) return@LaunchedEffect
+        started = true
+        picked = w
+        vm.open(w)
+    }
 
     Scaffold(topBar = { TopBar("Workflow library", onBack = onBack) }, snackbarHost = { ToastHost(snackbar) }) { padding ->
         val l = list
