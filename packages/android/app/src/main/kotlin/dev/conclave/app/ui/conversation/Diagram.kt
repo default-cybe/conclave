@@ -79,7 +79,8 @@ internal object MermaidRenderer {
     private const val LOAD_MS = 20_000L
     private const val DRAW_MS = 8_000L
 
-    // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify)
+    // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
+    // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
     private val PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src $HOST 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <script src="$SCRIPT"></script>
@@ -90,7 +91,8 @@ function draw(id, src, dark) {
   try {
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
       suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral',
-      fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif' });
+      fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif',
+      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'] });
     mermaid.render('mmd' + id, src).then(function (r) { out[id] = r.svg; }, function () { out[id] = ''; });
   } catch (e) { out[id] = ''; }
   return true;

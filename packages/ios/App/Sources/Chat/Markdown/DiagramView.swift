@@ -112,10 +112,12 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
 
     private static let page = #"<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:"><meta charset="utf-8"></head><body></body></html>"#
 
-    // htmlLabels off: labels are SVG text, never HTML in a foreignObject
+    // htmlLabels off: labels are SVG text, never HTML in a foreignObject;
+    // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
     private static let script = """
     mermaid.initialize({startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: {htmlLabels: false},
-      suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral', fontFamily: '-apple-system, system-ui, Helvetica, Arial, sans-serif'});
+      suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral', fontFamily: '-apple-system, system-ui, Helvetica, Arial, sans-serif',
+      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily']});
     const { svg } = await mermaid.render(id, src);
     return svg;
     """

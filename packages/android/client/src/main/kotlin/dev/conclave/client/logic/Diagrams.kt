@@ -25,7 +25,8 @@ object Diagrams {
         return when (lang?.trim()?.lowercase(Locale.ROOT)) {
             "mermaid" -> DiagramKind.MERMAID
             // as big as an SVG file card draws inline (FileCards.SVG_MAX)
-            "svg", "xml" -> DiagramKind.SVG.takeIf { startsWithSvg(code) && code.length <= FileCards.SVG_MAX }
+            // the size first: the prolog regex runs on every recomposition
+            "svg", "xml" -> DiagramKind.SVG.takeIf { code.length <= FileCards.SVG_MAX && startsWithSvg(code) }
             else -> null
         }
     }

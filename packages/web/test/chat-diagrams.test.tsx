@@ -70,6 +70,9 @@ afterAll(async () => {
   }
 });
 
+/** The SVG inside a drawn <img>'s data: URL. */
+const imgSvg = (img: Element | null) => new TextDecoder().decode(Uint8Array.from(atob(img!.getAttribute('src')!.split(',')[1]!), (c) => c.charCodeAt(0)));
+
 async function mount(text: string, streaming = false) {
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -89,7 +92,10 @@ describe('mermaid fences in a reply', () => {
     try {
       const fig = host.querySelector('[data-diagram="mermaid"]')!;
       expect(fig).not.toBeNull();
-      expect(fig.querySelector('svg text')!.textContent).toBe('Phone');
+      // an <img>, never inline: the SVG's <style> and ids stay out of the page
+      expect(fig.querySelector('[data-media] svg, style')).toBeNull();
+      expect(imgSvg(fig.querySelector('img[alt="Diagram"]'))).toContain('<text>Phone</text>');
+      expect((fig.querySelector('img') as HTMLImageElement).style.maxWidth).toBe('100px');
       expect(fig.querySelector('button[aria-pressed]')!.textContent).toBe('Code');
       expect(fig.querySelector('button[aria-label="Copy code"]')).not.toBeNull();
       expect(fig.querySelector('button[data-media][aria-label="Open diagram full size"]')).not.toBeNull();
@@ -148,6 +154,14 @@ describe('diagramKind', () => {
     expect(diagramKind('mermaid', '')).toBe('mermaid');
     expect(diagramKind('js', '<svg/>')).toBeUndefined();
   });
+
+  test('an image gets the SVG namespace it needs', async () => {
+    const { dataUrl, naturalWidth } = await import('../src/features/conversation/Diagram');
+    expect(imgSvg({ getAttribute: () => dataUrl('<svg viewBox="0 0 8 4"><rect/></svg>') } as unknown as Element)).toStartWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox');
+    expect(imgSvg({ getAttribute: () => dataUrl(FLOW_SVG) } as unknown as Element)).toBe(FLOW_SVG);
+    expect(naturalWidth('<svg viewBox="0, 0, 640.5, 90" width="100%">')).toBe(640.5);
+    expect(naturalWidth('<svg width="10">')).toBeUndefined();
+  });
 });
 
 describe('svg fences in a reply', () => {
@@ -170,10 +184,10 @@ describe('svg fences in a reply', () => {
     try {
       const fig = host.querySelector('[data-diagram="svg"]')!;
       expect(fig).not.toBeNull();
-      expect(fig.querySelector('svg rect')).not.toBeNull();
-      expect(fig.querySelector('script, foreignObject, image[href]')).toBeNull();
-      expect(fig.innerHTML).not.toContain('onload');
-      expect(fig.innerHTML).not.toContain('onclick');
+      expect(fig.querySelector('[data-media] svg, style')).toBeNull();
+      const svg = imgSvg(fig.querySelector('img[alt="Picture"]'));
+      expect(svg).toContain('<rect');
+      for (const bad of ['<script', 'foreignObject', 'evil.test', 'onload', 'onclick']) expect(svg).not.toContain(bad);
     } finally {
       await done();
     }

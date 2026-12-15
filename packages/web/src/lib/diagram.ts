@@ -62,10 +62,10 @@ export function renderMermaid(src: string, dark: boolean): Promise<string> {
       flowchart: { htmlLabels: false },
       suppressErrorRendering: true,
       theme: dark ? 'dark' : 'neutral',
-      // the <img> in the viewer cannot see the page's web fonts: a system sans after it, never the serif/mono default
+      // the <img> (chat and viewer) cannot see the page's web fonts: a system sans after it, never the serif/mono default
       fontFamily: `${getComputedStyle(document.body).fontFamily || 'inherit'}, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`,
-      // an %%{init}%% line in the fence cannot turn these back
-      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'],
+      // an %%{init}%% line in the fence cannot turn these back: mermaid's own list (maxEdges too) plus ours
+      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'],
     });
     const { svg } = await m.render(`cv-diagram-${++n}`, src);
     const clean = cleanSvg(svg);

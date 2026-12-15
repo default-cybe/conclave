@@ -72,11 +72,22 @@ function useDrawn(kind: DiagramKind, code: string, dark: boolean): Drawn | undef
   return got?.key === key ? got : undefined;
 }
 
-/** The picture as a data: URL for the viewer: an <img> there runs no script and loads nothing. */
-function dataUrl(svg: string): string {
+const rootTag = (svg: string) => /^\s*<svg\b[^>]*>/i.exec(svg)?.[0] ?? '';
+
+/** The picture as a data: URL: an <img> runs no script and loads nothing. */
+export function dataUrl(svg: string): string {
+  // an image needs the SVG namespace; a hand-written fence often leaves it out
+  const tag = rootTag(svg);
+  if (tag && !/\sxmlns\s*=/.test(tag)) svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   let s = '';
   for (const b of new TextEncoder().encode(svg)) s += String.fromCharCode(b);
   return `data:image/svg+xml;base64,${btoa(s)}`;
+}
+
+/** The drawn width from the root's viewBox, so the <img> is never wider than drawn (mermaid's width is 100%). */
+export function naturalWidth(svg: string): number | undefined {
+  const vb = /\sviewBox\s*=\s*["']([^"']*)["']/i.exec(rootTag(svg))?.[1]!.trim().split(/[\s,]+/).map(Number);
+  return vb?.length === 4 && vb[2]! > 0 ? vb[2] : undefined;
 }
 
 function CopyCode({ code }: { code: string }) {
@@ -129,8 +140,8 @@ export function Diagram({ kind, source, code }: { kind: DiagramKind; source: str
         <div className="[&>*]:my-0 [&>*]:border-0 [&>*>div:first-child]:hidden [&_pre]:pt-0">{code}</div>
       ) : (
         <MediaButton item={{ key: `diagram:${drawn.key.length}:${drawn.key.slice(-64)}`, name: kind === 'mermaid' ? 'diagram.svg' : 'picture.svg', mediaType: 'image/svg+xml', src }} label={`Open ${word.toLowerCase()} full size`} className="block w-full px-3 pb-3">
-          {/* cleanSvg output only (lib/diagram.ts): no script, handlers, foreignObject or outside URLs */}
-          <div className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: drawn.svg }} />
+          {/* an <img>, not inline: the SVG's <style> and ids cannot reach the page (cleanSvg too, lib/diagram.ts) */}
+          <img src={src} alt={word} className="mx-auto block h-auto w-full" style={{ maxWidth: naturalWidth(drawn.svg) ?? '100%' }} />
         </MediaButton>
       )}
     </div>
