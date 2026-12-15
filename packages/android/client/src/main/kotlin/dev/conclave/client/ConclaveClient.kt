@@ -7,6 +7,7 @@ import dev.conclave.client.model.ApprovalRequest
 import dev.conclave.client.model.ApprovalResponse
 import dev.conclave.client.model.AuditEntry
 import dev.conclave.client.model.BtwAnswer
+import dev.conclave.client.model.ChatParticipant
 import dev.conclave.client.logic.BlockRef
 import dev.conclave.client.logic.Trimmed
 import dev.conclave.client.model.Checkpoint
@@ -571,6 +572,10 @@ class ConclaveClient(
 
     /** Send a waiting message Stop held (QueuedMessage.held): 404 when it is gone. */
     suspend fun sendQueued(id: String, pendingId: String) = sendUnit("POST", p("api", "sessions", id, "queue", pendingId, "send"))
+
+    /** A chat's people (shared chats); a hub from before sharing answers 404. */
+    suspend fun chatParticipants(id: String): List<ChatParticipant> =
+        get(p("api", "sessions", id, "participants"), ListSerializer(ChatParticipant.serializer()))
 
     /** /btw: a side question answered apart from the transcript; the running turn never sees it. */
     suspend fun btw(id: String, text: String): BtwAnswer =

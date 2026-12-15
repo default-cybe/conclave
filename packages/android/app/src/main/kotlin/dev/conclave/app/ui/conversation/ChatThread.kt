@@ -190,6 +190,9 @@ fun ChatThreadScreen(
     val aliases by vm.aliases.collectAsStateWithLifecycle()
     val thoughtMs by vm.thoughtMs.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
+    val btws by vm.btws.collectAsStateWithLifecycle()
+    val shared by vm.shared.collectAsStateWithLifecycle()
+    val justTalk by vm.justTalk.collectAsStateWithLifecycle()
     val me by hub.me.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val groups by hub.models.collectAsStateWithLifecycle()
@@ -412,6 +415,8 @@ fun ChatThreadScreen(
                                         label = PendingQueue.pendingWord(row.item.whenBusy, row.item.held),
                                         onRemove = { vm.removeQueued(row.item.id) },
                                         onSend = if (row.item.held) ({ vm.sendHeld(row.item.id) }) else null,
+                                        // only when its files can come back: another device's or a restart's are on the hub only
+                                        onEdit = if (PendingQueue.canEdit(row.item, local)) ({ vm.editQueued(row.item) }) else null,
                                     )
                                 }
                                 is Row2.Unit2 -> {
@@ -502,9 +507,15 @@ fun ChatThreadScreen(
                     s != null -> RimState.DONE
                     else -> RimState.IDLE
                 },
-                placeholder = if (running) "Reply, it will be sent when this one finishes" else "Reply",
+                placeholder = if (shared && justTalk) "Message everyone, no AI reply" else if (running) "Reply, it will be sent when this one finishes" else "Reply",
                 onSend = vm::send,
                 onStop = vm::stop,
+                askAside = (running || waitingOnYou) && s != null,
+                btws = btws,
+                onDismissBtw = vm::dismissBtw,
+                justTalk = justTalk,
+                onJustTalk = if (shared) ({ vm.justTalk.value = it }) else null,
+                headsUp = s?.status != SessionStatus.WAITING_RESET,
                 // subagents, Delegate jobs and workflow agents the app knows of: their families join the limits chip
                 planModels = s?.let { p -> allSessions.filter { it.parentId == p.id }.map { it.model } }.orEmpty(),
             ),

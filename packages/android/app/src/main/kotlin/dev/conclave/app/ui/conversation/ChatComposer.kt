@@ -3,6 +3,7 @@ package dev.conclave.app.ui.conversation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +67,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -88,6 +109,7 @@ import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.ModelRefs
+import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Start
@@ -153,6 +175,18 @@ class ComposerModel(
     val note: String? = null,
     /** Other models this conversation's work runs on: its subagents, Delegate jobs and workflow agents (child sessions). Their families join the limits chip. */
     val planModels: List<String> = emptyList(),
+    /** Given in a Code session: Steer (shown while a turn runs and the box has words) adds them to the running turn now (web Composer). */
+    val onSteer: (() -> Unit)? = null,
+    /** A turn runs or waits on you and the side question is yours to ask: Ask aside shows next to Stop. */
+    val askAside: Boolean = false,
+    /** /btw answers over the box, each dismissible (web BtwCards). */
+    val btws: List<PendingQueue.BtwCard> = emptyList(),
+    val onDismissBtw: (String) -> Unit = {},
+    /** Given in a shared chat: the Just talk switch (send to everyone, no AI reply). */
+    val justTalk: Boolean = false,
+    val onJustTalk: ((Boolean) -> Unit)? = null,
+    /** False while the session waits for a limit to reset: the limit notice says it, not the near-limit line. */
+    val headsUp: Boolean = true,
 )
 
 /**
@@ -264,8 +298,35 @@ fun ChatComposer(
     // "/" and part of a name: the hub's commands that match, over the box
     val slash = remember(m.draft, m.commands) { Start.slashMatches(m.draft, m.commands) }
     val shape = RoundedCornerShape(24.dp)
-    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)) {
+    // any file dropped on the composer joins like one from Files (tablets, multi-window; web Composer onDrop)
+    val activity = LocalActivity.current
+    var dropping by remember { mutableStateOf(false) }
+    val addNow = rememberUpdatedState(::add)
+    val drop = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { dropping = true }
+            override fun onExited(event: DragAndDropEvent) { dropping = false }
+            override fun onEnded(event: DragAndDropEvent) { dropping = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dropping = false
+                val e = event.toAndroidDragEvent()
+                // another app's files: read access lasts while this drop is handled
+                activity?.requestDragAndDropPermissions(e)
+                val clip = e.clipData ?: return false
+                // a .txt file and dragged words both say text/plain: only file-backed items join
+                val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.takeIf { u -> Attach.isFileUri(u.scheme) } }
+                addNow.value(uris, null)
+                return uris.isNotEmpty()
+            }
+        }
+    }
+    Column(
+        modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+            .dragAndDropTarget(shouldStartDragAndDrop = { ev -> enabled && Attach.isFileDrag(ev.toAndroidDragEvent().clipDescription?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()) }, target = drop),
+    ) {
         if (enabled && slash.isNotEmpty()) SlashMenu(slash, onPick = { cmd -> m.onDraft("/" + cmd.name + " ") })
+        if (m.headsUp) LimitHeadsUp(listOfNotNull(m.model) + m.planModels, onSwitch = { picking = true })
+        BtwCards(m.btws, m.onDismissBtw)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -273,8 +334,8 @@ fun ChatComposer(
                 .rim(m.rim, radius = 24.dp, border = if (c.dark) 0.dp else 1.dp)
                 .clip(shape)
                 .background(c.surface2)
-                // no border in dark, a hairline in light
-                .then(if (c.dark) Modifier else Modifier.border(1.dp, c.rule, shape))
+                // no border in dark, a hairline in light; the accent while a file is dragged over
+                .then(if (dropping) Modifier.border(1.dp, c.signal, shape) else if (c.dark) Modifier else Modifier.border(1.dp, c.rule, shape))
                 .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
         ) {
             // one row that scrolls sideways at a fixed height: the field below stays on screen with 15 files
@@ -290,6 +351,16 @@ fun ChatComposer(
                     .padding(end = 10.dp)
                     .heightIn(min = 26.dp)
                     .semantics { contentDescription = m.placeholder }
+                    // a hardware keyboard: Ctrl or Cmd+Enter sends, into the running turn when Steer shows (web Composer)
+                    .onPreviewKeyEvent { e ->
+                        val ready = e.type == KeyEventType.KeyDown && (m.draft.isNotBlank() || m.attachments.isNotEmpty()) && !m.busy
+                        val how = if (ready) PendingQueue.keySend(e.key == Key.Enter || e.key == Key.NumPadEnter, e.isCtrlPressed || e.isMetaPressed, m.running, m.onSteer != null) else null
+                        when (how) {
+                            "steer" -> m.onSteer?.invoke()
+                            "send" -> m.onSend()
+                        }
+                        how != null
+                    }
                     // a picture pasted or sent by the keyboard joins like one from Photos; text pastes as text
                     .contentReceiver { content ->
                         val pictures = mutableListOf<Uri>()
@@ -318,7 +389,19 @@ fun ChatComposer(
             // the box's own row: "+" at the left, the mic and Send at the right (the Tune sheet and the model went under the box)
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ComposerIcon(Icons.Outlined.Add, "Add files and more", enabled) { plusOpen = true }
+                // "Just talk": your words go to the others and start no AI turn (SHARED-WITH-MEMBERS.md 10.1)
+                m.onJustTalk?.let { set ->
+                    RowWord("Just talk", if (m.justTalk) "On: sends to everyone, no AI reply" else "Send to everyone without an AI reply", enabled, on = m.justTalk) { set(!m.justTalk) }
+                }
                 Spacer(Modifier.weight(1f))
+                // a side question while the turn runs (/btw), next to Stop
+                if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
+                    RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
+                }
+                val steer = m.onSteer
+                if (steer != null && m.running && (m.draft.isNotBlank() || m.attachments.isNotEmpty())) {
+                    RowWord("Steer", "Add this to the running turn now", enabled && !m.busy, onClick = steer)
+                }
                 ComposerIcon(if (listening) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (listening) "Stop voice input" else "Voice input", enabled, tint = if (listening) c.signal else c.fg2) {
                     if (listening) {
                         voice.stop()
@@ -490,6 +573,79 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
                 })
             }
         }
+    }
+}
+
+/** Dismissed near-limit lines, per plan, window and reset, for as long as the app runs (web keeps them in sessionStorage). */
+private val headsUpGone = mutableStateSetOf<String>()
+
+/**
+ * The near-limit line above the composer (web Notices LimitHeadsUp, spec B
+ * #418): a plan the chat uses is at the fault threshold or fills within 30
+ * minutes at its pace. Notice style, not boxed. Dismissed until that window
+ * resets; at 100% the limit notice takes over.
+ */
+@Composable
+private fun LimitHeadsUp(models: List<String>, onSwitch: () -> Unit) {
+    val c = Conclave.colors
+    val hub = LocalAppContainer.current.hub
+    val status by hub.accounts.collectAsStateWithLifecycle()
+    val limits by hub.limits.collectAsStateWithLifecycle()
+    val fault by hub.limitFault.collectAsStateWithLifecycle()
+    val now by rememberNow(30_000)
+    val s = status ?: return
+    val families = remember(models, s) { Limits.chatFamilies(models, s) }
+    val h = Limits.headsUp(families, limits, fault, now) ?: return
+    if (h.key in headsUpGone) return
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        Text(h.text, style = ConclaveType.meta, color = c.warn, modifier = Modifier.weight(1f))
+        Text("Switch model", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onSwitch).heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 10.dp))
+        IconButton(onClick = { headsUpGone += h.key }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = c.fg3, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/** /btw answers over the composer: each dismissible, never part of the transcript the agent reads (web BtwCards). */
+@Composable
+private fun BtwCards(cards: List<PendingQueue.BtwCard>, onDismiss: (String) -> Unit) {
+    if (cards.isEmpty()) return
+    val c = Conclave.colors
+    Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        cards.forEach { card ->
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.bgRaise).border(1.dp, c.rule, RoundedCornerShape(14.dp)).padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 40.dp)) {
+                Column {
+                    Text("btw: " + card.question, style = ConclaveType.meta, color = c.fg3)
+                    val a = card.answer
+                    if (a == null) Text("Thinking", style = ConclaveType.chat, color = c.fg3) else ChatProse(a, streaming = false)
+                }
+                IconButton(onClick = { onDismiss(card.id) }, modifier = Modifier.align(Alignment.TopEnd).offset(x = 36.dp, y = (-6).dp).size(40.dp)) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = c.fg3, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** A word button in the box's row (Just talk, Ask aside, Steer): a pill, 40dp to touch; [on] fills it. */
+@Composable
+private fun RowWord(text: String, hint: String, enabled: Boolean, on: Boolean = false, onClick: () -> Unit) {
+    val c = Conclave.colors
+    Box(
+        Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = enabled, onClickLabel = hint, role = Role.Button, onClick = onClick)
+            .semantics { if (on) selected = true },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = ConclaveType.meta,
+            color = if (on) c.fg else c.fg3,
+            maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (on) c.bgHover else Color.Transparent).padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

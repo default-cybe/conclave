@@ -7,6 +7,13 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Web and desktop app, matching the iPad: Edit on a queued message takes it off the queue and puts its words in the message box, after what you had typed. The phone layout has Steer next to the mic while a turn runs, to add your words to the running turn. A Chat has Steer too while a reply runs and the box has words, and Cmd+Enter (Ctrl+Enter) steers there. Filter this list (in More, and in Sort and group on a phone) narrows the sidebar in place by title, or for a session by its agent, folder, project or device; Done or Escape closes it.
+- Android composer send path matches web: the near-limit heads-up line over the box (Switch model, dismiss until the window resets), any file dropped on the composer joins the message (a `.txt` file too; tablets, multi-window), Edit on a queued message puts its words back in the box (only when this app still holds its files), Steer (or Ctrl/Cmd+Enter on a keyboard) adds the box's words to the running turn in Code sessions while commands and `/btw` keep their own route, Ask aside turns the box into a `/btw` question (never with files) and the answers show as dismissible cards over the box, Just talk in shared chats sends to everyone with no AI reply (files are refused before anything goes, and a failed send keeps the switch on and the words in the box), and Edit in a Code session's message sheet rewinds and puts your words back in the box.
+
 ## [0.4.135] - 2026-12-14
 
 ### Added
@@ -14,7 +21,6 @@ like `## [0.4.16] - 2026-10-24`.
 - Settings > Accounts: one page for every plan and API key (plans and their order, sign-in, models and CLIProxyAPI, API keys, model API keys). It replaces Subscriptions, Plan order and limits, Providers and the CLIProxyAPI part of Secrets; their old addresses open the matching card. Rows drag to reorder on a computer; on a phone each card opens as a sheet. A plan's name opens its drawer: short name, calls, tokens and cost for the last day, week and month, Rename and Remove. `GET /api/accounts/overview` returns the whole page in one answer.
 - Account health: the 1-minute poll tells you once when a plan's sign-in expires, a plan is refused (it is paused at once), a saved reset expires within 48 h, a model list fails for a day, every plan of a vendor is blocked for 2 h, a key is rejected or out of credit, a plugin is behind its pin, or a new model cannot be routed yet, and once when it works again. A built-in "Account health" routine at 08:00 sends a 1-token test only to plans that look broken (`POST /api/accounts/health`).
 - Generation speed in the transcript on web, desktop, Android and iPad: while a reply streams, the live status line shows an estimated rate ("Thinking 9s · 42 tok/s", streamed text and thinking at about 4 characters per token over 5 s), and a finished reply's meta line shows its real speed from the hub ("61 tok/s": output tokens over the time after the first token, with the tokens, stream time and time to first token in the tooltip or long-press). Each assistant message's usage now carries `ttftMs` and `streamMs`. Settings > Appearance > Show generation speed (on by default) hides both.
-- Web and desktop app, matching the iPad: Edit on a queued message takes it off the queue and puts its words in the message box, after what you had typed. The phone layout has Steer next to the mic while a turn runs, to add your words to the running turn. A Chat has Steer too while a reply runs and the box has words, and Cmd+Enter (Ctrl+Enter) steers there. Filter this list (in More, and in Sort and group on a phone) narrows the sidebar in place by title, or for a session by its agent, folder, project or device; Done or Escape closes it.
 
 ### Fixed
 
