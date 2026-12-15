@@ -3,8 +3,9 @@ import SwiftUI
 
 /// Canvas (Android CanvasScreens, web features/canvas): programs by folder, your workflows, the
 /// library's and recent runs. One opens as its graph: block cards in statement order under phase
-/// headers, lit by the run. A program edits here (blocks added, set, wired, renamed, removed; the hub
-/// writes the .flow.ts file); a workflow edits on the web.
+/// headers, lit by the run; on an iPad's full width, the free graph canvas (GraphCanvasView). A program
+/// edits here (blocks added, set, wired, renamed, removed; the hub writes the .flow.ts file), and a
+/// workflow of yours its steps; Ask the agent edits either file in a Code session.
 struct CanvasView: View {
     let hub: HubModel
     @State private var files: [CanvasWords.File]?
@@ -198,78 +199,33 @@ private struct CanvasGraphView: View {
     @State private var newName = ""
     /// A workflow's agent step open for editing.
     @State private var wfEditing: String?
+    /// The free canvas's dragged positions, shown at once and saved to the file's layout.
+    @State private var positions: [String: GraphPoint]?
+    /// A workflow's script path (Ask the agent works in its folder) and the Code session it started.
+    @State private var wfPath: String?
+    @State private var agentSid: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
     private var flowLive: Bool { flow?.lastRun?.live ?? false }
+    /// Ask the agent: a program, or a workflow of yours (web: view.editable).
+    private var canAsk: Bool { file.isProgram || (file.runId == nil && view?.editable == true) }
+    /// The file Ask the agent names, and the key its session is kept under (web agentSessionOf).
+    private var agentFile: String { file.isProgram ? "flows/\(flow?.name ?? file.workflowId).flow.ts" : wfPath ?? file.workflowId }
+    private var runs: [String: CanvasWords.NodeRun] {
+        guard let g = graph else { return [:] }
+        return file.isProgram ? CanvasWords.programRuns(g, flow?.lastRun) : file.runId == nil ? [:] : CanvasWords.nodeRuns(g, calls)
+    }
 
     var body: some View {
-        Page(title: file.title, sub: file.isProgram ? flow?.path : file.runId == nil ? "Workflow" : "Run") {
-            HStack(spacing: 8) {
-                if file.isProgram {
-                    if flowLive { Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy) }
-                    else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
-                } else if file.runId == nil {
-                    // a library workflow (web CanvasPage duplicate): the copy is yours and opens under the same id
-                    if let v = view, !v.editable, v.source == "builtin" || v.source == "plugin" {
-                        Button("Duplicate") { Task { await duplicateFlow() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
-                            .fixedSize()
-                            .accessibilityIdentifier("workflow-duplicate")
-                    }
-                    Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
-                }
-                // a phone has no room for "Canvas" beside Duplicate and Run (it read "Duplic…" and "Can…")
-                Button(action: back) {
-                    if sizeClass == .compact { Image(systemName: "chevron.left") } else { Label("Canvas", systemImage: "chevron.left") }
-                }
-                .buttonStyle(CVButton(look: .quiet, height: 32))
-                .accessibilityLabel("Canvas")
-            }
-        } content: {
-            if file.isProgram, flow != nil { editBar }
-            if file.runId == nil, view?.editable == true { stepBar }
-            if let error { ErrorBox(message: error) { Task { await load() } } }
-            if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
-            if let g = graph {
-                if let e = g.error { Text(e).font(.mono(12.5)).foregroundStyle(Tone.fault) }
-                if let r = view?.readOnly { Text(r).font(.sans(12.5)).foregroundStyle(Tone.fg3) }
-                // each block lit by its own calls (Android nodeRuns), or by a program run's node answers
-                let runs = file.isProgram ? CanvasWords.programRuns(g, flow?.lastRun) : file.runId == nil ? [:] : CanvasWords.nodeRuns(g, calls)
-                if let out = flow?.lastRun?.output, !out.isEmpty, !flowLive {
-                    Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(6)
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
-                }
-                if let f = CanvasWords.firstFailed(g, runs, selected: failedPick) { failedCard(f.node, f.run) }
-                if file.isProgram, g.nodes.isEmpty, g.error == nil { EmptyLine(text: "No blocks yet. Add one to start.") }
-                ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
-                    CardSection(title: s.0 ?? "Start") {
-                        ForEach(s.1) { n in
-                            if file.isProgram {
-                                // a tap opens the block's inspector, or picks it while selecting; not while it runs
-                                Button { tapBlock(n.id) } label: { block(n, runs[n.id], picked: selecting ? picked.contains(n.id) : nil).contentShape(Rectangle()) }
-                                    .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
-                                    .accessibilityIdentifier("block-\(n.id)")
-                            } else if file.runId == nil, view?.editable == true, n.fn != true {
-                                // a workflow's step opens: add a step below, remove it; an agent step also edits
-                                Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
-                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
-                            } else if runs[n.id]?.state == "failed" {
-                                // a failed block of a run picks the card's block
-                                Button { failedPick = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
-                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("failed-\(n.id)")
-                            } else {
-                                block(n, runs[n.id])
-                            }
-                        }
-                    }
-                }
-            } else if error == nil {
-                LoadingLine()
-            }
+        Group {
+            if sizeClass == .compact { listPage } else { canvasPage }
         }
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
         .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
+        .task { if !file.isProgram, file.runId == nil { wfPath = try? await hub.client.workflowPath(file.workflowId) } }
+        .sheet(isPresented: $asking) { askSheet }
         .sheet(isPresented: Binding(get: { wfEditing != nil }, set: { if !$0 { wfEditing = nil } })) {
             if let id = wfEditing, let n = view?.graph.nodes.first(where: { $0.id == id }) {
                 WorkflowStepSheet(node: n, models: hub.models, agents: hub.agents, saving: saving,
@@ -304,6 +260,141 @@ private struct CanvasGraphView: View {
         }
     }
 
+    /// The iPad's Canvas (web Canvas mode): the bars and notes above, the free graph canvas filling the rest.
+    private var canvasPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(file.title).font(.sans(20, .semibold)).foregroundStyle(Tone.fg).accessibilityAddTraits(.isHeader)
+                    if let sub = pageSub { Text(sub).font(.sans(13)).foregroundStyle(Tone.fg3) }
+                }
+                Spacer(minLength: 0)
+                headerButtons
+            }
+            .padding(.horizontal, 24).padding(.top, 20)
+            VStack(alignment: .leading, spacing: 10) { notes(canvas: true) }.padding(.horizontal, 24)
+            if let g = graph {
+                GraphCanvasView(graph: g, runs: runs, saved: positions, kindWord: kindWord, selected: editing ?? wfEditing ?? failedPick,
+                                focus: CanvasWords.firstFailed(g, runs)?.node.id ?? runs.first { $0.value.state == "running" }?.key,
+                                picked: selecting ? picked : nil, tap: tapNode, tag: nodeTag, onMove: movable ? { id, p in move(id, p) } : nil)
+                    .overlay(Rectangle().frame(height: 1).foregroundStyle(Tone.rule), alignment: .top)
+            } else {
+                Spacer()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Tone.bg.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var pageSub: String? { file.isProgram ? flow?.path : file.runId == nil ? "Workflow" : "Run" }
+    /// Blocks move on a program that is not running, and on a workflow of yours; a run stays as laid out.
+    private var movable: Bool { file.isProgram ? !flowLive && !selecting : file.runId == nil && view?.editable == true }
+
+    /// A tap on the canvas does what a tap on the list's row does.
+    private func tapNode(_ id: String) {
+        guard let n = graph?.nodes.first(where: { $0.id == id }) else { return }
+        if file.isProgram { if !flowLive { tapBlock(id) } }
+        else if file.runId == nil, view?.editable == true, n.fn != true { wfEditing = id }
+        else if runs[id]?.state == "failed" { failedPick = id }
+    }
+
+    private func nodeTag(_ n: GraphNode) -> String {
+        if file.isProgram { return "block-\(n.id)" }
+        if file.runId == nil, view?.editable == true, n.fn != true { return "step-\(n.id)" }
+        return runs[n.id]?.state == "failed" ? "failed-\(n.id)" : "gnode-\(n.id)"
+    }
+
+    private func kindWord(_ n: GraphNode) -> String { catalog.first { $0.block == n.block }?.title ?? n.kind }
+
+    /// A dragged block: shown where it was let go, then the whole map saved (PUT graph/layout).
+    private func move(_ id: String, _ p: GraphPoint) {
+        var m = positions ?? [:]
+        m[id] = p
+        positions = m
+        Task {
+            do {
+                if let sid = file.sessionId { try await hub.client.saveFlowLayout(sid, file.workflowId, m) }
+                else { try await hub.client.saveWorkflowLayout(file.workflowId, m) }
+            } catch { saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+        }
+    }
+
+    private var listPage: some View {
+        Page(title: file.title, sub: pageSub) {
+            headerButtons
+        } content: {
+            notes(canvas: false)
+            if let g = graph {
+                ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
+                    CardSection(title: s.0 ?? "Start") {
+                        ForEach(s.1) { n in
+                            if file.isProgram {
+                                // a tap opens the block's inspector, or picks it while selecting; not while it runs
+                                Button { tapBlock(n.id) } label: { block(n, runs[n.id], picked: selecting ? picked.contains(n.id) : nil).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
+                                    .accessibilityIdentifier("block-\(n.id)")
+                            } else if file.runId == nil, view?.editable == true, n.fn != true {
+                                // a workflow's step opens: add a step below, remove it; an agent step also edits
+                                Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
+                            } else if runs[n.id]?.state == "failed" {
+                                // a failed block of a run picks the card's block
+                                Button { failedPick = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                    .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("failed-\(n.id)")
+                            } else {
+                                block(n, runs[n.id])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bars, notes and failed card over the blocks; the list adds the blocks, the iPad the canvas.
+    @ViewBuilder private func notes(canvas: Bool) -> some View {
+        if file.isProgram, flow != nil { editBar }
+        if file.runId == nil, view?.editable == true { stepBar }
+        if let error { ErrorBox(message: error) { Task { await load() } } }
+        if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
+        if let g = graph {
+            if let e = g.error { Text(e).font(.mono(12.5)).foregroundStyle(Tone.fault) }
+            if let r = view?.readOnly { Text(r).font(.sans(12.5)).foregroundStyle(Tone.fg3) }
+            if let out = flow?.lastRun?.output, !out.isEmpty, !flowLive {
+                Text(out).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(canvas ? 2 : 6)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+            }
+            if let f = CanvasWords.firstFailed(g, runs, selected: failedPick) { failedCard(f.node, f.run) }
+            if file.isProgram, g.nodes.isEmpty, g.error == nil { EmptyLine(text: "No blocks yet. Add one to start.") }
+        } else if error == nil {
+            LoadingLine()
+        }
+    }
+
+    private var headerButtons: some View {
+            HStack(spacing: 8) {
+                if file.isProgram {
+                    if flowLive { Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy) }
+                    else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
+                } else if file.runId == nil {
+                    // a library workflow (web CanvasPage duplicate): the copy is yours and opens under the same id
+                    if let v = view, !v.editable, v.source == "builtin" || v.source == "plugin" {
+                        Button("Duplicate") { Task { await duplicateFlow() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
+                            .fixedSize()
+                            .accessibilityIdentifier("workflow-duplicate")
+                    }
+                    Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
+                }
+                // a phone has no room for "Canvas" beside Duplicate and Run (it read "Duplic…" and "Can…")
+                Button(action: back) {
+                    if sizeClass == .compact { Image(systemName: "chevron.left") } else { Label("Canvas", systemImage: "chevron.left") }
+                }
+                .buttonStyle(CVButton(look: .quiet, height: 32))
+                .accessibilityLabel("Canvas")
+            }
+    }
+
     private func rename() async {
         let to = newName.trimmingCharacters(in: .whitespaces)
         guard let sid = file.sessionId, let from = flow?.name, !to.isEmpty, to != from else { return }
@@ -333,7 +424,7 @@ private struct CanvasGraphView: View {
                 } else if let runId = file.runId, !r.seqs.isEmpty {
                     Button("Re-run from here") { Task { await rerun(runId, r.seqs) } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(live)
                 }
-                if file.isProgram {
+                if canAsk {
                     Button("Ask the agent") { askText = ""; asking = true }.buttonStyle(CVButton(look: .outline, height: 32))
                         .accessibilityIdentifier("canvas-ask")
                 }
@@ -341,29 +432,40 @@ private struct CanvasGraphView: View {
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .panel(Tone.raise, radius: Radius.r3, border: Tone.fault.opacity(0.5))
-        .sheet(isPresented: $asking) { askSheet(n, r) }
     }
 
-    /// Ask the agent (web AgentPanel): the words go to the program's Code session with the file, the block
-    /// and the last error; the canvas reads the file again while it runs.
-    private func askSheet(_ n: GraphNode, _ r: CanvasWords.NodeRun) -> some View {
-        let path = "flows/\(flow?.name ?? file.workflowId).flow.ts"
+    /// What Ask the agent sends with the words: the failed block (or the open one) and its error.
+    private var askAbout: (node: GraphNode?, error: String?) {
+        guard let g = graph else { return (nil, nil) }
+        if let f = CanvasWords.firstFailed(g, runs, selected: failedPick) { return (f.node, f.run.error) }
+        return (g.nodes.first { $0.id == (editing ?? wfEditing) }, nil)
+    }
+
+    /// The Code session Ask the agent sends to: a program's folder session; a workflow's own, kept per file.
+    private var askSession: String? { file.sessionId ?? agentSid ?? CanvasWords.agentSession(agentFile) }
+
+    /// Ask the agent (web AgentPanel): the words go to a Code session with the file, the block and the
+    /// last error; the canvas reads the file again while it runs.
+    private var askSheet: some View {
+        let path = agentFile
+        let about = askAbout
         return NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Say what to change, such as \u{201C}add a step that summarises the results\u{201D}. The agent edits \(path) in a Code session there, and the canvas shows the new file when it is done.")
                     .font(.sans(13)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
-                Text(CanvasWords.agentWith(file: path, label: n.label.isEmpty ? nil : n.label, error: r.error != nil))
+                Text(CanvasWords.agentWith(file: path, label: about.node.flatMap { $0.label.isEmpty ? nil : $0.label }, error: about.error != nil))
                     .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
                 TextField("Ask the agent to change this file", text: $askText, axis: .vertical).lineLimit(3...8)
                     .font(.sans(14)).padding(10).panel(Tone.raise, radius: Radius.r2, border: Tone.rule2)
                     .accessibilityLabel("Ask the agent")
                 HStack {
-                    if let sid = file.sessionId {
+                    if let sid = askSession, hub.sessions.contains(where: { $0.id == sid }) {
                         Button("Open the session") { asking = false; openSession(sid) }.font(.sans(12.5)).foregroundStyle(Tone.fg3).buttonStyle(.plain)
                     }
                     Spacer()
-                    Button("Send") { Task { await ask(path, n, r) } }.buttonStyle(CVButton(look: .solid, height: 32))
+                    Button("Send") { Task { await ask(path, about.node, about.error) } }.buttonStyle(CVButton(look: .solid, height: 32))
                         .disabled(askText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || askBusy)
+                        .accessibilityIdentifier("canvas-ask-send")
                 }
                 Spacer()
             }
@@ -374,11 +476,22 @@ private struct CanvasGraphView: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func ask(_ path: String, _ n: GraphNode, _ r: CanvasWords.NodeRun) async {
-        guard let sid = file.sessionId else { return }
+    private func ask(_ path: String, _ n: GraphNode?, _ error: String?) async {
         askBusy = true
         defer { askBusy = false }
-        let msg = CanvasWords.agentMessage(askText, file: path, selection: [(label: n.label, lines: "lines \(n.start) to \(n.end)")], error: r.error)
+        // a workflow: its own Code session in the script's folder, made on the first ask (web AgentPanel)
+        var sid = askSession.flatMap { id in file.sessionId != nil || hub.sessions.contains(where: { $0.id == id }) ? id : nil }
+        if sid == nil {
+            guard let id = await hub.create(CreateSessionInput(cwd: CanvasWords.folderOf(wfPath), title: CanvasWords.agentTitle(path))) else {
+                line = "Did not send. " + (hub.error ?? "")
+                return
+            }
+            CanvasWords.rememberAgentSession(path, id)
+            agentSid = id
+            sid = id
+        }
+        guard let sid else { return }
+        let msg = CanvasWords.agentMessage(askText, file: path, selection: n.map { [(label: $0.label, lines: "lines \($0.start) to \($0.end)")] } ?? [], error: error)
         do {
             _ = try await hub.client.send(sid, SendInput(text: msg, whenBusy: "queue"))
             asking = false
@@ -475,6 +588,9 @@ private struct CanvasGraphView: View {
             if !undo.isEmpty {
                 Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(busy)
             }
+            // web: the Agent tab of a workflow of yours; a new Code session per file, in the script's folder
+            Button("Ask the agent") { askText = ""; asking = true }.buttonStyle(CVButton(look: .quiet, height: 32))
+                .accessibilityIdentifier("workflow-ask")
             Spacer()
             if let saving { Text(saving).font(.sans(12)).foregroundStyle(saving.hasPrefix("Not") ? Tone.fault : Tone.fg3).lineLimit(2) }
         }
@@ -723,11 +839,13 @@ private struct CanvasGraphView: View {
         do {
             if let sid = file.sessionId {
                 flow = try await hub.client.flowGraph(sid, file.workflowId)
+                if let l = flow?.layout { positions = l }
             } else if let run = file.runId {
                 view = try await hub.client.workflowRunGraph(run)
                 calls = (try? await hub.client.workflowRun(run))?.calls ?? []
             } else {
                 view = try await hub.client.workflowGraph(file.workflowId)
+                if let l = view?.layout { positions = l }
             }
             error = nil
         } catch {
