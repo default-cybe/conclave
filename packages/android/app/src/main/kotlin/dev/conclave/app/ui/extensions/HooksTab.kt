@@ -52,7 +52,7 @@ import dev.conclave.client.builtinHooks
 import dev.conclave.client.fixHook
 import dev.conclave.client.hookRecipe
 import dev.conclave.client.hookRecipes
-import dev.conclave.client.hooks
+import dev.conclave.client.hooksOverview
 import dev.conclave.client.importHooks
 import dev.conclave.client.installHookRecipe
 import dev.conclave.client.logic.ExtFormat
@@ -109,7 +109,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
     val c = Conclave.colors
     val scope = rememberCoroutineScope()
     var view by rememberSaveable { mutableStateOf("events") }
-    val ov = rememberLoad(cwd) { hub.api { it.hooks(cwd) } }
+    val ov = rememberLoad(cwd) { hub.api { it.hooksOverview(cwd) } }
     val recipes = rememberLoad(cwd) { hub.api { it.hookRecipes(cwd) } }
     var form by remember { mutableStateOf<Pair<Draft, HookWords.HandlerRef?>?>(null) }
     var test by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }

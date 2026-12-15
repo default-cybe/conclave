@@ -243,7 +243,8 @@ suspend fun ConclaveClient.checkTool(tool: String, input: JsonObject?, agent: St
 
 // ---------------------------------------------------------------- hooks
 
-suspend fun ConclaveClient.hooks(cwd: String? = null): HooksOverview = get(p("api", "hooks"), HooksOverview.serializer(), cwdQ(cwd))
+// named apart from the member ConclaveClient.hooks(), whose older shape would shadow this one
+suspend fun ConclaveClient.hooksOverview(cwd: String? = null): HooksOverview = get(p("api", "hooks"), HooksOverview.serializer(), cwdQ(cwd))
 
 /** Replaces the whole scope: [hooks] is the full HooksConfig of user (config.json) or project (.conclave/settings.json). */
 suspend fun ConclaveClient.saveHooks(scope: String, cwd: String?, hooks: JsonObject) =
