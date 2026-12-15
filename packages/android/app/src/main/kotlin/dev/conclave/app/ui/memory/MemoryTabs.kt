@@ -112,6 +112,7 @@ private fun Snippet(text: String) {
     }
 }
 
+@Composable
 private fun toneColor(t: MemoryConnectionWords.Tone) = when (t) {
     MemoryConnectionWords.Tone.OK -> Conclave.colors.ok
     MemoryConnectionWords.Tone.FAULT -> Conclave.colors.fault
