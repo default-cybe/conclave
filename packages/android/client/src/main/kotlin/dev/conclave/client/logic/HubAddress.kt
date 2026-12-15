@@ -140,6 +140,9 @@ sealed class DeepLink {
     /** conclave://usage (the Usage widget): the Usage page. */
     data object Usage : DeepLink()
 
+    /** conclave://extensions or the web's /extensions: the Extensions page. */
+    data object Extensions : DeepLink()
+
     /**
      * conclave://settings/<page>[#section] or the web's /settings/<page>[#section] (health notices link to
      * /settings/accounts): one of [PAGES]. [section] is an Accounts card: cliproxy, sign-in or api-keys.
@@ -210,6 +213,7 @@ sealed class DeepLink {
                     "shares", "share" -> Shares(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "map" -> MapPage
                     "usage" -> Usage
+                    "extensions" -> Extensions
                     "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
                     "today" -> Today
                     "meetings", "meeting" -> Meetings(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
@@ -234,6 +238,7 @@ sealed class DeepLink {
             if (parts.size >= 2 && parts[0] == "settings") Settings.of(parts[1], fragment?.let(::decode))?.let { return it }
             if (parts[0] == "shares") return Shares(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size == 1 && parts[0] == "map") return MapPage
+            if (parts[0] == "extensions") return Extensions
             if (parts[0] == "meetings") return Meetings(parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "new" }?.let { decode(it) })
             if (parts.size == 2 && parts[0] == "memory" && parts[1] == "map") return MemoryMap()
             return null

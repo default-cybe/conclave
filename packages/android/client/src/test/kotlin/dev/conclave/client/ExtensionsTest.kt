@@ -61,4 +61,18 @@ class ExtensionsTest {
         )
         assertEquals("1 from plugins, 1 yours, 1 from other CLIs", ExtensionWords.byOrigin(inv, "skill"))
     }
+
+    @Test
+    fun commandArgumentsFillLikeTheHub() {
+        assertEquals("fix c and \"a b\" c", ExtensionWords.substitute("fix \$1 and \$ARGUMENTS", "\"a b\" c"))
+        assertEquals("x y \$", ExtensionWords.substitute("\$1 \$2 \$\$", "x y", "numbered"))
+        assertEquals("a rest of it", ExtensionWords.substitute("\$1 \$2", "a rest of it", "opencode"))
+        assertEquals("do\n\nmore", ExtensionWords.substitute("do", "more", "opencode"))
+    }
+
+    @Test
+    fun extensionsLinksOpenThePage() {
+        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("conclave://extensions"))
+        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("https://hub.example/extensions/skills"))
+    }
 }

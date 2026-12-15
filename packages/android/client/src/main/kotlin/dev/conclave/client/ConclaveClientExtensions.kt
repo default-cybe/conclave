@@ -459,6 +459,43 @@ object ExtensionWords {
         return "Use owner/repo for GitHub, a git URL, or a full path on the hub that starts with / or ~."
     }
 
+    /** Words of a command's arguments: quoted ones stay whole (core splitArgs). */
+    fun splitArgs(args: String): List<String> = Regex("\"([^\"]*)\"|'([^']*)'|(\\S+)").findAll(args).map { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: "" }.toList()
+
+    /** A command's text with [args] filled in, as the hub does it (core substituteArgsStyled; gemini treated as claude here). */
+    fun substitute(body: String, args: String, style: String? = null): String {
+        val raw = args.trim()
+        val t = splitArgs(args)
+        return when (style) {
+            "numbered" -> body.replace("$$", "\u0000").replace("\$ARGUMENTS", raw)
+                .replace(Regex("\\$([1-9])")) { t.getOrNull(it.groupValues[1].toInt() - 1) ?: "" }.replace("\u0000", "$")
+            "opencode" -> {
+                val nums = Regex("\\$(\\d+)").findAll(body).map { it.groupValues[1].toInt() }.filter { it > 0 }.toList()
+                if (nums.isEmpty() && "\$ARGUMENTS" !in body) return if (raw.isNotEmpty()) "$body\n\n$raw" else body
+                val last = nums.maxOrNull() ?: 0
+                body.replace(Regex("\\$(\\d+)")) { m ->
+                    val n = m.groupValues[1].toInt()
+                    when {
+                        n == 0 -> m.value
+                        n == last -> t.drop(n - 1).joinToString(" ")
+                        else -> t.getOrNull(n - 1) ?: ""
+                    }
+                }.replace("\$ARGUMENTS", raw)
+            }
+            else -> body.replace(Regex("\\\$ARGUMENTS\\[(\\d+)]")) { t.getOrNull(it.groupValues[1].toInt()) ?: "" }
+                .replace("\$ARGUMENTS", raw)
+                .replace(Regex("\\$(\\d)(?!\\d)")) { t.getOrNull(it.groupValues[1].toInt()) ?: "" }
+        }
+    }
+
+    /** "plugin hookify", "Claude Code", "built in" (web sourceWord). */
+    fun sourceWord(source: String, plugin: String? = null): String = if (source == "plugin") (plugin?.let { "plugin $it" } ?: "plugin") else SOURCE_WORDS[source] ?: source
+
+    private val SOURCE_WORDS = mapOf(
+        "builtin" to "built in", "user" to "user", "project" to "project", "claude" to "Claude Code", "codex" to "Codex",
+        "opencode" to "OpenCode", "gemini" to "Gemini CLI", "agents" to "shared .agents", "config" to "user",
+    )
+
     /** Curated first: the owner's picks, then recommended by rank, then by stars (web sortCurated). */
     val curated: Comparator<CatalogItem> = compareBy<CatalogItem>({ !it.must }, { !it.recommended }, { if (it.recommended) it.rank ?: 999 else 0 }, { -(it.stars ?: 0) })
 }

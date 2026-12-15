@@ -159,6 +159,7 @@ object Routes {
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
     const val ROUTINES = "routines"
+    const val EXTENSIONS = "extensions"
     const val MEMORY = "memory"
     const val REFLECT = "reflect"
     const val DEVICES = "devices"
@@ -262,6 +263,7 @@ object Routes {
         "workflow-library" -> workflowLibrary()
         "agents" -> AGENTS
         "routines" -> ROUTINES
+        "extensions" -> EXTENSIONS
         "memory" -> MEMORY
         "import" -> importChats()
         "map" -> MAP
@@ -292,6 +294,7 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.SESSIONS -> top(Routes.code())
     SettingsPage.TASKS -> push(Routes.TASKS)
     SettingsPage.ROUTINES -> push(Routes.ROUTINES)
+    SettingsPage.EXTENSIONS -> push(Routes.EXTENSIONS)
     SettingsPage.WORKFLOWS -> push(Routes.workflowRuns())
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
@@ -453,6 +456,10 @@ private fun MainScaffold() {
             // the home-screen widgets (widgets/Widgets.kt)
             DeepLink.Usage -> {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
+            DeepLink.Extensions -> {
+                nav.navigate(Routes.EXTENSIONS) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
@@ -764,6 +771,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
+            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = { nav.navigate(Routes.ROUTINES) }) }
             composable(Routes.MEMORY) { entry ->
                 // Open in Notes on the map leaves the memory it names here
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
