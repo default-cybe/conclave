@@ -772,6 +772,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onImport = { nav.navigate(Routes.importChats()) },
                     onMap = { nav.navigate(Routes.memoryMap()) { launchSingleTop = true } },
                     onSettings = { push(Routes.defaults(memory = true)) },
+                    onOpenSession = openChat,
                     focus = focus,
                     onFocused = { entry.savedStateHandle["focus"] = null },
                 )
