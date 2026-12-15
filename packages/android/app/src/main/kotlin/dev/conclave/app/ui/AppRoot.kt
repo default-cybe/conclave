@@ -847,7 +847,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     a?.getBoolean("library") == true -> CanvasFile.Group.LIBRARY
                     else -> CanvasFile.Group.YOURS
                 }
-                CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back, onOpenSession = { sid -> nav.navigate(Routes.session(sid)) { launchSingleTop = true } })
+                CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back, onOpenFile = { nf -> nav.popBackStack(); nav.navigate(Routes.canvasFile(nf)) }, onOpenSession = { sid -> nav.navigate(Routes.session(sid)) { launchSingleTop = true } })
             }
             composable(Routes.DEVICES) {
                 DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) })

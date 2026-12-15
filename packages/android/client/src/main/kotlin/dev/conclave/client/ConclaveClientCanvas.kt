@@ -151,8 +151,8 @@ suspend fun ConclaveClient.restoreWorkflowGraph(id: String, sha: String, baseSha
 suspend fun ConclaveClient.saveWorkflowLayout(id: String, nodes: Map<String, LayoutPos>) =
     sendUnit("PUT", p("api", "workflows", id, "graph", "layout"), layoutBody(nodes))
 
-/** A library workflow copied to your own, where it is editable. */
-suspend fun ConclaveClient.copyWorkflow(id: String) = sendUnit("POST", p("api", "workflows", id, "copy"))
+/** A library workflow copied to your own, where it is editable; the copy, with its path. */
+suspend fun ConclaveClient.copyWorkflow(id: String): WorkflowSummary = sendJson("POST", p("api", "workflows", id, "copy"), null, WorkflowSummary.serializer())
 
 /** Re-run the calls [seqs] of a run and what depends on them; the rest replay from the journal. */
 suspend fun ConclaveClient.rerunWorkflowCalls(runId: String, seqs: List<Int>): WorkflowRun =

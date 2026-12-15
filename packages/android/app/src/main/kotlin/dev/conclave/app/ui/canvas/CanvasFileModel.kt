@@ -96,6 +96,8 @@ data class CanvasView(
     val values: Map<String, String> = emptyMap(),
     /** Ask the agent works here. */
     val agent: Boolean = false,
+    /** The shown workflow run's status: Re-run from here needs an ended run. */
+    val runStatus: WorkflowRunStatus? = null,
 )
 
 data class CanvasHistory(val canUndo: Boolean = false, val canRedo: Boolean = false, val nextUndo: String? = null, val nextRedo: String? = null)
@@ -136,6 +138,9 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
     private var path: String? = null
     private var agentSid: String? = null
     private val runOnly: String? = (file as? CanvasFile.Workflow)?.runId
+
+    /** The file, its workflow's args and its first run state are read: until then Run could skip the args and the canvas would open before the failed node. */
+    private var ready = false
 
     private val editor = CanvasEdit.FileEditor<Any>(
         object : CanvasEdit.Io<Any> {
@@ -192,14 +197,14 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
                             ?: throw IllegalStateException("No Code session works in ${file.cwd} on ${file.device}, so the hub cannot read its flows. Start one there, then open the file again.")
                         val v = hub.api { it.flowGraph(sid(), file.name) }
                         if (!Canvas.flowLive(flowRun)) flowRun = v.lastRun
-                        take(v)
                         editor.shows(v.sha)
+                        take(v)
                         if (specs.value.isEmpty()) specs.value = runCatching { hub.api { it.flowBlocks() } }.getOrDefault(emptyList())
                     }
                     is CanvasFile.Workflow -> {
                         val v = read()
-                        take(v)
                         editor.shows(shaOf(v))
+                        take(v)
                         if (runOnly == null) {
                             val w = hub.api { it.workflow(file.id) }
                             path = w.path
@@ -211,11 +216,14 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
                         }
                     }
                 }
+                ready = true
                 readRun()
                 error.value = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // the file and its args read but not the run: show the file without it
+                if (ready && view.value == null) publish()
                 if (view.value == null) error.value = errorText(e) else say(errorText(e))
             }
         }
@@ -253,6 +261,7 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
     }
 
     private fun publish() {
+        if (!ready) return
         val v = when (file) {
             is CanvasFile.Program -> {
                 val r = flowRun
@@ -299,6 +308,7 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
                     logs = detail?.logs.orEmpty().map { (if (it.ts > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it.ts)) else "") to it.text },
                     calls = runs.mapValues { (_, nr) -> detail?.calls.orEmpty().filter { it.seq in nr.seqs } },
                     agent = editable,
+                    runStatus = r?.status,
                 )
             }
         }
@@ -332,17 +342,25 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
         }
     }
 
-    /** A failed node's Re-run: a program runs the whole file; a workflow re-runs the node's calls and what depends on them. */
-    fun rerun(nodeId: String) {
-        if (file is CanvasFile.Program) return run()
-        val id = detail?.run?.id ?: return
+    /**
+     * A failed node's Re-run: a program runs the whole file; a workflow re-runs
+     * the node's calls and what depends on them. From a run's own canvas the
+     * new run opens in [onOpen].
+     */
+    fun rerun(nodeId: String, onOpen: (CanvasFile) -> Unit = {}) {
+        val f = file as? CanvasFile.Workflow ?: return run()
+        val r = detail?.run ?: return
         val seqs = view.value?.calls?.get(nodeId)?.map { it.seq }.orEmpty()
-        if (seqs.isEmpty() || busy.value) return
+        if (!CanvasEdit.canReplay(r.status, seqs) || busy.value) return
         busy.value = true
         action {
             try {
-                runId = hub.api { it.rerunWorkflowCalls(id, seqs) }.id
-                readRun()
+                val next = hub.api { it.rerunWorkflowCalls(r.id, seqs) }
+                if (runOnly != null) onOpen(f.copy(runId = next.id, live = true, failed = false))
+                else {
+                    runId = next.id
+                    readRun()
+                }
             } finally {
                 busy.value = false
             }
@@ -485,6 +503,12 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
 
     fun setInput(nodeId: String, input: String, value: JsonPrimitive) = ops(input) { send -> send(CanvasEdit.set(nodeId, input, value)) }
 
+    /** A typed field's text: a number that is not one is said, not saved. */
+    fun setInput(nodeId: String, input: String, text: String, widget: String) {
+        val value = CanvasEdit.settingValue(text, widget) ?: return say("$input needs a number.")
+        setInput(nodeId, input, value)
+    }
+
     fun connect(nodeId: String, input: String, from: String?) =
         if (from == null) ops("cut wire") { send -> send(CanvasEdit.disconnect(nodeId, input)) } else ops("wire") { send -> send(CanvasEdit.connect(nodeId, input, from)) }
 
@@ -509,10 +533,11 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
     fun duplicateToEdit() {
         val f = file as? CanvasFile.Workflow ?: return
         action("Duplicated. The copy is yours to edit.") {
-            hub.api { it.copyWorkflow(f.id) }
+            // Ask the agent edits the copy's file, not the library's
+            path = hub.api { it.copyWorkflow(f.id) }.path
             val v = hub.api { it.workflowGraph(f.id) }
-            take(v)
             editor.shows(v.sha)
+            take(v)
         }
     }
 
@@ -560,7 +585,7 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
                 var sid = agentSession()
                 if (sid == null || hub.sessions.value.none { it.id == sid }) {
                     val s = hub.api {
-                        it.createSession(CreateSessionInput(device = (file as? CanvasFile.Program)?.device, cwd = agentCwd, title = CanvasEdit.agentTitle(agentFile)))
+                        it.createSession(CreateSessionInput(device = (file as? CanvasFile.Program)?.device ?: CanvasEdit.HUB_DEVICE, cwd = agentCwd, title = CanvasEdit.agentTitle(agentFile)))
                     }
                     hub.putSession(s)
                     sid = s.id
@@ -600,11 +625,13 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
         }
     }
 
+    /** Between steps, never during one: the agent's version drops Undo and Redo (they would write over it). */
     private suspend fun reloadIfChanged() {
-        val v = runCatching { read() }.getOrNull() ?: return
-        if (shaOf(v) != editor.sha) {
-            take(v)
-            editor.shows(shaOf(v))
+        try {
+            editor.refresh { read() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 

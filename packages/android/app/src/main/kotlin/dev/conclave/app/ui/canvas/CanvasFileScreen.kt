@@ -220,6 +220,7 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit, onOpenFile: (CanvasFile) 
                 onAsk = { vm.openAgent(); sheet = "agent" },
                 vm = vm,
                 onRemoved = { selected = null },
+                onOpen = onOpenFile,
             )
         }
     }
@@ -429,24 +430,24 @@ private fun NodeCard(n: GraphNode, b: CanvasBlock?, selected: Boolean, modifier:
     }
 }
 
-/** A text field that saves when it loses focus or on Done, as the web's inspector fields. */
+/** A text field that saves when it loses focus or on Done, as the web's inspector fields. A cleared field saves empty unless [required]. */
 @Composable
-private fun SaveField(label: String, value: String, enabled: Boolean = true, singleLine: Boolean = true, help: String? = null, onSave: (String) -> Unit) {
+private fun SaveField(label: String, value: String, enabled: Boolean = true, singleLine: Boolean = true, help: String? = null, required: Boolean = false, onSave: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     OutlinedTextField(
         text, { text = it },
-        Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && text != value && text.isNotBlank()) onSave(text) },
+        Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && CanvasEdit.saves(value, text, required)) onSave(text) },
         label = { Text(label) },
         enabled = enabled,
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,
         supportingText = help?.let { { Text(it) } },
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (text != value && text.isNotBlank()) onSave(text) }),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (CanvasEdit.saves(value, text, required)) onSave(text) }),
     )
 }
 
 @Composable
-private fun Inspector(v: CanvasView, node: GraphNode, specs: List<FlowBlockSpec>, onAsk: () -> Unit, vm: CanvasViewModel, onRemoved: () -> Unit) {
+private fun Inspector(v: CanvasView, node: GraphNode, specs: List<FlowBlockSpec>, onAsk: () -> Unit, vm: CanvasViewModel, onRemoved: () -> Unit, onOpen: (CanvasFile) -> Unit) {
     val c = Conclave.colors
     val b = v.blocks.firstOrNull { it.id == node.id }
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -460,7 +461,10 @@ private fun Inspector(v: CanvasView, node: GraphNode, specs: List<FlowBlockSpec>
         if (b?.state == BlockState.FAILED) {
             Text(b.error ?: "failed", style = CodeStyle, color = c.fault)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (v.canRun && (v.program || v.calls[node.id].orEmpty().isNotEmpty())) OutlinedButton(onClick = { vm.rerun(node.id) }, enabled = !v.live) { Text(if (v.program) "Re-run" else "Re-run from here") }
+                // a workflow replays from its journal, a past run's canvas too (the new run opens)
+                if (if (v.program) v.canRun else CanvasEdit.canReplay(v.runStatus, v.calls[node.id].orEmpty().map { it.seq })) {
+                    OutlinedButton(onClick = { vm.rerun(node.id, onOpen) }, enabled = !v.live) { Text(if (v.program) "Re-run" else "Re-run from here") }
+                }
                 if (v.agent) OutlinedButton(onClick = onAsk) { Text("Ask the agent") }
             }
         }
@@ -482,7 +486,7 @@ private fun Inspector(v: CanvasView, node: GraphNode, specs: List<FlowBlockSpec>
 @Composable
 private fun ProgramFields(v: CanvasView, node: GraphNode, spec: FlowBlockSpec?, vm: CanvasViewModel) {
     if (!v.editable) return
-    if (CanvasEdit.programRenamable(node)) SaveField("Name", node.declares.first(), help = "What other blocks call its value. Renaming changes it everywhere it is read.") { vm.rename(node, it) }
+    if (CanvasEdit.programRenamable(node)) SaveField("Name", node.declares.first(), help = "What other blocks call its value. Renaming changes it everywhere it is read.", required = true) { vm.rename(node, it) }
     if (node.kind != "block") return
     val earlier = CanvasEdit.wireSources(v.graph, node.id)
     for (inp in spec?.inputs.orEmpty()) {
@@ -505,7 +509,7 @@ private fun ProgramFields(v: CanvasView, node: GraphNode, spec: FlowBlockSpec?, 
                 Text(inp.name, Modifier.weight(1f), style = ConclaveType.rowTitle, color = Conclave.colors.fg)
                 Switch(CanvasEdit.text(a?.value) == "true", { on -> vm.setInput(node.id, inp.name, kotlinx.serialization.json.JsonPrimitive(on)) })
             }
-            else -> SaveField(inp.name, CanvasEdit.text(a?.value), help = inp.help) { vm.setInput(node.id, inp.name, CanvasEdit.settingValue(it, inp.widget)) }
+            else -> SaveField(inp.name, CanvasEdit.text(a?.value), help = inp.help) { vm.setInput(node.id, inp.name, it, inp.widget) }
         }
     }
 }
@@ -519,7 +523,8 @@ private fun WorkflowFields(v: CanvasView, node: GraphNode, vm: CanvasViewModel) 
     if (node.kind != "agent") return Text("Only an agent node has settings to edit here. Edit the rest in the script.", style = ConclaveType.meta, color = Conclave.colors.fg3)
     for ((field, label, help) in listOf(Triple("label", "Label", "The name the run shows for this call."), Triple("model", "Model", "A tier word (fast, smart, deep) or a model name."), Triple("agentType", "Agent", "An installed agent, such as explore or builder."))) {
         val computed = node.opts?.get(field) == null && node.source.contains("$field:")
-        SaveField(label, CanvasEdit.text(node.opts?.get(field)?.value), enabled = !computed, help = if (computed) "$label is computed in the script; edit it there." else help) { vm.setting(node.id, field, it) }
+        // a label, a model and an agent need a word; a prompt part may be cleared
+        SaveField(label, CanvasEdit.text(node.opts?.get(field)?.value), enabled = !computed, help = if (computed) "$label is computed in the script; edit it there." else help, required = true) { vm.setting(node.id, field, it) }
     }
     val locked = node.promptLocked
     if (locked != null) Text("Prompt: $locked.", style = ConclaveType.meta, color = Conclave.colors.fg3)
