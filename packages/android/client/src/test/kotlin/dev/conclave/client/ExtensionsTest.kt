@@ -165,4 +165,26 @@ class ExtensionsTest {
         assertEquals("Go {{args}}", ExtensionWords.commandFromFile("description = \"d\"\nprompt = \"\"\"\nGo {{args}}\"\"\"", "/p/go.toml").body)
         assertEquals("gemini", ExtensionWords.commandStyle("gemini", null))
     }
+
+    @Test
+    fun pluginDetailsAreReadOnceEachAndAFailedOneKeepsItsListEntry() = kotlinx.coroutines.runBlocking {
+        val server = mockwebserver3.MockWebServer()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest) = when (request.url.encodedPath) {
+                "/api/plugins" -> mockwebserver3.MockResponse(body = """[{"name":"a"},{"name":"b"}]""")
+                "/api/plugins/a" -> mockwebserver3.MockResponse(body = """{"name":"a","commands":[{"name":"go","path":"/x/go.md","body":"go"}]}""")
+                else -> mockwebserver3.MockResponse(code = 500, body = """{"error":"boom"}""")
+            }
+        }
+        server.start()
+        try {
+            val got = ConclaveClient(server.url("/").toString(), "t").pluginsWithDetail()
+            assertEquals(listOf("a", "b"), got.map { it.name })
+            assertEquals(listOf("go"), got[0].commands.map { it.name })
+            assertTrue(got[1].commands.isEmpty())
+            assertEquals(3, server.requestCount)
+        } finally {
+            server.close()
+        }
+    }
 }
