@@ -89,10 +89,14 @@ public struct LimitWindow: Sendable, Hashable, Codable {
     public var remaining: Double?
     public var limit: Double?
     public var resetsAt: Int64?
-    /// rate or extra: not a plan window (Accounts leaves those out).
+    /// session, weekly, monthly, rate, budget or extra; nil: read from the name (Limits.windowKind).
     public var kind: String?
+    /// How long the window is, for the pace (Limits.windowPace).
+    public var windowMs: Int64?
 
-    public init(name: String = "", usedPercent: Double? = nil, remaining: Double? = nil, limit: Double? = nil, resetsAt: Int64? = nil) {
+    public init(name: String = "", usedPercent: Double? = nil, remaining: Double? = nil, limit: Double? = nil, resetsAt: Int64? = nil, kind: String? = nil, windowMs: Int64? = nil) {
+        self.kind = kind
+        self.windowMs = windowMs
         self.name = name
         self.usedPercent = usedPercent
         self.remaining = remaining
@@ -108,6 +112,7 @@ public struct LimitWindow: Sendable, Hashable, Codable {
         limit = try? c.opt(.limit)
         resetsAt = try? c.opt(.resetsAt)
         kind = try? c.opt(.kind)
+        windowMs = try? c.opt(.windowMs)
     }
 }
 

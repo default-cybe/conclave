@@ -65,7 +65,7 @@ struct ChatView: View {
                 // a sent message rises from the composer (the web's send motion), a fade with Reduce Motion
                 if let o = chat.outgoing { OutgoingBubble(outgoing: o).transition(reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity)) }
                 ForEach(t.approvals) { a in
-                    ApprovalCard(request: a, viewing: chat.sessionId) { await chat.answer(a, $0) }.rise()
+                    ApprovalCard(request: a, viewing: chat.sessionId, onAnswer: { await chat.answer(a, $0) }, keys: a.id == t.approvals.first?.id).rise()
                 }
                 ForEach(t.questions) { q in
                     QuestionCard(request: q, viewing: chat.sessionId) { await chat.answer(q, $0) }.rise(delay: 0.04)
@@ -146,7 +146,7 @@ struct ChatView: View {
                 // Security mode: the lane and a live scope grant
                 if let session, session.chat?.security == true { SecurityChips(hub: hub, session: session) }
                 CommentTray(chat: chat, busy: busy)
-                ComposerView(chat: chat, hub: hub)
+                ComposerView(chat: chat, hub: hub, children: children, open: { opened?($0) })
             }
                 .frame(maxWidth: 720)
                 // the transcript's margins, so the composer lines up with the cards
@@ -154,6 +154,10 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
                 .background(Tone.bg)
+        }
+        // Shift+Up in an empty box: Edit on your last message, with its confirm
+        .onChange(of: chat.editLast) { _, _ in
+            if let id = SessionActions.lastUser(chat.transcript.messages)?.id { editing = chat.transcript.messages.first { $0.id == id } }
         }
         // a sent message scrolls into view
         .onChange(of: chat.outgoing != nil) { _, now in if now { withAnimation { position.scrollTo(edge: .bottom) } } }
@@ -395,6 +399,16 @@ struct ChatView: View {
             a.fork = { [chat, hub, sheets, opened] in
                 _ = Task { if let id = await sheets.fork(chat.sessionId, hub: hub, fromSeq: msg.seq) { opened?(id) } }
             }
+            // a second opinion on this reply from another model (web TurnActions Ask another model)
+            a.groups = ModelPicks.groups(hub.models)
+            a.askAnother = { [chat] model in
+                _ = Task {
+                    do {
+                        try await chat.client.secondOpinion(chat.sessionId, reviewer: model, messageId: msg.id)
+                        chat.notice = "Asked \(ModelRefs.displayName(model)) for a second opinion."
+                    } catch { chat.sendError = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+                }
+            }
         }
         return a
     }
@@ -428,6 +442,9 @@ struct MessageActions {
     var retry: (() -> Void)?
     var edit: (() -> Void)?
     var fork: (() -> Void)?
+    /// Ask another model: the picked model gives a second opinion on this reply.
+    var askAnother: ((String) -> Void)?
+    var groups: [ModelPicks.Group] = []
     /// A background task's session, from its report row.
     var open: ((String) -> Void)?
 }
@@ -510,9 +527,25 @@ private struct MessageView: View {
             .contextMenu {
                 let text = SessionActions.copyText(message)
                 if !text.isEmpty { Button("Copy", systemImage: "doc.on.doc") { copy(text) } }
+                askAnother
                 if let fork = actions.fork { Button("Fork", systemImage: "arrow.triangle.branch", action: fork) }
                 if let retry = actions.retry { Button("Retry", systemImage: "arrow.clockwise", action: retry) }
             }
+        }
+    }
+
+    /// "Ask another model": its models by group; a pick asks for a second opinion on this reply.
+    @ViewBuilder private var askAnother: some View {
+        if let ask = actions.askAnother, !actions.groups.isEmpty {
+            Menu {
+                Section("A second opinion on this reply from") {
+                    ForEach(actions.groups, id: \.key) { g in
+                        Menu(g.name) {
+                            ForEach(g.rows, id: \.ref) { r in Button(r.label) { ask(r.ref) }.disabled(r.model.unavailable != nil) }
+                        }
+                    }
+                }
+            } label: { Label("Ask another model", systemImage: "person.2") }
         }
     }
 
@@ -643,6 +676,13 @@ private struct MessageView: View {
                 }
                 .accessibilityLabel("Retry")
                 .accessibilityIdentifier("turn-retry")
+            }
+            if actions.askAnother != nil, !actions.groups.isEmpty {
+                Menu { askAnother } label: {
+                    Image(systemName: "person.2").frame(width: side, height: side).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Ask another model")
+                .accessibilityIdentifier("turn-ask")
             }
             // the exact figure from the hub's usage, never the live estimate
             if let s = speed, !w.isEmpty {

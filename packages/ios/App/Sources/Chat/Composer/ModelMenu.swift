@@ -7,6 +7,8 @@ import SwiftUI
 struct ModelMenu: View {
     let hub: HubModel
     let session: Session
+    /// A change opens the picker (the near-limit line's Switch model).
+    var openTick = 0
     @State private var open = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -32,6 +34,7 @@ struct ModelMenu: View {
         .buttonStyle(QuietPress(radius: Radius.r1))
         .accessibilityLabel("Model")
         .accessibilityValue(session.chat?.sameModel == true ? "Same model for all work" : "")
+        .onChange(of: openTick) { open = true }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             ModelPicker(hub: hub, session: session, groups: groups, current: current) { open = false }
                 .frame(idealWidth: 340, idealHeight: 520)

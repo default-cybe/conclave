@@ -524,7 +524,27 @@ final class ScreenshotTests: XCTestCase {
     }
     /// The composer's Options on a coding session: working style, permissions, memory, Same model, Security.
     @MainActor func testComposerOptionsLight() throws {
-        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Ask before edits") }
+        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Agent") }
+    }
+    /// The row chips under the box: permissions, folder and device, the plan's limits; the near-limit line above it.
+    @MainActor func testComposerChipsDark() throws {
+        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer", "-nearLimit"]) { app in
+            XCTAssertTrue(app.buttons["folder-chip"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.descendants(matching: .any)["plan-chip"].waitForExistence(timeout: 10))
+            return Self.text(app, "92% used")
+        }
+    }
+    /// Code's "+": Design direction, its sheet with the six directions.
+    @MainActor func testDesignDirectionLight() throws {
+        try page("designdirection", "light", ["-openChat", "s2", "-emptyComposer", "-openDesign"]) { Self.text($0, "No direction") }
+    }
+    /// "@" in the box lists the files on the session's device.
+    @MainActor func testFileMentionDark() throws {
+        try page("filemention", "dark", ["-openChat", "s2", "-emptyComposer", "-composerText", "@"]) { Self.text($0, "package.json") }
+    }
+    /// A jury's setup chip and its panel: jurors, how the judge decides, the judge, the two switches.
+    @MainActor func testModeSetupLight() throws {
+        try page("modesetup", "light", ["-openChat", "j1", "-emptyComposer", "-openSetup"]) { Self.text($0, "How the judge decides") }
     }
     /// The sidebar grouped by project from the project list, with "Group by" by the list heading.
     @MainActor func testSidebarGroupLight() throws {

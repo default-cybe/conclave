@@ -12,6 +12,8 @@ struct ApprovalCard: View {
     let viewing: String
     /// Sends the answer; false when the request failed.
     let onAnswer: (ApprovalResponse) async -> Bool
+    /// A, S and D answer it from a keyboard (web ApprovalCard keys): only the first waiting card takes them.
+    var keys = false
     @State private var flow = ApprovalFlow()
     @State private var details = false
     @State private var changes = false
@@ -102,9 +104,9 @@ struct ApprovalCard: View {
 
     @ViewBuilder private func buttons(_ phone: Bool) -> some View {
         let h: CGFloat = phone ? 44 : 30
-        answer("Allow once", .once, .allowOnce, look: .solid, height: h)
-        if AskCards.wider(request) { answer(Asks.sessionLabel(request), .session, .allowSession, look: .outline, height: h) }
-        answer("Deny", .deny, .deny(), look: .quietFault, height: h)
+        answer("Allow once", .once, .allowOnce, look: .solid, height: h, key: "a")
+        if AskCards.wider(request) { answer(Asks.sessionLabel(request), .session, .allowSession, look: .outline, height: h, key: "s") }
+        answer("Deny", .deny, .deny(), look: .quietFault, height: h, key: "d")
     }
 
     @ViewBuilder private func trailing(_ phone: Bool) -> some View {
@@ -121,9 +123,11 @@ struct ApprovalCard: View {
         }
     }
 
-    private func answer(_ title: String, _ c: ApprovalFlow.Choice, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat) -> some View {
+    private func answer(_ title: String, _ c: ApprovalFlow.Choice, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat, key: Character? = nil) -> some View {
         Button(title) { send(flow.decide(c), r) }
             .buttonStyle(CVButton(look: look, height: height, size: height > 40 ? 15 : 13))
+            // ViewThatFits draws the buttons once, so each key has one owner
+            .keyboardShortcut(keys ? key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
     }
 
     private func send(_ next: (ApprovalFlow, Bool), _ r: ApprovalResponse) {

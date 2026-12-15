@@ -379,6 +379,7 @@ enum MockHub {
         }
         if path.hasPrefix("/api/accounts") {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let kaiUsed = ProcessInfo.processInfo.arguments.contains("-nearLimit") ? 92 : 42
             // `-resetFails`: ChatGPT refuses the saved reset
             if path.hasSuffix("/reset"), ProcessInfo.processInfo.arguments.contains("-resetFails") { return (409, #"{"error":"No saved reset left on this plan."}"#) }
             // Check now finds work's sign-in broken; later reads show it
@@ -387,7 +388,7 @@ enum MockHub {
                 return (200, #"{"checked":[{"account":"sub:claude-work","label":"work","ok":false,"detail":"401"}],"skipped":1}"#)
             }
             let workState = checked.withLock { $0 } ? "error" : "limited"
-            let plans = #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":42,"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"\#(workState)","detail":"Weekly limit","resets":{"how":"api","available":2,"credits":[{"id":"cr1","expiresAt":\#(now + 432_000_000)}],"auto":false},"windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#
+            let plans = #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":\#(kaiUsed),"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"\#(workState)","detail":"Weekly limit","resets":{"how":"api","available":2,"credits":[{"id":"cr1","expiresAt":\#(now + 432_000_000)}],"auto":false},"windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#
             if path == "/api/accounts/overview" {
                 return (200, #"{"summary":{"ready":2,"limited":1,"attention":1},"accounts":\#(plans),"cliproxy":{"mode":"builtin","state":"on","version":"6.9.3","updater":{"channel":"off","trusted":false,"candidate":{"tag":"v6.9.4","publishedAt":\#(now - 86_400_000)},"phase":"idle","canRollback":true},"plugins":[]},"providerKeys":[{"provider":"openai","name":"OpenAI","keys":[{"label":"key1","last4":"a1b2","status":"working"}]}],"apiKeys":[{"id":"k9","name":"n8n","prefix":"cgw_8f2a","kind":"owner","createdAt":1,"revoked":false,"network":["tailscale","lan"],"usedRequests":12,"maxRequests":500,"budgetPeriod":"day","usedTokens":40000,"expiresAt":\#(now + 259_200_000)}],"alerts":[{"key":"a1","account":"sub:claude-work","reason":"blocked","title":"work: blocked 2 days by its weekly limit","since":\#(now - 3_600_000)}]}"#)
             }
@@ -544,10 +545,13 @@ enum MockHub {
         let base = (try? JSONSerialization.jsonObject(with: Data(sessions.utf8))) as? [[String: Any]] ?? []
         let edits = edited.withLock { $0 }
         let idle = ProcessInfo.processInfo.arguments.contains("-repoFailed")
+        let nearLimit = ProcessInfo.processInfo.arguments.contains("-nearLimit")
         return base.map { s in
             var s = s
             // `-repoFailed`: s2 rests, so Fix failing checks shows (it hides while the agent runs)
             if idle, s["id"] as? String == "s2" { s["status"] = "idle" }
+            // `-nearLimit`: s2 runs on the kai plan, whose 5h window is 92% used (plan chip and heads-up show)
+            if nearLimit, s["id"] as? String == "s2" { s["model"] = "cliproxy/kai/claude-opus-5-5" }
             return (s["id"] as? String).flatMap { edits[$0] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? s
         }
     }
@@ -608,7 +612,7 @@ enum MockHub {
          {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
          {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},
          {"id":"ar1","title":"Old router config notes","kind":"chat","archived":true,"updatedAt":\(ago(300))},
-         {"id":"j1","title":"Caddy or nginx in front of the hub","kind":"chat","mode":"jury","modeConfig":{"jury":{"jurors":[{"model":"a"},{"model":"b"},{"model":"c"},{"model":"d"}]}},"meta":{"verdict":"**Use Caddy.** It renews certificates by itself."},"updatedAt":\(ago(28))},
+         {"id":"j1","title":"Caddy or nginx in front of the hub","kind":"chat","mode":"jury","modeConfig":{"jury":{"jurors":["anthropic/claude-opus-5-5","openai/gpt-5.5","gemini/gemini-3-pro","zai/glm-5"],"strategy":"synthesize","anonymize":true}},"meta":{"verdict":"**Use Caddy.** It renews certificates by itself."},"updatedAt":\(ago(28))},
          {"id":"im2","title":"Apartment hunting checklist","kind":"chat","archived":true,"tags":["imported","chatgpt"],"meta":{"import":{"source":"chatgpt","createdAt":\(ago(24 * 420))}},"updatedAt":\(ago(1))}
         ]
         """
