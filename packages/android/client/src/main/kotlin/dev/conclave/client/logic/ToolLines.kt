@@ -5,6 +5,8 @@ import dev.conclave.client.model.Role
 import dev.conclave.client.model.ToolResultBlock
 import dev.conclave.client.model.ToolUseBlock
 import dev.conclave.client.model.string
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * The words of a turn's tool calls. A stretch of thoughts and calls between
@@ -142,7 +144,8 @@ object ToolLines {
 
     /** Denied, not failed: the meta says so, or an error that starts "Denied" (web isDenied). */
     fun isDenied(r: ToolResultBlock): Boolean =
-        r.meta?.denied == true || (r.isError && DENIED.containsMatchIn(r.text.trim()))
+        (r.meta?.denied as? JsonPrimitive)?.let { it !is JsonNull && it.content != "false" && it.content.isNotEmpty() } == true ||
+            (r.isError && DENIED.containsMatchIn(r.text.trim()))
 
     private val DENIED = Regex("""^denied\b""", RegexOption.IGNORE_CASE)
 

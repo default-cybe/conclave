@@ -2,7 +2,13 @@ package dev.conclave.client.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Transient
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -71,7 +77,7 @@ data class ToolResultBlock(
     /** string or array of text/image blocks */
     val content: JsonElement = JsonPrimitive(""),
     val isError: Boolean = false,
-    val meta: ToolResultMeta? = null,
+    @Serializable(with = LenientMeta::class) val meta: ToolResultMeta? = null,
 ) : ContentBlock() {
     /** Plain text view of [content]. Images become "[image]". */
     val text: String
@@ -115,8 +121,8 @@ data class ToolResultMeta(
     val url: String? = null,
     /** MemorySave: the note it wrote, which Undo deletes. */
     val memoryId: String? = null,
-    /** The owner or a rule said no to the call (web isDenied). */
-    val denied: Boolean? = null,
+    /** The owner or a rule said no to the call (web isDenied): core sends "user", "rule", "hook" or "extension". */
+    val denied: JsonElement? = null,
     /** PlaceSearch, PlaceDetails, Directions, MapImage: the card the app draws (Maps.kt). */
     val maps: MapsCardData? = null,
     /** ShareFile: the file it shared (name, mediaType, size, title), read by FileCards.kt; a JsonObject so a bad one never breaks the message. */
@@ -128,6 +134,18 @@ data class ToolResultMeta(
     /** Any JSON: another tool's meta may carry a number here, which must not break the message. */
     val status: JsonElement? = null,
 )
+
+/** A meta this app cannot read becomes null, so one odd tool result never fails the whole page of messages. */
+object LenientMeta : KSerializer<ToolResultMeta?> {
+    override val descriptor: SerialDescriptor = ToolResultMeta.serializer().nullable.descriptor
+
+    override fun deserialize(decoder: Decoder): ToolResultMeta? {
+        val el = (decoder as JsonDecoder).decodeJsonElement()
+        return runCatching { decoder.json.decodeFromJsonElement(ToolResultMeta.serializer(), el) }.getOrNull()
+    }
+
+    override fun serialize(encoder: Encoder, value: ToolResultMeta?) = ToolResultMeta.serializer().nullable.serialize(encoder, value)
+}
 
 /** One web search result in [ToolResultMeta.results]. */
 @Serializable

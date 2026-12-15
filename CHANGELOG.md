@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
+
 ## [0.4.141] - 2026-12-15
 
 ### Added
