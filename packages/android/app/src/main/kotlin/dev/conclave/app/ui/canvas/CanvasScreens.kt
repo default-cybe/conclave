@@ -592,7 +592,7 @@ fun CanvasScreen(file: CanvasFile, onBack: () -> Unit) {
             onDismiss = { argsFor = null },
             onSavePreset = { name, args -> vm.savePreset(name, args) },
             onRemovePreset = { p -> vm.removePreset(p) },
-            onStart = { args ->
+            onStart = { args, _ ->
                 argsFor = null
                 if (queued) vm.queueRun(args) else vm.run(args)
             },

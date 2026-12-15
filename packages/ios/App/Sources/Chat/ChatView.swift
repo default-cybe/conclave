@@ -109,10 +109,14 @@ struct ChatView: View {
                 }.map(\.media)
             }
             media.info = { m in
-                let items = Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults) {
-                    MediaBytes.fileURL(session: chat.sessionId, toolUseId: $0, image: $1)
-                }
-                return MediaInfo(size: items.first { $0.media == m }?.size)
+                let file = { (id: String, image: Int?) in MediaBytes.fileURL(session: chat.sessionId, toolUseId: id, image: image) }
+                let items = Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults, fileURL: file)
+                // Jump to message: the message whose picture or file (or its tool's result) it is; the
+                // chat.focus handler below brings it into view
+                let source = chat.transcript.messages.first { msg in
+                    Gallery.items([msg], toolResults: chat.transcript.toolResults, fileURL: file).contains { $0.media == m }
+                }?.id
+                return MediaInfo(size: items.first { $0.media == m }?.size, jump: source.map { id in { chat.focus = id } })
             }
         }
         .background { copyCodeKey }

@@ -212,6 +212,8 @@ fun UserBubble(
     onRemove: (() -> Unit)? = null,
     /** Given for one Stop held: Send after the label runs it. */
     onSend: (() -> Unit)? = null,
+    /** Given while it waits: Edit takes it off and puts its words back in the box. */
+    onEdit: (() -> Unit)? = null,
     /** Notes from memory the hub gave the model with this message. */
     recalled: Int = 0,
     onOpenMemory: () -> Unit = {},
@@ -251,6 +253,7 @@ fun UserBubble(
                         }
                     }
                     Text(label, style = ConclaveType.meta, color = c.fg3)
+                    if (onEdit != null) Text("Edit", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.clickable(onClickLabel = "Edit", onClick = onEdit).padding(horizontal = 10.dp, vertical = 4.dp))
                     if (onSend != null) Text("Send", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.clickable(onClickLabel = "Send", onClick = onSend).padding(horizontal = 10.dp, vertical = 4.dp))
                 }
             }

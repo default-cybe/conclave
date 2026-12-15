@@ -143,12 +143,20 @@ public enum FileWords {
             + "</head><body><img alt=\"\(alt)\" src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\"></body></html>"
     }
 
+    /// Most of a text file the viewer lays out; past it, it says so (Android Media.TEXT_MAX).
+    public static let textMax = 64 * 1024
+
     public static func isPicture(_ mediaType: String) -> Bool {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
     }
 
-    /// How the media viewer shows a file (web ImageViewer mediaKind, FileView viewerFor).
-    public enum ViewKind: Sendable, Equatable { case image, video, audio, pdf, text, other }
+    /// How the media viewer shows a file (web ImageViewer mediaKind, FileView viewerFor, Android Media.kind).
+    public enum ViewKind: Sendable, Equatable {
+        case image, video, audio, pdf, text, other
+        /// `image` under the viewerKind name.
+        public static let picture = ViewKind.image
+    }
+    public typealias ViewerKind = ViewKind
 
     private static let textTypes = #"^application/([\w.-]+\+)?(json|xml|javascript|x-javascript|typescript|yaml|x-yaml|toml|x-sh|sql)$"#
     private static let textExts: Set<String> = ["md", "markdown", "mdx", "json", "csv", "tsv", "txt", "log", "js", "jsx", "ts", "tsx", "py", "rb", "go", "rs",
@@ -164,6 +172,12 @@ public enum FileWords {
         if t == "application/pdf" || ext == "pdf" { return .pdf }
         if t.hasPrefix("text/") || t.range(of: textTypes, options: .regularExpression) != nil || textExts.contains(ext) { return .text }
         return .other
+    }
+
+    /// `viewKind`, nil for a file the viewer cannot show (Quick Look or download instead).
+    public static func viewerKind(_ mediaType: String, name: String = "") -> ViewKind? {
+        let k = viewKind(mediaType, name: name)
+        return k == .other ? nil : k
     }
 
     /// The viewer bar's second line: "PNG, 14.2 KB, 2 of 5" (web ImageViewer facts).
@@ -189,6 +203,9 @@ public enum FileWords {
     public static func isGridMedia(_ mediaType: String) -> Bool {
         isPicture(mediaType) || mediaType.lowercased().hasPrefix("video/")
     }
+
+    /// `isGridMedia` under its other name: a picture, or a video by its first frame.
+    public static func isTile(_ mediaType: String) -> Bool { isGridMedia(mediaType) }
 
     /// The web Files tab's groups in its order, each named; empty groups are left out.
     public static func groups(_ files: [SessionFile]) -> [(title: String, files: [SessionFile])] {

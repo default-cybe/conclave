@@ -32,14 +32,15 @@ struct InspectorView: View {
 /// The web's Files tab (features/chat/FilesTab.tsx): an All / Generated / Screenshots / Uploaded
 /// switch (a group with no files greyed), then each group under a 12 pt fg-3 heading; pictures and
 /// videos in a 3-column grid of squares, other files as rows with their icon, name and "size, time".
-/// A tap opens the media viewer, whose swipe moves through this list and whose More has Jump to
-/// message; a file it cannot show downloads. It reads the list again as the chat grows.
+/// A tap opens the media viewer, whose swipe moves through this list and which has Jump to message;
+/// a file it cannot show opens in Quick Look. It reads the list again as the chat grows.
 struct FilesPane: View {
     let sessionId: String
     let hub: HubModel
     @State private var files: [SessionFile]?
     @State private var error: String?
     @State private var viewer = MediaPresenter()
+    /// The group filter (web FilesTab): "all", or one group's raw value.
     @State private var group = "all"
     private var client: ConclaveClient { hub.client }
 
@@ -89,7 +90,7 @@ struct FilesPane: View {
         .mediaViewer(viewer, client: client)
         // the swipe follows the filter: a filtered tab's viewer holds only what it shows
         .onChange(of: group) { setGallery(files ?? []) }
-        // read again as the chat's transcript grows (web FilesTab derives it from the messages)
+        // read again as the chat's transcript grows: a new file in the chat lists at once (web FilesTab)
         .task(id: "\(sessionId)|\(hub.chat(sessionId).transcript.messages.count)") { await load() }
         .refreshable { await load() }
         .accessibilityIdentifier("files-pane")
@@ -100,6 +101,7 @@ struct FilesPane: View {
             let list = try await client.files(sessionId)
             files = list
             error = nil
+            // the viewer swipes through every file it can show: pictures, video, audio, PDF and text
             setGallery(list)
         } catch {
             self.error = error.localizedDescription
@@ -204,7 +206,7 @@ private struct FileRow: View {
     let file: SessionFile
     let media: MediaBlock
     let client: ConclaveClient
-    /// Opens it in the pane's viewer; false when the viewer cannot show it, and it downloads.
+    /// Opens it in the pane's viewer; false when the viewer cannot show it, and Quick Look opens it.
     var view: () -> Bool = { false }
     @State private var opener = FileOpener()
 
@@ -229,7 +231,7 @@ private struct FileRow: View {
         .padding(.horizontal, 6)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-        .onTapGesture { if !view() { Task { await opener.download(media, name: file.name, client: client) } } }
+        .onTapGesture { if !view() { Task { await opener.open(media, name: file.name, client: client) } } }
         .fileOpener(opener)
     }
 }

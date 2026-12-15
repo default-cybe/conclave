@@ -91,8 +91,8 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
     public var binary: Binary?
     /// The version this hub build installs, and its repo.
     public var pinned: Pinned?
-    /// builtin with an older managed program: Update installs this version.
-    public var updateVersion: String?
+    /// The builtin CLIProxyAPI's self-update: channel, the newer release, Roll back.
+    public var updater: CpaUpdater?
     /// external: where it is, and whether a client key and a management key are saved.
     public var external: External?
     /// An existing providers.cliproxy entry on another computer: the external form starts from it.
@@ -125,8 +125,6 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
             managementKey = try c.or(.managementKey, false)
         }
     }
-    private struct Update: Decodable { var version: String }
-
     public init(mode: String = "off", state: String = "off", management: Bool = false, providers: [SubscriptionProvider] = [], accounts: [SubscriptionAccount] = []) {
         self.mode = mode
         self.state = state
@@ -135,7 +133,7 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
         self.accounts = accounts
     }
 
-    private enum K: String, CodingKey { case mode, state, detail, error, version, management, managementNote, providers, accounts, models, binary, pinned, update, external, suggested }
+    private enum K: String, CodingKey { case mode, state, detail, error, version, management, managementNote, providers, accounts, models, binary, pinned, updater, external, suggested }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         mode = try c.or(.mode, "off")
@@ -150,10 +148,171 @@ public struct SubscriptionsStatus: Sendable, Hashable, Decodable {
         models = (try? c.or(.models, [ModelGroup]())) ?? []
         binary = try? c.opt(.binary)
         pinned = try? c.opt(.pinned)
-        let update: Update? = (try? c.opt(.update)) ?? nil
-        updateVersion = update?.version
+        updater = try? c.opt(.updater)
         external = try? c.opt(.external)
         suggested = try? c.opt(.suggested)
+    }
+}
+
+/// The hub's CLIProxyAPI self-update (core client/subscriptions.ts CpaUpdateState).
+public struct CpaUpdater: Sendable, Hashable, Decodable {
+    public struct Candidate: Sendable, Hashable, Decodable {
+        public var tag: String
+        public var publishedAt: Int64?
+        public var url: String?
+        /// A new major version: it installs only when the owner taps Update.
+        public var major: Bool?
+    }
+    /// stable or off
+    public var channel = "off"
+    public var trusted = false
+    public var running: String?
+    public var candidate: Candidate?
+    /// idle, verifying, staged, swapping, watching, rolledback or failed
+    public var phase = "idle"
+    public var lastError: String?
+    public var lastCheck: Int64?
+    public var canRollback = false
+
+    public init(channel: String = "off", trusted: Bool = false, candidate: Candidate? = nil, canRollback: Bool = false) {
+        self.channel = channel
+        self.trusted = trusted
+        self.candidate = candidate
+        self.canRollback = canRollback
+    }
+
+    private enum K: String, CodingKey { case channel, trusted, running, candidate, phase, lastError, lastCheck, canRollback }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        channel = try c.or(.channel, "off")
+        trusted = try c.or(.trusted, false)
+        running = try? c.opt(.running)
+        candidate = try? c.opt(.candidate)
+        phase = try c.or(.phase, "idle")
+        lastError = try? c.opt(.lastError)
+        lastCheck = try? c.opt(.lastCheck)
+        canRollback = try c.or(.canRollback, false)
+    }
+
+    /// Installs stable releases by itself.
+    public var auto: Bool { channel == "stable" && trusted }
+}
+
+/// A model added by hand to CLIProxyAPI's catalog (core SubscriptionModelExtra); a template has no `like`.
+public struct ModelExtra: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String
+    public var vendor: String
+    public var like: String?
+    public var name: String?
+    public var contextWindow: Int?
+    public var vision: Bool?
+    public var reasoning: Bool?
+
+    public init(id: String, vendor: String, like: String? = nil, name: String? = nil, contextWindow: Int? = nil, vision: Bool? = nil, reasoning: Bool? = nil) {
+        self.id = id
+        self.vendor = vendor
+        self.like = like
+        self.name = name
+        self.contextWindow = contextWindow
+        self.vision = vision
+        self.reasoning = reasoning
+    }
+
+    /// The POST body.
+    public var body: JSONValue {
+        var b: JSONObject = ["id": .string(id), "vendor": .string(vendor), "like": .string(like ?? "")]
+        if let name { b["name"] = .string(name) }
+        if let contextWindow { b["contextWindow"] = .number(Double(contextWindow)) }
+        if let vision { b["vision"] = .bool(vision) }
+        if let reasoning { b["reasoning"] = .bool(reasoning) }
+        return .object(b)
+    }
+}
+
+/// GET /api/subscriptions/models/extra.
+public struct ModelExtras: Sendable, Hashable, Decodable {
+    public var extras: [ModelExtra] = []
+    public var existingIds: [String] = []
+    public var templates: [ModelExtra] = []
+    public init(extras: [ModelExtra] = [], existingIds: [String] = [], templates: [ModelExtra] = []) {
+        self.extras = extras
+        self.existingIds = existingIds
+        self.templates = templates
+    }
+    private enum K: String, CodingKey { case extras, existingIds, templates }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        extras = try c.or(.extras, [])
+        existingIds = try c.or(.existingIds, [])
+        templates = try c.or(.templates, [])
+    }
+}
+
+/// Find new models (core ModelFinding). probe: ok, catalog_gap, not_on_plan, needs_newer_cpa or error.
+public struct ModelFinding: Sendable, Hashable, Decodable, Identifiable {
+    public struct Research: Sendable, Hashable, Decodable {
+        /// update-cpa, add-by-hand or wait
+        public var verdict: String
+        public var tag: String?
+        public var summary: String
+        public var evidence: [String]
+    }
+    public var id: String
+    public var account: String?
+    public var vendor = ""
+    public var probe = "error"
+    public var note: String?
+    public var research: Research?
+    public var waiting = false
+    private enum K: String, CodingKey { case id, account, vendor, probe, note, research, waiting }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        account = try? c.opt(.account)
+        vendor = try c.or(.vendor, "")
+        probe = try c.or(.probe, "error")
+        note = try? c.opt(.note)
+        research = try? c.opt(.research)
+        waiting = (try? c.or(.waiting, false)) ?? false
+    }
+    /// CLIProxyAPI cannot route it yet: Update, Add by hand or Wait.
+    public var gap: Bool { probe == "catalog_gap" || probe == "needs_newer_cpa" }
+}
+
+/// GET/POST /api/models/discover.
+public struct ModelDiscovery: Sendable, Hashable, Decodable {
+    public var at: Int64?
+    public var running = false
+    public var findings: [ModelFinding] = []
+    public var gone: [String] = []
+    public var probes = 0
+    public var error: String?
+    private enum K: String, CodingKey { case at, running, findings, gone, probes, error }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        at = try? c.opt(.at)
+        running = (try? c.or(.running, false)) ?? false
+        findings = (try? c.or(.findings, [ModelFinding]())) ?? []
+        gone = (try? c.or(.gone, [String]())) ?? []
+        probes = (try? c.or(.probes, 0)) ?? 0
+        error = try? c.opt(.error)
+    }
+}
+
+/// POST /api/models/discover/:id/update when the release fails the updater's gates: nothing was
+/// installed; send confirm once the owner accepted `why`.
+public struct ModelUpdateConfirm: Sendable, Hashable, Decodable {
+    public var tag: String
+    public var publishedAt: Int64?
+    public var major = false
+    public var why: [String] = []
+    private enum K: String, CodingKey { case tag, publishedAt, major, why }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        tag = try c.or(.tag, "")
+        publishedAt = try? c.opt(.publishedAt)
+        major = (try? c.or(.major, false)) ?? false
+        why = (try? c.or(.why, [String]())) ?? []
     }
 }
 

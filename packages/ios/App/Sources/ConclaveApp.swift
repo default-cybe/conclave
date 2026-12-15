@@ -6,8 +6,10 @@ struct ConclaveApp: App {
     @State private var model = ConclaveApp.makeModel()
     /// Settings > Appearance: system, light or dark.
     @AppStorage("theme") private var theme = "system"
-    /// Settings > Appearance > Reduce motion: every animation becomes a short linear one (Motion.of's).
-    @AppStorage("reduceMotion") private var reduceMotion = false
+    /// Settings > Appearance > Reduce motion: System, On or Off; reduced, every animation becomes a short linear one (Motion.of's).
+    @AppStorage("motion") private var motion: String?
+    /// The Boolean before System/On/Off: true reads as On until a choice is made.
+    @AppStorage("reduceMotion") private var legacyReduce = false
     /// Settings > Appearance > Density: compact is a step smaller everywhere.
     @AppStorage("density") private var density = "comfortable"
 
@@ -26,7 +28,11 @@ struct ConclaveApp: App {
             .onOpenURL { model.open($0) }
             .preferredColorScheme(scheme)
             .modifier(TypeSteps(steps: AppearanceWords.densitySteps(density)))
-            .transaction { t in if reduceMotion, t.animation != nil { t.animation = .linear(duration: Motion.dur1) } }
+            .transaction { t in
+                // shortcut: views that read the OS's accessibilityReduceMotion still follow it under Off; SwiftUI cannot override that value
+                let reduce = AppearanceWords.reduceMotion(AppearanceWords.motion(motion, legacy: legacyReduce), system: UIAccessibility.isReduceMotionEnabled)
+                if reduce, t.animation != nil { t.animation = .linear(duration: Motion.dur1) }
+            }
             .modifier(PrivacyCover())
     }
 

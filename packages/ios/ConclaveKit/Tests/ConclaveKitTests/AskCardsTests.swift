@@ -72,4 +72,46 @@ struct AskCardsTests {
         let b = AskCards.answers(question, picked: [0: ["Friday"]], other: [0: " Sunday "])
         #expect(b["Which day?"] == "Sunday")
     }
+
+    @Test func twoQuestionsStepAndSendTogetherOnce() {
+        var f = QuestionFlow(total: 2)
+        #expect(AskCards.questionStep(f.step, f.total) == "1 of 2")
+        let (first, none) = f.answer("Which day?", "Monday")
+        #expect(none == nil)
+        f = first.pick("Docs").pick("Tests")
+        #expect(AskCards.questionStep(f.step, f.total) == "2 of 2")
+        let (sending, sent) = f.answer("Which parts?", "Docs, Tests")
+        #expect(sent == ["Which day?": "Monday", "Which parts?": "Docs, Tests"])
+        // a second tap while it is on its way sends nothing
+        #expect(sending.answer("Which parts?", "Docs").1 == nil)
+        // failed: ready again with the last step's picks kept
+        let failed = sending.settled(ok: false)
+        #expect(!failed.sending && failed.picked == ["Docs", "Tests"])
+        #expect(sending.settled(ok: true).sending)
+        #expect(AskCards.questionStep(0, 1) == nil)
+    }
+
+    @Test func alwaysAllowAsksFirstAndCancelSendsNothing() {
+        let asked = ApprovalFlow().askAlways()
+        #expect(asked.confirmingAlways && asked.decided == nil)
+        #expect(asked.cancelAlways() == ApprovalFlow())
+        let (always, send) = asked.confirmAlways()
+        #expect(send && always.decided == .always && !always.confirmingAlways)
+        #expect(!always.decide(.deny).1)
+        #expect(always.settled(ok: false).decided == nil)
+        var a = ApprovalRequest(id: "a1")
+        a.tool = "WebFetch"
+        #expect(AskCards.alwaysRule(a) == "WebFetch(*)")
+    }
+
+    @Test func approvalDetailReasonWaitAndChanges() {
+        #expect(AskCards.waitWords(42_900) == "Waiting 42 s")
+        #expect(AskCards.waitWords(150_000) == "Waiting 2 min")
+        #expect(AskCards.waitWords(3_900_000) == "Waiting 1h 5m")
+        #expect(AskCards.reason(["command": "ls", "description": "List the files"], line: "Run: ls") == "“List the files”")
+        #expect(AskCards.reason(["description": "Run: ls"], line: "Run: ls") == nil)
+        #expect(AskCards.diff(["file_path": "notes.md", "content": "# Notes\nhi"]) == "--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+# Notes\n+hi")
+        #expect(AskCards.diff(["file_path": "a.ts", "old_string": "x", "new_string": "y"]) == "--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-x\n+y")
+        #expect(AskCards.diff(["command": "ls"]) == nil)
+    }
 }

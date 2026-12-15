@@ -40,6 +40,18 @@ suspend fun ConclaveClient.identifyFolder(device: String, path: String, sessionI
 
 suspend fun ConclaveClient.projects(): List<Project> = get(p("api", "projects"), ListSerializer(Project.serializer()))
 
+/** Add as project: a folder on a device becomes a project under [name] (the folder browser's Add and select). */
+suspend fun ConclaveClient.addProject(device: String, path: String, name: String): Project =
+    sendJson(
+        "POST", p("api", "projects"),
+        buildJsonObject {
+            put("device", device)
+            put("path", path)
+            put("name", name)
+        },
+        Project.serializer(),
+    )
+
 suspend fun ConclaveClient.project(id: String): Project = get(p("api", "projects", id), Project.serializer())
 
 /** Pin a folder as the project's location on a device. The hub checks it is the same project first (409 when not). */

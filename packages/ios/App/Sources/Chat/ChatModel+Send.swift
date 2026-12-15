@@ -239,23 +239,30 @@ extension ChatModel {
         if edit { draft = draft.isEmpty ? item.text : draft + "\n" + item.text }
     }
 
-    func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
+    /// Whether it went through; false (sendError says why) when the request failed and the card stays.
+    @discardableResult func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async -> Bool {
         do {
             try await client.resolveApproval(a.id, r)
             transcript.approvals.removeAll { $0.id == a.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return true
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             sendError = error.localizedDescription
+            return false
         }
     }
 
-    func answer(_ q: QuestionRequest, _ answers: [String: String]) async {
+    @discardableResult func answer(_ q: QuestionRequest, _ answers: [String: String]) async -> Bool {
         do {
             try await client.answerQuestion(q.id, answers)
             transcript.questions.removeAll { $0.id == q.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-        } catch { sendError = error.localizedDescription }
+            return true
+        } catch {
+            sendError = error.localizedDescription
+            return false
+        }
     }
 
     /// Approvals, questions and the queue waiting here when the chat opens; later ones come as events.

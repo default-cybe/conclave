@@ -8,6 +8,8 @@ public enum Palette {
     public enum Group: String, Sendable, CaseIterable {
         case recent = "Recent", actions = "Actions", chats = "Chats", sessions = "Sessions", pages = "Pages"
         case agents = "Agents", models = "Models", memory = "Memory"
+        // the sub lists ("Switch style for this session", "Run a routine now"), each a list of its own
+        case style = "Style", runRoutine = "Run routine", runWorkflow = "Run workflow"
     }
 
     /// One row. `id` says what it does ("go:inbox", "c:<session>", "model:<ref>"); the app runs it.
@@ -96,7 +98,14 @@ public enum Palette {
 
     /// What the palette lists for this query, in groups. Empty: the commands used lately, the newest
     /// conversations, then the usual actions. With words: the group with the best match first.
-    public static func shown(_ items: [Item], _ q: String, recent: [String]) -> [(group: Group, items: [Item])] {
+    /// `sub`: a sub list (Pick a model) is ranked whole, at most 80, as the web's.
+    public static func shown(_ items: [Item], _ q: String, recent: [String], sub: Bool = false) -> [(group: Group, items: [Item])] {
+        if sub {
+            let list = Array(rank(items, q.trimmingCharacters(in: .whitespaces), recent: recent).prefix(80))
+            var order: [Group] = []
+            for i in list where !order.contains(i.group) { order.append(i.group) }
+            return order.map { g in (g, list.filter { $0.group == g }) }
+        }
         let (prefix, query) = parse(q)
         let pool: [Item] = switch prefix {
         case ">": items.filter { $0.group == .actions }
@@ -132,6 +141,26 @@ public enum Palette {
         }
     }
 
+    /// The hub owner's pages (web nav.ts OWNER_PAGES): a member's Search leaves them out, Recent too.
+    public static let ownerPages: Set<String> = ["friends", "shares", "remote"]
+
+    /// The pages this person may open; Meetings only while it is on.
+    public static func pages(member: Bool, meetings: Bool) -> [(page: String, label: String, words: String)] {
+        pages.filter { (!member || !ownerPages.contains($0.page)) && (meetings || $0.page != "meetings") }
+    }
+
+    /// The rows that open a sub list instead of running (web CommandPalette `keep`), and the list each opens.
+    public static let subLists: [String: String] = ["run": "routine", "workflow": "workflow", "model": "model", "agent": "agent", "mode": "mode"]
+
+    /// Extensions actions, the hub owner's only (web CommandPalette `ext:`): id "ext:<tab>", label.
+    /// shortcut: the web's "Test a tool call" is left out, as the iPad has no Tools tab yet (#513).
+    public static let extensionActions: [(tab: String, label: String)] = [
+        ("discover", "Find extensions on GitHub"), ("plugins", "Install a plugin"), ("mcp", "Add an MCP server"), ("sources", "Sync skills and agents to other CLIs"),
+    ]
+
+    /// New sessions that start in a style (web CommandPalette "New plan session"): id "style:<mode>".
+    public static let styles: [(mode: String, label: String)] = [("plan", "Plan"), ("jury", "Jury"), ("debate", "Debate"), ("loop", "Loop")]
+
     /// The pages the palette opens: the app's page name, its label, and the words people search for.
     public static let pages: [(page: String, label: String, words: String)] = [
         ("inbox", "Inbox", "approvals questions alerts"), ("today", "Today", "day plan"),
@@ -140,7 +169,7 @@ public enum Palette {
         ("routines", "Routines", "schedule cron"), ("goals", "Goals", "progress"), ("memory", "Memory", "facts import"),
         ("extensions", "Extensions", "skills hooks mcp plugins discover"), ("map", "Map", "running live"),
         ("files", "Files", "documents"), ("canvas", "Canvas", "flows programs"), ("meetings", "Meetings", "notes transcript"),
-        ("friends", "Friends", "other hubs share"), ("usage", "Usage", "cost tokens spend"), ("devices", "Devices", "computers pair"),
+        ("friends", "Friends", "other hubs share"), ("shares", "Shares", "friends sent received"), ("usage", "Usage", "cost tokens spend"), ("devices", "Devices", "computers pair"),
         ("settings", "Settings", "preferences"), ("providers", "Providers", "keys api plans logins"),
         ("subscriptions", "Subscriptions", "cliproxyapi plans"), ("people", "People", "members invite family"),
         ("remote", "Remote access", "phone away tunnel tailscale cloudflare"), ("secrets", "Secrets", "passwords keys"),

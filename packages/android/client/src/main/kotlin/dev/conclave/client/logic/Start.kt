@@ -1,10 +1,13 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.AgentDef
+import dev.conclave.client.model.ChatSettingsPatch
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.MePreferences
 import dev.conclave.client.model.ModesPreference
+import dev.conclave.client.model.PermissionMode
+import dev.conclave.client.model.RepoSessionInput
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionMode
 import dev.conclave.client.model.SessionStatus
@@ -167,6 +170,36 @@ object Start {
 
     /** Agent, model, device and folder of a new Code session. A null [cwd] means none is known yet: Code asks before it starts. */
     data class Setup(val agent: String, val model: String?, val device: String, val cwd: String?)
+
+    /** Code's first message: in the start call ([prompt]), or sent once the session is set up ([later]). */
+    data class FirstSend(val prompt: String?, val later: Boolean)
+
+    /**
+     * Files and Ultra wait for the session to be set up; a command runs after
+     * the start. With an [issue] the hub starts the first turn at once, so
+     * Ultra does not hold the note back: it goes with the issue (web SessionStart).
+     */
+    fun firstSend(text: String, files: Boolean, ultra: Boolean, issue: Boolean, command: Boolean): FirstSend {
+        val later = (files || (ultra && !issue)) && (text.isNotEmpty() || files)
+        return FirstSend(if (later || command) null else text.ifEmpty { null }, later)
+    }
+
+    /** The open issue a start from [repo] sends: the one picked, when it is of that repository. */
+    fun issueFor(pick: IssuePick?, repo: String?): IssuePick? = pick?.takeIf { repo != null && IssueRefs.sameRepo(it.repo, repo) }
+
+    /** POST /api/github/sessions for Code from a repository, with the issue picked for it. */
+    fun repoInput(repo: String, base: String?, setup: Setup, prompt: String?, permissionMode: PermissionMode, chat: ChatSettingsPatch?, incognito: Boolean?, pick: IssuePick?) = RepoSessionInput(
+        repo = repo,
+        base = base,
+        device = setup.device,
+        agent = setup.agent,
+        model = setup.model,
+        prompt = prompt,
+        permissionMode = permissionMode,
+        chat = chat,
+        incognito = incognito,
+        issue = issueFor(pick, repo)?.number,
+    )
 
     /** What was picked for Code on this phone, and what the hub knows. */
     data class CodeInput(

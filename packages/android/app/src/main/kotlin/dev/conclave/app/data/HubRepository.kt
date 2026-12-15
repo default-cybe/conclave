@@ -7,6 +7,8 @@ import dev.conclave.client.ConnectionState
 import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
+import dev.conclave.client.logic.SharedSessions
+import dev.conclave.client.logic.SplitSaves
 import dev.conclave.client.HubKeys
 import dev.conclave.client.LiveEvent
 import dev.conclave.client.alertAction
@@ -16,8 +18,14 @@ import dev.conclave.client.friends
 import dev.conclave.client.projects
 import dev.conclave.client.receivedShares
 import dev.conclave.client.sentShares
+import dev.conclave.client.chatInvites
+import dev.conclave.client.importOffers
+import dev.conclave.client.sharedChats
+import dev.conclave.client.model.ChatInviteCard
+import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.logic.AddressRecovery
 import dev.conclave.client.logic.DeepLink
+import dev.conclave.client.logic.SignIns
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.HubAddresses
 import dev.conclave.client.logic.RemoteWords
@@ -186,6 +194,15 @@ class HubRepository(
     /** Shares friends sent this hub, and the ones it sent (phases 2 and 3). */
     val receivedShares = MutableStateFlow<List<ReceivedShareDto>>(emptyList())
     val sentShares = MutableStateFlow<List<SentShareDto>>(emptyList())
+
+    /** Open offers to import a newly paired computer's chats, for the Inbox (core import/offers.ts). */
+    val importOffers = MutableStateFlow<List<ImportOffer>>(emptyList())
+
+    /** Shared chats (docs/design/SHARED-WITH-MEMBERS.md 6): invites waiting, and chats someone else owns that you are in. */
+    val chatInvites = MutableStateFlow<List<ChatInviteCard>>(emptyList())
+    val sharedChats = MutableStateFlow<List<ChatInviteCard>>(emptyList())
+    /** A message search hit to scroll to: (session, message). The chat that shows it clears it. */
+    val focusMessage = MutableStateFlow<Pair<String, String>?>(null)
     val limits = MutableStateFlow<List<LimitState>>(emptyList())
     /** GET /api/accounts: route order, state and next call per vendor (Usage, the chat's limits). Null: not read, or a hub or role without it. */
     val accounts = MutableStateFlow<AccountsStatus?>(null)
@@ -233,6 +250,9 @@ class HubRepository(
 
     /** Limit percent from config ui.limitWarn: at or over it a limit shows on Home (amber). */
     val limitWarn = MutableStateFlow(70)
+
+    /** Limit percent from config ui.limitFault: at or over it the near-limit line shows over the composer. */
+    val limitFault = MutableStateFlow(90)
 
     /** Deep link or shortcut waiting to be handled by the UI. */
     val pendingLink = MutableStateFlow<DeepLink?>(null)
@@ -397,9 +417,67 @@ class HubRepository(
         _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null })
     }
 
+    /** The other sign ins this phone keeps (Your account, Accounts on this phone), newest first. */
+    val saved = MutableStateFlow<List<SignIns.Saved>>(emptyList())
+
+    suspend fun loadSaved() {
+        saved.value = tokens.loadSaved()
+    }
+
+    /** The sign in in use, as a kept one; null when there is none. */
+    private suspend fun current(): SignIns.Saved? {
+        val s = settings.current()
+        val url = s.hubUrl ?: return null
+        val token = tokens.load() ?: return null
+        val m = me.value
+        return SignIns.Saved(url, s.hubAddresses, s.hubName, s.clientId, token, tokens.loadHubKey(), m?.id, m?.let { it.displayName?.ifBlank { null } ?: it.name })
+    }
+
+    private suspend fun putSaved(list: List<SignIns.Saved>) {
+        tokens.saveSaved(list)
+        saved.value = list
+    }
+
+    /** Add account: the sign in in use is kept, and the pairing screen comes for the next one (web addAccount). */
+    suspend fun addAccount() {
+        current()?.let { putSaved(SignIns.keep(tokens.loadSaved(), it)) }
+        unpair()
+    }
+
+    /** Use a kept sign in; the one in use is kept in its place (web switchAccount). */
+    suspend fun switchTo(s: SignIns.Saved) {
+        val rest = tokens.loadSaved().filterNot { SignIns.same(it, s) }
+        putSaved(current()?.let { SignIns.keep(rest, it) } ?: rest)
+        tokens.save(s.token, s.hubKey)
+        settings.clearPairing()
+        // shortcut: a kept sign in to plain http on a public address needs the pairing screen's yes again; switching does not carry it
+        settings.setPairing(s.url, s.addresses, s.hubName, s.clientId, null)
+        reset()
+        _client.value = newClient(s.url, s.token, guard(s.hubKey))
+        _auth.value = AuthState.Paired(s.url, s.hubName)
+    }
+
+    /**
+     * Sign out here (web signOut): the hub ends this app's token, the phone
+     * forgets it, and the next kept sign in opens, else the pairing screen.
+     */
+    suspend fun signOutHere() {
+        val id = settings.current().clientId
+        if (id != null) runCatching { _client.value?.revokeApp(id) }
+        val next = tokens.loadSaved().firstOrNull()
+        unpair()
+        if (next != null) switchTo(next)
+    }
+
     suspend fun unpair() {
         tokens.clear()
         settings.clearPairing()
+        reset()
+        _auth.value = AuthState.Unpaired
+    }
+
+    /** Everything read from the hub in use is let go. */
+    private fun reset() {
         _client.value = null
         newSignIn.value = null
         lastSeq = 0
@@ -411,6 +489,9 @@ class HubRepository(
         friendNotes.value = emptyList()
         receivedShares.value = emptyList()
         sentShares.value = emptyList()
+        importOffers.value = emptyList()
+        chatInvites.value = emptyList()
+        sharedChats.value = emptyList()
         limits.value = emptyList()
         accounts.value = null
         devices.value = emptyList()
@@ -425,7 +506,6 @@ class HubRepository(
         remote.value = null
         problem.value = null
         ownerName.value = null
-        _auth.value = AuthState.Unpaired
     }
 
     /** Runs [block] with the paired client. Throws when not paired. */
@@ -637,6 +717,7 @@ class HubRepository(
                 if (e.change == "received" || e.change == "updated") FriendMoments.shareArrived(e.share.id)
             }
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
+            is EngineEvent.ImportOfferChanged -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
             is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
             else -> Unit
         }
@@ -660,7 +741,9 @@ class HubRepository(
                 val imported = runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) }
                 // delegated work has a group of its own; other children load with their parent (ChatViewModel)
                 val delegated = runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList())
-                sessions.value = (c.topLevelSessions(archived = false) + delegated + imported).distinctBy { it.id }
+                val fresh = c.topLevelSessions(archived = false) + delegated + imported
+                // a shared chat's session fetched in parallel (reloadSharedChats) stays, whichever lands last
+                sessions.update { prev -> SharedSessions.merge(fresh, prev, sharedChats.value.map { it.chatId }.toSet()) }
                 syncedAt.value = System.currentTimeMillis()
             }
         }
@@ -672,6 +755,9 @@ class HubRepository(
         launch { optional { friendNotes.value = c.friendInbox() } }
         launch { optional { receivedShares.value = c.receivedShares() } }
         launch { optional { sentShares.value = c.sentShares() } }
+        // as the web's settle(): a hub or role without offers has none, never an error line
+        launch { runCatching { c.importOffers() }.onSuccess { importOffers.value = it } }
+        launch { reloadSharedChats(c) }
         launch { load { limits.value = c.limits() } }
         launch { loadAccounts(c) }
         launch { load { devices.value = c.devices() } }
@@ -680,6 +766,19 @@ class HubRepository(
         launch { load { hubInfo.value = c.info() } }
         launch { loadRemote(c) }
         launch { refreshCatalog(c) }
+    }
+
+    /** The shared-chat lists again (after an accept here or elsewhere); each shared chat's session is fetched so it can open. */
+    suspend fun reloadSharedChats() {
+        _client.value?.let { reloadSharedChats(it) }
+    }
+
+    private suspend fun reloadSharedChats(c: ConclaveClient) {
+        // as the web's settle(): a hub without shared chats has no group, never an error line
+        runCatching { c.chatInvites() }.onSuccess { chatInvites.value = it }
+        val shared = runCatching { c.sharedChats() }.getOrNull() ?: return
+        sharedChats.value = shared
+        for (x in shared) if (sessions.value.none { it.id == x.chatId }) runCatching { c.getSession(x.chatId) }.getOrNull()?.let { putSession(it) }
     }
 
     private suspend fun refreshCatalog(c: ConclaveClient) = coroutineScope {
@@ -699,6 +798,7 @@ class HubRepository(
                 val ui = c.config().config.obj("ui")
                 ownerName.value = ui?.string("name")?.trim()?.ifBlank { null }
                 limitWarn.value = (ui?.get("limitWarn") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 70
+                limitFault.value = (ui?.get("limitFault") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 90
             }
         }
     }
@@ -743,6 +843,36 @@ class HubRepository(
             } catch (e: Exception) {
                 pinnedModels.value = before
                 lastError.value = e.message ?: "Could not save the pin"
+            }
+        }
+    }
+
+    private val splitSaves = SplitSaves()
+
+    /**
+     * Side by side: at once on screen, then on the hub (PATCH /api/me splitView), one at a time
+     * with the client of the pairing that made the pick (web saveSplit). A refusal puts back what
+     * the hub took, only for that pairing's newest pick (SplitSaves).
+     */
+    fun saveSplit(ids: List<String>) {
+        val m = me.value ?: return
+        val c = _client.value ?: return
+        // the token names the pairing: a new address keeps it, another account changes it
+        val pairing = c.token ?: return
+        val n = splitSaves.begin(pairing, m.preferences.splitView)
+        me.value = m.copy(preferences = m.preferences.copy(splitView = ids))
+        scope.launch {
+            val ok = try {
+                splitSaves.inTurn { c.updateMe(MePatch(splitView = ids)) }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError.value = e.message ?: "Could not save Side by side"
+                false
+            }
+            splitSaves.end(n, pairing, ids, ok, _client.value?.token)?.let { back ->
+                me.value?.let { now -> me.value = now.copy(preferences = now.preferences.copy(splitView = back)) }
             }
         }
     }

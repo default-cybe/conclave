@@ -267,4 +267,42 @@ object Limits {
 
     /** The chip's words: "5h 42%". */
     fun chipWords(t: Tightest): String = "${t.window.name.ifBlank { "limit" }} ${t.used}%"
+
+    /** A plan's short name, else its label (web markedName). */
+    fun markedName(a: AccountDto): String = if (a.kind == "subscription") a.prefix ?: a.label else a.label
+
+    /** "5-hour", "weekly", "week, opus" (web PlanChips windowWords). */
+    fun windowWords(name: String): String = when (name.trim().lowercase()) {
+        "5h" -> "5-hour"
+        "7d" -> "weekly"
+        else -> Home.windowLabel(name).lowercase()
+    }
+
+    /** The near-limit line: its words and the key a dismiss is kept under (per plan, window and reset). */
+    data class HeadsUp(val text: String, val key: String)
+
+    /**
+     * The near-limit line above the composer (web PlanChips headsUp, spec B
+     * #418): the first plan in use whose window is at [fault] or fills within
+     * 30 minutes at its pace. At 100% the limit notice takes over.
+     */
+    fun headsUp(families: List<Family>, limits: List<LimitState>, fault: Int, now: Long, zone: ZoneId = ZoneId.systemDefault()): HeadsUp? {
+        for (f in families) {
+            val next = f.accounts.firstOrNull { it.role == Role.NEXT }?.account
+            for (fa in f.accounts) {
+                if (fa.role == Role.NEXT) continue
+                val w = tightestWindow(rowWindows(windowsOf(fa.account, limits)), fa.model) ?: continue
+                val resets = w.resetsAt ?: continue
+                if (resets <= now) continue
+                val pct = usedOf(w) ?: 0
+                if (pct >= 100) continue
+                val fullAt = windowPace(w, now).fullAt
+                if (pct < fault && !(fullAt != null && fullAt - now <= 30 * 60_000L)) continue
+                val then = if (next != null) "Then calls go to ${markedName(next)}." else "Then this chat waits."
+                val text = "${markedName(fa.account)}'s ${windowWords(w.name)} limit is $pct% used, resets ${resetWords(resets, now, zone)} (in ${Format.durationShort(resets - now)}). $then"
+                return HeadsUp(text, "${fa.account.id}:${w.name}:$resets")
+            }
+        }
+        return null
+    }
 }

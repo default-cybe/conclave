@@ -7,26 +7,81 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** One line of a unified diff, classified for coloring. */
-data class DiffLine(val kind: Kind, val text: String) {
+/** One line of a unified diff, classified for coloring; [oldNo] and [newNo] once [Diffs.number] read the hunk headers. */
+data class DiffLine(val kind: Kind, val text: String, val oldNo: Int? = null, val newNo: Int? = null) {
     enum class Kind { ADD, DEL, HUNK, META, CONTEXT }
+
+    /** The number the diff shows: the old file's for a removed line, else the new file's (web Code.tsx lineNo). */
+    val number: Int? get() = if (kind == Kind.DEL) oldNo else newNo
 }
 
 object Diffs {
 
-    fun parse(diff: String): List<DiffLine> = diff.lines().let { lines ->
-        // Drop one trailing empty line from a final newline.
-        if (lines.isNotEmpty() && lines.last().isEmpty()) lines.dropLast(1) else lines
-    }.map { line ->
-        val kind = when {
-            line.startsWith("+++") || line.startsWith("---") -> DiffLine.Kind.META
-            line.startsWith("diff ") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") -> DiffLine.Kind.META
-            line.startsWith("@@") -> DiffLine.Kind.HUNK
-            line.startsWith("+") -> DiffLine.Kind.ADD
-            line.startsWith("-") -> DiffLine.Kind.DEL
-            else -> DiffLine.Kind.CONTEXT
+    private val HUNK = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?""")
+    private val HUNK_TAIL = Regex("""^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(.*)""")
+    // file headers the web drops too (lib/text.ts parseDiff), so they never get a line number
+    private val HEADER = Regex("""^(diff |index |new file|deleted file|similarity|rename |old mode|new mode|Index:|=+$)""")
+
+    /** What a hunk row shows: the text after "@@ -a,b +c,d @@" (a function name, often nothing), as the web; "@@ edit 1 @@" stays. */
+    fun hunkLabel(text: String): String = HUNK_TAIL.find(text)?.groupValues?.get(1)?.trim() ?: text
+
+    /**
+     * Each line with its place in the old and new file, from the hunk
+     * headers ("@@ -12,3 +14,4 @@"). Lines before any header, and those
+     * after a header with no numbers ("@@ edit 1 @@", one edit of a
+     * MultiEdit), count from 1, as the web's diff of an edit's own strings.
+     */
+    fun number(lines: List<DiffLine>): List<DiffLine> {
+        var old = 1
+        var new = 1
+        return lines.map { l ->
+            when (l.kind) {
+                DiffLine.Kind.HUNK -> {
+                    val m = HUNK.find(l.text)
+                    // a header too big for an Int counts from 1, as one with no numbers
+                    old = m?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    new = m?.groupValues?.get(3)?.toIntOrNull() ?: 1
+                    l
+                }
+                DiffLine.Kind.META -> l
+                DiffLine.Kind.CONTEXT -> l.copy(oldNo = old++, newNo = new++)
+                DiffLine.Kind.DEL -> l.copy(oldNo = old++)
+                DiffLine.Kind.ADD -> l.copy(newNo = new++)
+            }
         }
-        DiffLine(kind, line)
+    }
+
+    fun parse(diff: String): List<DiffLine> {
+        // lines the current hunk still holds, from its @@ counts (web parseDiff)
+        var oldLeft = 0L
+        var newLeft = 0L
+        return diff.lines().let { lines ->
+            // Drop one trailing empty line from a final newline.
+            if (lines.isNotEmpty() && lines.last().isEmpty()) lines.dropLast(1) else lines
+        }.map { line ->
+            // inside a hunk, an added "++x" reads "+++x" and a removed "--x" reads "---x": lines, not file headers
+            val body = (newLeft > 0 && line.startsWith("+++")) || (oldLeft > 0 && line.startsWith("---"))
+            val kind = when {
+                body -> if (line.startsWith("+")) DiffLine.Kind.ADD else DiffLine.Kind.DEL
+                line.startsWith("+++") || line.startsWith("---") -> DiffLine.Kind.META
+                HEADER.containsMatchIn(line) -> DiffLine.Kind.META
+                line.startsWith("@@") -> DiffLine.Kind.HUNK
+                line.startsWith("+") -> DiffLine.Kind.ADD
+                line.startsWith("-") -> DiffLine.Kind.DEL
+                else -> DiffLine.Kind.CONTEXT
+            }
+            when (kind) {
+                DiffLine.Kind.HUNK -> HUNK.find(line).let { m ->
+                    oldLeft = if (m == null) 0 else m.groupValues[2].ifEmpty { "1" }.toLongOrNull() ?: 0
+                    newLeft = if (m == null) 0 else m.groupValues[4].ifEmpty { "1" }.toLongOrNull() ?: 0
+                }
+                DiffLine.Kind.ADD -> newLeft--
+                DiffLine.Kind.DEL -> oldLeft--
+                DiffLine.Kind.CONTEXT -> { oldLeft--; newLeft-- }
+                DiffLine.Kind.META -> {}
+            }
+            DiffLine(kind, line)
+        }
     }
 
     /**

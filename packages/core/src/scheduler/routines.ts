@@ -308,6 +308,8 @@ export class Routines implements RoutineService {
     // a watch that moved to another site browses only that site (watches/rules.ts)
     if (extra.watch && next.allow) next.allow = syncWatchAllow(next.allow, extra.watch);
     if ('timezone' in clean && !clean.timezone) next.timezone = undefined;
+    // "" or null clears an override: the agent's model and device, the home folder
+    for (const k of ['model', 'device', 'cwd'] as const) if (k in clean && !clean[k]) delete next[k];
     if (clean.schedule !== undefined) next.schedule = clean.schedule.trim();
     const timing = clean.schedule !== undefined || 'timezone' in clean || clean.enabled !== undefined;
     if (timing) parseSchedule(next.schedule, next.timezone);

@@ -69,8 +69,8 @@ struct RunningTasksLine: View {
             let waiting = items.contains(where: \.waiting)
             Button { shown = true } label: {
                 HStack(spacing: 6) {
-                    // the pet does what most of the jobs do (CHAT-AND-MOTION 1.11)
-                    PetView(pose: RunningTasks.pet(items), size: 24).padding(.vertical, -4)
+                    // the pet does what most of the jobs do (web RunningTasks, CHAT-AND-MOTION 1.11)
+                    Pet(pose: PetPose.forTasks(items), size: 24).padding(.vertical, -4)
                     // the count in fg-2, ", waiting on you" in amber (web RunningTasks)
                     let base = RunningTasks.line(items)
                     (Text(waiting ? String(base.dropLast(", waiting on you".count)) : base).foregroundStyle(Tone.fg2)
@@ -125,11 +125,26 @@ struct RunningTasksLine: View {
             Text(note(item)).font(.sans(compact ? 14 : 12.5)).foregroundStyle(item.waiting ? Tone.warn : Tone.fg3)
             switch item {
             case .subagent(let s):
-                if let open { Button("Open session") { shown = false; open(s.id) }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28)) }
+                // Pause or Resume and Stop inline, as the web RunningTasks rows
+                HStack(spacing: 8) {
+                    if let open { Button("Open session") { shown = false; open(s.id) }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28)) }
+                    if s.status != .waitingReset {
+                        control(s.status == .paused ? "Resume" : "Pause", compact) { c in _ = try await (s.status == .paused ? c.resumeSession(s.id) : c.pauseSession(s.id)) }
+                    }
+                    control("Stop", compact) { c in try await c.abort(s.id) }
+                }
             case .workflow(let r):
+                // its phases, Pause or Resume, Stop and Open run (web RunningTasks WorkflowTask, opened)
                 RunPhases(run: r, client: hub.client, compact: compact) { shown = false; run = r.id }
             }
         }
+    }
+
+    private func control(_ label: String, _ compact: Bool, _ act: @escaping @Sendable (ConclaveClient) async throws -> Void) -> some View {
+        let client = hub.client
+        return Button(label) { Task { try? await act(client) } }
+            .buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+            .accessibilityIdentifier("task-" + label.lowercased())
     }
 
     private func title(_ item: RunningTasks.Item) -> String {
@@ -141,7 +156,8 @@ struct RunningTasksLine: View {
 
     private func note(_ item: RunningTasks.Item) -> String {
         switch item {
-        case .subagent(let s): item.waiting ? "Waiting on you" : (s.model.isEmpty ? "Working" : "Working, " + ModelRefs.displayName(s.model))
+        case .subagent(let s): item.waiting ? "Waiting on you" : s.status == .paused ? "Paused" : s.status == .waitingReset ? "Waiting for the limit"
+            : (s.model.isEmpty ? "Working" : "Working, " + ModelRefs.displayName(s.model))
         case .workflow(let r): RunningTasks.whereRun(r)
         }
     }
@@ -150,7 +166,7 @@ struct RunningTasksLine: View {
 private struct RunRef: Identifiable { let id: String }
 
 /// A workflow in the task list, opened: its phases ("1 Plan", "3 of 8 done, 2 running"), the current one
-/// in signal, then Pause or Resume and Open run (web WorkflowTask, WorkflowCard footer). The agents
+/// in signal, then Pause or Resume, Stop and Open run (web WorkflowTask, WorkflowCard footer). The agents
 /// load when it opens and again as the run moves.
 private struct RunPhases: View {
     let run: WorkflowRun
@@ -200,8 +216,11 @@ private struct RunPhases: View {
                 if status == .running || status == .paused {
                     Button(status == .paused ? "Resume" : "Pause") { Task { await pauseOrResume(status) } }
                         .buttonStyle(CVButton(look: .quiet, height: compact ? 44 : 28))
-                        .accessibilityIdentifier("task-pause")
+                        .accessibilityIdentifier(status == .paused ? "task-resume" : "task-pause")
                 }
+                Button("Stop") { Task { _ = try? await client.stopWorkflow(run.id) } }
+                    .buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+                    .accessibilityIdentifier("task-stop")
                 Button("Open run", action: openRun).buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
             }
         }
