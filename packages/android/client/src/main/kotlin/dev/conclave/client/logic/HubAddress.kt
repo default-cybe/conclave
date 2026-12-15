@@ -140,6 +140,39 @@ sealed class DeepLink {
     /** conclave://usage (the Usage widget): the Usage page. */
     data object Usage : DeepLink()
 
+    /**
+     * conclave://settings/<page>[#section] or the web's /settings/<page>[#section] (health notices link to
+     * /settings/accounts): one of [PAGES]. [section] is an Accounts card: cliproxy, sign-in or api-keys.
+     */
+    data class Settings(val page: String, val section: String? = null) : DeepLink() {
+        /** The phone page to open: Accounts' cards are pages of their own here; a member has no CLIProxyAPI card (web accountsCard). */
+        fun route(isOwner: Boolean): String = when (if (page == "accounts") section else null) {
+            "sign-in" -> "subscriptions"
+            "api-keys" -> "providers"
+            "cliproxy" -> if (isOwner) "accounts" else "subscriptions"
+            else -> page
+        }
+
+        companion object {
+            val PAGES = setOf("accounts", "limit-fallback", "refusal-fallback", "gateway", "secrets")
+
+            /** The web's ids and old pages (web settings/nav.ts MOVED): refusal, usage, subscriptions and providers. */
+            private val ALIASES = mapOf(
+                "refusal" to Settings("refusal-fallback"),
+                "usage" to Settings("limit-fallback"),
+                "subscriptions" to Settings("accounts", "cliproxy"),
+                "providers" to Settings("accounts", "api-keys"),
+            )
+
+            /** The page a /settings/<page>#<fragment> names, or null. */
+            fun of(page: String, fragment: String?): Settings? {
+                val f = fragment?.trim()?.ifBlank { null }
+                ALIASES[page]?.let { return it }
+                return if (page in PAGES) Settings(page, f) else null
+            }
+        }
+    }
+
     /** conclave://today (the Calendar widget, a proposal on the Inbox widget): the day plan. */
     data object Today : DeepLink()
 
@@ -177,17 +210,18 @@ sealed class DeepLink {
                     "shares", "share" -> Shares(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "map" -> MapPage
                     "usage" -> Usage
+                    "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
                     "today" -> Today
                     "meetings", "meeting" -> Meetings(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "memory-map" -> query(uri.rawQuery).let { q -> MemoryMap(q["view"]?.firstOrNull()?.ifBlank { null }, q["item"]?.firstOrNull()?.ifBlank { null }) }
                     else -> null
                 }
             }
-            if (scheme == "http" || scheme == "https") return uri.rawPath?.let { sessionFromPath(it) }
+            if (scheme == "http" || scheme == "https") return uri.rawPath?.let { sessionFromPath(it, uri.rawFragment) }
             return null
         }
 
-        private fun sessionFromPath(raw: String): DeepLink? {
+        private fun sessionFromPath(raw: String, fragment: String? = raw.substringAfter('#', "").ifEmpty { null }): DeepLink? {
             // a reminder's link carries ?open=1: the path alone names the page
             val path = raw.substringBefore('?').substringBefore('#')
             val parts = path.trim('/').split('/')
@@ -197,6 +231,7 @@ sealed class DeepLink {
             if (parts.size >= 2 && parts[0] == "chat" && parts[1].isNotBlank()) return Chat(decode(parts[1]))
             if (parts.size >= 3 && parts[0] == "workflows" && parts[1] == "runs" && parts[2].isNotBlank()) return WorkflowRun(decode(parts[2]))
             if (parts.size >= 2 && parts[0] == "settings" && parts[1] == "friends") return Friends(parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { decode(it) })
+            if (parts.size >= 2 && parts[0] == "settings") Settings.of(parts[1], fragment?.let(::decode))?.let { return it }
             if (parts[0] == "shares") return Shares(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size == 1 && parts[0] == "map") return MapPage
             if (parts[0] == "meetings") return Meetings(parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "new" }?.let { decode(it) })

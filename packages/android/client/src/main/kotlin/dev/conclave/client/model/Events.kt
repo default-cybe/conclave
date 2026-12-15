@@ -202,6 +202,11 @@ sealed class EngineEvent {
     @SerialName("import.batch")
     data class ImportBatchUpdated(val batch: ImportBatch) : EngineEvent()
 
+    /** An offer to import a newly paired computer's chats opened ([offer]) or closed (null: dismissed, imported, or the device removed). */
+    @Serializable
+    @SerialName("import.offer")
+    data class ImportOffered(val accountId: String = "", val device: String, val offer: ImportOffer? = null) : EngineEvent()
+
     /** A project's identity or locations changed. */
     @Serializable
     @SerialName("project.updated")
@@ -290,6 +295,11 @@ sealed class EngineEvent {
     @SerialName("friend.share")
     data class FriendShare(val change: String = "", val share: ReceivedShareDto) : EngineEvent()
 
+    /** A computer's offer to import its past chats opened ([offer]) or closed (none). */
+    @Serializable
+    @SerialName("import.offer")
+    data class ImportOfferChanged(val device: String = "", val offer: ImportOffer? = null) : EngineEvent()
+
     /** A share this hub sent: sent, updated, accepted, revoked or failed. */
     @Serializable
     @SerialName("friend.share.sent")
@@ -332,6 +342,15 @@ sealed class EngineEvent {
         override fun equals(other: Any?): Boolean = other is ConfigUpdated
         override fun hashCode(): Int = 1
         override fun toString(): String = "ConfigUpdated"
+    }
+
+    /** A workflow route's limit or load moved (at most once a second): Settings reads the routes again. */
+    @Serializable
+    @SerialName("routes.updated")
+    class RoutesUpdated : EngineEvent() {
+        override fun equals(other: Any?): Boolean = other is RoutesUpdated
+        override fun hashCode(): Int = 3
+        override fun toString(): String = "RoutesUpdated"
     }
 
     /** An event type this app does not know yet. */

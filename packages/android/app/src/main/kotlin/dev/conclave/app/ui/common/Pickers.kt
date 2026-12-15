@@ -252,7 +252,7 @@ private fun TabChip(tab: PickerTabs.Tab, selected: Boolean, onClick: () -> Unit)
             else -> null
         }
         when {
-            tab.maker != null -> CompanyMark(tab.maker, size = 16.dp, tint = tint, label = tab.label)
+            tab.maker != null -> CompanyMark(tab.maker, size = 16.dp, tint = tint, label = tab.label, brand = true)
             icon != null -> Icon(icon, contentDescription = tab.label, modifier = Modifier.size(16.dp), tint = tint)
             else -> Text(tab.label, style = ConclaveType.meta, color = tint, maxLines = 1)
         }
@@ -438,7 +438,7 @@ private fun PickerRow(
     ) {
         if (ref != null) {
             // Model rows show the model family, even for a harness ref.
-            ModelMark(ref, size = 16.dp, tint = if (enabled) c.fg else c.fg3)
+            ModelMark(ref, size = 16.dp, tint = if (enabled) c.fg else c.fg3, brand = enabled)
             Spacer(Modifier.width(logoGap(16.dp)))
         }
         Column(Modifier.weight(1f)) {

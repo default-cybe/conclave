@@ -67,8 +67,10 @@ fun rememberInboxCount(): Int {
     val friends by hub.friends.collectAsStateWithLifecycle()
     val notes by hub.friendNotes.collectAsStateWithLifecycle()
     val shares by hub.receivedShares.collectAsStateWithLifecycle()
+    val offers by hub.importOffers.collectAsStateWithLifecycle()
     val fromFriends = remember(friends, notes, shares) { FriendWords.waiting(FriendWords.inbox(friends, notes, shares)) }
-    return approvals.size + questions.size + alerts.size + fromFriends
+    // as the web's useInboxCount: offers to import a new computer's chats count too
+    return approvals.size + questions.size + alerts.size + offers.size + fromFriends
 }
 
 /** An icon button with its words for screen readers; 48dp to touch, the glyph 22dp. */

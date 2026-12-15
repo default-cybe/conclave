@@ -8,24 +8,35 @@ struct Page<Trailing: View, Content: View>: View {
     var sub: String? = nil
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
+    /// Inside another page (Accounts on an iPad stacks Subscriptions and Providers as cards): no scroll, no bar.
+    var embedded = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if embedded { column } else { page }
+    }
+
+    private var column: some View {
         let m = Metrics(sizeClass)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.sans(m.compact ? 24 : 20, .semibold)).foregroundStyle(Tone.fg)
-                            .accessibilityAddTraits(.isHeader)
-                        if let sub { Text(sub).font(.sans(m.compact ? 14 : 13)).foregroundStyle(Tone.fg3) }
-                    }
-                    Spacer(minLength: 0)
-                    trailing()
+        return VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.sans(m.compact ? 24 : 20, .semibold)).foregroundStyle(Tone.fg)
+                        .accessibilityAddTraits(.isHeader)
+                    if let sub { Text(sub).font(.sans(m.compact ? 14 : 13)).foregroundStyle(Tone.fg3) }
                 }
-                content()
+                Spacer(minLength: 0)
+                trailing()
             }
+            content()
+        }
+    }
+
+    private var page: some View {
+        let m = Metrics(sizeClass)
+        return ScrollView {
+            column
             .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, m.gutter)
             .padding(.top, m.compact ? 12 : 28).padding(.bottom, 40)
@@ -53,6 +64,12 @@ struct Page<Trailing: View, Content: View>: View {
 extension Page where Trailing == EmptyView {
     init(title: String, sub: String? = nil, @ViewBuilder content: @escaping () -> Content) {
         self.init(title: title, sub: sub, trailing: { EmptyView() }, content: content)
+    }
+}
+
+extension Page {
+    init(title: String, sub: String? = nil, embedded: Bool, @ViewBuilder trailing: @escaping () -> Trailing, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, sub: sub, trailing: trailing, content: content, embedded: embedded)
     }
 }
 

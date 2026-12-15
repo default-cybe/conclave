@@ -10,6 +10,24 @@ public enum AppearanceWords {
     /// Compact is one step smaller everywhere (the web's 13 px body against 15).
     public static func densitySteps(_ v: String) -> Int { v == "compact" ? -1 : 0 }
 
+    /// Reduce motion: System, On or Off (web settings/app.tsx, Android motion).
+    public static let motions: [(String, String)] = [("system", "System"), ("on", "On"), ("off", "Off")]
+
+    /// The stored choice; the old Boolean key ("reduceMotion" true) counts as On, else System.
+    public static func motion(_ stored: String?, legacy: Bool) -> String {
+        if let s = stored, motions.contains(where: { $0.0 == s }) { return s }
+        return legacy ? "on" : "system"
+    }
+
+    /// Whether motion is reduced: only System reads the OS setting, so Off moves even when iOS asks for less.
+    public static func reduceMotion(_ choice: String, system: Bool) -> Bool {
+        switch choice {
+        case "on": true
+        case "off": false
+        default: system
+        }
+    }
+
     /// Security, Canvas and Meetings: shown or hidden for this account on every device (home/modes.tsx MODE_WORDS).
     public static let modes: [(key: String, label: String, line: String)] = [
         ("security", "Security", "For security research: scoped hunts, recon, findings."),

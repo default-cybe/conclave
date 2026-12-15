@@ -6,6 +6,8 @@ import dev.conclave.client.model.Role
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.TextBlock
+import dev.conclave.client.model.Todo
+import dev.conclave.client.model.TodoStatus
 import dev.conclave.client.model.ThinkingBlock
 import dev.conclave.client.model.ToolResultBlock
 import dev.conclave.client.model.ToolUseBlock
@@ -48,6 +50,24 @@ object Tasks {
 
     /** "1 running task", "2 running tasks". */
     fun pill(n: Int): String = if (n == 1) "1 running task" else "$n running tasks"
+
+    /**
+     * A task with an approval or a question open, its own or one under it
+     * (the web's liveTasks waiting): a subagent whose session waits on you or
+     * that has an ask in its chain, a workflow one of whose agents asks.
+     */
+    fun waiting(t: RunningTask, asks: List<Ask>): Boolean = when (t) {
+        is RunningTask.Flow -> Asks.runWaits(asks, t.run.id)
+        is RunningTask.Agent -> Asks.waitsIn(asks, t.child?.id) || t.child?.status == SessionStatus.WAITING_APPROVAL || t.child?.status == SessionStatus.WAITING_INPUT
+    }
+
+    /** The plan above the composer: "4 of 5" and the step in progress ("Next step queued" between steps); null when there is no plan or it is all done. */
+    fun todoStrip(todos: List<Todo>): Pair<String, String?>? {
+        val done = todos.count { it.status == TodoStatus.COMPLETED }
+        if (todos.isEmpty() || done == todos.size) return null
+        val active = todos.firstOrNull { it.status == TodoStatus.IN_PROGRESS }
+        return "$done of ${todos.size}" to active?.let { it.activeForm ?: it.content }
+    }
 
     /** A fan-out card's header, as the web's fanOutWords: "4 subagents, 2 running, 1 failed". */
     fun fanOutWords(total: Int, running: Int, failed: Int): String = listOfNotNull(

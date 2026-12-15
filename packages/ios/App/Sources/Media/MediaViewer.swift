@@ -1,5 +1,6 @@
 import AVKit
 import ConclaveKit
+import PDFKit
 import Photos
 import SwiftUI
 import UIKit
@@ -17,6 +18,10 @@ struct MediaSet: Identifiable {
 final class MediaPresenter {
     var set: MediaSet?
     @ObservationIgnored var gallery: () -> [MediaBlock] = { [] }
+    /// The message a file came in, for Jump to message; nil where there is no transcript (Files).
+    @ObservationIgnored var source: (MediaBlock) -> String? = { _ in nil }
+    /// Brings that message into view once the viewer closed.
+    @ObservationIgnored var jump: (String) -> Void = { _ in }
 
     func open(_ m: MediaBlock) {
         let g = gallery()
@@ -32,7 +37,7 @@ extension View {
     /// The viewer over this screen, full screen, for pictures tapped inside it.
     func mediaViewer(_ p: MediaPresenter, client: ConclaveClient) -> some View {
         @Bindable var p = p
-        return environment(\.media, p).fullScreenCover(item: $p.set) { MediaViewer(set: $0, client: client) }
+        return environment(\.media, p).fullScreenCover(item: $p.set) { MediaViewer(set: $0, client: client, presenter: p) }
     }
 }
 
@@ -73,10 +78,16 @@ enum MediaBytes {
 /// Full screen pictures, as Android's MediaViewer and the web's ImageViewer: black ground, swipe
 /// between the chat's pictures, pinch or double tap to zoom; the bar on top has close, "2 of 5",
 /// a small download icon (save to Photos) and share. A tap on the picture hides the bar. A video
-/// (video/*) plays with the system's controls under the bar, as Android's VideoPage.
+/// (video/*) plays with the system's controls under the bar, as Android's VideoPage; audio the same,
+/// waiting for Play. A PDF pages in PDFKit, a text file in monospace. The bar names the file with
+/// its type and size, and has Copy picture and Jump to message (when it came in a message).
 struct MediaViewer: View {
     let set: MediaSet
     let client: ConclaveClient
+    var presenter: MediaPresenter?
+    @State private var pdfs: [Int: PDFDocument] = [:]
+    @State private var texts: [Int: String] = [:]
+    @State private var sizes: [Int: Int64] = [:]
     @State private var index: Int
     @State private var chrome = true
     @State private var images: [Int: UIImage] = [:]
@@ -89,9 +100,10 @@ struct MediaViewer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduce
 
-    init(set: MediaSet, client: ConclaveClient) {
+    init(set: MediaSet, client: ConclaveClient, presenter: MediaPresenter? = nil) {
         self.set = set
         self.client = client
+        self.presenter = presenter
         _index = State(initialValue: set.index)
     }
 
@@ -103,10 +115,17 @@ struct MediaViewer: View {
                     Group {
                         if let player = players[i] {
                             VideoPlayer(player: player).padding(.top, 56)
+                        } else if let pdf = pdfs[i] {
+                            PDFPages(document: pdf).padding(.top, 56)
+                        } else if let text = texts[i] {
+                            ScrollView([.vertical, .horizontal]) {
+                                Text(text).font(.mono(13)).foregroundStyle(.white.opacity(0.9)).textSelection(.enabled).padding(16)
+                            }
+                            .padding(.top, 56)
                         } else if let img = images[i] {
                             ZoomableImage(image: img) { withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { chrome.toggle() } }
                         } else if failed.contains(i) {
-                            Text("This video cannot be played here. Use Share to open it in another app.")
+                            Text("This file cannot be shown here. Use Share to open it in another app.")
                                 .font(.sans(14)).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).padding(32)
                         } else {
                             ProgressView().tint(.white)
@@ -137,17 +156,26 @@ struct MediaViewer: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 4) {
+        let m = set.items[index]
+        let kind = Self.kind(m)
+        let source = presenter?.source(m)
+        return HStack(spacing: 4) {
             icon("xmark", "Close") { dismiss() }
             Spacer(minLength: 0)
             VStack(spacing: 1) {
-                Text(Self.isVideo(set.items[index]) ? "Video" : "Picture").font(.sans(14, .medium)).foregroundStyle(.white.opacity(0.9))
-                if set.items.count > 1 {
-                    Text("\(index + 1) of \(set.items.count)").font(.sans(12)).monospacedDigit().foregroundStyle(.white.opacity(0.45))
-                }
+                Text(m.title ?? Self.word(kind)).font(.sans(14, .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                // name, type and size, then "2 of 5" (web ImageViewer)
+                Text(([FileWords.facts(m.mediaType, size: sizes[index], name: m.title ?? "")] + (set.items.count > 1 ? ["\(index + 1) of \(set.items.count)"] : [])).joined(separator: ", "))
+                    .font(.sans(12)).monospacedDigit().foregroundStyle(.white.opacity(0.45)).lineLimit(1)
             }
             Spacer(minLength: 0)
-            icon("arrow.down.to.line", "Save to Photos") { save() }
+            if let source, let presenter {
+                icon("text.bubble", "Jump to message") { dismiss(); presenter.jump(source) }
+            }
+            if kind == .picture, images[index] != nil {
+                icon("doc.on.doc", "Copy picture") { copyPicture() }
+            }
+            if kind == .picture || kind == .video { icon("arrow.down.to.line", "Save to Photos") { save() } }
             icon("square.and.arrow.up", "Share") { share() }
         }
         .padding(.horizontal, 8)
@@ -167,19 +195,55 @@ struct MediaViewer: View {
 
     static func isVideo(_ m: MediaBlock) -> Bool { m.mediaType.lowercased().hasPrefix("video/") }
 
+    /// A block with no type the viewer knows draws as a picture, as before.
+    static func kind(_ m: MediaBlock) -> FileWords.ViewerKind { FileWords.viewerKind(m.mediaType, name: m.title ?? "") ?? .picture }
+
+    static func word(_ k: FileWords.ViewerKind) -> String {
+        switch k {
+        case .picture: "Picture"
+        case .video: "Video"
+        case .audio: "Audio"
+        case .pdf: "PDF"
+        case .text: "Text"
+        }
+    }
+
+    private func copyPicture() {
+        guard let img = images[index] else { return }
+        UIPasteboard.general.image = img
+        flash("Copied the picture")
+    }
+
     private func load(_ i: Int, _ m: MediaBlock) async {
-        if Self.isVideo(m) {
+        let kind = Self.kind(m)
+        if kind == .pdf || kind == .text {
+            guard pdfs[i] == nil, texts[i] == nil else { return }
+            guard let data = await MediaBytes.load(m, client) else { failed.insert(i); return }
+            sizes[i] = Int64(data.count)
+            if kind == .pdf {
+                if let d = PDFDocument(data: data) { pdfs[i] = d } else { failed.insert(i) }
+            } else {
+                let cut = data.count > FileWords.textMax
+                texts[i] = String(decoding: data.prefix(FileWords.textMax), as: UTF8.self)
+                    + (cut ? "\n\n[Only the first \(FileWords.size(Int64(FileWords.textMax))) is shown. Use Share for the rest.]" : "")
+            }
+            return
+        }
+        // audio plays as a video does, with the system's controls, and waits for Play
+        if kind == .video || kind == .audio {
             guard players[i] == nil else { return }
             guard let data = await MediaBytes.load(m, client),
                   let url = MediaBytes.file(data, name: m.title ?? "conclave-video", mediaType: m.mediaType) else {
                 failed.insert(i)
                 return
             }
+            sizes[i] = Int64(data.count)
             videos[i] = url
             players[i] = AVPlayer(url: url)
             return
         }
         guard images[i] == nil, let data = await MediaBytes.load(m, client) else { return }
+        sizes[i] = Int64(data.count)
         // decoded at a size that still zooms sharp, never whole: a phone screenshot is far over this
         let px = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale * 2
         if let cg = await Task.detached(operation: { PictureView.thumbnail(data, maxPixels: min(px, 4096)) }).value {
@@ -219,6 +283,20 @@ struct MediaViewer: View {
             withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { note = nil }
         }
     }
+}
+
+/// A PDF's pages, scrolling down, fit to the width (PDFKit).
+private struct PDFPages: UIViewRepresentable {
+    let document: PDFDocument
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        v.backgroundColor = .black
+        v.document = document
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) { if v.document !== document { v.document = document } }
 }
 
 extension URL: @retroactive Identifiable {

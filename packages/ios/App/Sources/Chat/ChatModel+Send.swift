@@ -24,7 +24,8 @@ extension ChatModel {
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
-    func send(busy: Bool, dropLost: Bool = false) async {
+    /// [steer]: the words join the running turn at its next step instead of waiting for it to end.
+    func send(busy: Bool, steer: Bool = false, dropLost: Bool = false) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = self.files
         guard !text.isEmpty || !files.isEmpty else { return }
@@ -41,8 +42,9 @@ extension ChatModel {
         let talk = shared && justTalk
         if busy && !talk {
             let id = PendingQueue.newId()
-            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: "queue", at: nowMs()))
-            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: "queue", pendingId: id, attachmentLoss: loss))
+            let when = steer ? "steer" : "queue"
+            transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: when, at: nowMs()))
+            let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: when, pendingId: id, attachmentLoss: loss))
             transcript = TranscriptReducer.answered(transcript, id, r)
             if r == nil { restore(text, files, "Could not queue the message.") }
             return
@@ -180,6 +182,11 @@ extension ChatModel {
         return out
     }
 
+    /// Send on a message Stop held: it runs next (web sendHeld).
+    func sendHeld(_ item: QueuedMessage) async {
+        do { try await client.sendQueued(sessionId, pendingId: item.id) } catch { sendError = error.localizedDescription }
+    }
+
     /// Takes a waiting message off; [edit] puts its words back in the composer.
     func unqueue(_ item: QueuedMessage, edit: Bool) async {
         transcript = TranscriptReducer.removed(transcript, item.id)
@@ -197,23 +204,30 @@ extension ChatModel {
         if edit { draft = draft.isEmpty ? item.text : draft + "\n" + item.text }
     }
 
-    func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
+    /// Whether it went through; false (sendError says why) when the request failed and the card stays.
+    @discardableResult func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async -> Bool {
         do {
             try await client.resolveApproval(a.id, r)
             transcript.approvals.removeAll { $0.id == a.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return true
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             sendError = error.localizedDescription
+            return false
         }
     }
 
-    func answer(_ q: QuestionRequest, _ answers: [String: String]) async {
+    @discardableResult func answer(_ q: QuestionRequest, _ answers: [String: String]) async -> Bool {
         do {
             try await client.answerQuestion(q.id, answers)
             transcript.questions.removeAll { $0.id == q.id }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-        } catch { sendError = error.localizedDescription }
+            return true
+        } catch {
+            sendError = error.localizedDescription
+            return false
+        }
     }
 
     /// Approvals, questions and the queue waiting here when the chat opens; later ones come as events.

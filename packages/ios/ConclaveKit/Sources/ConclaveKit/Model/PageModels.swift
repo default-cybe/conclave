@@ -208,7 +208,11 @@ public struct Me: Sendable, Hashable, Codable {
     public var displayName: String?
     public var role = "owner"
     public var email: String?
+    /// Profile picture revision (GET /api/avatars/:id?v=); nil: the initial.
+    public var avatarVersion: Int?
     public var preferences = MePreferences()
+    /// Whose key each provider's calls use (a member's API keys section).
+    public var providers: [ProviderAccess] = []
 
     public init(id: String = "", name: String = "", role: String = "owner", preferences: MePreferences = MePreferences()) {
         self.id = id
@@ -224,7 +228,9 @@ public struct Me: Sendable, Hashable, Codable {
         displayName = try c.opt(.displayName)
         role = try c.or(.role, "owner")
         email = try c.opt(.email)
+        avatarVersion = try? c.opt(.avatarVersion)
         preferences = (try? c.opt(.preferences)) ?? MePreferences()
+        providers = (try? c.or(.providers, [ProviderAccess]())) ?? []
     }
 
     public var isMember: Bool { role == "member" }
