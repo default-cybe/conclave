@@ -9,7 +9,8 @@ struct RunLimitsSection: View {
     let run: WorkflowRun
     let changed: (WorkflowRun) -> Void
     @State private var text: String?
-    @State private var hubOverflow = true
+    /// models.overflow.mode is not "off"; nil until the hub config is read.
+    @State private var hubOverflow: Bool?
     @State private var err: String?
 
     var body: some View {
@@ -31,7 +32,7 @@ struct RunLimitsSection: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Other families when busy").font(.sans(13)).foregroundStyle(Tone.fg3)
-                Toggle("Other families when busy", isOn: Binding(get: { c.overflow ?? hubOverflow }, set: { v in set(WorkflowLimits.overflowPatch(v, hub: hubOverflow)) }))
+                Toggle("Other families when busy", isOn: Binding(get: { c.overflow ?? hubOverflow ?? true }, set: { v in set(WorkflowLimits.overflowPatch(v, hub: hubOverflow)) }))
                     .labelsHidden().tint(Tone.signal)
             }
             HStack(spacing: 8) {

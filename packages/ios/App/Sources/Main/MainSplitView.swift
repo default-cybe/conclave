@@ -80,7 +80,7 @@ struct MainSplitView: View {
                         case .today: TodayView(hub: hub, page: { self.page = $0 }) { open($0) }
                         case .routines: RoutinesView(hub: hub) { open($0) }
                         case .goals: GoalsView(hub: hub)
-                        case .extensions: ExtensionsView(hub: hub)
+                        case .extensions: ExtensionsView(hub: hub, openSession: { open($0) })
                         case .split: SplitPage(hub: hub) { open($0) }
                         }
                     } else if let id = selection {

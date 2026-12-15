@@ -196,6 +196,12 @@ public enum ExtensionToolWords {
         return out
     }
 
+    /// The permissions list that holds the tool's rule (allow, ask or deny), or nil. Undo moves the tool back
+    /// to this list on the hub's current rules, so rules added meanwhile stay.
+    public static func ruleList(_ perms: JSONValue?, tool: String) -> String? {
+        ["allow", "ask", "deny"].first { (perms?[$0]?.arrayStrings ?? []).contains(tool) }
+    }
+
     public static func decisionWord(_ d: String) -> String { d == "allow" ? "Allowed" : d == "ask" ? "Asks first" : "Denied" }
 
     public static func kindWords(_ k: String) -> String {
@@ -250,6 +256,9 @@ public enum ExtensionToolWords {
         if ms < 60_000 { return ms < 10_000 ? String(format: "%.1fs", Double(ms) / 1000) : "\(Int((Double(ms) / 1000).rounded()))s" }
         return "\(ms / 60_000)m \(Int((Double(ms % 60_000) / 1000).rounded()))s"
     }
+
+    /// A run's time in Last runs (web RunsDrawer): "timed out" or "1.4s".
+    public static func runTime(_ r: HookRun) -> String { r.timedOut ? "timed out" : runDuration(r.durationMs) }
 
     /// A handler's last run (web LastRun): "blocked, exit 2, 1.4s, 5m ago".
     public static func lastRunLine(_ r: HookRun, now: Int64) -> String {

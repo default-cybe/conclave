@@ -9,6 +9,8 @@ struct ExtensionsHooksTab: View {
     let hub: HubModel
     @Binding var line: String?
     var cwd: String? = nil
+    /// Opens a session from Last runs.
+    var openSession: (String) -> Void = { _ in }
     @State private var ov: HooksOverview?
     @State private var form: HookDraft?
     @State private var removing: HookRef?
@@ -79,7 +81,7 @@ struct ExtensionsHooksTab: View {
         .sheet(isPresented: $testing) { HookTestSheet(hub: hub, events: ov?.events ?? [], cwd: cwd) }
         .sheet(item: $runs) { r in
             HookRunsSheet(hub: hub, event: r.event.event, handler: r.handler, runs: r.handler.map { ExtensionToolWords.runsFor(r.event.last, $0) } ?? r.event.last,
-                          roots: ExtensionToolWords.pluginRoots(ov?.events ?? []))
+                          roots: ExtensionToolWords.pluginRoots(ov?.events ?? []), openSession: openSession)
         }
         .confirmationDialog("Remove this hook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r) } } }

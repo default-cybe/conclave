@@ -91,4 +91,31 @@ struct WorkflowLimitsTests {
         #expect(ExtensionToolWords.lastRunLine(ev.last[0], now: 60_001) == "blocked, exit 2, 12ms, 1m ago")
         #expect(ExtensionToolWords.recentRuns(1) == "1 recent run")
     }
+
+    // #563 review: Undo moves back only the changed tool, on the rules as they are now
+    @Test func undoKeepsRulesAddedSince() {
+        let before: JSONValue = .object(["allow": .array([.string("Bash")])])
+        let was = ExtensionToolWords.ruleList(before, tool: "Bash")
+        #expect(was == "allow")
+        #expect(ExtensionToolWords.ruleList(before, tool: "Edit") == nil)
+        // Bash moved to deny here, then Read denied elsewhere
+        let now: JSONValue = .object(["allow": .array([]), "deny": .array([.string("Bash"), .string("Read")])])
+        let back = ExtensionToolWords.moveRule(now, tool: "Bash", to: was)
+        #expect(back["allow"] == .array([.string("Bash")]))
+        #expect(back["deny"] == .array([.string("Read")]))
+    }
+
+    // #563 review: Last runs shows the web's duration, not whole seconds
+    @Test func lastRunsTime() throws {
+        let runs = try JSONDecoder().decode([HookRun].self, from: Data(#"[{"durationMs":1430},{"durationMs":30000,"timedOut":true}]"#.utf8))
+        #expect(ExtensionToolWords.runTime(runs[0]) == "1.4s")
+        #expect(ExtensionToolWords.runTime(runs[1]) == "timed out")
+    }
+
+    // #563 review: before the hub mode is read, a flip is sent as is, never as "follow the hub"
+    @Test func overflowPatchBeforeHubRead() {
+        #expect(WorkflowLimits.overflowPatch(true, hub: nil)["overflow"] == .bool(true))
+        #expect(WorkflowLimits.overflowPatch(false, hub: nil)["overflow"] == .bool(false))
+        #expect(WorkflowLimits.overflowPatch(false, hub: false)["overflow"] == .null)
+    }
 }

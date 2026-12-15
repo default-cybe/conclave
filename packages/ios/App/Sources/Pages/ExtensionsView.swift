@@ -9,6 +9,7 @@ import SwiftUI
 /// picker at the top (web ProjectPicker) adds that folder's items and its trust to every tab.
 struct ExtensionsView: View {
     let hub: HubModel
+    var openSession: (String) -> Void = { _ in }
     // the picked project folder on the hub, "" for No project (-extCwd /path sets it for screenshots)
     @AppStorage("extCwd") private var cwdRaw = ""
     private var cwd: String? { cwdRaw.isEmpty ? nil : cwdRaw }
@@ -79,7 +80,7 @@ struct ExtensionsView: View {
         case "tools": ExtensionsToolsTab(hub: hub, line: $line, cwd: cwd)
         case "skills": skillsTab
         case "commands": ExtensionsCommandsTab(hub: hub)
-        case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd)
+        case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd, openSession: openSession)
         case "plugins": pluginsTab
         case "sources":
             ExtensionsSourcesTab(hub: hub, line: $line, cwd: cwd)

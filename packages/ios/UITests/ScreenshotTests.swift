@@ -396,7 +396,8 @@ final class ScreenshotTests: XCTestCase {
         try page("hookruns", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
             let open = app.buttons["hook-runs-PreToolUse"]
             if open.waitForExistence(timeout: 15) { open.tap(); sleep(1) }
-            return Self.text(app, "test run")
+            // the s1 run's session is a button that opens it, as the web's link
+            return app.buttons["hook-run-session"].firstMatch
         }
     }
     @MainActor func testWorkflowSettingsLight() throws { try page("workflowsettings", "light", ["-openPage", "workflowsettings"]) { Self.text($0, "Claude plans") } }

@@ -20,8 +20,8 @@ struct ExtensionsToolsTab: View {
     @State private var testTool = "Bash"
     /// MCP groups opened past their first 8 tools.
     @State private var allOf: Set<String> = []
-    /// The rules before the last change, for Undo.
-    @State private var undo: JSONObject?
+    /// The last changed tool and the list it was in before (nil: no rule), for Undo.
+    @State private var undo: (tool: String, was: String?)?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -31,7 +31,7 @@ struct ExtensionsToolsTab: View {
                 TrustBanner(hub: hub, cwd: cwd) { await load() }
                 filters(proxy)
                 if let undo {
-                    Button("Undo the rule change") { Task { await restore(undo) } }.buttonStyle(CVButton(look: .quiet, height: 30)).accessibilityIdentifier("tools-undo")
+                    Button("Undo the rule change") { Task { await restore(undo.tool, to: undo.was) } }.buttonStyle(CVButton(look: .quiet, height: 30)).accessibilityIdentifier("tools-undo")
                 }
                 if let tools {
                     let needle = q.trimmingCharacters(in: .whitespaces).lowercased()
@@ -64,7 +64,7 @@ struct ExtensionsToolsTab: View {
                 }
             }
         }
-        .task(id: "\(cwd ?? "")|\(agent)") { await load() }
+        .task(id: "\(cwd ?? "")|\(agent)") { undo = nil; await load() }
         .task { await hub.loadAgents() }
     }
 
@@ -132,7 +132,7 @@ struct ExtensionsToolsTab: View {
     @ViewBuilder private func panel(_ t: ToolDetail, proxy: ScrollViewProxy) -> some View {
         let p = t.permission
         let perms = ConfigPath.value(config, "permissions")
-        let inConfig = ["allow", "ask", "deny"].first { (perms?[$0]?.arrayStrings ?? []).contains(t.name) }
+        let inConfig = ExtensionToolWords.ruleList(perms, tool: t.name)
         if t.kind == "mcp" { Text(t.name).font(.mono(12.5)).foregroundStyle(Tone.fg).textSelection(.enabled) }
         Text(t.description).font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
         Text([t.readOnly ? "Read only: it does not change files or state" : "Changes files or state", t.optIn ? "opt-in" : "", t.server.map { "from the \($0) MCP server" } ?? "built in"].filter { !$0.isEmpty }.joined(separator: ", ") + ".")
@@ -203,22 +203,27 @@ struct ExtensionsToolsTab: View {
             line = "Could not read your current rules from the hub, so nothing changed. Try again."
             return
         }
-        // the three lists as they were, for Undo
-        let prev = ExtensionToolWords.moveRule(now, tool: "", to: nil)
+        let was = ExtensionToolWords.ruleList(now, tool: tool)
         do {
             try await hub.client.patchConfig(.object(["permissions": .object(ExtensionToolWords.moveRule(now, tool: tool, to: to))]))
             line = to.map { "Added \(tool) to permissions.\($0)." } ?? "Removed the \(tool) rule."
-            undo = prev
+            undo = (tool, was)
         } catch {
             line = "Could not save the rule. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) + " Try again."
         }
         await load()
     }
 
-    private func restore(_ prev: JSONObject) async {
+    /// Moves only the one tool back, on the hub's rules as they are now: rules added since (here, on the web,
+    /// in Settings) stay.
+    private func restore(_ tool: String, to was: String?) async {
         undo = nil
         do {
-            try await hub.client.patchConfig(.object(["permissions": .object(prev)]))
+            guard let fresh = try? await hub.client.hubConfig(), let now = ConfigPath.value(fresh, "permissions") else {
+                line = "Could not read your current rules from the hub, so nothing changed. Change the rule in Settings, Permissions."
+                return
+            }
+            try await hub.client.patchConfig(.object(["permissions": .object(ExtensionToolWords.moveRule(now, tool: tool, to: was))]))
             line = "Rules put back."
         } catch {
             line = "Could not undo. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) + " Change the rule in Settings, Permissions."
@@ -554,6 +559,7 @@ struct HookRunsSheet: View {
     let handler: HookEvent.Handler?
     let runs: [HookRun]
     let roots: [String: String]
+    var openSession: (String) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -579,9 +585,15 @@ struct HookRunsSheet: View {
                 Text(Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened) : date.formatted(date: .abbreviated, time: .shortened)).font(.mono(12)).foregroundStyle(Tone.fg3)
                 Text(ExtensionToolWords.resultWord(r.result)).font(.sans(13, .medium)).foregroundStyle(tone == "fault" ? Tone.fault : tone == "neutral" ? Tone.fg2 : Tone.fg3)
                 if let e = r.exitCode { Text("exit \(e)").font(.sans(13)).foregroundStyle(Tone.fg3) }
-                Text(r.timedOut ? "timed out" : WorkflowLimits.secs(r.durationMs)).font(.sans(13)).foregroundStyle(Tone.fg3)
+                Text(ExtensionToolWords.runTime(r)).font(.sans(13)).foregroundStyle(Tone.fg3)
                 Spacer(minLength: 6)
-                Text(r.sessionId == "test" ? "test run" : hub.session(r.sessionId).map(Panel.title) ?? r.sessionId).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                // a known session opens, as the web's link does
+                if r.sessionId != "test", let s = hub.session(r.sessionId) {
+                    Button(Panel.title(s)) { dismiss(); openSession(s.id) }.font(.sans(12)).foregroundStyle(Tone.fg2).lineLimit(1).buttonStyle(.plain)
+                        .accessibilityIdentifier("hook-run-session")
+                } else {
+                    Text(r.sessionId == "test" ? "test run" : r.sessionId).font(r.sessionId == "test" ? .sans(12) : .mono(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                }
             }
             if handler == nil {
                 Text((r.type == "prompt" ? "Prompt: " : "") + ExtensionToolWords.withPluginRoot(r.label, r.plugin.flatMap { roots[$0] }) + (r.plugin.map { ", plugin \($0)" } ?? ""))

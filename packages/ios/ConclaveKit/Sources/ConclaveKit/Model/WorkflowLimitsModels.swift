@@ -238,6 +238,7 @@ public enum WorkflowLimits {
     }
 
     /// The controls patch for a change: a value equal to the hub's setting (or normal priority) clears it.
-    public static func overflowPatch(_ v: Bool, hub: Bool) -> JSONObject { ["overflow": v == hub ? .null : .bool(v)] }
+    /// nil hub (its mode not read yet): send the choice as is, so it cannot fall back to an unknown hub mode.
+    public static func overflowPatch(_ v: Bool, hub: Bool?) -> JSONObject { ["overflow": v == hub ? .null : .bool(v)] }
     public static func priorityPatch(_ v: String) -> JSONObject { ["priority": v == "normal" ? .null : .string(v)] }
 }
