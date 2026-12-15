@@ -93,8 +93,8 @@ internal object MermaidRenderer {
 
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
     // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
-    // no base URL: with an https one the catch-all 403 below answered the document itself, so the page was
-    // empty and its script never ran. The page holds only the policy; mermaid and API go in with evaluateJavascript.
+    // no base URL, so the document is data: and shouldInterceptRequest lets only it through.
+    // The page holds only the policy; mermaid and API go in with evaluateJavascript.
     private const val PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>diagrams</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 </head><body></body></html>"""
@@ -248,8 +248,11 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
-                WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            // everything 403 but our own document: a 403 on that showed Chromium's "Webpage not available" page
+            // in its place (logcat: document.title), so mermaid never got a page to run in
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.isForMainFrame && request.url.scheme in setOf("data", "about")) null
+                else WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
             override fun onPageFinished(view: WebView, url: String?) {
                 Log.i(TAG, "page loaded in ${SystemClock.elapsedRealtime() - loadStart} ms")
