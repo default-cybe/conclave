@@ -399,6 +399,12 @@ fun SettingsScreen(
                 checked = s.showSpeed,
                 onChange = { on -> scope.launch { settingsStore.setShowSpeed(on) } },
             )
+            ToggleRow(
+                title = "Draw diagrams in chat",
+                help = "Mermaid and SVG blocks in replies show as pictures. Off, they show as code.",
+                checked = s.drawDiagrams,
+                onChange = { on -> scope.launch { settingsStore.setDrawDiagrams(on) } },
+            )
             NavRow("Logos", Appearance.label(Appearance.LOGOS, s.logos), onClick = {
                 choosing = Choice("Logos", "Brand colors where the model or provider is the subject of a row.", Appearance.LOGOS, s.logos) { v -> scope.launch { settingsStore.setLogos(v) } }
             })
@@ -474,6 +480,8 @@ fun SettingsScreen(
             NavRow("Mona Sans license", null, onClick = { license = "licenses/mona-sans-OFL.txt" })
             NavRow("JetBrains Mono license", null, onClick = { license = "licenses/jetbrains-mono-OFL.txt" })
             NavRow("LobeHub icons license", null, onClick = { license = "licenses/lobehub-icons-MIT.txt" })
+            // vendor/mermaid's LICENSE, an asset beside mermaid.min.js (app/build.gradle.kts)
+            NavRow("Mermaid license", null, onClick = { license = "LICENSE" })
             Note(
                 "Fonts: Mona Sans and JetBrains Mono, both under the SIL Open Font License 1.1. " +
                     "Libraries: AndroidX, Jetpack Compose, Material 3, OkHttp, kotlinx, Tink, CameraX, ML Kit, " +

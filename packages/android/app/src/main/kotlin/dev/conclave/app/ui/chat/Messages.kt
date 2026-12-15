@@ -232,7 +232,7 @@ fun TurnView(
                         is TurnPiece.Block -> Column(Modifier.fillMaxWidth()) {
                             when (val block = p.block) {
                                 // a long press selects: paragraphs, lists, tables and code blocks alike
-                                is TextBlock -> SelectionContainer { ChatProse(block.text, streaming = streaming && p.last) }
+                                is TextBlock -> SelectionContainer { ChatProse(block.text, streaming = streaming && p.last, diagrams = true) }
                                 is ImageBlock -> InlineImage(block)
                                 is DocumentBlock -> DocumentChip(block)
                                 else -> Unit

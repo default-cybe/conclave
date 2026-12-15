@@ -1,0 +1,264 @@
+package dev.conclave.app.ui.conversation
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.conclave.app.ui.theme.Conclave
+import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.app.ui.theme.isDarkScheme
+import dev.conclave.client.logic.DiagramKind
+import dev.conclave.client.logic.Diagrams
+import dev.conclave.client.logic.FileCardData
+import dev.conclave.client.logic.FileCards
+import java.io.ByteArrayInputStream
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/*
+ * Diagrams in chat (client logic/Diagrams.kt, the web's enhanceCode): a closed
+ * ```mermaid fence is drawn to SVG by MermaidRenderer, a ```svg fence is its
+ * own SVG. Either way the owner only ever sees an image: the SVG as a base64
+ * data: <img> in the locked-down inertWebView, as an SVG file card draws
+ * (FileCards.svgDocument). An image runs no script and loads nothing, so an
+ * SVG fence needs no cleaning even when it holds <script> or foreignObject.
+ * A tap opens the full-screen viewer (MediaViewer.kt); Code shows the source.
+ */
+
+/**
+ * Mermaid in one hidden WebView that is never attached, never shown and never
+ * takes input. JavaScript is on for mermaid alone: no bridge, no files, no
+ * navigation, and every request but the bundled mermaid.min.js (assets, from
+ * the repo's vendor/mermaid) is answered 403, so nothing reaches the network.
+ * One render at a time, on the main thread; results are kept by source and theme.
+ */
+internal object MermaidRenderer {
+    private const val HOST = "https://appassets.androidplatform.net/"
+    private const val SCRIPT = HOST + "mermaid.min.js"
+    private const val LOAD_MS = 20_000L
+    private const val DRAW_MS = 8_000L
+
+    // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify)
+    private val PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src $HOST 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<script src="$SCRIPT"></script>
+<script>
+var out = {};
+function draw(id, src, dark) {
+  out[id] = null;
+  try {
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
+      suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral',
+      fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif' });
+    mermaid.render('mmd' + id, src).then(function (r) { out[id] = r.svg; }, function () { out[id] = ''; });
+  } catch (e) { out[id] = ''; }
+  return true;
+}
+function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }
+window.ready = typeof mermaid === 'object';
+</script></head><body></body></html>"""
+
+    private val lock = Mutex()
+    private var view: WebView? = null
+    private var n = 0
+
+    // main thread only; "" is a source mermaid could not draw. shortcut: kept for the app's life, 64 at most
+    private val cache = object : LinkedHashMap<Pair<String, Boolean>, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Boolean>, String>?) = size > 64
+    }
+
+    /** A drawn result: the SVG, or "" when it could not be drawn; null when not drawn yet. */
+    fun cached(src: String, dark: Boolean): String? = cache[src to dark]
+
+    /** The SVG of [src], or null when mermaid could not draw it in time or drew something unsafe. */
+    suspend fun render(context: Context, src: String, dark: Boolean): String? = withContext(Dispatchers.Main) {
+        lock.withLock {
+            cache[src to dark]?.let { return@withLock it.ifEmpty { null } }
+            val app = context.applicationContext
+            val web = try {
+                withTimeoutOrNull(LOAD_MS) { loaded(app) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null // no WebView on this phone
+            }
+            if (web == null) {
+                drop()
+                return@withLock null
+            }
+            val out = try {
+                withTimeoutOrNull(DRAW_MS) { draw(web, src, dark) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
+            // timed out: the page may be stuck, so the next diagram starts a fresh one
+            if (out == null) drop()
+            val svg = out?.takeIf { it.isNotEmpty() && Diagrams.safe(it) }
+            cache[src to dark] = svg ?: ""
+            svg
+        }
+    }
+
+    private suspend fun loaded(app: Context): WebView {
+        val web = view ?: page(app).also { view = it }
+        while (eval(web, "window.ready === true") != "true") delay(100)
+        return web
+    }
+
+    private suspend fun draw(web: WebView, src: String, dark: Boolean): String {
+        val id = ++n
+        eval(web, "draw($id, ${JsonPrimitive(src)}, $dark)")
+        while (true) {
+            val r = eval(web, "take($id)")
+            if (r != "null") return (Json.parseToJsonElement(r) as? JsonPrimitive)?.contentOrNull ?: ""
+            delay(50)
+        }
+    }
+
+    private suspend fun eval(web: WebView, js: String): String = suspendCancellableCoroutine { k ->
+        web.evaluateJavascript(js) { if (k.isActive) k.resume(it ?: "null") }
+    }
+
+    private fun drop() {
+        view?.apply { stopLoading(); destroy() }
+        view = null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun page(app: Context): WebView = WebView(app).apply {
+        settings.apply {
+            javaScriptEnabled = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            domStorageEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            setGeolocationEnabled(false)
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
+                if (request.method == "GET" && request.url.toString() == SCRIPT) {
+                    WebResourceResponse("application/javascript", "utf-8", app.assets.open("mermaid.min.js"))
+                } else {
+                    WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                }
+        }
+        // a phone-sized page to lay out in; it is never attached to a window
+        layout(0, 0, 1080, 1920)
+        loadDataWithBaseURL(HOST, PAGE, "text/html", "utf-8", null)
+    }
+}
+
+/**
+ * A closed diagram fence: the drawing, with Code (the source as the normal
+ * code block) and Copy above it. While mermaid draws, and when it cannot,
+ * the code block shows; a failure adds one quiet line under it.
+ */
+@Composable
+internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -> Unit) {
+    val c = Conclave.colors
+    val context = LocalContext.current
+    val dark = isDarkScheme()
+    val first = remember(src, dark, kind) { if (kind == DiagramKind.SVG) Diagrams.imageSvg(src) else MermaidRenderer.cached(src, dark) }
+    // the SVG to show; "" when it could not be drawn; null while it draws
+    val svg by produceState(first, src, dark, kind) {
+        value = first ?: MermaidRenderer.render(context, src, dark) ?: ""
+    }
+    var showCode by rememberSaveable(src) { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf(false) }
+    val s = svg
+    when {
+        s == null -> code()
+        s.isEmpty() -> Column {
+            code()
+            Text("Could not draw this diagram", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 4.dp))
+        }
+        else -> Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (kind == DiagramKind.MERMAID) "mermaid" else "svg", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showCode = !showCode }, modifier = Modifier.semantics { stateDescription = if (showCode) "On" else "Off" }) {
+                    Text("Code", style = ConclaveType.meta, color = if (showCode) c.fg else c.fg3)
+                }
+                CopyIconButton({ src }, label = "Copy code")
+            }
+            if (showCode) code() else DiagramImage(s, onClick = { viewing = true })
+        }
+    }
+    if (viewing && !s.isNullOrEmpty()) {
+        val items = remember(s) {
+            val bytes = s.toByteArray()
+            listOf(ViewerItem(FileCardData("diagram-${s.hashCode().toUInt()}", "diagram.svg", "image/svg+xml", bytes.size.toLong())) { bytes })
+        }
+        MediaViewer(items, 0) { viewing = false }
+    }
+}
+
+/** The SVG at the reply's width, in its own proportions, as an image only. A tap opens it full screen. */
+@Composable
+private fun DiagramImage(svg: String, onClick: () -> Unit) {
+    val page = remember(svg) { FileCards.svgDocument(svg.toByteArray(), "Diagram") }
+    val ratio = remember(svg) { (Diagrams.aspect(svg) ?: 1.6f).coerceIn(0.25f, 6f) }
+    Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).aspectRatio(ratio).clip(RoundedCornerShape(5.dp))) {
+        // a new drawing (the theme changed) is a new view: the factory reads the page once
+        key(page) {
+            AndroidView(
+                factory = { ctx ->
+                    // no WebView on this phone: an empty box, Code still shows the source
+                    runCatching { inertWebView(ctx).apply { contentDescription = "Diagram"; loadDataWithBaseURL(null, page, "text/html", "utf-8", null) } }
+                        .getOrElse { View(ctx) }
+                },
+                onRelease = { (it as? WebView)?.apply { stopLoading(); destroy() } },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        // the WebView would take the tap: a clear layer over it opens the viewer, like an SVG file card
+        Box(Modifier.matchParentSize().clickable(onClickLabel = "Open full screen", onClick = onClick))
+    }
+}
