@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.model.Device
 import dev.conclave.client.model.Project
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
@@ -164,6 +165,92 @@ object Lists {
         byTime.forEach { (k, v) -> out.add(ListGroup(k, v.first, v.second)) }
         if (imported.isNotEmpty()) out.add(ListGroup(Imported.KEY, Imported.WORDS, imported))
         return out
+    }
+
+    /** All conversations' Group by (web lib/grouping.ts GROUP_WORDS). */
+    enum class AllGroup(val wire: String, val label: String, val word: String) {
+        DATE("date", "Recent", "state and time"),
+        PROJECT("project", "Project", "project"),
+        DEVICE("device", "Device", "device"),
+        AGENT("agent", "Agent", "agent"),
+        TASK("task", "Task", "task"),
+        ;
+
+        companion object {
+            fun from(wire: String?): AllGroup = entries.firstOrNull { it.wire == wire } ?: DATE
+        }
+    }
+
+    /**
+     * All conversations (web features/chat/SessionList.tsx): chats and
+     * sessions together. Recent groups by state (Waiting on you, Running,
+     * Waiting for reset), then Pinned, Today, This week, Earlier; Project and
+     * Device as the side panel; Agent and Task by name. [pinnedOnly] keeps
+     * pinned ones. Imported chats not continued yet go last.
+     */
+    fun all(
+        sessions: List<Session>,
+        group: AllGroup,
+        sort: SortBy = SortBy.ACTIVITY,
+        pinnedOnly: Boolean = false,
+        query: String = "",
+        projects: List<Project> = emptyList(),
+        devices: List<Device> = emptyList(),
+        taskTitles: Map<String, String> = emptyMap(),
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<ListGroup> {
+        val needle = query.trim().lowercase()
+        val byDevice = devices.associateBy { it.id }
+        val list = sessions
+            .filter { !it.isIncognito && !Delegated.underParent(it) && (!it.archived || Imported.inImported(it)) && (!pinnedOnly || it.pinned) && Home.workflowRunOf(it) == null }
+            .filter { s -> needle.isEmpty() || listOf(s.title, s.agent, byDevice[s.device]?.name.orEmpty()).any { it.lowercase().contains(needle) } }
+            .sortedWith(sort.order)
+        val imported = list.filter { Imported.inImported(it) }.sortedByDescending { Imported.date(it) }
+        val tail = if (imported.isEmpty()) emptyList() else listOf(ListGroup(Imported.KEY, Imported.WORDS, imported))
+        val rest = list.filterNot { Imported.inImported(it) }
+        val out = LinkedHashMap<String, Pair<String, MutableList<Session>>>()
+        fun push(key: String, title: String, s: Session) = out.getOrPut(key) { title to ArrayList() }.second.add(s)
+        val byProject = projects.associateBy { it.id }
+        when (group) {
+            AllGroup.PROJECT -> rest.forEach { s -> Drawer.projectGroup(s, byProject, byDevice).let { (k, t) -> push(k, t, s) } }
+            AllGroup.DEVICE -> rest.forEach { s -> Drawer.deviceGroup(s, byDevice).let { (k, t) -> push(k, t, s) } }
+            AllGroup.AGENT -> rest.forEach { s -> push("a:${s.agent}", s.agent, s) }
+            AllGroup.TASK -> rest.forEach { s -> push("t:${s.taskId.orEmpty()}", s.taskId?.let { taskTitles[it] ?: "Task" } ?: "No task", s) }
+            AllGroup.DATE -> {
+                val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+                for (s in rest) {
+                    when {
+                        s.status == SessionStatus.WAITING_APPROVAL || s.status == SessionStatus.WAITING_INPUT -> push("waiting", "Waiting on you", s)
+                        s.status == SessionStatus.RUNNING -> push("running", "Running", s)
+                        s.status == SessionStatus.WAITING_RESET -> push("reset", "Waiting for reset", s)
+                        s.pinned -> push("pinned", "Pinned", s)
+                        sort.stamp(s) >= today -> push("today", "Today", s)
+                        sort.stamp(s) >= today - 6 * 86_400_000L -> push("week", "This week", s)
+                        else -> push("earlier", "Earlier", s)
+                    }
+                }
+            }
+        }
+        var groups = out.map { (k, v) -> ListGroup(k, v.first, v.second) }
+        val order = listOf("waiting", "running", "reset", "pinned", "today", "week", "earlier")
+        groups = when {
+            group == AllGroup.DATE -> groups.sortedBy { order.indexOf(it.key) }
+            group == AllGroup.PROJECT -> {
+                val named = if (sort == SortBy.NAME) groups.filter { it.key !in LAST }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }) else groups.filter { it.key !in LAST }
+                named + groups.filter { it.key == Drawer.NO_PROJECT } + groups.filter { it.key == Drawer.CHATS }
+            }
+            else -> groups
+        }
+        return groups + tail
+    }
+
+    private val LAST = setOf(Drawer.NO_PROJECT, Drawer.CHATS)
+
+    /** The note over a list not in its default view: "All sessions, by project, name, pinned only." Null in the default view. */
+    fun viewNote(group: AllGroup, sort: SortBy, pinnedOnly: Boolean): String? {
+        if (group == AllGroup.DATE && sort == SortBy.ACTIVITY && !pinnedOnly) return null
+        return "All sessions" + (if (group != AllGroup.DATE) ", by ${group.word}" else "") + (if (sort != SortBy.ACTIVITY) ", ${sort.label.lowercase()}" else "") + (if (pinnedOnly) ", pinned only" else "") + "."
     }
 
     /**
