@@ -19,6 +19,7 @@ These files ship in the Android app (`packages/android/app/src/main/assets/licen
 - [lobehub-icons-MIT.txt](packages/android/app/src/main/assets/licenses/lobehub-icons-MIT.txt): LobeHub icons (MIT). The same icons ship in the web app through `@lobehub/icons-static-svg`.
 - [mona-sans-OFL.txt](packages/android/app/src/main/assets/licenses/mona-sans-OFL.txt): Mona Sans (SIL Open Font License 1.1).
 - [jetbrains-mono-OFL.txt](packages/android/app/src/main/assets/licenses/jetbrains-mono-OFL.txt): JetBrains Mono (SIL Open Font License 1.1).
+- [vendor/mermaid/LICENSE](vendor/mermaid/LICENSE): Mermaid 12.2.0 (MIT, https://github.com/mermaid-js/mermaid). `vendor/mermaid/mermaid.min.js` and this LICENSE ship as assets in the Android app and as resources in the iPad app, which draw diagrams in chat with it. The web app uses the `mermaid` npm package.
 
 ## Fonts
 

@@ -480,8 +480,6 @@ fun SettingsScreen(
             NavRow("Mona Sans license", null, onClick = { license = "licenses/mona-sans-OFL.txt" })
             NavRow("JetBrains Mono license", null, onClick = { license = "licenses/jetbrains-mono-OFL.txt" })
             NavRow("LobeHub icons license", null, onClick = { license = "licenses/lobehub-icons-MIT.txt" })
-            // vendor/mermaid's LICENSE, an asset beside mermaid.min.js (app/build.gradle.kts)
-            NavRow("Mermaid license", null, onClick = { license = "LICENSE" })
             Note(
                 "Fonts: Mona Sans and JetBrains Mono, both under the SIL Open Font License 1.1. " +
                     "Libraries: AndroidX, Jetpack Compose, Material 3, OkHttp, kotlinx, Tink, CameraX, ML Kit, " +

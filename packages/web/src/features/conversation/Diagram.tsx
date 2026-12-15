@@ -19,8 +19,20 @@ export type DiagramKind = 'mermaid' | 'svg';
 export function diagramKind(lang: string | undefined, code: string): DiagramKind | undefined {
   if (lang === 'mermaid') return 'mermaid';
   if (lang === 'svg') return 'svg';
-  if (lang === 'xml' && /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(code)) return 'svg';
-  return undefined;
+  if (lang !== 'xml') return undefined;
+  // skip the declaration and comments with indexOf: a regex here backtracks on many comments (CodeQL)
+  const skip = (i: number) => {
+    while (i < code.length && /\s/.test(code[i]!)) i++;
+    return i;
+  };
+  let i = skip(0);
+  if (code.startsWith('<?xml', i)) i = skip(code.indexOf('>', i) + 1);
+  while (code.startsWith('<!--', i)) {
+    const end = code.indexOf('-->', i + 4);
+    if (end < 0) return undefined;
+    i = skip(end + 3);
+  }
+  return /^<svg[\s>]/i.test(code.slice(i, i + 5)) ? 'svg' : undefined;
 }
 
 type Drawn = { key: string; svg?: string; failed?: boolean };

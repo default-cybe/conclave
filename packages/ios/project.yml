@@ -38,6 +38,8 @@ targets:
       - App/Resources
       - path: ../../vendor/mermaid/mermaid.min.js
         buildPhase: resources
+      - path: ../../vendor/mermaid/LICENSE
+        buildPhase: resources
     dependencies:
       - package: ConclaveKit
       - package: Markdown

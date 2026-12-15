@@ -24,7 +24,7 @@ mock.module('mermaid', () => ({
     initialize() {},
     async render(_id: string, src: string) {
       rendered.push(src);
-      if (/-->\s*$/.test(src.trim())) throw new Error('Parse error on line 2');
+      if (src.trim().endsWith('-->')) throw new Error('Parse error on line 2');
       return { svg: FLOW_SVG };
     },
   },
@@ -135,6 +135,18 @@ describe('mermaid fences in a reply', () => {
       useUi.getState().set({ diagrams: true });
       await done();
     }
+  });
+});
+
+describe('diagramKind', () => {
+  test('xml draws only when its first element is <svg>, after a declaration and comments', async () => {
+    const { diagramKind } = await import('../src/features/conversation/Diagram');
+    expect(diagramKind('xml', '<?xml version="1.0"?>\n<!-- a --><!-- b -->\n<svg viewBox="0 0 1 1"/>')).toBe('svg');
+    expect(diagramKind('xml', '<root><svg/></root>')).toBeUndefined();
+    expect(diagramKind('xml', '<!-- open <svg>')).toBeUndefined();
+    expect(diagramKind('xml', '<!--' + '--><!--'.repeat(50_000))).toBeUndefined();
+    expect(diagramKind('mermaid', '')).toBe('mermaid');
+    expect(diagramKind('js', '<svg/>')).toBeUndefined();
   });
 });
 
