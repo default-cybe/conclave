@@ -89,6 +89,8 @@ class FriendsTest {
         assertEquals(DeepLink.Settings("limit-fallback"), DeepLink.parse("conclave://settings/limit-fallback"))
         assertEquals(null, DeepLink.parse("conclave://settings/nope"))
         assertEquals(DeepLink.MemoryMap(), DeepLink.parse("/memory/map"))
+        assertEquals(DeepLink.MemoryPage, DeepLink.parse("/memory"))
+        assertEquals(DeepLink.MemoryPage, DeepLink.parse("conclave://memory"))
         assertEquals(DeepLink.MemoryMap("clusters", "mem:m 1"), DeepLink.parse("conclave://memory-map?view=clusters&item=mem%3Am%201"))
         assertEquals(DeepLink.Shares("sh2"), DeepLink.parse("conclave://shares/sh2"))
     }

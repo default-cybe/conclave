@@ -131,6 +131,9 @@ sealed class DeepLink {
     /** conclave://map or the hub path /map. */
     data object MapPage : DeepLink()
 
+    /** conclave://memory or the hub path /memory: the Memory page (Notes, Connections, Share, Import & export). */
+    data object MemoryPage : DeepLink()
+
     /** conclave://memory-map?view=tree|rings|clusters|timeline&item=<node id>, or the hub path /memory/map: Memory > Map. */
     data class MemoryMap(val view: String? = null, val item: String? = null) : DeepLink()
 
@@ -213,6 +216,7 @@ sealed class DeepLink {
                     "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
                     "today" -> Today
                     "meetings", "meeting" -> Meetings(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
+                    "memory" -> MemoryPage
                     "memory-map" -> query(uri.rawQuery).let { q -> MemoryMap(q["view"]?.firstOrNull()?.ifBlank { null }, q["item"]?.firstOrNull()?.ifBlank { null }) }
                     else -> null
                 }
@@ -236,6 +240,7 @@ sealed class DeepLink {
             if (parts.size == 1 && parts[0] == "map") return MapPage
             if (parts[0] == "meetings") return Meetings(parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "new" }?.let { decode(it) })
             if (parts.size == 2 && parts[0] == "memory" && parts[1] == "map") return MemoryMap()
+            if (parts.size == 1 && parts[0] == "memory") return MemoryPage
             return null
         }
 

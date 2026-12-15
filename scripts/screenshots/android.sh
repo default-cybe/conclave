@@ -314,7 +314,8 @@ for t in light dark; do
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
   # Settings' Memory: Notes (profile first, scope filter), then its Connections, Share and Import & export tabs
-  if scroll_tap Memory && await_text Connections 15 && sleep 2 && shot "memory-notes-$t.png"; then
+  # by link: the Settings rows above can leave the app, so a Settings tap would land on the launcher
+  if open_link conclave://memory && await_text Connections 15 && sleep 2 && shot "memory-notes-$t.png"; then
     await_text Connections 10 tap && sleep 3 && shot "memory-connections-$t.png" || true
     await_text Share 10 tap && sleep 3 && shot "memory-share-$t.png" || true
     await_text "Import & export" 10 tap && sleep 3 && shot "memory-files-$t.png" || true

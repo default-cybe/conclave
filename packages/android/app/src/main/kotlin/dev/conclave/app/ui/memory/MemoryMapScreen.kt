@@ -204,16 +204,17 @@ private fun TimeScrubber(g: MemoryGraph, span: Pair<Long, Long>, cut: Long?, onC
     val c = Conclave.colors
     val (lo, hi) = span
     var drag by remember { mutableStateOf<Float?>(null) }
-    val shown = drag?.toLong() ?: cut
+    // the slider holds ms after lo: epoch ms as a Float step in ~2 minutes, so items written close together had no range
+    val shown = drag?.let { lo + it.toLong() } ?: cut
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Slider(
-            value = drag ?: (cut ?: hi).toFloat(),
+            value = drag ?: ((cut ?: hi) - lo).toFloat(),
             onValueChange = { drag = it },
             onValueChangeFinished = {
-                drag?.let { onCut(MemoryTime.settle(it.toLong(), lo, hi)) }
+                drag?.let { onCut(MemoryTime.settle(lo + it.toLong(), lo, hi)) }
                 drag = null
             },
-            valueRange = lo.toFloat()..hi.toFloat(),
+            valueRange = 0f..maxOf(1L, hi - lo).toFloat(),
             modifier = Modifier.weight(1f).semantics { stateDescription = MemoryTime.label(shown) },
         )
         if (shown == null) {

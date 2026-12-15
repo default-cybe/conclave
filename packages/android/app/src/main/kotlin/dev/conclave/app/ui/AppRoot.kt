@@ -440,6 +440,10 @@ private fun MainScaffold() {
                 navigateTop(nav, Routes.MAP)
                 hub.pendingLink.value = null
             }
+            DeepLink.MemoryPage -> {
+                navigateTop(nav, Routes.MEMORY)
+                hub.pendingLink.value = null
+            }
             is DeepLink.Meetings -> {
                 val id = link.id
                 if (id == null) navigateTop(nav, Routes.MEETINGS) else nav.navigate(Routes.meeting(id)) { launchSingleTop = true }
