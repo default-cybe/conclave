@@ -3,7 +3,9 @@ package dev.conclave.client
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ExtensionsTest {
     @Test
@@ -71,8 +73,96 @@ class ExtensionsTest {
     }
 
     @Test
-    fun extensionsLinksOpenThePage() {
-        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("conclave://extensions"))
-        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("https://hub.example/extensions/skills"))
+    fun extensionsLinksKeepTheTabAndOpenOnlyForTheOwner() {
+        val bare = dev.conclave.client.logic.DeepLink.parse("conclave://extensions")
+        val skills = dev.conclave.client.logic.DeepLink.parse("https://hub.example/extensions/skills")
+        assertEquals(dev.conclave.client.logic.DeepLink.Extensions(), bare)
+        assertEquals(dev.conclave.client.logic.DeepLink.Extensions("skills"), skills)
+        assertEquals(dev.conclave.client.logic.DeepLink.Extensions("commands"), dev.conclave.client.logic.DeepLink.parse("conclave://extensions/commands"))
+        assertTrue(skills!!.opensFor(isOwner = true))
+        assertFalse(skills.opensFor(isOwner = false))
+        // other pages are not gated by this
+        assertTrue(dev.conclave.client.logic.DeepLink.MapPage.opensFor(isOwner = false))
+    }
+
+    @Test
+    fun compatSwitchesUseTheConfigKeysNotTheCliNames() {
+        val o = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(
+            ExtensionsOverview.serializer(),
+            """{"compat":{"claudeCode":true,"agentsMd":true,"codex":false,"opencode":false,"gemini":true},"clis":{"claude":"2.1.0","gemini":"0.9"}}""",
+        )
+        val shown = ExtensionWords.OTHER_CLIS.filter { it.compat in o.compat }
+        assertEquals(listOf("claudeCode", "codex", "opencode", "gemini"), shown.map { it.compat })
+        assertEquals("2.1.0", o.clis[ExtensionWords.OTHER_CLIS.first { it.compat == "claudeCode" }.cli])
+    }
+
+    @Test
+    fun discoverKindsAreTheHubsWords() {
+        val kinds = ExtensionWords.DISCOVER_KINDS.mapNotNull { it.first }
+        assertTrue("subagent" in kinds)
+        assertFalse("agent" in kinds)
+    }
+
+    @Test
+    fun aFailedInstallIsNotAddedAndSaysWhy() {
+        val failed = CatalogInstallResult(ok = false, test = McpTestResult(ok = false, error = "spawn uvx ENOENT"))
+        assertEquals("The test connect failed: spawn uvx ENOENT. Nothing was saved.", ExtensionWords.installFailure(failed))
+        assertNull(ExtensionWords.installFailure(CatalogInstallResult(ok = true)))
+        assertEquals("The install did not finish.", ExtensionWords.installFailure(CatalogInstallResult(ok = false)))
+    }
+
+    @Test
+    fun onlyTrackedInstallsGetRemoveAndUpdate() {
+        val base = CatalogItem(id = "x", name = "x")
+        val byName = base.copy(installed = CatalogInstalledRef(id = "i", matchedBy = "name"), updateAvailable = true)
+        val byRecord = base.copy(installed = CatalogInstalledRef(id = "i", matchedBy = "record"), updateAvailable = true)
+        assertFalse(ExtensionWords.canRemove(byName))
+        assertTrue(ExtensionWords.canRemove(byRecord))
+        assertEquals(ExtensionWords.PreviewAction.ADDED, ExtensionWords.previewAction(byName))
+        assertEquals(ExtensionWords.PreviewAction.UPDATE, ExtensionWords.previewAction(byRecord))
+        assertEquals(ExtensionWords.PreviewAction.ADD, ExtensionWords.previewAction(base))
+    }
+
+    @Test
+    fun routineHandoffKeepsTheSuggestion() {
+        assertEquals("daily brief", ExtensionWords.suggestOf("/routines?suggest=daily%20brief"))
+        assertNull(ExtensionWords.suggestOf("/routines"))
+    }
+
+    @Test
+    fun hugePlaceholdersFillWithNothingAndGeminiArgsFill() {
+        assertEquals("a  b", ExtensionWords.substitute("a \$99999999999 b", "x", "opencode"))
+        assertEquals("[]", ExtensionWords.substitute("[\$ARGUMENTS[99999999999]]", "x y", "claude"))
+        assertEquals("x", ExtensionWords.substitute("\$1", "x", "opencode"))
+        assertEquals("fix it now", ExtensionWords.substitute("fix {{args}}", "it now", "gemini"))
+        assertEquals("!{grep 'a b'} a b", ExtensionWords.substitute("!{grep {{args}}} {{args}}", "a b", "gemini"))
+        assertEquals("do\n\n/review x", ExtensionWords.substitute("do", "x", "gemini", "review"))
+    }
+
+    @Test
+    fun riskWarningsReadAsFaults() {
+        assertEquals(dev.conclave.client.logic.StateTone.FAULT, ExtensionWords.warningTone("risk"))
+        assertEquals(dev.conclave.client.logic.StateTone.WARN, ExtensionWords.warningTone("warn"))
+    }
+
+    @Test
+    fun trustSaysWhatItTurnsOnAndWhere() {
+        val t = ProjectTrustInfo(cwd = "/home/me/p", hooks = 2, allow = 1, mcpServers = 3, files = listOf("/home/me/p/.claude/settings.json"))
+        assertTrue(ExtensionWords.needsTrust(t))
+        assertFalse(ExtensionWords.needsTrust(t.copy(hooks = 0, allow = 0)))
+        assertEquals("2 hooks and 1 allow rule", ExtensionWords.trustWhat(t))
+        assertEquals(".claude/settings.json", ExtensionWords.inFolder(t.files[0], "/home/me/p"))
+    }
+
+    @Test
+    fun projectCommandsReadFromTheirFiles() {
+        val inv = InventoryItem(kind = "command", name = "ship", source = "project", path = "/p/.claude/commands/ship.md")
+        assertNull(ExtensionWords.commandDef(inv, listOf(dev.conclave.client.model.CommandDef(name = "ship", path = "/home/me/.claude/commands/ship.md", body = "user copy"))))
+        val f = ExtensionWords.commandFromFile("---\ndescription: Ship it\nargument-hint: [tag]\n---\nRelease \$1", "/p/ship.md")
+        assertEquals("Release \$1", f.body)
+        assertEquals("[tag]", f.argumentHint)
+        assertEquals("Ship it", f.description)
+        assertEquals("Go {{args}}", ExtensionWords.commandFromFile("description = \"d\"\nprompt = \"\"\"\nGo {{args}}\"\"\"", "/p/go.toml").body)
+        assertEquals("gemini", ExtensionWords.commandStyle("gemini", null))
     }
 }

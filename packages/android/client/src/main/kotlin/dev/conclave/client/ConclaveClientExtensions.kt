@@ -3,6 +3,10 @@ package dev.conclave.client
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.SkillDef
+import dev.conclave.client.logic.StateTone
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
@@ -151,7 +155,7 @@ data class MarketplaceSearch(val marketplaces: List<Marketplace> = emptyList(), 
 }
 
 @Serializable
-data class CatalogInstalledRef(val id: String = "", val kind: String = "", val ref: String = "", val href: String = "", val version: String? = null, val matchedBy: String = "")
+data class CatalogInstalledRef(val id: String = "", val kind: String = "", val ref: String = "", val href: String = "", val version: String? = null, val sha: String? = null, val matchedBy: String = "")
 
 @Serializable
 data class CatalogNeed(val bin: String = "", val where: String = "hub", val why: String = "")
@@ -217,7 +221,11 @@ data class PreviewWarning(val level: String = "info", val text: String = "")
 data class PreviewStep(val say: String = "", val run: String? = null, val on: String? = null)
 
 @Serializable
-data class PreviewHook(val event: String = "", val matcher: String? = null, val interpreter: String = "", val command: String? = null)
+data class PreviewHook(val event: String = "", val matcher: String? = null, val interpreter: String = "", val command: String? = null, val network: Boolean = false)
+
+/** An MCP server the install saves: the program it starts or the URL it calls. */
+@Serializable
+data class PreviewMcpServer(val name: String = "", val config: JsonObject = JsonObject(emptyMap()))
 
 @Serializable
 data class PreviewNeed(val bin: String = "", val where: String = "hub", val why: String = "", val found: Boolean? = null, val checkedOn: String = "")
@@ -225,6 +233,7 @@ data class PreviewNeed(val bin: String = "", val where: String = "hub", val why:
 @Serializable
 data class InstallPreview(
     val planId: String,
+    val expiresAt: Long = 0,
     val item: CatalogItem,
     val sha: String? = null,
     val steps: List<PreviewStep> = emptyList(),
@@ -233,6 +242,7 @@ data class InstallPreview(
     val totalBytes: Long = 0,
     val equivalent: String? = null,
     val hooks: List<PreviewHook> = emptyList(),
+    val mcpServers: List<PreviewMcpServer> = emptyList(),
     val scripts: List<String> = emptyList(),
     val license: String? = null,
     val needs: List<PreviewNeed> = emptyList(),
@@ -242,6 +252,20 @@ data class InstallPreview(
 ) {
     @Serializable
     data class Handoff(val label: String = "", val href: String = "")
+}
+
+/** POST /api/catalog/installed/:id/update-preview: what changed upstream, and the plan to update with. */
+@Serializable
+data class UpdatePreview(
+    val planId: String,
+    val from: String = "",
+    val to: String = "",
+    val changes: List<Change> = emptyList(),
+    val needsReview: Boolean = false,
+    val warnings: List<PreviewWarning> = emptyList(),
+) {
+    @Serializable
+    data class Change(val path: String, val change: String = "", val executable: Boolean = false)
 }
 
 @Serializable
@@ -291,6 +315,11 @@ suspend fun ConclaveClient.pluginList(): List<PluginDetail> = get(p("api", "plug
 
 suspend fun ConclaveClient.pluginDetail(name: String): PluginDetail = get(p("api", "plugins", name), PluginDetail.serializer())
 
+/** Every installed plugin with its parts, the details read at the same time (web loadInstalled). One that fails keeps its list entry. */
+suspend fun ConclaveClient.pluginsWithDetail(): List<PluginDetail> = coroutineScope {
+    pluginList().map { p -> async { runCatching { pluginDetail(p.name) }.getOrDefault(p) } }.awaitAll()
+}
+
 suspend fun ConclaveClient.setPluginEnabled(name: String, enabled: Boolean) =
     sendUnit("PATCH", p("api", "plugins", name), buildJsonObject { put("enabled", JsonPrimitive(enabled)) })
 
@@ -333,6 +362,23 @@ suspend fun ConclaveClient.catalogInstall(planId: String, values: Map<String, St
     )
 
 suspend fun ConclaveClient.catalogRemove(id: String) = sendUnit("DELETE", p("api", "catalog", "installed", id))
+
+suspend fun ConclaveClient.catalogUpdatePreview(id: String): UpdatePreview =
+    sendJson("POST", p("api", "catalog", "installed", id, "update-preview"), null, UpdatePreview.serializer())
+
+suspend fun ConclaveClient.catalogUpdate(id: String, planId: String): CatalogInstalledRef =
+    sendJson("POST", p("api", "catalog", "installed", id, "update"), buildJsonObject { put("planId", JsonPrimitive(planId)) }, CatalogInstalledRef.serializer())
+
+/** One page of Discover. [next] asks for the page after it: a cursor for the curated list, a page number for a search. */
+data class DiscoverPage(val items: List<CatalogItem>, val total: Int?, val next: String?)
+
+suspend fun ConclaveClient.discoverPage(text: String, kind: String?, after: String? = null): DiscoverPage =
+    if (text.isEmpty()) {
+        catalog(kind, after).let { DiscoverPage(it.items.sortedWith(ExtensionWords.curated), it.total, it.next) }
+    } else {
+        val page = after?.toIntOrNull() ?: 1
+        catalogSearch(text, kind, page).let { DiscoverPage(it.items, null, if (it.more) "${page + 1}" else null) }
+    }
 
 /** Words the Extensions screens share, as the web's shared/parts.tsx, plugins/parts.ts and Overview.tsx. */
 object ExtensionWords {
@@ -462,19 +508,22 @@ object ExtensionWords {
     /** Words of a command's arguments: quoted ones stay whole (core splitArgs). */
     fun splitArgs(args: String): List<String> = Regex("\"([^\"]*)\"|'([^']*)'|(\\S+)").findAll(args).map { m -> m.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: "" }.toList()
 
-    /** A command's text with [args] filled in, as the hub does it (core substituteArgsStyled; gemini treated as claude here). */
-    fun substitute(body: String, args: String, style: String? = null): String {
+    /** A placeholder's number; one too big for an Int is past every argument, so it fills with nothing. */
+    private fun index(digits: String): Int = digits.toIntOrNull() ?: Int.MAX_VALUE
+
+    /** A command's text with [args] filled in, as the hub does it (core substituteArgsStyled, web previewCommand). [name] is the command, for gemini. */
+    fun substitute(body: String, args: String, style: String? = null, name: String = ""): String {
         val raw = args.trim()
         val t = splitArgs(args)
         return when (style) {
             "numbered" -> body.replace("$$", "\u0000").replace("\$ARGUMENTS", raw)
                 .replace(Regex("\\$([1-9])")) { t.getOrNull(it.groupValues[1].toInt() - 1) ?: "" }.replace("\u0000", "$")
             "opencode" -> {
-                val nums = Regex("\\$(\\d+)").findAll(body).map { it.groupValues[1].toInt() }.filter { it > 0 }.toList()
+                val nums = Regex("\\$(\\d+)").findAll(body).map { index(it.groupValues[1]) }.filter { it > 0 }.toList()
                 if (nums.isEmpty() && "\$ARGUMENTS" !in body) return if (raw.isNotEmpty()) "$body\n\n$raw" else body
                 val last = nums.maxOrNull() ?: 0
                 body.replace(Regex("\\$(\\d+)")) { m ->
-                    val n = m.groupValues[1].toInt()
+                    val n = index(m.groupValues[1])
                     when {
                         n == 0 -> m.value
                         n == last -> t.drop(n - 1).joinToString(" ")
@@ -482,10 +531,150 @@ object ExtensionWords {
                     }
                 }.replace("\$ARGUMENTS", raw)
             }
-            else -> body.replace(Regex("\\\$ARGUMENTS\\[(\\d+)]")) { t.getOrNull(it.groupValues[1].toInt()) ?: "" }
+            "gemini" -> {
+                val shelled = geminiShell(body, raw)
+                when {
+                    "{{args}}" in shelled -> shelled.replace("{{args}}", raw)
+                    raw.isNotEmpty() -> "$shelled\n\n/$name $raw".trimEnd()
+                    else -> shelled
+                }
+            }
+            else -> body.replace(Regex("\\\$ARGUMENTS\\[(\\d+)]")) { t.getOrNull(index(it.groupValues[1])) ?: "" }
                 .replace("\$ARGUMENTS", raw)
                 .replace(Regex("\\$(\\d)(?!\\d)")) { t.getOrNull(it.groupValues[1].toInt()) ?: "" }
         }
+    }
+
+    /** Gemini `!{cmd}` blocks with {{args}} inside shell-quoted, as Gemini CLI runs them. Braces nest. */
+    private fun geminiShell(body: String, raw: String): String {
+        val out = StringBuilder()
+        var pos = 0
+        var i = body.indexOf("!{")
+        while (i != -1) {
+            var depth = 1
+            var j = i + 2
+            while (j < body.length && depth > 0) {
+                if (body[j] == '{') depth++ else if (body[j] == '}') depth--
+                j++
+            }
+            if (depth != 0) break
+            out.append(body, pos, i).append("!{").append(body.substring(i + 2, j - 1).replace("{{args}}", shellQuote(raw))).append('}')
+            pos = j
+            i = body.indexOf("!{", j)
+        }
+        return out.append(body, pos, body.length).toString()
+    }
+
+    private fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+    /** How a command's arguments fill: the hub's argStyle, else by where it comes from (web Commands styleOf). */
+    fun commandStyle(source: String, argStyle: String?): String = argStyle ?: when (source) {
+        "codex" -> "numbered"
+        "opencode" -> "opencode"
+        "gemini" -> "gemini"
+        else -> "claude"
+    }
+
+    /**
+     * The hub's definition of an inventory command (web Commands defFor). /api/commands has no project
+     * scope and only the copy in use, so a project or shadowed command has none: read its file then.
+     */
+    fun commandDef(item: InventoryItem, defs: List<CommandDef>): CommandDef? =
+        defs.firstOrNull { it.name == item.name && (item.path == null || it.path == null || it.path == item.path) }
+
+    /** A command read from its file: markdown with frontmatter, or Gemini's TOML (web Commands fromFile). */
+    data class CommandFile(val body: String, val description: String?, val argumentHint: String?)
+
+    fun commandFromFile(text: String, path: String): CommandFile {
+        if (path.endsWith(".toml")) {
+            val m = Regex("prompt\\s*=\\s*\"\"\"([\\s\\S]*?)\"\"\"").find(text) ?: Regex("prompt\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
+            val d = Regex("description\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text)
+            return CommandFile((m?.groupValues?.get(1) ?: text).removePrefix("\n"), d?.groupValues?.get(1), null)
+        }
+        val fm = Regex("^---\\r?\\n([\\s\\S]*?)\\r?\\n---[ \\t]*(?:\\r?\\n|$)").find(text)
+        val fields = fm?.groupValues?.get(1)?.lines().orEmpty().mapNotNull { l ->
+            val at = l.indexOf(':')
+            if (at <= 0) null else l.substring(0, at).trim() to l.substring(at + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+        }.toMap()
+        return CommandFile(if (fm != null) text.substring(fm.range.last + 1) else text, fields["description"]?.ifBlank { null }, fields["argument-hint"]?.ifBlank { null })
+    }
+
+    /** The other CLIs on Overview. The hub reports versions by CLI name and keeps the switch under another key (web Overview OTHER_CLIS). */
+    data class OtherCli(val cli: String, val compat: String, val label: String)
+
+    val OTHER_CLIS = listOf(
+        OtherCli("claude", "claudeCode", "Claude Code"),
+        OtherCli("codex", "codex", "Codex"),
+        OtherCli("opencode", "opencode", "OpenCode"),
+        OtherCli("gemini", "gemini", "Gemini CLI"),
+    )
+
+    /** Discover's kind filter, in the hub's CatalogKind words (agents are "subagent"). */
+    val DISCOVER_KINDS = listOf(
+        null to "All", "skill" to "Skills", "plugin" to "Plugins", "mcp" to "MCP servers", "hook" to "Hooks",
+        "subagent" to "Agents", "command" to "Commands", "routine" to "Routines",
+    )
+
+    /** How loud a preview warning is: risk reads as a fault, warn as a warning (web WarningLine). */
+    fun warningTone(level: String): StateTone = when (level) {
+        "risk" -> StateTone.FAULT
+        "warn" -> StateTone.WARN
+        else -> StateTone.NEUTRAL
+    }
+
+    private val ROLE_ORDER = mapOf("manifest" to 0, "hook" to 1, "mcp" to 2, "script" to 3, "skill" to 4, "agent" to 5, "command" to 6, "other" to 7)
+
+    /** Files that run first (manifests, hooks, MCP configs, scripts, then anything executable), then what loads into the prompt (web sortFiles). */
+    fun sortFiles(files: List<PreviewFile>): List<PreviewFile> =
+        files.sortedWith(compareBy<PreviewFile>({ ROLE_ORDER[it.role] ?: 9 }, { !it.executable }, { it.path }))
+
+    /**
+     * Why an install that answered ok:false did not land, or null when it did. The hub rolls a failed
+     * MCP test back and saves nothing, and the plan is used up, so the next try needs a new preview.
+     */
+    fun installFailure(r: CatalogInstallResult, hubName: String = "the hub"): String? {
+        if (r.ok) return null
+        val t = r.test
+        val err = if (t != null && !t.ok) t.error.orEmpty().trim() else null
+        val bin = err?.let { Regex("not found in \\\$PATH:?\\s*\"?([^\"\\s]+)\"?", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.trimEnd('.') }
+        return when {
+            bin != null -> "$bin is not on $hubName. Install it, then try again. Nothing was saved."
+            err != null -> "The test connect failed${if (err.isNotEmpty()) ": ${sentence(err)}" else "."} Nothing was saved."
+            else -> r.warnings.firstOrNull()?.let(::sentence) ?: "The install did not finish."
+        }
+    }
+
+    /** What the preview sheet offers for an item: Add, Update (only an install Discover tracks), or nothing more once it is there. */
+    enum class PreviewAction { ADD, UPDATE, ADDED }
+
+    fun previewAction(item: CatalogItem): PreviewAction = when {
+        item.installed == null -> PreviewAction.ADD
+        item.updateAvailable && item.installed.matchedBy == "record" -> PreviewAction.UPDATE
+        else -> PreviewAction.ADDED
+    }
+
+    /** Only an install Discover made can be removed from Discover; one found by name belongs to whoever put it there (web Preview). */
+    fun canRemove(item: CatalogItem): Boolean = item.installed?.matchedBy == "record"
+
+    /** The routine suggestion a handoff names: "/routines?suggest=daily-brief" -> "daily-brief". */
+    fun suggestOf(href: String): String? =
+        Regex("[?&]suggest=([^&#]*)").find(href)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.ifBlank { null }
+
+    /** Hooks and allow rules wait for trust; MCP servers do not (web TrustBanner needsTrust). */
+    fun needsTrust(t: ProjectTrustInfo?): Boolean = t != null && !t.trusted && (t.hooks > 0 || t.allow > 0)
+
+    /** "3 hooks and 2 allow rules". */
+    fun trustWhat(t: ProjectTrustInfo): String =
+        listOfNotNull(t.hooks.takeIf { it > 0 }?.let { plural(it, "hook") }, t.allow.takeIf { it > 0 }?.let { plural(it, "allow rule") }).joinToString(" and ")
+
+    /** A file in the project shown from the project folder: ".claude/settings.json" (web TrustBanner inFolder). */
+    fun inFolder(file: String, cwd: String): String {
+        val base = cwd.trimEnd('/')
+        if (file.startsWith("$base/")) return file.substring(base.length + 1)
+        // cwd given as ~/code/x while the hub lists /home/me/code/x/...
+        val tail = if (base.startsWith("~/")) base.substring(1) + "/" else ""
+        val at = if (tail.isNotEmpty()) file.indexOf(tail) else -1
+        return if (at >= 0) file.substring(at + tail.length) else file
     }
 
     /** "plugin hookify", "Claude Code", "built in" (web sourceWord). */

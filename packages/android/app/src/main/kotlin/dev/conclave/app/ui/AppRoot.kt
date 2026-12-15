@@ -159,7 +159,10 @@ object Routes {
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
     const val ROUTINES = "routines"
+    /** Routines with one suggestion's Add sheet open (Discover's routine handoff, web /routines?suggest=). */
+    const val ROUTINES_SUGGEST = "routines/suggest/{id}"
     const val EXTENSIONS = "extensions"
+    const val EXTENSIONS_TAB = "extensions/{tab}"
     const val MEMORY = "memory"
     const val REFLECT = "reflect"
     const val DEVICES = "devices"
@@ -249,6 +252,8 @@ object Routes {
         is CanvasFile.Program -> "canvas/program/${android.net.Uri.encode(f.name)}?device=${android.net.Uri.encode(f.device)}&cwd=${android.net.Uri.encode(f.cwd)}&session=${android.net.Uri.encode(f.sessionId)}"
         is CanvasFile.Workflow -> "canvas/workflow/${android.net.Uri.encode(f.id)}?run=${android.net.Uri.encode(f.runId.orEmpty())}&library=${f.group == CanvasFile.Group.LIBRARY}"
     }
+    fun routinesSuggest(id: String) = "routines/suggest/${android.net.Uri.encode(id)}"
+    fun extensions(tab: String?) = if (tab == null) EXTENSIONS else "extensions/${android.net.Uri.encode(tab)}"
     fun memoryMap(view: String? = null, item: String? = null) =
         "memory/map?view=${android.net.Uri.encode(view.orEmpty())}&item=${android.net.Uri.encode(item.orEmpty())}"
 
@@ -458,8 +463,9 @@ private fun MainScaffold() {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
-            DeepLink.Extensions -> {
-                nav.navigate(Routes.EXTENSIONS) { launchSingleTop = true }
+            is DeepLink.Extensions -> {
+                // the page checks the account too, for a link that comes before it is known
+                if (link.opensFor(hub.me.value?.isOwner != false)) nav.navigate(Routes.extensions(link.tab)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
@@ -771,7 +777,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
-            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = { nav.navigate(Routes.ROUTINES) }) }
+            composable(Routes.ROUTINES_SUGGEST, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                RoutinesScreen(onBack = back, onOpenChat = openChat, suggest = entry.arguments?.getString("id"))
+            }
+            val openRoutines: (String?) -> Unit = { id -> nav.navigate(if (id == null) Routes.ROUTINES else Routes.routinesSuggest(id)) }
+            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines) }
+            composable(Routes.EXTENSIONS_TAB, arguments = listOf(navArgument("tab") { type = NavType.StringType })) { entry ->
+                dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines, initialTab = entry.arguments?.getString("tab"))
+            }
             composable(Routes.MEMORY) { entry ->
                 // Open in Notes on the map leaves the memory it names here
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
