@@ -94,11 +94,12 @@ class ApprovalsViewModel(hub: HubRepository) : HubViewModel(hub) {
         hub.alerts.value = hub.api { it.alerts() }
     }
 
-    fun decide(id: String, response: ApprovalResponse) = action { if (!hub.resolveApproval(id, response)) say(EXPIRED) }
+    /** False when it failed or the request had ended, so a card can be tried again. */
+    fun decide(id: String, response: ApprovalResponse) = attempt { if (!hub.resolveApproval(id, response)) error(EXPIRED) }
 
     fun answer(id: String, what: AlertAction) = action { hub.actOnAlert(id, what) }
 
-    fun answerQuestion(id: String, answers: Map<String, String>) = action { if (!hub.answerQuestion(id, answers)) say(EXPIRED) }
+    fun answerQuestion(id: String, answers: Map<String, String>) = attempt { if (!hub.answerQuestion(id, answers)) error(EXPIRED) }
 
     /**
      * Deny selected (never allow in bulk, as the web's BulkBar): one by one.
@@ -332,9 +333,9 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
                 onOpenChat = onOpenChat,
                 onDecide = { id, r ->
                     hold.confirm(id)
-                    vm.decide(id, r)
+                    vm.decide(id, r).await()
                 },
-                onAnswer = { id, answers -> vm.answerQuestion(id, answers) },
+                onAnswer = { id, answers -> vm.answerQuestion(id, answers).await() },
                 onAlert = { id, what -> vm.answer(id, what) },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
@@ -374,8 +375,8 @@ private fun Detail(
     titleOf: (String) -> String,
     cwdOf: (String) -> String?,
     onOpenChat: (String) -> Unit,
-    onDecide: (String, ApprovalResponse) -> Unit,
-    onAnswer: (String, Map<String, String>) -> Unit,
+    onDecide: suspend (String, ApprovalResponse) -> Boolean,
+    onAnswer: suspend (String, Map<String, String>) -> Boolean,
     onAlert: (String, AlertAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
