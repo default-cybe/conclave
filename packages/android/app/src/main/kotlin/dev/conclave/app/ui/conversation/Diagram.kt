@@ -108,8 +108,9 @@ function draw(id, src, dark) {
       suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral',
       fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif',
       secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'] });
-    mermaid.render('mmd' + id, src).then(function (r) { out[id] = r.svg; }, function () { out[id] = ''; });
-  } catch (e) { out[id] = ''; }
+    // why mermaid refused, in logcat (WebChromeClient passes console errors on): a parse error or a page problem
+    mermaid.render('mmd' + id, src).then(function (r) { out[id] = r.svg; }, function (e) { console.error('mermaid: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; });
+  } catch (e) { console.error('mermaid threw: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; }
   return true;
 }
 function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }

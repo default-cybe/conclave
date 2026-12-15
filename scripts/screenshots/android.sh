@@ -417,6 +417,7 @@ for t in light dark; do
   # the sequence diagram; then up to the flowchart. Mermaid draws one block at a time, so the line shows last
   diagrams=$(field sessions.diagrams)
   if [ -n "$diagrams" ]; then
+    adb logcat -c 2>/dev/null || true
     open_link "conclave://chat/$diagrams" && await_text "Could not draw this diagram" 150 && sleep 3 && shot "diagrams-$t.png" || true
     adb logcat -d -s Diagram:* > "$out/diagram-log-$t.txt" 2>/dev/null || true
     adb shell input swipe 600 900 600 2000 300 && sleep 2 && shot "diagrams-top-$t.png" || true
