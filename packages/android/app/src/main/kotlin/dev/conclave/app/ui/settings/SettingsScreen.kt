@@ -86,6 +86,8 @@ import dev.conclave.client.logic.Start
 import dev.conclave.client.model.MePatch
 import dev.conclave.client.model.PasswordStatus
 import dev.conclave.client.updateMe
+import dev.conclave.client.me
+import dev.conclave.client.logic.Appearance
 import dev.conclave.client.logic.RemoteWords
 import dev.conclave.client.logic.TextSize
 import kotlinx.coroutines.launch
@@ -141,6 +143,8 @@ fun SettingsScreen(
     onOpenFriends: () -> Unit = {},
     onOpenPage: (SettingsPage) -> Unit = {},
     onOpenDefaults: () -> Unit = {},
+    onOpenPeople: () -> Unit = {},
+    onOpenAccount: () -> Unit = {},
     /** accounts, limit-fallback, refusal-fallback, gateway or secrets. */
     onOpen: (String) -> Unit = {},
 ) {
@@ -162,6 +166,8 @@ fun SettingsScreen(
     var confirmRepair by remember { mutableStateOf(false) }
     var editingName by remember { mutableStateOf(false) }
     var pickingTextSize by remember { mutableStateOf(false) }
+    // a Segmented row of the web app as a list of choices: title, help, options (wire to label), the value, what a pick does
+    var choosing by remember { mutableStateOf<Choice?>(null) }
     var license by remember { mutableStateOf<String?>(null) }
     // Bumped after returning from system screens so permission state is re-read.
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -254,6 +260,9 @@ fun SettingsScreen(
             }
             problem?.let { p -> Note(p.text, color = c.warn) }
             NavRow("Devices", devices.count { it.online }.let { n -> if (n == 1) "1 online" else "$n online" }, onClick = { onOpenPage(SettingsPage.DEVICES) })
+            // web Settings, Your account and People (people.tsx)
+            NavRow("Your account", "Picture, name, password and usage", onClick = onOpenAccount)
+            if (isOwner) NavRow("People", "Who has an account here, and which of the hub's keys they use", onClick = onOpenPeople)
             NavRow(
                 "Remote access",
                 remote?.let { r -> RemoteWords.label(r.mode) },
@@ -324,7 +333,11 @@ fun SettingsScreen(
                 NOTIFY_EVENTS.forEach { (key, label) ->
                     ToggleRow(title = label, help = "The hub sends it to your devices.", checked = cfg.flag(true, "notifications", "on", key), onChange = { on -> setHub(JsonPrimitive(on), "notifications", "on", key) })
                 }
-                Note("While you use Conclave on another device, the hub holds the rest.")
+                // web Settings, Notifications, While you are here (notifications.idleSeconds)
+                val idle = ((cfg.path("notifications", "idleSeconds") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 60).toString()
+                NavRow("Hold notifications", Appearance.label(HOLD_OPTIONS, idle), onClick = {
+                    choosing = Choice("Hold notifications", HOLD_HELP, HOLD_OPTIONS, idle) { v -> setHub(JsonPrimitive(v.toInt()), "notifications", "idleSeconds") }
+                })
             } else {
                 Note("Which notices you get is set on the hub, in the web app under Settings, Notifications. While you use Conclave on another device, the hub holds the rest.")
             }
@@ -381,9 +394,22 @@ fun SettingsScreen(
                 checked = s.showSpeed,
                 onChange = { on -> scope.launch { settingsStore.setShowSpeed(on) } },
             )
-            // Home greets the owner by this name (hub config ui.name)
+            NavRow("Logos", Appearance.label(Appearance.LOGOS, s.logos), onClick = {
+                choosing = Choice("Logos", "Brand colors where the model or provider is the subject of a row.", Appearance.LOGOS, s.logos) { v -> scope.launch { settingsStore.setLogos(v) } }
+            })
+            NavRow("Density", Appearance.label(Appearance.DENSITIES, s.density), onClick = {
+                choosing = Choice("Density", "Compact makes the text of the whole app a step smaller.", Appearance.DENSITIES, s.density) { v -> scope.launch { settingsStore.setDensity(v) } }
+            })
+            NavRow("Reduce motion", Appearance.label(Appearance.MOTIONS, s.motion), onClick = {
+                choosing = Choice("Reduce motion", MOTION_HELP, Appearance.MOTIONS, s.motion) { v -> scope.launch { settingsStore.setMotion(v) } }
+            })
+            // Home greets the owner by hub config ui.name; a member by their own display name (web: NameRow is the owner's, Your account the member's)
             val ownerName by hub.ownerName.collectAsStateWithLifecycle()
-            NavRow("Your name", ownerName ?: "Not set", onClick = { editingName = true })
+            if (isOwner) {
+                NavRow("Your name", ownerName ?: "Not set", onClick = { editingName = true })
+            } else if (meNow != null) {
+                NavRow("Display name", meNow?.displayName?.ifBlank { null } ?: "Not set", onClick = { editingName = true })
+            }
 
             // ---------------------------------------------------------------- modes
             // on the account, so every device agrees (PATCH /api/me modes, the web's saveModes)
@@ -466,15 +492,36 @@ fun SettingsScreen(
         )
     }
 
-    if (editingName) {
-        val ownerName by hub.ownerName.collectAsStateWithLifecycle()
-        var name by remember { mutableStateOf(ownerName.orEmpty()) }
+    choosing?.let { ch ->
         AlertDialog(
-            onDismissRequest = { editingName = false },
-            title = { Text("Your name") },
+            onDismissRequest = { choosing = null },
+            title = { Text(ch.title) },
             text = {
                 Column {
-                    Text("Home greets you with it. Leave it empty for no name.", style = ConclaveType.meta, color = c.fg3)
+                    Text(ch.help, style = ConclaveType.meta, color = c.fg3)
+                    Spacer(Modifier.size(8.dp))
+                    ch.options.forEach { (wire, label) ->
+                        CheckRow(label, selected = wire == ch.value, inset = 0.dp, onClick = {
+                            choosing = null
+                            if (wire != ch.value) ch.pick(wire)
+                        })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = null }) { Text("Close") } },
+        )
+    }
+
+    if (editingName) {
+        val ownerName by hub.ownerName.collectAsStateWithLifecycle()
+        // the owner's greeting is hub config ui.name; a member may not write the hub config, so theirs is PATCH /api/me displayName
+        var name by remember { mutableStateOf((if (isOwner) ownerName else meNow?.displayName).orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            title = { Text(if (isOwner) "Your name" else "Display name") },
+            text = {
+                Column {
+                    Text(if (isOwner) "Home greets you with it. Leave it empty for no name." else "What the apps call you. Spaces are fine.", style = ConclaveType.meta, color = c.fg3)
                     Spacer(Modifier.size(8.dp))
                     OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true)
                 }
@@ -484,9 +531,14 @@ fun SettingsScreen(
                     editingName = false
                     scope.launch {
                         try {
-                            val value = name.trim()
-                            hub.api { it.updateConfig(buildJsonObject { put("ui", buildJsonObject { put("name", value) }) }) }
-                            hub.ownerName.value = value.ifBlank { null }
+                            val value = name.trim().replace(Regex("\\s+"), " ")
+                            if (isOwner) {
+                                hub.api { it.updateConfig(buildJsonObject { put("ui", buildJsonObject { put("name", value) }) }) }
+                                hub.ownerName.value = value.ifBlank { null }
+                            } else {
+                                hub.api { it.updateMe(MePatch(displayName = value)) }
+                                hub.me.value = hub.api { it.me() }
+                            }
                             say("Saved.")
                         } catch (e: Exception) {
                             say(errorText(e))
@@ -616,6 +668,14 @@ internal fun JsonObject.flag(default: Boolean, vararg keys: String): Boolean = (
 /** {"a": {"b": value}} for keys a, b: a PATCH /api/config merges it. */
 internal fun patchAt(value: JsonElement, vararg keys: String): JsonObject =
     keys.foldRight(value) { k, acc -> JsonObject(mapOf(k to acc)) } as JsonObject
+
+/** A choice of the web's Segmented rows, picked from a dialog. */
+private class Choice(val title: String, val help: String, val options: List<Pair<String, String>>, val value: String, val pick: (String) -> Unit)
+
+/** web Settings, Notifications, While you are here. */
+private val HOLD_OPTIONS = listOf("0" to "Never", "60" to "1 min", "300" to "5 min")
+private const val HOLD_HELP = "While you are using Conclave on any device, only approvals, questions and failures go out. A window left alone for longer than this stops counting."
+private const val MOTION_HELP = "On keeps the mark and the wave still and turns off transitions. System follows this device. Off keeps motion even when the device asks to reduce it."
 
 /** Copy a key or token marked sensitive, so the clipboard preview and keyboards do not show it (Android 13+). */
 internal fun copySensitive(context: android.content.Context, label: String, text: String) {

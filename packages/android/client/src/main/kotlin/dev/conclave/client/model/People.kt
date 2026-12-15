@@ -72,6 +72,12 @@ data class Me(
     val id: String = "owner",
     val name: String = "owner",
     val role: String = "owner",
+    /** What the apps call them ("Kai Ahir"). Null: none given. */
+    val displayName: String? = null,
+    /** Profile picture revision (GET /api/avatars/:id); null: initials. */
+    val avatarVersion: Long? = null,
+    /** A member's disk on the hub and its cap. */
+    val disk: DiskUse? = null,
     val email: String? = null,
     /** More than one person on this hub. */
     val people: Boolean = false,
@@ -84,6 +90,72 @@ data class Me(
     val isOwner: Boolean get() = role == "owner"
     val ref: AccountRef get() = AccountRef(id, name, role)
 }
+
+@Serializable
+data class DiskUse(val usedBytes: Long = 0, val limitBytes: Long = 0)
+
+/** GET /api/me/usage: calendar periods in the hub's timezone; weeks start Monday. */
+@Serializable
+data class AccountUsage(val week: UsagePeriod = UsagePeriod(), val month: UsagePeriod = UsagePeriod())
+
+@Serializable
+data class UsagePeriod(val from: Long = 0, val tokens: Long = 0, val costUsd: Double = 0.0)
+
+/** A hub key the owner lets a person use; null monthlyUsd: no cap. */
+@Serializable
+data class ProviderGrant(val monthlyUsd: Double? = null)
+
+@Serializable
+data class PersonSpend(val provider: String = "", val name: String = provider, val monthlyUsd: Double? = null, val spentUsd: Double = 0.0)
+
+/** GET /api/people (owner): one person, the owner or a member. */
+@Serializable
+data class Person(
+    val id: String,
+    /** The sign-in name. */
+    val name: String = id,
+    val displayName: String? = null,
+    val role: String = "member",
+    val avatarVersion: Long? = null,
+    val disabled: Boolean = false,
+    val email: String? = null,
+    val passwordSet: Boolean = false,
+    /** An invite link waits until this time. */
+    val inviteExpiresAt: Long? = null,
+    val createdAt: Long = 0,
+    val devices: Int = 0,
+    val apps: Int = 0,
+    /** Hub keys this person may use, by provider id. */
+    val providers: Map<String, ProviderGrant> = emptyMap(),
+    val spend: List<PersonSpend> = emptyList(),
+    val webSearch: Boolean = false,
+    /** Plans of their own (a member's). */
+    val ownPlans: Int? = null,
+    /** Their tokens and cost this week and month. */
+    val usage: AccountUsage? = null,
+    /** A member's disk cap on the hub; null: the 5 GB default. */
+    val diskLimitGb: Double? = null,
+    val diskUsedBytes: Long? = null,
+) {
+    val isOwner: Boolean get() = role == "owner"
+}
+
+/** An invite link: shown once, good once, for 7 days. */
+@Serializable
+data class PersonInvite(val url: String = "", val expiresAt: Long = 0)
+
+@Serializable
+data class PersonCreated(val person: Person, val invite: PersonInvite? = null)
+
+/** A device code for a person's workspace on the hub machine, with the commands filled in. */
+@Serializable
+data class WorkspaceCode(val code: String = "", val expiresAt: Long = 0, val commands: WorkspaceCommands = WorkspaceCommands())
+
+@Serializable
+data class WorkspaceCommands(val linux: List<String> = emptyList(), val docker: List<String> = emptyList())
+
+@Serializable
+data class AvatarSaved(val avatarVersion: Long? = null)
 
 /** A member's own memory switches (core people.ts MemberMemory); a missing one follows the hub. */
 @Serializable
@@ -100,6 +172,8 @@ data class MemberMemory(
 @Serializable
 data class MePatch(
     val name: String? = null,
+    /** An empty string clears it. */
+    val displayName: String? = null,
     val email: String? = null,
     val defaultModel: String? = null,
     /** A member's own defaults (core people/member-defaults.ts): the hub refuses these from the owner, whose defaults are /api/config. */

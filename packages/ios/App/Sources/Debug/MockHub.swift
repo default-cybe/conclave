@@ -149,6 +149,7 @@ enum MockHub {
         }
         // the owner's real shape: sign-in name "owner", the name to show set apart, several people
         if path == "/api/me" { return (200, method == "PATCH" ? #"{"ok":true}"# : #"{"id":"owner","name":"owner","displayName":"Kai","role":"owner","email":"kai@dymnitguys.com","people":true,"preferences":{"defaultModel":"anthropic/claude-opus-5-5","splitView":["s2","s3"]}}"#) }
+        if path == "/api/me/usage" { return (200, #"{"week":{"from":1,"tokens":412000,"costUsd":3.4},"month":{"from":1,"tokens":1830000,"costUsd":14.2}}"#) }
         if path == "/api/info" { return (200, #"{"name":"conclave","version":"0.4.107","defaultModel":"anthropic/claude-sonnet-5-5"}"#) }
         if path == "/api/config" {
             if method == "PATCH" { return (200, #"{"ok":true}"#) }

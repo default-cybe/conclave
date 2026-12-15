@@ -290,6 +290,16 @@ for t in light dark; do
   fi
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
+  # Settings' Devices, Your account, People and Defaults; each page, then Back to Settings
+  for page in Devices "Your account" People Defaults; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  done
+  # Settings' Notifications (Hold notifications) and Appearance (Logos, Density, Reduce motion) rows
+  for row in "Hold notifications" "Reduce motion"; do
+    scroll_tap "$row" && sleep 2 && shot "settings-$(printf '%s' "$row" | tr 'A-Z ' 'a-z-')-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  done
   # Settings' Goals (Automation) and Side by side (Advanced); each page, then Back to Settings
   for page in Goals "Side by side"; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"

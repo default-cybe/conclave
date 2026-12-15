@@ -186,9 +186,13 @@ object Routes {
     /** One workflow run: phases, agents, the result. */
     const val WORKFLOW_RUN = "workflow-run/{id}"
 
-    /** Memory, Import past chats; with ?device= that computer picked (the Inbox's offer). */
+    /** Memory, Import past chats; with ?device= that computer picked (an import offer's Import). */
     const val IMPORT = "memory/import?device={device}"
     fun importChats(device: String? = null) = if (device == null) "memory/import" else "memory/import?device=${android.net.Uri.encode(device)}"
+
+    /** Settings, People (the owner's) and Your account (everyone's). */
+    const val PEOPLE = "people"
+    const val ACCOUNT = "account"
 
     /** Memory, Map: all memory as one picture (Tree, Rings, 3D), as the web's /memory/map. */
     const val MEMORY_MAP = "memory/map?view={view}&item={item}"
@@ -841,7 +845,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 }
                 CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back)
             }
-            composable(Routes.DEVICES) { DevicesScreen(onBack = back) }
+            composable(Routes.DEVICES) {
+                DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) })
+            }
+            composable(Routes.PEOPLE) { dev.conclave.app.ui.settings.PeopleScreen(onBack = back) }
+            composable(Routes.ACCOUNT) { dev.conclave.app.ui.settings.AccountScreen(onBack = back, onOpenRemote = { push(Routes.REMOTE) }, onOpenDefaults = { push(Routes.defaults()) }) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     onBack = back,
@@ -850,6 +858,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriends = { nav.navigate(Routes.friends()) },
                     onOpenPage = { page -> openPage(page, top = { r -> navigateTop(nav, r) }, push = push) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpenPeople = { push(Routes.PEOPLE) },
+                    onOpenAccount = { push(Routes.ACCOUNT) },
                     onOpen = { route -> push(route) },
                 )
             }

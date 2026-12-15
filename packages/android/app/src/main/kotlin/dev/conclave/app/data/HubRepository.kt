@@ -25,6 +25,7 @@ import dev.conclave.client.model.ChatInviteCard
 import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.logic.AddressRecovery
 import dev.conclave.client.logic.DeepLink
+import dev.conclave.client.logic.SignIns
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.HubAddresses
 import dev.conclave.client.logic.RemoteWords
@@ -416,9 +417,67 @@ class HubRepository(
         _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null })
     }
 
+    /** The other sign ins this phone keeps (Your account, Accounts on this phone), newest first. */
+    val saved = MutableStateFlow<List<SignIns.Saved>>(emptyList())
+
+    suspend fun loadSaved() {
+        saved.value = tokens.loadSaved()
+    }
+
+    /** The sign in in use, as a kept one; null when there is none. */
+    private suspend fun current(): SignIns.Saved? {
+        val s = settings.current()
+        val url = s.hubUrl ?: return null
+        val token = tokens.load() ?: return null
+        val m = me.value
+        return SignIns.Saved(url, s.hubAddresses, s.hubName, s.clientId, token, tokens.loadHubKey(), m?.id, m?.let { it.displayName?.ifBlank { null } ?: it.name })
+    }
+
+    private suspend fun putSaved(list: List<SignIns.Saved>) {
+        tokens.saveSaved(list)
+        saved.value = list
+    }
+
+    /** Add account: the sign in in use is kept, and the pairing screen comes for the next one (web addAccount). */
+    suspend fun addAccount() {
+        current()?.let { putSaved(SignIns.keep(tokens.loadSaved(), it)) }
+        unpair()
+    }
+
+    /** Use a kept sign in; the one in use is kept in its place (web switchAccount). */
+    suspend fun switchTo(s: SignIns.Saved) {
+        val rest = tokens.loadSaved().filterNot { SignIns.same(it, s) }
+        putSaved(current()?.let { SignIns.keep(rest, it) } ?: rest)
+        tokens.save(s.token, s.hubKey)
+        settings.clearPairing()
+        // shortcut: a kept sign in to plain http on a public address needs the pairing screen's yes again; switching does not carry it
+        settings.setPairing(s.url, s.addresses, s.hubName, s.clientId, null)
+        reset()
+        _client.value = newClient(s.url, s.token, guard(s.hubKey))
+        _auth.value = AuthState.Paired(s.url, s.hubName)
+    }
+
+    /**
+     * Sign out here (web signOut): the hub ends this app's token, the phone
+     * forgets it, and the next kept sign in opens, else the pairing screen.
+     */
+    suspend fun signOutHere() {
+        val id = settings.current().clientId
+        if (id != null) runCatching { _client.value?.revokeApp(id) }
+        val next = tokens.loadSaved().firstOrNull()
+        unpair()
+        if (next != null) switchTo(next)
+    }
+
     suspend fun unpair() {
         tokens.clear()
         settings.clearPairing()
+        reset()
+        _auth.value = AuthState.Unpaired
+    }
+
+    /** Everything read from the hub in use is let go. */
+    private fun reset() {
         _client.value = null
         newSignIn.value = null
         lastSeq = 0
@@ -447,7 +506,6 @@ class HubRepository(
         remote.value = null
         problem.value = null
         ownerName.value = null
-        _auth.value = AuthState.Unpaired
     }
 
     /** Runs [block] with the paired client. Throws when not paired. */
@@ -659,7 +717,7 @@ class HubRepository(
                 if (e.change == "received" || e.change == "updated") FriendMoments.shareArrived(e.share.id)
             }
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
-            is EngineEvent.ImportOfferChanged -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
+            is EngineEvent.ImportOffered -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
             is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
             else -> Unit
         }

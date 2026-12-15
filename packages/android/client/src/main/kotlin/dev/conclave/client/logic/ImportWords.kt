@@ -1,11 +1,13 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.Device
+import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.ExternalSessionInfo
 import dev.conclave.client.model.ImportBatch
 import dev.conclave.client.model.ImportBatchStatus
 import dev.conclave.client.model.ImportEstimate
 import dev.conclave.client.model.ImportMode
+import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.model.ImportQuery
 import dev.conclave.client.model.ImportRequest
 import dev.conclave.client.model.ImportedState
@@ -188,6 +190,13 @@ object ImportWords {
     /** The device the screen starts on: the first online computer that is not the hub, else the first one, else the hub. */
     fun defaultDevice(devices: List<Device>): String =
         devices.firstOrNull { it.online && it.id != "local" }?.id ?: devices.firstOrNull()?.id ?: "local"
+
+    /** The device Import starts on: the one an offer's Import named, else [defaultDevice]. */
+    fun startDevice(asked: String?, devices: List<Device>): String = asked?.takeIf { it.isNotBlank() } ?: defaultDevice(devices)
+
+    /** Open offers by device after a live import.offer: the new offer, or that device's card gone (web store, import.offer). */
+    fun withOffer(offers: Map<String, ImportOffer>, e: EngineEvent.ImportOffered): Map<String, ImportOffer> =
+        e.offer?.let { offers + (e.device to it) } ?: (offers - e.device)
 
     /** "Pick chats first", "Import 12 chats", "Learn from 1 chat". */
     fun startLabel(nothing: Boolean, mode: ImportMode, chosen: Int): String = when {

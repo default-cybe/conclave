@@ -587,7 +587,32 @@ data class MachineInfo(
     /** Versions of useful CLIs found on PATH. */
     val clis: Map<String, String> = emptyMap(),
     val capabilities: List<String> = emptyList(),
+    /** What the device agent says about itself. */
+    val daemon: DaemonSelf? = null,
 )
+
+/** core DaemonSelf: "rust" or "node", and its version. */
+@Serializable
+data class DaemonSelf(val impl: String = "", val version: String = "")
+
+/** GET /api/devices/updates: each daemon against the hub's version (owner only). */
+@Serializable
+data class DeviceUpdate(
+    val deviceId: String = "",
+    val current: String? = null,
+    val target: String = "",
+    /** self, app or manual */
+    val mode: String = "self",
+    val behind: Boolean = false,
+    val why: String? = null,
+    /** sent, updating, done or failed */
+    val state: String? = null,
+    val message: String? = null,
+    val at: Long? = null,
+)
+
+@Serializable
+data class DeviceUpdates(val devices: List<DeviceUpdate> = emptyList())
 
 @Serializable
 data class Device(
