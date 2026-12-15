@@ -234,6 +234,9 @@ class HubRepository(
     /** Limit percent from config ui.limitWarn: at or over it a limit shows on Home (amber). */
     val limitWarn = MutableStateFlow(70)
 
+    /** Limit percent from config ui.limitFault: at or over it the near-limit line shows over the composer. */
+    val limitFault = MutableStateFlow(90)
+
     /** Deep link or shortcut waiting to be handled by the UI. */
     val pendingLink = MutableStateFlow<DeepLink?>(null)
     val pendingShare = MutableStateFlow<SharePayload?>(null)
@@ -699,6 +702,7 @@ class HubRepository(
                 val ui = c.config().config.obj("ui")
                 ownerName.value = ui?.string("name")?.trim()?.ifBlank { null }
                 limitWarn.value = (ui?.get("limitWarn") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 70
+                limitFault.value = (ui?.get("limitFault") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 90
             }
         }
     }

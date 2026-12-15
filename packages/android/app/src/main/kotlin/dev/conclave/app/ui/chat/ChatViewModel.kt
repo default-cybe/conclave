@@ -110,6 +110,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** The files this app sent with a waiting message, so its bubble shows the pictures before the hub has stored them. */
     val previews = MutableStateFlow<Map<String, List<Attachment>>>(emptyMap())
 
+    /** /btw answers over the composer (web BtwCards). */
+    val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
+    private var btwSeq = 0
+
     init {
         // Subscribe first so nothing streamed during the initial load is lost.
         viewModelScope.launch {
@@ -212,9 +216,11 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         val btw = if (files.isEmpty()) PendingQueue.btwQuestion(text) else null
         if (btw != null) {
             draft.value = ""
-            action { say("btw: " + hub.api { it.btw(sessionId, btw) }.answer) }
+            askBtw(btw)
             return
         }
+        // a /btw with files never reaches the turn as a message
+        PendingQueue.asideRefusal(text, files.size)?.let { return say(it) }
         // a turn runs or waits on you: the message shows at once, Queued, until its turn takes it
         val status = _session.value?.status
         if (running.value || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT) return sendQueued(text, files)
@@ -264,21 +270,51 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         lossAsk.value = null
     }
 
-    private fun sendQueued(text: String, files: List<Attachment>) {
+    /** A side question: its card shows at once and gets the answer, or goes with a line when the hub refuses. */
+    private fun askBtw(question: String) {
+        val id = "btw${++btwSeq}"
+        btws.update { it + PendingQueue.BtwCard(id, question) }
+        viewModelScope.launch {
+            try {
+                val a = hub.api { it.btw(sessionId, question) }.answer
+                btws.update { l -> l.map { if (it.id == id) it.copy(answer = a.ifEmpty { "(no answer)" }) else it } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                btws.update { l -> l.filterNot { it.id == id } }
+                say(errorText(e))
+            }
+        }
+    }
+
+    fun dismissBtw(id: String) = btws.update { l -> l.filterNot { it.id == id } }
+
+    /** Steer: the box's words join the running turn at its next step (web Composer, whenBusy steer). */
+    fun steer() {
+        val text = draft.value.trim()
+        val files = attachments.value
+        if (text.isEmpty() && files.isEmpty()) return
+        // not running, or a /btw side question: the usual send routes it
+        if (!PendingQueue.steers(text, running.value)) return send()
+        sendQueued(text, files, "steer")
+    }
+
+    private fun sendQueued(text: String, files: List<Attachment>, whenBusy: String = "queue") {
         val id = PendingQueue.newId()
-        transcript.update { TranscriptReducer.sent(it, PendingQueue.item(id, text, files, "queue", System.currentTimeMillis())) }
+        transcript.update { TranscriptReducer.sent(it, PendingQueue.item(id, text, files, whenBusy, System.currentTimeMillis())) }
         if (files.isNotEmpty()) previews.update { it + (id to files) }
         // the box clears in the same frame; if the hub refuses, the words come back
         draft.value = ""
         attachments.value = emptyList()
         viewModelScope.launch {
             val r = try {
-                hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = "queue", pendingId = id)) }
+                hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, whenBusy)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
+                draft.value = t
+                attachments.value = f
                 say(errorText(e) + " Your message is back in the box.")
                 null
             }
@@ -289,6 +325,42 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Send on one Stop held: the hub runs it in its place, and its session.queue updates the row. */
     fun sendHeld(id: String) = action { hub.api { it.sendQueued(sessionId, id) } }
+
+    /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
+    fun editQueued(item: QueuedMessage) {
+        // unqueue drops the hub's copy of its files: edit only what this app can put back whole
+        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
+        val before = transcript.value
+        transcript.update { TranscriptReducer.removed(it, item.id) }
+        viewModelScope.launch {
+            try {
+                hub.api { it.unqueue(sessionId, item.id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // it already ran or left: nothing to edit
+                if (e is ConclaveApiException && (e.status == 404 || e.status == 409)) say("That message already started.")
+                else {
+                    transcript.update { TranscriptReducer.unremoved(it, before, item.id) }
+                    say(errorText(e))
+                }
+                return@launch
+            }
+            draft.value = PendingQueue.editInto(draft.value, item.text)
+            previews.value[item.id]?.let { files -> attachments.update { it + files } }
+            previews.update { it - item.id }
+        }
+    }
+
+    /** Edit a sent message (web Turn.tsx): the hub keeps what came before it, and its words go back in the box. */
+    fun editSent(message: Message) = action {
+        val s = hub.api { it.rewind(sessionId, message.seq - 1) }
+        _session.value = s
+        transcript.value = Transcript(sessionId)
+        load(quiet = true)
+        // what you typed meanwhile stays; the edited words join it
+        draft.value = PendingQueue.editInto(draft.value, message.content.visibleText())
+    }
 
     /** Take a waiting message off before it runs. It leaves at once; if the hub refuses, it comes back and a line says why. */
     fun removeQueued(id: String) {
@@ -317,10 +389,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** "Restore files only": the files go back to the checkpoint, every message stays (web ContextPanel). */
     fun restoreFiles(checkpointId: String) = action("Files restored. The chat is unchanged.") { hub.api { it.restoreCheckpoint(sessionId, checkpointId) } }
 
-    /** The session as Markdown, for the share sheet (/export and Share as Markdown). */
-    fun export(onReady: (String, String) -> Unit) = action {
-        val r = hub.api { it.exportSession(sessionId, "md") }
-        onReady(r.filename.ifBlank { "session.md" }, r.content)
+    /** The session as Markdown or JSON, for the share sheet (/export [md|json] and Share as Markdown). */
+    fun export(format: String = "md", onReady: (String, String) -> Unit) = action {
+        val r = hub.api { it.exportSession(sessionId, format) }
+        onReady(r.filename.ifBlank { "session.$format" }, r.content)
     }
 
     /**
@@ -379,13 +451,19 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         hub.api { it.secondOpinion(sessionId, SecondOpinionInput(reviewer = reviewer, messageId = message.id)) }
     }
 
+    /** /fork: the whole session, opened. */
+    fun forkNow(onForked: (String) -> Unit) = action { onForked(hub.api { it.forkSession(sessionId) }.id) }
+
     fun fork(message: Message, onForked: (String) -> Unit) = action {
         val s = hub.api { it.forkSession(sessionId, fromSeq = message.seq) }
         onForked(s.id)
     }
 
-    fun rewind(message: Message, restoreFiles: Boolean) = action("Rewound") {
-        val s = hub.api { it.rewind(sessionId, message.seq, restoreFiles) }
+    fun rewind(message: Message, restoreFiles: Boolean) = rewindTo(message.seq, restoreFiles)
+
+    /** Keeps the messages up to [seq] (/rewind sends the last prompt's seq - 1, Slash.rewindSeq). */
+    fun rewindTo(seq: Long, restoreFiles: Boolean = false) = action("Rewound") {
+        val s = hub.api { it.rewind(sessionId, seq, restoreFiles) }
         _session.value = s
         transcript.value = Transcript(sessionId)
         load(quiet = true)
@@ -424,6 +502,15 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** A mode change sends the mode's defaults (jurors, debaters, the loop's check) where the session has none yet (web modePatch). */
     fun setMode(mode: SessionMode) = patch(SessionPatch(mode = mode, modeConfig = SessionModes.config(mode, _session.value?.modeConfig)))
     fun setAgent(agent: String) = patch(SessionPatch(agent = agent))
+
+    /** /jury and /debate with a question: the mode first, then the question goes as a message (web runBuiltin). */
+    fun modeThenAsk(mode: SessionMode, question: String) = action {
+        _session.value = hub.api { it.updateSession(sessionId, SessionPatch(mode = mode, modeConfig = SessionModes.config(mode, _session.value?.modeConfig))) }
+        if (question.isNotEmpty()) {
+            draft.value = question
+            send()
+        }
+    }
 
     /** The jurors, debaters or loop check of Jury, Debate and Loop (ModeSetupSheet). */
     fun setModeConfig(cfg: ModeConfig) = patch(SessionPatch(modeConfig = cfg))
@@ -489,6 +576,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Move to Chat: the session becomes a chat and opens where chats are. */
     fun moveToChat() = patch(SessionPatch(kind = SessionKind.CHAT))
+
+    /** /design: the direction UI changes take; null clears it (web DesignSheet). */
+    fun setDesign(direction: String?, url: String?, image: kotlinx.serialization.json.JsonElement?) =
+        action(dev.conclave.client.logic.DesignDirections.savedWords(direction)) { _session.value = hub.api { it.setDesign(sessionId, direction, url, image) } }
 
     /** Move to main list: delegated work becomes a normal session of its kind; its parentId stays (docs/DESIGN.md 43). */
     fun moveToMainList() = action("Moved to the main list.") {

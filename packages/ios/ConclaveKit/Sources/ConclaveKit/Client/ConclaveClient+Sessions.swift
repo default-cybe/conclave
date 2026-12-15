@@ -80,6 +80,11 @@ extension ConclaveClient {
         try await sendUnit("DELETE", ["api", "sessions", id, "queue", pendingId])
     }
 
+    /// Send a message Stop held (Send on its Stopped row): it runs next.
+    public func sendQueued(_ id: String, pendingId: String) async throws {
+        try await sendUnit("POST", ["api", "sessions", id, "queue", pendingId, "send"])
+    }
+
     /// "Try the next model" on a refused reply: the hub drops `messageId` and runs the turn again
     /// on the next model of the owner's list (409 when it is not the last reply).
     public func tryNextModel(_ id: String, messageId: String? = nil) async throws -> NextModelResult {
