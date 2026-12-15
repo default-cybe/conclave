@@ -13,6 +13,12 @@ like `## [0.4.16] - 2026-10-24`.
 
 - iPad: Settings > Workflows and subagents (live routes with Reset, overflow to other families with their order, hub load, runaway guards, Ultra), a run's own limits in the run view, the Extensions Tools tab with Test a call, the plugin marketplace (search, install, add a marketplace) and a hook's Last runs, as on the web (#510, #513).
 
+## [0.4.142] - 2026-12-15
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
+
 ## [0.4.141] - 2026-12-15
 
 ### Added
