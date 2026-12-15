@@ -380,6 +380,27 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testExtensionsLight() throws { try page("extensions", "light", ["-openPage", "extensions"]) { Self.text($0, "401 from the server") } }
     @MainActor func testExtensionsDark() throws { try page("extensions", "dark", ["-openPage", "extensions"]) { Self.text($0, "401 from the server") } }
     @MainActor func testExtPluginsLight() throws { try page("extplugins", "light", ["-openPage", "extensions", "-extTab", "plugins"]) { Self.text($0, "docs-pack 1.2.0") } }
+    // #510, #513: Extensions Tools tab, the marketplace, a hook's Last runs; Settings > Workflows and subagents
+    @MainActor func testExtToolsLight() throws { try page("exttools", "light", ["-openPage", "extensions", "-extTab", "tools"]) { $0.buttons["tool-Bash"] } }
+    @MainActor func testExtToolsDark() throws { try page("exttools", "dark", ["-openPage", "extensions", "-extTab", "tools"]) { $0.buttons["tool-Bash"] } }
+    @MainActor func testExtToolOpenLight() throws {
+        try page("exttoolopen", "light", ["-openPage", "extensions", "-extTab", "tools"]) { app in
+            let row = app.buttons["tool-Bash"]
+            if row.waitForExistence(timeout: 15) { row.tap(); sleep(1) }
+            return Self.text(app, "Permission now")
+        }
+    }
+    @MainActor func testExtMarketLight() throws { try page("extmarket", "light", ["-openPage", "extensions", "-extTab", "plugins", "-pluginView", "marketplace"]) { $0.buttons["mkt-install-hookify"] } }
+    @MainActor func testExtMarketDark() throws { try page("extmarket", "dark", ["-openPage", "extensions", "-extTab", "plugins", "-pluginView", "marketplace"]) { $0.buttons["mkt-install-hookify"] } }
+    @MainActor func testHookRunsLight() throws {
+        try page("hookruns", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { app in
+            let open = app.buttons["hook-runs-PreToolUse"]
+            if open.waitForExistence(timeout: 15) { open.tap(); sleep(1) }
+            return Self.text(app, "test run")
+        }
+    }
+    @MainActor func testWorkflowSettingsLight() throws { try page("workflowsettings", "light", ["-openPage", "workflowsettings"]) { Self.text($0, "Claude plans") } }
+    @MainActor func testWorkflowSettingsDark() throws { try page("workflowsettings", "dark", ["-openPage", "workflowsettings"]) { Self.text($0, "Claude plans") } }
     @MainActor func testExtHooksLight() throws { try page("exthooks", "light", ["-openPage", "extensions", "-extTab", "hooks"]) { Self.text($0, "Matches Bash") } }
     @MainActor func testExtSkillsLight() throws { try page("extskills", "light", ["-openPage", "extensions", "-extTab", "skills"]) { Self.text($0, "Written by agents") } }
     @MainActor func testExtDiscoverLight() throws { try page("extdiscover", "light", ["-openPage", "extensions", "-extTab", "discover"]) { Self.text($0, "Basic Memory") } }

@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- iPad: Settings > Workflows and subagents (live routes with Reset, overflow to other families with their order, hub load, runaway guards, Ultra), a run's own limits in the run view, the Extensions Tools tab with Test a call, the plugin marketplace (search, install, add a marketplace) and a hook's Last runs, as on the web (#510, #513).
+
 ## [0.4.141] - 2026-12-15
 
 ### Added

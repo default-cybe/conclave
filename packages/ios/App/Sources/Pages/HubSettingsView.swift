@@ -102,20 +102,7 @@ struct HubSettingsSections: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
             }
         }
-        CardSection(title: "Model calls per turn", note: "A turn that reaches its number wraps up with a final reply and no more tools. An agent's own maxSteps wins over both.") {
-            NumberRow(label: "In a chat or session", unit: "calls", help: "Model calls in one of your turns. 1 to 2000.", saved: ConfigPath.value(c, "limits.maxSteps")?.number ?? 250) { await set("limits.maxSteps", .number($0)) }
-            NumberRow(label: "In a subagent", unit: "calls", help: "Model calls in one subagent's turn. 1 to 2000.", saved: ConfigPath.value(c, "limits.subagentMaxSteps")?.number ?? 100) { await set("limits.subagentMaxSteps", .number($0)) }
-        }
-        // web settings/workflows.tsx: the caps on workflow agents (WORKFLOW_LIMITS defaults and maxima)
-        CardSection(title: "Workflow agents at once", note: "Only workflow agents count here. Extra calls wait in a queue and still finish. A higher number can hit a plan's rate limits sooner.") {
-            ForEach(WorkflowCaps.rows, id: \.key) { r in
-                NumberRow(label: r.label, unit: r.unit, help: "\(r.help) 1 to \(r.max.formatted()).", saved: ConfigPath.value(c, "workflows.\(r.key)")?.number ?? Double(r.def)) { v in
-                    // 0 or past the max is not a cap the hub takes: the box keeps the saved one
-                    guard v >= 1, v <= Double(r.max) else { return }
-                    await set("workflows.\(r.key)", .number(v))
-                }
-            }
-        }
+        // model calls per turn and the workflow caps live in Settings > Workflows and subagents (web settings/workflows.tsx)
         // web settings/github.tsx, logs.tsx and browser.tsx; ranges from core schema.ts CONFIG_NUMBERS
         CardSection(title: "GitHub") {
             TextRow(label: "Clone into", help: "The folder on each device where repositories are cloned, as <folder>/<owner>/<repo>. Empty: ~/repos.", placeholder: "~/repos", mono: true,

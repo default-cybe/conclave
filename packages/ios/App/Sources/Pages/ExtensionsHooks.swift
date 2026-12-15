@@ -17,6 +17,8 @@ struct ExtensionsHooksTab: View {
     @State private var testing = false
     @State private var view = "events"
     @State private var trial: HookRecipe.Test?
+    /// The Last runs sheet: an event, and one of its handlers or nil for all.
+    @State private var runs: HookRunsTarget?
 
     var body: some View {
         // a VStack, not a Group: a Group would copy .task and .sheet onto every child
@@ -75,6 +77,10 @@ struct ExtensionsHooksTab: View {
             HookImportSheet(hub: hub, cwd: cwd, base: { p in ov.map { HookEdit.scope($0, project: p) } ?? [:] }) { cfg, ok, p in await write(cfg, ok, project: p) }
         }
         .sheet(isPresented: $testing) { HookTestSheet(hub: hub, events: ov?.events ?? [], cwd: cwd) }
+        .sheet(item: $runs) { r in
+            HookRunsSheet(hub: hub, event: r.event.event, handler: r.handler, runs: r.handler.map { ExtensionToolWords.runsFor(r.event.last, $0) } ?? r.event.last,
+                          roots: ExtensionToolWords.pluginRoots(ov?.events ?? []))
+        }
         .confirmationDialog("Remove this hook?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let r = removing { Task { await remove(r) } } }
         }
@@ -96,6 +102,10 @@ struct ExtensionsHooksTab: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if !e.last.isEmpty {
+                Button(ExtensionToolWords.recentRuns(e.last.count)) { runs = HookRunsTarget(event: e, handler: nil) }.font(.sans(13)).foregroundStyle(Tone.fg2).underline()
+                    .padding(.horizontal, 14).padding(.vertical, 8).accessibilityIdentifier("hook-runs-\(e.event)")
+            }
         }
     }
 
@@ -103,6 +113,20 @@ struct ExtensionsHooksTab: View {
         HStack(alignment: .top, spacing: 8) {
             Text(h.what).font(.mono(12)).foregroundStyle(Tone.fg2).lineLimit(3)
             Spacer(minLength: 6)
+            let mine = ExtensionToolWords.runsFor(e.last, h)
+            if let lastRun = mine.last {
+                // web LastRun: the outcome in its tone, then exit, duration and when
+                let tone = ExtensionToolWords.resultTone(lastRun.result)
+                let rest = ExtensionToolWords.lastRunLine(lastRun, now: Int64(Date().timeIntervalSince1970 * 1000)).dropFirst(ExtensionToolWords.resultWord(lastRun.result).count)
+                Button { runs = HookRunsTarget(event: e, handler: h) } label: {
+                    (Text(ExtensionToolWords.resultWord(lastRun.result)).foregroundStyle(tone == "fault" ? Tone.fault : tone == "neutral" ? Tone.fg2 : Tone.fg3) + Text(String(rest)).foregroundStyle(Tone.fg3))
+                        .font(.sans(12)).multilineTextAlignment(.trailing)
+                }
+                .buttonStyle(.plain).accessibilityHint("\(mine.count) run\(mine.count == 1 ? "" : "s"). Open the output.")
+                .accessibilityIdentifier("hook-last-run")
+            } else {
+                Text("No runs yet").font(.sans(12)).foregroundStyle(Tone.fg3)
+            }
             if g.userScope || (cwd != nil && g.projectScope) {
                 let p = g.projectScope
                 let ref = HookRef(event: e.event, group: HookEdit.index(e, gi, project: p), handler: hi)
@@ -160,6 +184,13 @@ struct ExtensionsHooksTab: View {
         let p = removingProject
         if let err = await write(HookEdit.remove(HookEdit.scope(ov, project: p), at: r), "Hook removed.", project: p) { line = "Could not remove it. " + err }
     }
+}
+
+/// The Last runs sheet: an event, and one of its handlers or nil for all of them.
+struct HookRunsTarget: Identifiable {
+    let event: HookEvent
+    let handler: HookEvent.Handler?
+    var id: String { event.event + "|" + (handler.map(ExtensionToolWords.runLabel) ?? "") }
 }
 
 struct HookDraft: Identifiable {
