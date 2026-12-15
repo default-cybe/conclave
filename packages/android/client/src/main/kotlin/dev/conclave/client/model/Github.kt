@@ -185,6 +185,10 @@ data class PushResult(
     val line: String = "",
 )
 
+/** POST /api/sessions/:id/repo/fix-checks: how many failed checks went to the agent. */
+@Serializable
+data class FixChecksResult(val checks: Int = 0)
+
 @Serializable
 data class PrCommit(val sha: String = "", val subject: String = "")
 

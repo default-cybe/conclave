@@ -88,6 +88,11 @@ public enum FileWords {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
     }
 
+    /// A thumbnail in the Files grid: a picture, or a video by its first frame (web FilesTab isMedia).
+    public static func isTile(_ mediaType: String) -> Bool {
+        isPicture(mediaType) || mediaType.lowercased().hasPrefix("video/")
+    }
+
     /// The web Files tab's groups in its order, each named; empty groups are left out.
     public static func groups(_ files: [SessionFile]) -> [(title: String, files: [SessionFile])] {
         let order: [(FileGroup, String)] = [(.generated, "Generated"), (.screenshot, "Screenshots"), (.uploaded, "Uploaded")]

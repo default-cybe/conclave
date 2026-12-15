@@ -282,6 +282,18 @@ class ConclaveClient(
         return bytes to (response.header("content-type") ?: "")
     }
 
+    /** GET an absolute [url]; the token goes only with [auth], which callers set for the hub's own /api/ addresses. */
+    internal suspend fun getBytesAt(url: String, auth: Boolean): ByteArray {
+        val reqBuilder = Request.Builder().url(url).get()
+        if (auth && token != null) {
+            identity?.ensure(this)
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        val (response, bytes) = http.newCall(reqBuilder.build()).readBytes()
+        if (!response.isSuccessful) throw ConclaveApiException(response.code, response.message.ifBlank { "HTTP ${response.code}" }, "")
+        return bytes
+    }
+
     private fun errorMessage(text: String): String? = try {
         val el = json.parseToJsonElement(text)
         ((el as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull

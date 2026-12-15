@@ -503,7 +503,7 @@ data class SendResult(val queued: Boolean = false, val messageId: String? = null
 data class CommandResult(val ok: Boolean = true, val output: String? = null)
 
 @Serializable
-data class DiffResult(val diff: String = "", val files: List<String> = emptyList())
+data class DiffResult(val diff: String = "", val files: List<String> = emptyList(), val offline: Boolean = false)
 
 @Serializable
 data class ExportResult(val content: String = "", val filename: String = "")

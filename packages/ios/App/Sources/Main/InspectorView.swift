@@ -17,7 +17,8 @@ struct InspectorView: View {
             Rectangle().fill(Tone.rule).frame(height: 1)
             switch tab {
             case "tasks": TasksPane(sessionId: sessionId, hub: hub)
-            case "files": FilesPane(sessionId: sessionId, client: hub.client)
+            // the transcript's length is the refresh: a new file in the chat lists at once (web FilesTab)
+            case "files": FilesPane(sessionId: sessionId, client: hub.client, tick: hub.chat(sessionId).transcript.messages.count)
             default: DetailsPane(sessionId: sessionId, hub: hub, openPage: openPage)
             }
         }
@@ -33,9 +34,12 @@ struct InspectorView: View {
 struct FilesPane: View {
     let sessionId: String
     let client: ConclaveClient
+    var tick = 0
     @State private var files: [SessionFile]?
     @State private var error: String?
     @State private var viewer = MediaPresenter()
+    /// The group filter (web FilesTab): All, or one group.
+    @State private var only: String?
 
     var body: some View {
         ScrollView {
@@ -45,10 +49,29 @@ struct FilesPane: View {
                         Text("Files shared in this chat, pictures from tools and what you attach show up here.")
                             .font(.sans(12.5)).foregroundStyle(Tone.fg3).padding(.top, 8)
                     }
-                    ForEach(FileWords.groups(files), id: \.title) { g in
+                    let groups = FileWords.groups(files)
+                    if groups.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(["All"] + groups.map(\.title), id: \.self) { t in
+                                    let on = (only ?? "All") == t
+                                    Button { only = t == "All" ? nil : t } label: {
+                                        Text(t).font(.sans(12.5)).foregroundStyle(on ? Tone.fg : Tone.fg3)
+                                            .padding(.horizontal, 10).frame(height: 28)
+                                            .background(Capsule().fill(on ? Tone.raise : Color.clear))
+                                            .overlay(Capsule().stroke(Tone.rule2, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(on ? .isSelected : [])
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("files-filter")
+                    }
+                    ForEach(groups.filter { only == nil || $0.title == only }, id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(g.title).font(.sans(12, .medium)).foregroundStyle(Tone.fg3)
-                            let pics = g.files.filter { FileWords.isPicture($0.mediaType) }
+                            let pics = g.files.filter(Self.tile)
                             if !pics.isEmpty {
                                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                                     ForEach(pics) { f in
@@ -57,7 +80,7 @@ struct FilesPane: View {
                                     }
                                 }
                             }
-                            ForEach(g.files.filter { !FileWords.isPicture($0.mediaType) }) { f in FileRow(file: f, media: media(f), client: client) }
+                            ForEach(g.files.filter { !Self.tile($0) }) { f in FileRow(file: f, media: media(f), client: client) }
                         }
                     }
                 } else if let error {
@@ -69,7 +92,7 @@ struct FilesPane: View {
             .padding(14)
         }
         .mediaViewer(viewer, client: client)
-        .task(id: sessionId) { await load() }
+        .task(id: "\(sessionId)-\(tick)") { await load() }
         .refreshable { await load() }
         .accessibilityIdentifier("files-pane")
     }
@@ -86,6 +109,8 @@ struct FilesPane: View {
             self.error = error.localizedDescription
         }
     }
+
+    private static func tile(_ f: SessionFile) -> Bool { FileWords.isTile(f.mediaType) }
 
     /// Where a file's bytes are: a tool's file route, else its block (and part) of the transcript.
     private func media(_ f: SessionFile) -> MediaBlock { Self.media(f, sessionId) }

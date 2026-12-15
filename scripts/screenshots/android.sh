@@ -336,6 +336,13 @@ for t in light dark; do
   sleep 1
   shot "design-$t.png"
   adb shell input keyevent KEYCODE_BACK && adb shell input keyevent KEYCODE_BACK && sleep 1
+  # the session panel (title, then Details in the sheet): its cards, then the Files tab
+  open_link "conclave://session/$fix" && sleep 2
+  if await_text "Fix login redirect" 15 tap && await_text Details 10 tap && await_text Environment 20; then
+    sleep 2 && shot "session-panel-$t.png"
+    await_text Files 10 tap && sleep 3 && shot "session-files-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  fi
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do
@@ -403,6 +410,10 @@ done
 
 # Home with nothing waiting: the question answered and the push denied on the hub
 resolve_waiting || true
+# the repo session's pull request with a failed check (on the fake GitHub), so its row offers Fix failing checks
+repo=$(field sessions.repo)
+curl -fsS -X POST -H 'content-type: application/json' -d '{"sha":"*","runs":[{"name":"test","status":"completed","conclusion":"failure","log":"expected 30, got 15"}]}' "$(field github)/__fake/checks" >/dev/null || true
+curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions/$repo/repo?refresh=1" >/dev/null || true
 for t in light dark; do
   theme "$t"
   adb shell am force-stop "$pkg"
@@ -414,6 +425,7 @@ for t in light dark; do
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
   await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
   await_text Chat 10 tap || true
+  if [ -n "$repo" ]; then open_link "conclave://session/$repo" && await_text "Fix failing checks" 20 && sleep 2 && shot "repo-fix-checks-$t.png" || true; fi
 done
 theme light
 ls -l "$out"

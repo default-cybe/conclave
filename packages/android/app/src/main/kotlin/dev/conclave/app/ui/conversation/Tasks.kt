@@ -92,6 +92,7 @@ import dev.conclave.client.logic.Tasks
 import dev.conclave.client.logic.Transcript
 import dev.conclave.client.logic.TranscriptReducer
 import dev.conclave.client.logic.WorkflowWords
+import dev.conclave.client.model.Ask
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Message
 import dev.conclave.client.model.Session
@@ -706,7 +707,7 @@ fun SubagentDetail(use: ToolUseBlock, result: ToolResultBlock?, child: Session?,
 
 /** Pause or Resume: paused work waits, kept across hub restarts, until Resume. A failed call shows nothing; the next event tells the state. */
 @Composable
-private fun PauseResume(paused: Boolean, pause: suspend (dev.conclave.client.ConclaveClient) -> Unit, resume: suspend (dev.conclave.client.ConclaveClient) -> Unit) {
+internal fun PauseResume(paused: Boolean, pause: suspend (dev.conclave.client.ConclaveClient) -> Unit, resume: suspend (dev.conclave.client.ConclaveClient) -> Unit) {
     val hub = LocalAppContainer.current.hub
     val scope = rememberCoroutineScope()
     TextButton(onClick = {
@@ -720,12 +721,15 @@ private fun PauseResume(paused: Boolean, pause: suspend (dev.conclave.client.Con
 
 /**
  * "2 running tasks" above the composer while the session's workflows or
- * subagents work; a tap opens them in a sheet. Nothing when none runs.
+ * subagents work; a tap opens them in a sheet. Nothing when none runs. A
+ * task with an approval or a question open (its own or one under it) makes
+ * it "1 running task, waiting on you" in amber ([asks], Tasks.waiting).
  */
 @Composable
-fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<String, ToolResultBlock>, modifier: Modifier = Modifier) {
+fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<String, ToolResultBlock>, modifier: Modifier = Modifier, asks: List<Ask> = emptyList()) {
     val c = Conclave.colors
     var open by remember { mutableStateOf(false) }
+    val waiting = tasks.any { Tasks.waiting(it, asks) }
     // nothing runs any more: the sheet goes with the line
     LaunchedEffect(tasks.isEmpty()) { if (tasks.isEmpty()) open = false }
     if (tasks.isEmpty()) return
@@ -735,7 +739,7 @@ fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<S
             .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClickLabel = "Show the running tasks") { open = true }
-            .semantics { stateDescription = Tasks.pill(tasks.size) }
+            .semantics { stateDescription = Tasks.pill(tasks.size) + if (waiting) ", waiting on you" else "" }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -746,9 +750,16 @@ fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<S
                 is RunningTask.Agent -> Tasks.agentOf(it.use, results[it.use.id], it.child)
             }
         }
-        Pet(state = petState(busiestKind(kinds)), size = 24.dp)
+        Pet(state = if (waiting) PetState.WAITING else petState(busiestKind(kinds)), size = 24.dp)
         Spacer(Modifier.width(8.dp))
-        Text(Tasks.pill(tasks.size), style = ConclaveType.meta, color = c.fg2)
+        Text(
+            buildAnnotatedString {
+                append(Tasks.pill(tasks.size))
+                if (waiting) withStyle(SpanStyle(color = c.warn)) { append(", waiting on you") }
+            },
+            style = ConclaveType.meta,
+            color = c.fg2,
+        )
         Spacer(Modifier.width(2.dp))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(14.dp), tint = c.fg4)
     }
@@ -766,7 +777,7 @@ fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<S
                         if (i > 0) HorizontalDivider(thickness = 1.dp, color = c.rule)
                         androidx.compose.runtime.key(t.key) {
                             when (t) {
-                                is RunningTask.Flow -> FlowItem(t, results[t.use?.id], still = t.key !in liveKeys, onLeave = { open = false })
+                                is RunningTask.Flow -> FlowItem(t, results[t.use?.id], still = t.key !in liveKeys, waiting = Tasks.waiting(t, asks), onLeave = { open = false })
                                 is RunningTask.Agent -> AgentItem(t, results[t.use.id], work.progress[t.use.id], still = t.key !in liveKeys, onLeave = { open = false })
                             }
                         }
@@ -779,7 +790,7 @@ fun RunningTasksLine(tasks: List<RunningTask>, work: SessionWork, results: Map<S
 
 /** A running workflow in the sheet: its name, where it is and "3 of 6 agents running"; a tap shows its phases and agents. */
 @Composable
-private fun FlowItem(t: RunningTask.Flow, result: ToolResultBlock?, still: Boolean, onLeave: () -> Unit) {
+private fun FlowItem(t: RunningTask.Flow, result: ToolResultBlock?, still: Boolean, waiting: Boolean, onLeave: () -> Unit) {
     var open by rememberSaveable(t.key) { mutableStateOf(false) }
     val name = t.use?.let { WorkflowWords.workflowName(it.input) } ?: t.run.name.ifBlank { "workflow" }
     val clock by rememberNow(1_000)
@@ -790,8 +801,9 @@ private fun FlowItem(t: RunningTask.Flow, result: ToolResultBlock?, still: Boole
         WorkflowDetail(name, t.run, result, callLive = true, onLeave = onLeave)
         return
     }
-    val where = listOfNotNull(WorkflowWords.phaseLine(t.run), WorkflowWords.agentsRunning(t.run)).joinToString(". ")
-    ItemHead(TaskKind.WORKFLOW, "workflow", name, where, null, time, open = false, still = still) { open = true }
+    // an agent of the run asks: "Waiting on you." before where it is
+    val where = listOfNotNull("Waiting on you.".takeIf { waiting }, listOfNotNull(WorkflowWords.phaseLine(t.run), WorkflowWords.agentsRunning(t.run)).joinToString(". ").ifEmpty { null }).joinToString(" ")
+    ItemHead(TaskKind.WORKFLOW, "workflow", name, where, null, time, open = false, warn = waiting, still = still) { open = true }
 }
 
 /** A running subagent in the sheet: what it was asked, its agent and what it is doing now; a tap shows the rest. */

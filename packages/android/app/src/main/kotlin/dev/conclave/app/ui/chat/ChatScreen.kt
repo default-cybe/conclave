@@ -256,6 +256,8 @@ fun ChatScreen(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var checkpoints by remember { mutableStateOf(false) }
+    // the session panel: Details and Files (web ContextPanel)
+    var details by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var pickingLane by remember { mutableStateOf(false) }
     var modeSetup by remember { mutableStateOf(false) }
@@ -377,9 +379,19 @@ fun ChatScreen(
         bottomBar = {
             // over the keyboard; the composer's own bar padding gives way to it
             Column(Modifier.imePadding()) {
-                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction) }
+                // the agent is busy while it runs: the failed checks would wait behind its turn
+                val fix = repoLive?.takeIf { RepoWords.canFixChecks(it) && !running }?.let { { repoVm.fixChecks(); Unit } }
+                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction, onFix = fix) }
+                TodoStrip(live.todos)
                 session?.let { s -> LocationBanner(s, locVm, devices, onPickDevice = { pickDevice = true }) }
-                RunningTasksLine(tasks, work, live.toolResults)
+                RunningTasksLine(tasks, work, live.toolResults, asks = live.approvals + live.questions)
+                // the session's browser on the hub, live: Watch and Take over (web BrowserLive)
+                // and a Code session's Preview switch on the same row; a picked element goes into the box
+                session?.let {
+                    BrowserLiveLine(it.id, live.messages, live.runningTools, preview = Start.modeOf(it) == StartMode.CODE) { pick ->
+                        vm.draft.value = listOf(vm.draft.value.trimEnd(), pick).filter(String::isNotEmpty).joinToString("\n\n")
+                    }
+                }
                 RetryProvider(session, live.messages, models)
                 val s = session
                 val info = hub.modelInfo(s?.model)
@@ -631,6 +643,7 @@ fun ChatScreen(
                 if (running) add(SheetAction("Stop", onClick = then { vm.stop() }))
                 // delegated work (docs/DESIGN.md 43): a normal session of its kind from now on
                 if (Delegated.isDelegated(s)) add(SheetAction(Delegated.MOVE, onClick = then { vm.moveToMainList() }))
+                add(SheetAction("Details", onClick = then { details = true }))
                 add(SheetAction("Rename", onClick = then { renaming = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
                 if (!running) add(SheetAction("Compact", onClick = then { vm.runCommand("/compact") }))
@@ -649,6 +662,7 @@ fun ChatScreen(
                 val r = repoLive
                 if (s.repo != null && r != null) {
                     val can = RepoWords.actions(r)
+                    if (RepoWords.canFixChecks(r) && !running) add(SheetAction("Fix failing checks", onClick = then { repoVm.fixChecks() }))
                     if (can.push) add(SheetAction("Push", onClick = then { repoAction(RepoAction.PUSH) }))
                     if (can.openPr) add(SheetAction("Open pull request", onClick = then { repoAction(RepoAction.OPEN_PR) }))
                     val prUrl = r.pr?.url
@@ -678,6 +692,26 @@ fun ChatScreen(
                 if (!s.isChat) add(SheetAction("Move to hub (copy folder)", onClick = then { vm.moveToHub() }))
                 add(SheetAction("Delete", danger = true, onClick = then { deleting = true }))
             },
+        )
+    }
+
+    if (details && s != null) {
+        dev.conclave.app.ui.conversation.SessionPanelSheet(
+            s,
+            messages = live.messages,
+            todos = live.todos,
+            tasks = tasks,
+            runs = runs,
+            results = live.toolResults,
+            info = hub.modelInfo(s.model),
+            devices = devices,
+            toasts = snackbar,
+            onRewound = { rewound ->
+                details = false
+                // the hub cut the history: read it all again, not only what came after the old end
+                vm.rewound(rewound)
+            },
+            onDismiss = { details = false },
         )
     }
 

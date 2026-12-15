@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Android session panel matches the web: Details in the session sheet opens Details and Files tabs, with cards by the session's kind (Context, Environment, Plan, Changes with checkpoints, Background tasks, Memory used). Files lists every file of the conversation grouped Generated, Screenshots and Uploaded, pictures and videos as a grid. The plan shows as a strip above the composer, the running tasks line says ", waiting on you" in amber, and "Fix failing checks" sends a pull request's failed checks to the agent.
+
 ## [0.4.137] - 2026-12-15
 
 ### Added
