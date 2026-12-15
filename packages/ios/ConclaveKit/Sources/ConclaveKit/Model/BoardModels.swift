@@ -228,6 +228,10 @@ public struct WorkflowRun: Sendable, Hashable, Codable, Identifiable {
     public var createdAt: Int64 = 0
     public var startedAt: Int64?
     public var finishedAt: Int64?
+    /// The Workflow call that started it, when a session's agent did.
+    public var toolUseId: String?
+    /// The run a nested workflow() runs under.
+    public var parentRunId: String?
 
     public init(id: String, name: String = "", status: WorkflowRunStatus = .queued, sessionId: String? = nil, phases: [WorkflowPhase] = [],
                 phaseIndex: Int = -1, inputTokens: Int64 = 0, outputTokens: Int64 = 0, costUsd: Double = 0, counts: WorkflowCounts = WorkflowCounts(),
@@ -269,6 +273,8 @@ public struct WorkflowRun: Sendable, Hashable, Codable, Identifiable {
         createdAt = try c.or(.createdAt, 0)
         startedAt = try c.opt(.startedAt)
         finishedAt = try c.opt(.finishedAt)
+        toolUseId = try c.opt(.toolUseId)
+        parentRunId = try c.opt(.parentRunId)
     }
 }
 

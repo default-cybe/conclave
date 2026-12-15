@@ -61,7 +61,17 @@ struct Pet: View {
         }
         for x in [11.0, 17.0] {
             let c = CGPoint(x: x + look.x, y: 12.6 + look.y)
-            if pose == .done || pose == .parked || blink {
+            if pose == .parked {
+                // shut asleep
+                var p = Path()
+                p.move(to: CGPoint(x: x - 1.4, y: 12.6)); p.addQuadCurve(to: CGPoint(x: x + 1.4, y: 12.6), control: CGPoint(x: x, y: 13.8))
+                g.stroke(p, with: .color(Tone.fg2), style: Self.round(1.25))
+            } else if pose == .done {
+                // ^^
+                var p = Path()
+                p.move(to: CGPoint(x: x - 1.4, y: 13.3)); p.addLine(to: CGPoint(x: x, y: 11.8)); p.addLine(to: CGPoint(x: x + 1.4, y: 13.3))
+                g.stroke(p, with: .color(Tone.fg2), style: Self.round(1.25))
+            } else if blink {
                 g.stroke(Self.line(c.x - 1.3, c.y, c.x + 1.3, c.y), with: .color(Tone.fg2), style: Self.round(1.25))
             } else {
                 g.fill(Path(ellipseIn: CGRect(x: c.x - 1.45, y: c.y - 1.45, width: 2.9, height: 2.9)), with: .color(Tone.fg2))
@@ -108,6 +118,10 @@ struct Pet: View {
             for x in [11.0, 17.0] {
                 g.stroke(Path(ellipseIn: CGRect(x: x - 2.5, y: 10.1, width: 5, height: 5)), with: ink, style: Self.round(1.1))
             }
+            // the glasses' bridge
+            var bridge = Path()
+            bridge.move(to: CGPoint(x: 13.5, y: 12.6)); bridge.addQuadCurve(to: CGPoint(x: 14.5, y: 12.6), control: CGPoint(x: 14, y: 12))
+            g.stroke(bridge, with: ink, style: Self.round(1.1))
         case .waiting:
             var arm = Path()
             arm.move(to: CGPoint(x: 23.3, y: 14.6))

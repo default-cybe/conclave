@@ -102,20 +102,22 @@ struct ChatView: View {
         }
         .mediaViewer(media, client: chat.client)
         .onAppear { [chat] in
-            media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) }
-            // Jump to message: the message whose picture (or its tool's result) it is
-            media.source = { m in
-                chat.transcript.messages.first { msg in
-                    Gallery.pictures([msg], toolResults: chat.transcript.toolResults).contains(m)
-                }?.id
+            // one ordered gallery of the chat's pictures and the files the viewer shows, with names and sizes
+            media.gallery = {
+                Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults) {
+                    MediaBytes.fileURL(session: chat.sessionId, toolUseId: $0, image: $1)
+                }.map(\.media)
             }
-            media.jump = { id in chat.focus = id }
-        }
-        // a jump from the viewer brings its message into view
-        .onChange(of: chat.focus) { _, id in
-            guard let id else { return }
-            chat.focus = nil
-            withAnimation { position.scrollTo(id: id, anchor: .center) }
+            media.info = { m in
+                let file = { (id: String, image: Int?) in MediaBytes.fileURL(session: chat.sessionId, toolUseId: id, image: image) }
+                let items = Gallery.items(chat.transcript.messages, toolResults: chat.transcript.toolResults, fileURL: file)
+                // Jump to message: the message whose picture or file (or its tool's result) it is; the
+                // chat.focus handler below brings it into view
+                let source = chat.transcript.messages.first { msg in
+                    Gallery.items([msg], toolResults: chat.transcript.toolResults, fileURL: file).contains { $0.media == m }
+                }?.id
+                return MediaInfo(size: items.first { $0.media == m }?.size, jump: source.map { id in { chat.focus = id } })
+            }
         }
         .background { copyCodeKey }
         .scrollPosition($position)
@@ -161,6 +163,12 @@ struct ChatView: View {
         }
         // a sent message scrolls into view
         .onChange(of: chat.outgoing != nil) { _, now in if now { withAnimation { position.scrollTo(edge: .bottom) } } }
+        // the Files pane's Jump to message, while this chat is open (web FilesTab revealInTranscript)
+        .onChange(of: chat.focus) { _, id in
+            guard let id, chat.loaded else { return }
+            chat.focus = nil
+            Task { await reveal(id, animated: true) }
+        }
         .overlay {
             if !chat.loaded { ProgressView() } else if let e = chat.error, t.messages.isEmpty {
                 ContentUnavailableView("Could not load this chat", systemImage: "exclamationmark.triangle", description: Text(e))
@@ -206,10 +214,7 @@ struct ChatView: View {
             // a search hit: page back to its message, then bring it into view
             if let id = chat.focus {
                 chat.focus = nil
-                if await chat.loadUntil(id) {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    position.scrollTo(id: id, anchor: .center)
-                }
+                await reveal(id, animated: false)
             } else if Self.pinned {
                 // the first bottom offset uses the lazy rows' estimates, and the strips over the box
                 // (tasks, comments) arrive later: it ran past the end and left blank space above the
@@ -361,6 +366,7 @@ struct ChatView: View {
         f.index = FanOut.index(t.messages)
         f.children = Dictionary(children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         f.parentLive = busy
+        f.runs = runs
         if let opened { f.open = { opened($0) } }
         f.show = { id in withAnimation { position.scrollTo(id: id, anchor: .center) } }
         return f
@@ -425,6 +431,19 @@ struct ChatView: View {
         }
         .keyboardShortcut("c", modifiers: [.command, .shift])
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    /// Pages back to message `id`, then scrolls to the row that draws it: a tool file's message draws
+    /// nothing, so its call's work group or card (Work.anchor). Says so when it is not found.
+    private func reveal(_ id: String, animated: Bool) async {
+        let held = await chat.loadUntil(id)
+        let msgs = chat.transcript.messages
+        guard held, let row = Work.anchor(id, messages: msgs, layout: Work.layout(msgs, hide: FanOut.index(msgs).folded)) else {
+            chat.notice = "Could not find that message in this chat."
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        if animated { withAnimation { position.scrollTo(id: row, anchor: .center) } } else { position.scrollTo(id: row, anchor: .center) }
     }
 
     private func older() async {
@@ -561,8 +580,19 @@ private struct MessageView: View {
         // a watch call is its line and card (web WatchLine)
         case .toolUse(let u) where WatchCards.isTool(u.name):
             WatchLine(use: u, result: transcript.toolResults[u.id], transcript: transcript, busy: fan.parentLive, client: client)
+        // memory calls are their own line: what it found, saved or retired (web Reply.tsx)
+        case .toolUse(let u) where MemoryRows.isTool(u.name):
+            if let row = MemoryRows.row(u, transcript.toolResults[u.id], live: transcript.runningTools.contains(u.id) || fan.parentLive, messages: transcript.messages, results: transcript.toolResults) {
+                MemoryLine(row: row, client: client)
+            }
+        // a Workflow call follows its run (web WorkflowRow)
+        case .toolUse(let u) where u.name == "Workflow":
+            WorkflowLine(use: u, result: transcript.toolResults[u.id], runs: fan.runs, since: transcript.toolStarted[u.id])
+        case .toolUse(let u) where u.name == "GenerateImage":
+            GeneratedLine(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), session: message.sessionId, client: client, grid: thumbs)
         case .toolUse(let u):
-            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolProgress[u.id], client: client, cwd: cwd)
+            ToolFold(use: u, result: transcript.toolResults[u.id], running: transcript.runningTools.contains(u.id), progress: transcript.toolOutput[u.id] ?? transcript.toolProgress[u.id],
+                     since: transcript.toolStarted[u.id], waiting: transcript.approvals.contains { $0.toolUseId == u.id }, client: client, cwd: cwd)
             if thumbs {
                 pictures([u])
                 fileCards([u])
@@ -576,7 +606,9 @@ private struct MessageView: View {
     /// The calls' pictures as one row of thumbnails, outside the fold (web ToolImages).
     private func pictures(_ calls: [ToolUseBlock]) -> some View {
         let session = message.sessionId
-        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures) {
+        // a picture GenerateImage made in this reply is in its grid: sharing it adds no thumbnail
+        let made = GeneratedImages.madeInReply(transcript.messages, message: message, transcript.toolResults)
+        let row = ToolPictures.row(calls, results: transcript.toolResults, tools: toolPictures, made: made) {
             MediaBytes.fileURL(session: session, toolUseId: $0, image: nil)
         }
         return ToolThumbRow(thumbs: row, client: client)
@@ -612,10 +644,14 @@ private struct MessageView: View {
     private func group(_ steps: [Work.Step]) -> some View {
         let calls = Work.calls(steps)
         let running = calls.last { transcript.runningTools.contains($0.id) }
-        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count
-        let state = running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (failed > 0 ? ", \(failed) failed" : "")
+        let waiting = calls.contains { c in transcript.approvals.contains { $0.toolUseId == c.id } }
+        let denied = calls.filter { transcript.toolResults[$0.id].map(ToolRowWords.isDenied) == true }.count
+        let failed = calls.filter { transcript.toolResults[$0.id]?.isError == true }.count - denied
+        let trouble = ToolRowWords.troubleWords(failed: failed, denied: denied)
+        let state = waiting ? ", waiting on you" : running.map { ", " + SessionLive.step($0).0.lowercased() } ?? (trouble.isEmpty ? "" : ", " + trouble)
         let title = Work.summary(steps) + state
-        let fold = Fold(title: title, note: running.flatMap { transcript.toolProgress[$0.id] }, tone: failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
+        let fold = Fold(title: title, note: running.flatMap { transcript.toolOutput[$0.id].map { ToolRowWords.tail($0) } ?? transcript.toolProgress[$0.id] },
+                        tone: waiting ? Tone.warn : failed > 0 && running == nil ? Tone.fault : Tone.fg3) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, s in
                     switch s {
@@ -629,6 +665,8 @@ private struct MessageView: View {
         .accessibilityIdentifier("work-group")
         return VStack(alignment: .leading, spacing: 8) {
             fold
+            // generated pictures show under a closed group too (web FileCards ImageGrid)
+            GeneratedGrid(pictures: ToolPictures.generated(calls, results: transcript.toolResults), session: message.sessionId, client: client)
             pictures(calls)
             fileCards(calls)
         }
@@ -766,6 +804,8 @@ struct Fold<Content: View>: View {
     let title: String
     var note: String? = nil
     var tone: Color = Tone.fg3
+    /// The word at the right: the running time, "+3 −1", "exit 2" (web ToolRow result).
+    var end: ToolRowWords.End? = nil
     @ViewBuilder let content: () -> Content
     @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -779,6 +819,7 @@ struct Fold<Content: View>: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(title).font(.sans(size)).lineLimit(1)
+                    if let end { EndWord(end: end).font(.sans(size)) }
                     Image(systemName: "chevron.right")
                         .font(.system(size: size * 0.7, weight: .semibold))
                         .foregroundStyle(Tone.fg4)
@@ -792,7 +833,8 @@ struct Fold<Content: View>: View {
             .accessibilityValue(open ? "Open" : "Closed")
             .accessibilityIdentifier("fold")
             if let note, !open {
-                Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                // a command's live output: its last 8 lines (web Terminal tail)
+                Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(8)
             }
             if open {
                 content()
@@ -818,14 +860,20 @@ struct DiffView: View {
     @State private var commenting: Int?
     @State private var draft = ""
     @Environment(ChatModel.self) private var chat: ChatModel?
+    /// The file whose language colours the lines: the path, else the diff's "+++ b/..." line.
+    private var lang: String? {
+        path ?? lines.first { $0.kind == .meta && $0.text.hasPrefix("+++ ") }.map { String($0.text.dropFirst(4)) }
+    }
 
     var body: some View {
         let shown = all ? lines : Array(lines.prefix(200))
+        // once per render, not once per row: each row read them all again (quadratic)
+        let numbers = ToolRowWords.lineNumbers(lines)
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal) {
                 // the tint spans the box: every row as wide as the widest, and at least the box
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l) }
+                    ForEach(Array(shown.enumerated()), id: \.offset) { i, l in commentable(i, l, numbers.indices.contains(i) ? numbers[i] : nil) }
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.vertical, 6)
@@ -848,15 +896,15 @@ struct DiffView: View {
     }
 
     /// A body line gets a menu with "Comment on this line" when the diff belongs to a chat's file.
-    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine) -> some View {
+    @ViewBuilder private func commentable(_ i: Int, _ l: DiffLine, _ no: Int?) -> some View {
         if let path, chat != nil, l.kind == .add || l.kind == .del || l.kind == .context {
-            row(l).contextMenu {
+            row(l, no).contextMenu {
                 Button("Comment on this line", systemImage: "text.bubble") { draft = ""; commenting = i }
             }
             .accessibilityAction(named: "Comment on this line") { draft = ""; commenting = i }
             .accessibilityHint(path)
         } else {
-            row(l)
+            row(l, no)
         }
     }
 
@@ -867,19 +915,41 @@ struct DiffView: View {
         if let c = LineComments.on(path: path, line: lines[i], number: n[i], text: draft) { chat.addComment(c) }
     }
 
-    private func row(_ l: DiffLine) -> some View {
+    private func row(_ l: DiffLine, _ number: Int?) -> some View {
         let sign: Color? = l.kind == .add ? Tone.ok : l.kind == .del ? Tone.fault : nil
         let fg = l.kind == .hunk || l.kind == .meta ? Tone.fg3 : Tone.fg
         var text = AttributedString(l.text.isEmpty ? " " : l.text)
         if let sign, let first = text.characters.indices.first {
             text[first..<text.characters.index(after: first)].foregroundColor = sign
         }
-        return Text(text)
+        // syntax colours on the code after the sign, as the web's highlight.js (Code.tsx Diff)
+        if l.kind == .add || l.kind == .del || l.kind == .context, l.text.count > 1 {
+            let chars = text.characters
+            for s in Syntax.spans(String(l.text.dropFirst()), path: lang) {
+                let a = chars.index(chars.startIndex, offsetBy: s.start + 1), b = chars.index(chars.startIndex, offsetBy: s.end + 1)
+                text[a..<b].foregroundColor = Self.synColor(s.tok)
+            }
+        }
+        // the line's number in fg-3, as the web's diff (Code.tsx lineNo)
+        let no = number.map(String.init) ?? ""
+        var num = AttributedString(no.padding(toLength: max(no.count, 4), withPad: " ", startingAt: 0) + " ")
+        num.foregroundColor = Tone.fg3
+        return Text(num + text)
             .font(.mono(12.5))
             .foregroundStyle(fg)
             .padding(.horizontal, 10)
             .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
             .background(sign?.opacity(0.11) ?? Color.clear)
+    }
+
+    private static func synColor(_ t: Syntax.Tok) -> Color {
+        switch t {
+        case .keyword: Tone.synKeyword
+        case .string: Tone.synString
+        case .number: Tone.synNumber
+        case .type: Tone.synType
+        case .comment: Tone.fg3
+        }
     }
 }
 
@@ -887,17 +957,51 @@ private struct ToolFold: View {
     let use: ToolUseBlock
     let result: ToolResultBlock?
     let running: Bool
-    /// The running tool's latest line (tool.progress).
+    /// The running tool's output so far (tool.progress).
     let progress: String?
+    /// When it started here, for its running time.
+    var since: Int64?
+    /// An approval for it waits on you.
+    var waiting = false
     let client: ConclaveClient
     var cwd: String?
 
     var body: some View {
-        let failed = result?.isError == true
-        Fold(title: ToolSummary.of(use.name, use.input, cwd: cwd) + (failed ? ", failed" : running ? ", running" : ""), note: running ? progress : nil, tone: failed ? Tone.fault : Tone.fg3) {
+        let status = ToolRowWords.status(result, running: running, waiting: waiting)
+        let diff = Diffs.isEditTool(use.name) ? Diffs.forTool(use, result) : nil
+        let artifact = use.name == "artifacts" ? ToolRowWords.artifact(use.input) : nil
+        let title = artifact?.label ?? ToolSummary.of(use.name, use.input, cwd: cwd)
+        let tone = status == .failed ? Tone.fault : status == .waiting ? Tone.warn : Tone.fg3
+        let links = use.name == "WebSearch" ? ToolRowWords.webResults(result) : []
+        let bash = use.name == "Bash"
+        Fold(title: title, note: running && bash ? progress.map { ToolRowWords.tail($0) } : running ? progress : nil, tone: tone,
+             end: ToolRowWords.end(use, result, status: status, since: since, diff: diff)) {
             VStack(alignment: .leading, spacing: 8) {
                 // the web's ToolFold: a command, a path or a pattern as itself; other tools as JSON
-                if let cmd = use.input["command"]?.string {
+                if let artifact {
+                    if let code = artifact.code { CodeBlockView(language: artifact.lang, text: code) }
+                } else if !links.isEmpty {
+                    // the search's results, each a link (web ToolRow sources)
+                    ForEach(Array(links.enumerated()), id: \.offset) { i, r in
+                        Link(destination: r.url) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(i + 1)").font(.sans(12)).foregroundStyle(Tone.fg3).frame(width: 16, alignment: .trailing)
+                                Text(r.title).font(.sans(13)).foregroundStyle(Tone.fg).lineLimit(1)
+                                Text(ReplySources.host(r.url.absoluteString)).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("web-results")
+                } else if bash, let cmd = use.input["command"]?.string {
+                    if let d = use.input["description"]?.string, !d.isEmpty {
+                        Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
+                    }
+                    CodeBlockView(language: "bash", text: cmd)
+                    // live output in the open terminal until the result replaces it
+                    if let out = ToolRowWords.terminalOutput(result, running: running, progress: progress) {
+                        TerminalView(output: out, fault: status == .failed, exitCode: ToolRowWords.exitCode(result))
+                    }
+                } else if let cmd = use.input["command"]?.string {
                     if let d = use.input["description"]?.string, !d.isEmpty {
                         Text(d).font(.sans(13)).foregroundStyle(Tone.fg3)
                     }
@@ -913,7 +1017,7 @@ private struct ToolFold: View {
                 } else if let json = use.input.pretty {
                     CodeBlockView(language: use.name, text: json)
                 }
-                if let result, !result.text.isEmpty {
+                if let result, !result.text.isEmpty, !bash, artifact == nil, links.isEmpty {
                     CodeBlockView(language: "result", text: String(result.text.prefix(20_000)))
                 }
             }

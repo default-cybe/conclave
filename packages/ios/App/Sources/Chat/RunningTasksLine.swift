@@ -53,7 +53,8 @@ struct TodoStrip: View {
 }
 
 /// "2 running tasks" above the composer while a subagent or a workflow works in the session (web
-/// RunningTasks). A tap opens the list: a popover on iPad, a sheet on a phone.
+/// RunningTasks), with the pet doing what most of them do. A tap opens the list: a popover on iPad, a
+/// sheet on a phone. A workflow there opens to its phases, with Pause or Resume and Open run.
 struct RunningTasksLine: View {
     let items: [RunningTasks.Item]
     let hub: HubModel
@@ -70,12 +71,15 @@ struct RunningTasksLine: View {
                 HStack(spacing: 6) {
                     // the pet does what most of the jobs do (web RunningTasks, CHAT-AND-MOTION 1.11)
                     Pet(pose: PetPose.forTasks(items), size: 24).padding(.vertical, -4)
-                    Text(RunningTasks.line(items))
+                    // the count in fg-2, ", waiting on you" in amber (web RunningTasks)
+                    let base = RunningTasks.line(items)
+                    (Text(waiting ? String(base.dropLast(", waiting on you".count)) : base).foregroundStyle(Tone.fg2)
+                        + Text(waiting ? ", waiting on you" : "").foregroundStyle(Tone.warn))
+                        .monospacedDigit()
                     Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
                     Spacer(minLength: 0)
                 }
                 .font(.sans(compact ? 14 : 12.5))
-                .foregroundStyle(waiting ? Tone.warn : Tone.fg2)
                 .frame(minHeight: compact ? 40 : 28)
                 .contentShape(Rectangle())
             }
@@ -119,40 +123,19 @@ struct RunningTasksLine: View {
                 if let started, started > 0 { Ticker(since: started).font(.sans(12)).foregroundStyle(Tone.signal) }
             }
             Text(note(item)).font(.sans(compact ? 14 : 12.5)).foregroundStyle(item.waiting ? Tone.warn : Tone.fg3)
-            // a run's phases, the busy one marked (web RunningTasks WorkflowTask, opened)
-            if case .workflow(let r) = item, !r.phases.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(r.phases.enumerated()), id: \.offset) { i, p in
-                        HStack(spacing: 8) {
-                            Text("\(i + 1)").font(.mono(11)).foregroundStyle(Tone.fg3).frame(width: 18, alignment: .leading)
-                            Text(p.title).foregroundStyle(i < r.phaseIndex ? Tone.fg3 : Tone.fg).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(i < r.phaseIndex ? "done" : i == r.phaseIndex ? "now" : "")
-                                .foregroundStyle(i == r.phaseIndex ? Tone.signal : Tone.fg3)
-                        }
-                        .font(.sans(compact ? 13.5 : 12))
-                    }
-                }
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(Tone.rule).frame(width: 1) }
-                .accessibilityIdentifier("task-phases")
-            }
-            // Pause or Resume and Stop inline, as the web RunningTasks rows
-            HStack(spacing: 8) {
-                switch item {
-                case .subagent(let s):
+            switch item {
+            case .subagent(let s):
+                // Pause or Resume and Stop inline, as the web RunningTasks rows
+                HStack(spacing: 8) {
                     if let open { Button("Open session") { shown = false; open(s.id) }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28)) }
                     if s.status != .waitingReset {
                         control(s.status == .paused ? "Resume" : "Pause", compact) { c in _ = try await (s.status == .paused ? c.resumeSession(s.id) : c.pauseSession(s.id)) }
                     }
                     control("Stop", compact) { c in try await c.abort(s.id) }
-                case .workflow(let r):
-                    Button("Open run") { shown = false; run = r.id }.buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
-                    if r.status == .running || r.status == .paused {
-                        control(r.status == .paused ? "Resume" : "Pause", compact) { c in _ = try await (r.status == .paused ? c.resumeWorkflow(r.id) : c.pauseWorkflow(r.id)) }
-                    }
-                    control("Stop", compact) { c in _ = try await c.stopWorkflow(r.id) }
                 }
+            case .workflow(let r):
+                // its phases, Pause or Resume, Stop and Open run (web RunningTasks WorkflowTask, opened)
+                RunPhases(run: r, client: hub.client, compact: compact) { shown = false; run = r.id }
             }
         }
     }
@@ -181,6 +164,80 @@ struct RunningTasksLine: View {
 }
 
 private struct RunRef: Identifiable { let id: String }
+
+/// A workflow in the task list, opened: its phases ("1 Plan", "3 of 8 done, 2 running"), the current one
+/// in signal, then Pause or Resume, Stop and Open run (web WorkflowTask, WorkflowCard footer). The agents
+/// load when it opens and again as the run moves.
+private struct RunPhases: View {
+    let run: WorkflowRun
+    let client: ConclaveClient
+    let compact: Bool
+    let openRun: () -> Void
+    @State private var open = false
+    @State private var calls: [WorkflowCall] = []
+    /// The status the run had when Pause or Resume was tapped here, and the answer.
+    @State private var local: (was: WorkflowRunStatus, now: WorkflowRunStatus)?
+    @State private var failed: String?
+
+    var body: some View {
+        let status = RunningTasks.status(server: run.status, local: local)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Text(open ? "Hide phases" : "Phases")
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(.sans(compact ? 14 : 12.5)).foregroundStyle(Tone.fg3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("task-phases")
+            if open {
+                let phases = WorkflowWords.cardPhases(run, calls)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(phases.enumerated()), id: \.offset) { i, p in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            (Text(i < run.phases.count ? "\(i + 1)  " : "").foregroundStyle(Tone.fg3)
+                                + Text(p.title).foregroundStyle(p.state == .current ? Tone.signal : p.state == .done ? Tone.fg2 : Tone.fg3))
+                                .font(.sans(compact ? 14 : 13, p.state == .current ? .medium : .regular)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(WorkflowWords.phaseWords(p)).font(.sans(compact ? 13 : 12)).monospacedDigit()
+                                .foregroundStyle(p.failed > 0 ? Tone.fault : Tone.fg3)
+                        }
+                    }
+                    if phases.isEmpty { Text("No phases yet.").font(.sans(compact ? 13 : 12)).foregroundStyle(Tone.fg3) }
+                }
+                .padding(.vertical, 2)
+                .task(id: "\(run.id)|\(run.phaseIndex)|\(run.counts.running)|\(run.counts.done)") {
+                    if let d = try? await client.workflowRun(run.id) { calls = d.calls }
+                }
+            }
+            if let failed { Text(failed).font(.sans(12)).foregroundStyle(Tone.fault) }
+            HStack(spacing: 8) {
+                if status == .running || status == .paused {
+                    Button(status == .paused ? "Resume" : "Pause") { Task { await pauseOrResume(status) } }
+                        .buttonStyle(CVButton(look: .quiet, height: compact ? 44 : 28))
+                        .accessibilityIdentifier(status == .paused ? "task-resume" : "task-pause")
+                }
+                Button("Stop") { Task { _ = try? await client.stopWorkflow(run.id) } }
+                    .buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+                    .accessibilityIdentifier("task-stop")
+                Button("Open run", action: openRun).buttonStyle(CVButton(look: .outline, height: compact ? 44 : 28))
+            }
+        }
+        // each refreshed run: the server's change (maybe from another device) wins over the tap's answer
+        .onChange(of: run.status) { _, s in local = RunningTasks.reconcile(local, server: s) }
+    }
+
+    private func pauseOrResume(_ s: WorkflowRunStatus) async {
+        do {
+            let r = s == .paused ? try await client.resumeWorkflow(run.id) : try await client.pauseWorkflow(run.id)
+            local = (run.status, r.status)
+            failed = nil
+        } catch {
+            failed = error.localizedDescription
+        }
+    }
+}
 
 /// Running time since `since` (ms), ticking each second.
 struct Ticker: View {

@@ -207,7 +207,7 @@ private struct Pill: View {
 }
 
 /// New or edit: the text, tags and kind; Save, and Delete (asked once) for a kept note.
-private struct MemoryEditSheet: View {
+struct MemoryEditSheet: View {
     let entry: MemoryEntry?
     let save: @MainActor (MemoryInput) async -> String?
     let delete: @MainActor () async -> String?

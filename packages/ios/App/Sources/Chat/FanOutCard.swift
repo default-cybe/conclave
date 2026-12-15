@@ -8,6 +8,8 @@ struct FanContext {
     var children: [String: Session] = [:]
     /// The parent works: a line with no result yet still runs.
     var parentLive = false
+    /// The session's workflow runs, for a Workflow call's row.
+    var runs: [WorkflowRun] = []
     var open: ((String) -> Void)?
     /// A notice's "Show": the card's message into view.
     var show: ((String) -> Void)?

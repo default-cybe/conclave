@@ -530,6 +530,7 @@ enum MockHub {
         guard p.count == 5, p[1] == "sessions", p[3] == "files" else { return nil }
         switch p[4] {
         case "t9": return ("application/pdf", Data(pdf.utf8))
+        case "t10": return ("image/svg+xml", Data(svg.utf8))
         case "t8": return ("text/markdown", Data("# Notes\n\nThe iPad keeps the web's column.\n".utf8))
         default: return ("image/png", Data(base64Encoded: png) ?? Data())
         }
@@ -863,6 +864,9 @@ enum MockHub {
         chat.files = [Attachment(mediaType: "image/png", data: png, name: "sidebar-sketch.png")]
     }
 
+    /// The shared SVG: the iPad's reading column in a sidebar and inspector.
+    private static let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" rx="8" fill="#1d1b26"/><rect x="12" y="12" width="64" height="156" rx="4" fill="#3b3550"/><rect x="88" y="12" width="150" height="156" rx="4" fill="#8b6fd6"/><rect x="250" y="12" width="58" height="156" rx="4" fill="#3b3550"/></svg>"##
+
     // a 16x16 purple PNG
     private static let png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHUlEQVR4nGOs2vSAgRTARJLqUQ2jGkY1jGoYQhoAqpACKZMzvwUAAAAASUVORK5CYII="
 
@@ -883,10 +887,14 @@ enum MockHub {
            {"type":"tool_use","id":"t3","name":"Grep","input":{"pattern":"TranscriptReducer","path":"packages/ios"}},
            {"type":"tool_use","id":"t4","name":"Edit","input":{"file_path":"packages/ios/App/Sources/Chat/ChatView.swift","old_string":"ForEach(blocks) { ToolFold($0) }","new_string":"ForEach(pieces) { piece in\\n    row(piece)\\n}"}},
            {"type":"tool_use","id":"t9","name":"ShareFile","input":{"path":"ipad-plan.pdf"}},
+           {"type":"tool_use","id":"t10","name":"ShareFile","input":{"path":"layout.svg"}},
+           {"type":"tool_use","id":"t11","name":"MemorySave","input":{"content":"The iPad keeps the web's reading column."}},
            {"type":"text","text":"\(answer)"}],"usage":{"inputTokens":18000,"outputTokens":1220,"ttftMs":1400,"streamMs":21400}},
          {"id":"m3","sessionId":"s1","seq":3,"role":"user","content":[{"type":"tool_result","toolUseId":"t1","content":"\(longListing)"},{"type":"tool_result","toolUseId":"t2","content":"620 lines"},{"type":"tool_result","toolUseId":"t3","content":"4 files"},
            {"type":"tool_result","toolUseId":"t4","content":"The file was updated.","meta":{"diff":"@@ -266,4 +266,6 @@ struct MessageView\\n         VStack(alignment: .leading, spacing: 10) {\\n-            ForEach(blocks) { ToolFold($0) }\\n+            ForEach(pieces) { piece in\\n+                row(piece)\\n+            }\\n             if actions.row { turnRow }\\n"}},
-           {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}}]},
+           {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}},
+           {"type":"tool_result","toolUseId":"t10","content":"Shared layout.svg","meta":{"file":{"toolUseId":"t10","name":"layout.svg","title":"Column layout","mediaType":"image/svg+xml","size":\(svg.utf8.count)}}},
+           {"type":"tool_result","toolUseId":"t11","content":"Saved.","meta":{"memoryId":"mem1"}}]},
          {"id":"m4","sessionId":"s1","seq":4,"role":"user","content":[{"type":"text","text":"Here is the icon colour."},{"type":"image","mediaType":"image/png","data":"\(png)"}]},
          {"id":"m5","sessionId":"s1","seq":5,"role":"assistant","kind":"notice","content":[{"type":"text","text":"Background task finished: check the icon contrast."}],"meta":{"kind":"agent-result","agentResult":{"type":"subagent","id":"s2","label":"check the icon contrast","agent":"coder","state":"completed"}}},
          {"id":"m6","sessionId":"s1","seq":6,"role":"user","content":[{"type":"text","text":"<system-reminder>\\n<subagent_result session=\\"s2\\" agent=\\"coder\\" state=\\"completed\\" description=\\"check the icon contrast\\">\\nThe purple on dark is **7.1:1**, fine for text. On light it is 4.8:1, so keep it for marks only.\\n</subagent_result>\\n</system-reminder>"}]}

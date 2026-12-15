@@ -249,6 +249,43 @@ public enum WorkflowWords {
         return other.isEmpty ? groups : groups + [PhaseGroup(title: "Other calls", detail: nil, calls: other)]
     }
 
+    /// A phase on the running-tasks card (web words.ts CardPhase).
+    public struct CardPhase: Sendable, Hashable {
+        public enum State: Sendable { case done, current, next }
+        public var title: String
+        public var state: State
+        public var calls: [WorkflowCall]
+        public var done = 0, running = 0, waiting = 0, failed = 0
+    }
+
+    private static func settled(_ c: WorkflowCall) -> Bool { c.state == .done || c.state == .cached || c.state == .skipped }
+
+    /// The run's phases with their top level calls, each done, current or next (web cardPhases).
+    public static func cardPhases(_ run: WorkflowRun, _ calls: [WorkflowCall]) -> [CardPhase] {
+        let seqs = Set(calls.map(\.seq))
+        let top = calls.filter { $0.parentSeq.map { !seqs.contains($0) } ?? true }
+        let live = isLive(run.status)
+        return byPhase(run, top).enumerated().map { i, g in
+            let state: CardPhase.State
+            if i >= run.phases.count { state = live && g.calls.contains { !settled($0) && $0.state != .failed } ? .current : .done }
+            else if i < run.phaseIndex { state = .done }
+            else if i == run.phaseIndex { state = live ? .current : .done }
+            else { state = !live && !g.calls.isEmpty ? .done : .next }
+            return CardPhase(title: g.title, state: state, calls: g.calls,
+                             done: g.calls.filter(settled).count,
+                             running: g.calls.filter { $0.state == .running && $0.waiting == nil }.count,
+                             waiting: g.calls.filter { $0.state == .parked || ($0.state == .running && $0.waiting != nil) }.count,
+                             failed: g.calls.filter { $0.state == .failed }.count)
+        }
+    }
+
+    /// "3 of 8 done, 2 running, 1 failed"; "" for a phase with no calls (web phaseWords).
+    public static func phaseWords(_ p: CardPhase) -> String {
+        guard !p.calls.isEmpty else { return "" }
+        return ["\(p.done) of \(p.calls.count) done", p.running > 0 ? "\(p.running) running" : nil,
+                p.waiting > 0 ? "\(p.waiting) waiting" : nil, p.failed > 0 ? "\(p.failed) failed" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
     /// "3 of 5 done", "not started" for a later phase of a live run, or "no agents".
     public static func phaseProgress(_ g: PhaseGroup, index: Int, run: WorkflowRun) -> String {
         if !g.calls.isEmpty { return "\(g.calls.filter { $0.state == .done || $0.state == .cached }.count) of \(g.calls.count) done" }
