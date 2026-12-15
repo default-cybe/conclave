@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -17,20 +18,20 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -39,19 +40,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.isDarkScheme
 import dev.conclave.client.logic.DiagramKind
 import dev.conclave.client.logic.Diagrams
 import dev.conclave.client.logic.FileCardData
-import dev.conclave.client.logic.FileCards
 import java.io.ByteArrayInputStream
+import java.util.Base64
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,17 +65,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /*
  * Diagrams in chat (client logic/Diagrams.kt, the web's enhanceCode): a closed
  * ```mermaid fence is drawn to SVG by MermaidRenderer, a ```svg fence is its
- * own SVG. Either way the owner only ever sees an image: the SVG as a base64
- * data: <img> in the locked-down inertWebView, as an SVG file card draws
- * (FileCards.svgDocument). An image runs no script and loads nothing, so an
- * SVG fence needs no cleaning even when it holds <script> or foreignObject.
- * A tap opens the full-screen viewer (MediaViewer.kt); Code shows the source.
+ * own SVG (refused when it holds script, handlers or outside references).
+ * Either way the renderer's page turns the SVG into a PNG through an <img> and
+ * a canvas, and the owner only ever sees that bitmap: no WebView in the list,
+ * and the viewer's Save and Share pass on a PNG, never SVG. A tap opens the
+ * full-screen viewer (MediaViewer.kt); Code shows the source.
  */
 
 /**
@@ -90,6 +97,7 @@ internal object MermaidRenderer {
     private const val TAG = "Diagram"
     private const val DRAW_MS = 8_000L
     private const val EVAL_MS = 2_000L
+    private const val PNG_URL = "data:image/png;base64,"
 
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
     // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
@@ -99,18 +107,34 @@ internal object MermaidRenderer {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 </head><body></body></html>"""
 
+    // a drawing comes back as a PNG: the app shows a bitmap, and Save or Share in the viewer pass on no SVG
     private val API = """
 var out = {};
-function draw(id, src, dark) {
+function fail(id, e) { if (e) console.error('mermaid: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; }
+function pic(id, svg) {
+  var i = new Image();
+  i.onload = function () {
+    try {
+      var w = i.naturalWidth || 600, h = i.naturalHeight || 400, s = Math.min(2, 2400 / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+      c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+      out[id] = { svg: svg, png: c.toDataURL('image/png') };
+    } catch (e) { fail(id, e); }
+  };
+  i.onerror = function () { fail(id, 'the picture did not decode'); };
+  i.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+}
+function draw(id, src, dark, isSvg) {
   out[id] = null;
+  if (isSvg) return pic(id, src), true;
   try {
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
       suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral',
       fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif',
       secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'] });
     // why mermaid refused, in logcat (WebChromeClient passes console errors on): a parse error or a page problem
-    mermaid.render('mmd' + id, src).then(function (r) { out[id] = r.svg; }, function (e) { console.error('mermaid: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; });
-  } catch (e) { console.error('mermaid threw: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; }
+    mermaid.render('mmd' + id, src).then(function (r) { pic(id, r.svg); }, function (e) { fail(id, e); });
+  } catch (e) { fail(id, e); }
   return true;
 }
 function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }
@@ -124,18 +148,23 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
     private var ready = false
     private var n = 0
 
-    // main thread only; "" is a source mermaid could not draw. shortcut: kept for the app's life, 64 at most
-    private val cache = object : LinkedHashMap<Pair<String, Boolean>, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Boolean>, String>?) = size > 64
+    // main thread only; an empty array is a fence that could not be drawn. shortcut: kept for the app's life, 64 at most
+    private val cache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 64
     }
 
-    /** A drawn result: the SVG, or "" when it could not be drawn; null when not drawn yet. */
-    fun cached(src: String, dark: Boolean): String? = cache[src to dark]
+    private fun key(src: String, dark: Boolean, kind: DiagramKind) = "$kind:$dark:$src"
 
-    /** The SVG of [src], or null when mermaid could not draw it in time or drew something unsafe. */
-    suspend fun render(context: Context, src: String, dark: Boolean): String? = withContext(Dispatchers.Main) {
+    /** A drawn result: the PNG, or an empty array when it could not be drawn; null when not drawn yet. */
+    fun cached(src: String, dark: Boolean, kind: DiagramKind): ByteArray? = cache[key(src, dark, kind)]
+
+    /** [src] drawn as a PNG, or null when it could not be drawn in time or is unsafe. */
+    suspend fun render(context: Context, src: String, dark: Boolean, kind: DiagramKind): ByteArray? = withContext(Dispatchers.Main) {
         lock.withLock {
-            cache[src to dark]?.let { return@withLock it.ifEmpty { null } }
+            val key = key(src, dark, kind)
+            cache[key]?.let { return@withLock it.takeIf { b -> b.isNotEmpty() } }
+            // an ```svg fence with script, handlers or outside references is not drawn at all
+            val svgIn = if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: run { cache[key] = ByteArray(0); return@withLock null } else null
             val app = context.applicationContext
             val web = try {
                 view ?: page(app).also { view = it; loadStart = SystemClock.elapsedRealtime() }
@@ -154,23 +183,29 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                     return@withLock null
                 }
                 val out = try {
-                    withTimeoutOrNull(DRAW_MS) { draw(web, src, dark) }
+                    withTimeoutOrNull(DRAW_MS) { draw(web, svgIn ?: src, dark, svgIn != null) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "draw failed: $e")
-                    ""
+                    JsonNull
                 }
                 // timed out: the page may be stuck, so the next diagram starts a fresh one
                 if (out == null) {
                     Log.w(TAG, "draw timed out")
                     drop()
+                    return@withLock null
                 }
-                val svg = out?.takeIf { it.isNotEmpty() && Diagrams.safe(it) }
-                if (out != null && svg == null) Log.i(TAG, "mermaid could not draw it (${out.length} chars)")
+                val drawn = out as? JsonObject
+                val svg = drawn?.get("svg")?.jsonPrimitive?.contentOrNull
+                val png = drawn?.get("png")?.jsonPrimitive?.contentOrNull
+                    // mermaid's own SVG is checked too, behind its strict mode
+                    ?.takeIf { svg != null && Diagrams.safe(svg) && it.startsWith(PNG_URL) }
+                    ?.let { runCatching { Base64.getDecoder().decode(it.substring(PNG_URL.length)) }.getOrNull() }
+                if (png == null) Log.i(TAG, "could not draw it") else Log.i(TAG, "drawn: ${png.size} bytes")
                 // a page that was not ready is not the source's fault: only a real answer is kept
-                if (out != null) cache[src to dark] = svg ?: ""
-                svg
+                cache[key] = png ?: ByteArray(0)
+                png
             } finally {
                 (web.parent as? ViewGroup)?.removeView(web)
             }
@@ -210,12 +245,13 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
 
     private fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
 
-    private suspend fun draw(web: WebView, src: String, dark: Boolean): String {
+    /** The page's answer: { svg, png } once drawn, "" when it could not be. */
+    private suspend fun draw(web: WebView, src: String, dark: Boolean, isSvg: Boolean): JsonElement {
         val id = ++n
-        eval(web, "draw($id, ${JsonPrimitive(src)}, $dark)")
+        eval(web, "draw($id, ${JsonPrimitive(src)}, $dark, $isSvg)")
         while (true) {
             val r = eval(web, "take($id)")
-            if (r != "null") return (Json.parseToJsonElement(r) as? JsonPrimitive)?.contentOrNull ?: ""
+            if (r != "null") return Json.parseToJsonElement(r)
             delay(50)
         }
     }
@@ -291,18 +327,18 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
     val c = Conclave.colors
     val context = LocalContext.current
     val dark = isDarkScheme()
-    // an ```svg fence with script, handlers or outside references is not drawn ("" = the fallback): Save and Share in the viewer would pass it on
-    val first = remember(src, dark, kind) { if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: "" else MermaidRenderer.cached(src, dark) }
-    // the SVG to show; "" when it could not be drawn; null while it draws
-    val svg by produceState(first, src, dark, kind) {
-        value = first ?: MermaidRenderer.render(context, src, dark) ?: ""
+    val first = remember(src, dark, kind) { MermaidRenderer.cached(src, dark, kind) }
+    // the PNG to show; empty when it could not be drawn; null while it draws
+    val png by produceState(first, src, dark, kind) {
+        value = first ?: MermaidRenderer.render(context, src, dark, kind) ?: ByteArray(0)
     }
+    val bitmap = remember(png) { png?.takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
     var showCode by rememberSaveable(src) { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
-    val s = svg
+    val p = png
     when {
-        s == null -> code()
-        s.isEmpty() -> Column {
+        p == null -> code()
+        bitmap == null -> Column {
             code()
             Text("Could not draw this diagram", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 4.dp))
         }
@@ -314,37 +350,26 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
                 }
                 CopyIconButton({ src }, label = "Copy code")
             }
-            if (showCode) code() else DiagramImage(s, onClick = { viewing = true })
+            if (showCode) code() else DiagramImage(bitmap, onClick = { viewing = true })
         }
     }
-    if (viewing && !s.isNullOrEmpty()) {
-        val items = remember(s) {
-            val bytes = s.toByteArray()
-            listOf(ViewerItem(FileCardData("diagram-${s.hashCode().toUInt()}", "diagram.svg", "image/svg+xml", bytes.size.toLong())) { bytes })
+    if (viewing && bitmap != null && p != null) {
+        val items = remember(p) {
+            listOf(ViewerItem(FileCardData("diagram-${p.contentHashCode().toUInt()}", "diagram.png", "image/png", p.size.toLong())) { p })
         }
         MediaViewer(items, 0) { viewing = false }
     }
 }
 
-/** The SVG at the reply's width, in its own proportions, as an image only. A tap opens it full screen. */
+/** The drawing at the reply's width, no wider than it was drawn (the PNG is at 2x), in its own proportions. A tap opens it full screen. */
 @Composable
-private fun DiagramImage(svg: String, onClick: () -> Unit) {
-    val page = remember(svg) { FileCards.svgDocument(svg.toByteArray(), "Diagram") }
-    val ratio = remember(svg) { (Diagrams.aspect(svg) ?: 1.6f).coerceIn(0.25f, 6f) }
-    Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).aspectRatio(ratio).clip(RoundedCornerShape(5.dp))) {
-        // a new drawing (the theme changed) is a new view: the factory reads the page once
-        key(page) {
-            AndroidView(
-                factory = { ctx ->
-                    // no WebView on this phone: an empty box, Code still shows the source
-                    runCatching { inertWebView(ctx).apply { contentDescription = "Diagram"; loadDataWithBaseURL(null, page, "text/html", "utf-8", null) } }
-                        .getOrElse { View(ctx) }
-                },
-                onRelease = { (it as? WebView)?.apply { stopLoading(); destroy() } },
-                modifier = Modifier.matchParentSize(),
-            )
-        }
-        // the WebView would take the tap: a clear layer over it opens the viewer, like an SVG file card
-        Box(Modifier.matchParentSize().clickable(onClickLabel = "Open full screen", onClick = onClick))
-    }
+private fun DiagramImage(bitmap: ImageBitmap, onClick: () -> Unit) {
+    val ratio = (bitmap.width.toFloat() / bitmap.height).takeIf { it.isFinite() && it > 0f }?.coerceIn(0.25f, 6f) ?: 1.6f
+    Image(
+        bitmap = bitmap,
+        contentDescription = "Diagram",
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.widthIn(max = (bitmap.width / 2).dp).fillMaxWidth().heightIn(max = 520.dp).aspectRatio(ratio)
+            .clip(RoundedCornerShape(5.dp)).clickable(onClickLabel = "Open full screen", onClick = onClick),
+    )
 }
