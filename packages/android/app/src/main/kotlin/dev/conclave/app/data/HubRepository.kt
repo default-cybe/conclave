@@ -7,6 +7,7 @@ import dev.conclave.client.ConnectionState
 import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
+import dev.conclave.client.logic.SharedSessions
 import dev.conclave.client.logic.SplitSaves
 import dev.conclave.client.HubKeys
 import dev.conclave.client.LiveEvent
@@ -17,6 +18,11 @@ import dev.conclave.client.friends
 import dev.conclave.client.projects
 import dev.conclave.client.receivedShares
 import dev.conclave.client.sentShares
+import dev.conclave.client.chatInvites
+import dev.conclave.client.importOffers
+import dev.conclave.client.sharedChats
+import dev.conclave.client.model.ChatInviteCard
+import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.logic.AddressRecovery
 import dev.conclave.client.logic.DeepLink
 import dev.conclave.client.logic.HubAddress
@@ -187,6 +193,15 @@ class HubRepository(
     /** Shares friends sent this hub, and the ones it sent (phases 2 and 3). */
     val receivedShares = MutableStateFlow<List<ReceivedShareDto>>(emptyList())
     val sentShares = MutableStateFlow<List<SentShareDto>>(emptyList())
+
+    /** Open offers to import a newly paired computer's chats, for the Inbox (core import/offers.ts). */
+    val importOffers = MutableStateFlow<List<ImportOffer>>(emptyList())
+
+    /** Shared chats (docs/design/SHARED-WITH-MEMBERS.md 6): invites waiting, and chats someone else owns that you are in. */
+    val chatInvites = MutableStateFlow<List<ChatInviteCard>>(emptyList())
+    val sharedChats = MutableStateFlow<List<ChatInviteCard>>(emptyList())
+    /** A message search hit to scroll to: (session, message). The chat that shows it clears it. */
+    val focusMessage = MutableStateFlow<Pair<String, String>?>(null)
     val limits = MutableStateFlow<List<LimitState>>(emptyList())
     /** GET /api/accounts: route order, state and next call per vendor (Usage, the chat's limits). Null: not read, or a hub or role without it. */
     val accounts = MutableStateFlow<AccountsStatus?>(null)
@@ -415,6 +430,9 @@ class HubRepository(
         friendNotes.value = emptyList()
         receivedShares.value = emptyList()
         sentShares.value = emptyList()
+        importOffers.value = emptyList()
+        chatInvites.value = emptyList()
+        sharedChats.value = emptyList()
         limits.value = emptyList()
         accounts.value = null
         devices.value = emptyList()
@@ -641,6 +659,7 @@ class HubRepository(
                 if (e.change == "received" || e.change == "updated") FriendMoments.shareArrived(e.share.id)
             }
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
+            is EngineEvent.ImportOfferChanged -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
             is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
             else -> Unit
         }
@@ -664,7 +683,9 @@ class HubRepository(
                 val imported = runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) }
                 // delegated work has a group of its own; other children load with their parent (ChatViewModel)
                 val delegated = runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList())
-                sessions.value = (c.topLevelSessions(archived = false) + delegated + imported).distinctBy { it.id }
+                val fresh = c.topLevelSessions(archived = false) + delegated + imported
+                // a shared chat's session fetched in parallel (reloadSharedChats) stays, whichever lands last
+                sessions.update { prev -> SharedSessions.merge(fresh, prev, sharedChats.value.map { it.chatId }.toSet()) }
                 syncedAt.value = System.currentTimeMillis()
             }
         }
@@ -676,6 +697,9 @@ class HubRepository(
         launch { optional { friendNotes.value = c.friendInbox() } }
         launch { optional { receivedShares.value = c.receivedShares() } }
         launch { optional { sentShares.value = c.sentShares() } }
+        // as the web's settle(): a hub or role without offers has none, never an error line
+        launch { runCatching { c.importOffers() }.onSuccess { importOffers.value = it } }
+        launch { reloadSharedChats(c) }
         launch { load { limits.value = c.limits() } }
         launch { loadAccounts(c) }
         launch { load { devices.value = c.devices() } }
@@ -684,6 +708,19 @@ class HubRepository(
         launch { load { hubInfo.value = c.info() } }
         launch { loadRemote(c) }
         launch { refreshCatalog(c) }
+    }
+
+    /** The shared-chat lists again (after an accept here or elsewhere); each shared chat's session is fetched so it can open. */
+    suspend fun reloadSharedChats() {
+        _client.value?.let { reloadSharedChats(it) }
+    }
+
+    private suspend fun reloadSharedChats(c: ConclaveClient) {
+        // as the web's settle(): a hub without shared chats has no group, never an error line
+        runCatching { c.chatInvites() }.onSuccess { chatInvites.value = it }
+        val shared = runCatching { c.sharedChats() }.getOrNull() ?: return
+        sharedChats.value = shared
+        for (x in shared) if (sessions.value.none { it.id == x.chatId }) runCatching { c.getSession(x.chatId) }.getOrNull()?.let { putSession(it) }
     }
 
     private suspend fun refreshCatalog(c: ConclaveClient) = coroutineScope {

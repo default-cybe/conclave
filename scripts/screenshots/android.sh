@@ -281,6 +281,13 @@ for t in light dark; do
   panel Code && sleep 3 && shot "code-$t.png"
   # the Inbox is the top bar's button ("Inbox, 8 waiting"), not a panel row
   await_text "Inbox, *" 15 tap && sleep 3 && shot "inbox-$t.png"
+  # Search: the command palette, empty (Recent and Actions), then with words typed; Cancel closes it
+  if panel Search; then
+    await_text "Search or run a command" 10 && sleep 1 && shot "search-$t.png"
+    adb shell input text "fix" && sleep 3 && shot "search-typed-$t.png"
+    await_text Cancel 5 tap || adb shell input keyevent KEYCODE_BACK
+    sleep 2
+  fi
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
   # Settings' Goals (Automation) and Side by side (Advanced); each page, then Back to Settings

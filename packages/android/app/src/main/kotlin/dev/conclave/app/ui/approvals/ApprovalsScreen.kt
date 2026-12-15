@@ -2,8 +2,19 @@
 
 package dev.conclave.app.ui.approvals
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.composed
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,11 +48,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.data.HubRepository
+import dev.conclave.app.ui.chat.ApprovalPrompt
+import dev.conclave.app.ui.chat.QuestionPrompt
 import dev.conclave.app.ui.common.EXPIRED
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.MessagesEffect
 import dev.conclave.app.ui.common.TopBar
+import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.common.rememberNow
 import dev.conclave.app.ui.friends.FriendsViewModel
 import dev.conclave.app.ui.friends.PhoneShareRow
@@ -55,6 +69,10 @@ import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.alerts
+import dev.conclave.client.dismissImportOffer
+import dev.conclave.client.logic.Commands
+import dev.conclave.client.logic.InboxFilter
+import dev.conclave.client.model.QuestionRequest
 import dev.conclave.client.logic.Asks
 import dev.conclave.client.logic.FriendInboxItem
 import dev.conclave.client.logic.FriendWords
@@ -76,9 +94,34 @@ class ApprovalsViewModel(hub: HubRepository) : HubViewModel(hub) {
         hub.alerts.value = hub.api { it.alerts() }
     }
 
-    fun decide(id: String, response: ApprovalResponse) = action { if (!hub.resolveApproval(id, response)) say(EXPIRED) }
+    /** False when it failed or the request had ended, so a card can be tried again. */
+    fun decide(id: String, response: ApprovalResponse) = attempt { if (!hub.resolveApproval(id, response)) error(EXPIRED) }
 
     fun answer(id: String, what: AlertAction) = action { hub.actOnAlert(id, what) }
+
+    fun answerQuestion(id: String, answers: Map<String, String>) = attempt { if (!hub.answerQuestion(id, answers)) error(EXPIRED) }
+
+    /**
+     * Deny selected (never allow in bulk, as the web's BulkBar): one by one.
+     * One that fails stays checked for a retry and the rest still go; [done]
+     * gets the ids left.
+     */
+    fun denyAll(ids: List<String>, done: (List<String>) -> Unit) = action {
+        var left = ids
+        try {
+            val (rest, error) = Commands.each(ids) { hub.resolveApproval(it, ApprovalResponse.deny()) }
+            left = rest
+            if (error != null) say("${rest.size} not denied: ${errorText(error)}")
+        } finally {
+            done(left)
+        }
+    }
+
+    /** Not now: the hub closes the offer for good, and the row leaves at once. */
+    fun dismissOffer(device: String) = action {
+        hub.api { it.dismissImportOffer(device) }
+        hub.importOffers.value = hub.importOffers.value.filterNot { it.device == device }
+    }
 }
 
 /**
@@ -95,9 +138,14 @@ class ApprovalsViewModel(hub: HubRepository) : HubViewModel(hub) {
  * A subagent's or a workflow agent's request is its chat's (Asks.kt): the
  * row has that chat's title, says who asks ("Subagent email wants to read
  * a file") and opens that chat, where its card waits at the end.
+ *
+ * As the web's Inbox: the Show filter (All, Approvals, Questions, Alerts,
+ * Friends, Results), a newly paired computer's past chats at the top of All
+ * ("Past chats on studio", Not now), and on a tablet the list with the
+ * selected item's card beside it, where approvals can be denied in bulk.
  */
 @Composable
-fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {}, onOpenShare: (String) -> Unit = {}) {
+fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {}, onOpenShare: (String) -> Unit = {}, onImport: (String) -> Unit = {}) {
     val container = LocalAppContainer.current
     val hub = container.hub
     val vm: ApprovalsViewModel = viewModel { ApprovalsViewModel(hub) }
@@ -108,6 +156,12 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
     val friends by hub.friends.collectAsStateWithLifecycle()
     val notes by hub.friendNotes.collectAsStateWithLifecycle()
     val shares by hub.receivedShares.collectAsStateWithLifecycle()
+    val offers by hub.importOffers.collectAsStateWithLifecycle()
+    var filter by rememberSaveable { mutableStateOf(InboxFilter.ALL) }
+    // wide: the row shown on the right, and approvals checked for Deny selected
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var checked by remember { mutableStateOf(setOf<String>()) }
+    var denying by remember { mutableStateOf(false) }
     val friendsVm: FriendsViewModel = viewModel(key = "inbox-friends") { FriendsViewModel(hub) }
     val friendBusy by friendsVm.busy.collectAsStateWithLifecycle()
     val settings by container.settings.state.collectAsStateWithLifecycle()
@@ -132,18 +186,66 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
     val fromFriends = remember(friends, notes, shares) { FriendWords.inbox(friends, notes, shares) }
     val shownFriends = rememberGapList(fromFriends, { it.id })
     fun titleOf(id: String): String = sessions.firstOrNull { it.id == id }?.let { Panel.title(it) } ?: "Session"
+    // checked rows that were resolved elsewhere drop out
+    LaunchedEffect(approvals) { checked = checked.filter { id -> approvals.any { it.id == id } }.toSet() }
+    val counts = mapOf(
+        InboxFilter.APPROVALS to approvals.size,
+        InboxFilter.QUESTIONS to questions.size,
+        InboxFilter.ALERTS to alerts.size,
+        InboxFilter.FRIENDS to FriendWords.waiting(fromFriends),
+    )
 
     Scaffold(
         topBar = { TopBar("Inbox", inbox = false) },
         snackbarHost = { ToastHost(snackbar) },
         containerColor = c.bg,
     ) { padding ->
+      BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+        // a tablet: the list and the selected item side by side, as the web's wide Inbox
+        val wide = maxWidth >= 720.dp
+        val waiting = (if (filter.questions()) shownQuestions.map { it.item.id } else emptyList()) +
+            (if (filter.alerts()) shownAlerts.map { it.item.id } else emptyList()) +
+            (if (filter.approvals()) shownApprovals.map { it.item.id } else emptyList())
+        val current = selectedId?.takeIf { it in waiting } ?: waiting.firstOrNull()
+      Row(Modifier.fillMaxSize()) {
         // one list the whole time: the last row finishes sliding out while the empty words fade in
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            if (shownQuestions.isEmpty() && shownApprovals.isEmpty() && shownAlerts.isEmpty() && shownFriends.isEmpty()) {
+        LazyColumn(if (wide) Modifier.width(400.dp).fillMaxHeight() else Modifier.fillMaxSize()) {
+            item(key = "filters") { Filters(filter, counts) { f ->
+                filter = f
+                selectedId = null
+            } }
+            if (wide && checked.isNotEmpty()) {
+                item(key = "bulk") {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${checked.size} selected", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { checked = emptySet() }) { Text("Clear", style = ConclaveType.button, color = c.fg2) }
+                        TextButton(enabled = !denying, onClick = {
+                            denying = true
+                            vm.denyAll(checked.toList()) { left ->
+                                denying = false
+                                checked = left.toSet()
+                            }
+                        }) { Text(if (denying) "Denying" else "Deny selected", style = ConclaveType.button, color = c.fault) }
+                    }
+                }
+            }
+            if (filter.offers()) {
+                items(offers, key = { "o:" + it.device }) { o ->
+                    InboxRow("Past chats on ${o.deviceName.ifBlank { o.device }}", o.text, onOpen = { onImport(o.device) }, modifier = gapItem(), wrap = true) {
+                        TextButton(onClick = { vm.dismissOffer(o.device) }) { Text("Not now", style = ConclaveType.button, color = c.fg2) }
+                    }
+                }
+            }
+            val nothing = when (filter) {
+                InboxFilter.RESULTS -> results.isEmpty()
+                InboxFilter.FRIENDS -> shownFriends.isEmpty()
+                InboxFilter.ALL -> waiting.isEmpty() && shownFriends.isEmpty() && offers.isEmpty()
+                else -> waiting.isEmpty()
+            }
+            if (nothing) {
                 item(key = "empty") {
                     Text(
-                        "Nothing waits on you.",
+                        filter.empty,
                         style = ConclaveType.body,
                         color = c.fg3,
                         textAlign = TextAlign.Center,
@@ -151,38 +253,46 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
                     )
                 }
             }
-            items(shownQuestions, key = { "q:" + it.key }) { e ->
+            if (filter.questions()) items(shownQuestions, key = { "q:" + it.key }) { e ->
                 InboxRow(
                     title = titleOf(Asks.home(e.item)),
                     line = Asks.askerLine(e.item, Inbox.questionLine(e.item)),
-                    onOpen = { onOpenChat(Asks.home(e.item)) },
-                    modifier = gapItem().gapRow(e.leaving),
+                    onOpen = { if (wide) selectedId = e.item.id else onOpenChat(Asks.home(e.item)) },
+                    modifier = gapItem().gapRow(e.leaving).picked(wide && current == e.item.id),
                 )
             }
-            items(shownAlerts, key = { "al:" + it.key }) { e ->
+            if (filter.alerts()) items(shownAlerts, key = { "al:" + it.key }) { e ->
                 AlertRow(
                     alert = e.item,
                     title = titleOf(e.item.sessionId),
                     line = Inbox.alertLine(e.item, now),
-                    onOpen = { onOpenChat(e.item.sessionId) },
+                    onOpen = { if (wide) selectedId = e.item.id else onOpenChat(e.item.sessionId) },
                     onAnswer = { what -> vm.answer(e.item.id, what) },
-                    modifier = gapItem().gapRow(e.leaving),
+                    modifier = gapItem().gapRow(e.leaving).picked(wide && current == e.item.id),
                 )
             }
-            items(shownApprovals, key = { "a:" + it.key }) { e ->
+            if (filter.approvals()) items(shownApprovals, key = { "a:" + it.key }) { e ->
                 val a = e.item
-                ApprovalRow(
-                    approval = a,
-                    title = titleOf(Asks.home(a)),
-                    onOpen = { onOpenChat(Asks.home(a)) },
-                    onDecide = { r ->
-                        hold.confirm(a.id)
-                        vm.decide(a.id, r)
-                    },
-                    modifier = gapItem().gapRow(e.leaving),
-                )
+                Row(gapItem().gapRow(e.leaving).picked(wide && current == a.id), verticalAlignment = Alignment.CenterVertically) {
+                    // only approvals can be denied in bulk; never allowed in bulk
+                    if (wide) Checkbox(
+                        checked = a.id in checked,
+                        onCheckedChange = { on -> checked = if (on) checked + a.id else checked - a.id },
+                        modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = "Select for bulk deny" },
+                    )
+                    ApprovalRow(
+                        approval = a,
+                        title = titleOf(Asks.home(a)),
+                        onOpen = { if (wide) selectedId = a.id else onOpenChat(Asks.home(a)) },
+                        onDecide = { r ->
+                            hold.confirm(a.id)
+                            vm.decide(a.id, r)
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-            items(shownFriends, key = { "f:" + it.key }) { e ->
+            if (filter.friends()) items(shownFriends, key = { "f:" + it.key }) { e ->
                 val it = e.item
                 val share = it.share
                 if (share != null) {
@@ -198,7 +308,7 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
                     FriendRow(it, onOpen = { onOpenFriend(it.friendId) }, modifier = gapItem().gapRow(e.leaving))
                 }
             }
-            if (results.isNotEmpty()) {
+            if (filter.results() && results.isNotEmpty()) {
                 item(key = "h:earlier") {
                     Row(gapItem().fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Earlier", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
@@ -211,12 +321,88 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
             }
             item(key = "foot") { Spacer(Modifier.height(24.dp)) }
         }
+        if (wide) {
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.rule))
+            Detail(
+                id = current,
+                approvals = approvals,
+                questions = questions,
+                alerts = alerts,
+                titleOf = { titleOf(it) },
+                cwdOf = { id -> sessions.firstOrNull { it.id == id }?.cwd },
+                onOpenChat = onOpenChat,
+                onDecide = { id, r ->
+                    hold.confirm(id)
+                    vm.decide(id, r).await()
+                },
+                onAnswer = { id, answers -> vm.answerQuestion(id, answers).await() },
+                onAlert = { id, what -> vm.answer(id, what) },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+      }
+      }
+    }
+}
+
+/** The Show filter: All, then each kind with how many wait, as the web's. 48dp to touch. */
+@Composable
+private fun Filters(on: InboxFilter, counts: Map<InboxFilter, Int>, onPick: (InboxFilter) -> Unit) {
+    val c = Conclave.colors
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        InboxFilter.entries.forEach { f ->
+            val n = counts[f] ?: 0
+            TextButton(onClick = { onPick(f) }, modifier = Modifier.semantics { selected = f == on }) {
+                Text(
+                    if (n > 0) "${f.label} $n" else f.label,
+                    style = ConclaveType.button.copy(fontWeight = if (f == on) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (f == on) c.fg else c.fg3,
+                )
+            }
+        }
+    }
+}
+
+private fun Modifier.picked(on: Boolean): Modifier = composed { if (on) background(Conclave.colors.surface2) else this }
+
+/** Wide: the selected item's own card on the right, its conversation's title over it with Open session. */
+@Composable
+private fun Detail(
+    id: String?,
+    approvals: List<ApprovalRequest>,
+    questions: List<QuestionRequest>,
+    alerts: List<AlertItem>,
+    titleOf: (String) -> String,
+    cwdOf: (String) -> String?,
+    onOpenChat: (String) -> Unit,
+    onDecide: suspend (String, ApprovalResponse) -> Boolean,
+    onAnswer: suspend (String, Map<String, String>) -> Boolean,
+    onAlert: (String, AlertAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Conclave.colors
+    val a = approvals.firstOrNull { it.id == id }
+    val q = questions.firstOrNull { it.id == id }
+    val al = alerts.firstOrNull { it.id == id }
+    val home = a?.let { Asks.home(it) } ?: q?.let { Asks.home(it) } ?: al?.sessionId
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp)) {
+        if (home == null) return@Column
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(titleOf(home), style = ConclaveType.body.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            TextButton(onClick = { onOpenChat(home) }) { Text("Open session", style = ConclaveType.button, color = c.fg2) }
+        }
+        Spacer(Modifier.height(12.dp))
+        when {
+            a != null -> ApprovalPrompt(a, onDecide = { onDecide(a.id, it) }, cwd = cwdOf(a.sessionId), viewing = home)
+            q != null -> QuestionPrompt(q, onAnswer = { onAnswer(q.id, it) }, viewing = home)
+            al != null -> AlertRow(al, titleOf(al.sessionId), Inbox.alertLine(al, System.currentTimeMillis()), onOpen = { onOpenChat(al.sessionId) }, onAnswer = { onAlert(al.id, it) })
+        }
     }
 }
 
 /** A row that waits on you: the session's title (16sp) and one line. */
 @Composable
-private fun InboxRow(title: String, line: String, onOpen: () -> Unit, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+private fun InboxRow(title: String, line: String, onOpen: () -> Unit, modifier: Modifier = Modifier, wrap: Boolean = false, trailing: (@Composable () -> Unit)? = null) {
     val c = Conclave.colors
     Row(
         modifier.fillMaxWidth().clickable(onClickLabel = "Open the conversation", onClick = onOpen).heightIn(min = 64.dp).padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -224,7 +410,7 @@ private fun InboxRow(title: String, line: String, onOpen: () -> Unit, modifier: 
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(line, style = ConclaveType.body.copy(fontSize = 14.sp), color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(line, style = ConclaveType.body.copy(fontSize = 14.sp), color = c.fg2, maxLines = if (wrap) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
     }

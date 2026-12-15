@@ -10,8 +10,8 @@ struct InboxView: View {
     /// Friends and Shares, from a friend row.
     var page: (SidePage) -> Void = { _ in }
     let open: (String) -> Void
-    @State private var friendRows: [FriendInboxRow] = []
-    @State private var offers: [ImportOffer] = []
+    private var friendRows: [FriendInboxRow] { hub.friendRows }
+    private var offers: [ImportOffer] { hub.offers }
     /// The device an import offer named: the import sheet opens on it.
     @State private var importing: String?
     @State private var failed: String?
@@ -37,7 +37,7 @@ struct InboxView: View {
 
     @ViewBuilder private var column: some View {
         let list = entries
-        if width >= 860, hub.loaded, filter != .results, !list.isEmpty {
+        if width >= 860, hub.loaded, filter != .results, filter != .friends, !list.isEmpty {
             wide(list)
         } else {
             narrow
@@ -45,7 +45,7 @@ struct InboxView: View {
     }
 
     private func wide(_ list: [InboxEntry]) -> some View {
-        let total = hub.questions.count + hub.approvals.count + hub.alerts.count
+        let total = hub.inboxCount
         let dayStart = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
         let results = InboxWords.results(hub.sessions, dayStart: dayStart, clearedAt: Int64(clearedAt))
         return VStack(alignment: .leading, spacing: 16) {
@@ -78,7 +78,7 @@ struct InboxView: View {
         let questions = filter.shows(.questions) ? hub.questions.sorted { $0.createdAt > $1.createdAt } : []
         let approvals = filter.shows(.approvals) ? hub.approvals.sorted { $0.createdAt > $1.createdAt } : []
         let alerts = filter.shows(.alerts) ? hub.alerts.sorted { $0.createdAt > $1.createdAt } : []
-        let total = hub.questions.count + hub.approvals.count + hub.alerts.count
+        let total = hub.inboxCount
         let shown = questions.count + approvals.count + alerts.count
         let dayStart = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
         let results = InboxWords.results(hub.sessions, dayStart: dayStart, clearedAt: Int64(clearedAt))
@@ -89,11 +89,11 @@ struct InboxView: View {
             } else if filter == .results {
                 if results.isEmpty { EmptyLine(text: InboxFilter.results.empty) }
                 ForEach(results) { s in resultRow(s) }
-            } else if shown == 0, filter != .all || (friendRows.isEmpty && offers.isEmpty) {
+            } else if filter == .friends ? friendRows.isEmpty : shown == 0 && (filter != .all || (friendRows.isEmpty && offers.isEmpty)) {
                 EmptyLine(text: filter == .all ? InboxWords.empty : filter.empty)
             }
-            if filter == .all {
-                ForEach(offers) { o in offerCard(o) }
+            if filter == .all { ForEach(offers) { o in offerCard(o) } }
+            if filter.shows(.friends) {
                 if !friendRows.isEmpty { friendsSection }
                 if let failed { Text(failed).font(.sans(12.5)).foregroundStyle(Tone.fault) }
             }
@@ -111,7 +111,7 @@ struct InboxView: View {
             }
             if filter == .all, hub.loaded, !results.isEmpty { earlier(results) }
         }
-        .refreshable { await hub.loadAsks(); await loadExtras() }
+        .refreshable { await hub.loadAsks(); await hub.loadInboxExtras() }
         .task { await loadExtras() }
         .sheet(item: Binding(get: { importing.map(OfferDevice.init) }, set: { importing = $0?.id })) { d in
             NavigationStack { MemoryImportView(hub: hub, startDevice: d.id) { importing = nil } }
@@ -120,17 +120,8 @@ struct InboxView: View {
 
     private struct OfferDevice: Identifiable { let id: String }
 
-    /// Friends' requests, notes, shares and project invites, and import offers (owner only; a member gets none).
-    private func loadExtras() async {
-        guard hub.me?.isMember != true else { return }
-        async let f = try? hub.client.friends()
-        async let s = try? hub.client.receivedShares()
-        async let p = try? hub.client.sharedProjects()
-        async let o = try? hub.client.importOffers()
-        let (fs, ss, ps, os) = await (f, s, p, o)
-        friendRows = FriendInboxWords.rows(friends: fs ?? [], shares: ss ?? [], projects: ps ?? [])
-        offers = os ?? []
-    }
+    /// Friends' rows and import offers, kept on the hub so the sidebar counts them too.
+    private func loadExtras() async { await hub.loadInboxExtras() }
 
     /// "Found 12 chats on MacBook Pro": Import opens the import sheet on that device; Not now hides it.
     private func offerCard(_ o: ImportOffer) -> some View {
@@ -221,7 +212,8 @@ struct InboxView: View {
     }
 
     private var filters: some View {
-        let counts: [InboxFilter: Int] = [.approvals: hub.approvals.count, .questions: hub.questions.count, .alerts: hub.alerts.count]
+        let fromFriends = friendRows.reduce(0) { $0 + $1.count }
+        let counts: [InboxFilter: Int] = [.approvals: hub.approvals.count, .questions: hub.questions.count, .alerts: hub.alerts.count, .friends: fromFriends]
         let options: [(InboxFilter, String)] = InboxFilter.allCases.map { f in (f, counts[f].map { $0 > 0 ? "\(f.label) \($0)" : f.label } ?? f.label) }
         return ScrollView(.horizontal) { Segmented(options: options, selection: $filter) }
             .scrollIndicators(.hidden)
