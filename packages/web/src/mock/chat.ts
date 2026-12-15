@@ -288,6 +288,23 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
       ],
     },
     {
+      // diagrams in a reply (conversation/Diagram.tsx): a flowchart, a sequence diagram and one mermaid cannot read
+      session: chatSession({ id: 'c_diagrams', title: 'How a message reaches the model', model: SONNET, createdAt: at(50 * MIN), updatedAt: at(49 * MIN), chat: DEFAULTS }, 2),
+      turns: [
+        { role: 'user', at: at(50 * MIN), content: [t('how does my message get from the phone to the model? draw it')] },
+        {
+          role: 'assistant',
+          at: at(50 * MIN - 2_000),
+          model: SONNET,
+          content: [
+            t(
+              'Your phone talks only to the hub; the hub picks the model and adds your memory:\n\n```mermaid\nflowchart LR\n  A[Phone] --> B{Hub}\n  B --> C[Model]\n  B --> D[(Memory)]\n```\n\nOne turn, in order:\n\n```mermaid\nsequenceDiagram\n  You->>Hub: ask\n  Hub->>Model: prompt\n  Model-->>Hub: reply\n  Hub-->>You: answer\n```\n\nAnd one I got wrong:\n\n```mermaid\nflowchart LR\n  A -->\n```',
+            ),
+          ],
+        },
+      ],
+    },
+    {
       session: chatSession({ id: 'c_sock', title: 'Socket server timeouts for COMP3310', model: OPUS, createdAt: at(3 * HOUR), updatedAt: at(2.6 * HOUR), chat: { ...DEFAULTS, thinking: 'medium' } }, 5),
       turns: [
         { role: 'user', at: at(3 * HOUR), content: [t('my comp3310 socket server hangs forever when a client connects and sends nothing. how do I time that out in python?'), recallReminder(['mm11'])], meta: { recalled: ['mm11'] } },

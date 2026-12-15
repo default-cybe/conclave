@@ -86,6 +86,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s19" { return (200, reelMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "sdg" { return (200, diagramMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
@@ -617,6 +618,7 @@ enum MockHub {
          {"id":"s11","title":"Paper section 4 edits","kind":"chat","projectId":"p4","updatedAt":\(ago(260))},
          {"id":"s16","title":"Secure Coding homework 5 write-up","kind":"chat","updatedAt":\(ago(400))},
          {"id":"s17","title":"Proxmox random reboot triage","agent":"coder","cwd":"/root","device":"d3","updatedAt":\(ago(500))},
+         {"id":"sdg","title":"How the hub routes a message","kind":"chat","updatedAt":\(ago(510))},
          {"id":"a1","title":"Assistant","agent":"assistant","device":"local","meta":{"home":true},"updatedAt":\(ago(0.5))},
          {"id":"a2","title":"Plan the week around the FSE deadline","agent":"assistant","device":"local","updatedAt":\(ago(26))},
          {"id":"a3","title":"Evening check-in","agent":"assistant","device":"local","routineId":"r1","updatedAt":\(ago(20))},
@@ -826,6 +828,14 @@ enum MockHub {
         [
          {"id":"v1","sessionId":"s8","seq":1,"role":"user","content":[{"type":"text","text":"Chart the restore times for the 40 GB database."}]},
          {"id":"v2","sessionId":"s8","seq":2,"role":"assistant","content":[{"type":"text","text":"Restore times, in minutes:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 160\"><rect x=\"20\" y=\"40\" width=\"50\" height=\"110\" fill=\"#7a4aba\"/><rect x=\"90\" y=\"70\" width=\"50\" height=\"80\" fill=\"#7a4aba\"/><rect x=\"160\" y=\"90\" width=\"50\" height=\"60\" fill=\"#7a4aba\"/><rect x=\"230\" y=\"20\" width=\"50\" height=\"130\" fill=\"#b0b0b8\"/></svg>\n```\n\npgBackRest restores fastest with parallel jobs."}]}
+        ]
+        """##
+
+    /// sdg's transcript: a flowchart and a sequence diagram drawn from mermaid, and a broken one left as code.
+    static let diagramMessages = ##"""
+        [
+         {"id":"dg1","sessionId":"sdg","seq":1,"role":"user","content":[{"type":"text","text":"How does a message get from my phone to the model?"}]},
+         {"id":"dg2","sessionId":"sdg","seq":2,"role":"assistant","content":[{"type":"text","text":"The hub sits in the middle:\n\n```mermaid\nflowchart LR\n  A[Phone] --> B{Hub}\n  B --> C[Model]\n  B --> D[(Memory)]\n```\n\nOne turn, in order:\n\n```mermaid\nsequenceDiagram\n  You->>Hub: ask\n  Hub->>Model: prompt\n  Model-->>Hub: reply\n  Hub-->>You: answer\n```\n\nThis one is cut off:\n\n```mermaid\nflowchart LR\n  A --> \n```"}]}
         ]
         """##
 

@@ -63,6 +63,11 @@ android {
         }
     }
 
+    // mermaid for diagrams in chat (ui/conversation/Diagram.kt): the repo's vendored bundle and its LICENSE, not a copy
+    sourceSets.getByName("main") {
+        assets.directories.add(rootProject.file("../../vendor/mermaid").absolutePath)
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
