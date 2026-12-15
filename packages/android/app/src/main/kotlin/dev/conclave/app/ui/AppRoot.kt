@@ -164,6 +164,11 @@ object Routes {
     const val REMOTE = "remote"
     const val PROVIDERS = "providers"
     const val SUBSCRIPTIONS = "subscriptions"
+    const val ACCOUNTS = "accounts"
+    const val LIMIT_FALLBACK = "limit-fallback"
+    const val REFUSAL_FALLBACK = "refusal-fallback"
+    const val GATEWAY = "gateway"
+    const val SECRETS = "secrets"
 
     /** Settings, Defaults; with ?memory=true only its memory rows (the Memory page's Settings). */
     const val DEFAULTS = "defaults?memory={memory}"
@@ -407,6 +412,11 @@ private fun MainScaffold() {
             // the home-screen widgets (widgets/Widgets.kt)
             DeepLink.Usage -> {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
+            // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
+            is DeepLink.Settings -> {
+                nav.navigate(link.route(hub.me.value?.isOwner == true)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             DeepLink.Today -> {
@@ -660,6 +670,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
                     onOpenUsage = openUsage,
                     onOpenSplit = { nav.navigate(Routes.SPLIT) },
+                    onOpenAgents = { nav.navigate(Routes.AGENTS) },
+                    onOpenMemory = { nav.navigate(Routes.MEMORY) },
                 )
             }
             composable(Routes.INBOX) {
@@ -768,9 +780,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenFriends = { nav.navigate(Routes.friends()) },
                     onOpenPage = { page -> openPage(page, top = { r -> navigateTop(nav, r) }, push = push) },
-                    onOpenProviders = { push(Routes.PROVIDERS) },
-                    onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpen = { route -> push(route) },
                 )
             }
             composable(Routes.DEFAULTS, arguments = listOf(navArgument("memory") { type = NavType.BoolType; defaultValue = false })) { entry ->
@@ -778,6 +789,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             }
             composable(Routes.PROVIDERS) { dev.conclave.app.ui.settings.ProvidersScreen(onBack = back, onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) }) }
             composable(Routes.SUBSCRIPTIONS) { dev.conclave.app.ui.settings.SubscriptionsScreen(onBack = back) }
+            composable(Routes.ACCOUNTS) { dev.conclave.app.ui.settings.AccountsScreen(onBack = back, onOpenSignIn = { push(Routes.SUBSCRIPTIONS) }, onOpenKeys = { push(Routes.PROVIDERS) }) }
+            composable(Routes.LIMIT_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = true, onBack = back) }
+            composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
+            composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
+            composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
             composable(Routes.MAP) {

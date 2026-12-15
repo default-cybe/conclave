@@ -8,6 +8,8 @@ struct ComposerField: UIViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let onSend: () -> Void
+    /// Set while a running turn takes Steer: Cmd+Return steers instead of sending (web Composer).
+    var onSteer: (() -> Void)? = nil
     let onPasteImages: ([UIImage]) -> Void
     /// ↑/↓ on a hardware keyboard (up, caret on the first or last line): whether it recalls a sent
     /// message (ChatModel recallTakes), and the recall. False leaves the key to the caret.
@@ -46,6 +48,7 @@ struct ComposerField: UIViewRepresentable {
         v.placeholder.text = placeholder
         v.placeholder.isHidden = !text.isEmpty
         v.onSend = onSend
+        v.onSteer = onSteer
         v.onPasteImages = onPasteImages
         v.recallTakes = recallTakes
         v.onRecall = onRecall
@@ -76,6 +79,7 @@ struct ComposerField: UIViewRepresentable {
 
     final class Field: UITextView {
         var onSend: () -> Void = {}
+        var onSteer: (() -> Void)?
         var onPasteImages: ([UIImage]) -> Void = { _ in }
         var recallTakes: (Bool, Bool) -> Bool = { _, _ in false }
         var onRecall: (Bool, Bool) -> String? = { _, _ in nil }
@@ -98,7 +102,7 @@ struct ComposerField: UIViewRepresentable {
 
         override var keyCommands: [UIKeyCommand]? {
             let plain = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(send))
-            let cmd = UIKeyCommand(title: "Send", action: #selector(send), input: "\r", modifierFlags: .command)
+            let cmd = UIKeyCommand(title: onSteer == nil ? "Send" : "Steer", action: #selector(sendCmd), input: "\r", modifierFlags: .command)
             // else the text view's own Return (a newline) wins
             plain.wantsPriorityOverSystemBehavior = true
             cmd.wantsPriorityOverSystemBehavior = true
@@ -128,6 +132,7 @@ struct ComposerField: UIViewRepresentable {
         }
 
         @objc private func send() { onSend() }
+        @objc private func sendCmd() { (onSteer ?? onSend)() }
         @objc private func recallUp() { show(onRecall(true, onFirstLine)) }
         @objc private func recallDown() { show(onRecall(false, onLastLine)) }
 

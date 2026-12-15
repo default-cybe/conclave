@@ -3,6 +3,8 @@
 package dev.conclave.app.ui.conversation
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
@@ -121,7 +125,9 @@ internal fun FileCardData.viewerItem(hub: HubRepository, sessionId: String) =
  * ACTION_VIEW) in its menu. A swipe moves between the files of the same
  * message (Media.pager). Pictures zoom with a pinch or a double tap and pan
  * when zoomed; a GIF or animated WebP plays (ImageDecoder, as the cards do);
- * a video plays in VideoView with the system's MediaController; a PDF is
+ * a video plays in VideoView with the system's MediaController, and audio
+ * in the same player with its controls kept up; Copy picture puts a picture
+ * on the clipboard; a PDF is
  * its pages, drawn by PdfRenderer as they scroll in; text and code are the
  * app's CodeBox. Back or the arrow closes it.
  */
@@ -206,6 +212,11 @@ private fun ViewerBar(item: ViewerItem, position: String?, onBack: () -> Unit, m
         val send = Intent(Intent.ACTION_SEND).setType(card.mediaType).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(send, "Share file"))
     }
+    // a content URI to a snapshot of its own: the app that pastes is granted read access by the clipboard
+    fun copy() = run(item, "Could not copy the picture.", if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) "Copied the picture" else null) { bytes ->
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", clipCopy(context, item, bytes))
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newUri(context.contentResolver, card.name, uri))
+    }
     // the escape hatch: the app the phone has for this type, as the card's Open did before
     fun openWith() = run(item, "Could not get the file.", null) { bytes ->
         val uri = sharedUri(context, item, bytes)
@@ -244,6 +255,13 @@ private fun ViewerBar(item: ViewerItem, position: String?, onBack: () -> Unit, m
                         leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
                         onClick = { menu = false; save() },
                     )
+                    if (Media.copyable(item.kind)) {
+                        DropdownMenuItem(
+                            text = { Text("Copy picture") },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                            onClick = { menu = false; copy() },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Open with…") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null) },
@@ -266,6 +284,21 @@ private suspend fun cacheCopy(context: Context, item: ViewerItem, bytes: ByteArr
     val folder = FileCards.cacheFolder(item.card) + (item.card.image?.let { "_$it" } ?: "")
     val dir = File(File(context.cacheDir, "shared"), folder).apply { mkdirs() }
     File(dir, FileCards.cacheName(item.card)).apply { writeBytes(bytes) }
+}
+
+/**
+ * Copy picture's snapshot: a new folder each time (Media.clipPath), written
+ * once and read-only, so no later copy or share rewrites bytes a pasting app
+ * holds a grant to. The clipboard holds one clip: older snapshots go.
+ */
+private suspend fun clipCopy(context: Context, item: ViewerItem, bytes: ByteArray): File = withContext(Dispatchers.IO) {
+    val shared = File(context.cacheDir, "shared")
+    File(shared, Media.CLIP_DIR).deleteRecursively()
+    File(shared, Media.clipPath(item.card, java.util.UUID.randomUUID().toString())).apply {
+        parentFile?.mkdirs()
+        writeBytes(bytes)
+        setReadOnly()
+    }
 }
 
 private suspend fun sharedUri(context: Context, item: ViewerItem, bytes: ByteArray): Uri =
@@ -299,6 +332,7 @@ private fun ViewerPage(item: ViewerItem, active: Boolean, onZoom: (Boolean) -> U
                 MediaKind.ANIMATED -> AnimatedPage(s.bytes, name, active, onZoom)
                 MediaKind.SVG -> SvgPage(s.bytes, name)
                 MediaKind.VIDEO -> VideoPage(item, s.bytes, name, active)
+                MediaKind.AUDIO -> VideoPage(item, s.bytes, name, active, audio = true)
                 MediaKind.PDF -> PdfPage(item, s.bytes, name)
                 MediaKind.TEXT -> TextPage(s.bytes, item.card)
                 null -> Message("This file cannot be shown here. Use Open with in the menu.")
@@ -423,11 +457,12 @@ private fun SvgPage(bytes: ByteArray, name: String) {
 
 /**
  * A video: the platform's VideoView with its MediaController (the app has
- * no media library), from the cache copy. It plays while its page is the
- * one on screen and pauses when it leaves.
+ * no media library), from the cache copy. A video plays while its page is
+ * the one on screen and pauses when it leaves. [audio] has no picture: a
+ * strip with the name and the controls kept up on its page; it waits for Play.
  */
 @Composable
-private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: Boolean) {
+private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: Boolean, audio: Boolean = false) {
     val context = LocalContext.current
     val file by produceState<Result<File>?>(null, item.key) { value = runCatching { cacheCopy(context, item, bytes) } }
     val f = file ?: return CircularProgressIndicator(color = Color.White)
@@ -435,32 +470,41 @@ private fun VideoPage(item: ViewerItem, bytes: ByteArray, name: String, active: 
     var failed by remember(item.key) { mutableStateOf(false) }
     var view by remember { mutableStateOf<VideoView?>(null) }
     val controls = remember { MediaController(context) }
+    // the prepared listener runs later: it reads whether this page is the one on screen then
+    val onScreen by rememberUpdatedState(active)
     LaunchedEffect(view, active) {
         val v = view ?: return@LaunchedEffect
         if (active) {
-            v.start()
+            // audio waits for Play, as the web's audio element
+            if (Media.autoplay(item.kind)) v.start()
+            if (audio && v.isAttachedToWindow) controls.show(0)
         } else {
             v.pause()
             // its popup would float over the next page
             controls.hide()
         }
     }
-    if (failed) return Message("This phone cannot play this video. Use Open with in the menu.")
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                contentDescription = name
-                controls.setAnchorView(this)
-                setMediaController(controls)
-                setOnErrorListener { _, _, _ -> failed = true; true }
-                setVideoURI(Uri.fromFile(path))
-                view = this
-            }
-        },
-        // hidden first: a popup still up when the dialog closes leaks its window
-        onRelease = { controls.hide(); it.stopPlayback() },
-        modifier = Modifier.fillMaxWidth(),
-    )
+    if (failed) return Message("This phone cannot play this ${if (audio) "audio" else "video"}. Use Open with in the menu.")
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (audio) Text(name, style = ConclaveType.body, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    contentDescription = name
+                    controls.setAnchorView(this)
+                    setMediaController(controls)
+                    setOnErrorListener { _, _, _ -> failed = true; true }
+                    // nothing to look at: the play bar stays up, as the web's audio element
+                    if (audio) setOnPreparedListener { if (onScreen && isAttachedToWindow) controls.show(0) }
+                    setVideoURI(Uri.fromFile(path))
+                    view = this
+                }
+            },
+            // hidden first: a popup still up when the dialog closes leaks its window
+            onRelease = { controls.hide(); it.stopPlayback() },
+            modifier = if (audio) Modifier.fillMaxWidth().height(96.dp) else Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 /** A PDF opened by PdfRenderer. One page renders at a time (the renderer allows no more); closed when the page leaves. */

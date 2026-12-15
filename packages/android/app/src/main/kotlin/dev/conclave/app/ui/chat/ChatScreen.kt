@@ -70,6 +70,9 @@ import dev.conclave.app.ui.conversation.ChatComposer
 import dev.conclave.app.ui.conversation.ChatHandoff
 import dev.conclave.app.ui.conversation.ChoiceRow
 import dev.conclave.app.ui.conversation.ComposerModel
+import dev.conclave.app.ui.conversation.ContextSheet
+import dev.conclave.app.ui.conversation.SlashModel
+import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.conversation.IncognitoMark
 import dev.conclave.app.ui.conversation.ConversationSheet
 import dev.conclave.app.ui.conversation.MemoryOption
@@ -82,6 +85,7 @@ import dev.conclave.app.ui.conversation.QuietChip
 import dev.conclave.app.ui.conversation.StyleOption
 import dev.conclave.app.ui.conversation.RunningTasksLine
 import dev.conclave.app.ui.conversation.SessionWork
+import dev.conclave.app.ui.conversation.live
 import dev.conclave.app.ui.conversation.SheetAction
 import dev.conclave.app.ui.conversation.SheetRow
 import dev.conclave.app.ui.conversation.SwitchRow
@@ -118,7 +122,13 @@ import dev.conclave.client.logic.SessionExtras
 import dev.conclave.client.logic.SessionLive
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.ShareWords
+import dev.conclave.client.logic.DesignDirections
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashPick
+import dev.conclave.client.logic.SlashSection
+import dev.conclave.client.logic.SlashSheet
 import dev.conclave.client.logic.Start
+import dev.conclave.client.model.CreateSessionInput
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Tasks
 import dev.conclave.client.model.CommandDef
@@ -166,6 +176,8 @@ fun ChatScreen(
     onOpenUsage: (() -> Unit)? = null,
     /** Side by side in the session menu; null (a Side by side column itself) leaves it out. */
     onOpenSplit: (() -> Unit)? = null,
+    onOpenAgents: (() -> Unit)? = null,
+    onOpenMemory: (() -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -183,6 +195,7 @@ fun ChatScreen(
     val sending by vm.sending.collectAsStateWithLifecycle()
     val lossAsk by vm.lossAsk.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
+    val btws by vm.btws.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val models by hub.models.collectAsStateWithLifecycle()
     val agents by hub.agents.collectAsStateWithLifecycle()
@@ -236,6 +249,8 @@ fun ChatScreen(
     var actionsFor by remember { mutableStateOf<Message?>(null) }
     var pickFor by remember { mutableStateOf<Pair<PickFor, Message?>?>(null) }
     var rewindFor by remember { mutableStateOf<Message?>(null) }
+    /** Your message to edit: it and what follows leave, its words go back in the box. */
+    var editFor by remember { mutableStateOf<Message?>(null) }
     /** An earlier turn to run again: it and what came after it go, so it asks first. */
     var retryFor by remember { mutableStateOf<Message?>(null) }
     var showTodos by remember { mutableStateOf(false) }
@@ -243,6 +258,8 @@ fun ChatScreen(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var checkpoints by remember { mutableStateOf(false) }
+    // the session panel: Details and Files (web ContextPanel)
+    var details by remember { mutableStateOf(false) }
     var connectorsOpen by remember { mutableStateOf(false) }
     var pickingLane by remember { mutableStateOf(false) }
     var modeSetup by remember { mutableStateOf(false) }
@@ -258,8 +275,67 @@ fun ChatScreen(
     }
     // "/" in the box lists the hub's commands
     var commands by remember { mutableStateOf<List<CommandDef>>(emptyList()) }
+    var skills by remember { mutableStateOf<List<dev.conclave.client.model.SkillDef>>(emptyList()) }
     LaunchedEffect(connection) {
-        if (connection == ConnectionState.OPEN) commands = runCatching { hub.api { it.commands() } }.getOrDefault(commands)
+        if (connection == ConnectionState.OPEN) {
+            commands = runCatching { hub.api { it.commands() } }.getOrDefault(commands)
+            skills = runCatching { hub.api { it.skills() } }.getOrDefault(skills)
+        }
+    }
+    // the "/" menu in sections (web slash.ts): built-ins, skills, custom; settings commands open a sheet
+    val slashItems = remember(session?.mode, session?.kind, session?.agent, skills, commands, agents) {
+        session?.let { ss -> Slash.slashItems(Slash.chatMode(ss), skills, commands, agents.firstOrNull { it.name == ss.agent }) }.orEmpty()
+    }
+    var slashSheet by remember { mutableStateOf<SlashSheet?>(null) }
+    fun openSheet(sh: SlashSheet) {
+        vm.draft.value = ""
+        when (sh) {
+            SlashSheet.MCP -> connectorsOpen = true
+            else -> slashSheet = sh
+        }
+    }
+    fun share(arg: String) {
+        val (format, type) = Slash.exportFormat(arg)
+        vm.export(format) { _, text -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, text), "Share session")) }
+    }
+    /** A new session like this one (/new: same agent, model, device; /clear: the same settings too), opened. */
+    fun fresh(same: Boolean) {
+        val ss = session ?: return
+        vm.draft.value = ""
+        scope.launch {
+            runCatching {
+                hub.api {
+                    it.createSession(
+                        CreateSessionInput(agent = ss.agent, model = ss.model, device = ss.device, cwd = if (same) ss.cwd else null, mode = if (same) ss.mode else null, permissionMode = if (same) ss.permissionMode else null, modeConfig = if (same) ss.modeConfig else null),
+                    )
+                }
+            }.onSuccess { onOpenChat(it.id) }.onFailure { snackbar.showSnackbar(errorText(it as? Exception ?: Exception(it))) }
+        }
+    }
+    /** A "/name args" line: built-ins run here (web Composer.tsx runBuiltin), anything else on the hub. */
+    fun runLine(line: String): Boolean {
+        val (name, arg) = Slash.command(line) ?: return false
+        val it = Slash.findSlash(slashItems, name) ?: return false
+        if (it.section != SlashSection.COMMANDS) {
+            vm.runCommand(line)
+            return true
+        }
+        when (it.name) {
+            "agents" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.setAgent(arg) } else openSheet(SlashSheet.AGENTS)
+            "model", "handoff" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.pickModel(arg) } else openSheet(SlashSheet.MODEL)
+            "export" -> { vm.draft.value = ""; share(arg) }
+            "jury", "debate" -> { vm.draft.value = ""; vm.modeThenAsk(Slash.modeOf(it.name)!!, arg) }
+            "new" -> fresh(same = false)
+            "clear" -> fresh(same = true)
+            "fork" -> { vm.draft.value = ""; vm.forkNow(onOpenChat) }
+            "rewind" -> { vm.draft.value = ""; Slash.rewindSeq(live.messages)?.let { seq -> vm.rewindTo(seq) } }
+            "btw" -> if (arg.isEmpty()) vm.draft.value = "/btw " else vm.send()
+            else -> {
+                val sh = it.sheet
+                if (sh != null && arg.isEmpty()) openSheet(sh) else vm.runCommand(line)
+            }
+        }
+        return true
     }
 
     val latestNoticeId = live.messages.lastOrNull { it.kind == MessageKind.NOTICE }?.id
@@ -282,7 +358,7 @@ fun ChatScreen(
     turn.update(turnLive, turnStart, System.currentTimeMillis())
     val activity = remember(live.messages, live.runningTools) { SessionLive.activity(live.messages, live.runningTools) }
     // workflows and subagents: their rows in the turns, and "2 running tasks" above the composer
-    val work = SessionWork(session, runs, live.toolProgress)
+    val work = SessionWork(session, runs).live(live)
     val tasks = remember(session, live.messages, live.toolResults, runs, sessions) { Tasks.running(session, live.messages, live.toolResults, runs, sessions) }
     val rim = when {
         waitingOnYou -> RimState.WAITING
@@ -305,16 +381,37 @@ fun ChatScreen(
         bottomBar = {
             // over the keyboard; the composer's own bar padding gives way to it
             Column(Modifier.imePadding()) {
-                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction) }
+                // the agent is busy while it runs: the failed checks would wait behind its turn
+                val fix = repoLive?.takeIf { RepoWords.canFixChecks(it) && !running }?.let { { repoVm.fixChecks(); Unit } }
+                session?.repo?.let { RepoRow(it, live = repoLive, busy = repoBusy, onAction = repoAction, onFix = fix) }
+                TodoStrip(live.todos)
                 session?.let { s -> LocationBanner(s, locVm, devices, onPickDevice = { pickDevice = true }) }
-                RunningTasksLine(tasks, work, live.toolResults)
+                RunningTasksLine(tasks, work, live.toolResults, asks = live.approvals + live.questions)
+                // the session's browser on the hub, live: Watch and Take over (web BrowserLive)
+                // and a Code session's Preview switch on the same row; a picked element goes into the box
+                session?.let {
+                    BrowserLiveLine(it.id, live.messages, live.runningTools, preview = Start.modeOf(it) == StartMode.CODE) { pick ->
+                        vm.draft.value = listOf(vm.draft.value.trimEnd(), pick).filter(String::isNotEmpty).joinToString("\n\n")
+                    }
+                }
                 RetryProvider(session, live.messages, models)
                 val s = session
                 val info = hub.modelInfo(s?.model)
                 val coding = s != null && Start.modeOf(s) == StartMode.CODE
                 // Code's computer says itself only when there is more than one (docs/DESIGN.md 40); the assistant runs on the hub
                 val showComputer = coding && s?.parentId == null && Start.showsComputer(devices, repo = s?.repo != null)
-                val command = if (attachments.isEmpty()) Start.commandOf(draft, commands) else null
+                val comments by vm.comments.list.collectAsStateWithLifecycle()
+                val commentsSending by vm.comments.sending.collectAsStateWithLifecycle()
+                val busy = running || waitingOnYou
+                CommentTray(comments, busy, commentsSending, onSend = { vm.sendComments(busy) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
+                // a message that is one of the hub's commands runs as that command
+                val sendBox: () -> Unit = {
+                    if (attachments.isNotEmpty() || !runLine(draft)) {
+                        vm.send()
+                        // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
+                        scope.launch { listState.animateScrollToItem(0) }
+                    }
+                }
                 ChatComposer(
                     ComposerModel(
                         draft = draft,
@@ -326,24 +423,15 @@ fun ChatScreen(
                         onModel = { vm.pickModel(it) },
                         running = running,
                         busy = sending,
-                        placeholder = if (running) "Queue a message" else Start.placeholder(StartMode.CODE),
-                        // a message that is one of the hub's commands runs as that command
-                        onSend = {
-                            when (command) {
-                                // /export opens the share sheet, not a toast with the whole Markdown
-                                "export" -> {
-                                    vm.draft.value = ""
-                                    vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
-                                }
-                                null -> {
-                                    vm.send()
-                                    // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
-                                    scope.launch { listState.animateScrollToItem(0) }
-                                }
-                                else -> vm.runCommand(draft)
-                            }
-                        },
+                        placeholder = if (running) "Reply or steer" else if (waitingOnYou) "Reply, sent after you answer" else Start.placeholder(StartMode.CODE),
+                        onSend = sendBox,
                         onStop = vm::stop,
+                        // a command runs as one, never into the turn (web Composer send routes it first)
+                        onSteer = { if (attachments.isNotEmpty() || !runLine(draft)) vm.steer() },
+                        askAside = running || waitingOnYou,
+                        btws = btws,
+                        onDismissBtw = vm::dismissBtw,
+                        headsUp = s?.status != SessionStatus.WAITING_RESET,
                         rim = rim,
                         effort = info?.effort,
                         effortValue = s?.chat?.thinking,
@@ -397,6 +485,22 @@ fun ChatScreen(
                             }
                         },
                         commands = commands,
+                        slash = s?.let { ss ->
+                            SlashModel(slashItems, sectioned = true, cwd = ss.cwd, device = ss.device, browse = { dir -> hub.api { it.browse(ss.device, dir) } }, onPick = { item ->
+                                when (Slash.pickAction(item)) {
+                                    SlashPick.SHEET -> openSheet(item.sheet!!)
+                                    SlashPick.FILL -> vm.draft.value = "/${item.name} "
+                                    else -> runLine("/${item.name}")
+                                }
+                            })
+                        },
+                        // Code: Design direction (web Composer.tsx plus)
+                        plus = if (coding && s != null) { dismiss ->
+                            OptionRow("Design direction…", DesignDirections.plusDetail(s.meta), onClick = {
+                                dismiss()
+                                slashSheet = SlashSheet.DESIGN
+                            })
+                        } else null,
                     ),
                     groups = models,
                     onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
@@ -418,20 +522,20 @@ fun ChatScreen(
                     LoadingBox()
                 } else {
                     // tool rows name files relative to the session's folder; the text is at the Text size of Settings, Appearance
-                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity()) {
+                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity(), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
                         LazyColumn(
                             state = listState,
                             reverseLayout = true,
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(questionRows, key = { "q:" + it.key }) { e ->
-                                QuestionPrompt(e.item, onAnswer = { vm.answer(e.item.id, it) }, modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp), viewing = sessionId)
+                                QuestionPrompt(e.item, onAnswer = { vm.answer(e.item.id, it).await() }, modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp), viewing = sessionId)
                             }
                             items(approvalRows, key = { "a:" + it.key }) { e ->
                                 val a = e.item
                                 ApprovalPrompt(
                                     a,
-                                    onDecide = { vm.resolveApproval(a.id, it) },
+                                    onDecide = { vm.resolveApproval(a.id, it).await() },
                                     cwd = session?.cwd,
                                     onConfirm = approvalHold::confirm,
                                     modifier = gapItem().gapRow(e.leaving).padding(horizontal = 20.dp, vertical = 6.dp),
@@ -457,7 +561,7 @@ fun ChatScreen(
                             // never one whose message is in the list already: a key twice would end the screen
                             val taken = rows.flatMapTo(HashSet()) { r -> (r as? ChatItem.User)?.let { PendingQueue.pendingIds(it.message) }.orEmpty() }
                             items(queued.filter { it.id !in taken }.asReversed(), key = { PendingQueue.key(it.id) }) { p ->
-                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) })
+                                PendingUserMessage(p, local = previews[p.id], onRemove = { vm.removeQueued(p.id) }, onSend = { vm.sendHeld(p.id) }, onEdit = if (PendingQueue.canEdit(p, previews[p.id])) ({ vm.editQueued(p) }) else null)
                             }
                             // a message that took a waiting one's place keeps its row (the same key), so nothing moves or rises
                             items(rows.asReversed(), key = { (it as? ChatItem.User)?.let { u -> PendingQueue.keyOf(u.message) } ?: it.key }) { item ->
@@ -541,6 +645,7 @@ fun ChatScreen(
                 if (running) add(SheetAction("Stop", onClick = then { vm.stop() }))
                 // delegated work (docs/DESIGN.md 43): a normal session of its kind from now on
                 if (Delegated.isDelegated(s)) add(SheetAction(Delegated.MOVE, onClick = then { vm.moveToMainList() }))
+                add(SheetAction("Details", onClick = then { details = true }))
                 add(SheetAction("Rename", onClick = then { renaming = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
                 if (!running) add(SheetAction("Compact", onClick = then { vm.runCommand("/compact") }))
@@ -566,6 +671,7 @@ fun ChatScreen(
                 val r = repoLive
                 if (s.repo != null && r != null) {
                     val can = RepoWords.actions(r)
+                    if (RepoWords.canFixChecks(r) && !running) add(SheetAction("Fix failing checks", onClick = then { repoVm.fixChecks() }))
                     if (can.push) add(SheetAction("Push", onClick = then { repoAction(RepoAction.PUSH) }))
                     if (can.openPr) add(SheetAction("Open pull request", onClick = then { repoAction(RepoAction.OPEN_PR) }))
                     val prUrl = r.pr?.url
@@ -595,6 +701,26 @@ fun ChatScreen(
                 if (!s.isChat) add(SheetAction("Move to hub (copy folder)", onClick = then { vm.moveToHub() }))
                 add(SheetAction("Delete", danger = true, onClick = then { deleting = true }))
             },
+        )
+    }
+
+    if (details && s != null) {
+        dev.conclave.app.ui.conversation.SessionPanelSheet(
+            s,
+            messages = live.messages,
+            todos = live.todos,
+            tasks = tasks,
+            runs = runs,
+            results = live.toolResults,
+            info = hub.modelInfo(s.model),
+            devices = devices,
+            toasts = snackbar,
+            onRewound = { rewound ->
+                details = false
+                // the hub cut the history: read it all again, not only what came after the old end
+                vm.rewound(rewound)
+            },
+            onDismiss = { details = false },
         )
     }
 
@@ -630,6 +756,35 @@ fun ChatScreen(
                         vm.restoreFiles(cp.id)
                     },
                     onDismiss = { confirm = null },
+                )
+            }
+        }
+        slashSheet?.let { sh ->
+            if (sh == SlashSheet.CONTEXT) {
+                ContextSheet(ContextUse.of(live.messages, s0, hub.modelInfo(s0.model)), onUsage = onOpenUsage, onDismiss = { slashSheet = null })
+            } else {
+                SlashSheets(
+                    sh, s0, slashItems, skills, live.messages,
+                    SlashSheetActions(
+                        onPick = { item ->
+                            slashSheet = null
+                            when (Slash.pickAction(item)) {
+                                SlashPick.SHEET -> openSheet(item.sheet!!)
+                                SlashPick.FILL -> vm.draft.value = "/${item.name} "
+                                else -> runLine("/${item.name}")
+                            }
+                        },
+                        onPermission = vm::setPermissionMode,
+                        onAgent = vm::setAgent,
+                        onModel = { vm.pickModel(it) },
+                        onEffort = vm::setEffort,
+                        onMemory = vm::setMemory,
+                        onDesign = vm::setDesign,
+                        onOpenSession = onOpenChat,
+                        onOpenAgents = onOpenAgents,
+                        onOpenMemory = onOpenMemory,
+                    ),
+                    onClose = { slashSheet = null },
                 )
             }
         }
@@ -707,6 +862,23 @@ fun ChatScreen(
                 actionsFor = null
                 rewindFor = m
             },
+            onEdit = if (m.role == Role.USER && m.content.visibleText().isNotBlank()) ({
+                actionsFor = null
+                editFor = m
+            }) else null,
+        )
+    }
+
+    editFor?.let { m ->
+        ConfirmDialog(
+            title = "Edit this message?",
+            text = "Everything after it leaves the session, and the text goes back into the composer.",
+            confirmLabel = "Edit",
+            onConfirm = {
+                vm.editSent(m)
+                editFor = null
+            },
+            onDismiss = { editFor = null },
         )
     }
 
@@ -893,10 +1065,13 @@ private fun MessageActionsSheet(
     onFork: () -> Unit,
     onRewind: () -> Unit,
     onSendToFriend: (() -> Unit)? = null,
+    /** Your message: rewind to before it and put its words back in the box (web Turn.tsx Edit). */
+    onEdit: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Conclave.colors.bgRaise) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             if (message.role == Role.USER) SheetRow("Copy", onClick = onCopy)
+            if (onEdit != null) SheetRow("Edit", onClick = onEdit)
             if (message.role == Role.ASSISTANT) SheetRow("Ask another model", onClick = onAskAnother)
             SheetRow("Fork from here", onClick = onFork)
             SheetRow("Rewind to here", onClick = onRewind)

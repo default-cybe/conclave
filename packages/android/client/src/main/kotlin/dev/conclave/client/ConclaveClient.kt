@@ -7,6 +7,7 @@ import dev.conclave.client.model.ApprovalRequest
 import dev.conclave.client.model.ApprovalResponse
 import dev.conclave.client.model.AuditEntry
 import dev.conclave.client.model.BtwAnswer
+import dev.conclave.client.model.ChatParticipant
 import dev.conclave.client.logic.BlockRef
 import dev.conclave.client.logic.Trimmed
 import dev.conclave.client.model.Checkpoint
@@ -28,6 +29,7 @@ import dev.conclave.client.model.FolderCheck
 import dev.conclave.client.model.FolderPath
 import dev.conclave.client.model.GatewayKey
 import dev.conclave.client.model.HubIdentity
+import dev.conclave.client.model.HooksOverview
 import dev.conclave.client.model.HubInfo
 import dev.conclave.client.model.ImageBlock
 import dev.conclave.client.model.IdentityProof
@@ -280,6 +282,18 @@ class ConclaveClient(
         return bytes to (response.header("content-type") ?: "")
     }
 
+    /** GET an absolute [url]; the token goes only with [auth], which callers set for the hub's own /api/ addresses. */
+    internal suspend fun getBytesAt(url: String, auth: Boolean): ByteArray {
+        val reqBuilder = Request.Builder().url(url).get()
+        if (auth && token != null) {
+            identity?.ensure(this)
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        val (response, bytes) = http.newCall(reqBuilder.build()).readBytes()
+        if (!response.isSuccessful) throw ConclaveApiException(response.code, response.message.ifBlank { "HTTP ${response.code}" }, "")
+        return bytes
+    }
+
     private fun errorMessage(text: String): String? = try {
         val el = json.parseToJsonElement(text)
         ((el as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull
@@ -502,6 +516,32 @@ class ConclaveClient(
     suspend fun updateSession(id: String, patch: SessionPatch): Session =
         sendJson("PATCH", p("api", "sessions", id), sessionPatchJson(patch), Session.serializer())
 
+    /**
+     * /design: the direction UI changes take, or null to clear it. A
+     * reference keeps its stored screenshot when [image] is left out, and
+     * JsonNull drops it; a new one is { name, mediaType, data }.
+     */
+    suspend fun setDesign(id: String, direction: String?, url: String? = null, image: JsonElement? = null): Session =
+        sendJson(
+            "PATCH", p("api", "sessions", id),
+            buildJsonObject {
+                if (direction == null) {
+                    put("design", JsonNull)
+                } else {
+                    put("design", buildJsonObject {
+                        put("direction", direction)
+                        if (url != null) put("url", url)
+                        if (image != null) put("image", image)
+                    })
+                }
+            },
+            Session.serializer(),
+        )
+
+    /** The hooks that load for [cwd] (the hub's own folder when null), by event. */
+    suspend fun hooks(cwd: String? = null): HooksOverview =
+        get(p("api", "hooks"), HooksOverview.serializer(), if (cwd != null) mapOf("cwd" to cwd) else emptyMap())
+
     /** Change some of a chat's switches. */
     suspend fun updateChat(id: String, chat: ChatSettingsPatch): Session = updateSession(id, SessionPatch(chat = chat))
 
@@ -571,6 +611,10 @@ class ConclaveClient(
 
     /** Send a waiting message Stop held (QueuedMessage.held): 404 when it is gone. */
     suspend fun sendQueued(id: String, pendingId: String) = sendUnit("POST", p("api", "sessions", id, "queue", pendingId, "send"))
+
+    /** A chat's people (shared chats); a hub from before sharing answers 404. */
+    suspend fun chatParticipants(id: String): List<ChatParticipant> =
+        get(p("api", "sessions", id, "participants"), ListSerializer(ChatParticipant.serializer()))
 
     /** /btw: a side question answered apart from the transcript; the running turn never sees it. */
     suspend fun btw(id: String, text: String): BtwAnswer =

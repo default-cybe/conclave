@@ -127,6 +127,26 @@ struct QueueTests {
         #expect(ids(t) == ["a_1"])
     }
 
+    // #466: Steer only for a Code session's running turn with something in the box (web Composer)
+    @Test func steerShowsWhileACodeTurnRuns() {
+        #expect(PendingQueue.canSteer(Session(id: "s", status: .running), ready: true))
+        #expect(!PendingQueue.canSteer(Session(id: "s", status: .running), ready: false))
+        #expect(!PendingQueue.canSteer(Session(id: "s", status: .waitingApproval), ready: true))
+        #expect(!PendingQueue.canSteer(Session(id: "s", status: .idle), ready: true))
+        #expect(!PendingQueue.canSteer(Session(id: "c", status: .running, kind: .chat), ready: true))
+        #expect(!PendingQueue.canSteer(nil, ready: true))
+    }
+
+    // #465: Send on a message Stop held runs it now (web sendHeld)
+    @Test func sendNowPostsTheHeldMessage() async throws {
+        let hub = MockHub()
+        hub.enqueue(#"{"ok":true}"#)
+        try await hub.client().sendQueued("s1", pendingId: "a_held1")
+        let req = try #require(hub.take())
+        #expect(req.method == "POST")
+        #expect(req.path == "/api/sessions/s1/queue/a_held1/send")
+    }
+
     @Test func removeTakesItOffAndARefusalPutsItBack() {
         var t = TranscriptReducer.apply(Transcript(sessionId: "s1"), .sessionQueue(sessionId: "s1", queue: [q("a"), q("b")]))
         t = TranscriptReducer.sent(t, q("c"))

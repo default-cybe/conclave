@@ -32,6 +32,11 @@ extension ConclaveClient {
         try await get(["api", "usage", "recent"], query: [("limit", String(limit))])
     }
 
+    /// GET /api/usage/chats: the range's top-level chats by tokens, subagents rolled in.
+    public func usageByChat(from: Int64, to: Int64) async throws -> UsageByChat {
+        try await get(["api", "usage", "chats"], query: [("from", String(from)), ("to", String(to))])
+    }
+
     /// The stored plan and key limits.
     public func limits() async throws -> [LimitState] { try await get(["api", "limits"]) }
 

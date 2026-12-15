@@ -3,8 +3,10 @@
  * not on the hub yet, replies fading out before an edit or a retry, the
  * open preview, the rail, and the switches new chats start with.
  */
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { ChatSettings } from '@conclave/core/types';
+import type { Attachment } from '@conclave/core/client';
 import { isEffortSetting } from '@conclave/core/providers/effort';
 import { isCyberProgram, type CyberProgram } from '@conclave/core/providers/access-programs';
 
@@ -53,6 +55,8 @@ interface ChatUi {
   editing: Record<string, string | undefined>;
   /** Text to put back in a chat's composer (queued messages a Stop dropped). */
   restore: Record<string, string | undefined>;
+  /** A queued message Edit took off: its words and files wait here for the session's composer, mounted or not. */
+  putBack: Record<string, PutBack | undefined>;
   preview?: PreviewDoc;
   /** Desktop: the rail is in the layout. Remembered per device. */
   railOpen: boolean;
@@ -60,6 +64,8 @@ interface ChatUi {
   scrolled: boolean;
   /** The chat to open the Continue as a session dialog for. */
   continuing?: string;
+  /** Filter this list: the sidebar's filter words; undefined while the field is closed. */
+  sideFilter?: string;
 }
 
 const RAIL_KEY = 'conclave.chat.rail';
@@ -82,6 +88,7 @@ export const useChatUi = create<ChatUi>(() => ({
   asking: {},
   editing: {},
   restore: {},
+  putBack: {},
   railOpen: readRail(),
   scrolled: false,
 }));
@@ -143,6 +150,33 @@ export function setRestore(chatId: string, text: string | undefined) {
   set((s) => ({ restore: { ...s.restore, [chatId]: text } }));
 }
 
+export interface PutBack {
+  text: string;
+  /** As the composer's strip shows them: size from the base64, a picture's thumbnail. */
+  files: Array<Attachment & { size: number; preview?: string }>;
+}
+
+/** Edit on a queued message: its words (on a new line after any not taken yet) and files go to the session's composer. */
+export function putBack(sessionId: string, text: string, files: Attachment[]) {
+  set((s) => {
+    const was = s.putBack[sessionId];
+    return { putBack: { ...s.putBack, [sessionId]: { text: [was?.text, text].filter(Boolean).join('\n'), files: [...(was?.files ?? []), ...files.map(strip)] } } };
+  });
+}
+
+const strip = (a: Attachment) => ({ ...a, size: Math.floor(((a.data?.length ?? 0) * 3) / 4), preview: a.mediaType.startsWith('image/') && a.data ? `data:${a.mediaType};base64,${a.data}` : undefined });
+
+/** A composer takes what Edit put back for its session, now or when it mounts. */
+export function usePutBack(sessionId: string, take: (b: PutBack) => void) {
+  const back = useChatUi((s) => s.putBack[sessionId]);
+  useEffect(() => {
+    if (!back) return;
+    set((s) => ({ putBack: { ...s.putBack, [sessionId]: undefined } }));
+    take(back);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [back, sessionId]);
+}
+
 export function openPreview(doc: PreviewDoc) {
   set({ preview: doc });
 }
@@ -158,6 +192,11 @@ export function setRailOpen(open: boolean) {
   } catch {
     /* private mode: keep it for this tab */
   }
+}
+
+/** Open (""), type in, or close (undefined) the sidebar's filter field. */
+export function setSideFilter(q: string | undefined) {
+  set({ sideFilter: q });
 }
 
 export function setScrolled(v: boolean) {

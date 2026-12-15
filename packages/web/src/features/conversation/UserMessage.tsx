@@ -23,7 +23,7 @@ import { api } from '@/lib/api';
 import { CODE_AGENT } from '@/features/home/start';
 import { msgText } from '@/features/chat/util';
 import { PersonLine, senderName } from '@/features/chat/shared';
-import { pendingWord, SendHeld, storedWord } from '@/features/chat/Pending';
+import { EditQueued, pendingWord, SendHeld, storedWord } from '@/features/chat/Pending';
 import { attachmentsOf, branchChat, replaceFrom } from './actions';
 import { BUBBLE, BubbleText } from '@/components/ui/Bubble';
 import { PlainText } from './ChatMarkdown';
@@ -389,6 +389,7 @@ export function QueuedBubble({ item, chatId }: { item: QueuedMessage; chatId: st
         </button>
         <span className="text-[12px] text-fg-3 phone:text-[13px]">{pendingWord(item)}</span>
         <SendHeld sessionId={chatId} item={item} className="ml-1 phone:text-[13px]" />
+        <EditQueued sessionId={chatId} item={item} className="ml-1 phone:text-[13px]" />
       </div>
     </div>
   );
