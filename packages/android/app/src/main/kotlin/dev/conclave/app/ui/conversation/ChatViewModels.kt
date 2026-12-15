@@ -956,7 +956,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
      * on, the session is switched before the message goes. A message that
      * is one of the hub's [commands] runs as that command in the new session.
      */
-    fun startCode(setup: Start.Setup, commands: List<CommandDef>, onOpen: (String) -> Unit) {
+    fun startCode(setup: Start.Setup, commands: List<CommandDef>, onOpen: (String) -> Unit, security: Boolean = false) {
         val text = draft.value.trim()
         val files = attachments.value
         val d = code.value
@@ -966,8 +966,10 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         val command = if (files.isEmpty()) Start.commandOf(text, commands) else null
         val priv = privacy.value
         val effort = Effort.clamp(d.thinking, hub.modelInfo(setup.model)?.effort)
-        val chat = if (effort == null && priv.memory == MemoryMode.SAVE && !sameModel.value) null else priv.chat(pinned(ChatSettingsPatch(thinking = effort)))
-        val incognito = if (priv.incognito) true else null
+        // a hunt starts with the Security switch on: the hub loads the security agent and makes the hunt folder
+        val chat = if (effort == null && priv.memory == MemoryMode.SAVE && !sameModel.value && !security) null else priv.chat(pinned(ChatSettingsPatch(thinking = effort, security = if (security) true else null)))
+        // a hunt is never incognito (web start.ts offersIncognito)
+        val incognito = if (priv.incognito && !security) true else null
         sending.value = true
         viewModelScope.launch {
             try {

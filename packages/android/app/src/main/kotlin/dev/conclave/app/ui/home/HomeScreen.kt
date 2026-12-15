@@ -180,7 +180,9 @@ fun HomeScreen(
         if (connection == ConnectionState.OPEN) hubDefault = runCatching { hub.api { it.config() }.config.string("defaultDevice")?.ifBlank { null } }.getOrDefault(hubDefault)
     }
     val hour = remember { LocalTime.now().hour }
-    val coding = mode == StartMode.CODE
+    // a hunt starts as Code does, with the security agent and the Security switch on (web SessionStart hunt)
+    val coding = mode.inFolders
+    val hunt = mode == StartMode.SECURITY
     val assisting = mode == StartMode.ASSISTANT
 
     // the models of providers that are off (a harness) are not carried over from the last session
@@ -189,7 +191,7 @@ fun HomeScreen(
     val lastCode = remember(sessions.isNotEmpty()) { Start.lastOwn(sessions, StartMode.CODE) }
     val defaultModel = info?.defaultModel?.ifBlank { null }
     fun setupOf(d: CodeDefaults): Start.Setup =
-        Start.code(Start.CodeInput(d.agent, d.model, d.device, d.cwd, lastCode, agents, defaultModel, devices, off, hubDefault, d.cwdDevice))
+        Start.code(Start.CodeInput(d.agent, d.model, d.device, d.cwd, lastCode, agents, defaultModel, devices, off, hubDefault, d.cwdDevice, security = hunt))
     val setup = setupOf(code)
     val assistantModel = Start.assistantModel(code.assistantModel, agents, defaultModel, off)
     val chatModel = model ?: defaultModel
@@ -203,7 +205,7 @@ fun HomeScreen(
                 held = true
                 where = true
             }
-            else -> chat.startCode(setup, commands, onOpenSession)
+            else -> chat.startCode(setup, commands, onOpenSession, security = hunt)
         }
     }
     // Assistant and Code share the permission mode and Effort picked here (web picks)
@@ -327,7 +329,7 @@ fun HomeScreen(
                         onModel = { pickModel(it, assistant = false) },
                         running = false,
                         busy = sending,
-                        placeholder = issue?.let { "Add a note for #${it.number}" } ?: Start.placeholder(StartMode.CODE),
+                        placeholder = issue?.let { "Add a note for #${it.number}" } ?: Start.placeholder(mode),
                         sendEmpty = issue != null,
                         onSend = ::send,
                         onStop = {},
@@ -423,7 +425,7 @@ fun HomeScreen(
             onDone = {
                 where = false
                 // a send waited for the place: it goes now; from a chip or "+" the place is only set
-                if (held) chat.startCode(setupOf(chat.code.value), commands, onOpenSession)
+                if (held) chat.startCode(setupOf(chat.code.value), commands, onOpenSession, security = hunt)
                 held = false
             },
             onDismiss = {
