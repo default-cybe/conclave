@@ -11,13 +11,22 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
-- Android composer matches the web's "/" and "@" menus: a session's "/" menu has Commands, Skills and Custom sections with the web's words, and settings commands (/help, /status, /cost, /resume, /memory, /skills, /hooks, /agents, /permissions, /model, /context, /mcp, /design) open sheets. A chat's "/" menu lists the chat commands and the agent's skills. "@" lists files in the session folder, folders first, and inserts the path. Design direction is in Code's + menu and `/design`.
-- Android transcript matches the web: tool rows show live elapsed time, "waiting on you", "denied" and "exit N", the last 8 lines of a running command, tappable web search results, and diffs with line numbers and syntax colours. MemoryForget shows the retired note struck through. Tap diff line numbers to leave line comments, collected in a tray over the composer (Send to agent or Queue for agent). A `finding` notice shows as the finding card.
-- Android and iPad approval and question cards match the web: a live "Waiting 2 min", the agent's reason, "Show the changes" with the diff, and "Always allow…" names the rule before it saves it. Several questions step one at a time ("1 of 2") and send together. A card stays busy until its request ends, and a failed send can be tried again. The media viewer plays audio, pages PDFs, shows text files, and has Copy picture (and Jump to message on iPad).
 - Android session panel matches the web: Details in the session sheet opens Details and Files tabs, with cards by the session's kind (Context, Environment, Plan, Changes with checkpoints, Background tasks, Memory used). Files lists every file of the conversation grouped Generated, Screenshots and Uploaded, pictures and videos as a grid. The plan shows as a strip above the composer, the running tasks line says ", waiting on you" in amber, and "Fix failing checks" sends a pull request's failed checks to the agent.
 - Android navigation matches the web and iPad: Goals (active goals by area with next step, due date, subgoals and open tasks, a detail with the progress log, Edit, Mark done or Reopen) is a row in the Assistant side panel and a page in Settings. Side by side shows 2 to 4 sessions as columns on a tablet, saved to your account. Side panel rows show their state as a word and unread titles in bold.
 - Android Search (the command palette) matches the web: Actions, Chats, Sessions, Pages, Agents, Models and Memory, the `>` `@` `#` limits, Recent commands, and lists to switch the model, agent or style and to run a routine or a workflow. The Inbox has the Show filter, past chats offers from a newly paired computer, and two panes on a tablet with Deny selected. Chat mode lists chats shared with you and invites to accept or decline. iPad Search gets the same sub lists.
 - Android Settings match the web: Hold notifications, per device Rename, Edit roots, Remove and Update, the import offer card, People for the owner (Add person, Access, Password, Invite link, Disable, Remove), Your account (picture, names, email, password, usage, your computers), and Appearance (Logos, Density, Reduce motion). A member's name field now saves their own display name.
+
+## [0.4.137] - 2026-12-15
+
+### Added
+
+- Android composer matches the web's "/" and "@" menus: a session's "/" menu has Commands, Skills and Custom sections with the web's words, and settings commands (/help, /status, /cost, /resume, /memory, /skills, /hooks, /agents, /permissions, /model, /context, /mcp, /design) open sheets. A chat's "/" menu lists the chat commands and the agent's skills. "@" lists files in the session folder, folders first, and inserts the path. Design direction is in Code's + menu and `/design`.
+- Android transcript matches the web: tool rows show live elapsed time, "waiting on you", "denied" and "exit N", the last 8 lines of a running command, tappable web search results, and diffs with line numbers and syntax colours. MemoryForget shows the retired note struck through. Tap diff line numbers to leave line comments, collected in a tray over the composer (Send to agent or Queue for agent). A `finding` notice shows as the finding card.
+- Android and iPad approval and question cards match the web: a live "Waiting 2 min", the agent's reason, "Show the changes" with the diff, and "Always allow…" names the rule before it saves it. Several questions step one at a time ("1 of 2") and send together. A card stays busy until its request ends, and a failed send can be tried again. The media viewer plays audio, pages PDFs, shows text files, and has Copy picture (and Jump to message on iPad).
+
+### Fixed
+
+- Accounts: Refresh (and a read after a limit or Try now) now reads plan usage again even when a timed read is already running. Before, it waited for that read, which could have skipped the plan or read it before the change, so a full window was seen up to a read later.
 
 ## [0.4.136] - 2026-12-15
 
