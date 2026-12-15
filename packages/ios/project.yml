@@ -32,7 +32,12 @@ targets:
     platform: iOS
     # Resources: Mona Sans and JetBrains Mono (SIL OFL, from the Android app), the launch knot and
     # ground (packages/mobile/assets, made by scripts/brand/knot.ts), the accent, makers' logos (@lobehub, MIT)
-    sources: [App/Sources, App/Resources]
+    # and mermaid (vendor/mermaid, MIT) for diagrams in chat, read in place, not copied (DiagramView)
+    sources:
+      - App/Sources
+      - App/Resources
+      - path: ../../vendor/mermaid/mermaid.min.js
+        buildPhase: resources
     dependencies:
       - package: ConclaveKit
       - package: Markdown

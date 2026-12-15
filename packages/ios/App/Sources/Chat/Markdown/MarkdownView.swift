@@ -57,6 +57,7 @@ private struct BlockView: View {
     let block: MDBlock
     let m: Metrics
     var scrollId: String? = nil
+    @AppStorage(Diagrams.settingKey) private var diagrams = true
 
     var body: some View {
         switch block {
@@ -91,8 +92,12 @@ private struct BlockView: View {
                     }
                 }
             }
-        case .code(let language, let text):
-            CodeBlockView(language: language, text: text)
+        case .code(let language, let text, let closed):
+            if diagrams, let kind = Diagrams.kind(lang: language, code: text, closed: closed) {
+                DiagramView(kind: kind, language: language, text: text)
+            } else {
+                CodeBlockView(language: language, text: text)
+            }
         case .quote(let inner):
             MarkdownView(blocks: inner)
                 .foregroundStyle(Tone.fg2)
@@ -115,10 +120,8 @@ private struct BlockView: View {
 struct CodeBlockView: View {
     let language: String?
     let text: String
-    @State private var copied = false
     /// html and svg blocks open in a sandboxed preview (web ChatMarkdown Preview).
     @State private var previewing = false
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         let preview = CodePreview.lang(language, text)
@@ -132,23 +135,7 @@ struct CodeBlockView: View {
                         .frame(minHeight: 32).padding(.horizontal, 6)
                         .accessibilityIdentifier("code-preview")
                 }
-                Button {
-                    UIPasteboard.general.string = text
-                    withAnimation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce)) { copied = true }
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce)) { copied = false }
-                    }
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 12))
-                        .foregroundStyle(copied ? Tone.ok : Tone.fg3)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(copied ? "Copied" : "Copy code")
+                CopyCodeButton(text: text)
             }
             .padding(.leading, 12).padding(.trailing, 2)
             .frame(height: 32)
@@ -168,6 +155,33 @@ struct CodeBlockView: View {
         .sheet(isPresented: $previewing) {
             if let preview { PreviewSheet(code: text, lang: preview) }
         }
+    }
+}
+
+/// The code block's copy icon, which turns into a check for 1.5 s (a diagram's row has it too).
+struct CopyCodeButton: View {
+    let text: String
+    @State private var copied = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            withAnimation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce)) { copied = true }
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce)) { copied = false }
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 12))
+                .foregroundStyle(copied ? Tone.ok : Tone.fg3)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Copied" : "Copy code")
     }
 }
 

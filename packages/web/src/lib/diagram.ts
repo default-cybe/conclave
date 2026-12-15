@@ -62,7 +62,6 @@ export function renderMermaid(src: string, dark: boolean): Promise<string> {
       flowchart: { htmlLabels: false },
       suppressErrorRendering: true,
       theme: dark ? 'dark' : 'neutral',
-      // the page's font by name, so the picture keeps it in the viewer's <img> too
       // the <img> in the viewer cannot see the page's web fonts: a system sans after it, never the serif/mono default
       fontFamily: `${getComputedStyle(document.body).fontFamily || 'inherit'}, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`,
       // an %%{init}%% line in the fence cannot turn these back
