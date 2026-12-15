@@ -462,7 +462,8 @@ for t in light dark; do
     sleep 2 && shot "extensions-$t.png"
     await_text Overview 10 tap && await_text Loaded 20 && sleep 2 && shot "extensions-overview-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
-    await_text Skills 10 tap && await_text Learned 20 && sleep 2 && shot "extensions-skills-$t.png" || true
+    # Learned sits below the fold under the demo skills, so wait for one of those
+    await_text Skills 10 tap && await_text release-notes 20 && sleep 2 && shot "extensions-skills-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
     await_text Commands 10 tap && sleep 3 && shot "extensions-commands-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
