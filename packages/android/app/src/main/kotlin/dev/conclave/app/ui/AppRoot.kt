@@ -151,6 +151,8 @@ object Routes {
 
     // the pages Settings opens (the side panel lists only the conversations), and Settings
     const val TASKS = "tasks"
+    const val GOALS = "goals"
+    const val SPLIT = "sessions/split"
     const val USAGE = "usage"
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
@@ -257,6 +259,8 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.USAGE -> push(Routes.USAGE)
     SettingsPage.DEVICES -> push(Routes.DEVICES)
     SettingsPage.MAP -> push(Routes.MAP)
+    SettingsPage.GOALS -> push(Routes.GOALS)
+    SettingsPage.SPLIT -> push(Routes.SPLIT)
 }
 
 @Composable
@@ -465,6 +469,8 @@ private fun MainScaffold() {
                     onTasks = { close { navigateTop(nav, Routes.TASKS) } },
                     inCanvas = route?.startsWith(Routes.CANVAS) == true,
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
+                    inGoals = route == Routes.GOALS,
+                    onGoals = { close { navigateTop(nav, Routes.GOALS) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -663,6 +669,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
                     onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
                     onOpenUsage = openUsage,
+                    onOpenSplit = { nav.navigate(Routes.SPLIT) },
                     onOpenAgents = { nav.navigate(Routes.AGENTS) },
                     onOpenMemory = { nav.navigate(Routes.MEMORY) },
                 )
@@ -675,6 +682,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
+            composable(Routes.GOALS) { dev.conclave.app.ui.home.GoalsScreen(onBack = back) }
+            composable(Routes.SPLIT) { dev.conclave.app.ui.chat.SplitScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.session(id)) }) }
             composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }) }
             composable(Routes.REFLECT) { ReflectScreen(onBack = back) }
             composable(Routes.AGENTS) { AgentsScreen(onBack = back, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) }) }

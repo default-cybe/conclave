@@ -181,10 +181,10 @@ scroll_tap() {
   await_text "$1" 5 tap
 }
 
-# Back closes the side panel when it is open ("Group by" shows only there); deep links leave it open,
+# Back closes the side panel when it is open ("Sort and group" shows only there); deep links leave it open,
 # so a panel left open would cover every shot after it
 close_panel() {
-  if dump && find_text "Group by" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  if dump && find_text "Sort and group" >/dev/null; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
   return 0
 }
 
@@ -273,8 +273,9 @@ for t in light dark; do
   # after a cold start the hub's data arrives in parts; "2 need you" under the greeting means it is in
   await_text "2 need you" 30
   shot "home-$t.png"
-  await_text Menu 15 tap && sleep 2 && await_text "Group by" 10 && shot "panel-$t.png"
-  await_text Chats 10 tap && sleep 3 && shot "chats-$t.png"
+  await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
+  # the panel's mode switch is Chat, Assistant, Code (no Chats row any more)
+  await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
   panel Code && sleep 3 && shot "code-$t.png"
@@ -282,6 +283,18 @@ for t in light dark; do
   await_text "Inbox, *" 15 tap && sleep 3 && shot "inbox-$t.png"
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
+  # Settings' Goals (Automation) and Side by side (Advanced); each page, then Back to Settings
+  for page in Goals "Side by side"; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
+    # a goal's detail: the progress log and its subgoals with Complete and Reopen (demo-hub's Run a 10k)
+    if [ "$page" = Goals ]; then
+      sleep 2 && await_text "Run a 10k" 15 tap && await_text Progress 25 && sleep 2 && shot "goal-$t.png"
+      # the sheet, open late or at once, closes first, so the next Back leaves Goals
+      sleep 2
+      if dump && find_text "Delete goal" >/dev/null; then adb shell input keyevent KEYCODE_BACK && sleep 2; fi
+    fi
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  done
   # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
   # the AI connections pages open by link (conclave://settings/<page>), so a panel that did not open skips none of them
   for page in accounts limit-fallback refusal-fallback gateway secrets; do

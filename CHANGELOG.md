@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Android session panel matches the web: Details in the session sheet opens Details and Files tabs, with cards by the session's kind (Context, Environment, Plan, Changes with checkpoints, Background tasks, Memory used). Files lists every file of the conversation grouped Generated, Screenshots and Uploaded, pictures and videos as a grid. The plan shows as a strip above the composer, the running tasks line says ", waiting on you" in amber, and "Fix failing checks" sends a pull request's failed checks to the agent.
+- Android navigation matches the web and iPad: Goals (active goals by area with next step, due date, subgoals and open tasks, a detail with the progress log, Edit, Mark done or Reopen) is a row in the Assistant side panel and a page in Settings. Side by side shows 2 to 4 sessions as columns on a tablet, saved to your account. Side panel rows show their state as a word and unread titles in bold.
 
 ## [0.4.137] - 2026-12-15
 
