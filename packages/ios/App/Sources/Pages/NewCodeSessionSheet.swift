@@ -19,6 +19,14 @@ struct NewCodeSessionSheet: View {
     @State private var browsing = false
     @State private var starting = false
     @State private var startError: String?
+    /// Code from GitHub (web RepoPicker): the repository, its branch and an open issue; no folder then.
+    @State private var repos: [GithubRepo]?
+    @State private var gh = RepoChoice()
+    /// An issue link as it is pasted; one that reads picks its repository and the issue.
+    @State private var link = ""
+    /// Run in a worktree (web SessionStart): offered when the folder is in a git repository.
+    @State private var git: FolderGit?
+    @State private var worktree = false
     @Environment(\.dismiss) private var dismiss
 
     /// `device` and `cwd` preset the place: a project group's "+" in the sidebar (web New session here).
@@ -56,6 +64,8 @@ struct NewCodeSessionSheet: View {
                         Text(d).font(.sans(12.5)).foregroundStyle(Tone.fg3).lineLimit(2).padding(.leading, 2)
                     }
                 }
+                if mode != .security { githubSection }
+                if gh.repo == nil {
                 VStack(alignment: .leading, spacing: 10) {
                     searchField
                     CardSection(title: searching ? "Folders" : "Recent", note: rows.isEmpty ? (searching ? "No folder matches." : "No recent folders on this computer.") : nil) {
@@ -65,6 +75,13 @@ struct NewCodeSessionSheet: View {
                     Button("Browse…", systemImage: "folder") { browsing = true }
                         .buttonStyle(CVButton(look: .outline))
                         .accessibilityIdentifier("folder-browse")
+                    if git?.git == true {
+                        CardRow(label: "Run in a worktree", detail: worktree ? GithubStartWords.worktreeDetail(git) : "Works in the folder itself.") {
+                            Toggle("", isOn: $worktree).labelsHidden().tint(Tone.signal).accessibilityLabel("Run in a worktree")
+                        }
+                        .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+                    }
+                }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     if let cwd { Text(cwd).font(.mono(12.5)).foregroundStyle(Tone.fg2).lineLimit(1).truncationMode(.head) }
@@ -83,8 +100,22 @@ struct NewCodeSessionSheet: View {
         .task { await loadDevices() }
         .task { await hub.loadAgents() }
         .task { projects = (try? await hub.client.projects()) ?? [] }
+        .task { if mode != .security { repos = try? await hub.client.githubRepos() } }
+        // the picked repository's branches and issues; a late answer for another one is dropped
+        .task(id: gh.repo?.fullName) {
+            guard let name = gh.repo?.fullName else { return }
+            let branches = try? await hub.client.githubBranches(name).branches
+            gh.loaded(name, branches: branches)
+            let issues = try? await hub.client.githubIssues(name)
+            gh.loaded(name, issues: issues)
+        }
         // a folder belongs to its computer
         .onChange(of: device) { cwd = nil }
+        .task(id: "\(device)\n\(cwd ?? "")") {
+            git = nil
+            worktree = false
+            if let cwd { git = try? await hub.client.folderGit(device: device, path: cwd) }
+        }
         .sheet(isPresented: $browsing) {
             FolderBrowser(client: hub.client, device: device, start: cwd) { cwd = $0 }
         }
@@ -114,6 +145,45 @@ struct NewCodeSessionSheet: View {
             ErrorBox(message: devicesError) { Task { await loadDevices() } }
         } else {
             LoadingLine(text: "Reading your computers")
+        }
+    }
+
+    /// web SessionStart's GitHub repository, Start from and Issue rows. A miss (no token) leaves it out.
+    @ViewBuilder private var githubSection: some View {
+        if let repos, !repos.isEmpty {
+            CardSection(title: "GitHub repository", note: gh.repo == nil ? nil : "The session starts in a new worktree of it on its own branch.") {
+                CardRow(label: "Repository") {
+                    Menu(gh.repo?.fullName ?? "None") {
+                        Button("None") { gh.pick(nil) }
+                        ForEach(repos) { r in Button(r.fullName) { gh.pick(r) } }
+                    }
+                    .font(.sans(13.5, .medium)).accessibilityIdentifier("repo-pick")
+                }
+                // web RepoPicker: a pasted issue link picks the repository and the issue together
+                CardRow(label: "Issue link") {
+                    TextField("Paste an issue link", text: $link)
+                        .font(.sans(13.5)).multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: link) { if gh.paste(link, repos: repos) { link = "" } }
+                        .accessibilityIdentifier("issue-link")
+                }
+                if let repo = gh.repo {
+                    CardRow(label: "Start from") {
+                        Menu(gh.base ?? repo.defaultBranch) {
+                            ForEach(gh.branches, id: \.self) { b in Button(b) { gh.base = b } }
+                        }
+                        .font(.mono(12.5))
+                    }
+                    CardRow(label: "Issue") {
+                        Menu(gh.issue.map(GithubStartWords.issueLine) ?? (gh.issues.isEmpty ? "No open issues." : "None")) {
+                            Button("None") { gh.issue = nil }
+                            ForEach(gh.issues) { i in Button(GithubStartWords.issueLine(i)) { gh.issue = i } }
+                        }
+                        .font(.sans(13.5)).lineLimit(1).disabled(gh.issues.isEmpty && gh.issue == nil)
+                        .accessibilityIdentifier("issue-pick")
+                    }
+                }
+            }
         }
     }
 
@@ -162,7 +232,14 @@ struct NewCodeSessionSheet: View {
         starting = true
         startError = nil
         do {
-            let s = try await hub.client.createSession(CreateSessionInput(agent: picked, cwd: cwd, device: device))
+            let s: Session
+            if let repo = gh.repo {
+                s = try await hub.client.createRepoSession(repo: repo.fullName, base: gh.base, issue: gh.issue?.number, device: device, agent: picked)
+            } else if worktree, git?.git == true, let cwd {
+                s = try await hub.client.createWorktreeSession(folder: cwd, device: device, agent: picked)
+            } else {
+                s = try await hub.client.createSession(CreateSessionInput(agent: picked, cwd: cwd, device: device))
+            }
             created(s.id)
             dismiss()
         } catch {
@@ -194,6 +271,11 @@ struct FolderBrowser: View {
     @State private var mismatch: String?
     @State private var busy: String?
     @State private var failed: String?
+    /// New folder's name while it is typed (web FolderBrowser newName); nil: the button shows.
+    @State private var newName: String?
+    /// Add as project's name while it is typed (web adding); nil: not adding.
+    @State private var adding: String?
+    @State private var projects: [Project] = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -234,18 +316,24 @@ struct FolderBrowser: View {
                 } else {
                     LoadingLine(text: "Reading the folder")
                 }
-                Button(hidden ? "Hide dot folders" : "Show hidden") { hidden.toggle() }
-                    .buttonStyle(CVButton(look: .quiet))
+                HStack(spacing: 8) {
+                    if choice == nil { newFolderRow }
+                    Spacer(minLength: 0)
+                    Button(hidden ? "Hide dot folders" : "Show hidden") { hidden.toggle() }
+                        .buttonStyle(CVButton(look: .quiet))
+                }
                 if let choice {
                     chooserButtons(choice)
                 } else {
-                    Button("Use this folder") {
-                        if let path { choose(path) }
-                        dismiss()
+                    if let path, let name = FolderWords.projectName(projects, device: device, path) {
+                        Text("In project \(name).").font(.sans(12.5)).foregroundStyle(Tone.fg3)
                     }
-                    .buttonStyle(CVButton(look: .solid, height: 40, full: true))
-                    .disabled(path == nil)
-                    .accessibilityIdentifier("folder-use")
+                    if let failed { Text(failed).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true) }
+                    addProjectRow
+                    Button(busy == "add" ? "Adding" : adding != nil ? "Add and select" : "Use this folder") { Task { await select() } }
+                        .buttonStyle(CVButton(look: .solid, height: 40, full: true))
+                        .disabled(path == nil || busy != nil || (adding.map { $0.trimmingCharacters(in: .whitespaces).isEmpty } ?? false))
+                        .accessibilityIdentifier("folder-use")
                 }
             }
             .padding(24)
@@ -254,7 +342,73 @@ struct FolderBrowser: View {
         }
         .background(Tone.bg.ignoresSafeArea())
         .task(id: "\(path ?? "")\n\(tick)") { await load() }
+        // a name typed for one folder is not the next folder's
+        .onChange(of: path) { adding = nil; newName = nil; failed = nil }
         .task(id: "identify \(path ?? "")") { await identify() }
+        .task { if choice == nil { projects = (try? await client.projects()) ?? [] } }
+    }
+
+    /// web FolderBrowser: New folder, then its name with Create and Cancel; the new folder opens.
+    @ViewBuilder private var newFolderRow: some View {
+        if let name = newName {
+            TextField("Folder name", text: Binding(get: { name }, set: { newName = $0 }))
+                .font(.sans(14)).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .onSubmit { Task { await makeFolder() } }
+                .padding(.horizontal, 10).frame(height: 32)
+                .panel(Tone.sunk, radius: Radius.r2, border: !name.isEmpty && !FolderWords.folderNameOk(name) ? Tone.fault : Tone.rule2)
+                .accessibilityLabel("New folder name")
+                .accessibilityIdentifier("folder-new-name")
+            Button("Create") { Task { await makeFolder() } }.buttonStyle(CVButton(look: .outline)).disabled(!FolderWords.folderNameOk(name))
+            Button("Cancel") { newName = nil }.buttonStyle(CVButton(look: .quiet))
+        } else {
+            Button("New folder") { newName = "" }.buttonStyle(CVButton(look: .outline)).disabled(entries == nil)
+                .accessibilityIdentifier("folder-new")
+        }
+    }
+
+    /// web FolderBrowser footer: Add as project (not inside one already), its name and Not now.
+    @ViewBuilder private var addProjectRow: some View {
+        if let path, FolderWords.projectName(projects, device: device, path) == nil {
+            if let name = adding {
+                HStack(spacing: 8) {
+                    TextField("Project name", text: Binding(get: { name }, set: { adding = $0 }))
+                        .font(.sans(14)).autocorrectionDisabled()
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule2)
+                        .accessibilityLabel("Project name")
+                    Button("Not now") { adding = nil }.buttonStyle(CVButton(look: .quiet))
+                }
+            } else {
+                Button("Add as project") { adding = (path as NSString).lastPathComponent }
+                    .buttonStyle(CVButton(look: .quiet)).disabled(entries == nil)
+                    .accessibilityIdentifier("folder-add-project")
+            }
+        }
+    }
+
+    private func makeFolder() async {
+        guard let name = newName, FolderWords.folderNameOk(name), let path else { return }
+        failed = nil
+        do {
+            let r = try await client.makeFolder(device: device, path: FolderWords.join(path, name.trimmingCharacters(in: .whitespaces)))
+            if r.exists { newName = nil; self.path = r.path }
+        } catch {
+            failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func select() async {
+        guard let path else { return }
+        if let name = FolderWords.addProjectName(adding, projects: projects, device: device, path) {
+            busy = "add"
+            defer { busy = nil }
+            do { _ = try await client.addProject(device: device, path: path, name: name) } catch {
+                failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+                return
+            }
+        }
+        choose(path)
+        dismiss()
     }
 
     private var title: String {

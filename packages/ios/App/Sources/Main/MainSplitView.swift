@@ -2,7 +2,7 @@ import ConclaveKit
 import SwiftUI
 
 /// The pages the sidebar opens besides chats.
-enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations, split, audit, limitfallback, refusalfallback }
+enum SidePage: String { case inbox, devices, settings, search, memory, usage, tasks, workflows, agents, today, routines, providers, subscriptions, secrets, accounts, people, remote, reflect, meetings, friends, shares, map, files, canvas, maps, websearch, apps, calmail, meetingsettings, sitelogins, updates, gateway, backup, memberdefaults, assistant, goals, extensions, conversations, split, audit, limitfallback, refusalfallback, logs }
 
 /// The iPad layout: sidebar, transcript and an inspector. On iPhone and in a narrow window it
 /// collapses to a stack. Each window keeps its own selection.
@@ -59,9 +59,10 @@ struct MainSplitView: View {
                         case .audit: AuditView(hub: hub)
                         case .limitfallback: LimitFallbackView(hub: hub)
                         case .refusalfallback: LimitFallbackView(hub: hub, refusal: true)
+                        case .logs: LogsView(hub: hub)
                         case .memberdefaults: MemberDefaultsView(hub: hub)
                         case .files: FilesView(hub: hub)
-                        case .canvas: CanvasView(hub: hub, open: $canvasFile)
+                        case .canvas: CanvasView(hub: hub, open: $canvasFile, openSession: { open($0) })
                         case .reflect: ReflectView(hub: hub, back: { self.page = .settings }, open: { open($0) })
                         case .assistant: AssistantSettingsView(hub: hub) { self.page = .reflect }
                         case .remote: RemoteView(hub: hub) { self.page = .settings }
@@ -85,7 +86,7 @@ struct MainSplitView: View {
                         ChatView(chat: hub.chat(id), hub: hub, title: hub.session(id).map(Panel.title) ?? "") { selection = $0 }
                             .id(id)
                     } else if sideMode == "canvas", hub.me?.modeOn("canvas") != false {
-                        CanvasView(hub: hub, open: $canvasFile)
+                        CanvasView(hub: hub, open: $canvasFile, openSession: { open($0) })
                     } else {
                         // web Home: the greeting and a box in the sidebar's mode
                         HomeStart(hub: hub, open: { open($0) }, inbox: { page = .inbox }, page: { page = $0 })

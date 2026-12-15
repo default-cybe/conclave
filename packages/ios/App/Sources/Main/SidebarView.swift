@@ -40,6 +40,9 @@ struct SidebarView: View {
     @State private var newChat: NewChat.Form?
     /// A project group's Share with friends (web ShareProject): the project's id and name.
     @State private var shareProject: SideProject?
+    /// The Meetings row's hint (web useMeetingHint): the live and upcoming meetings, read while Meetings is on.
+    @State private var meetingList: [Meeting] = []
+    @State private var now = Date()
     @FocusState private var searchFocus: Bool
 
     private var m: Metrics { Metrics(sizeClass) }
@@ -134,6 +137,7 @@ struct SidebarView: View {
         }
         .background(Tone.side.ignoresSafeArea())
         .background { keys(groups.flatMap(\.items).map(\.id)) }
+        .task(id: meetingsOn) { await watchMeetings() }
         // the web's sidebar is 264 px; the system default (320) made it read wide on iPad
         .navigationSplitViewColumnWidth(min: 240, ideal: 272, max: 340)
         .toolbar(.hidden, for: .navigationBar)
@@ -222,35 +226,59 @@ struct SidebarView: View {
             }
             NavRow(icon: "tray", label: "Inbox", m: m, count: hub.inboxCount, on: page == .inbox) { page = .inbox }
                 .accessibilityIdentifier("nav-inbox")
-            // the Assistant's home and its schedules, where the assistant is used (web AssistantHome)
+            // web sidePages: Meetings when it is on, with a live dot or "in 42m" (useMeetingHint)
+            if meetingsOn { meetingsRow }
+            // web MODE_PAGES: the Assistant's own rows, Today, Tasks, Goals and Routines
             if start == .assistant {
                 NavRow(icon: "sun.max", label: "Today", m: m, on: page == .today) { page = .today }
                     .accessibilityIdentifier("nav-today")
+                NavRow(icon: "checklist", label: "Tasks", m: m, on: page == .tasks) { page = .tasks }
+                    .accessibilityIdentifier("nav-tasks")
+                NavRow(icon: "target", label: "Goals", m: m, on: page == .goals) { page = .goals }
+                    .accessibilityIdentifier("nav-goals")
                 NavRow(icon: "clock.arrow.circlepath", label: "Routines", m: m, on: page == .routines) { page = .routines }
                     .accessibilityIdentifier("nav-routines")
             }
-            // web: More holds the pages; Devices is one of them, Group by sits by the list (Code and Security)
+            // web MORE_PAGES, All conversations, then the Advanced fold (MORE_ADVANCED); the owner's pages left out for a member
             Menu {
-                Button("New session…", systemImage: "square.and.pencil") { openNewChat() }
-                Button("Filter this list", systemImage: "line.3.horizontal.decrease") { searching = true; searchFocus = true }
-                Button("All conversations", systemImage: "list.bullet") { page = .conversations }
-                Button("Side by side", systemImage: "rectangle.split.3x1") { page = .split }
-                Button("Tasks", systemImage: "checklist") { page = .tasks }
-                Button("Workflows", systemImage: "point.3.connected.trianglepath.dotted") { page = .workflows }
-                Button("Agents", systemImage: "person.2") { page = .agents }
-                Button("Routines", systemImage: "clock.arrow.circlepath") { page = .routines }
-                Button("Goals", systemImage: "flag") { page = .goals }
-                Button("Memory", systemImage: "brain") { page = .memory }
-                Button("Extensions", systemImage: "puzzlepiece.extension") { page = .extensions }
-                Button("Map", systemImage: "map") { page = .map }
-                Button("Files", systemImage: "folder") { page = .files }
-                // also here for someone who turned Canvas mode off, as the web's More
-                Button("Canvas", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { canvasFile = nil; page = .canvas }
-                if hub.me?.modeOn("meetings") != false { Button("Meetings", systemImage: "person.3") { page = .meetings } }
-                Button("Friends", systemImage: "person.2.wave.2") { page = .friends }
-                Button("Usage", systemImage: "chart.bar") { page = .usage }
-                Button("Devices", systemImage: "desktopcomputer") { page = .devices }
-                Button("Settings", systemImage: "gearshape") { page = .settings }
+                Section {
+                    Button("Workflows", systemImage: "point.3.connected.trianglepath.dotted") { page = .workflows }
+                    Button("Memory", systemImage: "brain") { page = .memory }
+                    Button("Reflect", systemImage: "sparkles") { page = .reflect }
+                    if owner { Button("Extensions", systemImage: "puzzlepiece.extension") { page = .extensions } }
+                    Button("Usage", systemImage: "chart.bar") { page = .usage }
+                    Button("Devices", systemImage: "desktopcomputer") { page = .devices }
+                    if owner {
+                        Button("Shares", systemImage: "square.and.arrow.up") { page = .shares }
+                        // Shared projects are a section of Friends on the iPad
+                        Button("Shared projects", systemImage: "folder.badge.person.crop") { page = .friends }
+                    }
+                }
+                Section {
+                    Button("All conversations", systemImage: "list.bullet") { page = .conversations }
+                }
+                Menu {
+                    Button("Agents", systemImage: "person.2") { page = .agents }
+                    Button("Map", systemImage: "map") { page = .map }
+                    Button("Side by side", systemImage: "rectangle.split.3x1") { page = .split }
+                } label: {
+                    Label("Advanced", systemImage: "chevron.down")
+                }
+                // the iPad's own: what the web reaches by keys, Search or Settings
+                Section {
+                    Button("New session…", systemImage: "square.and.pencil") { openNewChat() }
+                    Button("Filter this list", systemImage: "line.3.horizontal.decrease") { searching = true; searchFocus = true }
+                    if start != .assistant {
+                        Button("Tasks", systemImage: "checklist") { page = .tasks }
+                        Button("Goals", systemImage: "target") { page = .goals }
+                        Button("Routines", systemImage: "clock.arrow.circlepath") { page = .routines }
+                    }
+                    Button("Files", systemImage: "folder") { page = .files }
+                    // also here for someone who turned Canvas mode off, as the web's More
+                    Button("Canvas", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { canvasFile = nil; page = .canvas }
+                    if owner { Button("Friends", systemImage: "person.2.wave.2") { page = .friends } }
+                    Button("Settings", systemImage: "gearshape") { page = .settings }
+                }
             } label: {
                 NavLabel(icon: "ellipsis", label: "More", m: m)
             }
@@ -259,6 +287,30 @@ struct SidebarView: View {
             .accessibilityIdentifier("nav-more")
         }
         .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: searching)
+    }
+
+    private var owner: Bool { Me.isOwner(hub.me) }
+    private var meetingsOn: Bool { hub.me?.modeOn("meetings") != false }
+
+    private var meetingsRow: some View {
+        let at = Int64(now.timeIntervalSince1970 * 1000)
+        let hint = MeetingWords.sideHint(meetingList, now: at)
+        let countdown = hint.next?.scheduledAt.map { MeetingWords.sideCountdown($0, now: at) }
+        let words = hint.live.map { "Meetings, \($0.title) listening" } ?? hint.next.map { "Meetings, \($0.title) \(countdown ?? "")" } ?? "Meetings"
+        return NavRow(icon: "person.3", label: "Meetings", m: m, note: countdown, live: hint.live != nil, on: page == .meetings) { page = .meetings }
+            .accessibilityLabel(words)
+            .accessibilityIdentifier("nav-meetings")
+    }
+
+    /// The Meetings row's list: read when Meetings is on, then each minute, which also moves "in 42m".
+    /// shortcut: no meeting.updated listener here, so a new meeting shows within a minute; listen to the hub's events if that is too slow.
+    private func watchMeetings() async {
+        guard meetingsOn else { meetingList = []; return }
+        while !Task.isCancelled {
+            if let list = try? await hub.client.meetings() { meetingList = list }
+            now = Date()
+            try? await Task.sleep(for: .seconds(60))
+        }
     }
 
     private func folded(_ key: String) -> Bool { foldedWire.split(separator: "\n").contains { $0 == "\(mode):\(key)" } }
@@ -291,7 +343,7 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
             .contextMenu {
-                if g.key.hasPrefix("p:"), hub.me?.isMember != true {
+                if g.key.hasPrefix("p:"), Me.isOwner(hub.me) {
                     Button { shareProject = SideProject(id: String(g.key.dropFirst(2)), name: title) } label: { Label("Share with friends", systemImage: "person.2") }
                 }
             }
@@ -528,6 +580,7 @@ private struct AccountRow: View {
         Menu {
             Section(model.pairing?.addresses.first.map { $0.replacingOccurrences(of: #"^https?://"#, with: "", options: .regularExpression) } ?? a.name) {
                 Button("Settings", systemImage: "gearshape") { page = .settings }
+                Button("Usage", systemImage: "chart.bar") { page = .usage }
                 Button("Devices", systemImage: "desktopcomputer") { page = .devices }
                 Picker(selection: $theme) {
                     Text("System").tag("system")
@@ -541,6 +594,10 @@ private struct AccountRow: View {
             Section {
                 Link(destination: URL(string: "https://conclave.dymnitguys.com/details.html")!) { Label("Get help", systemImage: "questionmark.circle") }
                 Link(destination: URL(string: "https://github.com/default-cybe/conclave/releases")!) { Label("What's new", systemImage: "sparkles") }
+                // the hub's logs are the owner's (web AccountMenu): Settings > Logs has Download logs
+                if Me.isOwner(hub.me) {
+                    Button { page = .logs } label: { Label("Report a problem", systemImage: "exclamationmark.bubble") }
+                }
             }
             AccountsMenuSection()
             Section("Hub \(hub.info?.version ?? "…") · App \(AppLogs.version)") {
@@ -660,6 +717,10 @@ private struct NavLabel: View {
     let m: Metrics
     var hint: String?
     var count = 0
+    /// Words at the right edge in fg-3, as the Meetings row's "in 42m".
+    var note: String?
+    /// A red dot at the right edge: a meeting is listening.
+    var live = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -672,6 +733,11 @@ private struct NavLabel: View {
                     .accessibilityLabel("\(count) waiting on you")
             }
             if let hint { Text(hint).font(.sans(12)).foregroundStyle(Tone.fg4) }
+            if live {
+                Circle().fill(Tone.fault).frame(width: 7, height: 7).padding(.trailing, 4)
+            } else if let note {
+                Text(note).font(.sans(12.5)).monospacedDigit().foregroundStyle(Tone.fg3)
+            }
         }
         .foregroundStyle(m.compact ? Tone.fg : Tone.fg2)
         .padding(.horizontal, 10)
@@ -686,12 +752,14 @@ private struct NavRow: View {
     let m: Metrics
     var hint: String?
     var count = 0
+    var note: String?
+    var live = false
     /// Its page is open: the row sits on the active tint, as a picked chat's.
     var on = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { NavLabel(icon: icon, label: label, m: m, hint: hint, count: count) }
+        Button(action: action) { NavLabel(icon: icon, label: label, m: m, hint: hint, count: count, note: note, live: live) }
             .buttonStyle(QuietPress(fill: Tone.sideHover))
             .hoverEffect(.highlight)
             .background(on ? Tone.sideActive : .clear, in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))

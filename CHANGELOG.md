@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- iPad navigation, settings and pages match the web: the sidebar has a Meetings row, Tasks and Goals under the Assistant, the web's More pages and an Advanced fold, and the account menu has Usage and Report a problem with a new Settings > Logs page. Friends shows the invite as a QR code and scans one. The map has Streams. The folder browser has New folder and Add as project, and a new Code session can start from a GitHub repository, branch and issue or run in a worktree. Tasks move between columns by drag or [ and ], the memory map has a 3D Timeline, the routine editor has every web field with a Today axis on the list, and a failed canvas block offers Re-run and Ask the agent.
+
 ## [0.4.139] - 2026-12-15
 
 ### Added

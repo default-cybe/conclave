@@ -7,6 +7,8 @@ import SwiftUI
 /// zooms, a tap picks an item. Items written after the time cut fade back.
 struct MemoryHoloView: UIViewRepresentable {
     let graph: MemoryGraph
+    /// Layout: Clusters (false) or Timeline (web MemoryMap space toggle).
+    var timeline = false
     let cut: Int64?
     let picked: Int?
     let colors: (String) -> Color
@@ -27,7 +29,7 @@ struct MemoryHoloView: UIViewRepresentable {
 
     func updateUIView(_ v: SCNView, context: Context) {
         context.coordinator.pick = pick
-        if context.coordinator.graph != graph { build(v, context.coordinator) }
+        if context.coordinator.graph != graph || context.coordinator.timeline != timeline { build(v, context.coordinator) }
         // fade items after the cut, ring the picked one
         for (i, node) in context.coordinator.dots.enumerated() {
             node.opacity = graph.isAfter(i, cut) ? 0.12 : 1
@@ -36,10 +38,12 @@ struct MemoryHoloView: UIViewRepresentable {
     }
 
     private func build(_ v: SCNView, _ c: Coordinator) {
-        let h = MemoryHolo.layout(graph)
+        let h = timeline ? MemoryHolo.timeline(graph) : MemoryHolo.layout(graph)
         let scene = SCNScene()
         let root = scene.rootNode
         c.graph = graph
+        c.timeline = timeline
+        if timeline { root.addChildNode(axis(h)) }
         c.dots = graph.nodes.indices.map { i in dot(graph.nodes[i], at: h.pos[i], index: i) }
         c.dots.forEach(root.addChildNode)
         root.addChildNode(lines(h))
@@ -77,6 +81,22 @@ struct MemoryHoloView: UIViewRepresentable {
         return node
     }
 
+    /// Timeline: the time spine, oldest left, with its month labels.
+    private func axis(_ h: HoloLayout) -> SCNNode {
+        let half = Float(MemoryHolo.span / 2)
+        let geo = SCNGeometry(sources: [SCNGeometrySource(vertices: [SCNVector3(-half, 0, 0), SCNVector3(half, 0, 0)])],
+                              elements: [SCNGeometryElement(indices: [Int32(0), 1], primitiveType: .line)])
+        geo.firstMaterial?.diffuse.contents = UIColor(Tone.fg3)
+        geo.firstMaterial?.lightingModel = .constant
+        let node = SCNNode(geometry: geo)
+        // a label every few months so they do not pile up
+        let every = max(1, h.ticks.count / 12)
+        for (k, t) in h.ticks.enumerated() where k % every == 0 {
+            node.addChildNode(label(t.label, at: HoloPoint(t.x, -24, 0), above: 0))
+        }
+        return node
+    }
+
     /// Every link in one line geometry.
     private func lines(_ h: HoloLayout) -> SCNNode {
         var verts: [SCNVector3] = []
@@ -111,6 +131,7 @@ struct MemoryHoloView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject {
         var pick: (Int?) -> Void
         var graph: MemoryGraph?
+        var timeline = false
         var dots: [SCNNode] = []
         init(pick: @escaping (Int?) -> Void) { self.pick = pick }
 

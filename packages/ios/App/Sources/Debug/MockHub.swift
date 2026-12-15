@@ -205,6 +205,9 @@ enum MockHub {
             return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"Canvas programs run from the phone. Location banner. Faster sidebar.","signed":true},"checkedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"checking":false,"install":{"kind":"systemd-user","canUpdate":true,"dir":"~/.conclave/app"},"keyMissing":false,"auto":{"on":true,"window":"night","hours":"03:00 to 05:00"}}"#)
         }
         if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
+        if path == "/api/logs" || path == "/api/logs/debug" {
+            return (200, #"{"dir":"/var/lib/conclave/logs","files":12,"bytes":4404019,"oldest":"2026-12-03","newest":"2026-12-14","keepDays":28,"maxMB":500,"errorsToday":2,"errorsWeek":9,"warningsToday":5}"#)
+        }
         if path == "/api/map" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
             let u = #""usage":{"inputTokens":184000,"outputTokens":12400,"cacheReadTokens":920000,"cacheWriteTokens":41000,"costUsd":1.84}"#
@@ -499,7 +502,16 @@ enum MockHub {
         if path.hasPrefix("/api/goals/g1") {
             return (200, #"{"goal":{"id":"g1","title":"Land a full-time security role","area":"career","description":"An offer for a security engineer or researcher role, full time, by March. It turns the CyLab work into a job.","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active","taskIds":[]},"subgoals":[{"id":"g1a","title":"Resume tailored for each posting","area":"career","status":"done","parentId":"g1"},{"id":"g1b","title":"Ten mock interviews","area":"career","status":"active","parentId":"g1"}],"entries":[{"id":"e2","goalId":"g1","date":"2026-11-27","text":"Applied to Cloudflare and Trail of Bits.","source":"owner","createdAt":2},{"id":"e1","goalId":"g1b","date":"2026-11-25","text":"Mock interview 3 of 10 done.","source":"assistant","createdAt":1}],"tasks":[]}"#)
         }
-        if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
+        if path == "/api/routines/preview" {
+            // a daily "M H * * *" gets its real next runs, so the editor's "Every day at 06:00" and Next agree
+            let f = (query.first { $0.name == "schedule" }?.value ?? "").split(separator: " ")
+            if f.count == 5, f[2...].allSatisfy({ $0 == "*" }), let m = Int(f[0]), let h = Int(f[1]),
+               let d = Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: h, minute: m), matchingPolicy: .nextTime) {
+                let t = Int64(d.timeIntervalSince1970 * 1000)
+                return (200, #"{"next":[\#(t),\#(t + 86_400_000)]}"#)
+            }
+            return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#)
+        }
         // r1 also keeps a site's listings: the Watches section and a watch page
         if path == "/api/watches" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)

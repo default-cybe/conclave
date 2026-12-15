@@ -201,9 +201,18 @@ public struct MapPlace: Sendable, Hashable, Identifiable {
 extension MapWords {
     /// How many dots stream along a link at once (web streams.ts emitRate, fewer for a
     /// vector canvas): more with the tokens a second, one while it works without writing.
-    public static func streamDots(flow: Double, state: String) -> Int {
-        guard state == "running" || state == "waiting" else { return 0 }
-        return flow > 0 ? min(8, 2 + Int(flow / 3)) : 1
+    public static func streamDots(flow: Double, state: String, mode: String = "full") -> Int {
+        guard mode != "lines", state == "running" || state == "waiting" else { return 0 }
+        let n = flow > 0 ? min(8, 2 + Int(flow / 3)) : 1
+        // web streams.ts emitRate: Quiet is about a third of Full, a live link still shows one
+        return mode == "quiet" ? max(1, Int((Double(n) * 0.3).rounded())) : n
+    }
+
+    /// The Streams choice (web MapPage MODES): Full, Quiet, Lines; under Reduce motion only Lines.
+    public static let streamModes: [(String, String)] = [("full", "Full"), ("quiet", "Quiet"), ("lines", "Lines")]
+
+    public static func streamMode(_ saved: String, reduced: Bool) -> String {
+        reduced ? "lines" : streamModes.contains { $0.0 == saved } ? saved : "full"
     }
 }
 

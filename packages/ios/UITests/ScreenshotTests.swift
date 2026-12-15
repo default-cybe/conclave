@@ -1003,14 +1003,14 @@ final class ScreenshotTests: XCTestCase {
     /// A live meeting another app listens to: its answers, the newest still streaming, and Answer now.
     @MainActor func testMeetingLiveLight() throws {
         try page("meetinglive", "light", ["-openPage", "meetings"]) { app in
-            let row = Self.text(app, "Standup with Maya")
+            let row = Self.listRow(app, "Standup with Maya")
             if row.waitForExistence(timeout: 12) { row.tap() }
             return Self.text(app, "Is the demo ready for Friday?")
         }
     }
     @MainActor func testMeetingLiveDark() throws {
         try page("meetinglive", "dark", ["-openPage", "meetings"]) { app in
-            let row = Self.text(app, "Standup with Maya")
+            let row = Self.listRow(app, "Standup with Maya")
             if row.waitForExistence(timeout: 12) { row.tap() }
             return Self.text(app, "Is the demo ready for Friday?")
         }
@@ -1287,6 +1287,10 @@ final class ScreenshotTests: XCTestCase {
     /// Any element whose label holds `s`: a row's title may be a Button's label, not a StaticText.
     @MainActor private static func text(_ app: XCUIApplication, _ s: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+    /// A meeting row on the page, not the sidebar's Meetings row ("Meetings, <live title> listening").
+    @MainActor private static func listRow(_ app: XCUIApplication, _ s: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND identifier != 'nav-meetings'", s)).firstMatch
     }
 
     /// Search with "passkey": the title hit, then the message hits.
