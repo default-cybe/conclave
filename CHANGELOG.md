@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
+
 ## [0.4.140] - 2026-12-15
 
 ### Added
@@ -17,7 +23,6 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
-- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
 - Android Code start, folder picker and workflow runs match the web: Start from GitHub lists the repository's open issues to pick one for the next session. Search folders covers recent and project folders, and Browse… has Show hidden, New folder and Add as project. The run dialog asks for Device, Folder and Budget, and the run view has Winner and Branches actions, the wait strip and the run's own limits. A new owner-only Settings screen, Workflows and subagents, holds speed, routes, hub load and runaway guards.
 - Android Routines, Tasks and Meetings match the web: a full routine editor (schedule in words or cron, next runs, who and where, limits, webhook), the list with last outcome and the Today axis, templates and suggestions. Tasks has the status and project filters, the detail sheet, Start a session and Review with a model. Meetings has Start now, End meeting, the calendar-moved prompt, notes as sections, answers, transcript, Open in chat and Settings > Meetings.
 - iPad composer and chat actions match the web: Steer on a running Code session, Send on a held message, Ask aside with dismissible /btw answer cards, Ask another model on a reply, A/S/D on the first approval card and Shift+Up to edit your last message. The composer row has the Permissions, folder and device, and limits chips, the near-limit heads-up line, "@" file mentions, Design direction… in Code's + menu, and a Jury, Debate and Loop setup chip you can edit mid-session.
