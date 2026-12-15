@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+
 ## [0.4.142] - 2026-12-15
 
 ### Fixed
