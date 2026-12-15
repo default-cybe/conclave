@@ -717,7 +717,7 @@ class HubRepository(
                 if (e.change == "received" || e.change == "updated") FriendMoments.shareArrived(e.share.id)
             }
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
-            is EngineEvent.ImportOfferChanged -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
+            is EngineEvent.ImportOffered -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
             is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
             else -> Unit
         }
