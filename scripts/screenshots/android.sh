@@ -448,12 +448,18 @@ for t in light dark; do
   # Canvas editing (#511): New makes a blank program; Nodes lists the blocks; a picked block opens its inspector
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
+  canvas_ids() { curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions" | python3 -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin) if s.get("title") == "Canvas"))' || true; }
+  canvas_before=$(canvas_ids)
   if await_text Menu 30 && panel Canvas && await_text "Library workflows" 20 && await_text New 10 tap && await_text "Tap Nodes to add a block" 20; then
     sleep 2 && shot "canvas-program-new-$t.png"
     await_text Nodes 10 tap && await_text "Read file" 15 && sleep 2 && shot "canvas-nodes-$t.png" || true
     await_text "Read file" 10 tap && await_text "Read file: *" 20 && sleep 2 && shot "canvas-inspector-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 2 && shot "canvas-program-block-$t.png" || true
   fi
+  # New made a session titled "Canvas" (core canvas/new.ts): left, the next pass's panel tap opens it, not the Canvas page
+  for id in $(canvas_ids); do
+    case " $canvas_before " in *" $id "*) ;; *) curl -fsS -X DELETE -H "authorization: Bearer $token" "$hub/api/sessions/$id" >/dev/null || true ;; esac
+  done
   # Memory > Map: the tree, the rings, the 3D clusters and timeline, and an item's sheet over the tree and 3D
   open_link "conclave://memory-map?view=tree" && await_text Rings 20 && sleep 2 && shot "memory-map-tree-$t.png"
   open_link "conclave://memory-map?view=rings" && await_text Rings 20 && sleep 2 && shot "memory-map-rings-$t.png"
