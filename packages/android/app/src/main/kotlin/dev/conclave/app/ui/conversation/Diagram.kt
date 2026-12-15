@@ -65,8 +65,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -109,35 +107,39 @@ internal object MermaidRenderer {
 
     // a drawing comes back as a PNG: the app shows a bitmap, and Save or Share in the viewer pass on no SVG
     private val API = """
-var out = {};
-function fail(id, e) { if (e) console.error('mermaid: ' + ((e && (e.stack || e.message)) || e)); out[id] = ''; }
+// one draw at a time: only the current one keeps a result, and it stays until the next draw starts,
+// so a draw given up on leaves nothing behind and a slow answer to take() loses nothing
+var cur = 0, res = null;
+function put(id, r) { if (id === cur) res = r; }
+// the error's kind only: a parse error's message quotes the reply's text, which must not reach logcat
+function fail(id, e) { console.error('mermaid: ' + ((e && e.name) || 'error')); put(id, ''); }
 function pic(id, svg) {
   var i = new Image();
   i.onload = function () {
     try {
-      var w = i.naturalWidth || 600, h = i.naturalHeight || 400, s = Math.min(2, 2400 / Math.max(w, h)), c = document.createElement('canvas');
+      var w = i.naturalWidth || 600, h = i.naturalHeight || 400, s = Math.min(2, 1600 / Math.max(w, h)), c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
       c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
-      out[id] = { svg: svg, png: c.toDataURL('image/png') };
+      put(id, { svg: svg, png: c.toDataURL('image/png') });
     } catch (e) { fail(id, e); }
   };
-  i.onerror = function () { fail(id, 'the picture did not decode'); };
+  i.onerror = function () { fail(id, { name: 'decode' }); };
   i.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
 }
 function draw(id, src, dark, isSvg) {
-  out[id] = null;
+  cur = id; res = null;
   if (isSvg) return pic(id, src), true;
   try {
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
       suppressErrorRendering: true, theme: dark ? 'dark' : 'neutral',
       fontFamily: 'Roboto, "Noto Sans", system-ui, sans-serif',
       secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'] });
-    // why mermaid refused, in logcat (WebChromeClient passes console errors on): a parse error or a page problem
+    // why mermaid refused, in logcat (WebChromeClient passes console errors on): its kind, not its text
     mermaid.render('mmd' + id, src).then(function (r) { pic(id, r.svg); }, function (e) { fail(id, e); });
   } catch (e) { fail(id, e); }
   return true;
 }
-function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }
+function take(id) { return id === cur ? res : ''; }
 """
 
     private val lock = Mutex()
@@ -148,9 +150,14 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
     private var ready = false
     private var n = 0
 
-    // main thread only; an empty array is a fence that could not be drawn. shortcut: kept for the app's life, 64 at most
-    private val cache = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 64
+    // main thread only; an empty array is a fence that could not be drawn. Kept for the app's life,
+    // least recently used out first once the PNGs pass CACHE_BYTES or 64 entries
+    private const val CACHE_BYTES = 8L shl 20
+    private val cache = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+
+    private fun keep(key: String, png: ByteArray) {
+        cache[key] = png
+        while (cache.size > 1 && (cache.size > 64 || cache.values.sumOf { it.size.toLong() } > CACHE_BYTES)) cache.remove(cache.keys.first())
     }
 
     private fun key(src: String, dark: Boolean, kind: DiagramKind) = "$kind:$dark:$src"
@@ -164,7 +171,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
             val key = key(src, dark, kind)
             cache[key]?.let { return@withLock it.takeIf { b -> b.isNotEmpty() } }
             // an ```svg fence with script, handlers or outside references is not drawn at all
-            val svgIn = if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: run { cache[key] = ByteArray(0); return@withLock null } else null
+            val svgIn = if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: run { keep(key, ByteArray(0)); return@withLock null } else null
             // a stuck page (the first draw on a cold emulator took over 8 s once) gets one more try on a fresh page
             repeat(2) {
                 val r = attempt(context, key, src, svgIn, dark)
@@ -201,7 +208,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "draw failed: $e")
-                    JsonNull
+                    ""
                 }
                 // timed out: the page may be stuck, so the next diagram starts a fresh one
                 if (out == null) {
@@ -209,15 +216,18 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                     drop()
                     return RETRY
                 }
-                val drawn = out as? JsonObject
-                val svg = drawn?.get("svg")?.jsonPrimitive?.contentOrNull
-                val png = drawn?.get("png")?.jsonPrimitive?.contentOrNull
-                    // mermaid's own SVG is checked too, behind its strict mode
-                    ?.takeIf { svg != null && Diagrams.safe(svg) && it.startsWith(PNG_URL) }
-                    ?.let { runCatching { Base64.getDecoder().decode(it.substring(PNG_URL.length)) }.getOrNull() }
+                // the answer can be megabytes: read, check and decode it off the main thread
+                val png = withContext(Dispatchers.Default) {
+                    val drawn = runCatching { Json.parseToJsonElement(out) }.getOrNull() as? JsonObject
+                    val svg = drawn?.get("svg")?.jsonPrimitive?.contentOrNull
+                    drawn?.get("png")?.jsonPrimitive?.contentOrNull
+                        // mermaid's own SVG is checked too, behind its strict mode
+                        ?.takeIf { svg != null && Diagrams.safe(svg) && it.startsWith(PNG_URL) }
+                        ?.let { runCatching { Base64.getDecoder().decode(it.substring(PNG_URL.length)) }.getOrNull() }
+                }
                 if (png == null) Log.i(TAG, "could not draw it") else Log.i(TAG, "drawn: ${png.size} bytes")
                 // a page that was not ready is not the source's fault: only a real answer is kept
-                cache[key] = png ?: ByteArray(0)
+                keep(key, png ?: ByteArray(0))
                 return png
             } finally {
                 (web.parent as? ViewGroup)?.removeView(web)
@@ -257,13 +267,13 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
 
     private fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
 
-    /** The page's answer: { svg, png } once drawn, "" when it could not be. */
-    private suspend fun draw(web: WebView, src: String, dark: Boolean, isSvg: Boolean): JsonElement {
+    /** The page's answer as JSON text: { svg, png } once drawn, "" when it could not be. */
+    private suspend fun draw(web: WebView, src: String, dark: Boolean, isSvg: Boolean): String {
         val id = ++n
         eval(web, "draw($id, ${JsonPrimitive(src)}, $dark, $isSvg)")
         while (true) {
             val r = eval(web, "take($id)")
-            if (r != "null") return Json.parseToJsonElement(r)
+            if (r != "null") return r
             delay(50)
         }
     }
@@ -344,13 +354,17 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
     val png by produceState(first, src, dark, kind) {
         value = first ?: MermaidRenderer.render(context, src, dark, kind) ?: ByteArray(0)
     }
-    val bitmap = remember(png) { png?.takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
+    // decoded off the main thread; null until then (the code block shows meanwhile)
+    val bitmap by produceState<ImageBitmap?>(null, png) {
+        value = png?.takeIf { it.isNotEmpty() }?.let { b -> withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
+    }
     var showCode by rememberSaveable(src) { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
     val p = png
+    val shown = bitmap
     when {
-        p == null -> code()
-        bitmap == null -> Column {
+        p == null || (p.isNotEmpty() && shown == null) -> code()
+        shown == null -> Column {
             code()
             Text("Could not draw this diagram", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 4.dp))
         }
@@ -362,10 +376,10 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
                 }
                 CopyIconButton({ src }, label = "Copy code")
             }
-            if (showCode) code() else DiagramImage(bitmap, onClick = { viewing = true })
+            if (showCode) code() else DiagramImage(shown, onClick = { viewing = true })
         }
     }
-    if (viewing && bitmap != null && p != null) {
+    if (viewing && shown != null && p != null) {
         val items = remember(p) {
             listOf(ViewerItem(FileCardData("diagram-${p.contentHashCode().toUInt()}", "diagram.png", "image/png", p.size.toLong())) { p })
         }
