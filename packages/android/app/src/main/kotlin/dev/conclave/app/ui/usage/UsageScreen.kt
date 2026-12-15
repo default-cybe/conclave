@@ -73,6 +73,8 @@ import dev.conclave.client.model.UsageByChat
 import androidx.compose.foundation.clickable
 import dev.conclave.client.model.UsageBucket
 import dev.conclave.client.model.UsageSummary
+import dev.conclave.client.model.UsageRecord
+import androidx.compose.runtime.LaunchedEffect
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
@@ -96,6 +98,10 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
     val range = MutableStateFlow(UsageRange.MONTH)
     val by = MutableStateFlow(UsageBy.MODEL)
     val summary = MutableStateFlow<UsageSummary?>(null)
+    /** The range before, for "up 12% on the range before" (web SpendCards delta). */
+    val prev = MutableStateFlow<UsageSummary?>(null)
+    /** The first model of the limit fallback list when it is on: the blocked line names it. */
+    val fallback = MutableStateFlow<String?>(null)
     /** By chat: "all", "f:<family>" or "a:<account id>" (the web's filter). */
     val chatFilter = MutableStateFlow("all")
     val byChat = MutableStateFlow<UsageByChat?>(null)
@@ -145,6 +151,8 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
                 },
                 async { part<List<LimitState>>({ hub.limits.value = it }) { hub.api { it.limits() } } },
                 async { hub.loadAccounts() },
+                async { part<UsageSummary>({ prev.value = it }) { hub.api { it.usage(from = 2 * from - now, to = from - 1, tzOffset = tzOffset) } } },
+                async { fallback.value = runCatching { dev.conclave.client.logic.AccountWords.limitFallback(hub.api { it.config() }.config["models"] as? kotlinx.serialization.json.JsonObject) }.getOrNull() },
             ).awaitAll()
         }
     }
@@ -205,6 +213,9 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
     val limits by hub.limits.collectAsStateWithLifecycle()
     val accounts by hub.accounts.collectAsStateWithLifecycle()
     val devices by hub.devices.collectAsStateWithLifecycle()
+    val prev by vm.prev.collectAsStateWithLifecycle()
+    val fallback by vm.fallback.collectAsStateWithLifecycle()
+    val sessions by hub.sessions.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     // first open and every return to the app: read the latest numbers
@@ -233,7 +244,8 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                     // a vendor with no account that can take a call: one line above the cards (spec A.2)
                     status?.now?.filter { it.account == null }?.forEach { n ->
                         val until = n.until?.let { " until ${Limits.resetWords(it, now)}" }.orEmpty()
-                        Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        val then = fallback?.let { " Calls go to $it." } ?: " Calls wait for the reset."
+                        Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.$then", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     Limits.inRouteOrder(Limits.shownLimits(limits, status?.accounts.orEmpty()), status).forEach { l ->
                         val a = status?.accounts?.firstOrNull { it.id == l.account }
@@ -249,7 +261,7 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                 }
                 val s = summary
                 if (s != null) {
-                    SpendCards(s)
+                    SpendCards(s, prev)
                     CostChart(if (range == UsageRange.TODAY && s.byHour.isNotEmpty()) s.byHour else s.byDay)
                     SectionHeader("Breakdown")
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -280,24 +292,97 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                         }
                     }
                     ByChat(chats, now, onOpenSession)
+                    // where a limit, a refusal or a dead model moved a task (web AutoSwitches)
+                    val switches = dev.conclave.client.logic.AccountWords.autoSwitches(sessions, now - range.days.coerceAtLeast(1) * 86_400_000L, now)
+                    if (switches.isNotEmpty()) {
+                        SectionHeader("Automatic switches")
+                        switches.forEach { w ->
+                            val cost = w.estimateUsd?.let { "about ${Format.usd(it)}${if (w.paid) ", paid" else ""} · " } ?: if (w.paid) "paid · " else ""
+                            Text("${w.to} ← ${w.from}\n$cost${Format.relative(w.at, now)}", style = ConclaveType.meta, color = c.fg2, modifier = Modifier.fillMaxWidth().clickable { onOpenSession(w.sessionId) }.padding(horizontal = 16.dp, vertical = 6.dp))
+                        }
+                    }
                 }
+                RecentRequests(
+                    load = { hub.api { it.usageRecent(100) } },
+                    account = { id -> accounts?.accounts?.firstOrNull { it.id == id }?.label?.ifBlank { null } ?: id },
+                    device = { id -> devices.firstOrNull { it.id == id }?.name?.ifBlank { null } ?: id },
+                    now = now,
+                    onOpen = onOpenSession,
+                )
             }
         }
     }
 }
+
+/** The web's Recent requests: hidden until asked, the last 100 calls, 25 shown first; tap a row to open its session. */
+@Composable
+private fun RecentRequests(load: suspend () -> List<UsageRecord>, account: (String) -> String, device: (String) -> String, now: Long, onOpen: (String) -> Unit) {
+    val c = Conclave.colors
+    var open by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    var tries by remember { mutableIntStateOf(0) }
+    var list by remember { mutableStateOf<List<UsageRecord>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(open, tries) {
+        if (!open) return@LaunchedEffect
+        error = null
+        try {
+            list = load()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = errorText(e)
+        }
+    }
+    SectionHeader("Recent requests", trailing = { TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show recent requests") } })
+    if (!open) return
+    error?.let {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Couldn't load requests. $it", style = ConclaveType.meta, color = c.fault, modifier = Modifier.weight(1f))
+            TextButton(onClick = { tries++ }) { Text("Retry") }
+        }
+        return
+    }
+    val rows = list ?: return
+    if (rows.isEmpty()) {
+        Text("No requests yet", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(16.dp))
+        return
+    }
+    (if (all) rows else rows.take(25)).forEach { r ->
+        val meta = listOfNotNull(
+            Format.relative(r.ts, now),
+            r.account?.let(account),
+            r.device?.let(device),
+            r.latencyMs?.let { Format.durationShort(it) },
+            "value ${Format.usd(value(r))}${if (r.apiValueEstimated) " est." else ""}",
+        ).joinToString(" · ")
+        Column(Modifier.fillMaxWidth().clickable(enabled = r.sessionId != null) { r.sessionId?.let(onOpen) }.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModelName(r.model, modifier = Modifier.weight(1f), style = ConclaveType.rowTitle, color = c.fg, asModel = true)
+                Text(Format.usd(r.costUsd), style = ConclaveType.metaNum, color = c.fg)
+            }
+            Text(meta, style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+        }
+    }
+    if (!all && rows.size > 25) TextButton(onClick = { all = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show ${rows.size}") }
+}
+
+private fun value(r: UsageRecord): Double = ApiValue.worth(r.costUsd, r.apiValueUsd)
 
 /** What a bucket's calls were worth at API prices (its bill when no value is kept). */
 private fun value(b: UsageBucket): Double = ApiValue.worth(b.costUsd, b.apiValueUsd)
 
 /** Three cards (spec A.3): Plan value with what plans saved, Billed, Requests with the cache hit rate. */
 @Composable
-private fun SpendCards(s: UsageSummary) {
+private fun SpendCards(s: UsageSummary, prev: UsageSummary? = null) {
     val t = s.totals
+    val p = prev?.totals
     val saved = s.savedUsd ?: ApiValue.saved(t.costUsd, t.apiValueUsd)
+    fun sub(base: String?, cur: Double, before: Double?) = listOfNotNull(base, dev.conclave.client.logic.AccountWords.delta(cur, before)).joinToString(", ").ifEmpty { null }
     val tiles = listOf(
-        Triple("Plan value", Format.usd(value(t)), if (saved >= 0.005) "saved ${Format.usd(saved)} vs API" else null),
-        Triple("Billed", (if ((t.estimatedUsd ?: 0.0) > 0) "≈" else "") + Format.usd(t.costUsd), if ((t.estimatedUsd ?: 0.0) > 0) "includes estimates" else null),
-        Triple("Requests", t.calls.toString(), "cache hits ${Format.percent(s.cacheHitRate)}"),
+        Triple("Plan value", Format.usd(value(t)), sub(if (saved >= 0.005) "saved ${Format.usd(saved)} vs API" else null, value(t), p?.let { value(it) })),
+        Triple("Billed", (if ((t.estimatedUsd ?: 0.0) > 0) "≈" else "") + Format.usd(t.costUsd), sub(if ((t.estimatedUsd ?: 0.0) > 0) "includes estimates" else null, t.costUsd, p?.costUsd)),
+        Triple("Requests", t.calls.toString(), sub("cache hits ${Format.percent(s.cacheHitRate)}", t.calls.toDouble(), p?.calls?.toDouble())),
     )
     Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.forEach { (label, big, sub) ->
@@ -323,11 +408,15 @@ private fun SpendCards(s: UsageSummary) {
 private fun CostChart(days: List<UsageBucket>) {
     var selected by remember(days) { mutableIntStateOf(-1) }
     var showTable by remember { mutableStateOf(false) }
+    // the web's Value / Requests switch: what the columns measure
+    var requests by remember { mutableStateOf(false) }
+    fun measure(d: UsageBucket) = if (requests) d.calls.toDouble() else value(d)
+    fun fmt(n: Double) = if (requests) String.format(java.util.Locale.US, "%.0f", n) else Format.usd(n)
     val paidColor = Conclave.colors.meterOn
     val planColor = Conclave.colors.meterOff
     val selectedColor = Conclave.colors.fg
     val axisColor = Conclave.colors.rule
-    val max = days.maxOfOrNull { value(it) }?.takeIf { it > 0 } ?: 1.0
+    val max = days.maxOfOrNull { measure(it) }?.takeIf { it > 0 } ?: 1.0
     fun words(d: UsageBucket) = "${shortKey(d.key)} · paid ${Format.usd(d.costUsd)} · plan ${Format.usd(value(d) - d.costUsd)} · ${d.calls} requests"
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -335,8 +424,12 @@ private fun CostChart(days: List<UsageBucket>) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !requests, onClick = { requests = false }, label = { Text("Value") })
+                FilterChip(selected = requests, onClick = { requests = true }, label = { Text("Requests") })
+            }
             val label = days.getOrNull(selected)?.let(::words)
-                ?: "Max ${Format.usd(max)}, average ${Format.usd(if (days.isEmpty()) 0.0 else days.sumOf { value(it) } / days.size)}"
+                ?: "Max ${fmt(max)}, average ${fmt(if (days.isEmpty()) 0.0 else days.sumOf { measure(it) } / days.size)}"
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             if (days.isEmpty()) {
@@ -360,8 +453,8 @@ private fun CostChart(days: List<UsageBucket>) {
                     val radius = CornerRadius(minOf(2.dp.toPx(), barWidth / 2))
                     days.forEachIndexed { i, d ->
                         val left = i * slot + gap / 2
-                        val paid = (d.costUsd / max).toFloat() * size.height
-                        val all = (value(d) / max).toFloat() * size.height
+                        val paid = if (requests) 0f else (d.costUsd / max).toFloat() * size.height
+                        val all = (measure(d) / max).toFloat() * size.height
                         if (all <= 0f) return@forEachIndexed
                         // Plan from the top of the column down, Paid over its lower part
                         drawRoundRect(if (i == selected) selectedColor else planColor, topLeft = Offset(left, size.height - all), size = Size(barWidth, all), cornerRadius = radius)
@@ -373,6 +466,7 @@ private fun CostChart(days: List<UsageBucket>) {
                 Row {
                     Text(shortKey(days.first().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
+                    if (!requests) {
                     Text("Paid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(paidColor) }
@@ -380,6 +474,7 @@ private fun CostChart(days: List<UsageBucket>) {
                     Text("Plan", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(8.dp).align(Alignment.CenterVertically)) { drawRect(planColor) }
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(shortKey(days.last().key), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
