@@ -96,13 +96,18 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** The tabs of part 1 (web ExtensionsPage TABS, same words). MCP, Sources, Tools and Hooks come in part 2. */
-private enum class ExtTab(val label: String, val desc: String, val short: String) {
+/** The tabs, in the web's order (web ExtensionsPage TABS, same words). */
+internal enum class ExtTab(val label: String, val desc: String, val short: String) {
     OVERVIEW("Overview", "What is loaded, and whether anything is broken.", "What is loaded, and whether anything is broken."),
     DISCOVER(
         "Discover",
         "Find tools, skills, plugins, MCP servers, hooks and routines on GitHub and add them here. Each one shows what it runs before you add it.",
         "Find and add extensions from GitHub.",
+    ),
+    TOOLS(
+        "Tools",
+        "Tools are the actions an agent can take. Built-in tools ship with Conclave; MCP tools come from servers you connect.",
+        "What agents can do, and what each may run.",
     ),
     SKILLS(
         "Skills",
@@ -110,10 +115,25 @@ private enum class ExtTab(val label: String, val desc: String, val short: String
         "Instructions agents load when a task needs them.",
     ),
     COMMANDS("Commands", "A command is a saved prompt you run with /name. Arguments fill placeholders in the text.", "Saved prompts you run with /name."),
+    HOOKS(
+        "Hooks",
+        "Hooks are your scripts that run at fixed points in a session. They can block an action, change its input, or add context for the model.",
+        "Your scripts that run at fixed points.",
+    ),
     PLUGINS(
         "Plugins",
         "A plugin bundles skills, commands, agents, hooks and MCP servers. Conclave uses the Claude Code plugin format, which Codex also reads.",
         "Bundles of skills, commands, agents and hooks.",
+    ),
+    MCP(
+        "MCP servers",
+        "MCP servers give agents extra tools, such as your notes, GitHub or a homelab API. Each tool appears as mcp__server__tool.",
+        "Servers that give agents extra tools.",
+    ),
+    SOURCES(
+        "Sources",
+        "Conclave reads extensions from several places. When two define the same name, the one lower in this list wins.",
+        "Where extensions come from, and which copy wins.",
     ),
 }
 
@@ -129,7 +149,7 @@ internal fun shortPath(p: String): String = p.replace(Regex("^/(home|Users)/[^/]
 fun ExtensionsScreen(onBack: () -> Unit, onOpenRoutines: (suggest: String?) -> Unit, initialTab: String? = null) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
-    // a link to a part-2 tab (mcp, hooks...) opens the index
+    // a link's tab is the web's id (mcp, hooks...), which is ExtTab's name; an unknown one opens the index
     var tab by rememberSaveable { mutableStateOf(ExtTab.entries.firstOrNull { it.name.equals(initialTab, ignoreCase = true) }) }
     val me by hub.me.collectAsStateWithLifecycle()
     var cwd by rememberSaveable { mutableStateOf<String?>(null) }
@@ -179,6 +199,10 @@ fun ExtensionsScreen(onBack: () -> Unit, onOpenRoutines: (suggest: String?) -> U
                 ExtTab.SKILLS -> SkillsTab(hub, cwd, say)
                 ExtTab.COMMANDS -> CommandsTab(hub, cwd)
                 ExtTab.PLUGINS -> PluginsTab(hub, say)
+                ExtTab.TOOLS -> ToolsTab(hub, cwd, say, open = { tab = it })
+                ExtTab.HOOKS -> HooksTab(hub, cwd, say)
+                ExtTab.MCP -> McpTab(hub, say)
+                ExtTab.SOURCES -> SourcesTab(hub, cwd, say)
             }
         }
     }
@@ -236,7 +260,7 @@ private fun PickRow(title: String, detail: String?, on: Boolean, mono: Boolean =
 
 /** A quiet heading over a block, with its count. */
 @Composable
-private fun Heading(text: String, count: String? = null) {
+internal fun Heading(text: String, count: String? = null) {
     val c = Conclave.colors
     Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp)) {
         Text(text, style = ConclaveType.section, color = c.fg, modifier = Modifier.weight(1f))
@@ -246,7 +270,7 @@ private fun Heading(text: String, count: String? = null) {
 
 /** A list row: a name, a line under it, a third quiet line, and what sits on the right. */
 @Composable
-private fun ItemRow(name: String, desc: String?, meta: String?, mono: Boolean = false, dim: Boolean = false, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+internal fun ItemRow(name: String, desc: String?, meta: String?, mono: Boolean = false, dim: Boolean = false, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val c = Conclave.colors
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
@@ -263,7 +287,7 @@ private fun ItemRow(name: String, desc: String?, meta: String?, mono: Boolean = 
 }
 
 @Composable
-private fun Failed(what: String, error: String, retry: () -> Unit) {
+internal fun Failed(what: String, error: String, retry: () -> Unit) {
     Column(Modifier.padding(vertical = 8.dp)) {
         Text("Failed. Could not load $what. ${ExtensionWords.sentence(error)} Check that the hub is running, then try again.", style = ConclaveType.meta, color = Conclave.colors.fault)
         TextButton(onClick = retry) { Text("Try again") }
@@ -271,10 +295,10 @@ private fun Failed(what: String, error: String, retry: () -> Unit) {
 }
 
 /** Loads [load] when [keys] change; [tick] reloads. Returns value, error and a reload. */
-private class Loaded<T>(val value: T?, val error: String?, val reload: () -> Unit)
+internal class Loaded<T>(val value: T?, val error: String?, val reload: () -> Unit)
 
 @Composable
-private fun <T> rememberLoad(vararg keys: Any?, load: suspend () -> T): Loaded<T> {
+internal fun <T> rememberLoad(vararg keys: Any?, load: suspend () -> T): Loaded<T> {
     var value by remember(*keys) { mutableStateOf<T?>(null) }
     var error by remember(*keys) { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
@@ -317,13 +341,13 @@ private fun OverviewTab(hub: HubRepository, cwd: String?, say: (String) -> Unit,
     val k = data.counts
     val items = inv.value.orEmpty()
     Heading("Loaded")
-    ItemRow("Tools", "${k.tools} built in, ${k.mcpTools} from MCP servers", null)
+    ItemRow("Tools", "${k.tools} built in, ${k.mcpTools} from MCP servers", null, onClick = { open(ExtTab.TOOLS) })
     ItemRow("Skills", ExtensionWords.plural(k.skills, "skill"), ExtensionWords.byOrigin(items, "skill"), onClick = { open(ExtTab.SKILLS) })
     ItemRow("Commands", ExtensionWords.plural(k.commands, "command"), ExtensionWords.byOrigin(items, "command"), onClick = { open(ExtTab.COMMANDS) })
     ItemRow("Agents", ExtensionWords.plural(k.agents, "agent"), ExtensionWords.byOrigin(items, "agent"))
-    ItemRow("Hooks", ExtensionWords.plural(k.hookHandlers, "handler"), null)
+    ItemRow("Hooks", ExtensionWords.plural(k.hookHandlers, "handler"), null, onClick = { open(ExtTab.HOOKS) })
     ItemRow("Plugins", "${k.plugins.enabled} of ${k.plugins.installed} on", null, onClick = { open(ExtTab.PLUGINS) })
-    ItemRow("MCP servers", "${k.mcpServers.connected} of ${k.mcpServers.enabled} connected", null)
+    ItemRow("MCP servers", "${k.mcpServers.connected} of ${k.mcpServers.enabled} connected", null, onClick = { open(ExtTab.MCP) })
 
     Heading("Other CLIs")
     Text("Load skills, commands and agents that other coding CLIs keep on the hub.", style = ConclaveType.meta, color = c.fg3)
@@ -469,6 +493,9 @@ private fun DiscoverTab(hub: HubRepository, say: (String) -> Unit, onOpenRoutine
         PreviewSheet(hub, item, say, onOpenRoutines, onDone = { opened = null; first.reload() })
     }
 }
+
+/** One Discover list: [next] is the catalog's cursor, [page] the search page; [more] says a later page exists. */
+private data class Found(val items: List<CatalogItem>, val next: String?, val page: Int, val more: Boolean)
 
 /** Lets a row of words scroll sideways on narrow phones. */
 @Composable

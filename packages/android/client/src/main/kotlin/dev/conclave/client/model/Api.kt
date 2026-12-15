@@ -178,6 +178,14 @@ data class McpStatus(
     val tools: Int = 0,
     val error: String? = null,
     val source: String = "",
+    /** config, plugin or project (core client McpStatus). */
+    val origin: String? = null,
+    val plugin: String? = null,
+    /** stdio, http or sse */
+    val transport: String? = null,
+    val enabled: Boolean? = null,
+    /** connected or needs-auth, for a server with auth "oauth". */
+    val auth: String? = null,
 )
 
 @Serializable

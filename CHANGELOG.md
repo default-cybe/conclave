@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+- Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
 
 ## [0.4.142] - 2026-12-15
 

@@ -481,6 +481,19 @@ for t in light dark; do
     adb shell input keyevent KEYCODE_BACK && sleep 1
     await_text Discover 10 tap && sleep 5 && shot "extensions-discover-$t.png" || true
     adb shell input keyevent KEYCODE_BACK && sleep 1
+    # part 2: Tools, Hooks with Recipes and Built in, MCP servers, Sources
+    await_text Tools 10 tap && sleep 4 && shot "extensions-tools-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    if await_text Hooks 10 tap && sleep 4; then
+      shot "extensions-hooks-$t.png"
+      await_text "Recipes*" 10 tap && sleep 3 && shot "extensions-recipes-$t.png" || true
+      await_text "Built in" 10 tap && sleep 3 && shot "extensions-builtin-hooks-$t.png" || true
+      adb shell input keyevent KEYCODE_BACK && sleep 1
+    fi
+    await_text "MCP servers" 10 tap && sleep 4 && shot "extensions-mcp-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    await_text Sources 10 tap && await_text "Load order" 15 && sleep 2 && shot "extensions-sources-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
     adb shell input keyevent KEYCODE_BACK && sleep 1
   fi
   # a meeting tomorrow: Start now, the prep and "Also include chats" below the fold

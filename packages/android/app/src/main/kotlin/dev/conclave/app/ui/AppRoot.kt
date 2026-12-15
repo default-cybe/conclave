@@ -129,6 +129,8 @@ import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
