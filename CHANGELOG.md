@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
+
 ## [0.4.140] - 2026-12-15
 
 ### Added

@@ -88,6 +88,8 @@ data class AppSettings(
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
+    /** Appearance, "Draw diagrams in chat": mermaid and svg blocks in replies as pictures, on this phone. */
+    val drawDiagrams: Boolean = true,
 )
 
 /** A new chat's model and switches (CHAT-AND-MOTION 2.5). Null model: the hub's default. */
@@ -180,6 +182,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val motion = stringPreferencesKey("motion")
         val wrapProse = booleanPreferencesKey("wrap_prose")
         val wrapCode = booleanPreferencesKey("wrap_code")
+        val drawDiagrams = booleanPreferencesKey("draw_diagrams")
     }
 
     /** Code's device pick and its folder's device, from picks of any version (Start.savedPlace). */
@@ -238,6 +241,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         motion = p[Keys.motion] ?: "system",
         wrapProse = p[Keys.wrapProse],
         wrapCode = p[Keys.wrapCode],
+        drawDiagrams = p[Keys.drawDiagrams] ?: true,
     )
 
     /** Null until the first read finishes. */
@@ -306,6 +310,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
 
     suspend fun setMotion(v: String) = edit { it[Keys.motion] = v }
     suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
+    suspend fun setDrawDiagrams(on: Boolean) = edit { it[Keys.drawDiagrams] = on }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->
         if (d.model != null) p[Keys.chatModel] = d.model else p.remove(Keys.chatModel)

@@ -399,6 +399,12 @@ fun SettingsScreen(
                 checked = s.showSpeed,
                 onChange = { on -> scope.launch { settingsStore.setShowSpeed(on) } },
             )
+            ToggleRow(
+                title = "Draw diagrams in chat",
+                help = "Mermaid and SVG blocks in replies show as pictures. Off, they show as code.",
+                checked = s.drawDiagrams,
+                onChange = { on -> scope.launch { settingsStore.setDrawDiagrams(on) } },
+            )
             NavRow("Logos", Appearance.label(Appearance.LOGOS, s.logos), onClick = {
                 choosing = Choice("Logos", "Brand colors where the model or provider is the subject of a row.", Appearance.LOGOS, s.logos) { v -> scope.launch { settingsStore.setLogos(v) } }
             })
