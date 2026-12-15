@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -78,13 +79,12 @@ import kotlinx.serialization.json.contentOrNull
  * Mermaid in one hidden WebView that is never shown and never takes input:
  * while it draws it sits in the activity's window far off screen (a WebView in
  * no window may never run its page), and it leaves the window after. JavaScript is on for mermaid alone: no bridge, no files, no
- * navigation, and every request but the bundled mermaid.min.js (assets, from
- * the repo's vendor/mermaid) is answered 403, so nothing reaches the network.
+ * navigation, and every request is answered 403, so nothing reaches the network. The bundled
+ * mermaid.min.js (assets, from the repo's vendor/mermaid) goes in with evaluateJavascript, not as a request.
  * One render at a time, on the main thread; results are kept by source and theme.
  */
 internal object MermaidRenderer {
     private const val HOST = "https://appassets.androidplatform.net/"
-    private const val SCRIPT = HOST + "mermaid.min.js"
     // a 5.5 MB script parses slowly on an old phone or an emulator: one load gets this long in all,
     // across diagrams, and is not started over when a diagram stops waiting for it
     private const val LOAD_MS = 90_000L
@@ -94,8 +94,7 @@ internal object MermaidRenderer {
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
     // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
     private val PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src $HOST 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
-<script src="$SCRIPT"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <script>
 var out = {};
 function draw(id, src, dark) {
@@ -110,12 +109,14 @@ function draw(id, src, dark) {
   return true;
 }
 function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }
-window.ready = typeof mermaid === 'object';
 </script></head><body></body></html>"""
 
     private val lock = Mutex()
     private var view: WebView? = null
     private var loadStart = 0L
+    // this page was given the bundle / mermaid is defined in it; both false for a fresh page
+    private var injected = false
+    private var ready = false
     private var n = 0
 
     // main thread only; "" is a source mermaid could not draw. shortcut: kept for the app's life, 64 at most
@@ -142,8 +143,7 @@ window.ready = typeof mermaid === 'object';
             val host = context.activity()?.window?.decorView as? ViewGroup
             attach(web, host)
             try {
-                if (!loaded(web)) {
-                    Log.w(TAG, "mermaid page not ready after ${SystemClock.elapsedRealtime() - loadStart} ms")
+                if (!loaded(app, web)) {
                     // still loading: the next diagram waits on the same page until LOAD_MS is spent, then a fresh one
                     if (SystemClock.elapsedRealtime() - loadStart >= LOAD_MS) drop()
                     return@withLock null
@@ -172,14 +172,26 @@ window.ready = typeof mermaid === 'object';
         }
     }
 
-    /** Waits for mermaid until this load's LOAD_MS is spent; false when it is not ready by then. */
-    private suspend fun loaded(web: WebView): Boolean {
-        val left = LOAD_MS - (SystemClock.elapsedRealtime() - loadStart)
-        if (left <= 0) return eval(web, "window.ready === true") == "true"
-        return withTimeoutOrNull(left) {
-            while (eval(web, "window.ready === true") != "true") delay(100)
-            Log.i(TAG, "mermaid ready in ${SystemClock.elapsedRealtime() - loadStart} ms")
+    /** Puts mermaid into the page once and waits for it until this load's LOAD_MS is spent; false when it is not ready by then. */
+    private suspend fun loaded(app: Context, web: WebView): Boolean {
+        if (ready) return true
+        var stage = "page"
+        val left = (LOAD_MS - (SystemClock.elapsedRealtime() - loadStart)).coerceAtLeast(1)
+        val ok = withTimeoutOrNull(left) {
+            // the page ran its own script: the bundle goes into this document, not the first about:blank
+            while (eval(web, "typeof draw") != "\"function\"") delay(100)
+            stage = "mermaid"
+            if (!injected) {
+                Log.i(TAG, "page ready in ${SystemClock.elapsedRealtime() - loadStart} ms")
+                val js = withContext(Dispatchers.IO) { app.assets.open("mermaid.min.js").bufferedReader().use { it.readText() } }
+                web.evaluateJavascript(js + "\n;typeof mermaid") { Log.i(TAG, "mermaid ran in ${SystemClock.elapsedRealtime() - loadStart} ms: $it") }
+                injected = true
+            }
+            while (eval(web, "typeof mermaid") != "\"object\"") delay(100)
+            ready = true
         } != null
+        if (!ok) Log.w(TAG, "mermaid not ready after ${SystemClock.elapsedRealtime() - loadStart} ms, waiting for the $stage")
+        return ok
     }
 
     /** Into [host] far off screen, at a phone's size so mermaid can measure its text; none: it stays detached. */
@@ -209,6 +221,8 @@ window.ready = typeof mermaid === 'object';
     private fun drop() {
         view?.apply { (parent as? ViewGroup)?.removeView(this); stopLoading(); destroy() }
         view = null
+        injected = false
+        ready = false
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -228,16 +242,23 @@ window.ready = typeof mermaid === 'object';
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
-                if (request.method == "GET" && request.url.toString() == SCRIPT) {
-                    WebResourceResponse("application/javascript", "utf-8", app.assets.open("mermaid.min.js"))
-                } else {
-                    WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                }
+                WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                Log.i(TAG, "page loaded in ${SystemClock.elapsedRealtime() - loadStart} ms")
+            }
+
+            // a crashed or killed page would take the app with it: drop it, the next diagram gets a fresh one
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "page process gone (crash: ${detail.didCrash()})")
+                if (view === this@MermaidRenderer.view) drop() else { (view.parent as? ViewGroup)?.removeView(view); view.destroy() }
+                return true
+            }
         }
-        // the page's errors in logcat (tag Diagram), the only way to see why mermaid did not load
+        // the page's messages in logcat (tag Diagram), the only way to see why mermaid did not load
         webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.w(TAG, "page: ${m.message()} (${m.lineNumber()})")
+                Log.w(TAG, "page ${m.messageLevel()}: ${m.message()} (${m.lineNumber()})")
                 return true
             }
         }
