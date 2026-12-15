@@ -58,7 +58,14 @@ data class SubscriptionsStatus(
     val models: List<SubscriptionModelGroup> = emptyList(),
     /** This request came from the hub's own computer. */
     val local: Boolean = false,
+    /** The built-in CLIProxyAPI's self-update. */
+    val updater: dev.conclave.client.CpaUpdate? = null,
+    /** external: where it is; the keys stay on the hub, these say whether one is saved. */
+    val external: SubscriptionsExternal? = null,
 )
+
+@Serializable
+data class SubscriptionsExternal(val url: String = "", val key: Boolean = false, val managementKey: Boolean = false)
 
 /** POST /api/subscriptions/signin. */
 @Serializable

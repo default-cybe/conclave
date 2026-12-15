@@ -283,10 +283,16 @@ for t in light dark; do
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
   # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
-    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+  # the AI connections pages open by link (conclave://settings/<page>), so a panel that did not open skips none of them
+  for page in accounts limit-fallback refusal-fallback gateway secrets; do
+    open_link "conclave://settings/$page" && sleep 4 && shot "$page-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
+  # Accounts' Sign in and API keys pages, under its plans
+  open_link conclave://settings/accounts && sleep 4
+  scroll_tap "API keys" && sleep 3 && shot "providers-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  scroll_tap "Sign in" && sleep 3 && shot "subscriptions-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  adb shell input keyevent KEYCODE_BACK && sleep 2
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
@@ -321,6 +327,20 @@ for t in light dark; do
   done
   adb shell wm density reset && sleep 3
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
+  # the composer send path (#465, #468): a reply while the session waits queues with Edit; Edit puts it back
+  # in the box; Ask aside turns the box into /btw. Never sent, and the box is emptied after
+  if await_text "Reply, sent after you answer" 10 tap; then
+    # the keyboard must be up before the words, or they go nowhere
+    sleep 3
+    adb shell input text 'also%srun%slint' && sleep 2
+    await_text Send 10 tap && await_text Edit 15 && sleep 1 && shot "queued-$t.png" || true
+    await_text Edit 5 tap && await_text "also run lint" 10 && sleep 1 && shot "queue-edit-$t.png" || true
+    await_text "Ask aside" 10 tap && await_text "/btw*" 10 tap && sleep 1 && shot "aside-$t.png" || true
+    adb shell input keyevent KEYCODE_MOVE_END
+    # shellcheck disable=SC2046
+    adb shell input keyevent $(for _ in $(seq 24); do printf 'KEYCODE_DEL '; done)
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
   open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
   # a chat's own "/" menu, then its skills
@@ -330,6 +350,18 @@ for t in light dark; do
   await_text /fork 10
   shot "slash-chat-$t.png"
   adb shell input keyevent KEYCODE_DEL && adb shell input keyevent KEYCODE_BACK && sleep 1
+  # Riley joins the chat (a shared chat): Just talk on, then off again, and Riley leaves (#469)
+  riley=$(curl -fsS -H "authorization: Bearer $token" "$hub/api/people" | python3 -c 'import json,sys; print(next((p["id"] for p in json.load(sys.stdin) if p["name"] == "riley"), ""))' || true)
+  if [ -n "$riley" ] && curl -fsS -X POST -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"party\":\"account:$riley\"}" "$hub/api/sessions/$chat/participants" >/dev/null; then
+    # the chat reads its people when it opens: a fresh start opens it again
+    adb shell am force-stop "$pkg"
+    open_link "conclave://chat/$chat" 8
+    await_text "Just talk" 20 tap && sleep 1 && shot "just-talk-$t.png" && await_text "Just talk" 5 tap || true
+    curl -fsS -X DELETE -H "authorization: Bearer $token" "$hub/api/sessions/$chat/participants/$riley" >/dev/null || true
+  fi
+  # the Code session's message sheet has Edit for your own message (#467)
+  open_link "conclave://session/$fix" && await_text "After login*" 15 tap && await_text "Rewind to here" 10 && sleep 1 && shot "message-sheet-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 1
   # Usage: limits first, then spend below the fold (#417)
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"

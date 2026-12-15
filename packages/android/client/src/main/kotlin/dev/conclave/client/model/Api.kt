@@ -256,6 +256,24 @@ data class GatewayKey(
     val revoked: Boolean = false,
     /** Only set once, right after creation. */
     val key: String? = null,
+    /** owner: a model API key (SPEC §4); null: a plain per-CLI gateway key. */
+    val kind: String? = null,
+    val expiresAt: Long? = null,
+    val maxRequests: Long? = null,
+    val usedRequests: Long? = null,
+    val paused: Boolean = false,
+    /** Model API keys: null means every plan model. */
+    val models: List<String>? = null,
+    /** loopback, lan, tailscale or any */
+    val network: List<String>? = null,
+    val maxTokens: Long? = null,
+    val usedTokens: Long? = null,
+    /** day, week or month */
+    val budgetPeriod: String? = null,
+    val maxWindowShare: Double? = null,
+    val maxUsd: Double? = null,
+    val usedUsd: Double? = null,
+    val paidFallback: Boolean = false,
 )
 
 @Serializable
@@ -635,6 +653,17 @@ data class SendInput(
     val pendingId: String? = null,
     /** "drop": the sender chose to go without a file the hub could not read (the 409 named it). */
     val attachmentLoss: String? = null,
+    /** Just talk in a shared chat: the words go to everyone and start no AI turn. */
+    val justTalk: Boolean? = null,
+)
+
+/** One person in a shared chat (GET /api/sessions/:id/participants); only what Just talk reads. */
+@Serializable
+data class ChatParticipant(
+    val accountId: String,
+    val name: String = "",
+    /** "invited", "active", "left", "removed" or "declined". */
+    val state: String = "active",
 )
 
 /**
