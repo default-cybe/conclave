@@ -44,30 +44,15 @@ export function cleanSvg(svg: string, win: Window & typeof globalThis = window):
   return /^\s*<svg[\s>]/i.test(out) && /<\/svg>\s*$/i.test(out) ? out : null;
 }
 
-let mermaid: Promise<typeof import('mermaid').default> | undefined;
-let n = 0;
-/** One render at a time: mermaid.initialize is global, a dark and a light render must not interleave. */
+/** One render at a time: mermaid.initialize is global in its frame, a dark and a light render must not interleave. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/** A mermaid fence as a sanitised SVG; throws on a parse error. */
+/** A mermaid fence as a sanitised SVG, drawn in the sandboxed frame (mermaidFrame.ts); throws on a parse error. */
 export function renderMermaid(src: string, dark: boolean): Promise<string> {
   const run = async () => {
-    mermaid ??= import('mermaid').then((m) => m.default);
-    const m = await mermaid;
-    m.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      // labels as SVG text, never HTML in a foreignObject
-      htmlLabels: false,
-      flowchart: { htmlLabels: false },
-      suppressErrorRendering: true,
-      theme: dark ? 'dark' : 'neutral',
-      // the <img> (chat and viewer) cannot see the page's web fonts: a system sans after it, never the serif/mono default
-      fontFamily: `${getComputedStyle(document.body).fontFamily || 'inherit'}, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`,
-      // an %%{init}%% line in the fence cannot turn these back: mermaid's own list (maxEdges too) plus ours
-      secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'htmlLabels', 'flowchart', 'themeCSS', 'fontFamily'],
-    });
-    const { svg } = await m.render(`cv-diagram-${++n}`, src);
+    // the <img> (chat and viewer) cannot see the page's web fonts: a system sans after it, never the serif/mono default
+    const font = `${getComputedStyle(document.body).fontFamily || 'inherit'}, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
+    const svg = await import('./mermaidFrame').then((f) => f.drawInFrame(src, dark, font));
     const clean = cleanSvg(svg);
     if (!clean) throw new Error('Could not draw this diagram');
     return clean;

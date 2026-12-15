@@ -19,14 +19,12 @@ let win: any;
 const FLOW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" id="cv-diagram-1" viewBox="0 0 100 40"><style>#cv-diagram-1 .node{fill:#333}</style><g class="node"><rect width="40" height="20"/><text>Phone</text></g></svg>';
 const rendered: string[] = [];
 
-mock.module('mermaid', () => ({
-  default: {
-    initialize() {},
-    async render(_id: string, src: string) {
-      rendered.push(src);
-      if (src.trim().endsWith('-->')) throw new Error('Parse error on line 2');
-      return { svg: FLOW_SVG };
-    },
+// the sandboxed frame (lib/mermaidFrame.ts) needs a real browser: tests/e2e-free stand-in with its contract
+mock.module('../src/lib/mermaidFrame', () => ({
+  async drawInFrame(src: string) {
+    rendered.push(src);
+    if (src.trim().endsWith('-->')) throw new Error('Could not draw this diagram');
+    return FLOW_SVG;
   },
 }));
 

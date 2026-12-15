@@ -259,7 +259,8 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
     val c = Conclave.colors
     val context = LocalContext.current
     val dark = isDarkScheme()
-    val first = remember(src, dark, kind) { if (kind == DiagramKind.SVG) Diagrams.imageSvg(src) else MermaidRenderer.cached(src, dark) }
+    // an ```svg fence with script, handlers or outside references is not drawn ("" = the fallback): Save and Share in the viewer would pass it on
+    val first = remember(src, dark, kind) { if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: "" else MermaidRenderer.cached(src, dark) }
     // the SVG to show; "" when it could not be drawn; null while it draws
     val svg by produceState(first, src, dark, kind) {
         value = first ?: MermaidRenderer.render(context, src, dark) ?: ""

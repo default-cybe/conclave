@@ -109,6 +109,8 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
     private var navigated = false
     private var ready: CheckedContinuation<Void, Never>?
     private var count = 0
+    /// set when the last draw failed for the page's sake (timeout, load failure, crash), not the source's: it is not cached
+    private var transient = false
 
     private static let page = #"<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:"><meta charset="utf-8"></head><body></body></html>"#
 
@@ -129,9 +131,10 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
         let job = Task { () -> String? in
             _ = await prev?.value
             if let hit = self.done[key] { return hit }
+            self.transient = false
             let svg = await self.draw(source, dark: dark)
             if self.done.count > 64 { self.done.removeAll() }
-            self.done[key] = .some(svg)
+            if !self.transient { self.done[key] = .some(svg) }
             return svg
         }
         last = job
@@ -151,7 +154,8 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(8))
-                once.finish(nil)
+                // stuck: the next diagram gets a fresh page
+                if once.finish(nil) { self.reset() }
             }
         }
         guard let svg, Diagrams.safe(svg) else { return nil }
@@ -160,7 +164,7 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
 
     /// The page with mermaid in it, loaded once; nil when the bundle has no mermaid or the load failed.
     private func loadedPage() async -> WKWebView? {
-        if let web { return loaded ? web : nil }
+        if let web, loaded { return web }
         guard let url = Bundle.main.url(forResource: "mermaid.min", withExtension: "js") else { return nil }
         // 5 MB: read off the main thread
         guard let js = await Task.detached(operation: { try? String(contentsOf: url, encoding: .utf8) }).value else { return nil }
@@ -182,7 +186,25 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
             ready = c
             web.loadHTMLString(Self.page, baseURL: nil)
         }
-        return loaded ? web : nil
+        guard loaded else {
+            // a failed load is not kept: the next diagram tries a fresh page
+            reset()
+            return nil
+        }
+        return web
+    }
+
+    /// Drops the page; the next draw loads a new one.
+    private func reset() {
+        transient = true
+        web?.navigationDelegate = nil
+        web?.stopLoading()
+        web?.removeFromSuperview()
+        web = nil
+        loaded = false
+        navigated = false
+        ready?.resume()
+        ready = nil
     }
 
     private func finishLoad(_ ok: Bool) {
@@ -201,13 +223,18 @@ final class MermaidRenderer: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishLoad(true) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishLoad(false) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishLoad(false) }
+    /// WebKit's page process died (memory pressure): a draw waiting on it gets its timeout, the next one a fresh page.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { if webView === web { reset() } }
 
     /// Resumes once: the render or the timeout, whichever comes first.
     @MainActor private final class Once {
         var c: CheckedContinuation<String?, Never>?
-        func finish(_ s: String?) {
-            c?.resume(returning: s)
-            c = nil
+        /// true for the call that resumed it
+        @discardableResult func finish(_ s: String?) -> Bool {
+            guard let c else { return false }
+            c.resume(returning: s)
+            self.c = nil
+            return true
         }
     }
 }

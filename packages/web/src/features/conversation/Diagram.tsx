@@ -112,7 +112,9 @@ export function Diagram({ kind, source, code }: { kind: DiagramKind; source: str
   const drawn = useDrawn(kind, source, dark);
   const [showCode, setShowCode] = useState(false);
   const src = useMemo(() => (drawn?.svg ? dataUrl(drawn.svg) : undefined), [drawn?.svg]);
-  if (drawn?.failed)
+  // an SVG the browser cannot decode (sanitised but malformed) gets the same fallback as a mermaid error
+  const [broken, setBroken] = useState<string>();
+  if (drawn?.failed || (src && broken === src))
     return (
       <div data-diagram="failed">
         {code}
@@ -139,9 +141,9 @@ export function Diagram({ kind, source, code }: { kind: DiagramKind; source: str
         // the fence's own block without its box and header: this header already has Copy
         <div className="[&>*]:my-0 [&>*]:border-0 [&>*>div:first-child]:hidden [&_pre]:pt-0">{code}</div>
       ) : (
-        <MediaButton item={{ key: `diagram:${drawn.key.length}:${drawn.key.slice(-64)}`, name: kind === 'mermaid' ? 'diagram.svg' : 'picture.svg', mediaType: 'image/svg+xml', src }} label={`Open ${word.toLowerCase()} full size`} className="block w-full px-3 pb-3">
+        <MediaButton item={{ key: `diagram:${drawn.key}`, name: kind === 'mermaid' ? 'diagram.svg' : 'picture.svg', mediaType: 'image/svg+xml', src }} label={`Open ${word.toLowerCase()} full size`} className="block w-full px-3 pb-3">
           {/* an <img>, not inline: the SVG's <style> and ids cannot reach the page (cleanSvg too, lib/diagram.ts) */}
-          <img src={src} alt={word} className="mx-auto block h-auto w-full" style={{ maxWidth: naturalWidth(drawn.svg) ?? '100%' }} />
+          <img src={src} alt={word} onError={() => setBroken(src)} className="mx-auto block h-auto w-full" style={{ maxWidth: naturalWidth(drawn.svg) ?? '100%' }} />
         </MediaButton>
       )}
     </div>

@@ -64,6 +64,13 @@ class DiagramsTest {
         assertFalse(Diagrams.safe("<svg><script>alert(1)</script></svg>"))
         assertFalse(Diagrams.safe("<svg><foreignObject><div>x</div></foreignObject></svg>"))
         assertFalse(Diagrams.safe("Syntax error"))
+        // handlers and outside references too: the viewer's Save and Share pass the bytes on
+        assertFalse(Diagrams.safe("""<svg onload="alert(1)"></svg>"""))
+        assertFalse(Diagrams.safe("""<svg><image href="https://evil.test/p.png"/></svg>"""))
+        assertFalse(Diagrams.safe("""<svg><rect style="fill:url(https://evil.test/f)"/></svg>"""))
+        assertFalse(Diagrams.safe("<svg><style>@import 'https://evil.test/a.css';</style></svg>"))
+        // links inside the picture stay
+        assertTrue(Diagrams.safe("""<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"/><path marker-end="url(#arrow)"/></svg>"""))
     }
 
     @Test
@@ -72,6 +79,9 @@ class DiagramsTest {
         assertEquals(2f, Diagrams.aspect("""<svg width="40px" height="20"></svg>"""))
         assertEquals(1.5f, Diagrams.aspect("""<svg width="100%" style="max-width: 300px;" viewBox="-8 -8 300 200"></svg>"""))
         assertNull(Diagrams.aspect("<svg></svg>"))
+        // past Float's range: Infinity / Infinity is NaN, which Compose's aspectRatio throws on
+        assertNull(Diagrams.aspect("""<svg viewBox="0 0 1e39 1e39"></svg>"""))
+        assertNull(Diagrams.aspect("""<svg width="${"9".repeat(60)}" height="1"></svg>"""))
     }
 
     @Test
