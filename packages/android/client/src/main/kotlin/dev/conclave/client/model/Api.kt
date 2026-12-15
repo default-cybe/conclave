@@ -156,6 +156,8 @@ data class CommandDef(
     val source: String = "user",
     val path: String? = null,
     val plugin: String? = null,
+    /** claude, numbered (Codex), opencode or gemini: how arguments fill the text. */
+    val argStyle: String? = null,
 )
 
 @Serializable
