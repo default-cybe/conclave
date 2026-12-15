@@ -381,10 +381,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** "Restore files only": the files go back to the checkpoint, every message stays (web ContextPanel). */
     fun restoreFiles(checkpointId: String) = action("Files restored. The chat is unchanged.") { hub.api { it.restoreCheckpoint(sessionId, checkpointId) } }
 
-    /** The session as Markdown, for the share sheet (/export and Share as Markdown). */
-    fun export(onReady: (String, String) -> Unit) = action {
-        val r = hub.api { it.exportSession(sessionId, "md") }
-        onReady(r.filename.ifBlank { "session.md" }, r.content)
+    /** The session as Markdown or JSON, for the share sheet (/export [md|json] and Share as Markdown). */
+    fun export(format: String = "md", onReady: (String, String) -> Unit) = action {
+        val r = hub.api { it.exportSession(sessionId, format) }
+        onReady(r.filename.ifBlank { "session.$format" }, r.content)
     }
 
     /**
@@ -443,13 +443,19 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         hub.api { it.secondOpinion(sessionId, SecondOpinionInput(reviewer = reviewer, messageId = message.id)) }
     }
 
+    /** /fork: the whole session, opened. */
+    fun forkNow(onForked: (String) -> Unit) = action { onForked(hub.api { it.forkSession(sessionId) }.id) }
+
     fun fork(message: Message, onForked: (String) -> Unit) = action {
         val s = hub.api { it.forkSession(sessionId, fromSeq = message.seq) }
         onForked(s.id)
     }
 
-    fun rewind(message: Message, restoreFiles: Boolean) = action("Rewound") {
-        val s = hub.api { it.rewind(sessionId, message.seq, restoreFiles) }
+    fun rewind(message: Message, restoreFiles: Boolean) = rewindTo(message.seq, restoreFiles)
+
+    /** Keeps the messages up to [seq] (/rewind sends the last prompt's seq - 1, Slash.rewindSeq). */
+    fun rewindTo(seq: Long, restoreFiles: Boolean = false) = action("Rewound") {
+        val s = hub.api { it.rewind(sessionId, seq, restoreFiles) }
         _session.value = s
         transcript.value = Transcript(sessionId)
         load(quiet = true)
@@ -488,6 +494,15 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** A mode change sends the mode's defaults (jurors, debaters, the loop's check) where the session has none yet (web modePatch). */
     fun setMode(mode: SessionMode) = patch(SessionPatch(mode = mode, modeConfig = SessionModes.config(mode, _session.value?.modeConfig)))
     fun setAgent(agent: String) = patch(SessionPatch(agent = agent))
+
+    /** /jury and /debate with a question: the mode first, then the question goes as a message (web runBuiltin). */
+    fun modeThenAsk(mode: SessionMode, question: String) = action {
+        _session.value = hub.api { it.updateSession(sessionId, SessionPatch(mode = mode, modeConfig = SessionModes.config(mode, _session.value?.modeConfig))) }
+        if (question.isNotEmpty()) {
+            draft.value = question
+            send()
+        }
+    }
 
     /** The jurors, debaters or loop check of Jury, Debate and Loop (ModeSetupSheet). */
     fun setModeConfig(cfg: ModeConfig) = patch(SessionPatch(modeConfig = cfg))
@@ -553,6 +568,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Move to Chat: the session becomes a chat and opens where chats are. */
     fun moveToChat() = patch(SessionPatch(kind = SessionKind.CHAT))
+
+    /** /design: the direction UI changes take; null clears it (web DesignSheet). */
+    fun setDesign(direction: String?, url: String?, image: kotlinx.serialization.json.JsonElement?) =
+        action(dev.conclave.client.logic.DesignDirections.savedWords(direction)) { _session.value = hub.api { it.setDesign(sessionId, direction, url, image) } }
 
     /** Move to main list: delegated work becomes a normal session of its kind; its parentId stays (docs/DESIGN.md 43). */
     fun moveToMainList() = action("Moved to the main list.") {

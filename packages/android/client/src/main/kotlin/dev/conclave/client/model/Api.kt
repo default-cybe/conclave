@@ -113,6 +113,37 @@ data class SkillDef(
     val plugin: String? = null,
 )
 
+/** GET /api/hooks, the parts /hooks shows: each event, when it fires, and its handler groups. */
+@Serializable
+data class HooksOverview(val events: List<HookEventInfo> = emptyList())
+
+@Serializable
+data class HookEventInfo(
+    val event: String,
+    /** Plain words for when it runs. */
+    val gloss: String = "",
+    val groups: List<HookGroup> = emptyList(),
+)
+
+@Serializable
+data class HookGroup(
+    val matcher: String? = null,
+    /** user, project, plugin... */
+    val source: String = "",
+    val plugin: String? = null,
+    /** False for project hooks in a folder that is not trusted yet. */
+    val active: Boolean = true,
+    val hooks: List<HookHandler> = emptyList(),
+)
+
+@Serializable
+data class HookHandler(
+    /** command, prompt or mcp_tool */
+    val type: String = "command",
+    val command: String? = null,
+    val prompt: String? = null,
+)
+
 @Serializable
 data class CommandDef(
     val name: String,

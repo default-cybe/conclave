@@ -29,6 +29,7 @@ import dev.conclave.client.model.FolderCheck
 import dev.conclave.client.model.FolderPath
 import dev.conclave.client.model.GatewayKey
 import dev.conclave.client.model.HubIdentity
+import dev.conclave.client.model.HooksOverview
 import dev.conclave.client.model.HubInfo
 import dev.conclave.client.model.ImageBlock
 import dev.conclave.client.model.IdentityProof
@@ -502,6 +503,32 @@ class ConclaveClient(
 
     suspend fun updateSession(id: String, patch: SessionPatch): Session =
         sendJson("PATCH", p("api", "sessions", id), sessionPatchJson(patch), Session.serializer())
+
+    /**
+     * /design: the direction UI changes take, or null to clear it. A
+     * reference keeps its stored screenshot when [image] is left out, and
+     * JsonNull drops it; a new one is { name, mediaType, data }.
+     */
+    suspend fun setDesign(id: String, direction: String?, url: String? = null, image: JsonElement? = null): Session =
+        sendJson(
+            "PATCH", p("api", "sessions", id),
+            buildJsonObject {
+                if (direction == null) {
+                    put("design", JsonNull)
+                } else {
+                    put("design", buildJsonObject {
+                        put("direction", direction)
+                        if (url != null) put("url", url)
+                        if (image != null) put("image", image)
+                    })
+                }
+            },
+            Session.serializer(),
+        )
+
+    /** The hooks that load for [cwd] (the hub's own folder when null), by event. */
+    suspend fun hooks(cwd: String? = null): HooksOverview =
+        get(p("api", "hooks"), HooksOverview.serializer(), if (cwd != null) mapOf("cwd" to cwd) else emptyMap())
 
     /** Change some of a chat's switches. */
     suspend fun updateChat(id: String, chat: ChatSettingsPatch): Session = updateSession(id, SessionPatch(chat = chat))

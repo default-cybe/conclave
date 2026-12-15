@@ -70,6 +70,9 @@ import dev.conclave.app.ui.conversation.ChatComposer
 import dev.conclave.app.ui.conversation.ChatHandoff
 import dev.conclave.app.ui.conversation.ChoiceRow
 import dev.conclave.app.ui.conversation.ComposerModel
+import dev.conclave.app.ui.conversation.ContextSheet
+import dev.conclave.app.ui.conversation.SlashModel
+import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.conversation.IncognitoMark
 import dev.conclave.app.ui.conversation.ConversationSheet
 import dev.conclave.app.ui.conversation.MemoryOption
@@ -118,7 +121,13 @@ import dev.conclave.client.logic.SessionExtras
 import dev.conclave.client.logic.SessionLive
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.ShareWords
+import dev.conclave.client.logic.DesignDirections
+import dev.conclave.client.logic.Slash
+import dev.conclave.client.logic.SlashPick
+import dev.conclave.client.logic.SlashSection
+import dev.conclave.client.logic.SlashSheet
 import dev.conclave.client.logic.Start
+import dev.conclave.client.model.CreateSessionInput
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Tasks
 import dev.conclave.client.model.CommandDef
@@ -164,6 +173,8 @@ fun ChatScreen(
     onOpenFriend: ((String) -> Unit)? = null,
     onOpenShare: ((String) -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
+    onOpenAgents: (() -> Unit)? = null,
+    onOpenMemory: (() -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -259,8 +270,67 @@ fun ChatScreen(
     }
     // "/" in the box lists the hub's commands
     var commands by remember { mutableStateOf<List<CommandDef>>(emptyList()) }
+    var skills by remember { mutableStateOf<List<dev.conclave.client.model.SkillDef>>(emptyList()) }
     LaunchedEffect(connection) {
-        if (connection == ConnectionState.OPEN) commands = runCatching { hub.api { it.commands() } }.getOrDefault(commands)
+        if (connection == ConnectionState.OPEN) {
+            commands = runCatching { hub.api { it.commands() } }.getOrDefault(commands)
+            skills = runCatching { hub.api { it.skills() } }.getOrDefault(skills)
+        }
+    }
+    // the "/" menu in sections (web slash.ts): built-ins, skills, custom; settings commands open a sheet
+    val slashItems = remember(session?.mode, session?.kind, session?.agent, skills, commands, agents) {
+        session?.let { ss -> Slash.slashItems(Slash.chatMode(ss), skills, commands, agents.firstOrNull { it.name == ss.agent }) }.orEmpty()
+    }
+    var slashSheet by remember { mutableStateOf<SlashSheet?>(null) }
+    fun openSheet(sh: SlashSheet) {
+        vm.draft.value = ""
+        when (sh) {
+            SlashSheet.MCP -> connectorsOpen = true
+            else -> slashSheet = sh
+        }
+    }
+    fun share(arg: String) {
+        val (format, type) = Slash.exportFormat(arg)
+        vm.export(format) { _, text -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, text), "Share session")) }
+    }
+    /** A new session like this one (/new: same agent, model, device; /clear: the same settings too), opened. */
+    fun fresh(same: Boolean) {
+        val ss = session ?: return
+        vm.draft.value = ""
+        scope.launch {
+            runCatching {
+                hub.api {
+                    it.createSession(
+                        CreateSessionInput(agent = ss.agent, model = ss.model, device = ss.device, cwd = if (same) ss.cwd else null, mode = if (same) ss.mode else null, permissionMode = if (same) ss.permissionMode else null, modeConfig = if (same) ss.modeConfig else null),
+                    )
+                }
+            }.onSuccess { onOpenChat(it.id) }.onFailure { snackbar.showSnackbar(errorText(it as? Exception ?: Exception(it))) }
+        }
+    }
+    /** A "/name args" line: built-ins run here (web Composer.tsx runBuiltin), anything else on the hub. */
+    fun runLine(line: String): Boolean {
+        val (name, arg) = Slash.command(line) ?: return false
+        val it = Slash.findSlash(slashItems, name) ?: return false
+        if (it.section != SlashSection.COMMANDS) {
+            vm.runCommand(line)
+            return true
+        }
+        when (it.name) {
+            "agents" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.setAgent(arg) } else openSheet(SlashSheet.AGENTS)
+            "model", "handoff" -> if (arg.isNotEmpty()) { vm.draft.value = ""; vm.pickModel(arg) } else openSheet(SlashSheet.MODEL)
+            "export" -> { vm.draft.value = ""; share(arg) }
+            "jury", "debate" -> { vm.draft.value = ""; vm.modeThenAsk(Slash.modeOf(it.name)!!, arg) }
+            "new" -> fresh(same = false)
+            "clear" -> fresh(same = true)
+            "fork" -> { vm.draft.value = ""; vm.forkNow(onOpenChat) }
+            "rewind" -> { vm.draft.value = ""; Slash.rewindSeq(live.messages)?.let { seq -> vm.rewindTo(seq) } }
+            "btw" -> if (arg.isEmpty()) vm.draft.value = "/btw " else vm.send()
+            else -> {
+                val sh = it.sheet
+                if (sh != null && arg.isEmpty()) openSheet(sh) else vm.runCommand(line)
+            }
+        }
+        return true
     }
 
     val latestNoticeId = live.messages.lastOrNull { it.kind == MessageKind.NOTICE }?.id
@@ -315,21 +385,12 @@ fun ChatScreen(
                 val coding = s != null && Start.modeOf(s) == StartMode.CODE
                 // Code's computer says itself only when there is more than one (docs/DESIGN.md 40); the assistant runs on the hub
                 val showComputer = coding && s?.parentId == null && Start.showsComputer(devices, repo = s?.repo != null)
-                val command = if (attachments.isEmpty()) Start.commandOf(draft, commands) else null
                 // a message that is one of the hub's commands runs as that command
                 val sendBox: () -> Unit = {
-                    when (command) {
-                        // /export opens the share sheet, not a toast with the whole Markdown
-                        "export" -> {
-                            vm.draft.value = ""
-                            vm.export { _, md -> context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, md), "Share session")) }
-                        }
-                        null -> {
-                            vm.send()
-                            // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
-                            scope.launch { listState.animateScrollToItem(0) }
-                        }
-                        else -> vm.runCommand(draft)
+                    if (attachments.isNotEmpty() || !runLine(draft)) {
+                        vm.send()
+                        // the reply comes into view and is followed, even when you had scrolled up (reverse layout: 0 is the bottom)
+                        scope.launch { listState.animateScrollToItem(0) }
                     }
                 }
                 ChatComposer(
@@ -347,7 +408,7 @@ fun ChatScreen(
                         onSend = sendBox,
                         onStop = vm::stop,
                         // a command runs as one, never into the turn (web Composer send routes it first)
-                        onSteer = { if (command != null) sendBox() else vm.steer() },
+                        onSteer = { if (attachments.isNotEmpty() || !runLine(draft)) vm.steer() },
                         askAside = running || waitingOnYou,
                         btws = btws,
                         onDismissBtw = vm::dismissBtw,
@@ -405,6 +466,22 @@ fun ChatScreen(
                             }
                         },
                         commands = commands,
+                        slash = s?.let { ss ->
+                            SlashModel(slashItems, sectioned = true, cwd = ss.cwd, device = ss.device, browse = { dir -> hub.api { it.browse(ss.device, dir) } }, onPick = { item ->
+                                when (Slash.pickAction(item)) {
+                                    SlashPick.SHEET -> openSheet(item.sheet!!)
+                                    SlashPick.FILL -> vm.draft.value = "/${item.name} "
+                                    else -> runLine("/${item.name}")
+                                }
+                            })
+                        },
+                        // Code: Design direction (web Composer.tsx plus)
+                        plus = if (coding && s != null) { dismiss ->
+                            OptionRow("Design direction…", DesignDirections.plusDetail(s.meta), onClick = {
+                                dismiss()
+                                slashSheet = SlashSheet.DESIGN
+                            })
+                        } else null,
                     ),
                     groups = models,
                     onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
@@ -631,6 +708,35 @@ fun ChatScreen(
                         vm.restoreFiles(cp.id)
                     },
                     onDismiss = { confirm = null },
+                )
+            }
+        }
+        slashSheet?.let { sh ->
+            if (sh == SlashSheet.CONTEXT) {
+                ContextSheet(ContextUse.of(live.messages, s0, hub.modelInfo(s0.model)), onUsage = onOpenUsage, onDismiss = { slashSheet = null })
+            } else {
+                SlashSheets(
+                    sh, s0, slashItems, skills, live.messages,
+                    SlashSheetActions(
+                        onPick = { item ->
+                            slashSheet = null
+                            when (Slash.pickAction(item)) {
+                                SlashPick.SHEET -> openSheet(item.sheet!!)
+                                SlashPick.FILL -> vm.draft.value = "/${item.name} "
+                                else -> runLine("/${item.name}")
+                            }
+                        },
+                        onPermission = vm::setPermissionMode,
+                        onAgent = vm::setAgent,
+                        onModel = { vm.pickModel(it) },
+                        onEffort = vm::setEffort,
+                        onMemory = vm::setMemory,
+                        onDesign = vm::setDesign,
+                        onOpenSession = onOpenChat,
+                        onOpenAgents = onOpenAgents,
+                        onOpenMemory = onOpenMemory,
+                    ),
+                    onClose = { slashSheet = null },
                 )
             }
         }

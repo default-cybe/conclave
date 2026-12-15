@@ -663,6 +663,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
                     onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
                     onOpenUsage = openUsage,
+                    onOpenAgents = { nav.navigate(Routes.AGENTS) },
+                    onOpenMemory = { nav.navigate(Routes.MEMORY) },
                 )
             }
             composable(Routes.INBOX) {

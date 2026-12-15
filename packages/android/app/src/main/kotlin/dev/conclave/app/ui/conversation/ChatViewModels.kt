@@ -24,6 +24,7 @@ import dev.conclave.client.logic.DraftStore
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareIn
+import dev.conclave.client.logic.Slash
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.logic.Transcript
@@ -624,7 +625,21 @@ class ChatThreadViewModel(
     fun stop() = action { hub.api { it.abort(sessionId) } }
 
     /** Compact from the chat sheet: older messages become a summary, so the chat has room again. */
-    fun compact() = action { hub.api { it.command(sessionId, "/compact") }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    fun compact(instructions: String = "") = action { hub.api { it.command(sessionId, "/compact $instructions".trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+
+    /** /<skill> args from the "/" menu: the hub loads the skill into this turn (web ChatComposer.tsx). */
+    fun runSkill(line: String) {
+        draft.value = ""
+        action { hub.api { it.command(sessionId, line.trim()) }.output?.trim()?.ifEmpty { null }?.let { say(it) } }
+    }
+
+    /** /rewind: the last exchange goes, on the hub and here (web actions.ts rewindLast). */
+    fun rewindLast() = action {
+        val seq = Slash.rewindSeq(transcript.value.messages) ?: return@action
+        onSession(hub.api { it.rewind(sessionId, seq) })
+        val msgs = hub.api { it.messages(sessionId, limit = TranscriptReducer.PAGE, trim = true) }
+        transcript.value = TranscriptReducer.loaded(Transcript(sessionId), msgs, paged = true)
+    }
     fun pause() = action { hub.api { it.pauseSession(sessionId) } }
     fun resume() = action { hub.api { it.resumeSession(sessionId) } }
 
@@ -833,10 +848,10 @@ class ChatThreadViewModel(
         onDone()
     }
 
-    /** Markdown of the whole chat, for sharing. */
-    fun export(onReady: (String, String) -> Unit) = action {
-        val r = hub.api { it.exportSession(sessionId, "md") }
-        onReady(r.filename.ifBlank { "chat.md" }, r.content)
+    /** The whole chat as Markdown or JSON (/export [md|json]), for sharing. */
+    fun export(format: String = "md", onReady: (String, String) -> Unit) = action {
+        val r = hub.api { it.exportSession(sessionId, format) }
+        onReady(r.filename.ifBlank { "chat.$format" }, r.content)
     }
 }
 

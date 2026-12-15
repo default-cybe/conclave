@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- Android composer matches the web's "/" and "@" menus: a session's "/" menu has Commands, Skills and Custom sections with the web's words, and settings commands (/help, /status, /cost, /resume, /memory, /skills, /hooks, /agents, /permissions, /model, /context, /mcp, /design) open sheets. A chat's "/" menu lists the chat commands and the agent's skills. "@" lists files in the session folder, folders first, and inserts the path. Design direction is in Code's + menu and `/design`.
+
 ## [0.4.136] - 2026-12-15
 
 ### Added
