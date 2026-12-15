@@ -1,8 +1,16 @@
 package dev.conclave.app.ui.conversation
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.SystemClock
+import android.util.Log
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -67,8 +75,9 @@ import kotlinx.serialization.json.contentOrNull
  */
 
 /**
- * Mermaid in one hidden WebView that is never attached, never shown and never
- * takes input. JavaScript is on for mermaid alone: no bridge, no files, no
+ * Mermaid in one hidden WebView that is never shown and never takes input:
+ * while it draws it sits in the activity's window far off screen (a WebView in
+ * no window may never run its page), and it leaves the window after. JavaScript is on for mermaid alone: no bridge, no files, no
  * navigation, and every request but the bundled mermaid.min.js (assets, from
  * the repo's vendor/mermaid) is answered 403, so nothing reaches the network.
  * One render at a time, on the main thread; results are kept by source and theme.
@@ -76,7 +85,10 @@ import kotlinx.serialization.json.contentOrNull
 internal object MermaidRenderer {
     private const val HOST = "https://appassets.androidplatform.net/"
     private const val SCRIPT = HOST + "mermaid.min.js"
-    private const val LOAD_MS = 20_000L
+    // a 5.5 MB script parses slowly on an old phone or an emulator: one load gets this long in all,
+    // across diagrams, and is not started over when a diagram stops waiting for it
+    private const val LOAD_MS = 90_000L
+    private const val TAG = "Diagram"
     private const val DRAW_MS = 8_000L
 
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
@@ -103,6 +115,7 @@ window.ready = typeof mermaid === 'object';
 
     private val lock = Mutex()
     private var view: WebView? = null
+    private var loadStart = 0L
     private var n = 0
 
     // main thread only; "" is a source mermaid could not draw. shortcut: kept for the app's life, 64 at most
@@ -119,36 +132,65 @@ window.ready = typeof mermaid === 'object';
             cache[src to dark]?.let { return@withLock it.ifEmpty { null } }
             val app = context.applicationContext
             val web = try {
-                withTimeoutOrNull(LOAD_MS) { loaded(app) }
+                view ?: page(app).also { view = it; loadStart = SystemClock.elapsedRealtime() }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                null // no WebView on this phone
-            }
-            if (web == null) {
-                drop()
+            } catch (e: Exception) {
+                Log.w(TAG, "no WebView: $e")
                 return@withLock null
             }
-            val out = try {
-                withTimeoutOrNull(DRAW_MS) { draw(web, src, dark) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ""
+            val host = context.activity()?.window?.decorView as? ViewGroup
+            attach(web, host)
+            try {
+                if (!loaded(web)) {
+                    Log.w(TAG, "mermaid page not ready after ${SystemClock.elapsedRealtime() - loadStart} ms")
+                    // still loading: the next diagram waits on the same page until LOAD_MS is spent, then a fresh one
+                    if (SystemClock.elapsedRealtime() - loadStart >= LOAD_MS) drop()
+                    return@withLock null
+                }
+                val out = try {
+                    withTimeoutOrNull(DRAW_MS) { draw(web, src, dark) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "draw failed: $e")
+                    ""
+                }
+                // timed out: the page may be stuck, so the next diagram starts a fresh one
+                if (out == null) {
+                    Log.w(TAG, "draw timed out")
+                    drop()
+                }
+                val svg = out?.takeIf { it.isNotEmpty() && Diagrams.safe(it) }
+                if (out != null && svg == null) Log.i(TAG, "mermaid could not draw it (${out.length} chars)")
+                // a page that was not ready is not the source's fault: only a real answer is kept
+                if (out != null) cache[src to dark] = svg ?: ""
+                svg
+            } finally {
+                (web.parent as? ViewGroup)?.removeView(web)
             }
-            // timed out: the page may be stuck, so the next diagram starts a fresh one
-            if (out == null) drop()
-            val svg = out?.takeIf { it.isNotEmpty() && Diagrams.safe(it) }
-            cache[src to dark] = svg ?: ""
-            svg
         }
     }
 
-    private suspend fun loaded(app: Context): WebView {
-        val web = view ?: page(app).also { view = it }
-        while (eval(web, "window.ready === true") != "true") delay(100)
-        return web
+    /** Waits for mermaid until this load's LOAD_MS is spent; false when it is not ready by then. */
+    private suspend fun loaded(web: WebView): Boolean {
+        val left = LOAD_MS - (SystemClock.elapsedRealtime() - loadStart)
+        if (left <= 0) return eval(web, "window.ready === true") == "true"
+        return withTimeoutOrNull(left) {
+            while (eval(web, "window.ready === true") != "true") delay(100)
+            Log.i(TAG, "mermaid ready in ${SystemClock.elapsedRealtime() - loadStart} ms")
+        } != null
     }
+
+    /** Into [host] far off screen, at a phone's size so mermaid can measure its text; none: it stays detached. */
+    private fun attach(web: WebView, host: ViewGroup?) {
+        if (host == null || web.parent === host) return
+        (web.parent as? ViewGroup)?.removeView(web)
+        web.translationX = -20_000f
+        host.addView(web, FrameLayout.LayoutParams(1080, 1920))
+    }
+
+    private fun Context.activity(): Activity? = generateSequence(this) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
 
     private suspend fun draw(web: WebView, src: String, dark: Boolean): String {
         val id = ++n
@@ -165,7 +207,7 @@ window.ready = typeof mermaid === 'object';
     }
 
     private fun drop() {
-        view?.apply { stopLoading(); destroy() }
+        view?.apply { (parent as? ViewGroup)?.removeView(this); stopLoading(); destroy() }
         view = null
     }
 
@@ -192,7 +234,16 @@ window.ready = typeof mermaid === 'object';
                     WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 }
         }
-        // a phone-sized page to lay out in; it is never attached to a window
+        // the page's errors in logcat (tag Diagram), the only way to see why mermaid did not load
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.w(TAG, "page: ${m.message()} (${m.lineNumber()})")
+                return true
+            }
+        }
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        // a phone-sized page to lay out in while it has no window
         layout(0, 0, 1080, 1920)
         loadDataWithBaseURL(HOST, PAGE, "text/html", "utf-8", null)
     }
