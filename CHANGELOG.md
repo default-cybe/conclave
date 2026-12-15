@@ -15,6 +15,10 @@ like `## [0.4.16] - 2026-10-24`.
 - Android transcript matches the web: tool rows show live elapsed time, "waiting on you", "denied" and "exit N", the last 8 lines of a running command, tappable web search results, and diffs with line numbers and syntax colours. MemoryForget shows the retired note struck through. Tap diff line numbers to leave line comments, collected in a tray over the composer (Send to agent or Queue for agent). A `finding` notice shows as the finding card.
 - Android and iPad approval and question cards match the web: a live "Waiting 2 min", the agent's reason, "Show the changes" with the diff, and "Always allow…" names the rule before it saves it. Several questions step one at a time ("1 of 2") and send together. A card stays busy until its request ends, and a failed send can be tried again. The media viewer plays audio, pages PDFs, shows text files, and has Copy picture (and Jump to message on iPad).
 
+### Fixed
+
+- Accounts: Refresh (and a read after a limit or Try now) now reads plan usage again even when a timed read is already running. Before, it waited for that read, which could have skipped the plan or read it before the change, so a full window was seen up to a read later.
+
 ## [0.4.136] - 2026-12-15
 
 ### Added
