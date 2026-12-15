@@ -172,6 +172,9 @@ object Routes {
     const val GATEWAY = "gateway"
     const val SECRETS = "secrets"
 
+    /** Settings, Workflows and subagents (owner). */
+    const val WORKFLOW_SETTINGS = "workflow-settings"
+
     /** Settings, Defaults; with ?memory=true only its memory rows (the Memory page's Settings). */
     const val DEFAULTS = "defaults?memory={memory}"
     fun defaults(memory: Boolean = false) = if (memory) "defaults?memory=true" else "defaults"
@@ -858,6 +861,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriends = { nav.navigate(Routes.friends()) },
                     onOpenPage = { page -> openPage(page, top = { r -> navigateTop(nav, r) }, push = push) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpenWorkflowSettings = { push(Routes.WORKFLOW_SETTINGS) },
                     onOpenPeople = { push(Routes.PEOPLE) },
                     onOpenAccount = { push(Routes.ACCOUNT) },
                     onOpen = { route -> push(route) },
@@ -867,6 +871,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 dev.conclave.app.ui.settings.DefaultsScreen(onBack = back, memoryOnly = entry.arguments?.getBoolean("memory") == true)
             }
             composable(Routes.PROVIDERS) { dev.conclave.app.ui.settings.ProvidersScreen(onBack = back, onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) }) }
+            composable(Routes.WORKFLOW_SETTINGS) { dev.conclave.app.ui.settings.WorkflowSettingsScreen(onBack = back) }
             composable(Routes.SUBSCRIPTIONS) { dev.conclave.app.ui.settings.SubscriptionsScreen(onBack = back) }
             composable(Routes.ACCOUNTS) { dev.conclave.app.ui.settings.AccountsScreen(onBack = back, onOpenSignIn = { push(Routes.SUBSCRIPTIONS) }, onOpenKeys = { push(Routes.PROVIDERS) }) }
             composable(Routes.LIMIT_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = true, onBack = back) }

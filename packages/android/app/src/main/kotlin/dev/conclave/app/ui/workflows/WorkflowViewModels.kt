@@ -7,7 +7,14 @@ import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.logic.RunLive
 import dev.conclave.client.logic.RunReducer
+import dev.conclave.client.logic.WorkflowLimits
 import dev.conclave.client.logic.WorkflowWords
+import dev.conclave.client.keepRaceWinner
+import dev.conclave.client.setWorkflowControls
+import dev.conclave.client.workflowWorktree
+import dev.conclave.client.model.obj
+import dev.conclave.client.model.string
+import kotlinx.serialization.json.JsonObject
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Message
 import dev.conclave.client.model.WorkflowCall
@@ -128,6 +135,50 @@ class RunViewModel(hub: HubRepository, val runId: String) : HubViewModel(hub) {
     fun rerun(call: WorkflowCall) = action("Running again from ${WorkflowWords.callLabel(call)}") {
         hub.api { it.rerunWorkflow(runId, call.seq) }
         load()
+    }
+
+    /** The hub's overflow setting (models.overflow.mode), where a run's "Other families when busy" starts from. */
+    val hubOverflow = MutableStateFlow(true)
+
+    init {
+        viewModelScope.launch {
+            runCatching { hub.api { it.config() } }.getOrNull()?.let { c ->
+                hubOverflow.value = c.config.obj("models")?.obj("overflow")?.string("mode") != "off"
+            }
+        }
+    }
+
+    /** The run's own limits (RunLimits.tsx): overflow, priority or concurrency; JsonNull puts one back to the hub's. */
+    fun setControls(patch: JsonObject) = control { hub.api { it.setWorkflowControls(runId, patch) } }
+
+    /** Diff of a call's kept branch, or null after an error (said). */
+    suspend fun diff(seq: Int): String? = try {
+        hub.api { it.workflowWorktree(runId, seq, "diff") }.output
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        say(errorText(e))
+        null
+    }
+
+    /** Merge, cherry-pick or discard a kept branch (Worktrees.tsx). */
+    fun branch(call: WorkflowCall, action: String) = action {
+        val r = hub.api { it.workflowWorktree(runId, call.seq, action) }
+        val branch = call.worktree?.branch.orEmpty()
+        say(WorkflowLimits.branchDone(action, branch, r.ok) + if (r.ok) "" else ". " + r.output.take(300))
+        if (r.ok) state.update { s -> s?.copy(detail = s.detail.copy(calls = s.detail.calls.map { c -> if (c.seq == call.seq) c.copy(worktree = c.worktree?.copy(state = r.state)) else c })) }
+    }
+
+    /** Keep a race's winner, [how] apply or pr (Race.tsx). */
+    fun keep(how: String, arm: String?) = action {
+        val r = hub.api { it.keepRaceWinner(runId, how) }
+        load()
+        if (!r.ok) {
+            say("The winner was not kept. " + r.output.take(300))
+        } else {
+            val (title, body) = WorkflowLimits.kept(r, arm)
+            say(listOf(title, body).filter { it.isNotEmpty() }.joinToString(". "))
+        }
     }
 
     /** The agent's own session, for the read-only transcript. */

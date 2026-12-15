@@ -95,6 +95,7 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
     val error by vm.error.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val devices by hub.devices.collectAsStateWithLifecycle()
+    val hubOverflow by vm.hubOverflow.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     var stopping by remember { mutableStateOf(false) }
@@ -144,6 +145,7 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
                                 onOpenSession = onOpenSession,
                             )
                         }
+                        if (WorkflowWords.isLive(r.status)) item(key = "limits") { RunControlsRow(r, hubOverflow) { vm.setControls(it) } }
                         groups.forEachIndexed { i, g ->
                             item(key = "phase:$i:${g.title}") {
                                 val current = i == r.phaseIndex && WorkflowWords.isLive(r.status)
@@ -165,6 +167,7 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
                                 )
                             }
                         }
+                        item(key = "race") { RaceSection(detail, vm) }
                         if (result.report != null || result.json != null) {
                             item(key = "result") {
                                 Column {
@@ -204,6 +207,7 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
                                 }
                             }
                         }
+                        item(key = "branches") { BranchesSection(detail, vm) }
                         if (detail.logs.isNotEmpty()) {
                             item(key = "log") { SectionHeader("Log", trailing = { Text(detail.logs.size.toString(), style = ConclaveType.metaNum, color = Conclave.colors.fg3) }) }
                             items(detail.logs, key = { "log:${it.n}" }) { l ->
@@ -266,6 +270,7 @@ private fun StatusBlock(
         if (live && activityText != null) {
             Steps(Step(verb = activityLabel ?: "Working", target = activityText), modifier = Modifier.padding(start = 26.dp))
         }
+        WaitStrip(run, Modifier.padding(start = 26.dp))
         val meta = listOfNotNull(
             run.description?.trimEnd('.')?.ifBlank { null },
             // the project by its folder's name, as the session headers say it

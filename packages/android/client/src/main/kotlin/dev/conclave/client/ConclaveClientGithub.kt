@@ -6,6 +6,7 @@ import dev.conclave.client.model.FolderGit
 import dev.conclave.client.model.MergeInput
 import dev.conclave.client.model.WorktreeSessionInput
 import dev.conclave.client.model.GithubBranches
+import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.GithubRepo
 import dev.conclave.client.model.GithubStatus
 import dev.conclave.client.model.OpenPrInput
@@ -39,6 +40,13 @@ suspend fun ConclaveClient.githubBranches(repo: String): GithubBranches {
     val owner = repo.substringBefore('/')
     val name = repo.substringAfter('/', "")
     return get(p("api", "github", "repos", owner, name, "branches"), GithubBranches.serializer())
+}
+
+/** Open issues of owner/name, newest activity first; [q] searches titles and bodies. */
+suspend fun ConclaveClient.githubIssues(repo: String, q: String? = null): List<GithubIssue> {
+    val owner = repo.substringBefore('/')
+    val name = repo.substringAfter('/', "")
+    return get(p("api", "github", "repos", owner, name, "issues"), ListSerializer(GithubIssue.serializer()), mapOf("q" to q?.trim()?.ifEmpty { null }))
 }
 
 /** A session in a fresh worktree of a repository, on a new conclave/ branch. */

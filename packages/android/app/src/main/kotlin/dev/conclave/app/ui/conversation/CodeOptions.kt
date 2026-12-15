@@ -16,7 +16,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,11 +55,17 @@ import dev.conclave.app.ui.common.solidButtonColors
 import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.addProject
 import dev.conclave.client.folderGit
 import dev.conclave.client.github
 import dev.conclave.client.githubBranches
 import dev.conclave.client.githubConnect
+import dev.conclave.client.githubIssues
 import dev.conclave.client.githubRepos
+import dev.conclave.client.logic.FolderBrowse
+import dev.conclave.client.logic.Format
+import dev.conclave.client.logic.IssuePick
+import dev.conclave.client.logic.IssueRefs
 import dev.conclave.client.logic.Locations
 import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.Paths
@@ -64,10 +74,13 @@ import dev.conclave.client.logic.Start
 import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.FolderGit
 import dev.conclave.client.model.GithubBranches
+import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.GithubRepo
 import dev.conclave.client.model.GithubStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -148,6 +161,9 @@ fun CodeWhereSheet(
     github: Boolean = false,
     /** Opens on GitHub rather than on the folders. */
     startGithub: Boolean = false,
+    /** An open issue to work on, under the branch; null [onIssue] leaves the issue out. */
+    issue: IssuePick? = null,
+    onIssue: ((IssuePick?) -> Unit)? = null,
 ) {
     val hub = LocalAppContainer.current.hub
     val devices by hub.devices.collectAsStateWithLifecycle()
@@ -163,6 +179,8 @@ fun CodeWhereSheet(
     val rows = remember(sessions, device, home) { if (device == null) emptyList() else Panel.recentRows(sessions, device, home) }
     val folders = rows.map { it.path }
     var browsing by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val projects by hub.projects.collectAsStateWithLifecycle()
     // the folder picked is asked of its device before Start; the hub refuses a missing one too (core machine/folder-check.ts)
     val chosen = if (fromGithub) null else d.cwd
     val online = device == Start.HUB || devices.firstOrNull { it.id == device }?.online == true
@@ -210,13 +228,27 @@ fun CodeWhereSheet(
                 )
             }
             if (fromGithub) {
-                GithubPlace(d, onChange)
+                GithubPlace(d, onChange, issue, onIssue)
             } else if (device != null) {
                 HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 6.dp))
                 OptionLabel("Folder")
-                ChoiceRow("Home folder", selected = d.cwd == "~", onClick = { onChange(d.copy(cwd = "~", repo = null, base = null)) })
-                rows.forEach { r ->
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Search folders…") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+                val searching = search.isNotBlank()
+                if (!searching) ChoiceRow("Home folder", selected = d.cwd == "~", onClick = { onChange(d.copy(cwd = "~", repo = null, base = null)) })
+                val found = if (searching) Panel.searchFolders(rows, projects, device, home, search) else rows
+                if (searching && found.isNotEmpty()) OptionLabel("Folders")
+                found.forEach { r ->
                     ChoiceRow(r.name, selected = d.cwd == r.path, detail = r.detail, onClick = { onChange(d.copy(cwd = r.path, repo = null, base = null)) })
+                }
+                if (searching && found.isEmpty()) {
+                    Text("No folder matches. Type a path, like ~/code.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 }
                 ChoiceRow("Browse…", selected = false, onClick = { browsing = true })
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -274,34 +306,84 @@ fun CodeWhereSheet(
 }
 
 /**
- * Browse… in CodeWhereSheet: the device's folders over GET
- * /api/devices/:device/files (as Choose folder does, FolderPickerSheet.kt).
- * Tap a folder to go in, Up to go back, Select to use the folder shown.
+ * Browse… in CodeWhereSheet (web FolderPicker.tsx FolderBrowser): the
+ * device's folders over GET /api/devices/:device/files (as Choose folder
+ * does, FolderPickerSheet.kt). Tap a folder to go in, Up to go back, Show
+ * hidden, New folder (POST /api/devices/:device/folder), and Select to use
+ * the folder shown. A folder that is no project yet can be added as one in
+ * place (POST /api/projects): Add as project, then Add and select.
  */
 @Composable
 private fun BrowseFolderSheet(device: String, deviceName: String, home: String?, start: String?, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
-    var path by remember { mutableStateOf(Locations.expandTilde(start?.takeIf { it.isNotBlank() } ?: "~", home).ifBlank { home ?: "/" }) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val projects by hub.projects.collectAsStateWithLifecycle()
+    val browse = remember { FolderBrowse(Locations.expandTilde(start?.takeIf { it.isNotBlank() } ?: "~", home).ifBlank { home ?: "/" }) }
+    val at by browse.state.collectAsStateWithLifecycle()
+    val path = at.path
+    val error = at.error
+    val busy = at.busy
     var entries by remember { mutableStateOf<List<FileEntry>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(path) {
+    var hidden by remember { mutableStateOf(false) }
+    // New folder's name while it is being typed; null: the button
+    var newName by remember { mutableStateOf<String?>(null) }
+    // Add as project's name while it is open; null: not adding
+    var adding by remember { mutableStateOf<String?>(null) }
+    var made by remember { mutableStateOf(0) }
+    val project = Panel.projectOf(projects, device, path.trimEnd('/'))
+    LaunchedEffect(path, made) {
         entries = null
-        error = null
+        browse.read(null)
         try {
-            entries = hub.api { it.browse(device, path) }.filter { it.type == "dir" || it.type == "symlink" }.filter { !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }
+            entries = hub.api { it.browse(device, path) }.filter { it.type == "dir" || it.type == "symlink" }.sortedBy { it.name.lowercase() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = errorText(e)
+            browse.read(errorText(e))
         }
     }
     val up = Locations.parentOf(path)
+    fun makeFolder() {
+        val name = newName?.trim() ?: return
+        if (!Panel.folderNameOk(name)) return
+        scope.launch {
+            try {
+                val r = hub.api { it.makeFolder(device, path.trimEnd('/') + "/" + name) }
+                if (r.exists) {
+                    newName = null
+                    browse.go(r.path.ifBlank { path.trimEnd('/') + "/" + name })
+                    made++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                browse.writeFailed(errorText(e))
+            }
+        }
+    }
+    fun select() {
+        val name = adding?.trim()
+        if (name == null) {
+            onSelect(Locations.tildePath(path, home))
+            return
+        }
+        // undispatched: busy is set before another tap can move the folder
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val picked = browse.addAndSelect({ dir ->
+                val p = hub.api { it.addProject(device, dir, name) }
+                hub.projects.update { list -> list.filterNot { it.id == p.id } + p }
+                Toast.makeText(context, "${p.name} is a project now", Toast.LENGTH_SHORT).show()
+            }, ::errorText)
+            if (picked != null) onSelect(Locations.tildePath(picked, home))
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
             Text("Open folder on $deviceName", style = ConclaveType.title, color = c.fg, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { up?.let { path = it } }, enabled = up != null) {
+                IconButton(onClick = { up?.let { browse.go(it) } }, enabled = up != null && !busy) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder")
                 }
                 Text(Locations.tildePath(path, home), style = CodeStyle, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -312,16 +394,76 @@ private fun BrowseFolderSheet(device: String, deviceName: String, home: String?,
                 when {
                     error != null -> Text(error.orEmpty(), style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
                     list == null -> Text("Reading the folder", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                    list.isEmpty() -> Text("No folders in here.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                    else -> list.forEach { e -> ChoiceRow(e.name, selected = false, onClick = { path = e.path.ifBlank { path.trimEnd('/') + "/" + e.name } }) }
+                    else -> {
+                        val shown = list.filter { hidden || !it.name.startsWith(".") }
+                        if (shown.isEmpty()) Text("No folders in here.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+                        shown.forEach { e -> ChoiceRow(e.name, selected = false, onClick = { browse.go(e.path.ifBlank { path.trimEnd('/') + "/" + e.name }) }) }
+                    }
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = c.rule)
+            val typing = newName
+            if (typing == null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { newName = "" }, enabled = error == null && !busy) { Text("New folder") }
+                    Spacer(Modifier.weight(1f))
+                    Row(Modifier.clickable { hidden = !hidden }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = hidden, onCheckedChange = { hidden = it })
+                        Text("Show hidden", style = ConclaveType.body, color = c.fg2)
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = typing,
+                        onValueChange = {
+                            newName = it
+                            browse.clearAddError()
+                        },
+                        placeholder = { Text("Folder name") },
+                        singleLine = true,
+                        isError = typing.isNotEmpty() && !Panel.folderNameOk(typing),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { makeFolder() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { makeFolder() }, enabled = Panel.folderNameOk(typing) && !busy) { Text("Create") }
+                    TextButton(onClick = { newName = null }) { Text("Cancel") }
+                }
+            }
+            if (project != null) {
+                Text("In project ${project.name}.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+            }
+            val name = adding
+            if (project == null && name == null) {
+                TextButton(onClick = { adding = Paths.folderName(path).ifEmpty { path } }, enabled = error == null, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Add as project") }
+            }
+            if (name != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            adding = it
+                            browse.clearAddError()
+                        },
+                        label = { Text("Project name") },
+                        singleLine = true,
+                        isError = at.addError != null,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        adding = null
+                        browse.clearAddError()
+                    }, enabled = !busy) { Text("Not now") }
+                }
+            }
+            at.addError?.let { Text(it, style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
             Button(
-                onClick = { onSelect(Locations.tildePath(path, home)) },
-                enabled = error == null,
+                onClick = { select() },
+                enabled = browse.canSelect(name),
                 colors = solidButtonColors(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).height(52.dp),
-            ) { Text("Select this folder") }
+            ) { Text(if (busy) "Adding" else if (name != null) "Add and select" else "Select this folder") }
         }
     }
 }
@@ -335,7 +477,7 @@ private enum class FolderState { OK, CHECKING, MISSING }
  * you pick another.
  */
 @Composable
-private fun GithubPlace(d: CodeDefaults, onChange: (CodeDefaults) -> Unit) {
+private fun GithubPlace(d: CodeDefaults, onChange: (CodeDefaults) -> Unit, issue: IssuePick?, onIssue: ((IssuePick?) -> Unit)?) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
     var status by remember { mutableStateOf<GithubStatus?>(null) }
@@ -353,11 +495,14 @@ private fun GithubPlace(d: CodeDefaults, onChange: (CodeDefaults) -> Unit) {
             GithubStatus(connected = false, error = errorText(e))
         }
     }
-    LaunchedEffect(q, status?.connected) {
+    // a pasted issue link picks its repository and the issue at once
+    val pasted = if (onIssue != null) IssueRefs.parse(q) else null
+    val search = if (pasted != null) "" else q
+    LaunchedEffect(search, status?.connected) {
         if (status?.connected != true) return@LaunchedEffect
-        if (q.isNotEmpty()) delay(200)
+        if (search.isNotEmpty()) delay(200)
         try {
-            repos = hub.api { it.githubRepos(q.trim().ifEmpty { null }) }
+            repos = hub.api { it.githubRepos(search.trim().ifEmpty { null }) }
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -427,11 +572,19 @@ private fun GithubPlace(d: CodeDefaults, onChange: (CodeDefaults) -> Unit) {
     OutlinedTextField(
         value = q,
         onValueChange = { q = it },
-        placeholder = { Text("Search repositories") },
+        placeholder = { Text(if (onIssue != null) "Search repositories, or paste an issue link" else "Search repositories") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
     )
+    if (pasted != null && onIssue != null) {
+        ChoiceRow("Issue #${pasted.issue} of ${pasted.repo}", selected = false, detail = "A worktree of the repository, with the issue as the task", onClick = {
+            onChange(d.copy(repo = pasted.repo, base = null, cwd = null))
+            onIssue(IssuePick(pasted.repo, pasted.issue))
+            q = ""
+        })
+        return
+    }
     val list = repos
     when {
         error != null -> Text(error!!, style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
@@ -461,5 +614,68 @@ private fun GithubPlace(d: CodeDefaults, onChange: (CodeDefaults) -> Unit) {
                 )
             }
         }
+        if (onIssue != null) IssuePlace(repo, issue, onIssue)
+    }
+}
+
+/**
+ * Issue, under Start from (web RepoPicker IssuePicker): the repository's open
+ * issues for a search, or the one a pasted link names; the session's first
+ * message then carries it. No issue drops the pick.
+ */
+@Composable
+private fun IssuePlace(repo: String, value: IssuePick?, onPick: (IssuePick?) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    val c = Conclave.colors
+    var q by remember { mutableStateOf("") }
+    var issues by remember(repo) { mutableStateOf<List<GithubIssue>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val now = remember { System.currentTimeMillis() }
+    val ref = IssueRefs.parse(q, repo)
+    val pasted = if (ref != null && IssueRefs.sameRepo(ref.repo, repo)) ref.copy(repo = repo) else ref
+    // a link names one issue: no search, the row below picks it; a bare number also searches titles
+    val link = pasted != null && !Regex("""^#?\d+$""").matches(q.trim())
+    val search = if (link) "" else q.trim()
+    LaunchedEffect(repo, search) {
+        if (search.isNotEmpty()) delay(200)
+        try {
+            issues = hub.api { it.githubIssues(repo, search.ifEmpty { null }) }
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = errorText(e)
+        }
+    }
+    HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 6.dp))
+    OptionLabel("Issue")
+    if (value != null) {
+        ChoiceRow("#${value.number}" + (value.title?.let { " $it" } ?: ""), selected = true, onClick = {})
+        ChoiceRow("No issue", selected = false, onClick = { onPick(null) })
+    }
+    OutlinedTextField(
+        value = q,
+        onValueChange = { q = it },
+        placeholder = { Text("Search issues, or paste an issue link") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+    val list = issues
+    val known = if (pasted != null && pasted.repo == repo) list?.firstOrNull { it.number == pasted.issue } else null
+    val shown = if (link) listOfNotNull(known) else list.orEmpty()
+    when {
+        error != null -> Text(error.orEmpty(), style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        list == null -> Text("Loading issues", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+    }
+    if (pasted != null && known == null) {
+        ChoiceRow("Issue #${pasted.issue}" + if (pasted.repo != repo) " of ${pasted.repo}" else "", selected = false, onClick = { onPick(IssuePick(pasted.repo, pasted.issue)) })
+    }
+    if (list != null && pasted == null && list.isEmpty()) {
+        Text(if (q.isNotEmpty()) "No open issue matches \"$q\"." else "No open issues.", style = ConclaveType.body, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+    }
+    shown.take(50).forEach { i ->
+        val detail = listOf(i.updatedAt?.let { Format.relative(it, now) }.orEmpty(), IssueRefs.detail(i)).filter { it.isNotEmpty() }.joinToString(". ")
+        ChoiceRow("#${i.number} ${i.title}", selected = value?.number == i.number, detail = detail.ifEmpty { null }, onClick = { onPick(IssuePick(repo, i.number, i.title)) })
     }
 }

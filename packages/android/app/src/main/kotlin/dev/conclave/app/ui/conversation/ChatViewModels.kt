@@ -22,6 +22,7 @@ import dev.conclave.client.logic.ChatUnit
 import dev.conclave.client.logic.ChatUnits
 import dev.conclave.client.logic.DraftStore
 import dev.conclave.client.logic.Effort
+import dev.conclave.client.logic.IssuePick
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.ShareIn
 import dev.conclave.client.logic.Slash
@@ -43,7 +44,6 @@ import dev.conclave.client.model.Message
 import dev.conclave.client.model.MessageKind
 import dev.conclave.client.model.PermissionMode
 import dev.conclave.client.model.QueuedMessage
-import dev.conclave.client.model.RepoSessionInput
 import dev.conclave.client.model.WorktreeSessionInput
 import dev.conclave.client.model.Role
 import dev.conclave.client.model.SecondOpinionInput
@@ -896,6 +896,9 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
     /** What a new Code (and Assistant) session starts with: what was picked on this phone. */
     val code = MutableStateFlow(CodeDefaults())
 
+    /** An open issue of the repository to work on: for the next session only, so it is not kept with the picks (web SessionStart issuePick). */
+    val issue = MutableStateFlow<IssuePick?>(null)
+
     /** Why the last start failed, until Home has shown it. */
     val failure = MutableStateFlow<String?>(null)
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
@@ -956,8 +959,10 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
     fun startCode(setup: Start.Setup, commands: List<CommandDef>, onOpen: (String) -> Unit) {
         val text = draft.value.trim()
         val files = attachments.value
-        if ((text.isEmpty() && files.isEmpty()) || sending.value) return
         val d = code.value
+        // an issue picked is the task: it starts with no text too
+        val picked = Start.issueFor(issue.value, d.repo)
+        if ((text.isEmpty() && files.isEmpty() && picked == null) || sending.value) return
         val command = if (files.isEmpty()) Start.commandOf(text, commands) else null
         val priv = privacy.value
         val effort = Effort.clamp(d.thinking, hub.modelInfo(setup.model)?.effort)
@@ -966,8 +971,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         sending.value = true
         viewModelScope.launch {
             try {
-                val later = files.isNotEmpty() || d.ultra
-                val prompt = if (later || command != null) null else text
+                val (prompt, later) = Start.firstSend(text, files.isNotEmpty(), d.ultra, picked != null, command != null)
                 val repo = d.repo
                 val cwd = setup.cwd
                 // "Run in a worktree": only when the folder is in a git repository; otherwise the folder itself
@@ -981,21 +985,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
                     }
                 var s = if (repo != null) {
                     // from GitHub (docs/DESIGN.md 30): a fresh worktree on a new branch, the prompt once it is ready
-                    hub.api {
-                        it.createRepoSession(
-                            RepoSessionInput(
-                                repo = repo,
-                                base = d.base,
-                                device = setup.device,
-                                agent = setup.agent,
-                                model = setup.model,
-                                prompt = prompt,
-                                permissionMode = d.permissionMode,
-                                chat = chat,
-                                incognito = incognito,
-                            ),
-                        )
-                    }
+                    hub.api { it.createRepoSession(Start.repoInput(repo, d.base, setup, prompt, d.permissionMode, chat, incognito, picked)) }
                 } else if (inWorktree && cwd != null) {
                     hub.api {
                         it.createWorktreeSession(
@@ -1026,6 +1016,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
                 }
                 privacy.value = Privacy()
                 sameModel.value = false
+                issue.value = null
                 if (d.ultra) s = hub.api { it.updateSession(s.id, SessionPatch(ultra = true)) }
                 hub.putSession(s)
                 if (command != null) {

@@ -70,6 +70,7 @@ import dev.conclave.client.logic.ChatList
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.HubAddresses
+import dev.conclave.client.logic.IssueRefs
 import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.RepoWords
 import dev.conclave.client.logic.ShareIn
@@ -114,6 +115,9 @@ fun HomeScreen(
     val privacy by chat.privacy.collectAsStateWithLifecycle()
     val sameModel by chat.sameModel.collectAsStateWithLifecycle()
     val code by chat.code.collectAsStateWithLifecycle()
+    val issuePick by chat.issue.collectAsStateWithLifecycle()
+    // an issue of another repository than the one picked is not shown or sent
+    val issue = issuePick?.takeIf { code.repo != null && IssueRefs.sameRepo(it.repo, code.repo) }
     val failure by chat.failure.collectAsStateWithLifecycle()
     val name by hub.ownerName.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
@@ -323,7 +327,8 @@ fun HomeScreen(
                         onModel = { pickModel(it, assistant = false) },
                         running = false,
                         busy = sending,
-                        placeholder = Start.placeholder(StartMode.CODE),
+                        placeholder = issue?.let { "Add a note for #${it.number}" } ?: Start.placeholder(StartMode.CODE),
+                        sendEmpty = issue != null,
                         onSend = ::send,
                         onStop = {},
                         effort = hub.modelInfo(setup.model)?.effort,
@@ -338,7 +343,7 @@ fun HomeScreen(
                             permission()
                             // the repository or folder and the computer as one chip (web Where.tsx FolderChip): "conclave · MacBook"
                             val cwd = setup.cwd
-                            val place = if (r != null) RepoWords.startWords(r, code.base) else if (cwd == null) "Choose folder" else folderLabel(cwd)
+                            val place = if (r != null) RepoWords.startWords(r, code.base) + (issue?.let { " for #${it.number}" } ?: "") else if (cwd == null) "Choose folder" else folderLabel(cwd)
                             val words = placeWords(place, if (showDevice) deviceLabel(setup.device, devices, info?.name) else null, setup.device, LocalQuietLevel.current)
                             QuietChip(words, onClickLabel = if (r != null) "Change the repository or computer" else "Change the folder or computer", strong = r == null && cwd == null, maxWidth = 240.dp, onClick = {
                                 whereGithub = r != null
@@ -366,7 +371,7 @@ fun HomeScreen(
                         commands = commands,
                         note = when {
                             !sending -> null
-                            r != null -> "Making a worktree of $r"
+                            r != null -> "Making a worktree of $r" + (issue?.let { " for #${it.number}" } ?: "")
                             else -> "Starting the session, ${setup.agent} on ${deviceLabel(setup.device, devices, info?.name)}"
                         },
                     )
@@ -429,6 +434,13 @@ fun HomeScreen(
             done = if (held) "Start" else "Done",
             github = true,
             startGithub = whereGithub,
+            issue = issue,
+            onIssue = { p ->
+                chat.issue.value = p
+                // an issue of another repository (a pasted link) picks that repository too
+                val now = chat.code.value
+                if (p != null && !IssueRefs.sameRepo(p.repo, now.repo)) chat.setCode(now.copy(repo = p.repo, base = null, cwd = null, device = if (now.repo == null) Start.HUB else now.device))
+            },
         )
     }
 }

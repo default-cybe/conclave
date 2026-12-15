@@ -143,6 +143,7 @@ fun SettingsScreen(
     onOpenFriends: () -> Unit = {},
     onOpenPage: (SettingsPage) -> Unit = {},
     onOpenDefaults: () -> Unit = {},
+    onOpenWorkflowSettings: () -> Unit = {},
     onOpenPeople: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     /** accounts, limit-fallback, refusal-fallback, gateway or secrets. */
@@ -285,6 +286,7 @@ fun SettingsScreen(
 
             // the hub's defaults for the owner, a member's own (web Settings > Defaults)
             NavRow("Defaults", if (isOwner) "Models, tiers, limits and memory for new sessions" else "Your models, computer and memory", onClick = onOpenDefaults)
+            if (isOwner) NavRow("Workflows and subagents", "Speed, overflow, hub load and runaway guards", onClick = onOpenWorkflowSettings)
             val cfg = hubConfig
 
             // ---------------------------------------------------------------- notifications

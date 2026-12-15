@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.model.Project
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import java.time.ZoneId
@@ -98,6 +99,34 @@ object Panel {
             FolderRow(f, name, if (!plain || names.count { it.equals(name, ignoreCase = true) } > 1) shown else null)
         }
     }
+
+    /**
+     * Search folders… (web FolderPicker.tsx FolderMenu): the recent rows and the
+     * projects with a folder on the device, those whose name or path holds every
+     * word of [q] in any case. A project folder already in [recent] is not listed
+     * twice, and that recent row matches the project's name too.
+     */
+    fun searchFolders(recent: List<FolderRow>, projects: List<Project>, device: String, home: String?, q: String): List<FolderRow> {
+        val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val norm = { p: String -> Locations.expandTilde(p, home).trimEnd('/') }
+        val all = projects.flatMap { p -> p.locations.filter { it.device == device }.map { FolderRow(Locations.tildePath(it.path, home), p.name, null) } }
+        val hit = { name: String, path: String -> words.all { w -> name.lowercase().contains(w) || path.lowercase().contains(w) } }
+        val shown = recent.filter { r -> hit(r.name, r.path) || all.any { norm(it.path) == norm(r.path) && hit(it.name, r.path) } }
+        val extra = all.filter { e -> recent.none { norm(it.path) == norm(e.path) } && hit(e.name, e.path) }
+        return (shown + extra)
+            .map { r -> if (r.detail == null && Locations.tildePath(r.path, home).let { it != r.name && it != "~/${r.name}" }) r.copy(detail = Locations.tildePath(r.path, home)) else r }
+    }
+
+    /** The project a folder on the device is (or is inside): the deepest place wins, a place at the root is no prefix. */
+    fun projectOf(projects: List<Project>, device: String, abs: String): Project? {
+        val at = abs.trimEnd('/')
+        return projects.flatMap { p -> p.locations.filter { it.device == device }.map { p to it.path.trimEnd('/') } }
+            .filter { (_, l) -> l.isNotEmpty() && (at == l || at.startsWith("$l/")) }
+            .maxByOrNull { it.second.length }?.first
+    }
+
+    /** A name New folder takes: one folder, not "." or "..", no slash. */
+    fun folderNameOk(n: String): Boolean = n.isNotBlank() && n.none { it == '/' || it == '\\' || it == '\u0000' } && n.trim() != "." && n.trim() != ".."
 }
 
 object Lists {
