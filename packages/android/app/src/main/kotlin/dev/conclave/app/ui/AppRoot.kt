@@ -153,6 +153,9 @@ object Routes {
 
     // the pages Settings opens (the side panel lists only the conversations), and Settings
     const val TASKS = "tasks"
+
+    /** All conversations: chats and sessions together, with List options (web /sessions). */
+    const val ALL = "all"
     const val GOALS = "goals"
     const val SPLIT = "sessions/split"
     const val USAGE = "usage"
@@ -514,6 +517,11 @@ private fun MainScaffold() {
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
                     inGoals = route == Routes.GOALS,
                     onGoals = { close { navigateTop(nav, Routes.GOALS) } },
+                    onMoreModes = { close { navigateTop(nav, Routes.SETTINGS) } },
+                    // a group's "+": Home in that mode, starting where the group's newest session works (web openNew at)
+                    onNewAt = { m, t -> close { StartModes.at.value = t; startNew(m) } },
+                    inAll = route == Routes.ALL,
+                    onAll = { close { navigateTop(nav, Routes.ALL) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -672,8 +680,11 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenToday = { nav.navigate(Routes.TODAY) { launchSingleTop = true } },
                     onOpenUsage = openUsage,
+                    onOpenCanvas = { navigateTop(nav, Routes.CANVAS) },
+                    onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
                 )
             }
+            composable(Routes.ALL) { SessionsScreen(chats = null, archived = false, onOpen = openChat, onOpenArchive = {}, onBack = null) }
             composable(Routes.TODAY) { dev.conclave.app.ui.home.TodayScreen(onBack = back) }
             composable(
                 Routes.CHAT,

@@ -40,6 +40,15 @@ enum class StartMode(val label: String, val wire: String) {
             SECURITY -> "New hunt"
         }
 
+    /** The mode picker's line under the name (web start.ts START_MODES). */
+    val detail: String
+        get() = when (this) {
+            CHAT -> "A model answers, with the web and your memory."
+            ASSISTANT -> "Your day, goals and setup, on the hub."
+            CODE -> "An agent works in a folder on your computer."
+            SECURITY -> "A hunt in a folder with its scope file, the sec-* roles and the scope guard."
+        }
+
     /** Code and Security work in a folder on a computer (web inFolders). */
     val inFolders: Boolean
         get() = this == CODE || this == SECURITY
@@ -59,6 +68,12 @@ object Start {
     /** The switch's modes in order; Security only while it is on in Settings, or while it is the one in use. */
     fun shownModes(prefs: MePreferences?, current: StartMode? = null): List<StartMode> =
         StartMode.entries.filter { it != StartMode.SECURITY || modeOn(prefs, "security") || current == StartMode.SECURITY }
+
+    /** Canvas in the mode picker: a page, not a StartMode (it starts no conversation). */
+    const val CANVAS_DETAIL = "Programs and workflows as blocks, with their runs."
+
+    /** The picker offers More modes while Security or Canvas is off in Settings (web ModeSwitch). */
+    fun moreModes(prefs: MePreferences?): Boolean = !modeOn(prefs, "security") || !modeOn(prefs, "canvas")
 
     /** The box's words: commands for the assistant and Code, a question for a chat. */
     fun placeholder(mode: StartMode): String = when (mode) {

@@ -34,7 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import dev.conclave.client.logic.GroupTarget
+import dev.conclave.client.model.Session
+import dev.conclave.client.model.SessionPatch
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Schedule
@@ -153,6 +158,10 @@ fun SidePanel(
     onCanvas: () -> Unit = {},
     inGoals: Boolean = false,
     onGoals: () -> Unit = {},
+    onMoreModes: () -> Unit = {},
+    onNewAt: (StartMode, GroupTarget) -> Unit = { _, _ -> },
+    inAll: Boolean = false,
+    onAll: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -189,8 +198,15 @@ fun SidePanel(
     LaunchedEffect(mode, hasHome) {
         if (mode == StartMode.ASSISTANT && !hasHome) runCatching { hub.api { it.assistantHome() } }.getOrNull()?.let { hub.putSession(it) }
     }
-    var delegatedFolded by rememberSaveable { mutableStateOf(false) }
-    // long press on a conversation: Delete, after a confirm
+    // folded groups as "mode:key" (Delegated work: "delegated", one for every mode), as the web and iPad
+    // shortcut: kept while the app runs, not across restarts; move to SettingsStore if the owner asks
+    var folded by rememberSaveable { mutableStateOf(listOf<String>()) }
+    fun fold(k: String) {
+        folded = if (k in folded) folded - k else folded + k
+    }
+    // long press on a conversation: its menu (Move to main list, Rename, Pin, Archive, Delete)
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Recent?>(null) }
     val context = LocalContext.current
 
@@ -224,14 +240,9 @@ fun SidePanel(
                     })
                 }
             }
-            // Canvas is a page here, not a StartMode: sharing into the app offers only the modes that start a conversation.
-            // Turned off in Settings (web, Appearance, Modes): no row, unless Canvas is the page open
-            if (Start.modeOn(me?.preferences, "canvas") || inCanvas) {
-                PanelRow("Canvas", selected = inCanvas, strong = true, onClick = onCanvas, leading = {
-                    Icon(Icons.Outlined.AccountTree, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                })
-            }
-            ModeSwitch(mode, onChange = onMode, modifier = Modifier.padding(start = 4.dp, top = 12.dp))
+            // Canvas is in the switch but is a page, not a StartMode: sharing into the app offers only the modes that start a conversation.
+            // Security and Canvas turned off in Settings (Modes) leave the switch, unless in use; More modes opens Settings
+            ModeSwitch(mode, onChange = onMode, modifier = Modifier.padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes)
         }
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
@@ -263,22 +274,18 @@ fun SidePanel(
                 }
             }
             groups.forEach { g ->
+                val foldKey = "${mode.wire}:${g.key}"
+                val shut = foldKey in folded
                 item(key = "h:" + g.key) {
-                    Text(
-                        g.title,
-                        style = GroupHeadStyle,
-                        color = c.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = GroupHeadTop, bottom = 4.dp).semantics { heading() },
-                    )
+                    val t = g.target
+                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, onPlus = t?.let { { onNewAt(mode, it) } })
                 }
-                items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
+                if (!shut) items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
                     PanelRow(
                         r.title,
                         selected = r.id == currentId,
                         onClick = { onOpen(r.id, r.chat) },
-                        onLongClick = { deleting = r },
+                        onLongClick = { menuFor = r.id },
                         unread = r.unread,
                         trailing = {
                             // an imported chat's source and original date (Imported.kt)
@@ -290,13 +297,13 @@ fun SidePanel(
                 }
             }
             if (delegated.isNotEmpty()) {
-                val shown = !delegatedFolded
+                val shown = "delegated" !in folded
                 item(key = "h:delegated") {
-                    DelegatedHeading(open = shown, onToggle = { delegatedFolded = !delegatedFolded })
+                    GroupHeading(Delegated.WORDS, open = shown, onToggle = { fold("delegated") })
                 }
                 if (shown) {
                     items(delegated, key = { "d:" + it.id }) { r ->
-                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = { onOpen(r.id, false) })
+                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = { onOpen(r.id, false) }, onLongClick = { menuFor = r.id })
                     }
                 }
             }
@@ -339,11 +346,36 @@ fun SidePanel(
                     )
                 }
             }
+            // every conversation, with its own Group by, Sort by and Pinned only (web Sidebar.tsx)
+            item(key = "all") {
+                Text(
+                    "All conversations",
+                    style = ConclaveType.body,
+                    color = if (inAll) c.fg else c.fg3,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (inAll) c.surface2 else Color.Transparent).clickable(onClick = onAll).padding(horizontal = 12.dp, vertical = 14.dp),
+                )
+            }
             item(key = "foot") { Spacer(Modifier.size(12.dp)) }
         }
 
         HorizontalDivider(thickness = 1.dp, color = c.rule)
         AccountRow(selected = inSettings, onClick = onSettings)
+    }
+    menuFor?.let { id ->
+        sessions.firstOrNull { it.id == id }?.let { s ->
+            RowMenu(
+                s,
+                onDismiss = { menuFor = null },
+                onRename = { renaming = s.id },
+                onDelete = { deleting = Recent(s.id, Panel.title(s), s.isChat, RecentDot.NONE) },
+                onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() },
+            )
+        }
+    }
+    renaming?.let { id ->
+        sessions.firstOrNull { it.id == id }?.let { s ->
+            RenameDialog(s, onDone = { renaming = null }, onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() })
+        }
     }
     deleting?.let { r ->
         val what = if (r.chat) "chat" else "session"
@@ -373,9 +405,26 @@ private val GroupHeadStyle = ConclaveType.meta.copy(fontSize = 14.sp, fontWeight
 /** Space above a group heading, so it starts a section. */
 private val GroupHeadTop = 20.dp
 
-/** "Delegated work" and its chevron: a tap folds the group (Search opens it while it looks). */
+/**
+ * A group's heading and its chevron: a tap folds the group (web Sidebar.tsx
+ * GroupHeading). A project or folder group in Code and Security has "+"
+ * ([onPlus]), a new session where its newest one works.
+ */
 @Composable
-private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
+private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onPlus: (() -> Unit)? = null) {
+    val c = Conclave.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { FoldRow(title, open, onToggle) }
+        if (onPlus != null) {
+            IconButton(onClick = onPlus, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).size(40.dp)) {
+                Icon(Icons.Outlined.Add, contentDescription = "New session in $title", tint = c.fg3, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldRow(title: String, open: Boolean, onToggle: () -> Unit) {
     val c = Conclave.colors
     Row(
         Modifier
@@ -391,7 +440,7 @@ private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(Delegated.WORDS, style = GroupHeadStyle, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+        Text(title, style = GroupHeadStyle, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp).rotate(if (open) 0f else -90f))
     }
@@ -404,7 +453,7 @@ private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
  * one on a fill.
  */
 @Composable
-private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () -> Unit) {
+private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = Conclave.colors
     Column(
         Modifier
@@ -412,7 +461,7 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Actions")
             .semantics { this.selected = selected }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.Center,
@@ -432,6 +481,67 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * A conversation's menu on a long press (web Sidebar.tsx useRowActions):
+ * delegated work offers Move to main list first and no Pin; then Rename,
+ * Pin or Unpin, Archive, and Delete after a confirm.
+ */
+@Composable
+private fun RowMenu(s: Session, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    val c = Conclave.colors
+    val scope = rememberCoroutineScope()
+    val delegated = Delegated.isDelegated(s)
+    fun patch(p: SessionPatch) = scope.launch { runCatching { hub.api { it.updateSession(s.id, p) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(Panel.title(s), style = ConclaveType.title, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() })
+            if (delegated) MenuChoice(Delegated.MOVE, false) {
+                onDismiss()
+                scope.launch { runCatching { hub.api { it.moveToMainList(s.id) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+            }
+            MenuChoice("Rename", false) {
+                onDismiss()
+                onRename()
+            }
+            if (!delegated) MenuChoice(if (s.pinned) "Unpin" else "Pin", false) {
+                onDismiss()
+                patch(SessionPatch(pinned = !s.pinned))
+            }
+            MenuChoice("Archive", false) {
+                onDismiss()
+                patch(SessionPatch(archived = true))
+            }
+            HorizontalDivider(thickness = 1.dp, color = c.rule)
+            DropdownMenuItem(text = { Text("Delete", color = c.fault) }, onClick = {
+                onDismiss()
+                onDelete()
+            })
+        }
+    }
+}
+
+/** Rename: the title in a field, saved on the hub when it changed. */
+@Composable
+private fun RenameDialog(s: Session, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    val scope = rememberCoroutineScope()
+    var text by remember(s.id) { mutableStateOf(s.title) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Rename") },
+        text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = {
+                val t = text.trim()
+                if (t != s.title) scope.launch { runCatching { hub.api { it.updateSession(s.id, SessionPatch(title = t)) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+                onDone()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
+    )
 }
 
 /** A chat someone else owns: its title, then "Maya's chat, Participant" (web SharedChatsGroup). 56dp to touch. */
@@ -608,7 +718,7 @@ private fun PanelRow(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Delete" })
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Actions" })
             .semantics { this.selected = selected }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

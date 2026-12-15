@@ -67,6 +67,7 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Lists
 import dev.conclave.client.logic.Panel
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Unread
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
@@ -80,7 +81,8 @@ import dev.conclave.client.model.SessionStatus
  */
 @Composable
 fun SessionsScreen(
-    chats: Boolean,
+    /** Null: All conversations, chats and sessions together, with List options. */
+    chats: Boolean?,
     archived: Boolean,
     onOpen: (String) -> Unit,
     onOpenArchive: () -> Unit,
@@ -97,20 +99,51 @@ fun SessionsScreen(
     var renaming by remember { mutableStateOf<Session?>(null) }
     var deleting by remember { mutableStateOf<Session?>(null) }
     val c = Conclave.colors
+    val view by vm.view.collectAsStateWithLifecycle()
+    var options by remember { mutableStateOf(false) }
     val title = when {
         archived -> "Archived"
-        chats -> "Chats"
+        chats == null -> "All conversations"
+        chats == true -> "Chats"
         else -> "Code"
     }
 
     Scaffold(
-        topBar = { TopBar(title, onBack = onBack) },
+        topBar = {
+            TopBar(title, onBack = onBack, actions = {
+                if (chats == null) {
+                    Box {
+                        TextButton(onClick = { options = true }) { Text("List options") }
+                        DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                            GroupLabel("Group by")
+                            Lists.AllGroup.entries.forEach { g ->
+                                DropdownMenuItem(text = { Text(g.label) }, trailingIcon = { if (g == view.group) Text("✓") }, onClick = { vm.view.value = view.copy(group = g); options = false })
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = c.rule)
+                            GroupLabel("Sort by")
+                            SortBy.entries.forEach { s ->
+                                DropdownMenuItem(text = { Text(s.label) }, trailingIcon = { if (s == view.sort) Text("✓") }, onClick = { vm.view.value = view.copy(sort = s); options = false })
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = c.rule)
+                            DropdownMenuItem(text = { Text("Pinned only") }, trailingIcon = { if (view.pinnedOnly) Text("✓") }, onClick = { vm.view.value = view.copy(pinnedOnly = !view.pinnedOnly); options = false })
+                        }
+                    }
+                }
+            })
+        },
         snackbarHost = { ToastHost(snackbar) },
         containerColor = c.bg,
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             OfflineBanner(connection)
-            SearchField(query, onChange = { vm.query.value = it }, placeholder = if (chats) "Search chats" else "Search sessions")
+            SearchField(query, onChange = { vm.query.value = it }, placeholder = when (chats) { null -> "Search conversations"; true -> "Search chats"; false -> "Search sessions" })
+            // not the default view: say so, with the way back (web SessionList.tsx viewNote)
+            if (chats == null) Lists.viewNote(view.group, view.sort, view.pinnedOnly)?.let { note ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(note, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.view.value = SessionsViewModel.AllView() }) { Text("Reset") }
+                }
+            }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     if (ui.total == 0 && ui.messageHits.isEmpty()) {
@@ -119,7 +152,8 @@ fun SessionsScreen(
                                 when {
                                     query.isNotBlank() -> "Nothing matches."
                                     archived -> "Nothing archived."
-                                    chats -> "No chats yet. Ask anything on Home to start one."
+                                    chats == null -> "Nothing here yet. Ask anything on Home to start."
+                                    chats == true -> "No chats yet. Ask anything on Home to start one."
                                     else -> "No sessions yet. On Home, switch to Code and describe a task."
                                 },
                                 style = ConclaveType.body,
@@ -148,12 +182,12 @@ fun SessionsScreen(
                         item(key = "hits") { GroupLabel("In messages") }
                         items(ui.messageHits.distinctBy { it.sessionId + "/" + it.messageId }, key = { "hit:" + it.sessionId + "/" + it.messageId }) { hit ->
                             Column(Modifier.fillMaxWidth().clickable { onOpen(hit.sessionId) }.heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                Text(hit.title.ifBlank { if (chats) "New chat" else "New session" }, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(hit.title.ifBlank { if (chats == true) "New chat" else "New session" }, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(hit.snippet, style = ConclaveType.meta, color = c.fg3, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    if (!archived && query.isBlank()) {
+                    if (!archived && query.isBlank() && chats != null) {
                         item(key = "archived") { ArchivedRow(onOpenArchive) }
                     }
                     item(key = "foot") { Spacer(Modifier.size(24.dp)) }

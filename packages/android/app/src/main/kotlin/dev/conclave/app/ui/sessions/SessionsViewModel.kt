@@ -6,6 +6,7 @@ import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.logic.ListGroup
 import dev.conclave.client.logic.Lists
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.SearchHit
 import dev.conclave.client.model.Session
@@ -33,20 +34,28 @@ data class SessionsUi(
  * ([archived]): a search over titles, and over messages from three letters.
  */
 @OptIn(FlowPreview::class)
-class SessionsViewModel(hub: HubRepository, private val chats: Boolean, private val archived: Boolean) : HubViewModel(hub) {
+class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private val archived: Boolean) : HubViewModel(hub) {
     val query = MutableStateFlow("")
+
+    /** All conversations ([chats] null): its List options (web SessionList.tsx). shortcut: kept while the app runs, not saved; move to SettingsStore if asked. */
+    data class AllView(val group: Lists.AllGroup = Lists.AllGroup.DATE, val sort: SortBy = SortBy.ACTIVITY, val pinnedOnly: Boolean = false)
+    val view = MutableStateFlow(AllView())
     val refreshing = MutableStateFlow(false)
     private val archive = MutableStateFlow<List<Session>>(emptyList())
     private val messageHits = MutableStateFlow<List<SearchHit>>(emptyList())
 
-    val ui: StateFlow<SessionsUi> = combine(hub.sessions, archive, query, messageHits) { live, arch, q, hits ->
-        val groups = Lists.groups(if (archived) arch else live, chats, q, archived)
+    val ui: StateFlow<SessionsUi> = combine(hub.sessions, archive, query, messageHits, view) { live, arch, q, hits, v ->
+        val groups = if (chats == null) {
+            Lists.all(live, v.group, v.sort, v.pinnedOnly, q, hub.projects.value, hub.devices.value)
+        } else {
+            Lists.groups(if (archived) arch else live, chats, q, archived)
+        }
         val mine = live.associateBy { it.id }
         SessionsUi(
             groups = groups,
             total = groups.sumOf { it.sessions.size },
             // a hit belongs to this list when its session does (one the app does not hold yet counts for Code)
-            messageHits = if (q.trim().length >= 3 && !archived) hits.filter { h -> mine[h.sessionId]?.let { it.isChat == chats } ?: !chats } else emptyList(),
+            messageHits = if (q.trim().length >= 3 && !archived) hits.filter { h -> chats == null || (mine[h.sessionId]?.let { it.isChat == chats } ?: !chats) } else emptyList(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionsUi())
 
@@ -76,7 +85,7 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean, private 
 
     private suspend fun loadArchive() {
         try {
-            archive.value = hub.api { it.listSessions(archived = true, limit = 200, kind = if (chats) SessionKind.CHAT else SessionKind.AGENT) }
+            archive.value = hub.api { it.listSessions(archived = true, limit = 200, kind = if (chats == true) SessionKind.CHAT else SessionKind.AGENT) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

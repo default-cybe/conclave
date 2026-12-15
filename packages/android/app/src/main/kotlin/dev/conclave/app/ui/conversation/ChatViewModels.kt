@@ -871,6 +871,9 @@ class ChatThreadViewModel(
 object StartModes {
     val mode = MutableStateFlow(StartMode.CHAT)
 
+    /** A group's "+" in the side panel: where the next Code session or hunt starts; Home takes it once. */
+    val at = MutableStateFlow<dev.conclave.client.logic.GroupTarget?>(null)
+
     /** Set once a mode was picked or the remembered one was read: a link or a press before the read wins. */
     @Volatile
     private var settled = false

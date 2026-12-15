@@ -102,6 +102,8 @@ fun HomeScreen(
     onScanCode: () -> Unit,
     onOpenToday: () -> Unit = {},
     onOpenUsage: (() -> Unit)? = null,
+    onOpenCanvas: () -> Unit = {},
+    onMoreModes: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -157,6 +159,15 @@ fun HomeScreen(
                 val (all, refused) = ShareIn.merge(chat.attachments.value, s.attachments)
                 chat.attachments.value = all
                 if (refused != null) snackbar.showSnackbar(refused)
+            }
+        }
+    }
+    // a group's "+" in the panel: Code (or the hunt) starts in that repository, or that folder on that computer (web openNew at)
+    LaunchedEffect(Unit) {
+        StartModes.at.collect { t ->
+            if (t != null && StartModes.at.compareAndSet(t, null)) {
+                val now = chat.code.value
+                chat.setCode(if (t.repo != null) now.copy(repo = t.repo, base = null) else now.copy(repo = null, base = null, device = t.device, cwd = t.cwd, cwdDevice = t.device))
             }
         }
     }
@@ -223,7 +234,7 @@ fun HomeScreen(
         Column(Modifier.fillMaxSize().imePadding()) {
             // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread
             val offersIncognito = (mode == StartMode.CHAT || coding) && !sending
-            TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }) }, actions = {
+            TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }, onCanvas = onOpenCanvas, onMore = onMoreModes) }, actions = {
                 if (offersIncognito) IncognitoAction(privacy, code = coding, onChange = chat::setPrivacy)
             })
             if (offersIncognito && privacy.incognito) IncognitoMark(code = coding)
