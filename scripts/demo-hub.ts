@@ -364,6 +364,16 @@ function scenarios(repo: string): Scenario[] {
                       { label: 'Remove it', description: 'Only /api/v2/sessions answers; iOS 2.3 and older lose the session list' },
                     ],
                   },
+                  // a second question, so the card steps "1 of 2" in the screenshots
+                  {
+                    question: 'Note the move in the changelog?',
+                    header: 'Changelog',
+                    multiSelect: false,
+                    options: [
+                      { label: 'Yes, under Changed', description: 'One line naming the new routes and the alias' },
+                      { label: 'No', description: 'Leave the changelog as it is' },
+                    ],
+                  },
                 ],
               },
             },

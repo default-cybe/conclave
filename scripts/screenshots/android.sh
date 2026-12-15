@@ -358,7 +358,7 @@ for t in light dark; do
     adb shell input keyevent $(for _ in $(seq 24); do printf 'KEYCODE_DEL '; done)
     adb shell input keyevent KEYCODE_BACK && sleep 1
   fi
-  open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
+  open_link "conclave://session/$routes" && await_text "Keep the old API route?*" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
   # a chat's own "/" menu, then its skills
   await_text "Reply, or type / for commands" 15 tap
