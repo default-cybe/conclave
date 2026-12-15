@@ -420,6 +420,8 @@ fun NoticeLine(
         AgentResultLine(result, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         return
     }
+    // a Security mode finding: its card, not the line
+    dev.conclave.client.logic.Findings.of(message)?.let { FindingCard(it); return }
     val text = message.content.plainText().ifBlank { message.author ?: "Notice" }
     val waiting = session?.status == SessionStatus.WAITING_RESET && isLatestNotice
     val resumeAt = session?.resumeAt

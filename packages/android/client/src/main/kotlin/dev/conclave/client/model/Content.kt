@@ -115,6 +115,8 @@ data class ToolResultMeta(
     val url: String? = null,
     /** MemorySave: the note it wrote, which Undo deletes. */
     val memoryId: String? = null,
+    /** The owner or a rule said no to the call (web isDenied). */
+    val denied: Boolean? = null,
     /** PlaceSearch, PlaceDetails, Directions, MapImage: the card the app draws (Maps.kt). */
     val maps: MapsCardData? = null,
     /** ShareFile: the file it shared (name, mediaType, size, title), read by FileCards.kt; a JsonObject so a bad one never breaks the message. */

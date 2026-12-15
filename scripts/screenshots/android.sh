@@ -299,6 +299,23 @@ for t in light dark; do
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the Edit step's sheet: the diff with line numbers and colours; a tap on a number opens a comment box,
+  # Add comment puts it in the tray above the message box (#475). The Edit step sits in the folded
+  # "Edited 1 file, ran 1 command" row: close the Read sheet, unfold it, and the lowest redirect.ts is the Edit
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+  # the fold may still be open from the light pass; tap it only while the Read row is the one redirect.ts
+  if dump && [ "$(grep -o 'text="redirect.ts"' "$work/ui.xml" | wc -l)" -lt 2 ]; then await_text "Edited 1 file*" 15 tap && sleep 2 || true; fi
+  if await_text redirect.ts 15 tap && sleep 3 && shot "diff-$t.png" && await_text "Comment on line*" 10 tap && sleep 1 \
+    && await_text "Comment on line*" 10 tap && adb shell input text "Keep%sthe%sslash%scheck" && sleep 1 \
+    && await_text "Add comment" 10 tap && sleep 1; then
+    # the first Back may only hide the keyboard; a second one closes the sheet
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+    dump && find_text "Comments on the diff" >/dev/null || { adb shell input keyevent KEYCODE_BACK; sleep 2; }
+    await_text "Comments on the diff" 15 && shot "comment-tray-$t.png" || true
+  fi
+  # a Security mode finding as its card (#482)
+  open_link "conclave://session/$(field sessions.hunt)" && await_text "Finding 1, confirmed" 20 && sleep 2 && shot "finding-$t.png" || true
   # the session's "/" menu (sections, the more row), "@" files and the /design sheet (#461, #462, #470)
   # one step per line, no || true: a menu that does not show fails the run
   open_link "conclave://session/$fix"

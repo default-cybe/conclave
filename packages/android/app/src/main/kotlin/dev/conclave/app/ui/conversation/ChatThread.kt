@@ -394,7 +394,7 @@ fun ChatThreadScreen(
             } else {
                 // one column of at most 720dp, centered on tablets; its text at the Text size of Settings, Appearance.
                 // The chat is a session on the hub: its shared files load from it (FileCards.kt, ToolFold.kt), as on the web.
-                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s, progress = live.toolProgress)) {
+                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s).live(live), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,
@@ -512,6 +512,9 @@ fun ChatThreadScreen(
         }
         val sw = s?.chatSettings ?: dev.conclave.client.model.ChatSettings()
         val info = hub.modelInfo(s?.model)
+        val comments by vm.comments.list.collectAsStateWithLifecycle()
+        val commentsSending by vm.comments.sending.collectAsStateWithLifecycle()
+        dev.conclave.app.ui.chat.CommentTray(comments, running, commentsSending, onSend = { vm.sendComments(running) }, onEdit = vm.comments::edit, onRemove = { vm.comments.remove(listOf(it)) })
         ChatComposer(
             ComposerModel(
                 draft = draft,
@@ -843,8 +846,11 @@ private fun UnitView(
             val text = unit.message.content.plainText().ifBlank { unit.message.author ?: "Notice" }
             val result = unit.result
             // a background task that reported back: its compact row that opens to the report
+            val finding = dev.conclave.client.logic.Findings.of(unit.message)
             if (result != null) {
                 dev.conclave.app.ui.chat.AgentResultLine(result)
+            } else if (finding != null) {
+                dev.conclave.app.ui.chat.FindingCard(finding, inset = 0.dp)
             } else if (failed && isLastUnit && isErrorNotice(unit)) {
                 FailedLine(reason = text.removePrefix("Error: "), onRetry = onRetryLast, onSwitch = actions.switchModel, mark = failedMark)
             } else if (nextModel != null && nextModel.notice.id == unit.message.id) {

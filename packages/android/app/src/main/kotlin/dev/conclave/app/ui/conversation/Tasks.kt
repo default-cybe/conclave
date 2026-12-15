@@ -93,6 +93,7 @@ import dev.conclave.client.logic.Transcript
 import dev.conclave.client.logic.TranscriptReducer
 import dev.conclave.client.logic.WorkflowWords
 import dev.conclave.client.model.EngineEvent
+import dev.conclave.client.model.Message
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.ToolResultBlock
@@ -131,7 +132,20 @@ data class SessionWork(
     val session: Session? = null,
     val runs: List<WorkflowRun> = emptyList(),
     val progress: Map<String, String> = emptyMap(),
+    /** When each running call started, for its row's live time. */
+    val started: Map<String, Long> = emptyMap(),
+    /** Each running call's output so far: a command's live lines. */
+    val output: Map<String, String> = emptyMap(),
+    /** Calls with an approval open: "waiting on you". */
+    val waiting: Set<String> = emptySet(),
+    /** The messages held, for the note a MemoryForget retired (ChatTools.findNote). */
+    val messages: List<Message> = emptyList(),
+    val results: Map<String, ToolResultBlock> = emptyMap(),
 )
+
+/** The live parts of [t] a session's rows show. */
+fun SessionWork.live(t: Transcript) =
+    copy(progress = t.toolProgress, started = t.toolStarted, output = t.toolOutput, waiting = t.approvals.mapTo(HashSet()) { it.toolUseId }, messages = t.messages, results = t.toolResults)
 
 val LocalSessionWork = compositionLocalOf { SessionWork() }
 
