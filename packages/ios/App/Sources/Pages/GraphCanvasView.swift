@@ -138,7 +138,7 @@ struct GraphCanvasView: View {
                 guard let a = l.pos[e.from], let b = l.pos[e.to] else { continue }
                 let from = screen(vertical ? GraphPoint(x: a.x + w / 2, y: a.y + h) : GraphPoint(x: a.x + w, y: a.y + h / 2), v)
                 let to = screen(vertical ? GraphPoint(x: b.x + w / 2, y: b.y) : GraphPoint(x: b.x, y: b.y + h / 2), v)
-                let bend = max(40 * v.zoom, (vertical ? abs(to.y - from.y) : abs(to.x - from.x)) / 2)
+                let bend = max(40 * v.zoom, Double(vertical ? abs(to.y - from.y) : abs(to.x - from.x)) / 2)
                 var path = Path()
                 path.move(to: from)
                 if vertical { path.addCurve(to: to, control1: CGPoint(x: from.x, y: from.y + bend), control2: CGPoint(x: to.x, y: to.y - bend)) }
@@ -230,7 +230,7 @@ struct GraphCanvasView: View {
     private func fit(_ size: CGSize, _ l: GraphLayout.Layout) {
         guard size.width > 0, size.height > 0 else { return }
         if vertical { vp = GraphLayout.Viewport(x: max(8, (size.width - (GraphLayout.nodeW + 32)) / 2), y: 12, zoom: 1); return }
-        vp = GraphLayout.deskViewport(GraphLayout.bounds(l), focus: focus.flatMap { l.pos[$0] }, canvas: (size.width, size.height))
+        vp = GraphLayout.deskViewport(GraphLayout.bounds(l), focus: focus.flatMap { l.pos[$0] }, canvas: (Double(size.width), Double(size.height)))
     }
 
     /// The whole graph small, the part on screen as a frame; a tap or drag there moves the view to it.

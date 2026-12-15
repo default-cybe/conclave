@@ -33,6 +33,12 @@ public enum GraphLayout {
         public var x: Double
         public var y: Double
         public var zoom: Double
+
+        public init(x: Double, y: Double, zoom: Double) {
+            self.x = x
+            self.y = y
+            self.zoom = zoom
+        }
     }
 
     /// The runs of nodes in one phase, in statement order: one band each.
