@@ -80,7 +80,9 @@ class MemoryTabsTest {
         assertEquals(100L to 200L, MemoryTime.span(g))
         assertEquals(2, MemoryTime.existed(g, 150))
         assertEquals(3, MemoryTime.existed(g, null))
-        assertNull(MemoryTime.settle(199, 100, 200))
+        // within 1% of the right end is everything, as the web's settle
+        assertNull(MemoryTime.settle(995, 0, 1000))
+        assertEquals(990L, MemoryTime.settle(990, 0, 1000))
         assertEquals(150L, MemoryTime.settle(150, 100, 200))
         assertEquals("Everything", MemoryTime.label(null))
     }

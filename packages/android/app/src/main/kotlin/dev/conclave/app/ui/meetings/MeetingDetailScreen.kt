@@ -87,6 +87,9 @@ import dev.conclave.client.meetingToChat
 import dev.conclave.client.meetingTranscript
 import dev.conclave.client.meetingCalendar
 import dev.conclave.client.armMeeting
+import dev.conclave.client.answerNow
+import dev.conclave.client.cancelAnswer
+import android.content.Context
 import dev.conclave.client.endMeeting
 import dev.conclave.client.prepExtra
 import dev.conclave.client.model.MeetingNotes
@@ -205,7 +208,53 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     /** "Start now": ready for the desktop app to listen. */
     fun arm() = action { meeting.value = hub.api { it.armMeeting(id) } }
 
-    fun end() = action { meeting.value = hub.api { it.endMeeting(id) } }
+    /** Listen on this device; made at the first tap, so nothing touches the mic before. */
+    var listener: MeetingListener? = null
+        private set
+
+    fun listen(context: Context) {
+        val m = meeting.value ?: return
+        val l = listener ?: MeetingListener(hub, id, context.applicationContext, viewModelScope).also { listener = it }
+        viewModelScope.launch {
+            l.start(m)
+            runCatching { hub.api { it.meeting(id) } }.onSuccess { meeting.value = it }
+        }
+    }
+
+    fun pauseListening() {
+        viewModelScope.launch { listener?.pause() }
+    }
+
+    /** Answer now on what was said last, or the typed [question]; [onDone] once the hub took it. */
+    fun ask(question: String, onDone: () -> Unit) = action {
+        hub.api { it.answerNow(id, question) }
+        onDone()
+    }
+
+    fun cancelAnswer(answerId: String) = action { hub.api { it.cancelAnswer(id, answerId) } }
+
+    /** The answers stream in while the meeting runs: the record reloads every 2 s (iPad MeetingLivePanel poll). */
+    suspend fun pollLive() {
+        while (true) {
+            val m = meeting.value ?: return
+            if (m.status != "live" && m.status != "paused" && listener?.phase?.value != MeetingListener.Phase.LISTENING) return
+            delay(2_000)
+            runCatching { hub.api { it.meeting(id) } }.onSuccess {
+                meeting.value = it
+                loadRecord(it)
+            }
+        }
+    }
+
+    fun end() = action {
+        val l = listener
+        meeting.value = if (l != null) l.end() ?: hub.api { it.meeting(id) } else hub.api { it.endMeeting(id) }
+    }
+
+    override fun onCleared() {
+        listener?.closeAll()
+        super.onCleared()
+    }
 
     /** "Also include chats": the ticked list goes to the hub at once (web ExtraChats). */
     fun setExtra(ids: List<String>) {
@@ -271,8 +320,8 @@ private enum class Tab(val label: String) { PREP("Prep"), STEERING("Steering"), 
 
 /**
  * One meeting (docs/design/MEETING-MODE.md 11.7): the status line, then Prep,
- * Steering and Details. The phone never listens: a ready or live meeting
- * points to the desktop app.
+ * Steering and Details. Listen on this device (MeetingLivePanel) runs while
+ * the page is open.
  */
 @Composable
 fun MeetingDetailScreen(
@@ -395,15 +444,15 @@ private fun Body(
             notHeld -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onEdit(m.id) }, colors = solidButtonColors(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Reschedule") }
             }
-            // listening happens in the desktop app; the phone arms it (web PrepPanel "Start now")
+            // web PrepPanel "Start now" arms it; the live panel listens here or shows the desktop's answers
             m.status == "scheduled" && ahead -> {
-                Button(onClick = { vm.arm() }, colors = solidButtonColors(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Start now") }
+                OutlinedButton(onClick = { vm.arm() }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Start now") }
                 at?.let {
-                    Text("Starts ${Meetings.countdown(it - now, it, zone)}. Ten minutes before, Conclave gets it ready; open the overlay in the desktop app and press Start listening.", style = ConclaveType.meta, color = c.fg3)
+                    Text("Starts ${Meetings.countdown(it - now, it, zone)}. Ten minutes before, Conclave gets it ready; listen here or in the desktop app's overlay.", style = ConclaveType.meta, color = c.fg3)
                 }
+                MeetingLivePanel(vm, m, onEnd = { ending = true })
             }
-            ahead -> Text("Ready. Listening works in the Conclave desktop app only.", style = ConclaveType.body, color = c.fg2)
-            running -> OutlinedButton(onClick = { ending = true }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("End meeting") }
+            ahead || running -> MeetingLivePanel(vm, m, onEnd = { ending = true })
             m.status == "failed" && m.error != null -> Text(m.error.orEmpty(), style = ConclaveType.body, color = c.fault)
             m.status == "ending" -> Text("Writing the notes. This page fills in when they are done.", style = ConclaveType.body, color = c.fg2)
         }

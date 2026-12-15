@@ -11,6 +11,9 @@ import dev.conclave.client.model.MeetingCalendar
 import dev.conclave.client.model.MeetingCalendarEvent
 import dev.conclave.client.model.MeetingTranscript
 import dev.conclave.client.model.SttTestResult
+import dev.conclave.client.logic.MeetingSegment
+import dev.conclave.client.logic.SttToken
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -22,8 +25,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 // Meetings and their prep (docs/design/MEETING-MODE.md 11.6), the routes of
-// packages/server/src/routes-meetings.ts. The phone never listens: it only
-// reads the transcript and answers, never posts segments or asks for one.
+// packages/server/src/routes-meetings.ts. Listen on this device posts "them"
+// segments (logic/MeetingListen.kt); the rest reads and steers.
 
 /** [view]: upcoming, now, past or all. [before] pages Past. A 0.4.51 hub ignores both and answers every meeting. */
 suspend fun ConclaveClient.meetings(view: String? = null, limit: Int? = null, before: Long? = null): List<Meeting> =
@@ -100,6 +103,31 @@ suspend fun ConclaveClient.cancelPrep(id: String) = sendUnit("POST", p("api", "m
 /** The owner's version of the prep, at most 60,000 characters. */
 suspend fun ConclaveClient.savePrep(id: String, markdown: String): PrepView =
     sendJson("PUT", p("api", "meetings", id, "prep"), buildJsonObject { put("markdown", markdown) }, PrepView.serializer())
+
+/** POST stt-token for Listen on this device; 409 means Local (speech to text on this device). */
+suspend fun ConclaveClient.sttToken(id: String): SttToken = sendJson("POST", p("api", "meetings", id, "stt-token"), null, SttToken.serializer())
+
+/** The first batch binds this device and moves a ready meeting to live. */
+suspend fun ConclaveClient.postSegments(id: String, clientId: String, t0: Long, segments: List<MeetingSegment>) =
+    sendUnit("POST", p("api", "meetings", id, "segments"), buildJsonObject {
+        put("clientId", clientId)
+        put("t0", t0)
+        put("segments", json.encodeToJsonElement(ListSerializer(MeetingSegment.serializer()), segments))
+        put("sentAt", System.currentTimeMillis())
+    })
+
+/** Answer now, on what was said last (or a typed [question]). */
+suspend fun ConclaveClient.answerNow(id: String, question: String? = null) =
+    sendUnit("POST", p("api", "meetings", id, "answer"), buildJsonObject {
+        put("reason", "button")
+        question?.trim()?.takeIf { it.isNotEmpty() }?.let { put("question", it) }
+    })
+
+suspend fun ConclaveClient.cancelAnswer(id: String, answerId: String) = sendUnit("POST", p("api", "meetings", id, "answers", answerId, "cancel"))
+
+/** [status] live or paused. */
+suspend fun ConclaveClient.setMeetingStatus(id: String, status: String) =
+    sendUnit("PATCH", p("api", "meetings", id), buildJsonObject { put("status", status) })
 
 /** Back to the generated draft: the owner's edits go. */
 suspend fun ConclaveClient.revertPrep(id: String) = sendUnit("DELETE", p("api", "meetings", id, "prep", "edit"))

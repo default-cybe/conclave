@@ -2,7 +2,12 @@
 
 package dev.conclave.app.ui.memory
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -135,7 +140,18 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
 
     val scanDevices = ImportWords.scanDevices(devices)
     val dev = ImportWords.startDevice(picked, scanDevices)
-    val names = devices.associate { it.id to (it.name.ifBlank { if (it.id == "local") "the hub" else it.id }) }
+    val uploads by vm.uploads.collectAsStateWithLifecycle()
+    val uploading by vm.uploading.collectAsStateWithLifecycle()
+    val names = devices.associate { it.id to (it.name.ifBlank { if (it.id == "local") "the hub" else it.id }) } +
+        uploads.associate { (u, name) -> "upload:${u.uploadId}" to "${ImportWords.sourceName(u.source)} export, ${u.items} conversations, $name" }
+    val context = LocalContext.current
+    var uploadSource by remember { mutableStateOf("claude-ai") }
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "export"
+            vm.upload(uploadSource, name) { withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("The file could not be read.") } }
+        }
+    }
     LaunchedEffect(dev, source, since, hideImported, showSkipped) { vm.scan(dev) }
 
     val p = page
@@ -156,12 +172,24 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
                 Column(Modifier.fillMaxWidth()) {
                     OfflineBanner(connection)
                     Text(
-                        "Past Claude Code, Codex and Gemini CLI chats on a computer. Import them as sessions, learn memory from them, or both. Every chat comes in once; a chat that grew gets its new messages. Exports from claude.ai and ChatGPT go up on the web.",
+                        "Past Claude Code, Codex and Gemini CLI chats on a computer. Import them as sessions, learn memory from them, or both. Every chat comes in once; a chat that grew gets its new messages.",
                         style = ConclaveType.body,
                         color = c.fg2,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
-                    DevicePick(dev, scanDevices.map { it.id }.ifEmpty { listOf("local") }, names, devices.associate { it.id to it.online }) { vm.device.value = it }
+                    val ups = uploads.map { "upload:${it.first.uploadId}" }
+                    DevicePick(dev, scanDevices.map { it.id }.ifEmpty { listOf("local") } + ups, names, devices.associate { it.id to it.online } + ups.associateWith { true }) { vm.device.value = it }
+                    // web UploadLine: chats from the web apps come as an export
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (uploading) {
+                            LiveStatus(LiveState.TOOL, label = "Reading the export")
+                        } else {
+                            Text("Chats from the web apps come as an export.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                            val mime = arrayOf("application/zip", "application/json", "application/octet-stream")
+                            TextButton(onClick = { uploadSource = "claude-ai"; exportFile.launch(mime) }) { Text("claude.ai") }
+                            TextButton(onClick = { uploadSource = "chatgpt"; exportFile.launch(mime) }) { Text("ChatGPT") }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             when {
@@ -170,7 +198,7 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
                                 p != null && p.scannedAt != null -> Text("Read ${Format.relative(p.scannedAt ?: 0)}", style = ConclaveType.meta, color = c.fg3)
                             }
                         }
-                        if (!scanning) TextButton(onClick = { vm.scan(dev, refresh = true) }) { Text("Read again") }
+                        if (!scanning && !dev.startsWith("upload:")) TextButton(onClick = { vm.scan(dev, refresh = true) }) { Text("Read again") }
                     }
                     p?.retention.orEmpty().filter { it.risk == "high" }.forEach { r ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

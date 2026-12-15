@@ -556,8 +556,9 @@ fun MemoryShareTab() {
 @Composable
 private fun StepBox(step: McpServerSnippets.Step) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (step.command != null) {
-            Snippet(step.command)
+        val command = step.command
+        if (command != null) {
+            Snippet(command)
             Hint("Or by hand, in ${step.file}:")
         } else {
             Hint("In ${step.file}:")
