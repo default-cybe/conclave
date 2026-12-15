@@ -38,6 +38,7 @@ import dev.conclave.client.ToolCheckResult
 import dev.conclave.client.ToolDetail
 import dev.conclave.client.checkTool
 import dev.conclave.client.logic.ExtFormat
+import dev.conclave.client.logic.ExtTabs
 import dev.conclave.client.toolsDetail
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -49,7 +50,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-private val GROUP_ORDER = listOf("file", "shell", "web", "agents", "memory", "browser", "other")
 private val GROUP_LABEL = mapOf("file" to "Files", "shell" to "Shell", "web" to "Web", "agents" to "Agents and planning", "memory" to "Memory", "browser" to "Browser", "other" to "Other")
 private val GROUP_HELP = mapOf("browser" to "Opt-in: an agent gets these only when its tools list names them.")
 private const val MCP_PREVIEW = 8
@@ -73,27 +73,6 @@ private val SAMPLES = mapOf(
     "MemorySave" to "{\n  \"content\": \"madx runs Caddy in front of the hub\",\n  \"kind\": \"fact\"\n}",
 )
 private val EXAMPLES = listOf("git push origin main", "rm -rf /", "bun test", "git status")
-
-/** The tools grouped: built-in groups in a fixed order, then one group per MCP server (web Tools.tsx). */
-internal fun toolGroups(list: List<ToolDetail>): List<Pair<String, List<ToolDetail>>> {
-    val m = list.groupBy { it.group }
-    val mcp = m.keys.filter { it !in GROUP_ORDER }.sorted()
-    return (GROUP_ORDER.filter { it in m } + mcp).map { it to m.getValue(it) }
-}
-
-internal fun agentsWord(t: ToolDetail, single: String?): String {
-    val yes = t.agents.count { it.visible }
-    t.agents.firstOrNull { it.name == single }?.let { return "${it.name} ${if (it.visible) "can use" else "cannot"}" }
-    if (t.agents.isEmpty() || yes == 0) return "no agents"
-    if (yes == t.agents.size) return "all agents"
-    return "$yes of ${t.agents.size} agents"
-}
-
-internal fun firstSentence(text: String?, max: Int = 140): String {
-    val one = text.orEmpty().replace(Regex("\\s+"), " ").trim()
-    val s = Regex("^(.+?[.!?])(\\s|$)").find(one)?.groupValues?.get(1) ?: one
-    return if (s.length > max) s.take(max - 1).trimEnd() + "…" else s
-}
 
 private fun ruleSourceWords(src: String?): String? = when (src) {
     null -> null
@@ -166,10 +145,10 @@ internal fun ToolsTab(hub: HubRepository, cwd: String?, say: (String) -> Unit, o
     } else {
         val needle = q.trim().lowercase()
         val shown = list.filter { (kind == "all" || it.kind == kind) && (needle.isEmpty() || it.name.lowercase().contains(needle) || it.description.lowercase().contains(needle)) }
-        val groups = toolGroups(shown)
+        val groups = ExtTabs.toolGroups(shown)
         if (groups.isEmpty()) Text(if (needle.isNotEmpty()) "No tool matches \"${q.trim()}\"." else "No tools of this kind.", style = ConclaveType.body, color = c.fg2)
         groups.forEach { (id, ts) ->
-            val mcp = id !in GROUP_ORDER
+            val mcp = id !in ExtTabs.GROUP_ORDER
             var all by remember(id) { mutableStateOf(false) }
             val long = mcp && !all && needle.isEmpty() && ts.size > MCP_PREVIEW
             Heading(if (mcp) "$id MCP server" else GROUP_LABEL[id] ?: id, ts.size.toString())
@@ -238,8 +217,8 @@ private fun ToolRow(t: ToolDetail, open: Boolean, single: String?, onToggle: () 
     Row(Modifier.fillMaxWidth().then(if (open) Modifier.background(c.bgRaise) else Modifier).clickable(onClick = onToggle).padding(vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
             Text(t.name, style = CodeStyle, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(firstSentence(t.description, 90), style = ConclaveType.body, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${if (t.readOnly) "read only" else "writes"}, ${agentsWord(t, single)}", style = ConclaveType.meta, color = c.fg3)
+            Text(ExtTabs.firstSentence(t.description, 90), style = ConclaveType.body, color = c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${if (t.readOnly) "read only" else "writes"}, ${ExtTabs.agentsWord(t, single)}", style = ConclaveType.meta, color = c.fg3)
         }
         Text(d, style = ConclaveType.meta, color = when (d) { "deny" -> c.fault; "ask" -> c.fg2; else -> c.fg3 })
     }

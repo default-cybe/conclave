@@ -37,6 +37,7 @@ import dev.conclave.client.InventoryItem
 import dev.conclave.client.extSources
 import dev.conclave.client.extensionsInventory
 import dev.conclave.client.logic.ExtFormat
+import dev.conclave.client.logic.ExtTabs
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -60,14 +61,6 @@ private fun addsWords(s: ExtSource): String = ExtensionWords.andList(
         s.counts.commands.takeIf { it > 0 }?.let { ExtFormat.plural(it, "command") },
     ),
 )
-
-internal data class Conflict(val kind: String, val name: String, val winner: InventoryItem?, val shadowed: List<InventoryItem>)
-
-/** Names defined more than once, with the copy in use and the shadowed ones (web Sources.tsx Conflicts). */
-internal fun conflicts(items: List<InventoryItem>): List<Conflict> =
-    items.groupBy { it.kind to it.name }.values.filter { it.size > 1 }
-        .map { v -> Conflict(v[0].kind, v[0].name, v.firstOrNull { it.active }, v.filter { !it.active }) }
-        .sortedWith(compareBy({ it.kind }, { it.name }))
 
 /** Extensions > Sources (web Sources.tsx): load order with the compat switches, conflicts, and sync to other CLIs. */
 @Composable
@@ -133,9 +126,9 @@ private fun LoadOrder(hub: HubRepository, src: Loaded<List<ExtSource>>, say: (St
 @Composable
 private fun Conflicts(hub: HubRepository, inv: Loaded<List<InventoryItem>>) {
     val c = Conclave.colors
-    var compare by remember { mutableStateOf<Conflict?>(null) }
+    var compare by remember { mutableStateOf<ExtTabs.Conflict?>(null) }
     val items = inv.value
-    val list = remember(items) { conflicts(items.orEmpty()) }
+    val list = remember(items) { ExtTabs.conflicts(items.orEmpty()) }
     Heading("Conflicts", items?.let { list.size.toString() })
     if (items == null) {
         inv.error?.let { Failed("the inventory", it, inv.reload) } ?: Text("Loading.", style = ConclaveType.meta, color = c.fg3)
@@ -246,19 +239,6 @@ private fun Sync(hub: HubRepository, onSynced: () -> Unit) {
     result?.let { (dryRun, written, name) -> SyncResult(dryRun, written, name) }
 }
 
-/** Written files grouped by folder; skills by their skills/ folder (web Sources.tsx SyncResult). */
-internal fun syncGroups(written: List<String>): List<Pair<String, List<String>>> {
-    val m = LinkedHashMap<String, MutableList<String>>()
-    for (f in written.filterNot { it.endsWith(".conclave-managed") }) {
-        val short = shortPath(f)
-        val parts = short.split('/')
-        val skill = parts.indexOf("skills")
-        val dir = if (skill >= 0) parts.take(skill + 1).joinToString("/") else parts.dropLast(1).joinToString("/")
-        m.getOrPut(dir) { mutableListOf() } += short.substring(dir.length + 1)
-    }
-    return m.map { it.key to it.value }
-}
-
 @Composable
 private fun SyncResult(dryRun: Boolean, written: List<String>, device: String) {
     val c = Conclave.colors
@@ -267,7 +247,7 @@ private fun SyncResult(dryRun: Boolean, written: List<String>, device: String) {
         Text("Nothing to write on $device. Sync copies skills and agents you made in Conclave, in ~/.conclave, and files another tool owns are skipped.", style = ConclaveType.body, color = c.fg2)
         return
     }
-    val groups = syncGroups(written)
+    val groups = ExtTabs.syncGroups(written, ::shortPath)
     val files = groups.sumOf { it.second.size }
     val markers = written.size - files
     Text(

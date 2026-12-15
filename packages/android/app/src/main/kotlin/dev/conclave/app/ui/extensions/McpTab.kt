@@ -47,8 +47,8 @@ import dev.conclave.client.connectMcp
 import dev.conclave.client.disconnectMcpOAuth
 import dev.conclave.client.importMcp
 import dev.conclave.client.logic.ExtFormat
+import dev.conclave.client.logic.ExtTabs
 import dev.conclave.client.logic.McpWords
-import dev.conclave.client.logic.StateTone
 import dev.conclave.client.mcpConnectPlan
 import dev.conclave.client.mcpServers
 import dev.conclave.client.mcpTools
@@ -68,15 +68,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-
-/** An MCP server's state in a word (web mcp/StatusWord.tsx). */
-internal fun mcpWord(st: McpStatus): Pair<String, StateTone> = when {
-    st.status == "connecting" -> "Connecting" to StateTone.SIGNAL
-    st.status != "disabled" && st.auth == "needs-auth" -> "not connected" to StateTone.DIM
-    st.status == "failed" -> "failed" to StateTone.FAULT
-    st.status == "disabled" -> "off" to StateTone.DIM
-    else -> "connected" to StateTone.OK
-}
 
 private sealed interface TestState {
     data object Busy : TestState
@@ -199,7 +190,7 @@ internal fun McpTab(hub: HubRepository, say: (String) -> Unit) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(st.name, style = CodeStyle, color = if (off) c.fg3 else c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                val (word, tone) = mcpWord(st)
+                val (word, tone) = ExtTabs.mcpWord(st)
                 StateWordText(word, tone)
                 val items = buildList<Pair<String, (() -> Unit)?>> {
                     if (oauth) {
