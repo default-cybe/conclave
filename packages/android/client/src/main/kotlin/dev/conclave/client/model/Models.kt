@@ -614,10 +614,6 @@ data class DeviceUpdate(
 @Serializable
 data class DeviceUpdates(val devices: List<DeviceUpdate> = emptyList())
 
-/** GET /api/import/offers: "Found 12 chats from Claude Code and Codex on studio. Import them?" */
-@Serializable
-data class ImportOffer(val device: String = "", val deviceName: String = "", val chats: Int = 0, val text: String = "", val createdAt: Long = 0)
-
 @Serializable
 data class Device(
     val id: String,
