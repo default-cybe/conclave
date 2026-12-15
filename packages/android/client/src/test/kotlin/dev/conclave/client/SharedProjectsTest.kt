@@ -1,6 +1,8 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.Loaded
 import dev.conclave.client.logic.SharedProjectWords
+import dev.conclave.client.model.Session
 import dev.conclave.client.model.SharedProjectDto
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
@@ -44,6 +46,39 @@ class SharedProjectsTest {
         assertEquals("h", SharedProjectWords.sharedFrom("p1", list)?.id)
         assertNull(SharedProjectWords.sharedFrom("p2", list))
         assertTrue(dev.conclave.client.logic.Palette.pages(owner = false, meetings = false).none { it.first == "projects" })
+        assertTrue(dev.conclave.client.logic.Palette.pages(owner = true, meetings = false).any { it.first == "projects" })
+    }
+
+    @Test
+    fun `new sessions go only while the project is linked`() {
+        assertEquals(true, SharedProjectWords.shareNewOnCreate(true, null, "a/b"))
+        assertEquals(true, SharedProjectWords.shareNewOnCreate(true, "p1", ""))
+        assertNull(SharedProjectWords.shareNewOnCreate(true, null, "  "))
+        assertNull(SharedProjectWords.shareNewOnCreate(false, "p1", "a/b"))
+    }
+
+    @Test
+    fun `chat picker searches before it caps and leaves out friend shares`() {
+        val sessions = (1..31).map { Session(id = "s$it", title = "chat $it", updatedAt = 100L - it) } +
+            ConclaveJson.decodeFromString(Session.serializer(), """{"id":"f","title":"chat ref","updatedAt":500,"meta":{"friendShare":{"role":"reference"}}}""") +
+            Session(id = "sub", title = "chat sub", parentId = "s1", updatedAt = 600) +
+            Session(id = "old", title = "chat old", archived = true, updatedAt = 700)
+        val all = SharedProjectWords.chatChoices(sessions, "")
+        assertEquals(30, all.size)
+        assertEquals("s1", all.first().id)
+        assertEquals(listOf("s31"), SharedProjectWords.chatChoices(sessions, " CHAT 31 ").map { it.id })
+    }
+
+    @Test
+    fun `a load that fails says why, and a 404 drops what was shown`() {
+        val shown = Loaded<String>().ok("view")
+        assertTrue(Loaded<String>().loading)
+        assertEquals(Loaded<String>(missing = true), shown.failed(404, "gone"))
+        val first = Loaded<String>().failed(500, "down")
+        assertEquals("down", first.error)
+        assertTrue(!first.loading)
+        assertEquals(Loaded("view", error = "down"), shown.failed(500, "down"))
+        assertTrue(first.retry().loading)
     }
 
     @Test

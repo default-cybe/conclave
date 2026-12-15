@@ -1,9 +1,11 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.Project
+import dev.conclave.client.model.Session
 import dev.conclave.client.model.SharedItemDto
 import dev.conclave.client.model.SharedMemberDto
 import dev.conclave.client.model.SharedProjectDto
+import dev.conclave.client.model.friendShareRole
 
 /** The words and orders of the shared project screens, as the web's lib/sharedProjects.ts. */
 object SharedProjectWords {
@@ -84,4 +86,27 @@ object SharedProjectWords {
 
     /** The Inbox line of a project with items from members not read yet. */
     fun unreadLine(p: SharedProjectDto): String = if (p.unread == 1) "Something new from a member" else "${p.unread} new things from members"
+
+    /** Share project's shareNewSessions: true only while it is linked to a project or a repository, else left out. */
+    fun shareNewOnCreate(on: Boolean, localProjectId: String?, repo: String): Boolean? =
+        if (on && (localProjectId != null || repo.isNotBlank())) true else null
+
+    /** Share chats' choices (web ChatPicker): top level, not archived, not a friend's share; searched, then the newest 30. */
+    fun chatChoices(sessions: List<Session>, q: String): List<Session> {
+        val word = q.trim()
+        return sessions.filter { it.parentId == null && !it.archived && it.friendShareRole == null && (word.isEmpty() || it.title.contains(word, ignoreCase = true)) }
+            .sortedByDescending { it.updatedAt }
+            .take(30)
+    }
+}
+
+/** One load of a page or a part of it: what came, that it is gone (404), or why it failed. Loading while all three are empty. */
+data class Loaded<T>(val value: T? = null, val missing: Boolean = false, val error: String? = null) {
+    val loading get() = value == null && !missing && error == null
+    fun ok(v: T) = Loaded(v)
+
+    /** A 404 drops what was shown; any other failure keeps it and says why. */
+    fun failed(status: Int?, message: String) = if (status == 404) Loaded<T>(missing = true) else copy(error = message)
+
+    fun retry() = copy(error = null)
 }

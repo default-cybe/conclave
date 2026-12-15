@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.app.data.HubRepository
 import dev.conclave.app.ui.common.ConfirmDialog
+import dev.conclave.app.ui.common.ErrorBanner
 import dev.conclave.app.ui.common.LoadingBox
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.OfflineBanner
@@ -75,6 +76,7 @@ import dev.conclave.client.inviteToSharedProject
 import dev.conclave.client.leaveSharedProject
 import dev.conclave.client.logic.FriendTone
 import dev.conclave.client.logic.FriendWords
+import dev.conclave.client.logic.Loaded
 import dev.conclave.client.logic.ShareWords
 import dev.conclave.client.logic.SharedProjectWords
 import dev.conclave.client.markSharedProjectRead
@@ -274,21 +276,22 @@ fun SharedProjectScreen(id: String, onBack: () -> Unit, onOpenFriend: (String) -
     val snackbar = rememberToasts()
     val messages = remember { MutableSharedFlow<String>(extraBufferCapacity = 8) }
     dev.conclave.app.ui.common.MessagesEffect(messages, snackbar)
-    var view by remember { mutableStateOf<SharedProjectDto?>(null) }
-    var missing by remember { mutableStateOf(false) }
+    var load by remember(id) { mutableStateOf(Loaded<SharedProjectDto>()) }
     var round by remember { mutableIntStateOf(0) }
     val entry = stored.firstOrNull { it.id == id }
     // again on each change the hub reports for it (friend.project keeps the list's entry current)
     LaunchedEffect(id, round, entry?.updatedAt, entry?.state, entry?.members?.size) {
         try {
-            view = hub.api { it.sharedProject(id) }
-            missing = false
+            load = load.ok(hub.api { it.sharedProject(id) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is ConclaveApiException && e.status == 404) missing = true else messages.tryEmit(errorText(e))
+            load = load.failed((e as? ConclaveApiException)?.status, errorText(e))
+            // a page on screen keeps it and says why in a toast; a first load says it in place
+            if (load.value != null) messages.tryEmit(errorText(e))
         }
     }
+    val view = load.value
     // what members added is read once it is on screen
     val unread = view?.takeIf { it.state == "active" }?.unread ?: 0
     LaunchedEffect(unread) {
@@ -303,9 +306,11 @@ fun SharedProjectScreen(id: String, onBack: () -> Unit, onOpenFriend: (String) -
         Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
             OfflineBanner(connection)
             val p = view
+            val failed = load.error
             when {
                 p != null -> Body(p, ctx, onBack, onOpenFriend, onOpenShare, onOpenSession)
-                missing -> Text("This project is not on this hub.", style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(20.dp))
+                load.missing -> Text("This project is not on this hub.", style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(20.dp))
+                failed != null -> ErrorBanner(failed, onRetry = { load = load.retry(); round++ })
                 else -> LoadingBox()
             }
         }
@@ -619,17 +624,19 @@ private fun Chats(p: SharedProjectDto, ctx: Ctx, onOpenShare: (String) -> Unit, 
         }
     }
     if (picking) {
+        var q by remember { mutableStateOf("") }
         val shared = p.items.mapNotNull { it.chat?.sessionId }.toSet()
-        val rows = sessions.filter { it.parentId == null && !it.archived }.sortedByDescending { it.updatedAt }.take(30)
+        val rows = SharedProjectWords.chatChoices(sessions, q)
             .map { s -> PickRow(s.id, s.title.ifBlank { "Untitled" }, if (s.id in shared) "Shared already" else if (s.isChat) "Chat" else "Session", s.id in shared) }
         PickSheet(
             heading = "Share chats",
             help = "Each goes to the members who are your friends, as a share they accept. The review's rules apply: secrets and your paths come out. No code goes; it is on GitHub.",
             rows = rows,
-            empty = "Nothing to share yet.",
+            empty = if (q.isBlank()) "Nothing to share yet." else "Nothing matches.",
             verb = "Share",
             busyWord = "Sharing",
-            filter = true,
+            query = q,
+            onQuery = { q = it },
             onDismiss = { picking = false },
         ) { picked ->
             if (attempt(ctx.say) { ctx.hub.api { it.shareProjectChats(p.id, picked) } } != null) {
@@ -706,9 +713,21 @@ private fun Code(p: SharedProjectDto, ctx: Ctx, onOpenSession: (String) -> Unit)
     val c = Conclave.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var code by remember { mutableStateOf<SharedProjectCodeDto?>(null) }
+    // per repository: a new one starts from loading, not the old one's pull requests
+    var load by remember(p.id, p.repo) { mutableStateOf(Loaded<SharedProjectCodeDto>()) }
+    var tries by remember { mutableIntStateOf(0) }
     var starting by remember { mutableStateOf(false) }
-    LaunchedEffect(p.id, p.repo) { if (p.repo != null) code = runCatching { ctx.hub.api { it.sharedProjectCode(p.id) } }.getOrNull() }
+    LaunchedEffect(p.id, p.repo, tries) {
+        if (p.repo == null) return@LaunchedEffect
+        load = try {
+            load.ok(ctx.hub.api { it.sharedProjectCode(p.id) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            load.failed(null, errorText(e))
+        }
+    }
+    val code = load.value
     val web: (String) -> Unit = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     SectionHeader("Code")
     val repo = p.repo
@@ -728,7 +747,9 @@ private fun Code(p: SharedProjectDto, ctx: Ctx, onOpenSession: (String) -> Unit)
                 }
             }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (starting) "Starting" else "New session from the repository") }
         }
+        val failed = load.error
         when {
+            failed != null -> ErrorBanner(failed, onRetry = { load = load.retry(); tries++ })
             k == null -> LoadingBox(Modifier.heightIn(min = 48.dp))
             // the hub's words say how to connect GitHub (web Settings, GitHub)
             !k.connected -> Text(k.reason.orEmpty(), style = ConclaveType.meta, color = c.fg3)
@@ -873,14 +894,14 @@ private fun PickSheet(
     verb: String,
     busyWord: String,
     onDismiss: () -> Unit,
-    filter: Boolean = false,
+    query: String? = null,
+    onQuery: (String) -> Unit = {},
     count: Boolean = true,
     onPick: suspend (List<String>) -> Unit,
 ) {
     val c = Conclave.colors
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf(emptyList<String>()) }
-    var q by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     Sheet(heading, onDismiss, footer = {
         TextButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel", color = c.fg2) }
@@ -893,14 +914,13 @@ private fun PickSheet(
         }, colors = solidButtonColors(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (busy) busyWord else if (count && picked.size > 1) "$verb ${picked.size}" else verb) }
     }) {
         Text(help, style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        if (filter) OutlinedTextField(q, { q = it }, placeholder = { Text("Filter") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        // the caller searches, before it caps the rows (web ChatPicker)
+        if (query != null) OutlinedTextField(query, onQuery, placeholder = { Text("Filter") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
         when {
             rows == null -> LoadingBox(Modifier.heightIn(min = 80.dp))
             rows.isEmpty() -> Text(empty, style = ConclaveType.body, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             else -> {
-                val shown = rows.filter { q.isBlank() || it.label.contains(q.trim(), ignoreCase = true) }
-                if (shown.isEmpty()) Text("Nothing matches.", style = ConclaveType.body, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                shown.forEach { r ->
+                rows.forEach { r ->
                     val on = r.done || r.id in picked
                     val toggle = { if (!r.done) picked = if (r.id in picked) picked - r.id else picked + r.id }
                     Row(Modifier.fillMaxWidth().clickable(enabled = !r.done, onClick = toggle).heightIn(min = 52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -958,7 +978,7 @@ fun ShareProjectSheet(onDismiss: () -> Unit, onShared: (String) -> Unit, localPr
                                     localProjectId = localProjectId,
                                     members = picked.ifEmpty { null },
                                     notes = notes.trim().ifEmpty { null },
-                                    shareNewSessions = if (shareNew) true else null,
+                                    shareNewSessions = SharedProjectWords.shareNewOnCreate(shareNew, localProjectId, repo),
                                 ),
                             )
                         }
@@ -983,7 +1003,11 @@ fun ShareProjectSheet(onDismiss: () -> Unit, onShared: (String) -> Unit, localPr
                 return@Column
             }
             OutlinedTextField(name, { name = it.take(120) }, label = { Text("Name") }, placeholder = { Text("Site") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(repo, { repo = it }, label = { Text("GitHub repository") }, placeholder = { Text("owner/name") }, singleLine = true, isError = !repoOk, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(repo, {
+                repo = it
+                // the switch goes with the last link, and so does its opt-in
+                if (SharedProjectWords.shareNewOnCreate(true, localProjectId, it) == null) shareNew = false
+            }, label = { Text("GitHub repository") }, placeholder = { Text("owner/name") }, singleLine = true, isError = !repoOk, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth())
             Text(
                 if (repoOk) "Optional. Everyone starts sessions from it, and the page shows each member's branches and pull requests." else "Write it as owner/name, or paste its GitHub address.",
                 style = ConclaveType.meta,
