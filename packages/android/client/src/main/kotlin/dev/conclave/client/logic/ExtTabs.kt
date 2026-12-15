@@ -56,6 +56,9 @@ object ExtTabs {
         return m.map { it.key to it.value }
     }
 
+    /** Preview and Sync both wait while either runs ([busy] is "preview" or "sync"), so a write is never sent twice. */
+    fun canSync(busy: String?, offline: Boolean) = busy == null && !offline
+
     /** An MCP server's state in a word (web mcp/StatusWord.tsx). */
     fun mcpWord(st: McpStatus): Pair<String, StateTone> = when {
         st.status == "connecting" -> "Connecting" to StateTone.SIGNAL

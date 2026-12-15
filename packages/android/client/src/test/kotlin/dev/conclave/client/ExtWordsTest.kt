@@ -49,6 +49,42 @@ class ExtWordsTest {
     }
 
     @Test
+    fun editingKeepsMcpToolAndCommandArgs() {
+        val mcp = HookHandler(type = "mcp_tool", server = "notes", tool = "search", input = ConclaveJson.parseToJsonElement("""{"q":"x"}""").jsonObject, allowWrite = true)
+        // the form opens on handlerText, "mcp notes search"; changing only the timeout must keep the tool call
+        val saved = HookWords.strip(HookWords.edited(mcp, "mcp_tool", HookWords.handlerText(mcp), 9.0, false))
+        assertEquals("mcp_tool", (saved["type"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertEquals(setOf("type", "server", "tool", "input", "allowWrite", "timeout"), saved.keys)
+        val cmd = HookHandler(command = "node", args = listOf("hook.js", "--strict"))
+        val kept = HookWords.strip(HookWords.edited(cmd, "command", "node", 5.0, false))
+        assertEquals("""["hook.js","--strict"]""", kept["args"].toString())
+        assertEquals(null, HookWords.strip(HookWords.edited(cmd, "prompt", "check it", null, false))["args"])
+    }
+
+    @Test
+    fun handlerTestRunsOnlyItsGroup() {
+        val g = ov.events[0].groups[2]
+        assertEquals("""{"source":"project","index":0,"path":"/r/.conclave/settings.json"}""", HookWords.onlyOf(g).toString())
+        assertEquals("""{"source":"plugin","plugin":"p","index":0}""", HookWords.onlyOf(ov.events[0].groups[1]).toString())
+    }
+
+    @Test
+    fun aHalfDoneMoveSaysItRunsInBothAndReloads() = kotlinx.coroutines.test.runTest {
+        val from = HookWords.HandlerRef("user", "PreToolUse", 0, 1)
+        val writes = mutableListOf<String>()
+        val r = HookWords.saveHandler(ov, from, "project", "PreToolUse", "Bash", HookHandler(command = "b.sh")) { s, _ ->
+            writes += s
+            if (s == "user") "disk full" else null
+        }
+        assertEquals(listOf("project", "user"), writes)
+        assertTrue(r.wrote)
+        assertTrue(r.error!!.contains("runs in both") && r.error!!.contains("disk full"))
+        val first = HookWords.saveHandler(ov, from, "project", "PreToolUse", "Bash", HookHandler(command = "b.sh")) { _, _ -> "denied" }
+        assertEquals(HookWords.Saved("denied", false), first)
+        assertEquals(HookWords.Saved(null, true), HookWords.saveHandler(ov, from, "project", "PreToolUse", "Bash", HookHandler(command = "b.sh")) { _, _ -> null })
+    }
+
+    @Test
     fun runsWordsAndFiles() {
         val h = ov.events[0].groups[0].hooks[0]
         assertEquals(1, HookWords.runsFor(ov.events[0].last, h).size)

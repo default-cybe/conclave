@@ -37,6 +37,7 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.BuiltinHook
 import dev.conclave.client.HookEventInfo
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.client.HookGroup
 import dev.conclave.client.HookHandler
 import dev.conclave.client.HookImportResult
@@ -103,6 +104,9 @@ internal fun TrustBanner(hub: HubRepository, cwd: String?, given: TrustInfo?, on
 
 private data class Draft(val scope: String, val event: String, val matcher: String, val handler: HookHandler)
 
+/** Where the test runner starts; [group] set from a handler's Test. */
+private data class TestStart(val event: String, val input: String? = null, val matcher: String? = null, val group: HookGroup? = null)
+
 /** Extensions > Hooks (web Hooks.tsx): Events, Recipes and Built in. */
 @Composable
 internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
@@ -112,7 +116,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
     val ov = rememberLoad(cwd) { hub.api { it.hooksOverview(cwd) } }
     val recipes = rememberLoad(cwd) { hub.api { it.hookRecipes(cwd) } }
     var form by remember { mutableStateOf<Pair<Draft, HookWords.HandlerRef?>?>(null) }
-    var test by remember { mutableStateOf<Triple<String, String?, String?>?>(null) }
+    var test by remember { mutableStateOf<TestStart?>(null) }
     var runs by remember { mutableStateOf<Pair<String, HookHandler?>?>(null) }
     var removing by remember { mutableStateOf<Pair<HookWords.HandlerRef, String>?>(null) }
     var fixing by remember { mutableStateOf<HookLintIssue?>(null) }
@@ -147,7 +151,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
             if (added != null) Act(if (added > 0) "${ExtFormat.plural(added, "recipe")} added" else "Browse recipes") { view = "recipes" }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 MoreMenu("Import hooks", listOf("Import from Codex" to { importing = "codex" }, "Import from Gemini CLI" to { importing = "gemini" }))
-                OutlinedButton(onClick = { test = Triple("PreToolUse", null, null) }) { Text("Test a hook") }
+                OutlinedButton(onClick = { test = TestStart("PreToolUse") }) { Text("Test a hook") }
                 Button(onClick = { form = Draft("user", "PreToolUse", "", HookHandler()) to null }) { Text("Add a handler") }
             }
             Segmented(filter, listOf("all" to "All events ${data.events.size}", "used" to "With handlers $used"), { filter = it }, Modifier.fillMaxWidth())
@@ -168,7 +172,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
                         onAdd = { form = Draft("user", info.event, "", HookHandler()) to null },
                         onEdit = { g, i -> HookWords.refOf(data, g, i)?.let { ref -> form = Draft(ref.scope, ref.event, g.matcher.orEmpty(), g.hooks[i]) to ref } },
                         onRemove = { g, i -> HookWords.refOf(data, g, i)?.let { ref -> removing = ref to HookWords.handlerText(g.hooks[i]) } },
-                        onTest = { test = Triple(info.event, null, null) },
+                        onTest = { g -> test = TestStart(info.event, group = g) },
                         onRuns = { h -> runs = info.event to h },
                         onRecipe = { recipe = it; view = "recipes" },
                         onFix = { fixing = it },
@@ -186,15 +190,16 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
     val data = ov.value
     form?.let { (draft, from) ->
         if (data != null) HandlerSheet(draft, from != null, cwd, data, onDismiss = { form = null }) { d ->
-            val err = if (from != null && from.scope != d.scope) {
-                saveScope(d.scope, HookWords.placeHandler(HookWords.scopeConfig(data, d.scope), d.event, d.matcher, d.handler))
-                    ?: saveScope(from.scope, HookWords.removeHandler(HookWords.scopeConfig(data, from.scope), from))
-            } else saveScope(d.scope, HookWords.placeHandler(HookWords.scopeConfig(data, d.scope), d.event, d.matcher, d.handler, from))
-            if (err == null) { ov.reload(); say(if (d.scope == "user") "Saved to config.json." else "Saved to .conclave/settings.json.") }
-            err
+            val r = HookWords.saveHandler(data, from, d.scope, d.event, d.matcher, d.handler) { s, cfg -> saveScope(s, cfg) }
+            // a half-done move changed one file: reload both scopes either way
+            if (r.wrote) ov.reload()
+            if (r.error == null) say("Saved to ${HookWords.scopeFile(d.scope)}.")
+            // half moved: close the form, so a second Save cannot add another copy, and say what is left
+            val e = r.error
+            if (r.wrote && e != null) { say(e); null } else e
         }
     }
-    test?.let { (ev, input, mv) -> TestSheet(hub, cwd, ev, input, mv, data, onRan = ov.reload) { test = null } }
+    test?.let { t -> TestSheet(hub, cwd, t, data, onRan = ov.reload) { test = null } }
     runs?.let { (ev, h) ->
         val info = data?.events?.firstOrNull { it.event == ev }
         val list = info?.let { if (h != null) HookWords.runsFor(it.last, h) else it.last }.orEmpty()
@@ -207,7 +212,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
         err
     } }
     recipe?.let { id -> RecipeSheet(hub, id, recipes.value?.firstOrNull { it.id == id }, cwd, say, onChanged = { ov.reload(); recipes.reload() },
-        onTry = { ev, input, mv -> recipe = null; view = "events"; test = Triple(ev, input, mv) }) { recipe = null } }
+        onTry = { ev, input, mv -> recipe = null; view = "events"; test = TestStart(ev, input, mv) }) { recipe = null } }
     removing?.let { (ref, text) ->
         ConfirmDialog(
             title = "Remove this handler?", text = "$text\n\nIt stops running at ${ref.event}. The script file stays where it is.", confirmLabel = "Remove", destructive = true,
@@ -247,7 +252,7 @@ internal fun HooksTab(hub: HubRepository, cwd: String?, say: (String) -> Unit) {
 @Composable
 private fun EventSection(
     info: HookEventInfo, lint: List<HookLintIssue>, titles: Map<String, String>,
-    onAdd: () -> Unit, onEdit: (HookGroup, Int) -> Unit, onRemove: (HookGroup, Int) -> Unit, onTest: () -> Unit,
+    onAdd: () -> Unit, onEdit: (HookGroup, Int) -> Unit, onRemove: (HookGroup, Int) -> Unit, onTest: (HookGroup) -> Unit,
     onRuns: (HookHandler?) -> Unit, onRecipe: (String) -> Unit, onFix: (HookLintIssue) -> Unit,
 ) {
     val c = Conclave.colors
@@ -301,7 +306,7 @@ private fun EventSection(
                     }
                 }
                 MoreMenu("Handler actions", buildList {
-                    add("Test" to onTest)
+                    add("Test this group" to if (g.active) ({ onTest(g) }) else null)
                     add("Last runs" to { onRuns(h) })
                     HookWords.recipeOf(h)?.let { id -> add("Open recipe" to { onRecipe(id) }) }
                     add("Edit" to if (g.editable) ({ onEdit(g, i) }) else null)
@@ -325,7 +330,7 @@ private fun HandlerSheet(initial: Draft, editing: Boolean, cwd: String?, data: H
     var s by remember { mutableStateOf(initial.scope) }
     var event by remember { mutableStateOf(initial.event) }
     var matcher by remember { mutableStateOf(initial.matcher) }
-    var type by remember { mutableStateOf(if (initial.handler.type == "prompt") "prompt" else "command") }
+    var type by remember { mutableStateOf(initial.handler.type.takeIf { it == "prompt" || it == "mcp_tool" } ?: "command") }
     var text by remember { mutableStateOf(HookWords.handlerText(initial.handler)) }
     var timeout by remember { mutableStateOf(initial.handler.timeout?.toString()?.removeSuffix(".0").orEmpty()) }
     var async by remember { mutableStateOf(initial.handler.async == true) }
@@ -346,8 +351,14 @@ private fun HandlerSheet(initial: Draft, editing: Boolean, cwd: String?, data: H
             OutlinedTextField(matcher, { matcher = it }, singleLine = true, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth(), label = { Text("Matcher") },
                 supportingText = { Text("A regex on ${HookWords.matcherField(event)}. Empty matches every call.") })
         }
-        Segmented(type, listOf("command" to "Command", "prompt" to "Prompt"), { type = it }, Modifier.fillMaxWidth())
-        OutlinedTextField(text, { text = it }, textStyle = CodeStyle, minLines = 2, modifier = Modifier.fillMaxWidth(), label = { Text(if (type == "command") "Command" else "Prompt") })
+        if (type == "mcp_tool") {
+            // the phone edits an MCP tool handler's timeout, scope, event and matcher; server, tool and input stay as saved
+            Text("Calls the MCP tool ${initial.handler.tool ?: "?"} on ${initial.handler.server ?: "?"}. Its server, tool and input stay as they are.", style = ConclaveType.body, color = c.fg2)
+        } else {
+            Segmented(type, listOf("command" to "Command", "prompt" to "Prompt"), { type = it }, Modifier.fillMaxWidth())
+            OutlinedTextField(text, { text = it }, textStyle = CodeStyle, minLines = 2, modifier = Modifier.fillMaxWidth(), label = { Text(if (type == "command") "Command" else "Prompt") })
+            if (type == "command" && !initial.handler.args.isNullOrEmpty()) Text("Arguments kept: ${initial.handler.args.orEmpty().joinToString(" ")}", style = CodeStyle, color = c.fg3)
+        }
         OutlinedTextField(timeout, { timeout = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Timeout in seconds") }, isError = badTimeout,
             supportingText = { Text(HookWords.defaultTimeoutWords(event)) })
         if (type == "command") Row(verticalAlignment = Alignment.CenterVertically) {
@@ -358,26 +369,25 @@ private fun HandlerSheet(initial: Draft, editing: Boolean, cwd: String?, data: H
         Button(onClick = {
             busy = true
             scope.launch {
-                val h = initial.handler.copy(
-                    type = type, command = if (type == "command") text.trim() else null, prompt = if (type == "prompt") text.trim() else null,
-                    args = if (type == "command") null else initial.handler.args, timeout = t, async = if (type == "command" && async) true else null,
-                )
-                error = onSave(Draft(s, event, matcher, h))
+                error = onSave(Draft(s, event, matcher, HookWords.edited(initial.handler, type, text, t, async)))
                 busy = false
                 if (error == null) onDismiss()
             }
-        }, enabled = text.isNotBlank() && !badTimeout && !busy) { Text(if (busy) "Saving" else "Save") }
+        }, enabled = (type == "mcp_tool" || text.isNotBlank()) && !badTimeout && !busy && (s == "user" || cwd != null)) { Text(if (busy) "Saving" else "Save") }
     }
 }
 
 /** Fire one event at the real hub and show what each handler did (web hooks/TestRunner.tsx). */
 @Composable
-private fun TestSheet(hub: HubRepository, cwd: String?, startEvent: String, startInput: String?, startMatcher: String?, data: HooksOverview?, onRan: () -> Unit, onDismiss: () -> Unit) {
+private fun TestSheet(hub: HubRepository, cwd: String?, start: TestStart, data: HooksOverview?, onRan: () -> Unit, onDismiss: () -> Unit) {
     val c = Conclave.colors
     val scope = rememberCoroutineScope()
-    var event by remember { mutableStateOf(startEvent) }
-    var input by remember(event) { mutableStateOf(if (event == startEvent && startInput != null) startInput else HookWords.SAMPLES[event] ?: "{}") }
-    var mv by remember(event) { mutableStateOf(if (event == startEvent) startMatcher.orEmpty() else "") }
+    var event by remember { mutableStateOf(start.event) }
+    var input by remember(event) { mutableStateOf(if (event == start.event && start.input != null) start.input else HookWords.SAMPLES[event] ?: "{}") }
+    var mv by remember(event) { mutableStateOf(if (event == start.event) start.matcher.orEmpty() else "") }
+    // a handler's Test runs only its group; another event, or Only this group off, runs every match
+    val group = start.group?.takeIf { event == start.event }
+    var only by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var result by remember(event) { mutableStateOf<Result<HookTestResult>?>(null) }
     val (parsed, err) = parseObject(input, "{\"tool_name\": \"Bash\"}")
@@ -394,10 +404,17 @@ private fun TestSheet(hub: HubRepository, cwd: String?, startEvent: String, star
             OutlinedTextField(mv, { mv = it }, singleLine = true, textStyle = CodeStyle, modifier = Modifier.fillMaxWidth(), label = { Text("Matcher value") },
                 supportingText = { Text("Empty: $f from the input.") })
         }
+        if (group != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Only this group", style = ConclaveType.body, color = c.fg)
+                Text("${group.matcher?.ifEmpty { null } ?: "No matcher"} from ${HookDocs.sourceWords(group)}. Off runs every active group that matches.", style = ConclaveType.meta, color = c.fg3)
+            }
+            Switch(checked = only, onCheckedChange = { only = it })
+        }
         Button(onClick = {
             busy = true
             scope.launch {
-                result = runCatching { hub.api { it.testHook(event, parsed, mv.ifBlank { null }, cwd, null) } }
+                result = runCatching { hub.api { it.testHook(event, parsed, mv.ifBlank { null }, cwd, group?.takeIf { only }?.let(HookWords::onlyOf)) } }
                 busy = false
                 onRan()
             }
@@ -595,8 +612,16 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
     var tick by remember { mutableStateOf(0) }
     val detail = rememberLoad(id, tick) { hub.api { it.hookRecipe(id) } }
     val r = detail.value
-    val conclaveOk = (r?.targets ?: row?.targets ?: listOf("conclave")).let { it.isEmpty() || "conclave" in it }
-    var where by remember { mutableStateOf("user") }
+    val allTargets = r?.targets ?: row?.targets ?: listOf("conclave")
+    val conclaveOk = allTargets.isEmpty() || "conclave" in allTargets
+    val clis = RecipeWords.cliTargets(allTargets)
+    var where by remember(r?.id) { mutableStateOf(if (conclaveOk) "user" else "cli") }
+    var cli by remember(r?.id) { mutableStateOf(clis.firstOrNull()) }
+    val devices by hub.devices.collectAsStateWithLifecycle()
+    val deviceList = remember(devices) { devices.sortedWith(compareBy<dev.conclave.client.model.Device>({ !it.online }, { it.name })) }
+    var device by remember { mutableStateOf<String?>(null) }
+    val pickedDevice = device?.takeIf { d -> deviceList.any { it.id == d } } ?: (deviceList.firstOrNull { it.online && it.id != "local" } ?: deviceList.firstOrNull())?.id
+    val deviceName = { d: String -> deviceList.firstOrNull { it.id == d }?.name ?: d }
     val env = remember(r?.id) { mutableStateMapOf<String, String>().apply { r?.env?.forEach { e -> put(e.name, r.installed.firstOrNull()?.env?.get(e.name) ?: e.default) } } }
     var busy by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf<RecipeInstallResult?>(null) }
@@ -605,7 +630,13 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
     val changed = env.filter { (k, v) -> r?.env?.firstOrNull { it.name == k }?.default != v }
     val badEnv = changed.entries.firstOrNull { !RecipeWords.goodEnv(it.value) }
     val installed = r?.installed ?: row?.installed.orEmpty()
-    val same = installed.firstOrNull { if (where == "user") it.scope == "user" else it.scope == "project" && it.cwd == cwd }
+    val same = installed.firstOrNull {
+        when (where) {
+            "user" -> it.scope == "user"
+            "project" -> it.scope == "project" && it.cwd == cwd
+            else -> it.scope == cli && (it.device ?: "local") == pickedDevice
+        }
+    }
     fun add(force: Boolean) = scope.launch {
         val rr = r ?: return@launch
         busy = if (rr.tests.orEmpty().isNotEmpty()) "Adding, then running ${ExtFormat.plural(rr.tests!!.size, "test")}" else "Adding"
@@ -613,12 +644,7 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
         done = null
         try {
             done = hub.api {
-                it.installHookRecipe(rr.id, buildJsonObject {
-                    put("scope", where)
-                    if (where == "project" && cwd != null) put("cwd", cwd)
-                    put("env", JsonObject(changed.mapValues { e -> JsonPrimitive(e.value) }))
-                    if (force) put("force", true)
-                })
+                it.installHookRecipe(rr.id, RecipeWords.installRequest(where, cwd, changed, cli, pickedDevice, force))
             }
             onChanged()
             tick++
@@ -650,14 +676,33 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
             if (Regex("needs .* on ").containsMatchIn(e)) Act("Add it anyway") { add(true) }
         }
         Heading("Add to")
-        Segmented(where, listOf("user" to "This hub", "project" to "This project"), { if (conclaveOk && (it == "user" || cwd != null)) where = it }, Modifier.fillMaxWidth())
+        Segmented(where, listOf("user" to "This hub", "project" to "This project", "cli" to "Another CLI"), {
+            if (if (it == "cli") clis.isNotEmpty() else conclaveOk && (it == "user" || cwd != null)) where = it
+        }, Modifier.fillMaxWidth())
+        if (where == "cli") {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                clis.forEach { x -> if (x == cli) Button(onClick = {}) { Text(RecipeWords.cliWord(x)) } else OutlinedButton(onClick = { cli = x }) { Text(RecipeWords.cliWord(x)) } }
+            }
+            deviceList.forEach { d ->
+                Row(Modifier.fillMaxWidth().clickable { device = d.id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(d.name + if (d.online) "" else ", offline", style = ConclaveType.body, color = c.fg, modifier = Modifier.weight(1f))
+                    if (d.id == pickedDevice) Text("✓", color = c.fg)
+                }
+            }
+        }
         Text(
-            (if (where == "user") "Runs in every Conclave session on this hub." else if (cwd != null) "Runs in Conclave sessions in this folder once it is trusted." else "Pick a project folder at the top of Extensions first.") +
-                (if (r.handlers.any { it.runOn == "device" }) " It reads the session's files, so until hooks run on devices it only works for sessions on the hub." else "") +
+            when {
+                where == "user" -> "Runs in every Conclave session on this hub."
+                where == "project" -> if (cwd != null) "Runs in Conclave sessions in this folder once it is trusted." else "Pick a project folder at the top of Extensions first."
+                else -> "${RecipeWords.cliWord(cli.orEmpty())} on ${pickedDevice?.let(deviceName) ?: "no device"} runs it itself, with the script copied there. " +
+                    when (cli) { "gemini" -> "Gemini CLI gets its own event and tool names, and the timeout in milliseconds."; "codex" -> "Same file format as Conclave. Codex runs a new hook only after you trust it there."; else -> "Same file format as Conclave." } +
+                    if (!conclaveOk) " This recipe works only in ${clis.joinToString(" and ") { RecipeWords.cliWord(it) }}." else ""
+            } +
+                (if (where != "cli" && r.handlers.any { it.runOn == "device" }) " It reads the session's files, so until hooks run on devices it only works for sessions on the hub." else "") +
                 (if (same != null) " Already added here; Save changes replaces it with these settings." else ""),
             style = ConclaveType.meta, color = c.fg3,
         )
-        if (!conclaveOk) Text("This recipe works only in ${r.targets.joinToString(" and ") { RecipeWords.cliWord(it) }}. Add it to that CLI from the web app.", style = ConclaveType.meta, color = c.warn)
         r.env?.takeIf { it.isNotEmpty() }?.let { list ->
             Heading("Tunables", list.size.toString())
             list.forEach { e ->
@@ -698,7 +743,7 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
         if (installed.isNotEmpty()) {
             Heading("Added to", installed.size.toString())
             installed.forEach { i ->
-                val key = RecipeWords.installWords(i)
+                val key = RecipeWords.installWords(i, deviceName)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(key + i.env.entries.joinToString("") { " ${it.key}=${it.value}" }, style = ConclaveType.body, color = c.fg, modifier = Modifier.weight(1f))
                     Act("Remove", color = c.fault) {
@@ -718,7 +763,7 @@ private fun RecipeSheet(hub: HubRepository, id: String, row: HookRecipe?, cwd: S
                 }
             }
         }
-        Button(onClick = { add(false) }, enabled = busy == null && badEnv == null && conclaveOk && (where != "project" || cwd != null)) {
+        Button(onClick = { add(false) }, enabled = busy == null && badEnv == null && (if (where == "cli") cli != null && pickedDevice != null else conclaveOk && (where != "project" || cwd != null))) {
             Text(if (busy?.startsWith("Adding") == true) "Adding" else if (same != null) "Save changes" else "Add")
         }
     }

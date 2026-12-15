@@ -4,6 +4,10 @@ import dev.conclave.client.HookGroup
 import dev.conclave.client.HookRecipe
 import dev.conclave.client.RecipeHandler
 import dev.conclave.client.RecipeInstall
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -202,4 +206,16 @@ object RecipeWords {
 
     /** A tunable value the hub accepts. */
     fun goodEnv(v: String) = Regex("^[\\w ./:,@%+=-]*$").matches(v)
+
+    /** The CLIs a recipe can go to besides Conclave. */
+    fun cliTargets(targets: List<String>) = targets.filter { it != "conclave" }
+
+    /** The install body (web RecipeSheet add): [where] is user, project or cli; cli sends target { cli, device }. */
+    fun installRequest(where: String, cwd: String?, env: Map<String, String>, cli: String?, device: String?, force: Boolean): JsonObject = buildJsonObject {
+        put("scope", if (where == "project") "project" else "user")
+        if (where == "project" && cwd != null) put("cwd", cwd)
+        put("env", JsonObject(env.mapValues { JsonPrimitive(it.value) }))
+        if (where == "cli" && cli != null && device != null) put("target", buildJsonObject { put("cli", cli); put("device", device) })
+        if (force) put("force", true)
+    }
 }

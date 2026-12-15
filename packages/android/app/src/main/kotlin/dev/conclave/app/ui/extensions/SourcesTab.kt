@@ -231,8 +231,8 @@ private fun Sync(hub: HubRepository, onSynced: () -> Unit) {
         }
     }
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { run(true) }, enabled = busy != "sync" && !offline) { Text(if (busy == "preview") "Checking" else "Preview") }
-        Button(onClick = { run(false) }, enabled = busy != "preview" && !offline) { Text(if (busy == "sync") "Syncing" else "Sync") }
+        OutlinedButton(onClick = { run(true) }, enabled = ExtTabs.canSync(busy, offline)) { Text(if (busy == "preview") "Checking" else "Preview") }
+        Button(onClick = { run(false) }, enabled = ExtTabs.canSync(busy, offline)) { Text(if (busy == "sync") "Syncing" else "Sync") }
     }
     if (offline && error == null) Text("${dev!!.name} is offline. Preview and Sync need it online. Start the Conclave daemon there, or pick another device.", style = ConclaveType.meta, color = c.fg3)
     error?.let { Text(it, style = ConclaveType.body, color = c.fault) }

@@ -71,8 +71,33 @@ class ExtensionsTest {
     }
 
     @Test
-    fun extensionsLinksOpenThePage() {
-        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("conclave://extensions"))
-        assertEquals(dev.conclave.client.logic.DeepLink.Extensions, dev.conclave.client.logic.DeepLink.parse("https://hub.example/extensions/skills"))
+    fun aLaterCatalogPageAddsOnlyNewItems() {
+        val a = CatalogItem("a")
+        val b = CatalogItem("b")
+        assertEquals(listOf("a", "b", "c"), ExtensionWords.appendPage(listOf(a, b), listOf(b, CatalogItem("c"))).map { it.id })
+    }
+
+    @Test
+    fun aCommandRowFindsItsOwnDefinition() {
+        val defs = listOf(dev.conclave.client.model.CommandDef("ship", body = "user copy", path = "/h/.conclave/commands/ship.md"))
+        assertEquals("user copy", ExtensionWords.defFor(InventoryItem(kind = "command", name = "ship", path = "/h/.conclave/commands/ship.md"), defs)?.body)
+        // the project copy is another file: its preview reads that file, not the user's text
+        assertNull(ExtensionWords.defFor(InventoryItem(kind = "command", name = "ship", path = "/r/.claude/commands/ship.md"), defs))
+        assertNull(ExtensionWords.defFor(InventoryItem(kind = "command", name = "other"), defs))
+    }
+
+    @Test
+    fun extensionsLinksKeepTheTabAndOpenOnlyForTheOwner() {
+        fun ext(tab: String? = null) = dev.conclave.client.logic.DeepLink.Extensions(tab)
+        assertEquals(ext(), dev.conclave.client.logic.DeepLink.parse("conclave://extensions"))
+        val skills = dev.conclave.client.logic.DeepLink.parse("https://hub.example/extensions/skills") as dev.conclave.client.logic.DeepLink.Extensions
+        assertEquals("skills", skills.tab)
+        assertEquals("extensions?tab=skills", skills.route(isOwner = true))
+        assertEquals(ext("hooks"), dev.conclave.client.logic.DeepLink.parse("conclave://extensions/hooks"))
+        assertEquals(ext(), dev.conclave.client.logic.DeepLink.parse("/extensions/nope"))
+        assertEquals("extensions", ext().route(true))
+        // a member, or a hub that has not said who this is yet, gets nowhere
+        assertNull(skills.route(isOwner = false))
+        assertNull(skills.route(isOwner = null))
     }
 }

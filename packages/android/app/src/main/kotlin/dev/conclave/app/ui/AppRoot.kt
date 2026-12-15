@@ -129,6 +129,8 @@ import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -458,8 +460,10 @@ private fun MainScaffold() {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
-            DeepLink.Extensions -> {
-                nav.navigate(Routes.EXTENSIONS) { launchSingleTop = true }
+            is DeepLink.Extensions -> {
+                // owner only: wait until the hub says who this is, then open it for the owner and drop it for a member
+                val owner = hub.me.filterNotNull().first().isOwner
+                link.route(owner)?.let { nav.navigate(it) { launchSingleTop = true } }
                 hub.pendingLink.value = null
             }
             // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
@@ -771,7 +775,9 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
-            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = { nav.navigate(Routes.ROUTINES) }) }
+            composable("${Routes.EXTENSIONS}?tab={tab}", arguments = listOf(navArgument("tab") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
+                dev.conclave.app.ui.extensions.ExtensionsScreen(startTab = entry.arguments?.getString("tab"), onBack = back, onOpenRoutines = { nav.navigate(Routes.ROUTINES) })
+            }
             composable(Routes.MEMORY) { entry ->
                 // Open in Notes on the map leaves the memory it names here
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()

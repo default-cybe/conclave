@@ -76,7 +76,6 @@ import dev.conclave.client.extensionsOverview
 import dev.conclave.client.installPluginFrom
 import dev.conclave.client.learnedSkillList
 import dev.conclave.client.logic.StateTone
-import dev.conclave.client.model.CommandDef
 import dev.conclave.client.pluginDetail
 import dev.conclave.client.pluginList
 import dev.conclave.client.removeLearnedSkill
@@ -142,10 +141,12 @@ internal fun shortPath(p: String): String = p.replace(Regex("^/(home|Users)/[^/]
  * since project scope changes what loads. Owner only.
  */
 @Composable
-fun ExtensionsScreen(onBack: () -> Unit, onOpenRoutines: () -> Unit) {
+fun ExtensionsScreen(onBack: () -> Unit, onOpenRoutines: () -> Unit, startTab: String? = null) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
-    var tab by rememberSaveable { mutableStateOf<ExtTab?>(null) }
+    // DeepLink.Extensions.TABS is ExtTab's order, by the web's ids
+    var tab by rememberSaveable { mutableStateOf(ExtTab.entries.getOrNull(dev.conclave.client.logic.DeepLink.Extensions.TABS.indexOf(startTab))) }
+    val me by hub.me.collectAsStateWithLifecycle()
     var cwd by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val toasts = rememberToasts()
@@ -160,6 +161,10 @@ fun ExtensionsScreen(onBack: () -> Unit, onOpenRoutines: () -> Unit) {
         containerColor = c.bg,
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+            if (me?.isOwner != true) {
+                Text(if (me == null) "Loading." else "Extensions is the hub owner's page.", style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(top = 12.dp))
+                return@Column
+            }
             TextButton(onClick = { picking = true }, modifier = Modifier.padding(top = 4.dp)) {
                 Text(cwd?.let { shortPath(it) } ?: "No project", style = if (cwd != null) CodeStyle else ConclaveType.body, color = c.fg)
             }
@@ -397,8 +402,26 @@ private fun DiscoverTab(hub: HubRepository, say: (String) -> Unit, onOpenRoutine
     }
     var opened by remember { mutableStateOf<CatalogItem?>(null) }
     val list = rememberLoad(kind, debounced) {
-        if (debounced.isEmpty()) hub.api { it.catalog(kind) }.items.sortedWith(ExtensionWords.curated)
-        else hub.api { it.catalogSearch(debounced, kind) }.items
+        if (debounced.isEmpty()) hub.api { it.catalog(kind) }.let { Found(it.items.sortedWith(ExtensionWords.curated), it.next, 1, it.next != null) }
+        else hub.api { it.catalogSearch(debounced, kind) }.let { Found(it.items, null, it.page, it.more) }
+    }
+    // later pages: the catalog's cursor, or the search's next page (web Discover Load more)
+    var more by remember(list.value) { mutableStateOf(list.value) }
+    var loadingMore by remember(list.value) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun loadMore() {
+        val f = more ?: return
+        loadingMore = true
+        scope.launch {
+            try {
+                more = if (debounced.isEmpty()) hub.api { it.catalog(kind, cursor = f.next) }.let { p -> Found(ExtensionWords.appendPage(f.items, p.items), p.next, 1, p.next != null) }
+                else hub.api { it.catalogSearch(debounced, kind, f.page + 1) }.let { r -> Found(ExtensionWords.appendPage(f.items, r.items), null, r.page, r.more) }
+            } catch (e: Exception) {
+                say("Could not load more: ${errorText(e)}")
+            } finally {
+                loadingMore = false
+            }
+        }
     }
     OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Search GitHub and the catalog") }, modifier = Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth().horizontalScrollRow()) {
@@ -407,12 +430,13 @@ private fun DiscoverTab(hub: HubRepository, say: (String) -> Unit, onOpenRoutine
         }
     }
     list.error?.let { Failed("the catalog", it, list.reload) }
-    val items = list.value
+    val found = more
+    val items = found?.items
     if (items == null && list.error == null) Text("Loading.", style = ConclaveType.meta, color = c.fg3)
-    if (items != null) {
-        Heading(if (debounced.isEmpty()) "Picked for you" else "Results", items.size.toString())
+    if (found != null && items != null) {
+        Heading(if (debounced.isEmpty()) "Picked for you" else "Results", items.size.toString() + if (found.more) "+" else "")
         if (items.isEmpty()) Text("Nothing matches. Try other words or another kind.", style = ConclaveType.body, color = c.fg2)
-        items.take(60).forEach { item ->
+        items.forEach { item ->
             val meta = listOfNotNull(item.kind, item.repo, item.stars?.let { "$it stars" }).joinToString(", ")
             ItemRow(item.name, item.description, meta, onClick = { opened = item }, trailing = {
                 when {
@@ -421,11 +445,15 @@ private fun DiscoverTab(hub: HubRepository, say: (String) -> Unit, onOpenRoutine
                 }
             })
         }
+        if (found.more) TextButton(onClick = ::loadMore, enabled = !loadingMore) { Text(if (loadingMore) "Loading" else "Load more") }
     }
     opened?.let { item ->
         PreviewSheet(hub, item, say, onOpenRoutines, onDone = { opened = null; list.reload() })
     }
 }
+
+/** One Discover list: [next] is the catalog's cursor, [page] the search page; [more] says a later page exists. */
+private data class Found(val items: List<CatalogItem>, val next: String?, val page: Int, val more: Boolean)
 
 /** Lets a row of words scroll sideways on narrow phones. */
 @Composable
@@ -632,31 +660,48 @@ private fun FileSheet(hub: HubRepository, title: String, sub: String, desc: Stri
 @Composable
 private fun CommandsTab(hub: HubRepository, cwd: String?) {
     val c = Conclave.colors
-    val list = rememberLoad(cwd) { hub.api { it.commands() } }
-    var opened by remember { mutableStateOf<CommandDef?>(null) }
-    list.error?.let { Failed("commands", it, list.reload) }
-    val all = list.value.orEmpty()
-    val (builtin, custom) = all.partition { it.source == "builtin" }
-    Heading("Yours and from plugins", custom.size.toString())
-    if (list.value != null && custom.isEmpty()) Text("No commands yet. Find some in Discover.", style = ConclaveType.body, color = c.fg2)
-    custom.forEach { cmd -> ItemRow("/${cmd.name}", cmd.description, ExtensionWords.sourceWord(cmd.source, cmd.plugin), onClick = { opened = cmd }) }
+    // the project's commands come from the inventory with cwd (web Commands.tsx); the hub's definitions fill previews
+    val inv = rememberLoad(cwd) { hub.api { it.extensionsInventory(cwd, "command") } }
+    val defs = rememberLoad(Unit) { hub.api { it.commands() } }
+    var opened by remember { mutableStateOf<InventoryItem?>(null) }
+    inv.error?.let { Failed("commands", it, inv.reload) }
+    val all = inv.value.orEmpty().filter { it.source != "builtin" }
+    val active = all.filter { it.active }.sortedBy { it.name.lowercase() }
+    Heading("Yours and from plugins", active.size.toString())
+    if (inv.value != null && active.isEmpty()) Text("No commands yet. Find some in Discover.", style = ConclaveType.body, color = c.fg2)
+    active.forEach { cmd -> ItemRow("/${cmd.name}", cmd.description, ExtensionWords.sourceWord(cmd.source, cmd.plugin), onClick = { opened = cmd }) }
+    val shadowed = all.filter { !it.active }
+    if (shadowed.isNotEmpty()) {
+        Heading("Shadowed", shadowed.size.toString())
+        shadowed.forEach { s -> ItemRow("/${s.name}", "Not used: the ${s.shadowedBy?.let(ExtensionWords::scopeWord) ?: "other"} copy wins.", ExtensionWords.scopeWord(s.scope), dim = true, onClick = { opened = s }) }
+    }
+    val builtin = defs.value.orEmpty().filter { it.source == "builtin" }
     if (builtin.isNotEmpty()) {
         Heading("Built in", builtin.size.toString())
         builtin.forEach { cmd -> ItemRow("/${cmd.name}", cmd.description, null) }
     }
-    opened?.let { cmd ->
-        var args by remember(cmd.name) { mutableStateOf("") }
+    opened?.let { item ->
+        val def = ExtensionWords.defFor(item, defs.value.orEmpty())
+        // no definition (a project or shadowed copy): show the file as it is
+        val file = rememberLoad(item.path, def) { if (def == null) item.path?.let { p -> hub.api { it.readDeviceFile("local", p) }.content } else null }
+        val body = def?.body ?: file.value
+        var args by remember(item.name) { mutableStateOf("") }
         ModalBottomSheet(onDismissRequest = { opened = null }) {
             Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("/${cmd.name}" + (cmd.argumentHint?.let { " $it" } ?: ""), style = ConclaveType.title)
-                Text(listOfNotNull(ExtensionWords.sourceWord(cmd.source, cmd.plugin), cmd.model, cmd.path).joinToString(", "), style = ConclaveType.meta, color = c.fg3)
-                cmd.description?.let { Text(it, style = ConclaveType.body, color = c.fg2) }
-                Heading("Template")
-                CodeBox(cmd.body, wrap = true)
-                Heading("Try the arguments")
-                OutlinedTextField(args, { args = it }, singleLine = true, placeholder = { Text(cmd.argumentHint ?: "arguments") }, modifier = Modifier.fillMaxWidth())
-                Text("What the agent gets. Shell snippets and @file references fill in when it runs.", style = ConclaveType.meta, color = c.fg3)
-                CodeBox(ExtensionWords.substitute(cmd.body, args, cmd.argStyle), wrap = true)
+                Text("/${item.name}" + (def?.argumentHint?.let { " $it" } ?: ""), style = ConclaveType.title)
+                Text(listOfNotNull(ExtensionWords.sourceWord(item.source, item.plugin), def?.model, item.path).joinToString(", "), style = ConclaveType.meta, color = c.fg3)
+                item.description?.let { Text(it, style = ConclaveType.body, color = c.fg2) }
+                file.error?.let { Text("Could not read the file. ${ExtensionWords.sentence(it)}", style = ConclaveType.meta, color = c.fault) }
+                if (body != null) {
+                    Heading(if (def != null) "Template" else "File")
+                    CodeBox(body, wrap = true)
+                }
+                if (def != null) {
+                    Heading("Try the arguments")
+                    OutlinedTextField(args, { args = it }, singleLine = true, placeholder = { Text(def.argumentHint ?: "arguments") }, modifier = Modifier.fillMaxWidth())
+                    Text("What the agent gets. Shell snippets and @file references fill in when it runs.", style = ConclaveType.meta, color = c.fg3)
+                    CodeBox(ExtensionWords.substitute(def.body, args, def.argStyle), wrap = true)
+                }
                 Spacer(Modifier.heightIn(min = 24.dp))
             }
         }

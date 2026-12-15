@@ -341,6 +341,19 @@ object ExtensionWords {
 
     fun plural(n: Int, word: String) = "$n $word${if (n == 1) "" else "s"}"
 
+    /**
+     * The hub's definition behind an inventory row (web Commands.tsx defFor): same name, and same file when
+     * both name one. Project and shadowed copies have none; their preview reads the file.
+     */
+    fun defFor(item: InventoryItem, defs: List<CommandDef>): CommandDef? =
+        defs.firstOrNull { it.name == item.name && (item.path == null || it.path == null || it.path == item.path) }
+
+    /** A later page of catalog items after the ones shown, each id once (web Discover runSearch). */
+    fun appendPage(shown: List<CatalogItem>, page: List<CatalogItem>): List<CatalogItem> {
+        val ids = shown.mapTo(HashSet()) { it.id }
+        return shown + page.filter { ids.add(it.id) }
+    }
+
     /** Ends a hub message with exactly one period. */
     fun sentence(text: String?): String {
         val t = text.orEmpty().trim()

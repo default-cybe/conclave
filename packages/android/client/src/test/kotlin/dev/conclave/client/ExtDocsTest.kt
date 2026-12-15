@@ -52,4 +52,14 @@ class ExtDocsTest {
         assertEquals("'it'\\''s'", RecipeWords.shq("it's"))
         assertFalse(RecipeWords.goodEnv("a;rm"))
     }
+
+    @Test
+    fun aCliOnlyRecipeGoesToACliOnADevice() {
+        assertEquals(listOf("claude-code", "codex"), RecipeWords.cliTargets(listOf("claude-code", "conclave", "codex")))
+        assertEquals(
+            """{"scope":"user","env":{"MAX":"3"},"target":{"cli":"codex","device":"box"}}""",
+            RecipeWords.installRequest("cli", "/r", mapOf("MAX" to "3"), "codex", "box", false).toString(),
+        )
+        assertEquals("""{"scope":"project","cwd":"/r","env":{},"force":true}""", RecipeWords.installRequest("project", "/r", emptyMap(), "codex", "box", true).toString())
+    }
 }

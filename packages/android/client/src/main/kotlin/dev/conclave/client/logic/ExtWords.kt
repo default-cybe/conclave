@@ -257,6 +257,46 @@ object HookWords {
         return next
     }
 
+    /**
+     * The handler the form saves. An MCP tool handler keeps its server, tool and input (the form edits only
+     * its timeout); a command keeps its args unless the text turned it into a prompt.
+     */
+    fun edited(h: HookHandler, type: String, text: String, timeout: Double?, async: Boolean): HookHandler = when (type) {
+        "mcp_tool" -> h.copy(timeout = timeout)
+        "prompt" -> h.copy(type = "prompt", prompt = text.trim(), command = null, args = null, timeout = timeout, async = null)
+        else -> h.copy(type = "command", command = text.trim(), prompt = null, args = if (h.type == "command") h.args else null, timeout = timeout, async = if (async) true else null)
+    }
+
+    /** The test runner's `only`: run just this group (web TestRunner). */
+    fun onlyOf(g: HookGroup): JsonObject = buildJsonObject {
+        put("source", g.source)
+        g.plugin?.let { put("plugin", it) }
+        put("index", g.index)
+        g.path?.let { put("path", it) }
+    }
+
+    /** What a save wrote: [error] is the sentence to show, [wrote] says the list on screen is stale. */
+    data class Saved(val error: String?, val wrote: Boolean)
+
+    /**
+     * Saves an added or edited handler. A move to another scope adds it there first, then takes it out of
+     * the old one; when only the first write lands, the error says it now runs in both.
+     */
+    suspend fun saveHandler(
+        ov: HooksOverview, from: HandlerRef?, scope: String, event: String, matcher: String, handler: HookHandler,
+        save: suspend (String, Map<String, List<JsonObject>>) -> String?,
+    ): Saved {
+        if (from == null || from.scope == scope) {
+            val err = save(scope, placeHandler(scopeConfig(ov, scope), event, matcher, handler, from))
+            return Saved(err, err == null)
+        }
+        save(scope, placeHandler(scopeConfig(ov, scope), event, matcher, handler))?.let { return Saved(it, false) }
+        val err = save(from.scope, removeHandler(scopeConfig(ov, from.scope), from)) ?: return Saved(null, true)
+        return Saved("It was added to ${scopeFile(scope)}, but the copy in ${scopeFile(from.scope)} could not be removed, so it runs in both. Remove that one. $err", true)
+    }
+
+    fun scopeFile(scope: String) = if (scope == "user") "config.json" else ".conclave/settings.json"
+
     /** Imported hooks go after the scope's own. */
     fun mergeHooks(base: Map<String, List<JsonObject>>, add: JsonObject): Map<String, List<JsonObject>> {
         val next = LinkedHashMap(base)

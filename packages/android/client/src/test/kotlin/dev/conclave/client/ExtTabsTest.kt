@@ -11,6 +11,14 @@ class ExtTabsTest {
         ToolDetail(name = name, group = group, agents = agents.map { ToolAgentAccess(it.first, it.second) })
 
     @Test
+    fun syncAndPreviewBothWaitWhileEitherRuns() {
+        assertEquals(true, ExtTabs.canSync(null, offline = false))
+        assertEquals(false, ExtTabs.canSync("sync", offline = false))
+        assertEquals(false, ExtTabs.canSync("preview", offline = false))
+        assertEquals(false, ExtTabs.canSync(null, offline = true))
+    }
+
+    @Test
     fun toolGroupsKeepBuiltInOrderThenServersSorted() {
         val g = ExtTabs.toolGroups(listOf(tool("x", "zeta"), tool("Bash", "shell"), tool("Read", "file"), tool("y", "alpha"), tool("Edit", "file")))
         assertEquals(listOf("file", "shell", "alpha", "zeta"), g.map { it.first })
