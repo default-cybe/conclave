@@ -1,9 +1,13 @@
 import Foundation
 
-/// One call from GET /api/usage/recent; only what the Recap reads.
+/// One call from GET /api/usage/recent; what the Recap and Recent requests read.
 public struct UsageRecord: Sendable, Hashable, Codable {
+    public var id = ""
     public var ts: Int64 = 0
     public var provider = ""
+    public var model = ""
+    public var source = ""
+    public var sessionId: String?
     public var costUsd: Double = 0
     public var apiValueUsd: Double?
 
@@ -16,8 +20,12 @@ public struct UsageRecord: Sendable, Hashable, Codable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.or(.id, "")) ?? ""
         ts = (try? c.or(.ts, Int64(0))) ?? 0
         provider = (try? c.or(.provider, "")) ?? ""
+        model = (try? c.or(.model, "")) ?? ""
+        source = (try? c.or(.source, "")) ?? ""
+        sessionId = try? c.opt(.sessionId)
         costUsd = (try? c.or(.costUsd, 0.0)) ?? 0
         apiValueUsd = try? c.opt(.apiValueUsd)
     }
@@ -152,5 +160,78 @@ public enum UsageBreakdown {
         // the feed is newest first: the last row still inside the window means older ones were cut
         let truncated = records.count >= recentCap && (records.last?.ts ?? 0) > from
         return Recap(days: list, providers: providers, truncated: truncated)
+    }
+
+    /// One column of the per-day chart (web UsagePage slotsOf): Today is 24 hours from byHour, else every
+    /// day of the range, empty days included. A hub without byHour charts Today as its one day.
+    public struct Slot: Sendable, Hashable {
+        public var label: String
+        public var bucket: UsageBucket
+        public var future = false
+    }
+
+    public static func slots(_ s: UsageSummary, range: UsageRange, from: Int64, to: Int64, calendar: Calendar = .current) -> [Slot] {
+        let toDate = Date(timeIntervalSince1970: Double(to) / 1000)
+        if range == .today, let hours = s.byHour {
+            // keys end "HH:00"
+            let have = Dictionary(hours.map { (String($0.key.suffix(5).prefix(2)), $0) }, uniquingKeysWith: { a, _ in a })
+            let nowHour = calendar.component(.hour, from: toDate)
+            return (0..<24).map { h in
+                let hh = h < 10 ? "0\(h)" : "\(h)"
+                return Slot(label: hh, bucket: have[hh] ?? UsageBucket(key: hh), future: h > nowHour)
+            }
+        }
+        let have = Dictionary(s.byDay.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        var out: [Slot] = []
+        var d = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(from) / 1000))
+        while d <= toDate {
+            let key = f.string(from: d)
+            out.append(Slot(label: UsageWords.shortDay(key), bucket: have[key] ?? UsageBucket(key: key)))
+            guard let next = calendar.date(byAdding: .day, value: 1, to: d) else { break }
+            d = next
+        }
+        return out
+    }
+}
+
+/// GET /api/usage/chats (core client ChatUsageDto): a top-level chat with its sessions rolled in.
+public struct ChatUsage: Sendable, Hashable, Decodable, Identifiable {
+    public var id: String { sessionId ?? kind + title }
+    public var sessionId: String?
+    public var title = ""
+    /// chat, incognito or other
+    public var kind = "chat"
+    public var inputTokens: Int64 = 0
+    public var outputTokens: Int64 = 0
+    public var costUsd: Double = 0
+    public var calls: Int64 = 0
+    public var tokens: Int64 { inputTokens + outputTokens }
+
+    private enum K: String, CodingKey { case id, title, kind, inputTokens, outputTokens, costUsd, calls }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        sessionId = try? c.opt(.id)
+        title = (try? c.or(.title, "")) ?? ""
+        kind = (try? c.or(.kind, "chat")) ?? "chat"
+        inputTokens = (try? c.or(.inputTokens, Int64(0))) ?? 0
+        outputTokens = (try? c.or(.outputTokens, Int64(0))) ?? 0
+        costUsd = (try? c.or(.costUsd, 0.0)) ?? 0
+        calls = (try? c.or(.calls, Int64(0))) ?? 0
+    }
+}
+
+public struct UsageByChat: Sendable, Hashable, Decodable {
+    public var totalTokens: Int64 = 0
+    public var chats: [ChatUsage] = []
+    private enum K: String, CodingKey { case totalTokens, chats }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        totalTokens = (try? c.or(.totalTokens, Int64(0))) ?? 0
+        chats = (try? c.or(.chats, [ChatUsage]())) ?? []
     }
 }

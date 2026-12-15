@@ -28,6 +28,10 @@ data class Transcript(
     val toolProgress: Map<String, String> = emptyMap(),
     /** toolUseIds started but not completed yet. */
     val runningTools: Set<String> = emptySet(),
+    /** When this app saw each running tool start, for the time its row counts up (web RunningTime). */
+    val toolStarted: Map<String, Long> = emptyMap(),
+    /** Every progress chunk of each running tool so far, its last 20k characters: a command's live output (web store tools.progress). */
+    val toolOutput: Map<String, String> = emptyMap(),
     val todos: List<Todo> = emptyList(),
     val approvals: List<ApprovalRequest> = emptyList(),
     val questions: List<QuestionRequest> = emptyList(),
@@ -128,7 +132,7 @@ object TranscriptReducer {
         return (open?.let { it.seq - 1 } ?: t.lastSeq).takeIf { it > 0 }
     }
 
-    fun apply(t: Transcript, event: EngineEvent): Transcript = when (event) {
+    fun apply(t: Transcript, event: EngineEvent, now: Long = System.currentTimeMillis()): Transcript = when (event) {
         // your message took a waiting one's place: the bubble goes in the same copy, so both never show
         is EngineEvent.MessageCreated -> if (event.message.sessionId == t.sessionId) dropTaken(upsert(t, event.message), listOf(event.message)) else t
         is EngineEvent.MessageUpdated -> if (event.message.sessionId == t.sessionId) dropTaken(upsert(t, event.message), listOf(event.message)) else t
@@ -139,16 +143,21 @@ object TranscriptReducer {
         } else t
         is EngineEvent.MessageDelta -> if (event.sessionId == t.sessionId) applyDelta(t, event) else t
         is EngineEvent.ToolStarted -> if (event.sessionId == t.sessionId) {
-            t.copy(runningTools = t.runningTools + event.toolUseId)
+            t.copy(runningTools = t.runningTools + event.toolUseId, toolStarted = t.toolStarted + (event.toolUseId to (t.toolStarted[event.toolUseId] ?: now)))
         } else t
         is EngineEvent.ToolProgress -> if (event.sessionId == t.sessionId) {
-            t.copy(toolProgress = t.toolProgress + (event.toolUseId to event.text))
+            t.copy(
+                toolProgress = t.toolProgress + (event.toolUseId to event.text),
+                toolOutput = t.toolOutput + (event.toolUseId to ((t.toolOutput[event.toolUseId] ?: "") + event.text).takeLast(20_000)),
+            )
         } else t
         is EngineEvent.ToolCompleted -> if (event.sessionId == t.sessionId) {
             t.copy(
                 toolResults = t.toolResults + (event.toolUseId to event.result),
                 runningTools = t.runningTools - event.toolUseId,
                 toolProgress = t.toolProgress - event.toolUseId,
+                toolStarted = t.toolStarted - event.toolUseId,
+                toolOutput = t.toolOutput - event.toolUseId,
             )
         } else t
         is EngineEvent.TodoUpdated -> if (event.sessionId == t.sessionId) t.copy(todos = event.todos) else t
@@ -163,7 +172,7 @@ object TranscriptReducer {
         is EngineEvent.QuestionAnswered -> t.copy(questions = t.questions.filterNot { it.id == event.id })
         is EngineEvent.SessionUpdated -> if (event.session.id == t.sessionId && event.session.status == SessionStatus.IDLE) {
             // Turn ended: nothing can still be running.
-            t.copy(runningTools = emptySet(), toolProgress = emptyMap())
+            t.copy(runningTools = emptySet(), toolProgress = emptyMap(), toolStarted = emptyMap(), toolOutput = emptyMap())
         } else t
         else -> t
     }
@@ -186,6 +195,8 @@ object TranscriptReducer {
             messages = t.messages.filterNot { it.id == id },
             runningTools = t.runningTools - calls,
             toolProgress = t.toolProgress - calls,
+            toolStarted = t.toolStarted - calls,
+            toolOutput = t.toolOutput - calls,
         )
     }
 
