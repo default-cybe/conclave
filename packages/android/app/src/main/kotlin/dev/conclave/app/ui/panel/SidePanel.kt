@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import dev.conclave.client.logic.GroupTarget
+import dev.conclave.client.logic.CanvasFile
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionPatch
 import androidx.compose.material.icons.outlined.Event
@@ -65,7 +67,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,6 +163,14 @@ fun SidePanel(
     onNewAt: (StartMode, GroupTarget) -> Unit = { _, _ -> },
     inAll: Boolean = false,
     onAll: () -> Unit = {},
+    onUsage: () -> Unit = {},
+    onDevices: () -> Unit = {},
+    onLogs: () -> Unit = {},
+    /** A Canvas file from the panel's list in Canvas; [canvasOn] marks the open one. */
+    onCanvasFile: (CanvasFile) -> Unit = {},
+    canvasOn: (CanvasFile) -> Boolean = { false },
+    /** A tablet: folds the panel to its strip (web FoldButton). */
+    onFold: (() -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -199,10 +208,10 @@ fun SidePanel(
         if (mode == StartMode.ASSISTANT && !hasHome) runCatching { hub.api { it.assistantHome() } }.getOrNull()?.let { hub.putSession(it) }
     }
     // folded groups as "mode:key" (Delegated work: "delegated", one for every mode), as the web and iPad
-    // shortcut: kept while the app runs, not across restarts; move to SettingsStore if the owner asks
-    var folded by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // kept on this phone (SettingsStore), as the web keeps them
+    val folded = settings?.panelFolded ?: emptySet()
     fun fold(k: String) {
-        folded = if (k in folded) folded - k else folded + k
+        scope.launch { container.settings.setPanelFolded(if (k in folded) folded - k else folded + k) }
     }
     // long press on a conversation: its menu (Move to main list, Rename, Pin, Archive, Delete)
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -242,10 +251,20 @@ fun SidePanel(
             }
             // Canvas is in the switch but is a page, not a StartMode: sharing into the app offers only the modes that start a conversation.
             // Security and Canvas turned off in Settings (Modes) leave the switch, unless in use; More modes opens Settings
-            ModeSwitch(mode, onChange = onMode, modifier = Modifier.padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ModeSwitch(mode, onChange = onMode, modifier = Modifier.weight(1f).padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes)
+                if (onFold != null) {
+                    IconButton(onClick = onFold, modifier = Modifier.padding(top = 12.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Fold the side panel", tint = c.fg2)
+                    }
+                }
+            }
         }
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+        // Canvas lists its programs and workflows instead of conversations (web SideFiles)
+        if (inCanvas) {
+            CanvasPanelList(onCanvasFile, canvasOn, onAll = onCanvas, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
             // hidden in Assistant, as on the iPad
             if (mode != StartMode.ASSISTANT) {
                 item(key = "group-by") {
@@ -359,7 +378,11 @@ fun SidePanel(
         }
 
         HorizontalDivider(thickness = 1.dp, color = c.rule)
-        AccountRow(selected = inSettings, onClick = onSettings)
+        Box {
+            var accountMenu by remember { mutableStateOf(false) }
+            AccountRow(selected = inSettings, onClick = { accountMenu = true })
+            AccountMenu(accountMenu, onDismiss = { accountMenu = false }, onSettings = onSettings, onUsage = onUsage, onDevices = onDevices, onLogs = onLogs)
+        }
     }
     menuFor?.let { id ->
         sessions.firstOrNull { it.id == id }?.let { s ->
@@ -769,7 +792,7 @@ fun Dot(dot: RecentDot, modifier: Modifier = Modifier) {
 /**
  * The account row at the foot: the avatar with the owner's first letter, the
  * name, and the hub with its state ("homelab · online"). A tap opens
- * Settings. A small dot on the avatar when the app's update waits and was
+ * the account menu (AccountMenu). A small dot on the avatar when the app's update waits and was
  * not skipped (client UpdatePrompt).
  */
 @Composable
@@ -796,7 +819,7 @@ private fun AccountRow(selected: Boolean, onClick: () -> Unit) {
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .clickable(onClickLabel = "Settings", onClick = onClick)
+            .clickable(onClickLabel = "Account", onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

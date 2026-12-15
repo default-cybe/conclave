@@ -88,8 +88,9 @@ fun SessionsScreen(
     onOpenArchive: () -> Unit,
     onBack: (() -> Unit)?,
 ) {
-    val hub = LocalAppContainer.current.hub
-    val vm: SessionsViewModel = viewModel(key = "list:$chats:$archived") { SessionsViewModel(hub, chats, archived) }
+    val container = LocalAppContainer.current
+    val hub = container.hub
+    val vm: SessionsViewModel = viewModel(key = "list:$chats:$archived") { SessionsViewModel(hub, chats, archived, container.settings) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -102,7 +103,7 @@ fun SessionsScreen(
     val view by vm.view.collectAsStateWithLifecycle()
     var options by remember { mutableStateOf(false) }
     val title = when {
-        archived -> "Archived"
+        archived || (chats == null && view.archived) -> "Archived"
         chats == null -> "All conversations"
         chats == true -> "Chats"
         else -> "Code"
@@ -117,15 +118,16 @@ fun SessionsScreen(
                         DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                             GroupLabel("Group by")
                             Lists.AllGroup.entries.forEach { g ->
-                                DropdownMenuItem(text = { Text(g.label) }, trailingIcon = { if (g == view.group) Text("✓") }, onClick = { vm.view.value = view.copy(group = g); options = false })
+                                DropdownMenuItem(text = { Text(g.label) }, trailingIcon = { if (g == view.group) Text("✓") }, onClick = { vm.setView(view.copy(group = g)); options = false })
                             }
                             HorizontalDivider(thickness = 1.dp, color = c.rule)
                             GroupLabel("Sort by")
                             SortBy.entries.forEach { s ->
-                                DropdownMenuItem(text = { Text(s.label) }, trailingIcon = { if (s == view.sort) Text("✓") }, onClick = { vm.view.value = view.copy(sort = s); options = false })
+                                DropdownMenuItem(text = { Text(s.label) }, trailingIcon = { if (s == view.sort) Text("✓") }, onClick = { vm.setView(view.copy(sort = s)); options = false })
                             }
                             HorizontalDivider(thickness = 1.dp, color = c.rule)
-                            DropdownMenuItem(text = { Text("Pinned only") }, trailingIcon = { if (view.pinnedOnly) Text("✓") }, onClick = { vm.view.value = view.copy(pinnedOnly = !view.pinnedOnly); options = false })
+                            DropdownMenuItem(text = { Text("Pinned only") }, trailingIcon = { if (view.pinnedOnly) Text("✓") }, onClick = { vm.setView(view.copy(pinnedOnly = !view.pinnedOnly)); options = false })
+                            DropdownMenuItem(text = { Text("Archived") }, trailingIcon = { if (view.archived) Text("✓") }, onClick = { vm.setView(view.copy(archived = !view.archived)); options = false })
                         }
                     }
                 }
@@ -138,10 +140,10 @@ fun SessionsScreen(
             OfflineBanner(connection)
             SearchField(query, onChange = { vm.query.value = it }, placeholder = when (chats) { null -> "Search conversations"; true -> "Search chats"; false -> "Search sessions" })
             // not the default view: say so, with the way back (web SessionList.tsx viewNote)
-            if (chats == null) Lists.viewNote(view.group, view.sort, view.pinnedOnly)?.let { note ->
+            if (chats == null) Lists.viewNote(view.group, view.sort, view.pinnedOnly, view.archived)?.let { note ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(note, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.view.value = SessionsViewModel.AllView() }) { Text("Reset") }
+                    TextButton(onClick = { vm.setView(SessionsViewModel.AllView()) }) { Text("Reset") }
                 }
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
@@ -151,7 +153,7 @@ fun SessionsScreen(
                             Text(
                                 when {
                                     query.isNotBlank() -> "Nothing matches."
-                                    archived -> "Nothing archived."
+                                    archived || (chats == null && view.archived) -> "Nothing archived."
                                     chats == null -> "Nothing here yet. Ask anything on Home to start."
                                     chats == true -> "No chats yet. Ask anything on Home to start one."
                                     else -> "No sessions yet. On Home, switch to Code and describe a task."
@@ -189,6 +191,10 @@ fun SessionsScreen(
                     }
                     if (!archived && query.isBlank() && chats != null) {
                         item(key = "archived") { ArchivedRow(onOpenArchive) }
+                    }
+                    // web SessionList.tsx "Show archived": turns the list's Archived option on
+                    if (chats == null && !view.archived && query.isBlank()) {
+                        item(key = "archived") { ArchivedRow { vm.setView(view.copy(archived = true)) } }
                     }
                     item(key = "foot") { Spacer(Modifier.size(24.dp)) }
                 }

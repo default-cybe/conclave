@@ -2,6 +2,7 @@ package dev.conclave.app.ui.sessions
 
 import androidx.lifecycle.viewModelScope
 import dev.conclave.app.data.HubRepository
+import dev.conclave.app.data.SettingsStore
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.logic.ListGroup
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -34,19 +36,29 @@ data class SessionsUi(
  * ([archived]): a search over titles, and over messages from three letters.
  */
 @OptIn(FlowPreview::class)
-class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private val archived: Boolean) : HubViewModel(hub) {
+class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private val archived: Boolean, private val settings: SettingsStore? = null) : HubViewModel(hub) {
     val query = MutableStateFlow("")
 
-    /** All conversations ([chats] null): its List options (web SessionList.tsx). shortcut: kept while the app runs, not saved; move to SettingsStore if asked. */
-    data class AllView(val group: Lists.AllGroup = Lists.AllGroup.DATE, val sort: SortBy = SortBy.ACTIVITY, val pinnedOnly: Boolean = false)
-    val view = MutableStateFlow(AllView())
+    /** All conversations ([chats] null): its List options (web SessionList.tsx), kept on this phone. */
+    data class AllView(val group: Lists.AllGroup = Lists.AllGroup.DATE, val sort: SortBy = SortBy.ACTIVITY, val pinnedOnly: Boolean = false, val archived: Boolean = false)
+    val view: StateFlow<AllView> = (settings?.state ?: MutableStateFlow(null))
+        .map { s -> s?.let { AllView(Lists.AllGroup.from(it.allGroup), it.allSort, it.allPinned, it.allArchived) } ?: AllView() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AllView())
+
+    fun setView(v: AllView) {
+        viewModelScope.launch { settings?.setAllView(v.group.wire, v.sort, v.pinnedOnly, v.archived) }
+    }
+
+    /** This list shows the archive: the Archived page, or All conversations with Archived on. */
+    private fun showsArchive() = archived || (chats == null && view.value.archived)
     val refreshing = MutableStateFlow(false)
     private val archive = MutableStateFlow<List<Session>>(emptyList())
     private val messageHits = MutableStateFlow<List<SearchHit>>(emptyList())
 
     val ui: StateFlow<SessionsUi> = combine(hub.sessions, archive, query, messageHits, view) { live, arch, q, hits, v ->
         val groups = if (chats == null) {
-            Lists.all(live, v.group, v.sort, v.pinnedOnly, q, hub.projects.value, hub.devices.value)
+            val tasks = hub.tasks.value.associate { it.id to it.title }
+            Lists.all(if (v.archived) arch else live, v.group, v.sort, v.pinnedOnly, q, hub.projects.value, hub.devices.value, tasks, archived = v.archived)
         } else {
             Lists.groups(if (archived) arch else live, chats, q, archived)
         }
@@ -55,7 +67,7 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
             groups = groups,
             total = groups.sumOf { it.sessions.size },
             // a hit belongs to this list when its session does (one the app does not hold yet counts for Code)
-            messageHits = if (q.trim().length >= 3 && !archived) hits.filter { h -> chats == null || (mine[h.sessionId]?.let { it.isChat == chats } ?: !chats) } else emptyList(),
+            messageHits = if (q.trim().length >= 3 && !archived && !(chats == null && v.archived)) hits.filter { h -> chats == null || (mine[h.sessionId]?.let { it.isChat == chats } ?: !chats) } else emptyList(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionsUi())
 
@@ -75,17 +87,19 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
                 }
             }
         }
-        if (archived) {
-            viewModelScope.launch { loadArchive() }
+        if (archived) viewModelScope.launch { loadArchive() }
+        // All conversations reads the archive when Archived is turned on
+        if (chats == null) viewModelScope.launch { view.map { it.archived }.distinctUntilChanged().collect { if (it) loadArchive() } }
+        if (archived || chats == null) {
             viewModelScope.launch {
-                hub.events.collect { e -> if (e is EngineEvent.SessionUpdated || e is EngineEvent.SessionDeleted) loadArchive() }
+                hub.events.collect { e -> if (showsArchive() && (e is EngineEvent.SessionUpdated || e is EngineEvent.SessionDeleted)) loadArchive() }
             }
         }
     }
 
     private suspend fun loadArchive() {
         try {
-            archive.value = hub.api { it.listSessions(archived = true, limit = 200, kind = if (chats == true) SessionKind.CHAT else SessionKind.AGENT) }
+            archive.value = hub.api { it.listSessions(archived = true, limit = 200, kind = when (chats) { true -> SessionKind.CHAT; false -> SessionKind.AGENT; null -> null }) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -98,7 +112,7 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
             refreshing.value = true
             try {
                 hub.refreshAll()
-                if (archived) loadArchive()
+                if (showsArchive()) loadArchive()
             } finally {
                 refreshing.value = false
             }
@@ -108,7 +122,7 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
     fun archive(s: Session, archive: Boolean = true) = action(if (archive) "Archived." else "Restored.") {
         val updated = hub.api { it.updateSession(s.id, SessionPatch(archived = archive)) }
         hub.putSession(updated)
-        if (archived) loadArchive()
+        if (showsArchive()) loadArchive()
     }
 
     fun togglePin(s: Session) = action {
@@ -119,7 +133,7 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
         if (title.isBlank()) return@action
         val updated = hub.api { it.updateSession(s.id, SessionPatch(title = title.trim())) }
         if (!updated.archived) hub.putSession(updated)
-        if (archived) loadArchive()
+        if (showsArchive()) loadArchive()
     }
 
     fun delete(s: Session) = action("Deleted.") {

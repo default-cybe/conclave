@@ -67,4 +67,22 @@ class PanelRemainderTest {
         assertNull(Lists.viewNote(Lists.AllGroup.DATE, SortBy.ACTIVITY, false))
         assertEquals("All sessions, by project, name, pinned only.", Lists.viewNote(Lists.AllGroup.PROJECT, SortBy.NAME, true))
     }
+
+    @Test
+    fun allConversationsArchived() {
+        val list = listOf(s("live", at(22, 9)), s("gone", at(22, 8)).copy(archived = true))
+        assertEquals(listOf("gone"), Lists.all(list, Lists.AllGroup.DATE, archived = true, now = now, zone = ZoneOffset.UTC).flatMap { g -> g.sessions.map { it.id } })
+        assertEquals(listOf("live"), Lists.all(list, Lists.AllGroup.DATE, now = now, zone = ZoneOffset.UTC).flatMap { g -> g.sessions.map { it.id } })
+        assertEquals("Archived sessions.", Lists.viewNote(Lists.AllGroup.DATE, SortBy.ACTIVITY, false, archived = true))
+    }
+
+    @Test
+    fun logsWords() {
+        assertEquals("conclave-logs-2026-12-15.zip", LogsWords.fileName("attachment; filename=\"conclave-logs-2026-12-15.zip\""))
+        assertEquals("conclave-logs.zip", LogsWords.fileName("attachment; filename=\"../..\""))
+        assertEquals("conclave-logs.zip", LogsWords.fileName(null))
+        assertEquals("No files yet", LogsWords.files(LogsStatus()))
+        assertEquals("2 files, 4.0 KB, 2026-12-14 to 2026-12-15", LogsWords.files(LogsStatus(files = 2, bytes = 4096, oldest = "2026-12-14", newest = "2026-12-15")))
+        assertEquals("3h 5m", LogsWords.durationShort(185 * 60_000L))
+    }
 }

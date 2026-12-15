@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -167,7 +168,8 @@ fun HomeScreen(
         StartModes.at.collect { t ->
             if (t != null && StartModes.at.compareAndSet(t, null)) {
                 val now = chat.code.value
-                chat.setCode(if (t.repo != null) now.copy(repo = t.repo, base = null) else now.copy(repo = null, base = null, device = t.device, cwd = t.cwd, cwdDevice = t.device))
+                // a hunt never starts in a GitHub repository: its groups are folders (setCode drops a repo too)
+                chat.setCode(if (t.repo != null && StartModes.mode.value != StartMode.SECURITY) now.copy(repo = t.repo, base = null) else now.copy(repo = null, base = null, device = t.device, cwd = t.cwd, cwdDevice = t.device))
             }
         }
     }
@@ -195,11 +197,13 @@ fun HomeScreen(
     val coding = mode.inFolders
     val hunt = mode == StartMode.SECURITY
     val assisting = mode == StartMode.ASSISTANT
+    // before the effects run, so a group's "+" lands in the right picks
+    SideEffect { chat.setHunting(hunt) }
 
     // the models of providers that are off (a harness) are not carried over from the last session
     val off = remember(groups) { groups.filter { !it.enabled }.map { it.provider }.toSet() }
     // the last Code session, read once the sessions are in, so where Code starts does not move while you look
-    val lastCode = remember(sessions.isNotEmpty()) { Start.lastOwn(sessions, StartMode.CODE) }
+    val lastCode = remember(sessions.isNotEmpty(), hunt) { Start.lastOwn(sessions, if (hunt) StartMode.SECURITY else StartMode.CODE) }
     val defaultModel = info?.defaultModel?.ifBlank { null }
     fun setupOf(d: CodeDefaults): Start.Setup =
         Start.code(Start.CodeInput(d.agent, d.model, d.device, d.cwd, lastCode, agents, defaultModel, devices, off, hubDefault, d.cwdDevice, security = hunt))
@@ -376,7 +380,7 @@ fun HomeScreen(
                             )
                         },
                         plus = { dismiss ->
-                            CodePlus(code, setup, onChange = chat::setCode, onWhere = { gh ->
+                            CodePlus(code, setup, noRepo = hunt, onChange = chat::setCode, onWhere = { gh ->
                                 whereGithub = gh
                                 where = true
                             }, dismiss = dismiss)
@@ -445,7 +449,8 @@ fun HomeScreen(
                 held = false
             },
             done = if (held) "Start" else "Done",
-            github = true,
+            // a folder only: a hunt starts in no GitHub repository (web SessionStart noRepo)
+            github = !hunt,
             startGithub = whereGithub,
             issue = issue,
             onIssue = { p ->

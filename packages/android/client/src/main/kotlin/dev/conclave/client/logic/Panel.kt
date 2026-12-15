@@ -186,7 +186,8 @@ object Lists {
      * sessions together. Recent groups by state (Waiting on you, Running,
      * Waiting for reset), then Pinned, Today, This week, Earlier; Project and
      * Device as the side panel; Agent and Task by name. [pinnedOnly] keeps
-     * pinned ones. Imported chats not continued yet go last.
+     * pinned ones. Imported chats not continued yet go last. [archived]: the
+     * archive instead, with no state or Pinned groups.
      */
     fun all(
         sessions: List<Session>,
@@ -199,11 +200,12 @@ object Lists {
         taskTitles: Map<String, String> = emptyMap(),
         now: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
+        archived: Boolean = false,
     ): List<ListGroup> {
         val needle = query.trim().lowercase()
         val byDevice = devices.associateBy { it.id }
         val list = sessions
-            .filter { !it.isIncognito && !Delegated.underParent(it) && (!it.archived || Imported.inImported(it)) && (!pinnedOnly || it.pinned) && Home.workflowRunOf(it) == null }
+            .filter { !it.isIncognito && !Delegated.underParent(it) && (if (archived) it.archived && !Imported.inImported(it) else !it.archived || Imported.inImported(it)) && (!pinnedOnly || it.pinned) && Home.workflowRunOf(it) == null }
             .filter { s -> needle.isEmpty() || listOf(s.title, s.agent, byDevice[s.device]?.name.orEmpty()).any { it.lowercase().contains(needle) } }
             .sortedWith(sort.order)
         val imported = list.filter { Imported.inImported(it) }.sortedByDescending { Imported.date(it) }
@@ -221,6 +223,9 @@ object Lists {
                 val today = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
                 for (s in rest) {
                     when {
+                        archived && sort.stamp(s) >= today -> push("today", "Today", s)
+                        archived && sort.stamp(s) >= today - 6 * 86_400_000L -> push("week", "This week", s)
+                        archived -> push("earlier", "Earlier", s)
                         s.status == SessionStatus.WAITING_APPROVAL || s.status == SessionStatus.WAITING_INPUT -> push("waiting", "Waiting on you", s)
                         s.status == SessionStatus.RUNNING -> push("running", "Running", s)
                         s.status == SessionStatus.WAITING_RESET -> push("reset", "Waiting for reset", s)
@@ -248,9 +253,9 @@ object Lists {
     private val LAST = setOf(Drawer.NO_PROJECT, Drawer.CHATS)
 
     /** The note over a list not in its default view: "All sessions, by project, name, pinned only." Null in the default view. */
-    fun viewNote(group: AllGroup, sort: SortBy, pinnedOnly: Boolean): String? {
-        if (group == AllGroup.DATE && sort == SortBy.ACTIVITY && !pinnedOnly) return null
-        return "All sessions" + (if (group != AllGroup.DATE) ", by ${group.word}" else "") + (if (sort != SortBy.ACTIVITY) ", ${sort.label.lowercase()}" else "") + (if (pinnedOnly) ", pinned only" else "") + "."
+    fun viewNote(group: AllGroup, sort: SortBy, pinnedOnly: Boolean, archived: Boolean = false): String? {
+        if (group == AllGroup.DATE && sort == SortBy.ACTIVITY && !pinnedOnly && !archived) return null
+        return (if (archived) "Archived sessions" else "All sessions") + (if (group != AllGroup.DATE) ", by ${group.word}" else "") + (if (sort != SortBy.ACTIVITY) ", ${sort.label.lowercase()}" else "") + (if (pinnedOnly) ", pinned only" else "") + "."
     }
 
     /**
