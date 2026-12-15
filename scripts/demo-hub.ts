@@ -1141,6 +1141,41 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
   for (const model of ['cliproxy/sam-gem/gemini-3.1-pro', 'cliproxy/sam-kimi/kimi-k3']) {
     engine.repos.sessions.insert({ ...hubSession, id: `ses_demo_${randomBytes(6).toString('hex')}`, title: `Check the tests on ${model.split('/').pop()}`, agent: 'coder', model, parentId: hubSession.id, tags: ['subagent'], pinned: false, archived: false, chat: undefined, meta: { subagent: true } });
   }
+  // a Security mode hunt (#482): a finding notice as the security-hunt workflow posts it, for the apps' finding card
+  const hunt = `ses_demo_${randomBytes(6).toString('hex')}`;
+  engine.repos.sessions.insert({ ...engine.getSession(fix.id)!, id: hunt, title: 'Security hunt on fernway-web', tags: [], pinned: false, archived: false, chat: undefined, meta: undefined });
+  engine.addMessage(hunt, { role: 'user', kind: 'normal', content: [{ type: 'text', text: 'Run security-hunt on fernway-web, source lane.' }] });
+  engine.addMessage(hunt, {
+    role: 'assistant',
+    kind: 'notice',
+    content: [{ type: 'text', text: 'Finding 1 confirmed: Login sends users to any site' }],
+    meta: {
+      type: 'finding',
+      n: 1,
+      title: 'Login sends users to any site',
+      state: 'confirmed',
+      where: 'src/auth/redirect.ts:4',
+      summary: 'afterLogin returned next as given, so ?next=//evil.example left the site.',
+      oracle: {
+        model: 'zai/glm-5.3',
+        on: 'sec-lab-fernway',
+        runs: [
+          { label: 'Run 1 of 3', detail: '?next=//evil.example, 302 to evil.example', pass: true },
+          { label: 'Run 2 of 3', detail: 'fresh session, same result', pass: true },
+          { label: 'Own path', detail: '?next=/billing, 302 to /billing', pass: true },
+        ],
+        evidence: 'GET /login?next=//evil.example HTTP/1.1\n\nHTTP/1.1 302 Found\nLocation: //evil.example',
+      },
+      refuter: {
+        model: 'openai/gpt-5.5',
+        votes: [
+          { lens: 'Reachability', vote: 'holds', reason: 'Anyone can send a login link.' },
+          { lens: 'Downstream check', vote: 'holds', reason: 'No later filter on Location.' },
+        ],
+        assumptions: [{ text: 'The live app runs this build.', tested: false, how: 'Needs the live host.' }],
+      },
+    },
+  });
 
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));
@@ -1211,7 +1246,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     process.exit(0);
   }
 
-  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
+  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
   if (opts.info) writeFileSync(opts.info, JSON.stringify(info, null, 2) + '\n');
 
   const web = running.conclave.webDir ? `${hub}/#token=${token}` : 'not built (bun run --filter @conclave/web build, then start this again)';

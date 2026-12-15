@@ -690,7 +690,7 @@ final class ScreenshotTests: XCTestCase {
     /// Subscriptions, scrolled to the owner's setup: mode, models, version with Update.
     @MainActor func testSubscriptionsSetupLight() throws {
         try page("subscriptionssetup", "light", ["-openPage", "subscriptions"]) { app in
-            let up = app.buttons["Update to 6.9.4"]
+            let up = app.buttons["Update to v6.9.4"]
             for _ in 0..<6 where !(up.exists && up.isHittable) { app.swipeUp() }
             return up
         }
@@ -723,8 +723,97 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testReflectLight() throws { try page("reflect", "light", ["-openPage", "reflect"]) { Self.text($0, "no, use pnpm here") } }
     @MainActor func testRemoteLight() throws { try page("remote", "light", ["-openPage", "remote"]) { Self.text($0, "Wi-Fi 192.168.1.20") } }
     @MainActor func testPeopleLight() throws { try page("people", "light", ["-openPage", "people"]) { Self.text($0, "Sam Lee") } }
-    @MainActor func testAccountsLight() throws { try page("accounts", "light", ["-openPage", "accounts"]) { Self.text($0, "At its limit") } }
-    @MainActor func testAccountsDark() throws { try page("accounts", "dark", ["-openPage", "accounts"]) { Self.text($0, "Window starter") } }
+    /// Settings, then Accounts: the owner's Check now, a saved reset's Use and the window starter.
+    @MainActor func testAccountsLight() throws { try accounts("light") }
+    @MainActor func testAccountsDark() throws { try accounts("dark") }
+    @MainActor private func accounts(_ appearance: String) throws {
+        try page("accounts", appearance, ["-openPage", "settings"]) { app in
+            Self.openAccounts(app)
+            XCTAssertTrue(app.buttons["accounts-check"].waitForExistence(timeout: 12), "Check now")
+            XCTAssertTrue(app.staticTexts["Window starter"].waitForExistence(timeout: 5), "the owner's window starter")
+            return Self.text(app, "At its limit")
+        }
+    }
+    /// A member's Accounts: their plans without Check now, the window starter or "Use when a model refuses",
+    /// which the hub refuses for them (routes-accounts.ts).
+    @MainActor func testAccountsMemberLight() throws {
+        try page("accountsmember", "light", ["-openPage", "settings", "-member"]) { app in
+            Self.openAccounts(app)
+            // the plan repeats in each per model order, so its menu button does too
+            let actions = app.buttons["personal actions"].firstMatch
+            XCTAssertTrue(actions.waitForExistence(timeout: 12), "the plan's actions")
+            XCTAssertFalse(app.buttons["accounts-check"].exists, "Check now is the owner's")
+            // the exact title: work's short name help mentions "Window starter" too
+            XCTAssertFalse(app.staticTexts["Window starter"].exists, "the starter is the owner's")
+            actions.tap()
+            let rename = app.buttons["Rename"]
+            XCTAssertTrue(rename.waitForExistence(timeout: 5), "the menu")
+            XCTAssertFalse(app.buttons["Use when a model refuses"].exists, "the refusal switch is the owner's")
+            return rename
+        }
+    }
+    /// A failed saved reset keeps its error, not "saved reset used".
+    @MainActor func testAccountsResetFailLight() throws {
+        try page("accountsresetfail", "light", ["-openPage", "accounts", "-resetFails"]) { app in
+            let use = app.buttons["Use…"]
+            if use.waitForExistence(timeout: 12) {
+                for _ in 0..<6 where !use.isHittable { app.swipeUp() }
+                use.tap()
+            }
+            let ok = app.buttons["Use reset"]
+            if ok.waitForExistence(timeout: 5) { ok.tap() }
+            return Self.text(app, "No saved reset left on this plan.")
+        }
+    }
+    /// Check now finds work's sign-in broken: the plan row says so, not only the counts.
+    @MainActor func testAccountsCheckLight() throws {
+        try page("accountscheck", "light", ["-openPage", "accounts"]) { app in
+            let check = app.buttons["accounts-check"]
+            if check.waitForExistence(timeout: 12) { sleep(1); check.tap() }
+            return app.staticTexts["Not working"]
+        }
+    }
+    /// Sign in and API keys stay on Accounts: stacked on an iPad, a sheet over the page on a phone.
+    @MainActor func testAccountsLinksLight() throws {
+        try page("accountslinks", "light", ["-openPage", "accounts"]) { app in
+            if prefix == "ipad" {
+                let custom = app.buttons["add-custom-provider"]
+                for _ in 0..<12 where !(custom.exists && custom.isHittable) { app.swipeUp() }
+                return custom
+            }
+            let link = app.buttons["accounts-subscriptions"]
+            if link.waitForExistence(timeout: 12) { link.tap() }
+            let title = app.staticTexts["Subscriptions"]
+            XCTAssertTrue(title.waitForExistence(timeout: 8), "the sheet")
+            title.swipeDown(velocity: .fast)
+            XCTAssertTrue(app.buttons["accounts-check"].waitForExistence(timeout: 8), "back on Accounts")
+            return link
+        }
+    }
+    /// A key's Change form open: the other keys cannot move or go, so Save never lands on the wrong key.
+    @MainActor func testProviderKeyEditLight() throws {
+        try page("providerkeyedit", "light", ["-openPage", "providers"]) { app in
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Anthropic'")).firstMatch
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let first = app.buttons["Key 1 actions"]
+            XCTAssertTrue(first.waitForExistence(timeout: 8), "the keys")
+            first.tap()
+            let change = app.buttons["Change"]
+            if change.waitForExistence(timeout: 5) { change.tap() }
+            let second = app.buttons["Key 2 actions"]
+            XCTAssertTrue(app.secureTextFields["Anthropic API key"].waitForExistence(timeout: 5), "the form")
+            XCTAssertFalse(second.isEnabled, "key 2 locked while key 1's form is open")
+            return second
+        }
+    }
+
+    /// Settings' Accounts row, as a person gets there.
+    @MainActor private static func openAccounts(_ app: XCUIApplication) {
+        let row = app.buttons["settings-accounts"]
+        guard row.waitForExistence(timeout: 12) else { return }
+        for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+        row.tap()
+    }
     /// Plan order scrolled to Per model and Add an order for a model; the key's budget line above.
     @MainActor func testBudgetsLight() throws {
         try page("budgets", "light", ["-openPage", "accounts"]) { app in

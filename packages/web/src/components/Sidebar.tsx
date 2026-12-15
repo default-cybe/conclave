@@ -42,7 +42,7 @@ import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SI
 import { SharedChatsGroup } from '@/features/chat/shared';
 import { isDelegated } from '@conclave/core/session/delegated';
 import { moveToMainList, MOVE_TO_MAIN } from '@/features/chat/delegated';
-import { setRailOpen, useChatUi } from '@/features/conversation/state';
+import { setRailOpen, setSideFilter, useChatUi } from '@/features/conversation/state';
 import { openNew, ModeSwitch, useCurrentMode } from '@/features/home/ModeSwitch';
 import { listedMode, useModeOn } from '@/features/home/modes';
 import { SideFiles } from '@/features/canvas/files';
@@ -264,6 +264,8 @@ function MoreRow({ path }: { path: string }) {
   const items: MenuItem[] = [
     ...pages.map(row),
     { separator: true, label: '' },
+    // the iPad's More: filter the sidebar's list in place
+    { label: 'Filter this list', onSelect: () => setSideFilter('') },
     { label: 'All conversations', hint: 'G S', checked: path === '/sessions' || undefined, onSelect: () => navigate('/sessions') },
     { separator: true, label: '' },
     { label: 'Advanced', hint: <ChevronDown size={14} className={cn('transition-transform', advanced && 'rotate-180')} aria-hidden />, expanded: advanced, keep: true, onSelect: () => setFold(!advanced) },
@@ -313,25 +315,38 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
   const path = loc.split('?')[0];
   // a subagent's request waits on you in the conversation it shows in (lib/asks.ts)
   const waiting = useMemo(() => new Set([...Object.values(approvals), ...Object.values(questions)].flatMap((x) => [x.sessionId, askHome(x)])), [approvals, questions]);
-  const groups = useMemo(() => sideGroups({ sessions: Object.values(sessions), mode, by, sort, show, ctx: { projects, devices }, waiting, now }), [sessions, mode, by, sort, show, projects, devices, waiting, now]);
-  const delegated = useMemo(() => delegatedRows({ sessions: Object.values(sessions), ctx: { projects, devices }, waiting, show }), [sessions, projects, devices, waiting, show]);
+  const filter = useChatUi((s) => s.sideFilter);
+  const query = filter?.trim() ?? '';
+  const groups = useMemo(() => sideGroups({ sessions: Object.values(sessions), mode, by, sort, show, ctx: { projects, devices }, waiting, now, query }), [sessions, mode, by, sort, show, projects, devices, waiting, now, query]);
+  const delegated = useMemo(() => delegatedRows({ sessions: Object.values(sessions), ctx: { projects, devices }, waiting, show, query }), [sessions, projects, devices, waiting, show, query]);
   const actions = useRowActions();
   const code = inFolders(mode);
   const sorting = mode !== 'assistant';
-  const empty = sorting && show !== 'all' ? SIDE_SHOW_EMPTY[show] : mode === 'chat' ? 'No chats.' : mode === 'assistant' ? 'No assistant conversations.' : mode === 'security' ? 'No hunts. They are listed by project.' : 'No sessions. They are listed by project.';
+  const empty = query ? `Nothing matches "${query}".` : sorting && show !== 'all' ? SIDE_SHOW_EMPTY[show] : mode === 'chat' ? 'No chats.' : mode === 'assistant' ? 'No assistant conversations.' : mode === 'security' ? 'No hunts. They are listed by project.' : 'No sessions. They are listed by project.';
 
   return (
     <section aria-label={sideListWord(mode)}>
       {/* the control is the list's heading row; the list's name stays for screen readers */}
-      <h2 className={cn(sorting ? 'sr-only' : 'm-0 flex min-w-0 items-center truncate pl-2.5 font-medium text-fg-3', !sorting && (phone ? 'h-11 text-[13px]' : 'h-7 text-[12px]'))}>{sideListWord(mode)}</h2>
+      <div className="flex items-center">
+        <h2 className={cn(sorting ? 'sr-only' : 'm-0 flex min-w-0 flex-1 items-center truncate pl-2.5 font-medium text-fg-3', !sorting && (phone ? 'h-11 text-[13px]' : 'h-7 text-[12px]'))}>{sideListWord(mode)}</h2>
+        {/* the phone's drawer has no More, and the Assistant no Sort and group: Filter sits beside its heading */}
+        {!sorting && phone && filter === undefined && (
+          <button type="button" onClick={() => setSideFilter('')} className="flex h-11 shrink-0 items-center gap-1.5 px-2.5 text-[13px] text-fg-3 hov:text-fg">
+            <Search className="size-3.5" strokeWidth={2} aria-hidden />
+            Filter
+          </button>
+        )}
+      </div>
+      {filter !== undefined && <SideFilter value={filter} phone={phone} />}
       {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} />}
-      {groups.length === 0 && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
+      {groups.length === 0 && !(query && delegated.length) && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
       {groups.map((g) => (
-        <Group key={g.key} g={g} folded={folded.includes(`${mode}:${g.key}`)} foldKey={`${mode}:${g.key}`} path={path} phone={phone} onPick={onPick} actions={actions} titled={g.key !== 'home' && (code || groups.length > 1 || g.key !== 'today')} newIn={mode === 'security' ? 'security' : 'code'} />
+        // a filter opens folded groups, so a match is never hidden
+        <Group key={g.key} g={g} folded={!query && folded.includes(`${mode}:${g.key}`)} foldKey={`${mode}:${g.key}`} path={path} phone={phone} onPick={onPick} actions={actions} titled={g.key !== 'home' && (code || groups.length > 1 || g.key !== 'today')} newIn={mode === 'security' ? 'security' : 'code'} />
       ))}
-      {delegated.length > 0 && <DelegatedGroup rows={delegated} folded={folded.includes(DELEGATED_KEY)} path={path} phone={phone} onPick={onPick} actions={actions} />}
+      {delegated.length > 0 && <DelegatedGroup rows={delegated} folded={!query && folded.includes(DELEGATED_KEY)} path={path} phone={phone} onPick={onPick} actions={actions} />}
       {/* chats someone else owns, and invites to accept (SHARED-WITH-MEMBERS.md 6) */}
-      {mode === 'chat' && <SharedChatsGroup phone={phone} onPick={onPick} />}
+      {mode === 'chat' && !query && <SharedChatsGroup phone={phone} onPick={onPick} />}
       <Link
         href="/sessions"
         onClick={onPick}
@@ -341,6 +356,34 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
       </Link>
       {actions.dialogs}
     </section>
+  );
+}
+
+/** Filter this list (the iPad's sidebar field): the words narrow the list as you type; Done or Escape closes it. */
+function SideFilter({ value, phone }: { value: string; phone?: boolean }) {
+  return (
+    <div className={cn('mb-1 flex items-center gap-2.5 rounded-[8px] bg-side-active px-2.5', phone ? 'h-11' : 'h-8')}>
+      <Search className="size-4 shrink-0 text-fg-3" strokeWidth={1.75} aria-hidden />
+      <input
+        autoFocus
+        value={value}
+        aria-label="Filter this list"
+        placeholder="Search chats"
+        enterKeyHint="search"
+        onChange={(e) => setSideFilter(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setSideFilter(undefined);
+          }
+        }}
+        className={cn('min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none', phone ? 'text-[16px]' : 'text-[13.5px]')}
+      />
+      <button type="button" onClick={() => setSideFilter(undefined)} className={cn('shrink-0 text-fg-3 hov:text-fg', phone ? 'text-[14px]' : 'text-[12.5px]')}>
+        Done
+      </button>
+    </div>
   );
 }
 
@@ -360,6 +403,9 @@ function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: Side
     { separator: true, label: '' },
     { group: true, label: 'Show' },
     ...(['all', 'unread', 'active', 'pinned'] as SideShow[]).map((f) => ({ label: SIDE_SHOW_WORDS[f], checked: show === f, onSelect: () => set(chat ? { sideShowChat: f } : { sideShow: f }) })),
+    // the phone's drawer has no More menu: the filter is here too
+    { separator: true, label: '' },
+    { label: 'Filter this list', onSelect: () => setSideFilter('') },
   ];
   const size = phone ? 'text-[13px]' : 'text-[12px]';
   return (

@@ -1,9 +1,11 @@
 import ConclaveKit
 import SwiftUI
 
-/// Plans and spend (Android UsageScreen, web Usage): the range, what plans saved this month, each
-/// plan's limit windows with a bar and the reset, then totals, the 14-day recap, cost per day, by model,
-/// account, source and purpose, and the automatic switches in the range.
+/// Plans and spend (Android UsageScreen, web Usage): the range (Today, 7, 30, 90 days), what plans saved
+/// this month, the vendors no plan can serve now and where their calls go, each plan's limit windows with
+/// a bar and the reset, then totals with the change on the range before, the 14-day recap, value or
+/// requests per hour or day as a chart or a table, by model, account, source, purpose and device, by
+/// chat, the automatic switches in the range and the recent requests.
 struct UsageView: View {
     let hub: HubModel
     var open: (String) -> Void = { _ in }
@@ -14,6 +16,15 @@ struct UsageView: View {
     @State private var limits: [LimitState]?
     /// The newest calls (GET /api/usage/recent), for the Recap whatever the range.
     @State private var recent: [UsageRecord]?
+    /// The same length just before the range, for the change on the tiles.
+    @State private var prev: UsageSummary?
+    @State private var accounts: AccountsStatus?
+    /// The first model of an on Usage fallback list: where a blocked vendor's calls go.
+    @State private var fallback: String?
+    @State private var chats: UsageByChat?
+    @State private var requests = false
+    @State private var table = false
+    @State private var showRecent = false
     @State private var error: String?
     @State private var reading = false
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -39,6 +50,9 @@ struct UsageView: View {
                 if let limits, !limits.isEmpty {
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
                         let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
+                        ForEach(accounts?.blockedLines(fallback: fallback, now: now) ?? [], id: \.self) { l in
+                            Text(l).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true)
+                        }
                         CardSection(title: "Limits") {
                             ForEach(UsageWords.sorted(limits)) { PlanBlock(limit: $0, now: now) }
                         }
@@ -57,10 +71,11 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 8) {
             Heading(text: "Totals")
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(UsageWords.tiles(s), id: \.label) { t in
+                ForEach(UsageWords.tiles(s, prev: prev), id: \.label) { t in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(t.label).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
                         Text(t.value).font(.sans(18, .semibold)).monospacedDigit().foregroundStyle(Tone.fg).lineLimit(1).minimumScaleFactor(0.7)
+                        if let d = t.delta { Text(d).font(.sans(11.5)).foregroundStyle(Tone.fg3).lineLimit(2) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -73,9 +88,17 @@ struct UsageView: View {
             let recap = UsageBreakdown.recap(recent, now: Date())
             if !recap.providers.isEmpty { RecapSection(recap: recap, wide: !Metrics(sizeClass).compact) }
         }
+        let slots = UsageBreakdown.slots(s, range: range, from: s.from, to: s.to)
+        let unit = range == .today && s.byHour != nil ? "hour" : "day"
         VStack(alignment: .leading, spacing: 8) {
-            Heading(text: "Cost per day")
-            CostChart(days: s.byDay)
+            HStack(spacing: 10) {
+                Heading(text: requests ? "Requests per \(unit)" : "Value per \(unit)")
+                Spacer(minLength: 8)
+                Segmented(options: [(false, "Value $"), (true, "Requests")], selection: $requests, id: "usage-metric").frame(maxWidth: 220)
+                Button(table ? "Chart" : "Table") { table.toggle() }.buttonStyle(CVButton(look: .quiet, height: 30, size: 12.5))
+                    .accessibilityIdentifier("usage-table")
+            }
+            if table { SlotTable(slots: slots, unit: unit) } else { CostChart(slots: slots, requests: requests) }
         }
         if !s.byModel.isEmpty {
             let models = Array(s.byModel.sorted { $0.costUsd > $1.costUsd }.prefix(12))
@@ -122,6 +145,28 @@ struct UsageView: View {
                 }
             }
         }
+        let devices = UsageBreakdown.rows(s.byDevice ?? [])
+        if !devices.isEmpty {
+            CardSection(title: "By device") {
+                ForEach(devices, id: \.key) { b in
+                    ShareRow(name: b.key.isEmpty ? "Unknown device" : hub.devices.first { $0.id == b.key }?.name ?? b.key, help: nil, bucket: b, top: Self.top(devices))
+                }
+            }
+        }
+        if let chats, !chats.chats.isEmpty {
+            CardSection(title: "By chat") {
+                ForEach(chats.chats.prefix(10)) { c in
+                    let share = chats.totalTokens > 0 ? Double(c.tokens) / Double(chats.totalTokens) : 0
+                    Button { if let id = c.sessionId { open(id) } } label: {
+                        CardRow(label: c.title.isEmpty ? "Untitled" : c.title,
+                                detail: "\(UsageWords.tokens(c.tokens)) tokens, \(UsageWords.percent(share)), \(c.calls) calls, \(UsageWords.usd(c.costUsd)) billed") {
+                            if c.sessionId != nil { Image(systemName: "chevron.right").font(.sans(12)).foregroundStyle(Tone.fg4) }
+                        }
+                    }
+                    .buttonStyle(.plain).disabled(c.sessionId == nil)
+                }
+            }
+        }
         let switches = UsageBreakdown.autoSwitches(hub.sessions, from: s.from, to: max(s.to, Int64(Date().timeIntervalSince1970 * 1000)))
         if !switches.isEmpty {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -136,6 +181,23 @@ struct UsageView: View {
                 }
             }
         }
+        if let recent, !recent.isEmpty {
+            CardSection(title: "Recent requests") {
+                Button(showRecent ? "Hide" : "Show recent requests") { showRecent.toggle() }
+                    .buttonStyle(CVButton(look: .quiet, height: 32)).padding(.horizontal, 8).accessibilityIdentifier("usage-recent-toggle")
+                if showRecent {
+                    ForEach(recent.prefix(25), id: \.self) { r in
+                        Button { if let id = r.sessionId { open(id) } } label: {
+                            CardRow(label: ModelRefs.displayName(r.model.isEmpty ? r.provider : r.model),
+                                    detail: "\(Date(timeIntervalSince1970: Double(r.ts) / 1000).formatted(date: .omitted, time: .shortened)), \(UsageBreakdown.source(r.source).name), worth \(UsageWords.usd(ApiValue.worth(r.costUsd, r.apiValueUsd)))") {
+                                Text(UsageWords.usd(r.costUsd)).font(.sans(13)).monospacedDigit().foregroundStyle(Tone.fg)
+                            }
+                        }
+                        .buttonStyle(.plain).disabled(r.sessionId == nil)
+                    }
+                }
+            }
+        }
     }
 
     /// The biggest row's worth, the full width of a share bar.
@@ -145,18 +207,29 @@ struct UsageView: View {
 
     private func load() async {
         let client = hub.client
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let from = now - Int64(range.days) * 86_400_000
+        let b = range.bounds(now: Date())
+        let now = b.to
         let monthStart = Int64((Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()).timeIntervalSince1970 * 1000)
         // the sign of JavaScript's getTimezoneOffset
         let tz = -TimeZone.current.secondsFromGMT() / 60
-        async let s = attempt { try await client.usage(from: from, to: now, tzOffset: tz) }
+        async let s = attempt { try await client.usage(from: b.from, to: now, tzOffset: tz) }
+        async let p = attempt { try await client.usage(from: b.prevFrom, to: b.prevTo, tzOffset: tz) }
         async let m = attempt { try await client.usage(from: monthStart, to: now, tzOffset: tz) }
         async let l = attempt { try await client.limits() }
         async let r = attempt { try await client.usageRecent() }
+        async let a = attempt { try await client.accounts() }
+        async let c = attempt { try await client.hubConfig() }
+        async let ch = attempt { try await client.usageByChat(from: b.from, to: now) }
         let (rs, rm, rl) = await (s, m, l)
-        // the recap is extra: a hub without the feed just leaves it out
+        // the rest is extra: a hub without one just leaves it out
         if case .success(let v) = await r { recent = v }
+        if case .success(let v) = await p { prev = v }
+        if case .success(let v) = await a { accounts = v }
+        if case .success(let v) = await ch { chats = v }
+        if case .success(let v) = await c {
+            let lf = v["models"]?["limitFallback"]
+            fallback = lf?["enabled"]?.bool == true ? lf?["models"]?.arrayStrings?.first { $0.contains("/") } : nil
+        }
         // a failed read keeps the last value and says why; the others still show
         var failed: String?
         switch rs { case .success(let v): summary = v; case .failure(let e): failed = failed ?? e.localizedDescription }
@@ -388,30 +461,34 @@ private struct FlowLegend: View {
     }
 }
 
-/// Cost per day as bars, the max and average above, the first and last day under.
+/// Value (paid plus plan at API prices) or requests per slot as bars, the first and last slot under.
 private struct CostChart: View {
-    let days: [UsageBucket]
+    let slots: [UsageBreakdown.Slot]
+    let requests: Bool
+
+    private func value(_ b: UsageBucket) -> Double { requests ? Double(b.calls) : ApiValue.worth(b.costUsd, b.apiValueUsd) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(UsageWords.chartLine(days)).font(.sans(12.5)).monospacedDigit().foregroundStyle(Tone.fg3)
-            if let first = days.first, let last = days.last {
-                let top = max(days.map(\.costUsd).max() ?? 0, 0.000_001)
+            let total = slots.reduce(0) { $0 + value($1.bucket) }
+            Text(requests ? "\(Int64(total)) requests in total" : "\(UsageWords.usd(total)) in total, plans at API prices").font(.sans(12.5)).monospacedDigit().foregroundStyle(Tone.fg3)
+            if let first = slots.first, let last = slots.last, total > 0 {
+                let top = max(slots.map { value($0.bucket) }.max() ?? 0, 0.000_001)
                 HStack(alignment: .bottom, spacing: 2) {
-                    ForEach(Array(days.enumerated()), id: \.offset) { _, d in
+                    ForEach(Array(slots.enumerated()), id: \.offset) { _, d in
                         UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
-                            .fill(Tone.fg3)
+                            .fill(d.future ? Tone.rule : Tone.fg3)
                             .frame(maxWidth: .infinity)
-                            .frame(height: max(0, 120 * d.costUsd / top))
+                            .frame(height: max(0, 120 * value(d.bucket) / top))
                     }
                 }
                 .frame(height: 120, alignment: .bottom)
                 .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1) }
                 .accessibilityHidden(true)
                 HStack {
-                    Text(UsageWords.shortDay(first.key))
+                    Text(first.label)
                     Spacer()
-                    Text(UsageWords.shortDay(last.key))
+                    Text(last.label)
                 }
                 .font(.sans(11.5)).monospacedDigit().foregroundStyle(Tone.fg4)
             } else {
@@ -420,5 +497,34 @@ private struct CostChart: View {
         }
         .padding(14)
         .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+    }
+}
+
+/// The chart as a table (web PerDay table): newest first, requests, paid and plan value per slot.
+private struct SlotTable: View {
+    let slots: [UsageBreakdown.Slot]
+    let unit: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row(unit.prefix(1).uppercased() + unit.dropFirst(), "Requests", "Paid", "Plan").foregroundStyle(Tone.fg3)
+            ForEach(Array(slots.filter { !$0.future }.reversed().enumerated()), id: \.offset) { _, s in
+                let b = s.bucket
+                row(s.label, "\(b.calls)", UsageWords.usd(b.costUsd), UsageWords.usd(ApiValue.saved(b.costUsd, b.apiValueUsd))).foregroundStyle(Tone.fg2)
+            }
+        }
+        .padding(.vertical, 6)
+        .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+    }
+
+    private func row(_ a: String, _ b: String, _ c: String, _ d: String) -> some View {
+        HStack {
+            Text(a).frame(maxWidth: .infinity, alignment: .leading)
+            Text(b).frame(width: 80, alignment: .trailing)
+            Text(c).frame(width: 80, alignment: .trailing)
+            Text(d).frame(width: 80, alignment: .trailing)
+        }
+        .font(.sans(12.5)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
