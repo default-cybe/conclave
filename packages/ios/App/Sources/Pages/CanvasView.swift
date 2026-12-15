@@ -188,19 +188,20 @@ private struct CanvasGraphView: View {
     @State private var error: String?
     @State private var line: String?
     @State private var busy = false
-    /// Editing a program: the block catalog, the open block, the versions Undo goes back through, and
-    /// Saving / Saved / Not saved.
+    /// Editing a program: the block catalog, the open block, and Saving / Saved / Not saved.
     @State private var catalog: [FlowBlockSpec] = []
     @State private var editing: String?
-    @State private var undo: [String] = []
     @State private var saving: String?
     /// Rename the program's file (web CanvasPage rename): a name, then back to Canvas under it.
     @State private var renaming = false
     @State private var newName = ""
     /// A workflow's agent step open for editing.
     @State private var wfEditing: String?
-    /// The free canvas's dragged positions, shown at once and saved to the file's layout.
-    @State private var positions: [String: GraphPoint]?
+    /// The free canvas's positions (the hub's layout with each drag over it) and the steps Undo goes back
+    /// through: file versions, with the positions an insert or remove moved, and drags.
+    @State private var ed = CanvasEdits()
+    /// The layout PUTs, one at a time and the newest waiting map only.
+    @State private var layoutSaver = SerialSave<[String: GraphPoint]>()
     /// A workflow's script path (Ask the agent works in its folder) and the Code session it started.
     @State private var wfPath: String?
     @State private var agentSid: String?
@@ -212,10 +213,13 @@ private struct CanvasGraphView: View {
     private var canAsk: Bool { file.isProgram || (file.runId == nil && view?.editable == true) }
     /// The file Ask the agent names, and the key its session is kept under (web agentSessionOf).
     private var agentFile: String { file.isProgram ? "flows/\(flow?.name ?? file.workflowId).flow.ts" : wfPath ?? file.workflowId }
+    /// Each block's state: a program's last run, or the calls of a run (a workflow of yours: its last run).
     private var runs: [String: CanvasWords.NodeRun] {
         guard let g = graph else { return [:] }
-        return file.isProgram ? CanvasWords.programRuns(g, flow?.lastRun) : file.runId == nil ? [:] : CanvasWords.nodeRuns(g, calls)
+        return file.isProgram ? CanvasWords.programRuns(g, flow?.lastRun) : CanvasWords.nodeRuns(g, calls)
     }
+    /// Send waits for the script's folder as the file is now (after Duplicate, the copy's).
+    private var askReady: Bool { CanvasWords.askReady(program: file.isProgram, path: wfPath) }
 
     var body: some View {
         Group {
@@ -224,7 +228,6 @@ private struct CanvasGraphView: View {
         // a run reads again on each workflow.* event (hub.workflowTick), as the run page does
         .task(id: file.runId == nil ? 0 : hub.workflowTick) { await load() }
         .task { if file.isProgram { catalog = (try? await hub.client.flowBlocks()) ?? [] } }
-        .task { if !file.isProgram, file.runId == nil { wfPath = try? await hub.client.workflowPath(file.workflowId) } }
         .sheet(isPresented: $asking) { askSheet }
         .sheet(isPresented: Binding(get: { wfEditing != nil }, set: { if !$0 { wfEditing = nil } })) {
             if let id = wfEditing, let n = view?.graph.nodes.first(where: { $0.id == id }) {
@@ -274,9 +277,10 @@ private struct CanvasGraphView: View {
             .padding(.horizontal, 24).padding(.top, 20)
             VStack(alignment: .leading, spacing: 10) { notes(canvas: true) }.padding(.horizontal, 24)
             if let g = graph {
-                GraphCanvasView(graph: g, runs: runs, saved: positions, kindWord: kindWord, selected: editing ?? wfEditing ?? failedPick,
-                                focus: CanvasWords.firstFailed(g, runs)?.node.id ?? runs.first { $0.value.state == "running" }?.key,
-                                picked: selecting ? picked : nil, tap: tapNode, tag: nodeTag, onMove: movable ? { id, p in move(id, p) } : nil)
+                let rs = runs
+                GraphCanvasView(graph: g, runs: rs, saved: ed.positions, kindWord: kindWord, selected: editing ?? wfEditing ?? failedPick,
+                                focus: CanvasWords.firstFailed(g, rs)?.node.id ?? rs.first { $0.value.state == "running" }?.key,
+                                picked: selecting ? picked : nil, tap: { tapNode($0, rs) }, tag: { nodeTag($0, rs) }, onMove: movable ? { id, p in move(id, p) } : nil)
                     .overlay(Rectangle().frame(height: 1).foregroundStyle(Tone.rule), alignment: .top)
             } else {
                 Spacer()
@@ -292,14 +296,18 @@ private struct CanvasGraphView: View {
     private var movable: Bool { file.isProgram ? !flowLive && !selecting : file.runId == nil && view?.editable == true }
 
     /// A tap on the canvas does what a tap on the list's row does.
-    private func tapNode(_ id: String) {
+    private func tapNode(_ id: String, _ runs: [String: CanvasWords.NodeRun]) {
         guard let n = graph?.nodes.first(where: { $0.id == id }) else { return }
         if file.isProgram { if !flowLive { tapBlock(id) } }
-        else if file.runId == nil, view?.editable == true, n.fn != true { wfEditing = id }
+        else if file.runId == nil, view?.editable == true, n.fn != true {
+            // a failed step of yours also picks the failed card's step
+            if runs[id]?.state == "failed" { failedPick = id }
+            wfEditing = id
+        }
         else if runs[id]?.state == "failed" { failedPick = id }
     }
 
-    private func nodeTag(_ n: GraphNode) -> String {
+    private func nodeTag(_ n: GraphNode, _ runs: [String: CanvasWords.NodeRun]) -> String {
         if file.isProgram { return "block-\(n.id)" }
         if file.runId == nil, view?.editable == true, n.fn != true { return "step-\(n.id)" }
         return runs[n.id]?.state == "failed" ? "failed-\(n.id)" : "gnode-\(n.id)"
@@ -307,15 +315,18 @@ private struct CanvasGraphView: View {
 
     private func kindWord(_ n: GraphNode) -> String { catalog.first { $0.block == n.block }?.title ?? n.kind }
 
-    /// A dragged block: shown where it was let go, then the whole map saved (PUT graph/layout).
-    private func move(_ id: String, _ p: GraphPoint) {
-        var m = positions ?? [:]
-        m[id] = p
-        positions = m
+    /// A dragged block: shown where it was let go, then the whole map saved; one Undo puts it back.
+    private func move(_ id: String, _ p: GraphPoint) { saveLayout(ed.moved(id, to: p)) }
+
+    /// The whole map to the file's layout (PUT graph/layout), through the one saver: a slow PUT can
+    /// never land after a newer drag's.
+    private func saveLayout(_ m: [String: GraphPoint]) {
+        let client = hub.client, sid = file.sessionId, name = file.workflowId, saver = layoutSaver
         Task {
             do {
-                if let sid = file.sessionId { try await hub.client.saveFlowLayout(sid, file.workflowId, m) }
-                else { try await hub.client.saveWorkflowLayout(file.workflowId, m) }
+                try await saver.save(m) { m in
+                    if let sid { try await client.saveFlowLayout(sid, name, m) } else { try await client.saveWorkflowLayout(name, m) }
+                }
             } catch { saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
         }
     }
@@ -326,24 +337,26 @@ private struct CanvasGraphView: View {
         } content: {
             notes(canvas: false)
             if let g = graph {
+                // the run map once per render, not once per row
+                let rs = runs
                 ForEach(Array(CanvasWords.sections(g).enumerated()), id: \.offset) { _, s in
                     CardSection(title: s.0 ?? "Start") {
                         ForEach(s.1) { n in
                             if file.isProgram {
                                 // a tap opens the block's inspector, or picks it while selecting; not while it runs
-                                Button { tapBlock(n.id) } label: { block(n, runs[n.id], picked: selecting ? picked.contains(n.id) : nil).contentShape(Rectangle()) }
+                                Button { tapBlock(n.id) } label: { block(n, rs[n.id], picked: selecting ? picked.contains(n.id) : nil).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).disabled(flowLive)
                                     .accessibilityIdentifier("block-\(n.id)")
                             } else if file.runId == nil, view?.editable == true, n.fn != true {
                                 // a workflow's step opens: add a step below, remove it; an agent step also edits
-                                Button { wfEditing = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                Button { tapNode(n.id, rs) } label: { block(n, rs[n.id]).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("step-\(n.id)")
-                            } else if runs[n.id]?.state == "failed" {
+                            } else if rs[n.id]?.state == "failed" {
                                 // a failed block of a run picks the card's block
-                                Button { failedPick = n.id } label: { block(n, runs[n.id]).contentShape(Rectangle()) }
+                                Button { failedPick = n.id } label: { block(n, rs[n.id]).contentShape(Rectangle()) }
                                     .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("failed-\(n.id)")
                             } else {
-                                block(n, runs[n.id])
+                                block(n, rs[n.id])
                             }
                         }
                     }
@@ -392,6 +405,7 @@ private struct CanvasGraphView: View {
                 }
                 .buttonStyle(CVButton(look: .quiet, height: 32))
                 .accessibilityLabel("Canvas")
+                .accessibilityIdentifier("canvas-back")
             }
     }
 
@@ -458,13 +472,15 @@ private struct CanvasGraphView: View {
                 TextField("Ask the agent to change this file", text: $askText, axis: .vertical).lineLimit(3...8)
                     .font(.sans(14)).padding(10).panel(Tone.raise, radius: Radius.r2, border: Tone.rule2)
                     .accessibilityLabel("Ask the agent")
+                    .accessibilityIdentifier("canvas-ask-text")
+                if !askReady { Text("Finding the script's folder. Send waits for it.").font(.sans(12)).foregroundStyle(Tone.fg3) }
                 HStack {
                     if let sid = askSession, hub.sessions.contains(where: { $0.id == sid }) {
                         Button("Open the session") { asking = false; openSession(sid) }.font(.sans(12.5)).foregroundStyle(Tone.fg3).buttonStyle(.plain)
                     }
                     Spacer()
                     Button("Send") { Task { await ask(path, about.node, about.error) } }.buttonStyle(CVButton(look: .solid, height: 32))
-                        .disabled(askText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || askBusy)
+                        .disabled(askText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || askBusy || !askReady)
                         .accessibilityIdentifier("canvas-ask-send")
                 }
                 Spacer()
@@ -474,9 +490,12 @@ private struct CanvasGraphView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { asking = false } } }
         }
         .presentationDetents([.medium, .large])
+        // the lookup failed or has not come back: ask for the folder again, never use an old one
+        .task { if !askReady { await readWorkflow() } }
     }
 
     private func ask(_ path: String, _ n: GraphNode?, _ error: String?) async {
+        guard askReady else { return }
         askBusy = true
         defer { askBusy = false }
         // a workflow: its own Code session in the script's folder, made on the first ask (web AgentPanel)
@@ -562,8 +581,9 @@ private struct CanvasGraphView: View {
                     .buttonStyle(CVButton(look: .outline, height: 32)).disabled(flowLive || busy)
                     .accessibilityIdentifier("canvas-paste")
             }
-            if !undo.isEmpty {
+            if !ed.undo.isEmpty {
                 Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy)
+                    .accessibilityIdentifier("canvas-undo")
             }
             Button("Select") { selecting = true }
                 .buttonStyle(CVButton(look: .quiet, height: 32)).disabled(flowLive || busy || (flow?.graph.nodes.isEmpty ?? true))
@@ -585,8 +605,9 @@ private struct CanvasGraphView: View {
             }
             .buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
             .accessibilityIdentifier("canvas-addstep")
-            if !undo.isEmpty {
+            if !ed.undo.isEmpty {
                 Button("Undo") { Task { await undoLast() } }.buttonStyle(CVButton(look: .quiet, height: 32)).disabled(busy)
+                    .accessibilityIdentifier("workflow-undo")
             }
             // web: the Agent tab of a workflow of yours; a new Code session per file, in the script's folder
             Button("Ask the agent") { askText = ""; asking = true }.buttonStyle(CVButton(look: .quiet, height: 32))
@@ -647,6 +668,8 @@ private struct CanvasGraphView: View {
         defer { busy = false }
         do {
             try await hub.client.copyWorkflow(file.workflowId)
+            // the library's path is not the copy's: Ask waits until load reads the copy's
+            wfPath = nil
             line = "Duplicated. The copy is yours to edit."
             await load()
         } catch { line = "Did not duplicate. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
@@ -663,19 +686,20 @@ private struct CanvasGraphView: View {
     /// again, and the edit is not retried on the new version.
     private func apply(_ op: FlowOp) async {
         guard let sid = file.sessionId, let base = flow?.sha else { return }
+        let before = ed.positions
         busy = true
         saving = "Saving"
         defer { busy = false }
         do {
             let r = try await hub.client.editFlow(sid, file.workflowId, op, baseSha: base)
-            undo.append(base)
             show(r.view)
+            ed.wrote(base: base, before: before)
             if case .insert = op { editing = r.nodeId }
             if case .rename = op, let id = r.nodeId { editing = id }
             saving = "Saved"
         } catch let e as ConclaveAPIError where e.status == 409 {
             await load()
-            undo = []
+            ed.undo = []
             saving = "Not saved: the file changed on disk, so Canvas read it again"
         } catch {
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
@@ -697,22 +721,25 @@ private struct CanvasGraphView: View {
         if await stepEdit({ try await hub.client.removeWorkflowStep(file.workflowId, nodeId: id, baseSha: $0) }) != nil { wfEditing = nil }
     }
 
-    /// One write to a workflow's script on the version shown; each is one Undo. A script changed
-    /// elsewhere (409) is read again and its Undo steps dropped.
-    private func stepEdit(_ write: (String) async throws -> WorkflowEditResult) async -> WorkflowEditResult? {
+    /// One write to a workflow's script on the version shown; each is one Undo (`record`: not Undo's
+    /// own restore). The hub's answer carries the positions an insert or remove renumbered. A script
+    /// changed elsewhere (409) is read again and its Undo steps dropped.
+    private func stepEdit(record: Bool = true, _ write: (String) async throws -> WorkflowEditResult) async -> WorkflowEditResult? {
         guard let base = view?.sha, !base.isEmpty else { return nil }
+        let before = ed.positions
         busy = true
         saving = "Saving"
         defer { busy = false }
         do {
             let r = try await write(base)
-            undo.append(base)
             view = r.view
+            ed.took(r.view.layout)
+            if record { ed.wrote(base: base, before: before) }
             saving = "Saved"
             return r
         } catch let e as ConclaveAPIError where e.status == 409 {
             await load()
-            undo = []
+            ed.undo = []
             saving = "Not saved: the script changed, so Canvas read it again"
         } catch {
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
@@ -741,6 +768,7 @@ private struct CanvasGraphView: View {
     /// wire to another pasted block follows its copy. The whole paste is one Undo.
     private func paste(_ c: CanvasWords.Clip) async {
         guard file.sessionId != nil, let base = flow?.sha else { return }
+        let before = ed.positions
         busy = true
         saving = "Saving"
         defer { busy = false }
@@ -752,10 +780,10 @@ private struct CanvasGraphView: View {
                 if let name = n.declares.first { renamed[name] = id }
                 for op in CanvasWords.pasteOps(n, newId: id, renamed: renamed) { _ = try await send(op, &sha) }
             }
-            undo.append(base)
+            ed.wrote(base: base, before: before)
             saving = "Pasted \(Self.blocks(c.blocks.count))"
         } catch {
-            if sha != base { undo.append(base) }
+            if sha != base { ed.wrote(base: base, before: before) }
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
@@ -763,18 +791,19 @@ private struct CanvasGraphView: View {
     /// Delete the picked blocks, last first; one Undo puts them all back.
     private func deletePicked() async {
         guard file.sessionId != nil, let g = flow?.graph, let base = flow?.sha else { return }
+        let before = ed.positions
         busy = true
         saving = "Saving"
         defer { busy = false }
         var sha = base
         do {
             for op in CanvasWords.removeOps(g, ids: picked) { _ = try await send(op, &sha) }
-            undo.append(base)
+            ed.wrote(base: base, before: before)
             saving = "Deleted \(Self.blocks(picked.count))"
             selecting = false
             picked = []
         } catch {
-            if sha != base { undo.append(base) }
+            if sha != base { ed.wrote(base: base, before: before) }
             saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
@@ -783,6 +812,7 @@ private struct CanvasGraphView: View {
     /// its settings and wires. One Undo takes back the whole duplicate.
     private func duplicate(_ n: GraphNode) async {
         guard let sid = file.sessionId, let base = flow?.sha, let block = n.block else { return }
+        let before = ed.positions
         busy = true
         saving = "Saving"
         defer { busy = false }
@@ -797,7 +827,7 @@ private struct CanvasGraphView: View {
                     show(r.view)
                 }
             }
-            undo.append(base)
+            ed.wrote(base: base, before: before)
             editing = made.nodeId
             saving = "Saved"
         } catch {
@@ -806,25 +836,38 @@ private struct CanvasGraphView: View {
         }
     }
 
+    /// The last step back (web useEditor undo): a drag puts the old map back; an edit puts the file's
+    /// version back, and the positions from before it when the edit moved them.
     private func undoLast() async {
-        if file.sessionId == nil, let back = undo.last {
-            // a workflow's script: put back the version before the last step
-            if await stepEdit({ try await hub.client.restoreWorkflowGraph(file.workflowId, sha: back, baseSha: $0) }) != nil {
-                undo.removeLast(2)
-            }
+        guard let step = ed.undo.last else { return }
+        if case .move(let layout) = step {
+            ed.undo.removeLast()
+            ed.positions = layout
+            saveLayout(layout)
             return
         }
-        guard let sid = file.sessionId, let base = flow?.sha, let back = undo.last else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            let r = try await hub.client.restoreFlow(sid, file.workflowId, sha: back, baseSha: base)
-            undo.removeLast()
-            show(r.view)
-            saving = "Saved"
-        } catch {
-            if (error as? ConclaveAPIError)?.status == 409 { await load(); undo = [] }
-            saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        guard case .edit(let back, let prev) = step else { return }
+        if file.sessionId == nil {
+            // a workflow's script: put back the version before the last step
+            guard await stepEdit(record: false, { try await hub.client.restoreWorkflowGraph(file.workflowId, sha: back, baseSha: $0) }) != nil else { return }
+        } else {
+            guard let sid = file.sessionId, let base = flow?.sha else { return }
+            busy = true
+            defer { busy = false }
+            do {
+                let r = try await hub.client.restoreFlow(sid, file.workflowId, sha: back, baseSha: base)
+                show(r.view)
+                saving = "Saved"
+            } catch {
+                if (error as? ConclaveAPIError)?.status == 409 { await load(); ed.undo = [] }
+                saving = "Not saved: " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+                return
+            }
+        }
+        ed.undo.removeLast()
+        if let prev {
+            ed.positions = prev
+            saveLayout(prev)
         }
     }
 
@@ -833,24 +876,36 @@ private struct CanvasGraphView: View {
         var v = v
         if v.lastRun == nil { v.lastRun = flow?.lastRun }
         flow = v
+        ed.took(v.layout)
     }
 
     private func load() async {
         do {
             if let sid = file.sessionId {
                 flow = try await hub.client.flowGraph(sid, file.workflowId)
-                if let l = flow?.layout { positions = l }
+                ed.took(flow?.layout)
             } else if let run = file.runId {
                 view = try await hub.client.workflowRunGraph(run)
                 calls = (try? await hub.client.workflowRun(run))?.calls ?? []
             } else {
                 view = try await hub.client.workflowGraph(file.workflowId)
-                if let l = view?.layout { positions = l }
+                ed.took(view?.layout)
+                await readWorkflow()
             }
             error = nil
         } catch {
             if error is CancellationError { return }
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
         }
+    }
+
+    /// A workflow's script path and its last run's calls (GET /api/workflows/:id), read with the file:
+    /// Ask works in that folder, and a failed step of yours shows its card and Ask. A failed lookup
+    /// leaves no path, so Send waits instead of using an old one (the library's, before Duplicate).
+    private func readWorkflow() async {
+        guard !file.isProgram, file.runId == nil else { return }
+        let info = try? await hub.client.workflowInfo(file.workflowId)
+        wfPath = info?.path
+        if let rid = info?.lastRunId { calls = (try? await hub.client.workflowRun(rid))?.calls ?? [] } else { calls = [] }
     }
 }

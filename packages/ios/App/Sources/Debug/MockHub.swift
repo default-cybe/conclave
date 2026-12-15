@@ -89,6 +89,13 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "sdg" { return (200, diagramMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
+            // Ask the agent from nightly-notes: the message must name the script, the failed step's lines and its error
+            if p.count == 4, p[3] == "messages", method == "POST", id == "canvas-ask" {
+                let text = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["text"] as? String ?? ""
+                let want = ["Canvas: I am editing \(nightlyPath).", "Selected: Write the notes (lines 12 to 18).", "The last run failed: usage limit reached"]
+                if let miss = want.first(where: { !text.contains($0) }) { return (400, json(["error": "The message left out: \(miss)"])) }
+                return (200, #"{"messageId":"m-sent"}"#)
+            }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -107,6 +114,13 @@ enum MockHub {
             // a new session, as the hub makes it: the person's default model filled in
             let input = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             var s: [String: Any] = ["id": "new-\(UUID().uuidString.prefix(6))", "title": "", "model": "anthropic/claude-opus-5-5", "updatedAt": now]
+            // Ask the agent's session for nightly-notes: it must work in the script's folder
+            if input["title"] as? String == "Canvas: nightly-notes.ts" {
+                let want = String(nightlyPath[..<nightlyPath.lastIndex(of: "/")!])
+                guard input["cwd"] as? String == want else { return (400, json(["error": "The session is not in \(want)."])) }
+                s["id"] = "canvas-ask"
+                s["title"] = "Canvas: nightly-notes.ts"
+            }
             for k in ["kind", "agent", "cwd", "device"] { if let v = input[k] { s[k] = v } }
             return (200, json(s))
         }
@@ -181,13 +195,24 @@ enum MockHub {
         if path == "/api/canvas/programs" {
             return (200, #"{"sessionId":"s2","device":"local","cwd":"/home/conclave/canvas","view":{"name":"untitled-1","path":"flows/untitled-1.flow.ts","graph":{"nodes":[]}}}"#)
         }
+        // nightly-notes, yours: its script's path (Ask works in that folder) and its failed last run
+        if path == "/api/workflows/nightly-notes" {
+            return (200, json(["id": "nightly-notes", "name": "nightly-notes", "source": "user", "path": nightlyPath, "lastRun": ["id": "wfr_nightly", "status": "failed"]]))
+        }
         // a workflow's graph, and a run's (same shape); the run's calls come from the board mock
         // nightly-notes is yours: its agent step opens the step editor
         if path.hasPrefix("/api/workflows/nightly-notes/graph") {
+            // a drag's map is kept, so the canvas opens with it again
+            if path.hasSuffix("/layout"), method == "PUT" {
+                let nodes = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["nodes"]
+                nightlyLayout.withLock { $0 = nodes.flatMap { try? JSONSerialization.data(withJSONObject: $0) } }
+                return (204, "")
+            }
             let w1 = #"{"id":"w1","kind":"code","label":"Read today's sessions","phase":"Read"}"#
-            let w2 = #"{"id":"w2","kind":"agent","label":"Write the notes","phase":"Write","opts":{"label":{"value":"Write the notes"},"model":{"value":"anthropic/claude-sonnet-5-5"},"agentType":{"value":"assistant"}},"promptParts":[{"value":"Turn today's sessions into short notes: what was decided, what is open."}]}"#
+            let w2 = #"{"id":"w2","kind":"agent","label":"Write the notes","phase":"Write","span":{"start":12,"end":18},"opts":{"label":{"value":"Write the notes"},"model":{"value":"anthropic/claude-sonnet-5-5"},"agentType":{"value":"assistant"}},"promptParts":[{"value":"Turn today's sessions into short notes: what was decided, what is open."}]}"#
             let w3 = #"{"id":"step","kind":"agent","label":"new step","phase":"Write","opts":{"label":{"value":"new step"}},"promptParts":[{"value":"Describe the task."}]}"#
-            let view = { (sha: String, nodes: [String]) in #"{"sha":"\#(sha)","source":"user","editable":true,"graph":{"name":"nightly-notes","phases":["Read","Write"],"nodes":[\#(nodes.joined(separator: ","))]}}"# }
+            let layout = nightlyLayout.withLock { $0 }.map { #","layout":"# + String(decoding: $0, as: UTF8.self) } ?? ""
+            let view = { (sha: String, nodes: [String]) in #"{"sha":"\#(sha)","source":"user","editable":true\#(layout),"graph":{"name":"nightly-notes","phases":["Read","Write"],"nodes":[\#(nodes.joined(separator: ","))]}}"# }
             // the script as each write leaves it: a step added under Write the notes, or Read today's sessions removed
             switch path.dropFirst("/api/workflows/nightly-notes/graph".count) {
             case "/insert": return (200, #"{"sha":"s2","diff":"","nodeId":"step","view":\#(view("s2", [w1, w2, w3]))}"#)
@@ -551,6 +576,10 @@ enum MockHub {
 
     /// Check now ran on Accounts.
     private static let checked = OSAllocatedUnfairLock(initialState: false)
+
+    /// nightly-notes' script, and the map its canvas last saved (PUT graph/layout) as JSON.
+    static let nightlyPath = "/home/kai/.conclave/workflows/nightly-notes.ts"
+    private static let nightlyLayout = OSAllocatedUnfairLock<Data?>(initialState: nil)
 
     /// PATCHed sessions as JSON, so a model pick outlives the next list load. JSON Data keeps the lock state Sendable.
     private static let edited = OSAllocatedUnfairLock(initialState: [String: Data]())

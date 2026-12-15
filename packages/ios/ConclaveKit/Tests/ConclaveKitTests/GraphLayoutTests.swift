@@ -64,6 +64,74 @@ struct GraphLayoutTests {
         #expect(String(decoding: body, as: UTF8.self).contains(#""nodes":{"a":"#))
     }
 
+    @Test func aBlockDraggedAboveTheOriginStaysInTheBox() throws {
+        // a lone phase keeps a drop anywhere: the box (minimap, Fit) must still have height
+        let one = try graph(#"{"nodes":[{"id":"a"}]}"#)
+        let b = GraphLayout.bounds(GraphLayout.placed(one, saved: ["a": GraphPoint(x: 0, y: -800)]))
+        #expect(b.y == -800)
+        #expect(b.h == 800)
+        let empty = GraphLayout.bounds(GraphLayout.Layout(pos: [:], bands: []))
+        #expect(empty.w == 0 && empty.h == 0)
+    }
+
+    @Test func theHubsRenumberedLayoutIsKeptAndUndoneWithTheEdit() {
+        // an insert renumbers the saved positions (hub shiftLayout): the next drag saves over the hub's map
+        var ed = CanvasEdits(positions: ["step-2": GraphPoint(x: 10, y: 10)])
+        let before = ed.positions
+        ed.took(["step-3": GraphPoint(x: 10, y: 10)])
+        ed.wrote(base: "v1", before: before)
+        #expect(ed.moved("step-2", to: GraphPoint(x: 40, y: 40)) == ["step-3": GraphPoint(x: 10, y: 10), "step-2": GraphPoint(x: 40, y: 40)])
+        // Undo takes back the drag first, then the insert with the positions from before it
+        #expect(ed.undo == [.edit(sha: "v1", layout: ["step-2": GraphPoint(x: 10, y: 10)]), .move(layout: ["step-3": GraphPoint(x: 10, y: 10)])])
+        // an edit that leaves the positions alone does not touch them on Undo; an answer with no layout keeps the map
+        var plain = CanvasEdits(positions: ["a": GraphPoint(x: 1, y: 1)])
+        plain.took(nil)
+        plain.wrote(base: "v2", before: plain.positions)
+        #expect(plain.positions == ["a": GraphPoint(x: 1, y: 1)])
+        #expect(plain.undo == [.edit(sha: "v2", layout: nil)])
+    }
+
+    @Test func layoutSavesRunOneAtATimeNewestOnly() async throws {
+        let log = SaveLog()
+        let saver = SerialSave<Int>()
+        let write: SerialSave<Int>.Write = { v in
+            await log.begin(v)
+            if v == 1 { try await Task.sleep(for: .milliseconds(300)) }
+            await log.end(v)
+        }
+        async let first: Void = try saver.save(1, write)
+        try await Task.sleep(for: .milliseconds(50))
+        // two drops while the first PUT is out: only the newest goes, after it
+        try await saver.save(2, write)
+        try await saver.save(3, write)
+        try await first
+        #expect(await log.events == ["+1", "-1", "+3", "-3"])
+        #expect(await log.overlapped == false)
+        // a failed write is reported; the next one goes again
+        await #expect(throws: SaveBoom.self) { try await saver.save(4) { _ in throw SaveBoom() } }
+        try await saver.save(5, write)
+        #expect(await log.events.last == "-5")
+    }
+
+    @Test func askWaitsForTheCopysFolderAndAFailedRunLightsAWorkflowOfYours() throws {
+        // GET /api/workflows/:id: the path Ask works in, and the last run whose calls light the steps
+        let info = try JSONDecoder().decode(WorkflowFileInfo.self, from: Data(#"{"id":"nightly","path":"/home/me/.conclave/workflows/nightly.ts","lastRun":{"id":"wfr_9","status":"failed"}}"#.utf8))
+        #expect(info.path == "/home/me/.conclave/workflows/nightly.ts")
+        #expect(info.lastRunId == "wfr_9")
+        #expect(try JSONDecoder().decode(WorkflowFileInfo.self, from: Data("{}".utf8)).lastRunId == nil)
+        // Send waits for a folder: none while the lookup failed, none for a library script
+        #expect(!CanvasWords.askReady(program: false, path: nil))
+        #expect(!CanvasWords.askReady(program: false, path: "builtin:bug-hunt"))
+        #expect(CanvasWords.askReady(program: false, path: info.path))
+        #expect(CanvasWords.askReady(program: true, path: nil))
+        // the run's failed call lights its step, so the failed card and Ask name its lines and error
+        let g = try graph(#"{"nodes":[{"id":"w1","kind":"code","phase":"Read"},{"id":"w2","kind":"agent","label":"Write the notes","phase":"Write","span":{"start":12,"end":18}}]}"#)
+        let calls = try JSONDecoder().decode([WorkflowCall].self, from: Data(#"[{"seq":1,"kind":"agent","label":"Write the notes","state":"failed","at":[14],"error":"usage limit reached"}]"#.utf8))
+        let f = try #require(CanvasWords.firstFailed(g, CanvasWords.nodeRuns(g, calls)))
+        #expect(f.node.id == "w2" && f.node.start == 12 && f.node.end == 18)
+        #expect(f.run.error == "usage limit reached")
+    }
+
     @Test func askTheAgentForAWorkflow() throws {
         #expect(CanvasWords.folderOf("/home/me/.conclave/workflows/nightly.ts") == "/home/me/.conclave/workflows")
         #expect(CanvasWords.folderOf("builtin:review-changes") == nil)
@@ -80,3 +148,21 @@ struct GraphLayoutTests {
         #expect(CanvasWords.agentSession("/a/y.ts", store) == "s10")
     }
 }
+
+/// What the layout writes did, in order, and whether two were ever out at once.
+private actor SaveLog {
+    var events: [String] = []
+    var overlapped = false
+    private var open = 0
+    func begin(_ v: Int) {
+        open += 1
+        if open > 1 { overlapped = true }
+        events.append("+\(v)")
+    }
+    func end(_ v: Int) {
+        open -= 1
+        events.append("-\(v)")
+    }
+}
+
+private struct SaveBoom: Error {}

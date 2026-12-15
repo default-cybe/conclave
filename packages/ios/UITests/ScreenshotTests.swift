@@ -916,14 +916,43 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
-    /// A workflow of yours, then Ask the agent: the box that starts its own Code session in the script's folder.
+    /// A workflow of yours whose last run failed, then Ask the agent and Send. The mock hub answers "Sent"
+    /// only when the new session is in the script's folder and the message names the script, the failed
+    /// step's lines and its error (MockHub canvas-ask); anything else shows "Did not send".
     @MainActor func testCanvasAskLight() throws {
         try page("canvasask", "light", ["-openPage", "canvas"]) { app in
             let row = app.buttons["canvas-wf:nightly-notes"]
             if row.waitForExistence(timeout: 12) { row.tap() }
             let ask = app.buttons["workflow-ask"]
             if ask.waitForExistence(timeout: 8) { ask.tap() }
-            return app.buttons["canvas-ask-send"]
+            let field = app.descendants(matching: .any)["canvas-ask-text"]
+            if field.waitForExistence(timeout: 8) { field.tap(); field.typeText("Retry the notes step once") }
+            let send = app.buttons["canvas-ask-send"]
+            if send.waitForExistence(timeout: 8) { send.tap() }
+            return Self.text(app, "Sent. The canvas shows the new file")
+        }
+    }
+
+    /// iPad: a step of yours dragged on the free canvas keeps its place after the file is closed and opened again.
+    @MainActor func testCanvasDragLight() throws {
+        guard prefix == "ipad" else { throw XCTSkip("iPad only: the phone lists the steps") }
+        try page("canvasdrag", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-wf:nightly-notes"]
+            let canvas = app.otherElements["graph-canvas"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let w1 = canvas.buttons["step-w1"], w2 = canvas.buttons["step-w2"]
+            guard w2.waitForExistence(timeout: 8), w1.exists else { return w2 }
+            let gap = w2.frame.minY - w1.frame.minY
+            let from = w2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.3, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 180)))
+            sleep(1)
+            let back = app.buttons["canvas-back"]
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            if row.waitForExistence(timeout: 8) { row.tap() }
+            guard w2.waitForExistence(timeout: 8), w1.exists else { return w2 }
+            // the canvas fits the file again on open, so compare the two steps, not the screen
+            XCTAssertGreaterThan(w2.frame.minY - w1.frame.minY, gap + 60, "the dragged step did not keep its place")
+            return w2
         }
     }
 
@@ -947,7 +976,8 @@ final class ScreenshotTests: XCTestCase {
         try page("canvasprogram", appearance, ["-openPage", "canvas"]) { app in
             let row = app.buttons["canvas-prog:s2:triage"]
             if row.waitForExistence(timeout: 12) { row.tap() }
-            return Self.text(app, "3 high, 9 low")
+            // the iPad draws the free canvas, not the phone's list: wait on a block inside it
+            return prefix == "ipad" ? app.otherElements["graph-canvas"].buttons["block-sorted"] : Self.text(app, "3 high, 9 low")
         }
     }
     /// A library workflow opens read only with Duplicate, which makes it yours to edit.

@@ -588,7 +588,6 @@ extension CanvasWords {
 }
 
 struct LayoutBody: Encodable { var nodes: [String: GraphPoint] }
-struct WorkflowPathOnly: Decodable { var path: String? }
 
 /// GET /api/sessions/:id/flows: one program in the session's folder.
 public struct FlowSummary: Sendable, Hashable, Decodable {
@@ -733,8 +732,6 @@ extension ConclaveClient {
     public func saveFlowLayout(_ sessionId: String, _ name: String, _ nodes: [String: GraphPoint]) async throws {
         try await sendUnit("PUT", ["api", "sessions", sessionId, "flows", name, "graph", "layout"], LayoutBody(nodes: nodes))
     }
-    /// One workflow with its script's path (GET /api/workflows/:id): Ask the agent works in that folder.
-    public func workflowPath(_ id: String) async throws -> String? { (try await get(["api", "workflows", id]) as WorkflowPathOnly).path }
     /// Undo: the script back to `sha`, if it is still `baseSha`.
     public func restoreWorkflowGraph(_ id: String, sha: String, baseSha: String) async throws -> WorkflowEditResult {
         try await send("POST", ["api", "workflows", id, "graph", "restore"], JSONValue.object(["sha": .string(sha), "baseSha": .string(baseSha)]))

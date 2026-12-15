@@ -87,6 +87,13 @@ extension MockHub {
             default: return (204, "")
             }
         }
+        // nightly-notes' last run (Canvas): its Write the notes step failed, so the step shows its card and Ask
+        if p == ["api", "workflows", "runs", "wfr_nightly"] {
+            return (200, boardJSON(["run": ["id": "wfr_nightly", "name": "nightly-notes", "source": "user", "status": "failed", "error": "usage limit reached",
+                                            "createdAt": boardAgo(60), "finishedAt": boardAgo(58)],
+                                    "calls": [["seq": 1, "kind": "agent", "label": "Write the notes", "phase": "Write", "state": "failed", "at": [14],
+                                               "error": "usage limit reached"]]] as [String: Any]))
+        }
         // a run's graph is MockHub's (Canvas), not a run route here
         guard p.count >= 3, p[0] == "api", p[1] == "workflows", p[2] == "runs", p.last != "graph" else { return nil }
         let runs = boardRuns()

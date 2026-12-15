@@ -128,11 +128,13 @@ public enum GraphLayout {
         return bare(Layout(pos: pos, bands: bands), runs.count)
     }
 
-    /// Everything drawn, bands and nodes: the box the minimap and the first view fit.
+    /// Everything drawn, bands and nodes: the box the minimap and the first view fit. A lone phase's
+    /// block can be dragged above or left of the origin, so the box reaches it there too.
     public static func bounds(_ l: Layout) -> (x: Double, y: Double, w: Double, h: Double) {
         let boxes = l.bands.map { ($0.x, $0.y, $0.w, $0.h) } + l.pos.values.map { ($0.x, $0.y, nodeW, nodeH) }
         let left = min(0, boxes.map(\.0).min() ?? 0)
-        return (left, 0, max(0, boxes.map { $0.0 + $0.2 }.max() ?? 0) - left, max(0, boxes.map { $0.1 + $0.3 }.max() ?? 0))
+        let top = min(0, boxes.map(\.1).min() ?? 0)
+        return (left, top, max(0, boxes.map { $0.0 + $0.2 }.max() ?? 0) - left, max(0, boxes.map { $0.1 + $0.3 }.max() ?? 0) - top)
     }
 
     /// A computer's first view (web canvas/model.ts deskViewport): readable, centred when it fits, else
