@@ -84,7 +84,6 @@ import kotlinx.serialization.json.contentOrNull
  * One render at a time, on the main thread; results are kept by source and theme.
  */
 internal object MermaidRenderer {
-    private const val HOST = "https://appassets.androidplatform.net/"
     // a 5.5 MB script parses slowly on an old phone or an emulator: one load gets this long in all,
     // across diagrams, and is not started over when a diagram stops waiting for it
     private const val LOAD_MS = 90_000L
@@ -94,9 +93,13 @@ internal object MermaidRenderer {
 
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
     // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
-    private val PAGE = """<!doctype html><html><head><meta charset="utf-8">
+    // no base URL: with an https one the catch-all 403 below answered the document itself, so the page was
+    // empty and its script never ran. The page holds only the policy; mermaid and API go in with evaluateJavascript.
+    private const val PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>diagrams</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:">
-<script>
+</head><body></body></html>"""
+
+    private val API = """
 var out = {};
 function draw(id, src, dark) {
   out[id] = null;
@@ -110,7 +113,7 @@ function draw(id, src, dark) {
   return true;
 }
 function take(id) { var r = out[id]; if (r === null || r === undefined) return null; delete out[id]; return r; }
-</script></head><body></body></html>"""
+"""
 
     private val lock = Mutex()
     private var view: WebView? = null
@@ -180,16 +183,16 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
         var last = ""
         val left = (LOAD_MS - (SystemClock.elapsedRealtime() - loadStart)).coerceAtLeast(1)
         val ok = withTimeoutOrNull(left) {
-            // the page ran its own script: the bundle goes into this document, not the first about:blank
-            while (eval(web, "typeof draw").also { last = it } != "\"function\"") delay(100)
+            // this page is in (its title), not the first about:blank: the bundle goes into this document
+            while (eval(web, "document.title").also { last = it } != "\"diagrams\"") delay(100)
             stage = "mermaid"
             if (!injected) {
                 Log.i(TAG, "page ready in ${SystemClock.elapsedRealtime() - loadStart} ms")
                 val js = withContext(Dispatchers.IO) { app.assets.open("mermaid.min.js").bufferedReader().use { it.readText() } }
-                web.evaluateJavascript(js + "\n;typeof mermaid") { Log.i(TAG, "mermaid ran in ${SystemClock.elapsedRealtime() - loadStart} ms: $it") }
+                web.evaluateJavascript(js + "\n;" + API + "\n;typeof mermaid") { Log.i(TAG, "mermaid ran in ${SystemClock.elapsedRealtime() - loadStart} ms: $it") }
                 injected = true
             }
-            while (eval(web, "typeof mermaid").also { last = it } != "\"object\"") delay(100)
+            while (eval(web, "typeof mermaid === 'object' && typeof draw").also { last = it } != "\"function\"") delay(100)
             ready = true
         } != null
         if (!ok) Log.w(TAG, "mermaid not ready after ${SystemClock.elapsedRealtime() - loadStart} ms, waiting for the $stage (last answer $last)")
@@ -270,7 +273,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         // a phone-sized page to lay out in while it has no window
         layout(0, 0, 1080, 1920)
-        loadDataWithBaseURL(HOST, PAGE, "text/html", "utf-8", null)
+        loadDataWithBaseURL(null, PAGE, "text/html", "utf-8", null)
     }
 }
 
