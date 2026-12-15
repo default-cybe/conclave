@@ -283,10 +283,16 @@ for t in light dark; do
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
   # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
-    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+  # the AI connections pages open by link (conclave://settings/<page>), so a panel that did not open skips none of them
+  for page in accounts limit-fallback refusal-fallback gateway secrets; do
+    open_link "conclave://settings/$page" && sleep 4 && shot "$page-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
+  # Accounts' Sign in and API keys pages, under its plans
+  open_link conclave://settings/accounts && sleep 4
+  scroll_tap "API keys" && sleep 3 && shot "providers-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  scroll_tap "Sign in" && sleep 3 && shot "subscriptions-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  adb shell input keyevent KEYCODE_BACK && sleep 2
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
