@@ -476,7 +476,7 @@ for t in light dark; do
     adb shell input keyevent KEYCODE_BACK && sleep 1
     if await_text Hooks 10 tap && sleep 4; then
       shot "extensions-hooks-$t.png"
-      await_text Recipes 10 tap && sleep 3 && shot "extensions-recipes-$t.png" || true
+      await_text "Recipes*" 10 tap && sleep 3 && shot "extensions-recipes-$t.png" || true
       await_text "Built in" 10 tap && sleep 3 && shot "extensions-builtin-hooks-$t.png" || true
       adb shell input keyevent KEYCODE_BACK && sleep 1
     fi
