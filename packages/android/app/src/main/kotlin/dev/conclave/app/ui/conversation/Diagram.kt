@@ -90,6 +90,7 @@ internal object MermaidRenderer {
     private const val LOAD_MS = 90_000L
     private const val TAG = "Diagram"
     private const val DRAW_MS = 8_000L
+    private const val EVAL_MS = 2_000L
 
     // labels as SVG text, never HTML, so the output works as an <img>; strict escapes them (DOMPurify);
     // secure: an %%{init}%% line in the fence cannot turn these back (as the web's lib/diagram.ts)
@@ -176,10 +177,11 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
     private suspend fun loaded(app: Context, web: WebView): Boolean {
         if (ready) return true
         var stage = "page"
+        var last = ""
         val left = (LOAD_MS - (SystemClock.elapsedRealtime() - loadStart)).coerceAtLeast(1)
         val ok = withTimeoutOrNull(left) {
             // the page ran its own script: the bundle goes into this document, not the first about:blank
-            while (eval(web, "typeof draw") != "\"function\"") delay(100)
+            while (eval(web, "typeof draw").also { last = it } != "\"function\"") delay(100)
             stage = "mermaid"
             if (!injected) {
                 Log.i(TAG, "page ready in ${SystemClock.elapsedRealtime() - loadStart} ms")
@@ -187,10 +189,10 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                 web.evaluateJavascript(js + "\n;typeof mermaid") { Log.i(TAG, "mermaid ran in ${SystemClock.elapsedRealtime() - loadStart} ms: $it") }
                 injected = true
             }
-            while (eval(web, "typeof mermaid") != "\"object\"") delay(100)
+            while (eval(web, "typeof mermaid").also { last = it } != "\"object\"") delay(100)
             ready = true
         } != null
-        if (!ok) Log.w(TAG, "mermaid not ready after ${SystemClock.elapsedRealtime() - loadStart} ms, waiting for the $stage")
+        if (!ok) Log.w(TAG, "mermaid not ready after ${SystemClock.elapsedRealtime() - loadStart} ms, waiting for the $stage (last answer $last)")
         return ok
     }
 
@@ -214,9 +216,11 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
         }
     }
 
-    private suspend fun eval(web: WebView, js: String): String = suspendCancellableCoroutine { k ->
-        web.evaluateJavascript(js) { if (k.isActive) k.resume(it ?: "null") }
-    }
+    // a call sent while the page loads can lose its answer when the new document replaces about:blank:
+    // without a limit one lost answer would stall every poll, so it counts as "null" and the poll asks again
+    private suspend fun eval(web: WebView, js: String): String = withTimeoutOrNull(EVAL_MS) {
+        suspendCancellableCoroutine { k -> web.evaluateJavascript(js) { if (k.isActive) k.resume(it ?: "null") } }
+    } ?: "null"
 
     private fun drop() {
         view?.apply { (parent as? ViewGroup)?.removeView(this); stopLoading(); destroy() }
