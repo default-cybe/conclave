@@ -101,6 +101,12 @@ public struct WorkflowRoutes: Sendable, Hashable, Decodable {
             self.done = done
             self.prev = prev
         }
+        private enum K: String, CodingKey { case done, prev }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            done = (try? c.or(.done, false)) ?? false
+            prev = try? c.opt(.prev)
+        }
     }
 
     public var adaptive = true

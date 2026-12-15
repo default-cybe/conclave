@@ -38,9 +38,11 @@ struct WorkflowLimitsTests {
     }
 
     @Test func routesDecodeFractionalTimes() throws {
-        let json = #"{"routes":[{"key":"k","label":"Claude plans","limit":6,"ceiling":16,"inFlight":5,"queued":3,"p50Ms":4200.6,"state":"ok","rateLimitsHour":1,"overflowsHour":2}],"liveAgents":7,"hubMax":128,"migration":{}}"#
+        let json = #"{"routes":[{"key":"k","label":"Claude plans","limit":6,"ceiling":16,"inFlight":5,"queued":3,"p50Ms":4200.6,"state":"ok","rateLimitsHour":1,"overflowsHour":2}],"liveAgents":7,"hubMax":128,"migration":{"prev":{"hubMax":16}}}"#
         let r = try JSONDecoder().decode(WorkflowRoutes.self, from: Data(json.utf8))
         #expect(r.routes.first?.p50Ms == 4201)
+        // a migration without done still keeps its old caps
+        #expect(r.migration.prev == ["hubMax": 16])
     }
 
     // server routes-workflows.ts GET /api/workflows/routes: host from core limits/host.ts, migration from limits/migrate.ts
