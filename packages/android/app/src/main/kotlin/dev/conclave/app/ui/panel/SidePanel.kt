@@ -101,6 +101,8 @@ import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.Recent
 import dev.conclave.client.logic.SharedChatWords
+import dev.conclave.client.logic.SharedProjectWords
+import dev.conclave.app.ui.friends.ShareProjectSheet
 import dev.conclave.client.acceptChatInvite
 import dev.conclave.client.declineChatInvite
 import dev.conclave.client.model.ChatInviteCard
@@ -153,6 +155,7 @@ fun SidePanel(
     onCanvas: () -> Unit = {},
     inGoals: Boolean = false,
     onGoals: () -> Unit = {},
+    onOpenSharedProject: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -190,6 +193,9 @@ fun SidePanel(
         if (mode == StartMode.ASSISTANT && !hasHome) runCatching { hub.api { it.assistantHome() } }.getOrNull()?.let { hub.putSession(it) }
     }
     var delegatedFolded by rememberSaveable { mutableStateOf(false) }
+    // Share on a project group (web ShareProjectButton): the owner's, as shared projects are
+    val sharedProjects by hub.sharedProjects.collectAsStateWithLifecycle()
+    var sharing by remember { mutableStateOf<Pair<String, String>?>(null) }
     // long press on a conversation: Delete, after a confirm
     var deleting by remember { mutableStateOf<Recent?>(null) }
     val context = LocalContext.current
@@ -264,14 +270,23 @@ fun SidePanel(
             }
             groups.forEach { g ->
                 item(key = "h:" + g.key) {
-                    Text(
-                        g.title,
-                        style = GroupHeadStyle,
-                        color = c.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = GroupHeadTop, bottom = 4.dp).semantics { heading() },
-                    )
+                    val pid = g.key.removePrefix("p:").takeIf { g.key.startsWith("p:") && me?.isOwner == true }
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = GroupHeadTop - if (pid != null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            g.title,
+                            style = GroupHeadStyle,
+                            color = c.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp, bottom = 4.dp).semantics { heading() },
+                        )
+                        if (pid != null) {
+                            val shared = SharedProjectWords.sharedFrom(pid, sharedProjects) != null
+                            TextButton(onClick = { sharing = pid to g.title }, modifier = Modifier.semantics { contentDescription = if (shared) "${g.title} is shared with friends" else "Share ${g.title} with friends" }) {
+                                Text(if (shared) "Shared" else "Share", style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3)
+                            }
+                        }
+                    }
                 }
                 items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
                     PanelRow(
@@ -365,6 +380,9 @@ fun SidePanel(
             },
             onDismiss = { deleting = null },
         )
+    }
+    sharing?.let { (pid, name) ->
+        ShareProjectSheet(onDismiss = { sharing = null }, onShared = onOpenSharedProject, localProjectId = pid, startName = name)
     }
 }
 

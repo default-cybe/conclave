@@ -128,6 +128,9 @@ sealed class DeepLink {
     /** The hub path /shares, or /shares/<id>: the shares, or one from a friend. */
     data class Shares(val id: String? = null) : DeepLink()
 
+    /** conclave://projects[/<id>] or the hub path /projects[/<id>]: the shared projects, or one (a friend.project notice). */
+    data class SharedProjects(val id: String? = null) : DeepLink()
+
     /** conclave://map or the hub path /map. */
     data object MapPage : DeepLink()
 
@@ -208,6 +211,7 @@ sealed class DeepLink {
                     "friend" -> FriendWords.parseLink(s)?.let { FriendInvite(it.link) }
                     "friends" -> Friends(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "shares", "share" -> Shares(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
+                    "projects" -> SharedProjects(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "map" -> MapPage
                     "usage" -> Usage
                     "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
@@ -233,6 +237,7 @@ sealed class DeepLink {
             if (parts.size >= 2 && parts[0] == "settings" && parts[1] == "friends") return Friends(parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size >= 2 && parts[0] == "settings") Settings.of(parts[1], fragment?.let(::decode))?.let { return it }
             if (parts[0] == "shares") return Shares(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
+            if (parts[0] == "projects") return SharedProjects(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size == 1 && parts[0] == "map") return MapPage
             if (parts[0] == "meetings") return Meetings(parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "new" }?.let { decode(it) })
             if (parts.size == 2 && parts[0] == "memory" && parts[1] == "map") return MemoryMap()

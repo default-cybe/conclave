@@ -195,6 +195,9 @@ class HubRepository(
     val receivedShares = MutableStateFlow<List<ReceivedShareDto>>(emptyList())
     val sentShares = MutableStateFlow<List<SentShareDto>>(emptyList())
 
+    /** Projects shared with friends (the owner's), from GET /api/shared-projects and friend.project; without their items. */
+    val sharedProjects = MutableStateFlow<List<dev.conclave.client.model.SharedProjectDto>>(emptyList())
+
     /** Open offers to import a newly paired computer's chats, for the Inbox (core import/offers.ts). */
     val importOffers = MutableStateFlow<List<ImportOffer>>(emptyList())
 
@@ -489,6 +492,7 @@ class HubRepository(
         friendNotes.value = emptyList()
         receivedShares.value = emptyList()
         sentShares.value = emptyList()
+        sharedProjects.value = emptyList()
         importOffers.value = emptyList()
         chatInvites.value = emptyList()
         sharedChats.value = emptyList()
@@ -717,6 +721,7 @@ class HubRepository(
                 if (e.change == "received" || e.change == "updated") FriendMoments.shareArrived(e.share.id)
             }
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
+            is EngineEvent.FriendProject -> putSharedProject(e.project, gone = e.change == "forgotten")
             is EngineEvent.ImportOffered -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
             is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
             else -> Unit
@@ -755,6 +760,8 @@ class HubRepository(
         launch { optional { friendNotes.value = c.friendInbox() } }
         launch { optional { receivedShares.value = c.receivedShares() } }
         launch { optional { sentShares.value = c.sentShares() } }
+        // the owner's only, as the web's ownerOnly: a member's hub answers 403, never an error line
+        launch { runCatching { c.sharedProjects() }.onSuccess { sharedProjects.value = it } }
         // as the web's settle(): a hub or role without offers has none, never an error line
         launch { runCatching { c.importOffers() }.onSuccess { importOffers.value = it } }
         launch { reloadSharedChats(c) }
@@ -957,6 +964,11 @@ class HubRepository(
 
     fun putReceivedShare(s: ReceivedShareDto) {
         receivedShares.update { list -> list.filterNot { it.id == s.id } + s }
+    }
+
+    /** Keep the list's entry current (without items); [gone] drops it. */
+    fun putSharedProject(p: dev.conclave.client.model.SharedProjectDto, gone: Boolean = false) {
+        sharedProjects.update { list -> list.filterNot { it.id == p.id } + listOfNotNull(if (gone) null else p.copy(items = emptyList())) }
     }
 
     fun putSentShare(s: SentShareDto) {
