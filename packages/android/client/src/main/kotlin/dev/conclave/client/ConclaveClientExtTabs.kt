@@ -15,9 +15,12 @@ import kotlinx.serialization.json.put
 // Extensions page, part 2 (#512): MCP servers, Sources, Tools, Hooks and Recipes.
 // The same calls and shapes as packages/core/src/client/index.ts (mcp*, extensionSources,
 // toolsDetail, checkTool, hooks*, hookRecipe*, builtinHooks, projectTrust).
+// Names differ from part 1's (#555) ExtensionSourceInfo, McpTestResult, ProjectTrustInfo,
+// extensionSources and projectTrust so both PRs compile in either merge order.
+// shortcut: two shapes per endpoint, fold them into one after both PRs land.
 
 @Serializable
-data class McpTestResult(val ok: Boolean = false, val ms: Long = 0, val tools: Int = 0, val error: String? = null)
+data class McpTest(val ok: Boolean = false, val ms: Long = 0, val tools: Int = 0, val error: String? = null)
 
 @Serializable
 data class McpToolDto(val name: String, val fullName: String = "", val description: String? = null, val inputSchema: JsonObject? = null, val readOnly: Boolean = false)
@@ -33,11 +36,11 @@ data class McpConnectStep(val cli: String, val command: String? = null, val file
 data class McpConnectRun(val cli: String, val command: String? = null, val exitCode: Int? = null, val stdout: String = "", val stderr: String = "", val skipped: String? = null)
 
 @Serializable
-data class ExtensionSourceCounts(val agents: Int = 0, val skills: Int = 0, val commands: Int = 0)
+data class ExtSourceCounts(val agents: Int = 0, val skills: Int = 0, val commands: Int = 0)
 
 /** toggle is a compat key, a list of keys, or null (always on). */
 @Serializable
-data class ExtensionSourceInfo(val id: String, val label: String = "", val on: Boolean = false, val toggle: JsonElement? = null, val paths: List<String> = emptyList(), val counts: ExtensionSourceCounts = ExtensionSourceCounts())
+data class ExtSource(val id: String, val label: String = "", val on: Boolean = false, val toggle: JsonElement? = null, val paths: List<String> = emptyList(), val counts: ExtSourceCounts = ExtSourceCounts())
 
 @Serializable
 data class ToolAgentAccess(val name: String, val visible: Boolean = false, val why: String? = null)
@@ -63,7 +66,7 @@ data class ToolDetail(
 data class ToolCheckResult(val decision: String = "ask", val reason: String = "", val rule: String? = null, val ruleSource: String? = null, val dangerous: JsonElement? = null, val hooks: Int = 0)
 
 @Serializable
-data class ProjectTrustInfo(val cwd: String = "", val trusted: Boolean = false, val hooks: Int = 0, val allow: Int = 0, val mcpServers: Int = 0, val files: List<String> = emptyList())
+data class TrustInfo(val cwd: String = "", val trusted: Boolean = false, val hooks: Int = 0, val allow: Int = 0, val mcpServers: Int = 0, val files: List<String> = emptyList())
 
 @Serializable
 data class HookHandler(
@@ -120,7 +123,7 @@ data class HookEventInfo(val event: String, val gloss: String = "", val matcherV
 data class HookLintIssue(val level: String = "warn", val event: String = "", val group: Int = 0, val handler: Int? = null, val text: String = "", val fix: JsonObject? = null, val path: String? = null, val plugins: List<String>? = null)
 
 @Serializable
-data class HooksOverview(val events: List<HookEventInfo> = emptyList(), val trust: ProjectTrustInfo? = null, val lint: List<HookLintIssue>? = null)
+data class HooksOverview(val events: List<HookEventInfo> = emptyList(), val trust: TrustInfo? = null, val lint: List<HookLintIssue>? = null)
 
 @Serializable
 data class HookTestResult(
@@ -208,7 +211,7 @@ private fun cwdQ(cwd: String?) = mapOf("cwd" to cwd)
 
 suspend fun ConclaveClient.mcpServers(): List<McpStatus> = get(p("api", "mcp"), ListSerializer(McpStatus.serializer()))
 suspend fun ConclaveClient.restartMcp(name: String): McpStatus = sendJson("POST", p("api", "mcp", name, "restart"), null, McpStatus.serializer())
-suspend fun ConclaveClient.testMcp(name: String): McpTestResult = sendJson("POST", p("api", "mcp", name, "test"), null, McpTestResult.serializer())
+suspend fun ConclaveClient.testMcp(name: String): McpTest = sendJson("POST", p("api", "mcp", name, "test"), null, McpTest.serializer())
 suspend fun ConclaveClient.mcpTools(name: String): List<McpToolDto> = get(p("api", "mcp", name, "tools"), ListSerializer(McpToolDto.serializer()))
 suspend fun ConclaveClient.callMcpTool(name: String, tool: String, args: JsonObject): McpCallResult =
     sendJson("POST", p("api", "mcp", name, "call"), buildJsonObject { put("tool", tool); put("args", args) }, McpCallResult.serializer())
@@ -230,7 +233,7 @@ suspend fun ConclaveClient.connectMcp(name: String, device: String, clis: List<S
 
 // ---------------------------------------------------------------- sources and tools
 
-suspend fun ConclaveClient.extensionSources(cwd: String? = null): List<ExtensionSourceInfo> = get(p("api", "extensions", "sources"), ListSerializer(ExtensionSourceInfo.serializer()), cwdQ(cwd))
+suspend fun ConclaveClient.extSources(cwd: String? = null): List<ExtSource> = get(p("api", "extensions", "sources"), ListSerializer(ExtSource.serializer()), cwdQ(cwd))
 suspend fun ConclaveClient.toolsDetail(cwd: String? = null, agent: String? = null): List<ToolDetail> =
     get(p("api", "tools"), ListSerializer(ToolDetail.serializer()), mapOf("cwd" to cwd, "agent" to agent))
 suspend fun ConclaveClient.checkTool(tool: String, input: JsonObject?, agent: String?, mode: String?, cwd: String?): ToolCheckResult =
@@ -257,6 +260,9 @@ suspend fun ConclaveClient.fixHook(issue: HookLintIssue, cwd: String?) =
     sendUnit("POST", p("api", "hooks", "fix"), buildJsonObject {
         put("path", issue.path.orEmpty()); cwd?.let { put("cwd", it) }; put("event", issue.event); put("group", issue.group); issue.handler?.let { put("handler", it) }; put("text", issue.text)
     })
+/** The hub's lint for a HooksConfig as typed, before it is saved. */
+suspend fun ConclaveClient.lintHooks(hooks: JsonObject): List<HookLintIssue> =
+    sendJson("POST", p("api", "hooks", "lint"), buildJsonObject { put("hooks", hooks) }, ListSerializer(HookLintIssue.serializer()))
 suspend fun ConclaveClient.hookRecipes(cwd: String? = null): List<HookRecipe> = get(p("api", "hooks", "recipes"), ListSerializer(HookRecipe.serializer()), cwdQ(cwd))
 suspend fun ConclaveClient.hookRecipe(id: String): HookRecipe = get(p("api", "hooks", "recipes", id), HookRecipe.serializer())
 suspend fun ConclaveClient.testHookRecipe(id: String): List<RecipeTestResult> = sendJson("POST", p("api", "hooks", "recipes", id, "test"), null, ListSerializer(RecipeTestResult.serializer()))
@@ -269,6 +275,6 @@ suspend fun ConclaveClient.removeHookRecipe(id: String, scope: String?, cwd: Str
 suspend fun ConclaveClient.builtinHooks(): List<BuiltinHook> = get(p("api", "hooks", "builtin"), ListSerializer(BuiltinHook.serializer()))
 suspend fun ConclaveClient.setBuiltinHook(id: String, enabled: Boolean? = null, budgetChars: Int? = null): BuiltinHook =
     sendJson("PATCH", p("api", "hooks", "builtin", id), buildJsonObject { enabled?.let { put("enabled", it) }; budgetChars?.let { put("budgetChars", it) } }, BuiltinHook.serializer())
-suspend fun ConclaveClient.projectTrust(cwd: String): ProjectTrustInfo = get(p("api", "trust"), ProjectTrustInfo.serializer(), cwdQ(cwd))
-suspend fun ConclaveClient.setProjectTrust(cwd: String, trusted: Boolean): ProjectTrustInfo =
-    sendJson("POST", p("api", "trust"), buildJsonObject { put("cwd", cwd); put("trusted", trusted) }, ProjectTrustInfo.serializer())
+suspend fun ConclaveClient.trustOf(cwd: String): TrustInfo = get(p("api", "trust"), TrustInfo.serializer(), cwdQ(cwd))
+suspend fun ConclaveClient.setTrust(cwd: String, trusted: Boolean): TrustInfo =
+    sendJson("POST", p("api", "trust"), buildJsonObject { put("cwd", cwd); put("trusted", trusted) }, TrustInfo.serializer())
