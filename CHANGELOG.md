@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+
+- iPad Canvas opens a file on the free graph canvas, as the web does: blocks laid out in phase bands with their wires, a dot grid, a minimap, Fit and zoom, pan and pinch. Dragging a block of a program or a workflow of yours moves it, and the place is saved to the file's layout. A workflow of yours has Ask the agent, which starts its own Code session in the script's folder (one per file) and shows the new script when the agent is done. A phone keeps the block list.
+
 ## [0.4.141] - 2026-12-15
 
 ### Added

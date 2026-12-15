@@ -916,6 +916,17 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    /// A workflow of yours, then Ask the agent: the box that starts its own Code session in the script's folder.
+    @MainActor func testCanvasAskLight() throws {
+        try page("canvasask", "light", ["-openPage", "canvas"]) { app in
+            let row = app.buttons["canvas-wf:nightly-notes"]
+            if row.waitForExistence(timeout: 12) { row.tap() }
+            let ask = app.buttons["workflow-ask"]
+            if ask.waitForExistence(timeout: 8) { ask.tap() }
+            return app.buttons["canvas-ask-send"]
+        }
+    }
+
     /// A program with Select on and two blocks picked: Copy 2, Delete 2, Done.
     @MainActor func testCanvasMultiLight() throws {
         try page("canvasmulti", "light", ["-openPage", "canvas"]) { app in

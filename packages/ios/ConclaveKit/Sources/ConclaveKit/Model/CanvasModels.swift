@@ -107,25 +107,60 @@ public struct FlowArg: Sendable, Hashable, Decodable {
     }
 }
 
+/// A wire of the graph (core client/graph.ts GraphEdge): `name` is what it carries.
+public struct GraphEdge: Sendable, Hashable, Decodable {
+    public var from: String
+    public var to: String
+    public var name = ""
+
+    public init(from: String, to: String, name: String = "") {
+        self.from = from
+        self.to = to
+        self.name = name
+    }
+
+    private enum K: String, CodingKey { case from, to, name }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        from = try c.decode(String.self, forKey: .from)
+        to = try c.decode(String.self, forKey: .to)
+        name = try c.or(.name, "")
+    }
+}
+
+/// A node's place on the free canvas, in canvas points (the layout side file `<name>.layout.json`).
+public struct GraphPoint: Sendable, Hashable, Codable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
 public struct WorkflowGraph: Sendable, Hashable, Decodable {
     public var name = ""
     public var phases: [String] = []
     public var nodes: [GraphNode] = []
+    public var edges: [GraphEdge] = []
     /// A script that does not parse says why.
     public var error: String?
 
-    public init(name: String = "", phases: [String] = [], nodes: [GraphNode] = []) {
+    public init(name: String = "", phases: [String] = [], nodes: [GraphNode] = [], edges: [GraphEdge] = []) {
         self.name = name
         self.phases = phases
         self.nodes = nodes
+        self.edges = edges
     }
 
-    private enum K: String, CodingKey { case name, phases, nodes, error }
+    private enum K: String, CodingKey { case name, phases, nodes, edges, error }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         name = try c.or(.name, "")
         phases = try c.or(.phases, [])
         nodes = try c.or(.nodes, [])
+        edges = (try? c.or(.edges, [GraphEdge]())) ?? []
         error = try? c.opt(.error)
     }
 }
@@ -139,8 +174,10 @@ public struct WorkflowGraphView: Sendable, Hashable, Decodable {
     public var readOnly: String?
     /// The script's version: an edit names it, and a changed script answers 409.
     public var sha = ""
+    /// Node positions the owner dragged; nodes not in it are laid out (GraphLayout.placed).
+    public var layout: [String: GraphPoint]?
 
-    private enum K: String, CodingKey { case graph, source, editable, readOnly, sha }
+    private enum K: String, CodingKey { case graph, source, editable, readOnly, sha, layout }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         graph = try c.or(.graph, WorkflowGraph())
@@ -148,6 +185,7 @@ public struct WorkflowGraphView: Sendable, Hashable, Decodable {
         editable = try c.or(.editable, false)
         readOnly = try? c.opt(.readOnly)
         sha = (try? c.or(.sha, "")) ?? ""
+        layout = try? c.opt(.layout)
     }
 }
 
@@ -385,8 +423,10 @@ public struct FlowView: Sendable, Hashable, Decodable {
     /// The file's version: every edit names the one it was made on, and a changed file answers 409.
     public var sha = ""
     public var lastRun: FlowRunView?
+    /// Block positions the owner dragged on the free canvas.
+    public var layout: [String: GraphPoint]?
 
-    private enum K: String, CodingKey { case name, path, graph, sha, lastRun }
+    private enum K: String, CodingKey { case name, path, graph, sha, lastRun, layout }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         name = try c.or(.name, "")
@@ -394,6 +434,7 @@ public struct FlowView: Sendable, Hashable, Decodable {
         graph = try c.or(.graph, WorkflowGraph())
         sha = try c.or(.sha, "")
         lastRun = try? c.opt(.lastRun)
+        layout = try? c.opt(.layout)
     }
 }
 
@@ -546,6 +587,9 @@ extension CanvasWords {
     }
 }
 
+struct LayoutBody: Encodable { var nodes: [String: GraphPoint] }
+struct WorkflowPathOnly: Decodable { var path: String? }
+
 /// GET /api/sessions/:id/flows: one program in the session's folder.
 public struct FlowSummary: Sendable, Hashable, Decodable {
     public var name: String
@@ -682,6 +726,15 @@ extension ConclaveClient {
     public func removeWorkflowStep(_ id: String, nodeId: String, baseSha: String) async throws -> WorkflowEditResult {
         try await send("POST", ["api", "workflows", id, "graph", "remove"], JSONValue.object(["nodeId": .string(nodeId), "baseSha": .string(baseSha)]))
     }
+    /// The free canvas's dragged positions (PUT .../graph/layout); the whole map each time.
+    public func saveWorkflowLayout(_ id: String, _ nodes: [String: GraphPoint]) async throws {
+        try await sendUnit("PUT", ["api", "workflows", id, "graph", "layout"], LayoutBody(nodes: nodes))
+    }
+    public func saveFlowLayout(_ sessionId: String, _ name: String, _ nodes: [String: GraphPoint]) async throws {
+        try await sendUnit("PUT", ["api", "sessions", sessionId, "flows", name, "graph", "layout"], LayoutBody(nodes: nodes))
+    }
+    /// One workflow with its script's path (GET /api/workflows/:id): Ask the agent works in that folder.
+    public func workflowPath(_ id: String) async throws -> String? { (try await get(["api", "workflows", id]) as WorkflowPathOnly).path }
     /// Undo: the script back to `sha`, if it is still `baseSha`.
     public func restoreWorkflowGraph(_ id: String, sha: String, baseSha: String) async throws -> WorkflowEditResult {
         try await send("POST", ["api", "workflows", id, "graph", "restore"], JSONValue.object(["sha": .string(sha), "baseSha": .string(baseSha)]))
