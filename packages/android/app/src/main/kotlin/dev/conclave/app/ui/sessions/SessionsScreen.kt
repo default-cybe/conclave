@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -114,7 +115,8 @@ fun SessionsScreen(
             TopBar(title, onBack = onBack, actions = {
                 if (chats == null) {
                     Box {
-                        TextButton(onClick = { options = true }) { Text("List options") }
+                        // an icon, so the bar's title keeps its room (a word here pushed it out)
+                        IconButton(onClick = { options = true }) { Icon(Icons.Outlined.SwapVert, contentDescription = "List options", tint = c.fg2) }
                         DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                             GroupLabel("Group by")
                             Lists.AllGroup.entries.forEach { g ->

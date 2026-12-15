@@ -283,6 +283,9 @@ done
 await_text Menu 60
 sleep 5
 
+# Security mode on for the demo account, so the picker and the panel show it (#485)
+curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"modes":{"security":true,"canvas":true}}' "$hub/api/me" >/dev/null || true
+
 fix=$(field sessions.fix)
 push=$(field sessions.push)
 routes=$(field sessions.routes)
@@ -308,9 +311,10 @@ for t in light dark; do
   # the mode picker, then Code's groups with "+" and a row's long-press menu, then Security's hunts (#485)
   { pick Code && sleep 1 && await_text "What to start: Code" 10 && sleep 2 && shot "panel-code-$t.png"; } || true
   { long_press "Fix login redirect" && await_text Archive 10 && sleep 1 && shot "row-menu-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2; } || true
+  # a group's "+": Home in Code, starting in that group's folder; then the panel again
+  { await_text "New session in fernway-web" 10 tap && sleep 3 && shot "group-plus-$t.png" && await_text Menu 15 tap && sleep 2; } || true
+  # Security (turned on for the demo account above): its hunts and the picker's five modes
   { pick Security && sleep 1 && await_text "What to start: Security" 10 && sleep 2 && shot "panel-security-$t.png"; } || true
-  # a group's "+": Home in Security, starting in that group's folder; then the panel again
-  { await_text "New session in *" 10 tap && sleep 3 && shot "group-plus-$t.png" && await_text Menu 15 tap && sleep 2; } || true
   # the panel's mode picker: Chat, Assistant, Code, Security, Canvas
   await_text "What to start*" 10 tap && sleep 1 && await_text Canvas 10 && shot "mode-picker-$t.png"
   await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
@@ -494,9 +498,9 @@ for t in light dark; do
   adb shell am start -W -n "$activity" >/dev/null
   await_text Menu 30 && panel_pick Canvas && await_text "Library workflows" 20 && sleep 2 && shot "canvas-list-$t.png"
   # the panel over Canvas lists its programs and workflows (#485)
-  { await_text Menu 15 tap && await_text "All of Canvas" 10 && sleep 1 && shot "panel-canvas-$t.png"; } || true
+  { await_text Menu 15 tap && await_text "Programs and workflows" 10 && sleep 1 && shot "panel-canvas-$t.png"; } || true
   close_panel
-  dump && find_text "All of Canvas" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+  dump && find_text "Programs and workflows" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
   # Recent runs sit under the library, below the fold
   adb shell input swipe 600 2400 600 400 300 && sleep 2
   await_text "review-login-fix" 15 tap && await_text "Run of review-login-fix*" 20 && sleep 3 && shot "canvas-run-$t.png"
