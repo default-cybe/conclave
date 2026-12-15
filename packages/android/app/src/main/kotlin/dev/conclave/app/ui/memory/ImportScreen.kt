@@ -103,9 +103,10 @@ private fun dateRange(a: Long, b: Long): String {
  * progress with Pause, Resume, Cancel and Undo.
  */
 @Composable
-fun ImportScreen(onBack: () -> Unit) {
+fun ImportScreen(onBack: () -> Unit, device: String? = null) {
     val hub = LocalAppContainer.current.hub
-    val vm: ImportViewModel = viewModel { ImportViewModel(hub) }
+    // from the Inbox's offer: that computer picked, as the web's /sessions?import=<device>
+    val vm: ImportViewModel = viewModel { ImportViewModel(hub).also { if (device != null) it.device.value = device } }
     val devices by hub.devices.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val picked by vm.device.collectAsStateWithLifecycle()
@@ -133,7 +134,7 @@ fun ImportScreen(onBack: () -> Unit) {
     val c = Conclave.colors
 
     val scanDevices = ImportWords.scanDevices(devices)
-    val dev = picked ?: ImportWords.defaultDevice(scanDevices)
+    val dev = ImportWords.startDevice(picked, scanDevices)
     val names = devices.associate { it.id to (it.name.ifBlank { if (it.id == "local") "the hub" else it.id }) }
     LaunchedEffect(dev, source, since, hideImported, showSkipped) { vm.scan(dev) }
 

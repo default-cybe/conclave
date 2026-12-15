@@ -222,4 +222,34 @@ class TasksTest {
         assertNull(WorkflowWords.resultLine(null, "Workflow x done.\n\n(no result)"))
         assertEquals(200, WorkflowWords.resultLine(JsonPrimitive("y".repeat(300)))?.length)
     }
+
+    @Test
+    fun aTaskWaitsOnYouWhenItOrOneUnderItAsks() {
+        val child = Session("c1", title = "Find the auth code", agent = "explore", status = SessionStatus.RUNNING, parentId = "s1")
+        val agent = RunningTask.Agent(task, child)
+        val flowTask = RunningTask.Flow(run("r1"), flow)
+        assertFalse(Tasks.waiting(agent, emptyList()))
+        assertFalse(Tasks.waiting(flowTask, emptyList()))
+        // the subagent's own session asks, or one under it
+        val deep = dev.conclave.client.model.ApprovalRequest("ap1", "c2", rootSessionId = "s1", from = dev.conclave.client.model.AskFrom(sessionId = "c2", chain = listOf("c1", "c2")))
+        assertTrue(Tasks.waiting(agent, listOf(deep)))
+        assertTrue(Tasks.waiting(RunningTask.Agent(task, child.copy(status = SessionStatus.WAITING_INPUT)), emptyList()))
+        // a workflow agent of the run asks
+        val wf = dev.conclave.client.model.QuestionRequest("q1", "w_agent", rootSessionId = "s1", from = dev.conclave.client.model.AskFrom(sessionId = "w_agent", workflow = dev.conclave.client.model.AskWorkflow(runId = "r1", name = "deep-research")))
+        assertTrue(Tasks.waiting(flowTask, listOf(wf)))
+        assertFalse(Tasks.waiting(agent, listOf(wf)))
+    }
+
+    @Test
+    fun theTodoStripSaysHowFarThePlanIsAndTheStepNow() {
+        val t = { c: String, s: dev.conclave.client.model.TodoStatus, a: String? -> dev.conclave.client.model.Todo(c, a, s) }
+        val done = dev.conclave.client.model.TodoStatus.COMPLETED
+        val now = dev.conclave.client.model.TodoStatus.IN_PROGRESS
+        val next = dev.conclave.client.model.TodoStatus.PENDING
+        assertNull(Tasks.todoStrip(emptyList()))
+        assertNull(Tasks.todoStrip(listOf(t("Pin HS256", done, null))))
+        assertEquals("1 of 3" to "Handling empty tokens", Tasks.todoStrip(listOf(t("Pin HS256", done, null), t("Handle empty tokens", now, "Handling empty tokens"), t("Test", next, null))))
+        assertEquals("1 of 2" to null, Tasks.todoStrip(listOf(t("Pin HS256", done, null), t("Test", next, null))))
+        assertEquals("0 of 1" to "Test", Tasks.todoStrip(listOf(t("Test", now, null))))
+    }
 }

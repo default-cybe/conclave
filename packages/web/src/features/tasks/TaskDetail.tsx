@@ -77,7 +77,8 @@ export function TaskDetail({ task, onClose, page }: { task: Task; onClose?: () =
       .map((l) => l.trim())
       .filter(Boolean);
     if (ls.join(',') !== task.labels.join(',')) p.labels = ls;
-    if ((project.trim() || undefined) !== task.project) p.project = project.trim() || undefined;
+    // "" clears it: the hub keeps a missing field
+    if ((project.trim() || undefined) !== task.project) p.project = project.trim();
     return p;
   };
   // save typed text when the sheet closes or the page unmounts
@@ -174,7 +175,7 @@ export function TaskDetail({ task, onClose, page }: { task: Task; onClose?: () =
               size="sm"
               value={project}
               onChange={(e) => setProject(e.target.value)}
-              onBlur={() => void commit({ project: project.trim() || undefined })}
+              onBlur={() => void commit({ project: project.trim() || (task.project ? '' : undefined) })}
               onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
               placeholder="None"
               aria-label="Project"
@@ -194,7 +195,7 @@ export function TaskDetail({ task, onClose, page }: { task: Task; onClose?: () =
                   type="datetime-local"
                   mono
                   value={localValue(task.due)}
-                  onChange={(e) => void commit({ due: e.target.value ? new Date(e.target.value).getTime() : undefined })}
+                  onChange={(e) => void commit({ due: e.target.value ? new Date(e.target.value).getTime() : 0 })}
                   className={task.due ? undefined : 'text-fg-3 focus:text-fg'}
                   aria-label="Due"
                 />

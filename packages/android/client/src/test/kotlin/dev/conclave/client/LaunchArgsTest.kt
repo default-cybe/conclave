@@ -57,4 +57,13 @@ class LaunchArgsTest {
         assertNotNull(Launch.argsOf(null, LaunchForm(raw = "{bad")).error)
         assertEquals(Json.parseToJsonElement("""{"q":1}"""), Launch.argsOf(null, LaunchForm(raw = """{"q":1}""")).args)
     }
+
+    @Test
+    fun `budget reads k and m`() {
+        assertEquals(0L, Launch.budgetTokens(" "))
+        assertEquals(500_000L, Launch.budgetTokens("500k"))
+        assertEquals(2_500_000L, Launch.budgetTokens("2.5M"))
+        assertEquals(1200L, Launch.budgetTokens("1200"))
+        assertEquals(null, Launch.budgetTokens("lots"))
+    }
 }

@@ -241,14 +241,39 @@ struct SubscriptionsSetup: View {
             .buttonStyle(QuietPress(radius: 0)).disabled(busy != nil)
         }
         CardSection(title: "CLIProxyAPI") {
-            CardRow(label: "Version", detail: s.updateVersion.map { "Version \($0) is ready to install. The hub goes back to this one if it does not start." } ?? (s.mode == "builtin" ? "The version this hub pins." : "The version that answers.")) {
+            CardRow(label: "Version", detail: Self.versionDetail(s)) {
                 HStack(spacing: 10) {
                     Text(s.version ?? "none").font(.mono(13)).foregroundStyle(Tone.fg)
-                    if let v = s.updateVersion {
-                        Button(busy == "update" ? "Updating" : "Update") { Task { await update() } }
+                    if let c = s.updater?.candidate {
+                        Button(busy == "update" ? "Updating" : "Update") { Task { await update(c.tag) } }
                             .buttonStyle(CVButton(look: .outline, height: 30, size: 12.5)).disabled(busy != nil)
-                            .fixedSize().accessibilityLabel("Update to \(v)")
+                            .fixedSize().accessibilityLabel("Update to \(c.tag)")
                     }
+                }
+            }
+            if let u = s.updater, s.mode == "builtin" {
+                if let c = u.candidate, c.major == true {
+                    Text("\(c.tag) is a new major version. It installs only when you tap Update.").font(.sans(12.5)).foregroundStyle(Tone.warn)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                }
+                if let c = u.candidate, let link = c.url, let url = URL(string: link) {
+                    CardRow(label: "Release notes", detail: c.publishedAt.map { "Published " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .abbreviated, time: .omitted) }) {
+                        Link(c.tag, destination: url).font(.mono(12.5)).foregroundStyle(Tone.fg2)
+                    }
+                }
+                if let e = u.lastError {
+                    Text(u.phase == "rolledback" ? "The last update went back: \(e)" : "The last update failed: \(e)").font(.sans(12.5)).foregroundStyle(Tone.warn)
+                        .padding(.horizontal, 14).padding(.vertical, 8).fixedSize(horizontal: false, vertical: true)
+                }
+                CardRow(label: "Install stable releases by itself", detail: "It checks each release first and goes back when the new one does not start or answer.") {
+                    Toggle("Install stable releases by itself", isOn: Binding(get: { u.auto }, set: { v in Task { await channel(v) } }))
+                        .labelsHidden().tint(Tone.signal).disabled(busy != nil)
+                }
+                if u.canRollback {
+                    Button { Task { await rollback() } } label: {
+                        CardRow(label: busy == "rollback" ? "Going back" : "Roll back", detail: "Put the copy before the last update back.") { Image(systemName: "arrow.uturn.backward").foregroundStyle(Tone.fg3) }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(QuietPress(radius: 0)).disabled(busy != nil).accessibilityIdentifier("cpa-rollback")
                 }
             }
             if let b = s.binary {
@@ -332,10 +357,27 @@ struct SubscriptionsSetup: View {
         }
     }
 
-    private func update() async {
-        busy = "update"
+    static func versionDetail(_ s: SubscriptionsStatus) -> String {
+        if let c = s.updater?.candidate { return "Version \(c.tag) is ready to install. The hub goes back to this one if it does not start." }
+        return s.mode == "builtin" ? "The version this hub runs." : "The version that answers."
+    }
+
+    private func update(_ tag: String) async {
+        await act("update", "CLIProxyAPI \(tag) is installed.") { status = try await hub.client.updateSubscriptions(tag: tag) }
+    }
+
+    private func rollback() async {
+        await act("rollback", "The copy before the last update is back.") { status = try await hub.client.rollbackCpa() }
+    }
+
+    private func channel(_ on: Bool) async {
+        await act("channel", on ? "Stable releases install by themselves." : "Updates wait for you.") { status.updater = try await hub.client.setCpaChannel(auto: on) }
+    }
+
+    private func act(_ id: String, _ done: String, _ op: () async throws -> Void) async {
+        busy = id
         defer { busy = nil }
-        do { status = try await hub.client.updateSubscriptions(); line = "CLIProxyAPI is up to date." } catch {
+        do { try await op(); line = done } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }

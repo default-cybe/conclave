@@ -56,7 +56,8 @@ import { AskAside, AttachmentStrip, ContextRing, memoryModeOf, memoryPatch, Mode
 import { FolderChip } from '@/features/home/Where';
 import { CODE_AGENT, customAgent, modeOf } from '@/features/home/start';
 import { useModeOn } from '@/features/home/modes';
-import { COMPOSE_EVENT, downloadExport, type ComposeDetail } from './util';
+import { appendDraft, COMPOSE_EVENT, downloadExport, type ComposeDetail } from './util';
+import { usePutBack } from '@/features/conversation/state';
 import { announceSent } from './window';
 import { compactChat, rewindLast } from '@/features/conversation/actions';
 import { readDesign } from '@conclave/core/session/design-directions';
@@ -164,6 +165,12 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
   }, [session.id]);
+  // Edit on a queued message: its words after what is here, its files with these
+  usePutBack(session.id, (b) => {
+    setText((now) => appendDraft(now, b.text));
+    setFiles((now) => [...now, ...b.files]);
+    requestAnimationFrame(() => box.current?.focus());
+  });
 
   // grow to 12 lines (6 on phones), then scroll
   useLayoutEffect(() => {
@@ -601,6 +608,15 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
           add={<AddButton onFiles={(list) => void addFiles(list)} />}
           // a participant's turns run on their own seat and its model: the owner's pickers are not theirs to change
           options={mineRow ? undefined : <OptionsButton label="Options: agent, device and permissions" onClick={() => setSheet(true)} />}
+          // the slot before the mic: Steer, as on a computer, while a turn runs and the box has words
+          model={
+            running &&
+            hasText && (
+              <Button variant="quiet" busy={sending === 'steer'} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send(text, 'steer')} title="Add this to the running turn now" className="h-11 px-3 text-[15px]">
+                Steer
+              </Button>
+            )
+          }
           mic={canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />}
           send={
             <PhoneSend

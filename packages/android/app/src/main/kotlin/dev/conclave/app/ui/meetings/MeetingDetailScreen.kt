@@ -2,7 +2,23 @@
 
 package dev.conclave.app.ui.meetings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import dev.conclave.client.logic.MeetingRecord
+import dev.conclave.client.model.Session
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,10 +79,20 @@ import dev.conclave.client.cancelPrep
 import dev.conclave.client.deleteMeeting
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Meetings
+import dev.conclave.client.logic.PrepExtras
 import dev.conclave.client.meeting
 import dev.conclave.client.meetingNotes
 import dev.conclave.client.meetingPrep
 import dev.conclave.client.meetingToChat
+import dev.conclave.client.meetingTranscript
+import dev.conclave.client.meetingCalendar
+import dev.conclave.client.armMeeting
+import dev.conclave.client.endMeeting
+import dev.conclave.client.prepExtra
+import dev.conclave.client.model.MeetingNotes
+import dev.conclave.client.model.MeetingTranscript
+import dev.conclave.client.model.SessionKind
+import dev.conclave.client.model.TextBlock
 import dev.conclave.client.saveMeetingToMemory
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Meeting
@@ -86,9 +112,16 @@ import kotlinx.serialization.json.longOrNull
 class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubViewModel(hub) {
     val meeting = MutableStateFlow<Meeting?>(null)
     val prep = MutableStateFlow<PrepView?>(null)
-    val notes = MutableStateFlow<String?>(null)
+    val notes = MutableStateFlow<MeetingNotes?>(null)
+    val transcript = MutableStateFlow(MeetingTranscript())
+    /** The answers' text, by message id, from the meeting's session. */
+    val answerText = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** 11.3.2: the linked calendar event's new start, when it moved from the meeting's. */
+    val moved = MutableStateFlow<Long?>(null)
     val presets = MutableStateFlow<List<SteeringPreset>>(emptyList())
     val error = MutableStateFlow<String?>(null)
+    /** "Also include chats": its writes in order, before Prepare. */
+    private val extras = PrepExtras { ids -> hub.api { it.prepExtra(id, ids) } }
 
     init {
         load()
@@ -96,7 +129,13 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
         viewModelScope.launch {
             hub.events.collect { e ->
                 when (e) {
-                    is EngineEvent.MeetingUpdated -> if (e.meeting.id == id) meeting.value = e.meeting
+                    // shortcut: the phone has no segment or answer events, so the record reloads on each update; add them if a live view is wanted
+                    is EngineEvent.MeetingUpdated -> if (e.meeting.id == id) {
+                        val was = meeting.value?.status
+                        meeting.value = e.meeting
+                        loadRecord(e.meeting)
+                        if (was != e.meeting.status && e.meeting.status == "ended") loadNotes()
+                    }
                     is EngineEvent.MeetingPrep -> if (e.meetingId == id) {
                         val was = prep.value?.state
                         prep.value = (prep.value ?: PrepView()).copy(state = e.state, progress = e.progress)
@@ -116,7 +155,9 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
                 val m = hub.api { it.meeting(id) }
                 meeting.value = m
                 error.value = null
-                if (m.status == "ended" && notes.value == null) notes.value = runCatching { hub.api { it.meetingNotes(id) } }.getOrNull()
+                if (m.status == "ended" && notes.value == null) loadNotes()
+                loadRecord(m)
+                checkMoved(m)
             } catch (e: Exception) {
                 error.value = errorText(e)
             }
@@ -124,13 +165,74 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
         loadPrep()
     }
 
+    private fun loadNotes() {
+        viewModelScope.launch { notes.value = runCatching { hub.api { it.meetingNotes(id) } }.getOrNull() }
+    }
+
+    /** The transcript and the answers with their text (web useMeeting). */
+    private fun loadRecord(m: Meeting) {
+        viewModelScope.launch {
+            val t = runCatching { hub.api { it.meetingTranscript(id) } }.getOrNull() ?: return@launch
+            transcript.value = t
+            if (t.answers.isNotEmpty() && m.sessionId.isNotBlank()) {
+                val msgs = runCatching { hub.api { it.messages(m.sessionId) } }.getOrElse { emptyList() }
+                answerText.value = msgs.associate { msg -> msg.id to msg.content.filterIsInstance<TextBlock>().joinToString("") { it.text } }
+            }
+        }
+    }
+
+    private fun checkMoved(m: Meeting) {
+        val event = m.calendarEventId
+        val start = m.scheduledAt.takeIf { m.status == "scheduled" }
+        if (event == null || start == null) return
+        viewModelScope.launch {
+            val day = 24 * 60 * 60_000L
+            val e = runCatching { hub.api { it.meetingCalendar(start - 7 * day, start + 7 * day) } }.getOrNull()?.firstOrNull { it.id == event }
+            moved.value = e?.start?.takeIf { it != start && it > System.currentTimeMillis() }
+        }
+    }
+
+    /** "Move": the meeting to the event's new start. */
+    fun moveTo(at: Long) = action {
+        meeting.value = hub.api { it.updateMeeting(id, MeetingInput(scheduledAt = at)) }
+        moved.value = null
+    }
+
+    fun keepTime() {
+        moved.value = null
+    }
+
+    /** "Start now": ready for the desktop app to listen. */
+    fun arm() = action { meeting.value = hub.api { it.armMeeting(id) } }
+
+    fun end() = action { meeting.value = hub.api { it.endMeeting(id) } }
+
+    /** "Also include chats": the ticked list goes to the hub at once (web ExtraChats). */
+    fun setExtra(ids: List<String>) {
+        prep.value = prep.value?.copy(extra = ids)
+        action {
+            try {
+                extras.set(ids)
+            } catch (e: Exception) {
+                // the ticks go back to what the hub has
+                prep.value = prep.value?.copy(extra = extras.confirmed)
+                throw e
+            }
+        }
+    }
+
+    suspend fun findChats(q: String) = runCatching { hub.api { it.listSessions(kind = SessionKind.CHAT, search = q, limit = 8) } }.getOrElse { emptyList() }
+
     // a 0.4.51 hub has no prep route: the tab says it cannot prepare there
     private fun loadPrep() {
-        viewModelScope.launch { prep.value = runCatching { hub.api { it.meetingPrep(id) } }.getOrElse { PrepView(state = "none", error = errorText(it)) } }
+        viewModelScope.launch {
+            prep.value = runCatching { hub.api { it.meetingPrep(id) } }.onSuccess { extras.confirmed = it.extra }.getOrElse { PrepView(state = "none", error = errorText(it)) }
+        }
     }
 
     fun prepare(approve: Boolean = false) = action {
-        hub.api { it.startPrep(id, approve) }
+        // after every tick in "Also include chats" reached the hub
+        extras.after { hub.api { it.startPrep(id, approve) } }
         prep.value = (prep.value ?: PrepView()).copy(state = "queued", error = null)
     }
 
@@ -156,8 +258,8 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     /** The notes as one memory; a second tap finds the same one (core meeting saveToMemory). */
     fun saveToMemory() = action("Saved to memory") { meeting.value = hub.api { it.saveMeetingToMemory(id) } }
 
-    /** A new chat with the meeting's prep, notes and transcript; no turn runs until you ask. */
-    fun openAsChat(onOpen: (String) -> Unit) = action { onOpen(hub.api { it.meetingToChat(id) }.id) }
+    /** A new chat or code session ([to]), or a message in chat [sessionId], with the meeting's prep, notes and transcript; no turn runs until you ask. */
+    fun openInChat(to: String = "chat", sessionId: String? = null, onOpen: (Session) -> Unit) = action { onOpen(hub.api { it.meetingToChat(id, to, sessionId) }) }
 
     fun delete(onDone: () -> Unit) = action {
         hub.api { it.deleteMeeting(id) }
@@ -173,7 +275,15 @@ private enum class Tab(val label: String) { PREP("Prep"), STEERING("Steering"), 
  * points to the desktop app.
  */
 @Composable
-fun MeetingDetailScreen(id: String, onBack: () -> Unit, onEdit: (String) -> Unit, onOpenChat: (String) -> Unit = {}) {
+fun MeetingDetailScreen(
+    id: String,
+    onBack: () -> Unit,
+    onEdit: (String) -> Unit,
+    onOpenChat: (String) -> Unit = {},
+    onOpenSession: (String) -> Unit = onOpenChat,
+    onOpenTasks: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+) {
     val hub = LocalAppContainer.current.hub
     val vm: MeetingDetailViewModel = viewModel(key = "meeting:$id") { MeetingDetailViewModel(hub, id) }
     val meeting by vm.meeting.collectAsStateWithLifecycle()
@@ -215,14 +325,14 @@ fun MeetingDetailScreen(id: String, onBack: () -> Unit, onEdit: (String) -> Unit
                     TextButton(onClick = { vm.load() }) { Text("Retry") }
                 }
                 m == null -> LoadingBox()
-                else -> Body(vm, m, prep, onEdit, onOpenChat)
+                else -> Body(vm, m, prep, onEdit, { s: Session -> if (s.isChat) onOpenChat(s.id) else onOpenSession(s.id) }, onOpenTasks, onOpenMemory)
             }
         }
     }
     if (deleting) {
         ConfirmDialog(
-            title = "Delete ${m?.title?.ifBlank { null } ?: "this meeting"}?",
-            text = "Its prep, reminders and transcript go too.",
+            title = "Delete this meeting?",
+            text = "The transcript, answers, session and its memory entry go. The notes file in the project and its tasks stay.",
             confirmLabel = "Delete",
             destructive = true,
             onConfirm = {
@@ -235,7 +345,15 @@ fun MeetingDetailScreen(id: String, onBack: () -> Unit, onEdit: (String) -> Unit
 }
 
 @Composable
-private fun Body(vm: MeetingDetailViewModel, m: Meeting, prep: PrepView?, onEdit: (String) -> Unit, onOpenChat: (String) -> Unit) {
+private fun Body(
+    vm: MeetingDetailViewModel,
+    m: Meeting,
+    prep: PrepView?,
+    onEdit: (String) -> Unit,
+    onOpenChat: (Session) -> Unit,
+    onOpenTasks: () -> Unit,
+    onOpenMemory: () -> Unit,
+) {
     val c = Conclave.colors
     val devices by LocalAppContainer.current.hub.devices.collectAsStateWithLifecycle()
     val notes by vm.notes.collectAsStateWithLifecycle()
@@ -259,32 +377,54 @@ private fun Body(vm: MeetingDetailViewModel, m: Meeting, prep: PrepView?, onEdit
             StateWordText(word, tone)
             if (sub.isNotBlank()) Text(" · $sub", style = ConclaveType.metaNum, color = c.fg3)
         }
+        val moved by vm.moved.collectAsStateWithLifecycle()
+        val ahead = m.startedAt == null && m.status in setOf("scheduled", "ready", "preparing") && !notHeld
+        val running = m.status == "live" || m.status == "paused"
+        var ending by remember { mutableStateOf(false) }
+        // 11.3.2: the linked calendar event moved
+        moved?.takeIf { m.status == "scheduled" }?.let { to ->
+            Column(Modifier.fillMaxWidth().background(c.bgSunk, RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("The calendar event moved to ${Meetings.whenWords(to, null, zone)}. Move this meeting too?", style = ConclaveType.body, color = c.fg)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.moveTo(to) }, colors = solidButtonColors(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Move") }
+                    TextButton(onClick = { vm.keepTime() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep") }
+                }
+            }
+        }
         when {
             notHeld -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onEdit(m.id) }, colors = solidButtonColors(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Reschedule") }
             }
-            m.status in setOf("ready", "live", "paused") ->
-                Text("Listen from the Conclave desktop app.", style = ConclaveType.body, color = c.fg2)
-            m.status == "failed" && m.error != null -> Text(m.error.orEmpty(), style = ConclaveType.body, color = c.fault)
-        }
-        if (m.status == "ended" && !notes.isNullOrBlank()) {
-            Text("Notes", style = ConclaveType.section, color = c.fg)
-            // long-press selects and copies, as in a chat reply
-            SelectionContainer { MarkdownText(notes.orEmpty()) }
-            // the after-actions where the notes are (web MeetingDetail): keep them, or ask about them
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val saved = m.memoryId != null
-                OutlinedButton(onClick = { vm.saveToMemory() }, enabled = !saved, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(if (saved) "Saved to memory" else "Save to memory")
-                }
-                OutlinedButton(onClick = { vm.openAsChat(onOpenChat) }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Open as chat")
+            // listening happens in the desktop app; the phone arms it (web PrepPanel "Start now")
+            m.status == "scheduled" && ahead -> {
+                Button(onClick = { vm.arm() }, colors = solidButtonColors(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Start now") }
+                at?.let {
+                    Text("Starts ${Meetings.countdown(it - now, it, zone)}. Ten minutes before, Conclave gets it ready; open the overlay in the desktop app and press Start listening.", style = ConclaveType.meta, color = c.fg3)
                 }
             }
+            ahead -> Text("Ready. Listening works in the Conclave desktop app only.", style = ConclaveType.body, color = c.fg2)
+            running -> OutlinedButton(onClick = { ending = true }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("End meeting") }
+            m.status == "failed" && m.error != null -> Text(m.error.orEmpty(), style = ConclaveType.body, color = c.fault)
+            m.status == "ending" -> Text("Writing the notes. This page fills in when they are done.", style = ConclaveType.body, color = c.fg2)
         }
+        if (!running && m.status != "ending") AfterActions(vm, m, wrapped = notes != null, onOpenChat = onOpenChat, onOpenMemory = onOpenMemory)
+        notes?.let { NotesView(m, it, onOpenTasks) }
+        if (!ahead) Record(vm)
         Segmented(value = tab, options = Tab.entries.map { it to it.label }, onChange = { tab = it }, modifier = Modifier.fillMaxWidth())
+        if (ending) {
+            ConfirmDialog(
+                title = "End this meeting?",
+                text = "Listening stops and Conclave writes the notes.",
+                confirmLabel = "End meeting",
+                onConfirm = {
+                    ending = false
+                    vm.end()
+                },
+                onDismiss = { ending = false },
+            )
+        }
         when (tab) {
-            Tab.PREP -> PrepTab(vm, prep, now)
+            Tab.PREP -> PrepTab(vm, prep, now, ahead)
             Tab.STEERING -> SteeringTab(vm, m, presets)
             Tab.DETAILS -> DetailsTab(m, zone, deviceName)
         }
@@ -292,7 +432,7 @@ private fun Body(vm: MeetingDetailViewModel, m: Meeting, prep: PrepView?, onEdit
 }
 
 @Composable
-private fun PrepTab(vm: MeetingDetailViewModel, prep: PrepView?, now: Long) {
+private fun PrepTab(vm: MeetingDetailViewModel, prep: PrepView?, now: Long, ahead: Boolean) {
     val c = Conclave.colors
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var compare by rememberSaveable { mutableStateOf("mine") }
@@ -335,6 +475,7 @@ private fun PrepTab(vm: MeetingDetailViewModel, prep: PrepView?, now: Long) {
         }
     }
     if (shown == null) {
+        if (ahead) ExtraChats(vm, prep.extra)
         if (Meetings.prepRunning(prep.state) || prep.state == "waiting" || prep.state == "failed") return
         Text(
             "Read every chat, the code and your notes on this folder, and write a summary, timeline, evidence, likely questions and a presenting order.",
@@ -368,6 +509,7 @@ private fun PrepTab(vm: MeetingDetailViewModel, prep: PrepView?, now: Long) {
         TextButton(onClick = { editing = shown }) { Text("Edit") }
     }
     MarkdownText(if (newOverMine && compare == "new") prep.draft.orEmpty() else shown)
+    if (ahead) ExtraChats(vm, prep.extra)
     if (!Meetings.prepRunning(prep.state)) {
         OutlinedButton(onClick = { vm.prepare() }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Prepare again") }
     }
@@ -383,6 +525,180 @@ private fun PrepTab(vm: MeetingDetailViewModel, prep: PrepView?, now: Long) {
             },
             onDismiss = { confirmNew = false },
         )
+    }
+}
+
+/** Save to memory once the notes are written, and Open in chat with its three ways (web AfterActions). */
+@Composable
+private fun AfterActions(vm: MeetingDetailViewModel, m: Meeting, wrapped: Boolean, onOpenChat: (Session) -> Unit, onOpenMemory: () -> Unit) {
+    val c = Conclave.colors
+    var menu by remember { mutableStateOf(false) }
+    var pick by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (wrapped) {
+            if (m.memoryId != null) {
+                TextButton(onClick = onOpenMemory, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Saved to memory") }
+            } else {
+                OutlinedButton(onClick = { vm.saveToMemory() }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Save to memory") }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            OutlinedButton(onClick = { menu = true }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open in chat") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { MenuLine("New chat", "Chat mode") }, onClick = { menu = false; vm.openInChat("chat", onOpen = onOpenChat) })
+                DropdownMenuItem(text = { MenuLine("New code session", m.cwd) }, onClick = { menu = false; vm.openInChat("code", onOpen = onOpenChat) })
+                HorizontalDivider(color = c.rule)
+                DropdownMenuItem(text = { Text("Add to chat...") }, onClick = { menu = false; pick = true })
+            }
+        }
+    }
+    if (pick) {
+        val sessions by LocalAppContainer.current.hub.sessions.collectAsStateWithLifecycle()
+        val list = remember(sessions) { MeetingRecord.recentChats(sessions) }
+        AlertDialog(
+            onDismissRequest = { pick = false },
+            title = { Text("Add to chat") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("The meeting's prep, notes and transcript go into the chat as a message. Nothing runs until you ask.", style = ConclaveType.meta, color = c.fg3)
+                    if (list.isEmpty()) Text("No chats yet. Use Open in chat to start one.", style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(top = 8.dp))
+                    list.forEach { s ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { pick = false; vm.openInChat(sessionId = s.id, onOpen = onOpenChat) }.heightIn(min = 44.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(s.title.ifBlank { "Untitled" }, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(Format.relative(s.updatedAt), style = ConclaveType.metaNum, color = c.fg3, modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { pick = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun MenuLine(label: String, detail: String) {
+    Column {
+        Text(label)
+        Text(detail, style = ConclaveType.meta, color = Conclave.colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The notes as sections (web NotesPage): summary, my and others' action items, decisions, open questions, the notes file. */
+@Composable
+private fun NotesView(m: Meeting, notes: MeetingNotes, onOpenTasks: () -> Unit) {
+    val c = Conclave.colors
+    // long-press selects and copies, as in a chat reply
+    SelectionContainer { Text(notes.summary, style = ConclaveType.body, color = c.fg) }
+    val mine = notes.actionItems.filter { it.who == "me" }
+    val theirs = notes.actionItems.filter { it.who != "me" }
+    if (mine.isNotEmpty()) {
+        RecordHeader("My action items", mine.size)
+        mine.forEach { a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(a.what, style = ConclaveType.body, color = c.fg, modifier = Modifier.weight(1f))
+                a.due?.let { Text(it, style = ConclaveType.metaNum, color = c.fg3, modifier = Modifier.padding(start = 8.dp)) }
+                if (a.taskId != null) TextButton(onClick = onOpenTasks) { Text("Task") }
+            }
+        }
+    }
+    if (theirs.isNotEmpty()) {
+        RecordHeader("Others' action items", theirs.size)
+        theirs.forEach { a -> Text("${a.who}: ${a.what}" + (a.due?.let { ", by $it" } ?: ""), style = ConclaveType.body, color = c.fg2) }
+    }
+    if (notes.decisions.isNotEmpty()) {
+        RecordHeader("Decisions", notes.decisions.size)
+        notes.decisions.forEach { Text(it, style = ConclaveType.body, color = c.fg) }
+    }
+    if (notes.openQuestions.isNotEmpty()) {
+        RecordHeader("Open questions", notes.openQuestions.size)
+        notes.openQuestions.forEach { Text(it, style = ConclaveType.body, color = c.fg) }
+    }
+    m.notesPath?.let {
+        Text("Notes file: $it", style = ConclaveType.meta, color = c.fg3)
+        Text("Add .conclave/ to .gitignore to keep meeting notes out of git.", style = ConclaveType.meta, color = c.fg3)
+    }
+}
+
+@Composable
+private fun RecordHeader(title: String, count: Int?) {
+    val c = Conclave.colors
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row {
+            Text(title, style = ConclaveType.section, color = c.fg)
+            count?.let { Text(" $it", style = ConclaveType.metaNum, color = c.fg3) }
+        }
+        HorizontalDivider(thickness = 1.dp, color = c.rule2, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** The answers given, newest first, with their timings, then the transcript (web MeetingDetail). */
+@Composable
+private fun Record(vm: MeetingDetailViewModel) {
+    val c = Conclave.colors
+    val t by vm.transcript.collectAsStateWithLifecycle()
+    val text by vm.answerText.collectAsStateWithLifecycle()
+    val answers = t.answers.sortedBy { it.createdAt }
+    if (answers.isNotEmpty()) {
+        RecordHeader("Answers", answers.size)
+        MeetingRecord.latencyLine(answers)?.let { Text(it, style = ConclaveType.metaNum, color = c.fg2) }
+        answers.asReversed().forEach { a ->
+            val p = MeetingRecord.parseAnswer(text[a.messageId].orEmpty())
+            Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val state = if (a.state == "done") "" else ", " + (if (a.state == "streaming") "writing" else a.state)
+                Text(a.question.ifBlank { "Answer now" } + state, style = ConclaveType.meta, color = if (a.state == "failed") c.fault else c.fg3)
+                p.bullets.forEach { Text("\u2022 $it", style = ConclaveType.body, color = c.fg) }
+                if (p.rest.isNotBlank()) Text(p.rest, style = ConclaveType.body, color = c.fg)
+                p.source?.let { Text("Source: $it", style = ConclaveType.meta, color = c.fg3) }
+                MeetingRecord.answerTimings(a)?.let { Text(it, style = ConclaveType.metaNum, color = c.fg3) }
+                MeetingRecord.answerSteps(a)?.let { Text(it, style = ConclaveType.metaNum, color = c.fg3) }
+            }
+        }
+    }
+    val finals = t.segments.filter { it.final }
+    RecordHeader("Transcript", finals.size.takeIf { it > 0 })
+    if (finals.isEmpty()) Text("Nothing said yet.", style = ConclaveType.body, color = c.fg3)
+    finals.forEach { l ->
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = c.fg3)) { append(if (l.channel == "them") "Them:" else "Me:") }
+                append(" ${l.text}")
+            },
+            style = ConclaveType.body,
+            color = if (l.channel == "me") c.fg2 else c.fg,
+        )
+    }
+}
+
+/** 11.4.1 "Also include chats": imported claude.ai and ChatGPT chats match only by a tick (web ExtraChats). */
+@Composable
+private fun ExtraChats(vm: MeetingDetailViewModel, extra: List<String>) {
+    val c = Conclave.colors
+    val m = vm.meeting.collectAsStateWithLifecycle().value ?: return
+    var q by rememberSaveable { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<Session>?>(null) }
+    val titles = remember { mutableStateMapOf<String, String>() }
+    val name = m.title.split(' ', ',').firstOrNull { it.isNotBlank() } ?: Meetings.folderName(m.cwd)
+    LaunchedEffect(q, name) {
+        if (q.isNotEmpty()) delay(250)
+        val l = vm.findChats(q.trim().ifBlank { name })
+        found = l
+        l.forEach { titles[it.id] = it.title }
+    }
+    val rows = extra.map { it to (titles[it] ?: "A ticked chat") } + found.orEmpty().filter { it.id !in extra }.map { it.id to it.title }
+    RecordHeader("Also include chats", extra.size.takeIf { it > 0 })
+    Text("Chats imported from claude.ai or ChatGPT are not on this folder. Tick the ones the prep should read too.", style = ConclaveType.meta, color = c.fg3)
+    OutlinedTextField(value = q, onValueChange = { q = it }, placeholder = { Text("Search chats, e.g. $name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (found != null && rows.isEmpty()) Text("No chats match.", style = ConclaveType.meta, color = c.fg3)
+    rows.forEach { (id, title) ->
+        val on = id in extra
+        Row(Modifier.fillMaxWidth().clickable { vm.setExtra(if (on) extra - id else extra + id) }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = on, onCheckedChange = { vm.setExtra(if (it) extra + id else extra - id) })
+            Text(title.ifBlank { "Untitled chat" }, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

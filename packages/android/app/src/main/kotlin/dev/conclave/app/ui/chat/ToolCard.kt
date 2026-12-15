@@ -5,7 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +28,9 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +49,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -56,10 +65,14 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.LocalExtraColors
 import dev.conclave.client.logic.DiffLine
 import dev.conclave.client.logic.Diffs
+import dev.conclave.client.logic.LineComments
+import dev.conclave.client.logic.Syntax
+import dev.conclave.app.ui.common.LocalCommentOn
 import dev.conclave.client.logic.Paths
 import dev.conclave.client.logic.ToolSummary
 import dev.conclave.client.model.ToolResultBlock
 import dev.conclave.client.model.ToolUseBlock
+import dev.conclave.client.model.string
 import dev.conclave.client.motion.KnotState
 import kotlinx.serialization.json.Json
 
@@ -146,7 +159,7 @@ fun ToolCard(use: ToolUseBlock, result: ToolResultBlock?, running: Boolean, prog
                 Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val diff = remember(use, result) { if (Diffs.isEditTool(use.name)) Diffs.forTool(use, result) else null }
                     if (diff != null) {
-                        DiffView(diff)
+                        DiffView(diff, path = use.input.string("file_path") ?: use.input.string("path") ?: result?.meta?.path)
                     } else {
                         Label("Input")
                         val input = remember(use.input, use.partialInput) {
@@ -208,52 +221,113 @@ private fun OutputView(result: ToolResultBlock) {
     }
 }
 
-/** Unified diff with added and removed lines tinted. */
+/**
+ * A diff (web Code.tsx Diff): the line numbers (fg3), a sign gutter and
+ * syntax colours, added and removed rows tinted. Long lines wrap, as the
+ * web does on a phone. Where the session on screen takes comments
+ * ([LocalCommentOn]) each number is a button: it opens a comment box under
+ * the line, and with the box still empty a tap on another number picks the
+ * range (touch has no Shift). [path] names the file the comment is on.
+ */
 @Composable
-fun DiffView(lines: List<DiffLine>) {
+fun DiffView(lines: List<DiffLine>, path: String? = null, maxLines: Int = 200) {
     val extra = LocalExtraColors.current
+    val c = Conclave.colors
+    val commentOn = LocalCommentOn.current.takeIf { path != null }
     var all by remember(lines) { mutableStateOf(false) }
-    val limit = 200
-    val shown = if (all) lines else lines.take(limit)
+    val numbered = remember(lines) { Diffs.number(lines).filter { it.kind != DiffLine.Kind.META } }
+    val shown = if (all) numbered else numbered.take(maxLines)
+    // the picked lines, as indexes into what is shown; the box opens under the last
+    var pick by remember(lines) { mutableStateOf<IntRange?>(null) }
+    var from by remember(lines) { mutableStateOf(-1) }
+    var note by remember(lines) { mutableStateOf("") }
+    val close = { pick = null; from = -1; note = "" }
+    val choose = { i: Int ->
+        val p = pick
+        when {
+            p != null && p.first == i && p.last == i -> close()
+            p != null && note.isBlank() -> pick = minOf(from, i)..maxOf(from, i)
+            else -> { from = i; pick = i..i }
+        }
+    }
+    val syn = remember(c) { mapOf(Syntax.Tok.KEYWORD to c.synKw, Syntax.Tok.STRING to c.synStr, Syntax.Tok.NUMBER to c.synNum, Syntax.Tok.TYPE to c.synType, Syntax.Tok.COMMENT to c.fg3) }
     Surface(
         shape = RoundedCornerShape(5.dp),
         color = extra.codeBg,
-        border = BorderStroke(1.dp, Conclave.colors.rule),
+        border = BorderStroke(1.dp, c.rule),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp).width(IntrinsicSize.Max)) {
-            val c = Conclave.colors
-            shown.forEach { line ->
-                // Added and removed lines get a tinted row; only the +/- sign is green or red (spec 10.18).
-                val (bg, sign) = when (line.kind) {
-                    DiffLine.Kind.ADD -> extra.diffAddBg to extra.diffAddFg
-                    DiffLine.Kind.DEL -> extra.diffDelBg to extra.diffDelFg
-                    else -> Color.Transparent to Color.Unspecified
+        Column(Modifier.padding(vertical = 6.dp)) {
+            shown.forEachIndexed { i, line ->
+                if (line.kind == DiffLine.Kind.HUNK) {
+                    Text(Diffs.hunkLabel(line.text), style = CodeStyle, color = c.fg3, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+                    return@forEachIndexed
                 }
-                val fg = when (line.kind) {
-                    DiffLine.Kind.HUNK, DiffLine.Kind.META -> c.fg3
-                    else -> c.fg
+                val picked = pick?.contains(i) == true
+                val bg = when (line.kind) {
+                    DiffLine.Kind.ADD -> extra.diffAddBg
+                    DiffLine.Kind.DEL -> extra.diffDelBg
+                    else -> Color.Transparent
                 }
-                val text = line.text.ifEmpty { " " }
-                val styled = if (sign != Color.Unspecified && text.isNotEmpty()) {
+                val body = if (line.kind == DiffLine.Kind.CONTEXT) line.text.removePrefix(" ") else line.text.drop(1)
+                val styled = remember(body, path, syn) {
                     buildAnnotatedString {
-                        withStyle(SpanStyle(color = sign)) { append(text.substring(0, 1)) }
-                        append(text.substring(1))
+                        append(body.ifEmpty { " " })
+                        Syntax.spans(body, path).forEach { addStyle(SpanStyle(color = syn.getValue(it.tok)), it.start, it.end) }
                     }
-                } else {
-                    AnnotatedString(text)
                 }
-                Text(
-                    styled,
-                    style = CodeStyle,
-                    color = fg,
-                    softWrap = false,
-                    modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 10.dp),
-                )
+                val no = line.number?.toString().orEmpty()
+                Row(Modifier.fillMaxWidth().background(bg).height(IntrinsicSize.Min)) {
+                    // a picked line has the signal rule at its left edge
+                    Box(Modifier.width(2.dp).fillMaxHeight().background(if (picked) c.signal else Color.Transparent))
+                    val num = Modifier.width(34.dp).padding(end = 4.dp)
+                    if (commentOn != null) {
+                        Text(
+                            no,
+                            style = CodeStyle,
+                            color = if (picked) c.fg else c.fg3,
+                            textAlign = TextAlign.End,
+                            modifier = num.clickable(onClickLabel = "Comment on line $no") { choose(i) }.semantics { contentDescription = "Comment on line $no"; selected = picked },
+                        )
+                    } else {
+                        Text(no, style = CodeStyle, color = c.fg3, textAlign = TextAlign.End, modifier = num)
+                    }
+                    Text(
+                        when (line.kind) { DiffLine.Kind.ADD -> "+"; DiffLine.Kind.DEL -> "−"; else -> "" },
+                        style = CodeStyle,
+                        color = when (line.kind) { DiffLine.Kind.ADD -> extra.diffAddFg; DiffLine.Kind.DEL -> extra.diffDelFg; else -> c.fg4 },
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.width(14.dp),
+                    )
+                    Text(styled, style = CodeStyle, color = c.fg, modifier = Modifier.weight(1f).padding(end = 10.dp))
+                }
+                val p = pick
+                if (commentOn != null && p != null && i == p.last) {
+                    val span = LineComments.spanWords(LineComments.span(shown.subList(p.first, p.last + 1)))
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { note = it },
+                            minLines = 2,
+                            maxLines = 8,
+                            placeholder = { Text(if (p.first == p.last) "Comment on $span. Tap another number for a range." else "Comment on $span") },
+                            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Comment on $span" },
+                        )
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Button(onClick = {
+                                if (note.isNotBlank()) {
+                                    commentOn(path!!, shown.subList(p.first, p.last + 1), note)
+                                    close()
+                                }
+                            }, enabled = note.isNotBlank()) { Text("Add comment") }
+                            TextButton(onClick = close) { Text("Cancel") }
+                        }
+                    }
+                }
             }
         }
     }
-    if (!all && lines.size > limit) {
-        TextButton(onClick = { all = true }) { Text("Show all ${lines.size} lines") }
+    if (!all && numbered.size > maxLines) {
+        TextButton(onClick = { all = true }) { Text("Show all ${numbered.size} lines") }
     }
 }

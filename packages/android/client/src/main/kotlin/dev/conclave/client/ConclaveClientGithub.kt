@@ -1,10 +1,12 @@
 package dev.conclave.client
 
 import dev.conclave.client.model.CleanupInput
+import dev.conclave.client.model.FixChecksResult
 import dev.conclave.client.model.FolderGit
 import dev.conclave.client.model.MergeInput
 import dev.conclave.client.model.WorktreeSessionInput
 import dev.conclave.client.model.GithubBranches
+import dev.conclave.client.model.GithubIssue
 import dev.conclave.client.model.GithubRepo
 import dev.conclave.client.model.GithubStatus
 import dev.conclave.client.model.OpenPrInput
@@ -40,6 +42,13 @@ suspend fun ConclaveClient.githubBranches(repo: String): GithubBranches {
     return get(p("api", "github", "repos", owner, name, "branches"), GithubBranches.serializer())
 }
 
+/** Open issues of owner/name, newest activity first; [q] searches titles and bodies. */
+suspend fun ConclaveClient.githubIssues(repo: String, q: String? = null): List<GithubIssue> {
+    val owner = repo.substringBefore('/')
+    val name = repo.substringAfter('/', "")
+    return get(p("api", "github", "repos", owner, name, "issues"), ListSerializer(GithubIssue.serializer()), mapOf("q" to q?.trim()?.ifEmpty { null }))
+}
+
 /** A session in a fresh worktree of a repository, on a new conclave/ branch. */
 suspend fun ConclaveClient.createRepoSession(input: RepoSessionInput): Session =
     send("POST", p("api", "github", "sessions"), RepoSessionInput.serializer(), input, Session.serializer())
@@ -56,6 +65,10 @@ suspend fun ConclaveClient.prDraft(id: String): PrDraft = get(p("api", "sessions
 
 suspend fun ConclaveClient.openPullRequest(id: String, input: OpenPrInput): RepoSessionDto =
     send("POST", p("api", "sessions", id, "repo", "pr"), OpenPrInput.serializer(), input, RepoSessionDto.serializer())
+
+/** Send the agent the open pull request's failed checks, with their links and log tails. */
+suspend fun ConclaveClient.fixChecks(id: String): FixChecksResult =
+    sendJson("POST", p("api", "sessions", id, "repo", "fix-checks"), buildJsonObject { }, FixChecksResult.serializer())
 
 /** Remove the worktree; the branch stays on GitHub. With discard the local branch goes too. */
 suspend fun ConclaveClient.cleanupSession(id: String, input: CleanupInput = CleanupInput()): RepoSessionDto =

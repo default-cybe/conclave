@@ -1928,6 +1928,9 @@ export class Engine implements EngineApi {
     if (!t) throw new EngineError(404, 'Task not found');
     // the id and the account are the row's, whatever the patch says
     const next = { ...t, ...patch, id: t.id, accountId: t.accountId, updatedAt: Date.now() };
+    // a missing field keeps its value, so "" or null clears the project and 0 or null the due date
+    if ('project' in patch && !patch.project) delete next.project;
+    if ('due' in patch && !patch.due) delete next.due;
     this.repos.tasks.upsert(next);
     this.bus.emit({ type: 'task.updated', task: next });
     return next;

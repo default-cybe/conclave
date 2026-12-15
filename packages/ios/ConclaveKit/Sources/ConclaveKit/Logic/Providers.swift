@@ -166,6 +166,67 @@ public enum Providers {
     public static func modelsToSave(_ next: [String], of ids: [String]) -> [String] {
         next.count == ids.count && ids.allSatisfy(next.contains) ? [] : next
     }
+
+    /// "Models in pickers" (web ProviderDetail): the provider's models the hub lists, then chosen ones it does not.
+    public static func pickerIds(_ refs: [String], chosen: [String], provider: String) -> [String] {
+        let own = refs.filter { $0.hasPrefix(provider + "/") }.map { String($0.dropFirst(provider.count + 1)) }
+        var seen = Set<String>()
+        return (own + chosen).filter { seen.insert($0).inserted }
+    }
+
+    /// One model ticked on or off; an empty saved list means all of them are on.
+    public static func toggleModel(_ m: String, on: Bool, ids: [String], chosen: [String]) -> [String] {
+        let base = chosen.isEmpty ? ids : chosen
+        return modelsToSave(on ? (base.contains(m) ? base : base + [m]) : base.filter { $0 != m }, of: ids)
+    }
+
+    /// A member's access to one provider in words (web people.tsx accessWords): word, tone, detail.
+    public static func accessWords(_ p: ProviderAccess, now: Int64) -> (String, Tone, String) {
+        switch p.source {
+        case "own": return ("Your key", .ok, "Calls use your key and your account with the provider.")
+        case "hub":
+            let usd = { (v: Double) in String(format: "$%.2f", v) }
+            let resets = AccountWords.when(p.resetsAt, now: now)
+            guard let cap = p.monthlyUsd else { return ("The hub's key", .ok, "\(usd(p.spentUsd)) this month, no cap") }
+            let over = p.spentUsd >= cap
+            return (over ? "Budget used" : "The hub's key", over ? .warn : .ok, "\(usd(p.spentUsd)) of \(usd(cap)) this month, resets \(resets)")
+        default: return ("No access", .dim, "Add your own key, or ask the owner.")
+        }
+    }
+}
+
+/// GET /api/me providers[]: whose key a member's calls to one provider use (core client/people.ts ProviderAccessDto).
+public struct ProviderAccess: Sendable, Hashable, Codable, Identifiable {
+    public var id: String { provider }
+    public var provider = ""
+    public var name = ""
+    /// hub, own or none
+    public var source = "none"
+    public var ownKey = false
+    public var monthlyUsd: Double?
+    public var spentUsd = 0.0
+    public var resetsAt: Int64 = 0
+
+    public init(provider: String, name: String = "", source: String = "none", ownKey: Bool = false, monthlyUsd: Double? = nil, spentUsd: Double = 0, resetsAt: Int64 = 0) {
+        self.provider = provider
+        self.name = name
+        self.source = source
+        self.ownKey = ownKey
+        self.monthlyUsd = monthlyUsd
+        self.spentUsd = spentUsd
+        self.resetsAt = resetsAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try c.or(.provider, "")
+        name = try c.or(.name, "")
+        source = try c.or(.source, "none")
+        ownKey = try c.or(.ownKey, false)
+        monthlyUsd = try? c.opt(.monthlyUsd)
+        spentUsd = try c.or(.spentUsd, 0)
+        resetsAt = try c.or(.resetsAt, 0)
+    }
 }
 
 /// POST /api/providers/probe.

@@ -100,6 +100,19 @@ data class GithubBranches(
     val branches: List<String> = emptyList(),
 )
 
+/** GET /api/github/repos/:owner/:name/issues: one open issue. */
+@Serializable
+data class GithubIssue(
+    val number: Int = 0,
+    val title: String = "",
+    val labels: List<String> = emptyList(),
+    val url: String = "",
+    val author: String? = null,
+    val comments: Int = 0,
+    /** Last update, epoch ms. */
+    val updatedAt: Long? = null,
+)
+
 /** POST /api/github/sessions: a session in a fresh worktree of a repository. */
 @Serializable
 data class RepoSessionInput(
@@ -119,6 +132,8 @@ data class RepoSessionInput(
     val chat: ChatSettingsPatch? = null,
     /** Incognito: the conversation is not kept; the worktree stays. */
     val incognito: Boolean? = null,
+    /** An open issue to work on: the hub puts it in the first message, after the prompt, and names the session after it. */
+    val issue: Int? = null,
 )
 
 /**
@@ -184,6 +199,10 @@ data class PushResult(
     val dirty: Int? = null,
     val line: String = "",
 )
+
+/** POST /api/sessions/:id/repo/fix-checks: how many failed checks went to the agent. */
+@Serializable
+data class FixChecksResult(val checks: Int = 0)
 
 @Serializable
 data class PrCommit(val sha: String = "", val subject: String = "")

@@ -1,6 +1,9 @@
 package dev.conclave.client
 
 import dev.conclave.client.model.FindingVerdict
+import dev.conclave.client.model.KeepWinnerResult
+import dev.conclave.client.model.LimitsMigration
+import dev.conclave.client.model.WorkflowRoutes
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionPatch
 import dev.conclave.client.model.StartWorkflowInput
@@ -13,6 +16,7 @@ import dev.conclave.client.model.WorkflowSummary
 import dev.conclave.client.model.WorktreeActionResult
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -78,6 +82,25 @@ suspend fun ConclaveClient.workflowWorktree(id: String, seq: Int, action: String
         buildJsonObject { put("action", action) },
         WorktreeActionResult.serializer(),
     )
+
+/** The run's own limits: [patch] holds overflow, priority or concurrency; JsonNull puts one back to the hub's. */
+suspend fun ConclaveClient.setWorkflowControls(id: String, patch: JsonObject): WorkflowRun =
+    sendJson("PATCH", p("api", "workflows", "runs", id, "controls"), patch, WorkflowRun.serializer())
+
+/** Keep a race's winner: [how] is apply (into the run's checkout) or pr (a pull request from the session's branch). */
+suspend fun ConclaveClient.keepRaceWinner(id: String, how: String): KeepWinnerResult =
+    sendJson("POST", p("api", "workflows", "runs", id, "keep"), buildJsonObject { put("how", how) }, KeepWinnerResult.serializer())
+
+/** Settings, Workflows and subagents: the routes, the hub's load and the one-time limits change. */
+suspend fun ConclaveClient.workflowRoutes(): WorkflowRoutes = get(p("api", "workflows", "routes"), WorkflowRoutes.serializer())
+
+suspend fun ConclaveClient.resetWorkflowRoute(key: String) = sendJson("POST", p("api", "workflows", "routes", key, "reset"), null, JsonObject.serializer())
+
+suspend fun ConclaveClient.undoLimitsMigration(): LimitsMigration =
+    sendJson("POST", p("api", "workflows", "limits-migration", "undo"), null, LimitsMigration.serializer())
+
+suspend fun ConclaveClient.dismissLimitsMigration(): LimitsMigration =
+    sendJson("POST", p("api", "workflows", "limits-migration", "dismiss"), null, LimitsMigration.serializer())
 
 suspend fun ConclaveClient.judgeFinding(id: String, findingId: String, verdict: FindingVerdict, reason: String? = null): WorkflowFinding =
     sendJson(

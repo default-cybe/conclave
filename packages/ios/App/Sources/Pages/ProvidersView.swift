@@ -2,11 +2,14 @@ import ConclaveKit
 import SwiftUI
 
 /// Settings > Providers (Android ProvidersScreen, web settings/providers.tsx): the keyed providers,
-/// each checked when the page opens (a list of models, never a paid request), add, replace or
-/// remove a key. Keys go to the hub and never come back. Owner only; sign-in plans are on Subscriptions.
+/// each checked when the page opens (a list of models, never a paid request). A row opens its keys,
+/// on or off, base URL and models (ProviderSheet). Coding agents as engines close the page.
+/// Keys go to the hub and never come back. Owner only; sign-in plans are on Subscriptions.
 struct ProvidersView: View {
     let hub: HubModel
     let back: () -> Void
+    /// A card on Accounts (iPad): no scroll of its own and no way back.
+    var embedded = false
     @State private var withKeys: Set<String>?
     /// config.providers: catalog entries and custom endpoints.
     @State private var cfg: [String: Providers.Cfg] = [:]
@@ -15,13 +18,12 @@ struct ProvidersView: View {
     @State private var tests: [String: (String, Bool)] = [:]
     @State private var editing: KeyProvider?
     @State private var adding = false
-    @State private var removing: KeyProvider?
     @State private var line: String?
     @State private var error: String?
 
     var body: some View {
-        Page(title: "Providers", sub: "API keys the hub calls models with") {
-            SettingsBack(back: back)
+        Page(title: "Providers", sub: "API keys the hub calls models with", embedded: embedded) {
+            if !embedded { SettingsBack(back: back) }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
@@ -55,6 +57,7 @@ struct ProvidersView: View {
                     }
                     .buttonStyle(QuietPress(radius: 0)).accessibilityIdentifier("add-custom-provider")
                 }
+                engines
             } else if error == nil {
                 LoadingLine()
             }
@@ -64,7 +67,7 @@ struct ProvidersView: View {
             ForEach(Providers.addable(Providers.keyedRows(withKeys ?? []))) { p in Button("\(p.name): \(p.description)") { editing = p } }
         }
         .sheet(item: $editing) { p in
-            KeySheet(provider: p, saved: withKeys?.contains(p.id) == true, save: { key in Task { await save(p, key) } }, remove: { removing = p })
+            ProviderSheet(hub: hub, provider: p, cfg: cfg[p.id]) { tests[p.id] = nil; Task { await load() } }
         }
         .sheet(isPresented: $addingCustom) {
             CustomProviderSheet(hub: hub, taken: Array(cfg.keys)) { words in line = words; Task { await load() } }
@@ -75,11 +78,33 @@ struct ProvidersView: View {
         } message: { _ in
             Text("Its models leave the picker, and its key is deleted from the hub.")
         }
-        .alert("Remove the \(removing?.name ?? "") key?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { p in
-            Button("Remove key", role: .destructive) { Task { await save(p, nil) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { p in
-            Text("Sessions on \(p.name) models stop until you add a key again.")
+    }
+
+    /// Coding agents as engines (web HarnessLoginRow): each CLI with its own login, on or off.
+    private var engines: some View {
+        CardSection(title: "Coding agents", note: "Run a session on a coding agent with its own plan login, on a paired machine.") {
+            ForEach(Providers.harnessRows(cfg)) { h in
+                let on = cfg[h.id]?.enabled ?? true
+                CardRow(label: h.name, detail: "With your \(h.plan) login") {
+                    HStack(spacing: 10) {
+                        let w = on ? tests[h.id].map { $0.1 ? "Signed in" : "Not found" } ?? "Checking" : "Off"
+                        Text(w).font(.sans(13)).foregroundStyle(on && tests[h.id]?.1 == true ? Tone.ok : Tone.fg3).lineLimit(1)
+                        Toggle("Use \(h.name) as an engine", isOn: Binding(get: { on }, set: { v in Task { await setEngine(h.id, v) } }))
+                            .labelsHidden().tint(Tone.signal)
+                    }
+                }
+            }
+        }
+    }
+
+    private func setEngine(_ id: String, _ on: Bool) async {
+        do {
+            try await hub.client.patchConfig(.object(["providers": .object([id: .object(["enabled": .bool(on)])])]))
+            tests[id] = nil
+            await load()
+            await hub.loadModels()
+        } catch {
+            line = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 
@@ -90,7 +115,8 @@ struct ProvidersView: View {
             withKeys = keys
             error = nil
             // one check at a time, each row filled as it answers
-            for id in Providers.rows(cfg, keys: keys) where tests[id] == nil {
+            let engines = Providers.harnessRows(cfg).filter { cfg[$0.id]?.enabled != false }.map(\.id)
+            for id in Providers.rows(cfg, keys: keys) + engines where tests[id] == nil {
                 do { tests[id] = Providers.testWords(try await hub.client.testProvider(id)) } catch {
                     if error is CancellationError { return }
                     tests[id] = ("Could not check", false)
@@ -115,56 +141,6 @@ struct ProvidersView: View {
             line = "Could not remove. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
-
-    private func save(_ p: KeyProvider, _ key: String?) async {
-        do {
-            try await hub.client.setProviderKey(p.id, key)
-            line = key == nil ? "Key removed." : "Key saved."
-            tests[p.id] = nil
-            await load()
-            await hub.loadModels()
-        } catch {
-            line = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
-        }
-    }
-}
-
-/// Paste a key: a secure field, Save, and Remove key when one is saved.
-private struct KeySheet: View {
-    let provider: KeyProvider
-    let saved: Bool
-    let save: (String) -> Void
-    let remove: () -> Void
-    @State private var key = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(saved ? "A key is saved. Paste a new one to replace it." : "Paste the key from the provider's console.").font(.sans(13)).foregroundStyle(Tone.fg3)
-                SecureField(Providers.placeholder(provider.id), text: $key)
-                    .font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .padding(.horizontal, 12).frame(height: 40).panel(Tone.sunk, radius: Radius.r2, border: Tone.rule2)
-                    .accessibilityLabel("\(provider.name) API key")
-                if saved {
-                    Button("Remove key") { dismiss(); remove() }.buttonStyle(CVButton(look: .quietFault))
-                }
-                Spacer()
-            }
-            .padding(20)
-            .background(Tone.bg)
-            .navigationTitle("\(provider.name) API key")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save(key.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
-                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
 }
 
 /// Settings > Subscriptions (Android SubscriptionsScreen, web components/subscriptions): sign in
@@ -174,6 +150,7 @@ private struct KeySheet: View {
 struct SubscriptionsView: View {
     let hub: HubModel
     let back: () -> Void
+    var embedded = false
     @State private var status: SubscriptionsStatus?
     @State private var more = false
     @State private var flow: SignInStart?
@@ -186,8 +163,8 @@ struct SubscriptionsView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Page(title: "Subscriptions", sub: status.map { s in let l = Providers.statusLine(s); return l.0 + " " + l.1 }) {
-            SettingsBack(back: back)
+        Page(title: "Subscriptions", sub: status.map { s in let l = Providers.statusLine(s); return l.0 + " " + l.1 }, embedded: embedded) {
+            if !embedded { SettingsBack(back: back) }
         } content: {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let line { Text(line).font(.sans(12.5)).foregroundStyle(Tone.fg2) }
@@ -234,6 +211,10 @@ struct SubscriptionsView: View {
                 // the owner's: mode, external address and keys, models, version (web SubscriptionsSection)
                 if hub.me?.isMember != true {
                     SubscriptionsSetup(hub: hub, status: Binding(get: { status ?? s }, set: { status = $0 }), line: $line)
+                    if s.mode == "builtin" {
+                        FindModels(hub: hub, line: $line)
+                        ManualModels(hub: hub, line: $line)
+                    }
                 }
             } else if error == nil {
                 LoadingLine()

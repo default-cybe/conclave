@@ -273,6 +273,14 @@ object ChatSources {
         url.removePrefix("https://").removePrefix("http://").substringBefore('/')
     }
 
+    /** The url when a tap may open it: http or https with a host. Anything else (intent:, file:, an app's scheme) stays text. */
+    fun webLink(url: String): String? = try {
+        val u = URI(url.trim())
+        url.trim().takeIf { u.scheme?.lowercase() in setOf("http", "https") && !u.host.isNullOrEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun norm(url: String): String = url.substringBefore('#').trimEnd('/').lowercase().replaceFirst("://www.", "://")
 
     /** Results of every WebSearch in a reply, and the pages WebFetch read. */
@@ -355,6 +363,12 @@ object ChatTools {
             }
         }
         return null
+    }
+
+    /** The note a MemoryForget retired, to show struck through: only once it did (web Reply.tsx); null while it runs, when it failed or was denied. */
+    fun retiredNote(messages: List<Message>, results: Map<String, ToolResultBlock>, use: ToolUseBlock, result: ToolResultBlock?): String? {
+        if (result == null || result.isError || ToolLines.isDenied(result)) return null
+        return findNote(messages, results, use.input.string("id"))
     }
 
     private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"

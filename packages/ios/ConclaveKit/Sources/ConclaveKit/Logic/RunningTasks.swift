@@ -22,12 +22,13 @@ public enum RunningTasks {
         }
     }
 
-    /// Live subagents first, newest first, then live runs.
+    /// Live subagents first, newest first, then live runs. Paused and limit-waiting tasks stay listed
+    /// until they end, so Resume and Stop stay in reach (web liveTasks.ts sessionLive, isLive).
     public static func items(children: [Session], runs: [WorkflowRun]) -> [Item] {
-        let busy: Set<SessionStatus> = [.running, .waitingApproval, .waitingInput]
+        let busy: Set<SessionStatus> = [.running, .waitingApproval, .waitingInput, .waitingReset, .paused]
         let kids = children.filter { busy.contains($0.status) && ($0.meta?["background"]?["state"]?.string ?? "running") == "running" }
             .sorted { $0.createdAt > $1.createdAt }
-        let live = runs.filter { WorkflowWords.isLive($0.status) && $0.status != .waitingReset }
+        let live = runs.filter { WorkflowWords.isLive($0.status) }
         return kids.map(Item.subagent) + live.map(Item.workflow)
     }
 

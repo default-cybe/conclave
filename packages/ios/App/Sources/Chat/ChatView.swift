@@ -101,7 +101,22 @@ struct ChatView: View {
             if let remove { columnBar(session, m, remove: remove) } else { NotesStrip(hub: hub).background(Tone.bg) }
         }
         .mediaViewer(media, client: chat.client)
-        .onAppear { [chat] in media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) } }
+        .onAppear { [chat] in
+            media.gallery = { Gallery.pictures(chat.transcript.messages, toolResults: chat.transcript.toolResults) }
+            // Jump to message: the message whose picture (or its tool's result) it is
+            media.source = { m in
+                chat.transcript.messages.first { msg in
+                    Gallery.pictures([msg], toolResults: chat.transcript.toolResults).contains(m)
+                }?.id
+            }
+            media.jump = { id in chat.focus = id }
+        }
+        // a jump from the viewer brings its message into view
+        .onChange(of: chat.focus) { _, id in
+            guard let id else { return }
+            chat.focus = nil
+            withAnimation { position.scrollTo(id: id, anchor: .center) }
+        }
         .background { copyCodeKey }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)

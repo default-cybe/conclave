@@ -5,6 +5,7 @@ import dev.conclave.client.model.Message
 import dev.conclave.client.model.QueuedAttachment
 import dev.conclave.client.model.QueuedMessage
 import dev.conclave.client.model.Role
+import dev.conclave.client.model.SendInput
 import dev.conclave.client.model.SendResult
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -96,6 +97,47 @@ object PendingQueue {
     fun btwQuestion(text: String): String? = BTW.matchEntire(text.trim())?.groupValues?.get(1)?.trim()?.ifEmpty { null }
 
     private val BTW = Regex("^/btw\\s+([\\s\\S]*)$", RegexOption.IGNORE_CASE)
+    private val BTW_START = Regex("^/btw\\b", RegexOption.IGNORE_CASE)
+
+    /** Ask aside shows while the box does not already start with /btw and holds no files: POST /btw takes words only. */
+    fun showsAskAside(draft: String, files: Int = 0): Boolean = files == 0 && !BTW_START.containsMatchIn(draft)
+
+    /** Ask aside: the box's words become a /btw question (web AskAside). */
+    fun asideDraft(draft: String): String = "/btw " + draft.trimStart()
+
+    /** A /btw with files never goes to the turn as a message: the line that says why, else null. */
+    fun asideRefusal(text: String, files: Int): String? =
+        if (files > 0 && BTW_START.containsMatchIn(text.trim())) "Ask aside takes no files. Remove them, or send it without /btw." else null
+
+    /** Steer goes to the running turn; a /btw side question never does (web Composer send routes it first). */
+    fun steers(text: String, running: Boolean): Boolean = running && !BTW_START.containsMatchIn(text.trim())
+
+    /** Ctrl or Cmd+Enter on a hardware keyboard: "steer" while a turn runs and Steer is offered, else "send" (web Composer). Null for any other key. */
+    fun keySend(enter: Boolean, ctrlOrMeta: Boolean, running: Boolean, canSteer: Boolean): String? =
+        if (!enter || !ctrlOrMeta) null else if (running && canSteer) "steer" else "send"
+
+    /** The request of a message sent while the session works: queued, or into the running turn ([whenBusy] "steer"). */
+    fun busyInput(id: String, text: String, files: List<Attachment>, whenBusy: String): SendInput =
+        SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = whenBusy, pendingId = id)
+
+    /** Edit on a waiting message: its words join what is in the box on a new line (iPad unqueue edit). */
+    fun editInto(draft: String, text: String): String = if (draft.isEmpty()) text else draft + "\n" + text
+
+    /** Edit is offered only when every file can come back: unqueue drops the hub's copy, and only this app's previews hold the bytes. */
+    fun canEdit(item: QueuedMessage, local: List<Attachment>?): Boolean = item.attachments.size <= local.orEmpty().size
+
+    /** A refused send back in the box, ahead of what was typed since: nothing is lost. */
+    fun restore(now: String, nowFiles: List<Attachment>, text: String, files: List<Attachment>): Pair<String, List<Attachment>> =
+        listOf(text, now).filter { it.isNotBlank() }.joinToString("\n") to (files + nowFiles.filterNot { it in files })
+
+    /** Just talk sends words only (engine send refuses its files): the line that says so, else null. */
+    fun talkRefusal(files: Int): String? = if (files > 0) "Just talk does not take files yet. Remove them, or turn Just talk off." else null
+
+    /** A chat with other people in it, in or invited (web useSharedChat): Just talk shows. */
+    fun isShared(rows: List<dev.conclave.client.model.ChatParticipant>): Boolean = rows.any { it.state == "active" || it.state == "invited" }
+
+    /** A /btw answer over the composer; [answer] is null while the hub answers. */
+    data class BtwCard(val id: String, val question: String, val answer: String? = null)
 
     /** The label a stored message keeps when it was sent while the session worked (meta.whenBusy), else null. */
     fun storedWord(meta: JsonObject?): String? = when ((meta?.get("whenBusy") as? JsonPrimitive)?.contentOrNull) {

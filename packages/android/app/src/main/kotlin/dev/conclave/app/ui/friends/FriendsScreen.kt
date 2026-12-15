@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -350,7 +351,7 @@ private fun InvitePanel(invite: FriendInvite, modifier: Modifier = Modifier) {
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
-                    copyText(context, invite.link, "Friend invite")
+                    copySecret(context, "Friend invite", invite.link)
                     copied = true
                 },
                 enabled = !expired,
@@ -562,6 +563,18 @@ private fun ScanFriendLink(round: Int, onLink: (String) -> Unit, onWrong: () -> 
 fun copyText(context: Context, text: String, label: String) {
     val cm = context.getSystemService(ClipboardManager::class.java) ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+/**
+ * Copy a secret (an invite link, a pairing code, commands with one): the clip
+ * is marked sensitive, so Android 13+ hides it in the copy preview.
+ */
+fun copySecret(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clip = ClipData.newPlainText(label, text)
+    // the key's string, not ClipDescription.EXTRA_IS_SENSITIVE: that constant is API 33, older Androids ignore the extra
+    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    cm.setPrimaryClip(clip)
 }
 
 fun shareText(context: Context, text: String) {
