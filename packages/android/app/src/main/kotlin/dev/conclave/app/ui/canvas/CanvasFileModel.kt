@@ -3,7 +3,6 @@ package dev.conclave.app.ui.canvas
 import androidx.lifecycle.viewModelScope
 import dev.conclave.app.data.HubRepository
 import dev.conclave.app.ui.common.HubViewModel
-import dev.conclave.app.ui.common.clockTime
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.cancelCanvasRun
 import dev.conclave.client.canvasQueue
@@ -297,7 +296,7 @@ class CanvasViewModel(hub: HubRepository, private val file: CanvasFile) : HubVie
                     library = runOnly == null && (w?.source == WorkflowSource.BUILTIN || w?.source == WorkflowSource.PLUGIN),
                     readOnly = w?.readOnly,
                     output = r?.error ?: detail?.result?.toString().orEmpty(),
-                    logs = detail?.logs.orEmpty().map { clockTime(it.ts) to it.text },
+                    logs = detail?.logs.orEmpty().map { (if (it.ts > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it.ts)) else "") to it.text },
                     calls = runs.mapValues { (_, nr) -> detail?.calls.orEmpty().filter { it.seq in nr.seqs } },
                     agent = editable,
                 )
