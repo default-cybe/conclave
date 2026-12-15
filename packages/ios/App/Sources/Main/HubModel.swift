@@ -300,14 +300,19 @@ final class HubModel {
     }
 
     /// An answer from the Inbox; the list is read again once the hub took it.
-    func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async {
-        do { try await client.resolveApproval(a.id, r) } catch { self.error = error.localizedDescription }
+    /// Whether it went through; false (the error said) when the request failed and the card stays.
+    @discardableResult func answer(_ a: ApprovalRequest, _ r: ApprovalResponse) async -> Bool {
+        var ok = true
+        do { try await client.resolveApproval(a.id, r) } catch { self.error = error.localizedDescription; ok = false }
         await loadAsks()
+        return ok
     }
 
-    func answer(_ q: QuestionRequest, _ answers: [String: String]) async {
-        do { try await client.answerQuestion(q.id, answers) } catch { self.error = error.localizedDescription }
+    @discardableResult func answer(_ q: QuestionRequest, _ answers: [String: String]) async -> Bool {
+        var ok = true
+        do { try await client.answerQuestion(q.id, answers) } catch { self.error = error.localizedDescription; ok = false }
         await loadAsks()
+        return ok
     }
 
     func loadModels() async {

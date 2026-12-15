@@ -274,6 +274,7 @@ for t in light dark; do
   await_text "2 need you" 30
   shot "home-$t.png"
   await_text Menu 15 tap && sleep 2 && await_text "Sort and group" 10 && shot "panel-$t.png"
+  # the panel's mode switch is Chat, Assistant, Code (no Chats row any more)
   await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
@@ -289,17 +290,79 @@ for t in light dark; do
   fi
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
-  # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
-  for page in Providers Subscriptions Defaults; do
-    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z' 'a-z')-$t.png"
+  # Settings' Goals (Automation) and Side by side (Advanced); each page, then Back to Settings
+  for page in Goals "Side by side"; do
+    scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
+    # a goal's detail: the progress log and its subgoals with Complete and Reopen (demo-hub's Run a 10k)
+    if [ "$page" = Goals ]; then
+      sleep 2 && await_text "Run a 10k" 15 tap && await_text Progress 25 && sleep 2 && shot "goal-$t.png"
+      # the sheet, open late or at once, closes first, so the next Back leaves Goals
+      sleep 2
+      if dump && find_text "Delete goal" >/dev/null; then adb shell input keyevent KEYCODE_BACK && sleep 2; fi
+    fi
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
+  # Settings' AI connections and Defaults, below the Hub rows; each page, then Back to Settings
+  # the AI connections pages open by link (conclave://settings/<page>), so a panel that did not open skips none of them
+  for page in accounts limit-fallback refusal-fallback gateway secrets; do
+    open_link "conclave://settings/$page" && sleep 4 && shot "$page-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  done
+  # Accounts' Sign in and API keys pages, under its plans
+  open_link conclave://settings/accounts && sleep 4
+  scroll_tap "API keys" && sleep 3 && shot "providers-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  scroll_tap "Sign in" && sleep 3 && shot "subscriptions-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2
+  adb shell input keyevent KEYCODE_BACK && sleep 2
   # the finished session: its tool calls as one line, then the line open
   open_link "conclave://session/$fix" && shot "session-$t.png"
   # the Code session's composer on a phone: the folder and device chip ("fernway-web · ...") must show under the box
   await_text "fernway-web*" 15 && shot "session-composer-$t.png" || true
   # the line's verb and file are two texts in the UI dump
   await_text redirect.ts 15 tap && sleep 2 && shot "session-open-$t.png"
+  # the Edit step's sheet: the diff with line numbers and colours; a tap on a number opens a comment box,
+  # Add comment puts it in the tray above the message box (#475). The Edit step sits in the folded
+  # "Edited 1 file, ran 1 command" row: close the Read sheet, unfold it, and the lowest redirect.ts is the Edit
+  adb shell input keyevent KEYCODE_BACK || true
+  sleep 2
+  # the fold may still be open from the light pass; tap it only while the Read row is the one redirect.ts
+  if dump && [ "$(grep -o 'text="redirect.ts"' "$work/ui.xml" | wc -l)" -lt 2 ]; then await_text "Edited 1 file*" 15 tap && sleep 2 || true; fi
+  if await_text redirect.ts 15 tap && sleep 3 && shot "diff-$t.png" && await_text "Comment on line*" 10 tap && sleep 1 \
+    && await_text "Comment on line*" 10 tap && adb shell input text "Keep%sthe%sslash%scheck" && sleep 1 \
+    && await_text "Add comment" 10 tap && sleep 1; then
+    # the first Back may only hide the keyboard; a second one closes the sheet
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+    dump && find_text "Comments on the diff" >/dev/null || { adb shell input keyevent KEYCODE_BACK; sleep 2; }
+    await_text "Comments on the diff" 15 && shot "comment-tray-$t.png" || true
+  fi
+  # a Security mode finding as its card (#482)
+  open_link "conclave://session/$(field sessions.hunt)" && await_text "Finding 1, confirmed" 20 && sleep 2 && shot "finding-$t.png" || true
+  # the session's "/" menu (sections, the more row), "@" files and the /design sheet (#461, #462, #470)
+  # one step per line, no || true: a menu that does not show fails the run
+  open_link "conclave://session/$fix"
+  await_text "Type / for commands" 15 tap
+  sleep 1
+  adb shell input text /
+  await_text /btw 10
+  shot "slash-session-$t.png"
+  adb shell input keyevent KEYCODE_DEL
+  adb shell input text @
+  # the demo repo's files, listed from the hub's device
+  await_text README.md 15
+  shot "at-files-$t.png"
+  adb shell input keyevent KEYCODE_DEL
+  adb shell input text /desig
+  await_text /design 10 tap
+  await_text "Design direction" 10
+  sleep 1
+  shot "design-$t.png"
+  adb shell input keyevent KEYCODE_BACK && adb shell input keyevent KEYCODE_BACK && sleep 1
+  # the session panel (title, then Details in the sheet): its cards, then the Files tab
+  open_link "conclave://session/$fix" && sleep 2
+  if await_text "Fix login redirect" 15 tap && await_text Details 10 tap && await_text Environment 20; then
+    sleep 2 && shot "session-panel-$t.png"
+    await_text Files 10 tap && sleep 3 && shot "session-files-$t.png"
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  fi
   # the owner's row on the hub (Bypass, "conclave", "budget 97% +2", Opus High, Options, ring) at 360 and 390dp:
   # one line under the box. The density override makes the 1440px screen that many dp wide
   for dp in 360 390; do
@@ -308,8 +371,41 @@ for t in light dark; do
   done
   adb shell wm density reset && sleep 3
   open_link "conclave://session/$push" && await_text "Allow once" 20 && shot "approval-$t.png"
-  open_link "conclave://session/$routes" && await_text "Keep the old API route?" 20 && shot "question-$t.png"
+  # the composer send path (#465, #468): a reply while the session waits queues with Edit; Edit puts it back
+  # in the box; Ask aside turns the box into /btw. Never sent, and the box is emptied after
+  if await_text "Reply, sent after you answer" 10 tap; then
+    # the keyboard must be up before the words, or they go nowhere
+    sleep 3
+    adb shell input text 'also%srun%slint' && sleep 2
+    await_text Send 10 tap && await_text Edit 15 && sleep 1 && shot "queued-$t.png" || true
+    await_text Edit 5 tap && await_text "also run lint" 10 && sleep 1 && shot "queue-edit-$t.png" || true
+    await_text "Ask aside" 10 tap && await_text "/btw*" 10 tap && sleep 1 && shot "aside-$t.png" || true
+    adb shell input keyevent KEYCODE_MOVE_END
+    # shellcheck disable=SC2046
+    adb shell input keyevent $(for _ in $(seq 24); do printf 'KEYCODE_DEL '; done)
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
+  open_link "conclave://session/$routes" && await_text "Keep the old API route?*" 20 && shot "question-$t.png"
   open_link "conclave://chat/$chat" && shot "chat-$t.png"
+  # a chat's own "/" menu, then its skills
+  await_text "Reply, or type / for commands" 15 tap
+  sleep 1
+  adb shell input text /
+  await_text /fork 10
+  shot "slash-chat-$t.png"
+  adb shell input keyevent KEYCODE_DEL && adb shell input keyevent KEYCODE_BACK && sleep 1
+  # Riley joins the chat (a shared chat): Just talk on, then off again, and Riley leaves (#469)
+  riley=$(curl -fsS -H "authorization: Bearer $token" "$hub/api/people" | python3 -c 'import json,sys; print(next((p["id"] for p in json.load(sys.stdin) if p["name"] == "riley"), ""))' || true)
+  if [ -n "$riley" ] && curl -fsS -X POST -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"party\":\"account:$riley\"}" "$hub/api/sessions/$chat/participants" >/dev/null; then
+    # the chat reads its people when it opens: a fresh start opens it again
+    adb shell am force-stop "$pkg"
+    open_link "conclave://chat/$chat" 8
+    await_text "Just talk" 20 tap && sleep 1 && shot "just-talk-$t.png" && await_text "Just talk" 5 tap || true
+    curl -fsS -X DELETE -H "authorization: Bearer $token" "$hub/api/sessions/$chat/participants/$riley" >/dev/null || true
+  fi
+  # the Code session's message sheet has Edit for your own message (#467)
+  open_link "conclave://session/$fix" && await_text "After login*" 15 tap && await_text "Rewind to here" 10 && sleep 1 && shot "message-sheet-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 1
   # Usage: limits first, then spend below the fold (#417)
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
@@ -334,6 +430,10 @@ done
 
 # Home with nothing waiting: the question answered and the push denied on the hub
 resolve_waiting || true
+# the repo session's pull request with a failed check (on the fake GitHub), so its row offers Fix failing checks
+repo=$(field sessions.repo)
+curl -fsS -X POST -H 'content-type: application/json' -d '{"sha":"*","runs":[{"name":"test","status":"completed","conclusion":"failure","log":"expected 30, got 15"}]}' "$(field github)/__fake/checks" >/dev/null || true
+curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions/$repo/repo?refresh=1" >/dev/null || true
 for t in light dark; do
   theme "$t"
   adb shell am force-stop "$pkg"
@@ -345,6 +445,7 @@ for t in light dark; do
   # Home's Code composer on a phone: the folder and device chip beside Permissions, then back to Chat
   await_text Code 10 tap && sleep 3 && shot "home-code-$t.png" || true
   await_text Chat 10 tap || true
+  if [ -n "$repo" ]; then open_link "conclave://session/$repo" && await_text "Fix failing checks" 20 && sleep 2 && shot "repo-fix-checks-$t.png" || true; fi
 done
 theme light
 ls -l "$out"

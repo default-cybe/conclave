@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -104,6 +105,7 @@ import dev.conclave.client.acceptChatInvite
 import dev.conclave.client.declineChatInvite
 import dev.conclave.client.model.ChatInviteCard
 import dev.conclave.client.logic.RecentDot
+import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.ShowFilter
 import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Start
@@ -150,6 +152,8 @@ fun SidePanel(
     onTasks: () -> Unit = {},
     inCanvas: Boolean = false,
     onCanvas: () -> Unit = {},
+    inGoals: Boolean = false,
+    onGoals: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -213,6 +217,9 @@ fun SidePanel(
                     Drawer.Page.TASKS -> PanelRow("Tasks", selected = inTasks, strong = true, onClick = onTasks, leading = {
                         Icon(Icons.Outlined.TaskAlt, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })
+                    Drawer.Page.GOALS -> PanelRow("Goals", selected = inGoals, strong = true, onClick = onGoals, leading = {
+                        Icon(Icons.Outlined.Flag, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+                    })
                     Drawer.Page.ROUTINES -> PanelRow("Routines", selected = inRoutines, strong = true, onClick = onRoutines, leading = {
                         Icon(Icons.Outlined.Schedule, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })
@@ -273,10 +280,12 @@ fun SidePanel(
                         selected = r.id == currentId,
                         onClick = { onOpen(r.id, r.chat) },
                         onLongClick = { deleting = r },
+                        unread = r.unread,
                         trailing = {
                             // an imported chat's source and original date (Imported.kt)
                             r.note?.let { Text(it, style = ConclaveType.meta.copy(fontSize = 12.sp), color = c.fg3, maxLines = 1) }
-                            Dot(r.dot)
+                            // the state as a word, as the web's StateText: running in signal, waiting in amber
+                            Panel.stateWord(r.dot)?.let { w -> Text(w, style = ConclaveType.meta.copy(fontSize = 12.sp), color = if (r.dot == RecentDot.RUNNING) c.signal else c.warn, maxLines = 1) }
                         },
                     )
                 }
@@ -591,6 +600,7 @@ private fun PanelRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    unread: Boolean = false,
 ) {
     val c = Conclave.colors
     Row(
@@ -610,7 +620,7 @@ private fun PanelRow(
         }
         Text(
             label,
-            style = if (strong) ConclaveType.rowTitle.copy(fontSize = 16.sp) else ConclaveType.body,
+            style = if (strong) ConclaveType.rowTitle.copy(fontSize = 16.sp) else if (unread) ConclaveType.body.copy(fontWeight = FontWeight.SemiBold) else ConclaveType.body,
             color = c.fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

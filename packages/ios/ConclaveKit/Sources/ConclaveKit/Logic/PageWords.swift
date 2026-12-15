@@ -67,8 +67,30 @@ public enum FileWords {
         [kind(mediaType, name: name), size.map(self.size)].compactMap { $0 }.joined(separator: ", ")
     }
 
+    /// How the in-app viewer draws a file (Android Media.kind, web ImageViewer kind); nil: Quick Look.
+    public enum ViewerKind: Sendable { case picture, video, audio, pdf, text }
+
+    public static func viewerKind(_ mediaType: String, name: String = "") -> ViewerKind? {
+        let t = mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        let ext = name.contains(".") ? name.split(separator: ".").last.map { $0.lowercased() } ?? "" : ""
+        if isPicture(t) { return .picture }
+        if t.hasPrefix("video/") { return .video }
+        if t.hasPrefix("audio/") { return .audio }
+        if t == "application/pdf" || ((t.isEmpty || t == "application/octet-stream") && ext == "pdf") { return .pdf }
+        if t.hasPrefix("text/") || ["application/json", "application/xml", "application/x-yaml", "application/yaml"].contains(t) { return .text }
+        return nil
+    }
+
+    /// Most of a text file the viewer lays out; past it, it says so (Android Media.TEXT_MAX).
+    public static let textMax = 64 * 1024
+
     public static func isPicture(_ mediaType: String) -> Bool {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mediaType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? "")
+    }
+
+    /// A thumbnail in the Files grid: a picture, or a video by its first frame (web FilesTab isMedia).
+    public static func isTile(_ mediaType: String) -> Bool {
+        isPicture(mediaType) || mediaType.lowercased().hasPrefix("video/")
     }
 
     /// The web Files tab's groups in its order, each named; empty groups are left out.

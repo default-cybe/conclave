@@ -113,6 +113,37 @@ data class SkillDef(
     val plugin: String? = null,
 )
 
+/** GET /api/hooks, the parts /hooks shows: each event, when it fires, and its handler groups. */
+@Serializable
+data class HooksOverview(val events: List<HookEventInfo> = emptyList())
+
+@Serializable
+data class HookEventInfo(
+    val event: String,
+    /** Plain words for when it runs. */
+    val gloss: String = "",
+    val groups: List<HookGroup> = emptyList(),
+)
+
+@Serializable
+data class HookGroup(
+    val matcher: String? = null,
+    /** user, project, plugin... */
+    val source: String = "",
+    val plugin: String? = null,
+    /** False for project hooks in a folder that is not trusted yet. */
+    val active: Boolean = true,
+    val hooks: List<HookHandler> = emptyList(),
+)
+
+@Serializable
+data class HookHandler(
+    /** command, prompt or mcp_tool */
+    val type: String = "command",
+    val command: String? = null,
+    val prompt: String? = null,
+)
+
 @Serializable
 data class CommandDef(
     val name: String,
@@ -225,6 +256,24 @@ data class GatewayKey(
     val revoked: Boolean = false,
     /** Only set once, right after creation. */
     val key: String? = null,
+    /** owner: a model API key (SPEC §4); null: a plain per-CLI gateway key. */
+    val kind: String? = null,
+    val expiresAt: Long? = null,
+    val maxRequests: Long? = null,
+    val usedRequests: Long? = null,
+    val paused: Boolean = false,
+    /** Model API keys: null means every plan model. */
+    val models: List<String>? = null,
+    /** loopback, lan, tailscale or any */
+    val network: List<String>? = null,
+    val maxTokens: Long? = null,
+    val usedTokens: Long? = null,
+    /** day, week or month */
+    val budgetPeriod: String? = null,
+    val maxWindowShare: Double? = null,
+    val maxUsd: Double? = null,
+    val usedUsd: Double? = null,
+    val paidFallback: Boolean = false,
 )
 
 @Serializable
@@ -454,7 +503,7 @@ data class SendResult(val queued: Boolean = false, val messageId: String? = null
 data class CommandResult(val ok: Boolean = true, val output: String? = null)
 
 @Serializable
-data class DiffResult(val diff: String = "", val files: List<String> = emptyList())
+data class DiffResult(val diff: String = "", val files: List<String> = emptyList(), val offline: Boolean = false)
 
 @Serializable
 data class ExportResult(val content: String = "", val filename: String = "")
@@ -604,6 +653,17 @@ data class SendInput(
     val pendingId: String? = null,
     /** "drop": the sender chose to go without a file the hub could not read (the 409 named it). */
     val attachmentLoss: String? = null,
+    /** Just talk in a shared chat: the words go to everyone and start no AI turn. */
+    val justTalk: Boolean? = null,
+)
+
+/** One person in a shared chat (GET /api/sessions/:id/participants); only what Just talk reads. */
+@Serializable
+data class ChatParticipant(
+    val accountId: String,
+    val name: String = "",
+    /** "invited", "active", "left", "removed" or "declined". */
+    val state: String = "active",
 )
 
 /**

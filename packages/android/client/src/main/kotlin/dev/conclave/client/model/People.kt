@@ -53,6 +53,8 @@ data class MePreferences(
     val pinnedModels: List<String> = emptyList(),
     /** Security, Canvas and Meetings shown or hidden (web Settings, Appearance, Modes). Null: an account from before the setting, both on. */
     val modes: ModesPreference? = null,
+    /** Side by side: the sessions, left to right (at most 4; the hub leaves it out when empty). */
+    val splitView: List<String> = emptyList(),
 )
 
 /** The modes a person may hide. Off only hides them: their sessions still open and the hub still serves them. */
@@ -111,6 +113,8 @@ data class MePatch(
     val pinnedModels: List<String>? = null,
     /** Show or hide Security and Canvas. Null leaves them as they are. */
     val modes: ModesPreference? = null,
+    /** Side by side, the whole list; an empty list clears it. Null leaves it as it is. */
+    val splitView: List<String>? = null,
 )
 
 /** GET /api/invite/:secret: who an invite is for, before they set a password. */

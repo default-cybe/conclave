@@ -8,6 +8,7 @@ import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
 import dev.conclave.client.logic.SharedSessions
+import dev.conclave.client.logic.SplitSaves
 import dev.conclave.client.HubKeys
 import dev.conclave.client.LiveEvent
 import dev.conclave.client.alertAction
@@ -248,6 +249,9 @@ class HubRepository(
 
     /** Limit percent from config ui.limitWarn: at or over it a limit shows on Home (amber). */
     val limitWarn = MutableStateFlow(70)
+
+    /** Limit percent from config ui.limitFault: at or over it the near-limit line shows over the composer. */
+    val limitFault = MutableStateFlow(90)
 
     /** Deep link or shortcut waiting to be handled by the UI. */
     val pendingLink = MutableStateFlow<DeepLink?>(null)
@@ -736,6 +740,7 @@ class HubRepository(
                 val ui = c.config().config.obj("ui")
                 ownerName.value = ui?.string("name")?.trim()?.ifBlank { null }
                 limitWarn.value = (ui?.get("limitWarn") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 70
+                limitFault.value = (ui?.get("limitFault") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 90
             }
         }
     }
@@ -780,6 +785,36 @@ class HubRepository(
             } catch (e: Exception) {
                 pinnedModels.value = before
                 lastError.value = e.message ?: "Could not save the pin"
+            }
+        }
+    }
+
+    private val splitSaves = SplitSaves()
+
+    /**
+     * Side by side: at once on screen, then on the hub (PATCH /api/me splitView), one at a time
+     * with the client of the pairing that made the pick (web saveSplit). A refusal puts back what
+     * the hub took, only for that pairing's newest pick (SplitSaves).
+     */
+    fun saveSplit(ids: List<String>) {
+        val m = me.value ?: return
+        val c = _client.value ?: return
+        // the token names the pairing: a new address keeps it, another account changes it
+        val pairing = c.token ?: return
+        val n = splitSaves.begin(pairing, m.preferences.splitView)
+        me.value = m.copy(preferences = m.preferences.copy(splitView = ids))
+        scope.launch {
+            val ok = try {
+                splitSaves.inTurn { c.updateMe(MePatch(splitView = ids)) }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError.value = e.message ?: "Could not save Side by side"
+                false
+            }
+            splitSaves.end(n, pairing, ids, ok, _client.value?.token)?.let { back ->
+                me.value?.let { now -> me.value = now.copy(preferences = now.preferences.copy(splitView = back)) }
             }
         }
     }
