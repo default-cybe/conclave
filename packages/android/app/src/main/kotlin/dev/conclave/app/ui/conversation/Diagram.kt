@@ -95,7 +95,7 @@ internal object MermaidRenderer {
     // across diagrams, and is not started over when a diagram stops waiting for it
     private const val LOAD_MS = 90_000L
     private const val TAG = "Diagram"
-    private const val DRAW_MS = 8_000L
+    private const val DRAW_MS = 15_000L
     private const val EVAL_MS = 2_000L
     private const val PNG_URL = "data:image/png;base64,"
 
@@ -165,6 +165,19 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
             cache[key]?.let { return@withLock it.takeIf { b -> b.isNotEmpty() } }
             // an ```svg fence with script, handlers or outside references is not drawn at all
             val svgIn = if (kind == DiagramKind.SVG) Diagrams.imageSvg(src).takeIf { Diagrams.safe(it) } ?: run { cache[key] = ByteArray(0); return@withLock null } else null
+            // a stuck page (the first draw on a cold emulator took over 8 s once) gets one more try on a fresh page
+            repeat(2) {
+                val r = attempt(context, key, src, svgIn, dark)
+                if (r !== RETRY) return@withLock r
+            }
+            null
+        }
+    }
+
+    private val RETRY = ByteArray(0)
+
+    /** One draw: the PNG, null when it cannot be drawn, or [RETRY] when the page timed out and was dropped. */
+    private suspend fun attempt(context: Context, key: String, src: String, svgIn: String?, dark: Boolean): ByteArray? {
             val app = context.applicationContext
             val web = try {
                 view ?: page(app).also { view = it; loadStart = SystemClock.elapsedRealtime() }
@@ -172,7 +185,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "no WebView: $e")
-                return@withLock null
+                return null
             }
             val host = context.activity()?.window?.decorView as? ViewGroup
             attach(web, host)
@@ -180,7 +193,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                 if (!loaded(app, web)) {
                     // still loading: the next diagram waits on the same page until LOAD_MS is spent, then a fresh one
                     if (SystemClock.elapsedRealtime() - loadStart >= LOAD_MS) drop()
-                    return@withLock null
+                    return null
                 }
                 val out = try {
                     withTimeoutOrNull(DRAW_MS) { draw(web, svgIn ?: src, dark, svgIn != null) }
@@ -194,7 +207,7 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                 if (out == null) {
                     Log.w(TAG, "draw timed out")
                     drop()
-                    return@withLock null
+                    return RETRY
                 }
                 val drawn = out as? JsonObject
                 val svg = drawn?.get("svg")?.jsonPrimitive?.contentOrNull
@@ -205,11 +218,10 @@ function take(id) { var r = out[id]; if (r === null || r === undefined) return n
                 if (png == null) Log.i(TAG, "could not draw it") else Log.i(TAG, "drawn: ${png.size} bytes")
                 // a page that was not ready is not the source's fault: only a real answer is kept
                 cache[key] = png ?: ByteArray(0)
-                png
+                return png
             } finally {
                 (web.parent as? ViewGroup)?.removeView(web)
             }
-        }
     }
 
     /** Puts mermaid into the page once and waits for it until this load's LOAD_MS is spent; false when it is not ready by then. */
