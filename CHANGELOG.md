@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Android Code start, folder picker and workflow runs match the web: Start from GitHub lists the repository's open issues to pick one for the next session. Search folders covers recent and project folders, and Browse… has Show hidden, New folder and Add as project. The run dialog asks for Device, Folder and Budget, and the run view has Winner and Branches actions, the wait strip and the run's own limits. A new owner-only Settings screen, Workflows and subagents, holds speed, routes, hub load and runaway guards.
+- Android Routines, Tasks and Meetings match the web: a full routine editor (schedule in words or cron, next runs, who and where, limits, webhook), the list with last outcome and the Today axis, templates and suggestions. Tasks has the status and project filters, the detail sheet, Start a session and Review with a model. Meetings has Start now, End meeting, the calendar-moved prompt, notes as sections, answers, transcript, Open in chat and Settings > Meetings.
 
 ## [0.4.138] - 2026-12-15
 

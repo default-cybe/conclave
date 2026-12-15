@@ -262,6 +262,7 @@ routes=$(field sessions.routes)
 chat=$(field sessions.chat)
 run=$(field workflowRun)
 mem=$(field memoryItem)
+mtg=$(field meeting)
 
 for t in light dark; do
   theme "$t"
@@ -290,8 +291,8 @@ for t in light dark; do
   fi
   # Settings opens from the account row at the panel's foot (the demo owner is Sam), not from a panel row
   panel Sam && sleep 3 && shot "settings-$t.png"
-  # Settings' Devices, Your account, People and Defaults; each page, then Back to Settings
-  for page in Devices "Your account" People Defaults; do
+  # Settings' Devices, Your account, People, Defaults and Meetings; each page, then Back to Settings
+  for page in Devices "Your account" People Defaults Meetings; do
     scroll_tap "$page" && sleep 3 && shot "$(printf '%s' "$page" | tr 'A-Z ' 'a-z-')-$t.png"
     adb shell input keyevent KEYCODE_BACK && sleep 2
   done
@@ -444,6 +445,28 @@ for t in light dark; do
   fi
   open_link "conclave://memory-map?view=clusters" && await_text Clusters 20 && sleep 3 && shot "memory-map-3d-$t.png"
   open_link "conclave://memory-map?view=timeline" && await_text Timeline 20 && sleep 3 && shot "memory-map-timeline-$t.png"
+  # Routines: the list with its day axis, then the demo routine's editor; Tasks: the list, then a task's sheet
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  # Routines and Tasks are panel rows of the Assistant tab only; the Assistant tap may close the panel
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && { await_text Routines 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Routines 10 tap; }; } && await_text "PR check" 20 && sleep 2 && shot "routines-$t.png" || true
+  await_text "PR check" 10 tap && sleep 3 && shot "routine-editor-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  await_text Menu 30 && await_text Menu 15 tap && sleep 2 && await_text Assistant 10 tap && sleep 2 && { await_text Tasks 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Tasks 10 tap; }; } && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
+  await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  # a meeting tomorrow: Start now, the prep and "Also include chats" below the fold
+  if [ -n "$mtg" ] && [ "$mtg" != null ]; then
+    open_link "conclave://meeting/$mtg" && await_text "Start now" 20 && sleep 2 && shot "meeting-$t.png" || true
+    adb shell input swipe 600 2200 600 700 300 && sleep 2 && shot "meeting-prep-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 2
+  fi
+  # back to the Chat tab, so the shots after this one see the panel as before
+  adb shell input keyevent KEYCODE_BACK && sleep 2
+  await_text Menu 15 tap && sleep 2 && await_text Chat 10 tap || true
+  close_panel
 done
 
 # Home with nothing waiting: the question answered and the push denied on the hub

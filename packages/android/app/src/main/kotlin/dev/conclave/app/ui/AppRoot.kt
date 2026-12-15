@@ -166,6 +166,7 @@ object Routes {
     const val REMOTE = "remote"
     const val PROVIDERS = "providers"
     const val SUBSCRIPTIONS = "subscriptions"
+    const val MEETING_SETTINGS = "settings-meetings"
     const val ACCOUNTS = "accounts"
     const val LIMIT_FALLBACK = "limit-fallback"
     const val REFUSAL_FALLBACK = "refusal-fallback"
@@ -861,6 +862,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriends = { nav.navigate(Routes.friends()) },
                     onOpenPage = { page -> openPage(page, top = { r -> navigateTop(nav, r) }, push = push) },
                     onOpenDefaults = { push(Routes.defaults()) },
+                    onOpenMeetings = { push(Routes.MEETING_SETTINGS) },
                     onOpenWorkflowSettings = { push(Routes.WORKFLOW_SETTINGS) },
                     onOpenPeople = { push(Routes.PEOPLE) },
                     onOpenAccount = { push(Routes.ACCOUNT) },
@@ -871,6 +873,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 dev.conclave.app.ui.settings.DefaultsScreen(onBack = back, memoryOnly = entry.arguments?.getBoolean("memory") == true)
             }
             composable(Routes.PROVIDERS) { dev.conclave.app.ui.settings.ProvidersScreen(onBack = back, onOpenSubscriptions = { push(Routes.SUBSCRIPTIONS) }) }
+            composable(Routes.MEETING_SETTINGS) { dev.conclave.app.ui.settings.MeetingsSettingsScreen(onBack = back) }
             composable(Routes.WORKFLOW_SETTINGS) { dev.conclave.app.ui.settings.WorkflowSettingsScreen(onBack = back) }
             composable(Routes.SUBSCRIPTIONS) { dev.conclave.app.ui.settings.SubscriptionsScreen(onBack = back) }
             composable(Routes.ACCOUNTS) { dev.conclave.app.ui.settings.AccountsScreen(onBack = back, onOpenSignIn = { push(Routes.SUBSCRIPTIONS) }, onOpenKeys = { push(Routes.PROVIDERS) }) }
@@ -933,7 +936,15 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             }
             composable(Routes.MEETING, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()
-                MeetingDetailScreen(id, onBack = back, onEdit = { mid -> nav.navigate(Routes.meetingForm(edit = mid)) }, onOpenChat = { cid -> nav.navigate(Routes.chat(cid)) { launchSingleTop = true } })
+                MeetingDetailScreen(
+                    id,
+                    onBack = back,
+                    onEdit = { mid -> nav.navigate(Routes.meetingForm(edit = mid)) },
+                    onOpenChat = { cid -> nav.navigate(Routes.chat(cid)) { launchSingleTop = true } },
+                    onOpenSession = { sid -> nav.navigate(Routes.session(sid)) { launchSingleTop = true } },
+                    onOpenTasks = { push(Routes.TASKS) },
+                    onOpenMemory = { push(Routes.MEMORY) },
+                )
             }
             composable(
                 Routes.MEETING_FORM,

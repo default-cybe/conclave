@@ -285,6 +285,20 @@ data class Routine(
     val nextRunAt: Long? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /** Permission rules for this routine's sessions only. */
+    val allow: List<String> = emptyList(),
+    val deny: List<String> = emptyList(),
+    /** deny or wait: what a scheduled run does when a call needs approval. */
+    val onApproval: String? = null,
+    val precheck: String? = null,
+    /** Minutes; the hub takes any number above 0, such as 0.5. */
+    val timeoutMin: Double? = null,
+    val maxCostUsd: Double? = null,
+    /** The suggestion it was made from (Suggested routines). */
+    val suggestion: String? = null,
+    val template: String? = null,
+    /** Set on a watch (web features/watches). */
+    val watch: kotlinx.serialization.json.JsonObject? = null,
 )
 
 @Serializable

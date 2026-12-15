@@ -148,7 +148,9 @@ export function RoutineEditor({ initial, routine, onCancel }: { initial: Routine
   const runDevice = d.device ?? agent?.device ?? 'local';
 
   const missing = [!d.name.trim() && 'a name', !d.prompt.trim() && 'a prompt'].filter(Boolean) as string[];
-  const blocked = missing.length > 0 || !!scheduleError;
+  // "1..5" is not a limit: saving it as null would drop the cap
+  const costBad = d.costText.trim() !== '' && !(Number(d.costText) > 0 && Number(d.costText) <= 1000);
+  const blocked = missing.length > 0 || !!scheduleError || costBad;
 
   const save = async () => {
     setTried(true);
@@ -163,6 +165,10 @@ export function RoutineEditor({ initial, routine, onCancel }: { initial: Routine
       allow: cleanRules(d.allow),
       deny: cleanRules(d.deny),
       precheck: d.precheck?.trim() ?? '',
+      model: d.model ?? '',
+      device: d.device ?? '',
+      cwd: d.cwd ?? '',
+      timezone: d.timezone ?? '',
       timeoutMin: numberOrNull(d.timeoutMin),
       maxCostUsd: numberOrNull(Number(d.costText)),
     });
@@ -188,7 +194,9 @@ export function RoutineEditor({ initial, routine, onCancel }: { initial: Routine
     : tried && blocked
       ? missing.length
         ? `Add ${missing.join(' and ')} to save.`
-        : 'Fix the schedule to save.'
+        : costBad && !scheduleError
+          ? 'Fix the cost limit to save.'
+          : 'Fix the schedule to save.'
       : dirty
         ? 'Unsaved changes.'
         : routine
