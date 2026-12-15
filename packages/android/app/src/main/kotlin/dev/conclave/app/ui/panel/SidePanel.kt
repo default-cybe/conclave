@@ -119,6 +119,10 @@ import dev.conclave.client.meetings
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Meeting
 import dev.conclave.client.update.UpdatePrompt
+import dev.conclave.app.data.HubRepository
+import dev.conclave.client.ConclaveClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -391,6 +395,7 @@ fun SidePanel(
         sessions.firstOrNull { it.id == id }?.let { s ->
             RowMenu(
                 s,
+                scope,
                 onDismiss = { menuFor = null },
                 onRename = { renaming = s.id },
                 onDelete = { deleting = Recent(s.id, Panel.title(s), s.isChat, RecentDot.NONE) },
@@ -400,7 +405,7 @@ fun SidePanel(
     }
     renaming?.let { id ->
         sessions.firstOrNull { it.id == id }?.let { s ->
-            RenameDialog(s, onDone = { renaming = null }, onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() })
+            RenameDialog(s, scope, onDone = { renaming = null }, onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() })
         }
     }
     deleting?.let { r ->
@@ -512,21 +517,21 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
 /**
  * A conversation's menu on a long press (web Sidebar.tsx useRowActions):
  * delegated work offers Move to main list first and no Pin; then Rename,
- * Pin or Unpin, Archive, and Delete after a confirm.
+ * Pin or Unpin, Archive, and Delete after a confirm. [scope] is the panel's:
+ * the change goes on after the menu closes.
  */
 @Composable
-private fun RowMenu(s: Session, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit) {
+private fun RowMenu(s: Session, scope: CoroutineScope, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
-    val scope = rememberCoroutineScope()
     val delegated = Delegated.isDelegated(s)
-    fun patch(p: SessionPatch) = scope.launch { runCatching { hub.api { it.updateSession(s.id, p) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+    fun patch(p: SessionPatch) = scope.change(hub, onError) { it.updateSession(s.id, p) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(Panel.title(s), style = ConclaveType.title, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() })
             if (delegated) MenuChoice(Delegated.MOVE, false) {
                 onDismiss()
-                scope.launch { runCatching { hub.api { it.moveToMainList(s.id) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+                scope.change(hub, onError) { it.moveToMainList(s.id) }
             }
             MenuChoice("Rename", false) {
                 onDismiss()
@@ -549,11 +554,24 @@ private fun RowMenu(s: Session, onDismiss: () -> Unit, onRename: () -> Unit, onD
     }
 }
 
-/** Rename: the title in a field, saved on the hub when it changed. */
+/**
+ * A row's change on the hub, launched in the panel's scope so closing the
+ * menu or dialog does not cancel it; cancellation is not an error.
+ */
+private fun CoroutineScope.change(hub: HubRepository, onError: (Throwable) -> Unit, call: suspend (ConclaveClient) -> Session) = launch {
+    try {
+        hub.putSession(hub.api(call))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+    }
+}
+
+/** Rename: the title in a field, saved on the hub when it changed; [scope] is the panel's. */
 @Composable
-private fun RenameDialog(s: Session, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+private fun RenameDialog(s: Session, scope: CoroutineScope, onDone: () -> Unit, onError: (Throwable) -> Unit) {
     val hub = LocalAppContainer.current.hub
-    val scope = rememberCoroutineScope()
     var text by remember(s.id) { mutableStateOf(s.title) }
     AlertDialog(
         onDismissRequest = onDone,
@@ -562,7 +580,7 @@ private fun RenameDialog(s: Session, onDone: () -> Unit, onError: (Throwable) ->
         confirmButton = {
             TextButton(enabled = text.isNotBlank(), onClick = {
                 val t = text.trim()
-                if (t != s.title) scope.launch { runCatching { hub.api { it.updateSession(s.id, SessionPatch(title = t)) } }.onSuccess { hub.putSession(it) }.onFailure(onError) }
+                if (t != s.title) scope.change(hub, onError) { it.updateSession(s.id, SessionPatch(title = t)) }
                 onDone()
             }) { Text("Save") }
         },
@@ -707,6 +725,17 @@ private fun MenuChoice(label: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun MeetingsRow(open: Boolean, selected: Boolean, onClick: () -> Unit) {
     val c = Conclave.colors
+    val meta = rememberMeetingMeta(open)
+    PanelRow("Meetings", selected = selected, onClick = onClick, strong = true, leading = {
+        Icon(Icons.Outlined.Event, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+    }, trailing = if (meta == null) null else {
+        { Text(meta, style = ConclaveType.metaNum, color = if (meta == "Live") c.fault else c.fg3, maxLines = 1) }
+    })
+}
+
+/** Meetings' hint while [open]: "Live" while one listens, else the countdown to the next within a day (Meetings.panelMeta). */
+@Composable
+internal fun rememberMeetingMeta(open: Boolean): String? {
     val hub = LocalAppContainer.current.hub
     var list by remember { mutableStateOf<List<Meeting>>(emptyList()) }
     LaunchedEffect(open) {
@@ -717,12 +746,7 @@ private fun MeetingsRow(open: Boolean, selected: Boolean, onClick: () -> Unit) {
         }
     }
     val now by rememberNow(60_000)
-    val meta = remember(list, now) { Meetings.panelMeta(list, now) }
-    PanelRow("Meetings", selected = selected, onClick = onClick, strong = true, leading = {
-        Icon(Icons.Outlined.Event, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-    }, trailing = if (meta == null) null else {
-        { Text(meta, style = ConclaveType.metaNum, color = if (meta == "Live") c.fault else c.fg3, maxLines = 1) }
-    })
+    return remember(list, now) { Meetings.panelMeta(list, now) }
 }
 
 /** One row of the panel: 48dp to touch, the open conversation on a quiet fill. */

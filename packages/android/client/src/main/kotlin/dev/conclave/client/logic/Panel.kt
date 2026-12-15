@@ -2,6 +2,7 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.Project
+import dev.conclave.client.model.SearchHit
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import java.time.ZoneId
@@ -205,7 +206,7 @@ object Lists {
         val needle = query.trim().lowercase()
         val byDevice = devices.associateBy { it.id }
         val list = sessions
-            .filter { !it.isIncognito && !Delegated.underParent(it) && (if (archived) it.archived && !Imported.inImported(it) else !it.archived || Imported.inImported(it)) && (!pinnedOnly || it.pinned) && Home.workflowRunOf(it) == null }
+            .filter { allShown(it, pinnedOnly, archived) }
             .filter { s -> needle.isEmpty() || listOf(s.title, s.agent, byDevice[s.device]?.name.orEmpty()).any { it.lowercase().contains(needle) } }
             .sortedWith(sort.order)
         val imported = list.filter { Imported.inImported(it) }.sortedByDescending { Imported.date(it) }
@@ -251,6 +252,20 @@ object Lists {
     }
 
     private val LAST = setOf(Drawer.NO_PROJECT, Drawer.CHATS)
+
+    /** A session All conversations lists in its view, before the search. */
+    private fun allShown(s: Session, pinnedOnly: Boolean, archived: Boolean): Boolean =
+        !s.isIncognito && !Delegated.underParent(s) && (if (archived) s.archived && !Imported.inImported(s) else !s.archived || Imported.inImported(s)) && (!pinnedOnly || s.pinned) && Home.workflowRunOf(s) == null
+
+    /**
+     * All conversations' message hits: only those of a session its view lists,
+     * so Pinned only holds for them too. A session the app does not hold yet
+     * counts, unless Pinned only is on (it cannot be told pinned).
+     */
+    fun allHits(hits: List<SearchHit>, sessions: List<Session>, pinnedOnly: Boolean): List<SearchHit> {
+        val byId = sessions.associateBy { it.id }
+        return hits.filter { h -> byId[h.sessionId]?.let { allShown(it, pinnedOnly, archived = false) } ?: !pinnedOnly }
+    }
 
     /** The note over a list not in its default view: "All sessions, by project, name, pinned only." Null in the default view. */
     fun viewNote(group: AllGroup, sort: SortBy, pinnedOnly: Boolean, archived: Boolean = false): String? {

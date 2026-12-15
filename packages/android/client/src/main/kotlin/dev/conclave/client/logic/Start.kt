@@ -82,6 +82,9 @@ object Start {
         else -> "Type / for commands"
     }
 
+    /** Incognito on a new conversation: Chat and Code only. A hunt is never incognito; Assistant is one kept thread (web start.ts offersIncognito). */
+    fun offersIncognito(mode: StartMode): Boolean = mode == StartMode.CHAT || mode == StartMode.CODE
+
     /**
      * Whether "security", "canvas" or "meetings" shows (web core/client/people.ts
      * modeOn): on unless the person turned it off. Null [prefs] (none loaded,
@@ -148,9 +151,10 @@ object Start {
     /**
      * The agents "+" offers next to the default coding agent: custom ones
      * (not shipped, not a subagent, not the chat or assistant agent), and the
-     * one picked even when it is not. Empty: "+" has no Agent group.
+     * one picked even when it is not. Empty: "+" has no Agent group. A
+     * [hunt] always runs the security agent: none (web SessionStart).
      */
-    fun customAgents(agents: List<AgentDef>, picked: String? = null): List<AgentDef> = agents.filter { a ->
+    fun customAgents(agents: List<AgentDef>, picked: String? = null, hunt: Boolean = false): List<AgentDef> = if (hunt) emptyList() else agents.filter { a ->
         a.name != CODE_AGENT && customAgent(a.name) &&
             ((a.primary != false && a.subagent != true && a.source != "builtin") || a.name == picked)
     }

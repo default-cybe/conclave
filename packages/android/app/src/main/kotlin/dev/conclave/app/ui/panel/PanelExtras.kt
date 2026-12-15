@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuOpen
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,7 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,13 +57,17 @@ import dev.conclave.app.ui.canvas.CanvasListViewModel
 import dev.conclave.app.ui.common.ConfirmDialog
 import dev.conclave.app.ui.common.Glyphs
 import dev.conclave.app.ui.common.LocalAppContainer
+import dev.conclave.app.ui.common.Mark
+import dev.conclave.app.ui.common.rememberInboxCount
 import dev.conclave.app.ui.common.hubName
 import dev.conclave.app.ui.conversation.CodeWhereSheet
 import dev.conclave.app.ui.home.ModeSwitch
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.logic.Canvas
 import dev.conclave.client.logic.CanvasFile
 import dev.conclave.client.logic.Drawer
+import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -156,7 +165,7 @@ internal fun CanvasPanelList(onOpen: (CanvasFile) -> Unit, isOpen: (CanvasFile) 
         }
         list.orEmpty().forEach { g ->
             item(key = "h:${g.label}") { Text(g.label, style = ConclaveType.meta, color = c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp)) }
-            items(g.files, key = { f -> "${g.label}:${f.title}:${(f as? CanvasFile.Program)?.cwd.orEmpty()}:${(f as? CanvasFile.Workflow)?.id.orEmpty()}" }) { f ->
+            items(g.files, key = { f -> Canvas.rowKey(g.label, f) }) { f ->
                 val on = isOpen(f)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(if (on) c.surface2 else Color.Transparent).clickable { onOpen(f) }.padding(horizontal = 12.dp),
@@ -179,7 +188,9 @@ internal fun CanvasPanelList(onOpen: (CanvasFile) -> Unit, isOpen: (CanvasFile) 
 
 /**
  * The folded panel on a tablet (web Sidebar.tsx Folded): a strip of icons,
- * the modes, Open the side panel, New, Search, and the account at its foot.
+ * the mark (Home), the modes, Open the side panel, New, Search, the Inbox
+ * with a dot while something waits, Meetings while it is on (a dot while one
+ * listens), and the account at its foot.
  */
 @Composable
 fun FoldedPanel(
@@ -195,17 +206,32 @@ fun FoldedPanel(
     onUsage: () -> Unit,
     onDevices: () -> Unit,
     onLogs: () -> Unit,
+    onHome: () -> Unit,
+    inInbox: Boolean,
+    onInbox: () -> Unit,
+    inMeetings: Boolean,
+    onMeetings: () -> Unit,
 ) {
     val hub = LocalAppContainer.current.hub
     val owner by hub.ownerName.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
+    val me by hub.me.collectAsStateWithLifecycle()
+    val inbox = rememberInboxCount()
     val c = Conclave.colors
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Home", onClick = onHome), contentAlignment = Alignment.Center) {
+            Mark(size = 24.dp, label = "Conclave, Home")
+        }
         ModeSwitch(mode, onChange = onMode, canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes, compact = true, vertical = true)
         IconButton(onClick = onUnfold) { Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Open the side panel", tint = c.fg2) }
         IconButton(onClick = onNew) { Icon(Glyphs.NewChat, contentDescription = "New", tint = c.fg2, modifier = Modifier.size(20.dp)) }
         IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, contentDescription = "Search", tint = c.fg2) }
+        Strip(Icons.Outlined.Inbox, if (inbox > 0) "Inbox, $inbox waiting on you" else "Inbox", inInbox, if (inbox > 0) c.warn else null, onInbox)
+        if (Start.modeOn(me?.preferences, "meetings") || inMeetings) {
+            val live = rememberMeetingMeta(open = true) == "Live"
+            Strip(Icons.Outlined.Event, if (live) "Meetings, one listening" else "Meetings", inMeetings, if (live) c.fault else null, onMeetings)
+        }
         Spacer(Modifier.weight(1f))
         Box {
             val account = Drawer.account(owner, hubName(), connection, noNetwork = false)
@@ -214,5 +240,15 @@ fun FoldedPanel(
             }
             AccountMenu(menu, onDismiss = { menu = false }, onSettings = onSettings, onUsage = onUsage, onDevices = onDevices, onLogs = onLogs)
         }
+    }
+}
+
+/** A page in the folded strip: the open one on a fill, [dot] at its corner while something waits. */
+@Composable
+private fun Strip(icon: ImageVector, label: String, on: Boolean, dot: Color?, onClick: () -> Unit) {
+    val c = Conclave.colors
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(if (on) c.surface2 else Color.Transparent).clickable(onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = if (on) c.fg else c.fg2)
+        if (dot != null) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(7.dp).background(dot, CircleShape))
     }
 }

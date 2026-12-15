@@ -236,8 +236,8 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread
-            val offersIncognito = (mode == StartMode.CHAT || coding) && !sending
+            // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread, a hunt never incognito
+            val offersIncognito = Start.offersIncognito(mode) && !sending
             TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }, onCanvas = onOpenCanvas, onMore = onMoreModes) }, actions = {
                 if (offersIncognito) IncognitoAction(privacy, code = coding, onChange = chat::setPrivacy)
             })
@@ -369,14 +369,15 @@ fun HomeScreen(
                         },
                         // one Options chip beside the model (web SessionStart.tsx): the agent, then memory
                         options = {
-                            val customs = Start.customAgents(agents, code.agent).map { it.name to it.description.ifBlank { null } }
+                            val customs = Start.customAgents(agents, code.agent, hunt).map { it.name to it.description.ifBlank { null } }
                             OptionsChip(
                                 agent = if (customs.isEmpty()) null else AgentOption(setup.agent, listOf(Start.CODE_AGENT to "The default. Hands work to its subagents itself") + customs, onChange = { name ->
                                     // another agent brings its own model and computer: only the permission mode, Effort and Ultra stay
                                     val now = chat.code.value
                                     chat.setCode(CodeDefaults(agent = if (name == Start.CODE_AGENT) null else name, permissionMode = now.permissionMode, ultra = now.ultra, thinking = now.thinking, assistantModel = now.assistantModel))
                                 }),
-                                memory = if (privacy.incognito) null else MemoryOption(privacy.memory, onChange = { m -> chat.setPrivacy(privacy.copy(memory = m)) }),
+                                // Incognito left on from Code does not hold for a hunt: its memory setting shows
+                                memory = if (privacy.incognito && !hunt) null else MemoryOption(privacy.memory, onChange = { m -> chat.setPrivacy(privacy.copy(memory = m)) }),
                             )
                         },
                         plus = { dismiss ->

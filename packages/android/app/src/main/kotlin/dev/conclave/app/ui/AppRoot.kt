@@ -500,13 +500,15 @@ private fun MainScaffold() {
                 then()
                 if (!wide) scope.launch { drawer.close() }
             }
+            val inCanvas = route?.startsWith(Routes.CANVAS) == true
             val panel: @Composable (Modifier) -> Unit = { m ->
                 SidePanel(
                     currentId = openId,
                     inSettings = route == Routes.SETTINGS,
                     mode = mode,
-                    // another mode lists its conversations, and New starts one in it; the panel stays open
-                    onMode = { next -> StartModes.set(next) },
+                    // another mode lists its conversations, and New starts one in it; the panel stays open.
+                    // From Canvas (a page, not a mode) it opens Home in that mode, as the web's openNew
+                    onMode = { next -> if (inCanvas) close { startNew(next) } else StartModes.set(next) },
                     onNew = { close { startNew(StartModes.mode.value) } },
                     onOpen = { id, chat -> close { openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id)) } },
                     onSettings = { close { navigateTop(nav, Routes.SETTINGS) } },
@@ -519,7 +521,7 @@ private fun MainScaffold() {
                     onToday = { close { navigateTop(nav, Routes.TODAY) } },
                     inTasks = route == Routes.TASKS,
                     onTasks = { close { navigateTop(nav, Routes.TASKS) } },
-                    inCanvas = route?.startsWith(Routes.CANVAS) == true,
+                    inCanvas = inCanvas,
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
                     inGoals = route == Routes.GOALS,
                     onGoals = { close { navigateTop(nav, Routes.GOALS) } },
@@ -547,8 +549,8 @@ private fun MainScaffold() {
                             Box(Modifier.width(64.dp).fillMaxHeight().background(c.bg)) {
                                 FoldedPanel(
                                     mode = mode,
-                                    onMode = { next -> StartModes.set(next) },
-                                    inCanvas = route?.startsWith(Routes.CANVAS) == true,
+                                    onMode = { next -> if (inCanvas) startNew(next) else StartModes.set(next) },
+                                    inCanvas = inCanvas,
                                     onCanvas = { navigateTop(nav, Routes.CANVAS) },
                                     onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
                                     onUnfold = { scope.launch { container.settings.setPanelCollapsed(false) } },
@@ -558,6 +560,11 @@ private fun MainScaffold() {
                                     onUsage = { navigateTop(nav, Routes.USAGE) },
                                     onDevices = { navigateTop(nav, Routes.DEVICES) },
                                     onLogs = { navigateTop(nav, Routes.LOGS) },
+                                    onHome = { navigateTop(nav, Routes.HOME) },
+                                    inInbox = route == Routes.INBOX,
+                                    onInbox = openInbox,
+                                    inMeetings = route == Routes.MEETINGS,
+                                    onMeetings = { navigateTop(nav, Routes.MEETINGS) },
                                 )
                             }
                         } else {

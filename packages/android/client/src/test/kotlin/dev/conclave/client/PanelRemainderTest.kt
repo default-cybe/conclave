@@ -1,5 +1,7 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.Canvas
+import dev.conclave.client.logic.CanvasFile
 import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.GroupBy
 import dev.conclave.client.logic.GroupTarget
@@ -9,9 +11,11 @@ import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.model.MePreferences
 import dev.conclave.client.model.ModesPreference
+import dev.conclave.client.model.SearchHit
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionKind
 import dev.conclave.client.model.SessionStatus
+import dev.conclave.client.model.WorkflowRun
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlin.test.Test
@@ -40,11 +44,37 @@ class PanelRemainderTest {
     }
 
     @Test
+    fun incognitoOnlyInChatAndCode() {
+        assertEquals(listOf(StartMode.CHAT, StartMode.CODE), StartMode.entries.filter { Start.offersIncognito(it) })
+    }
+
+    @Test
+    fun twoRunsOfOneWorkflowHaveTheirOwnKeys() {
+        val runs = listOf(
+            WorkflowRun("wfr_1", "review", createdAt = 2),
+            WorkflowRun("wfr_2", "review", createdAt = 1),
+        )
+        val files = Canvas.workflowFiles(emptyList(), runs)
+        val keys = files.map { Canvas.rowKey(CanvasFile.Group.RUNS.label, it) }
+        assertEquals(2, keys.toSet().size)
+    }
+
+    @Test
+    fun pinnedOnlyHoldsForMessageHits() {
+        val list = listOf(s("pin", now, pinned = true), s("loose", now))
+        val hits = listOf(SearchHit("pin"), SearchHit("loose"), SearchHit("unknown"))
+        assertEquals(listOf("pin"), Lists.allHits(hits, list, pinnedOnly = true).map { it.sessionId })
+        assertEquals(listOf("pin", "loose", "unknown"), Lists.allHits(hits, list, pinnedOnly = false).map { it.sessionId })
+    }
+
+    @Test
     fun projectGroupPlusStartsWhereTheNewestIs() {
-        val list = listOf(s("old", at(20, 9), cwd = "/w/app"), s("new", at(22, 9), cwd = "/w/app"), s("home", at(22, 10), cwd = "~"))
+        // two folders named app in one group; by name the older row is first, so only picking the newest passes
+        val list = listOf(s("a-old", at(20, 9), cwd = "/w/one/app"), s("b-new", at(22, 9), cwd = "/w/two/app"), s("home", at(22, 10), cwd = "~"))
         val groups = Drawer.groups(list, StartMode.CODE, GroupBy.PROJECT, sort = SortBy.NAME, now = now, zone = ZoneOffset.UTC)
         val app = groups.first { it.title == "app" }
-        assertEquals(GroupTarget("mac", cwd = "/w/app"), app.target)
+        assertEquals(listOf("a-old", "b-new"), app.items.map { it.id })
+        assertEquals(GroupTarget("mac", cwd = "/w/two/app"), app.target)
         assertNull(groups.first { it.key == Drawer.NO_PROJECT }.target)
         // by time, no +
         assertNull(Drawer.groups(list, StartMode.CODE, GroupBy.TIME, now = now, zone = ZoneOffset.UTC).firstNotNullOfOrNull { it.target })

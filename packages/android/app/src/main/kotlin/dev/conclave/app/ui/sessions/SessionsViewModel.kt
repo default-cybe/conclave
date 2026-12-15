@@ -66,8 +66,12 @@ class SessionsViewModel(hub: HubRepository, private val chats: Boolean?, private
         SessionsUi(
             groups = groups,
             total = groups.sumOf { it.sessions.size },
-            // a hit belongs to this list when its session does (one the app does not hold yet counts for Code)
-            messageHits = if (q.trim().length >= 3 && !archived && !(chats == null && v.archived)) hits.filter { h -> chats == null || (mine[h.sessionId]?.let { it.isChat == chats } ?: !chats) } else emptyList(),
+            // a hit belongs to this list when its session does (one the app does not hold yet counts for Code); All keeps its view's (Pinned only)
+            messageHits = when {
+                q.trim().length < 3 || archived || (chats == null && v.archived) -> emptyList()
+                chats == null -> Lists.allHits(hits, live, v.pinnedOnly)
+                else -> hits.filter { h -> mine[h.sessionId]?.let { it.isChat == chats } ?: !chats }
+            },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionsUi())
 
