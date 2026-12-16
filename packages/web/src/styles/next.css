@@ -314,7 +314,12 @@
   border-left: 2px solid var(--signal);
   padding-left: 22px;
 }
-:root[data-theme='dark'] .nx-preview-half[data-side='next'] { --p-page: #192236; --p-rail: #101829; --p-rule: #38475e; --p-base: #a6caff; }
+:root[data-theme='dark'] .nx-preview-half[data-side='next'] {
+  --p-page: #192236;
+  --p-rail: #101829;
+  --p-rule: #38475e;
+  --p-base: #a6caff;
+}
 .nx-preview-half[data-side='next']::before { inset: 8px 0 8px 12px; width: auto; background: var(--p-page); border-radius: 12px 0 0 12px; }
 .nx-preview-half[data-side='next'] i { position: relative; background: var(--p-rule); }
 .nx-preview-half[data-side='next'] i:first-child { background: var(--p-base); width: 40%; }
@@ -336,18 +341,42 @@
 [aria-checked='true'] > .nx-sw { outline: 2px solid var(--signal); outline-offset: 2px; }
 
 /* ---- folder colours: glyph only, never a tinted tile (DESIGN §2.4) --- */
-.nx-folder { --fc: #7b4fb8; }
-.nx-folder[data-color='blue'] { --fc: #2f62b5; }
-.nx-folder[data-color='teal'] { --fc: #0f6e6a; }
-.nx-folder[data-color='green'] { --fc: #3c7a2a; }
-.nx-folder[data-color='amber'] { --fc: #8a5a00; }
-.nx-folder[data-color='red'] { --fc: #a33a2e; }
-:root[data-theme='dark'] .nx-folder { --fc: #c4a8f5; }
-:root[data-theme='dark'] .nx-folder[data-color='blue'] { --fc: #9cc0ff; }
-:root[data-theme='dark'] .nx-folder[data-color='teal'] { --fc: #7edbd3; }
-:root[data-theme='dark'] .nx-folder[data-color='green'] { --fc: #a6de8c; }
-:root[data-theme='dark'] .nx-folder[data-color='amber'] { --fc: #ffd17a; }
-:root[data-theme='dark'] .nx-folder[data-color='red'] { --fc: #ffada3; }
+.nx-folder {
+  --fc: #7b4fb8;
+}
+.nx-folder[data-color='blue'] {
+  --fc: #2f62b5;
+}
+.nx-folder[data-color='teal'] {
+  --fc: #0f6e6a;
+}
+.nx-folder[data-color='green'] {
+  --fc: #3c7a2a;
+}
+.nx-folder[data-color='amber'] {
+  --fc: #8a5a00;
+}
+.nx-folder[data-color='red'] {
+  --fc: #a33a2e;
+}
+:root[data-theme='dark'] .nx-folder {
+  --fc: #c4a8f5;
+}
+:root[data-theme='dark'] .nx-folder[data-color='blue'] {
+  --fc: #9cc0ff;
+}
+:root[data-theme='dark'] .nx-folder[data-color='teal'] {
+  --fc: #7edbd3;
+}
+:root[data-theme='dark'] .nx-folder[data-color='green'] {
+  --fc: #a6de8c;
+}
+:root[data-theme='dark'] .nx-folder[data-color='amber'] {
+  --fc: #ffd17a;
+}
+:root[data-theme='dark'] .nx-folder[data-color='red'] {
+  --fc: #ffada3;
+}
 .nx-folder-glyph { color: var(--fc); }
 .nx-dot { background: var(--fc); }
 .nx-folder-rows { animation: nx-arrive 180ms var(--nx-out) both; }
