@@ -446,6 +446,8 @@ fun ReplyView(
     val foot: KnotState? = when {
         !isLast -> null
         live && waiting -> KnotState.WAITING
+        // the answer is written and the hub runs the turn end: the Knot rests, it never thinks under the text
+        live && phase == LivePhase.FINISHING -> KnotState.DONE
         live -> if (phase == LivePhase.WRITING || phase == LivePhase.TOOL) KnotState.TOOL else KnotState.THINKING
         else -> held
     }
@@ -503,7 +505,7 @@ fun ReplyView(
                             shownStep != null -> Steps(shownStep)
                         }
                     }
-                    if (live && !waiting) reply.messages.firstOrNull()?.sessionId?.takeIf { it.isNotEmpty() }?.let { LiveSpeed(it) }
+                    if (live && !waiting && phase != LivePhase.FINISHING) reply.messages.firstOrNull()?.sessionId?.takeIf { it.isNotEmpty() }?.let { LiveSpeed(it) }
                 }
             }
         }
