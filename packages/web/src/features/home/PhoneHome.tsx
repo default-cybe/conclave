@@ -24,6 +24,8 @@ import { setStartMode, showsDay, useStartMode, type SessionKind } from './start'
 import { useToday } from './today';
 import { useNext } from '@/lib/next/prefs';
 import { NextHomeLines } from '@/features/next/agents/HomeLines';
+import { Slot } from '@/lib/next/slots';
+import '@/features/next/home/register';
 import { nextEventLine } from './proposalWords';
 import { useLearningsWaiting } from '@/features/settings/reflectLearnings';
 import { learningsWaitWords } from '@/features/settings/reflectWords';
@@ -61,6 +63,15 @@ export function PhoneHome() {
     void preloadChatPage();
   }, []);
 
+  const dock = <Docked>{mode === 'chat' || mode === 'canvas' ? <ChatComposer chatId="new" /> : <SessionBox key={mode} mode={mode} />}</Docked>;
+  // the Next look's Home: the lake hero, then what needs you, pick up and tiles; the box stays docked
+  if (nextLook && mode !== 'canvas')
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {(mode === 'chat' || mode === 'code') && <IncognitoBarLine code={mode === 'code'} />}
+        <Slot name="home.page" mode={mode} phone dock={dock} />
+      </div>
+    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* the bar's Incognito is on: the mark and its memory setting */}
@@ -80,7 +91,7 @@ export function PhoneHome() {
         )}
         {nextLook && mode !== 'canvas' && <NextHomeLines mode={mode} phone />}
       </div>
-      <Docked>{mode === 'chat' || mode === 'canvas' ? <ChatComposer chatId="new" /> : <SessionBox key={mode} mode={mode} />}</Docked>
+      {dock}
     </div>
   );
 }

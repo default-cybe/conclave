@@ -18,7 +18,7 @@ import './agents.css';
 
 const LIVE = new Set(['running', 'waiting_approval', 'waiting_input', 'waiting_reset']);
 
-function inMode(s: Session, mode: StartMode): boolean {
+export function inMode(s: Session, mode: StartMode): boolean {
   if (s.parentId || s.archived) return false;
   if (mode === 'chat') return isChat(s);
   if (isChat(s)) return false;
