@@ -191,8 +191,9 @@ object ChatUnits {
  * TOOL     a tool runs: its row says so
  * WRITING  text streams: the mark works at the foot of the reply
  * BETWEEN  a step finished and the next has not started: the mark thinks at the foot
+ * FINISHING the answer is done and the hub works through the turn end: the mark rests, no words
  */
-enum class LivePhase { WAITING, THINKING, TOOL, WRITING, BETWEEN }
+enum class LivePhase { WAITING, THINKING, TOOL, WRITING, BETWEEN, FINISHING }
 
 object ChatLive {
 
@@ -201,6 +202,8 @@ object ChatLive {
      * whole (with a stop reason); a tool runs until its result arrives.
      */
     fun phase(messages: List<Message>, results: Map<String, ToolResultBlock>): LivePhase {
+        // a call with no result yet still runs
+        if (SessionLive.finishedInText(messages) { results[it] == null }) return LivePhase.FINISHING
         var lastBlock: ContentBlock? = null
         var lastMsg: Message? = null
         for (m in messages) {

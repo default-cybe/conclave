@@ -15,21 +15,24 @@ struct LiveLine: View {
     @State private var turnStart: Date?
     @State private var done: (Date, Date)?
     @State private var wasLive = false
+    /// When the turn end began (the answer is written, the hub runs Stop hooks or the verify gate).
+    @State private var finishSince: Date?
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     private var status: SessionStatus? { session?.status }
     private var live: Bool { status == .running }
     private var waiting: Bool { status == .waitingApproval || status == .waitingInput }
+    private var finishing: Bool { live && SessionLive.activity(transcript.messages, running: transcript.runningTools) == .finishing }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: live ? 0.25 : 1)) { ctx in
             HStack(spacing: 8) {
                 KnotMark(size: 14)
                     // a soft breath while it works; still with Reduce Motion
-                    .opacity(live && !reduce ? 0.55 + 0.45 * abs(sin(ctx.date.timeIntervalSince1970 * 1.6)) : live || waiting ? 1 : 0.55)
+                    .opacity(live && !finishing && !reduce ? 0.55 + 0.45 * abs(sin(ctx.date.timeIntervalSince1970 * 1.6)) : live || waiting ? 1 : 0.55)
                 words(now: ctx.date)
                     .font(.sans(13)).lineLimit(1).truncationMode(.middle)
-                let rate = live && showSpeed ? Speed.rateWords(speed.rate(at: ctx.date.timeIntervalSince1970)) : ""
+                let rate = live && !finishing && showSpeed ? Speed.rateWords(speed.rate(at: ctx.date.timeIntervalSince1970)) : ""
                 if !rate.isEmpty {
                     Text("· " + rate).font(.sans(13)).foregroundStyle(Tone.fg2).lineLimit(1).fixedSize()
                         .accessibilityIdentifier("live-speed")
@@ -43,6 +46,7 @@ struct LiveLine: View {
             if !now && wasLive, let s = turnStart { done = (s, Date()); turnStart = nil }
             wasLive = now
         }
+        .onChange(of: finishing, initial: true) { _, now in finishSince = now ? Date() : nil }
         .accessibilityElement(children: .combine)
     }
 
@@ -57,6 +61,10 @@ struct LiveLine: View {
                 (Text(verb + " ").foregroundStyle(Tone.fg2) + Text(target ?? "").font(.mono(12.5)).foregroundStyle(Tone.fg))
             case .writing:
                 Text("Writing").foregroundStyle(Tone.fg2)
+            case .finishing:
+                // never "Thinking" under the final text; the words wait 2s so a normal turn end goes straight to Done
+                Text("Wrapping up").foregroundStyle(Tone.fg3)
+                    .opacity(finishSince.map { now.timeIntervalSince($0) >= 2 } == true ? 1 : 0)
             case .thinking:
                 let secs = turnStart.map { now.timeIntervalSince($0) } ?? 0
                 Text(secs < 1 ? "Thinking" : "Thinking \(SessionLive.duration(Int64(secs * 1000)))").foregroundStyle(Tone.fg2)

@@ -58,6 +58,7 @@ class TurnClock {
  *   writing   as tool; Steps: "Writing"
  *   waiting   the Knot freezes in amber, "Waiting on you"
  *   resuming  a grey stub, "Resumes in 4:59" rolling down
+ *   finishing the answer is written, the hub runs the turn end: a still Knot, "Wrapping up" after 2s, no time
  *   done      the Knot settles into the grey knot, "Done in 3m" in fg-3, after a turn ran here
  *
  * The line keeps one height in every state. The composer's Rim says the
@@ -81,6 +82,7 @@ fun SessionLiveLine(
     val mark = when {
         waiting -> KnotState.WAITING
         resuming -> KnotState.PAUSED
+        running && activity is SessionActivity.Finishing -> KnotState.DONE
         running -> if (activity is SessionActivity.Thinking) KnotState.THINKING else KnotState.TOOL
         else -> KnotState.DONE
     }
@@ -94,13 +96,15 @@ fun SessionLiveLine(
     val phase = when {
         waiting || resuming || !running -> status?.name ?: "done"
         step != null -> "step"
+        activity is SessionActivity.Finishing -> "finishing"
         else -> "thinking"
     }
     val since = remember(phase) { System.currentTimeMillis() }
-    var late by remember(phase) { mutableStateOf(phase != "thinking") }
+    var late by remember(phase) { mutableStateOf(phase != "thinking" && phase != "finishing") }
     LaunchedEffect(phase) {
         if (!late) {
-            delay(400)
+            // "Wrapping up" waits 2s, so a normal turn end goes straight to "Done in 3m"
+            delay(if (phase == "finishing") 2000 else 400)
             late = true
         }
     }
@@ -123,12 +127,13 @@ fun SessionLiveLine(
                     mark = false,
                 )
                 running -> Box(Modifier.graphicsLayer { alpha = if (late) 1f else 0f }) {
-                    LiveStatus(LiveState.THINKING, startedAt = since, mark = false)
+                    if (activity is SessionActivity.Finishing) LiveStatus(LiveState.DONE, label = "Wrapping up", mark = false)
+                    else LiveStatus(LiveState.THINKING, startedAt = since, mark = false)
                 }
                 else -> turn.done?.let { (start, end) -> LiveStatus(LiveState.DONE, startedAt = start, endedAt = end, mark = false) }
             }
           }
-          if (sessionId != null && running && !waiting && !resuming) LiveSpeed(sessionId)
+          if (sessionId != null && running && !waiting && !resuming && activity !is SessionActivity.Finishing) LiveSpeed(sessionId)
         }
     }
 }

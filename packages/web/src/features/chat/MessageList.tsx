@@ -17,6 +17,7 @@ import { EarlierMessages } from './EarlierMessages';
 import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { Message, Session } from '@conclave/core/types';
 import { toolResultsFor, useHub, useQueue, type HubState } from '@/store/store';
+import { finishedInText } from '@/features/conversation/units';
 import { replacesPending } from '@/store/queue';
 import { hhmm } from '@/lib/format';
 import { useLoad, useNow } from '@/lib/hooks';
@@ -558,13 +559,15 @@ function EmptyChat({ session }: { session: Session }) {
 // ---------------------------------------------------------------------------
 
 /** `streaming` is true while a thinking block streams in (tokens flow), false while the request waits. */
-type Activity = { kind: 'thinking'; streaming: boolean } | { kind: 'writing' } | { kind: 'tool'; verb: string; target: string };
+type Activity = { kind: 'thinking'; streaming: boolean } | { kind: 'writing' } | { kind: 'tool'; verb: string; target: string } | { kind: 'finishing' };
 
 const SEP = '\u0001';
 
 /** What the running turn does now, as one string so the store selector stays cheap. */
-function activityKey(s: HubState, sessionId: string): string {
+export function activityKey(s: Pick<HubState, 'messages' | 'tools' | 'streaming'>, sessionId: string): string {
   const list = s.messages[sessionId] ?? [];
+  // the answer is written; the hub runs Stop hooks or the verify gate before it goes idle
+  if (finishedInText(list, s.tools)) return 'finishing';
   for (let i = list.length - 1; i >= Math.max(0, list.length - 6); i--) {
     const m = list[i];
     for (let j = m.content.length - 1; j >= 0; j--) {
@@ -584,6 +587,7 @@ function parseActivity(key: string): Activity {
   const [kind, verb = '', target = ''] = key.split(SEP);
   if (kind === 'tool') return { kind: 'tool', verb, target };
   if (kind === 'writing') return { kind: 'writing' };
+  if (kind === 'finishing') return { kind: 'finishing' };
   return { kind: 'thinking', streaming: kind === 'reasoning' };
 }
 
@@ -606,6 +610,8 @@ function liveVerb(b: Extract<Message['content'][number], { type: 'tool_use' }>):
 
 /** The word "Thinking" waits this long, so a fast first token goes straight to Writing (spec 1.3). */
 const THINK_WORD_MS = 400;
+/** "Wrapping up" waits this long, so a normal turn end goes straight to "Done in 3m". */
+const FINISH_WORD_MS = 2000;
 
 /**
  * Under the last event (spec 9.3, 11.2.2, CHAT-AND-MOTION 1.3): the Knot, the
@@ -657,7 +663,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
   const { id: phaseId, since } = phaseRef.current;
   const [readyId, setReadyId] = useState(-1);
   useEffect(() => {
-    const t = setTimeout(() => setReadyId(phaseId), THINK_WORD_MS);
+    const t = setTimeout(() => setReadyId(phaseId), key === 'finishing' ? FINISH_WORD_MS : THINK_WORD_MS);
     return () => clearTimeout(t);
   }, [phaseId]);
   const wordReady = readyId === phaseId;
@@ -674,7 +680,12 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
   let liveSince: number | undefined;
   let endedAt: number | undefined;
   let resumeAt: number | undefined;
-  if (running) {
+  if (running && act.kind === 'finishing') {
+    // after the final text: a still Knot and quiet words, never "Thinking" counting under the answer
+    state = 'done';
+    mark = 'idle';
+    label = 'Wrapping up';
+  } else if (running && act.kind !== 'finishing') {
     state = act.kind;
     mark = act.kind === 'thinking' ? 'thinking' : 'working';
     if (act.kind === 'tool') {
@@ -701,7 +712,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
   }
   // after a stop the notice says it; the line keeps its place, empty
   const quiet = !live && !failed && lastIsNotice;
-  const words = !(running && act.kind === 'thinking' && !wordReady);
+  const words = !(running && (act.kind === 'thinking' || act.kind === 'finishing') && !wordReady);
 
   // tools and writing are steps: the old one leaves before the new one arrives
   const step = running && (act.kind === 'tool' || act.kind === 'writing') ? (act.kind === 'tool' ? { verb: act.verb, target: act.target || undefined } : { id: 'writing', verb: 'Writing' }) : undefined;
@@ -724,7 +735,7 @@ function LiveLine({ session, failure }: { session: Session; /** The reason and R
                 <LiveStatus state={state} label={label} startedAt={liveSince} endedAt={endedAt} mark={false} className={cn('min-w-0', running && act.kind === 'thinking' && 'anim-fade')} />
               ))}
             {/* not during a tool step: the rate counts text and thinking, and the step's words swap with a gap */}
-            {running && words && act.kind !== 'tool' && <LiveSpeed sessionId={session.id} className="-ml-2" />}
+            {running && words && (act.kind === 'thinking' || act.kind === 'writing') && <LiveSpeed sessionId={session.id} className="-ml-2" />}
           </span>
         </div>
       </div>

@@ -48,4 +48,17 @@ struct RepoLiveTests {
         #expect(SessionLive.duration(72_000) == "1m 12s")
         #expect(SessionLive.duration(780_000) == "13m")
     }
+
+    /// A finished answer while the hub runs the turn end (Stop hooks, verify gate) is finishing, never thinking.
+    @Test func finishedAnswerIsNotThinking() {
+        let user = Message(id: "u1", seq: 1, role: .user, content: [.text("hi")], stopReason: "end_turn")
+        let done = Message(id: "a1", seq: 2, role: .assistant, content: [.thinking(ThinkingBlock(thinking: "check")), .text("All green."), .thinking(ThinkingBlock(thinking: ""))], stopReason: "end_turn")
+        #expect(SessionLive.activity([user, done], running: []) == .finishing)
+        // still writing: no stop reason yet
+        let writing = Message(id: "a1", seq: 2, role: .assistant, content: [.text("All gr")])
+        #expect(SessionLive.activity([user, writing], running: []) == .writing)
+        // a Stop hook sent the agent back: real thinking again
+        let back = Message(id: "u2", seq: 3, role: .user, content: [.text("Stop hook: tests fail")])
+        #expect(SessionLive.activity([user, done, back], running: []) == .thinking)
+    }
 }

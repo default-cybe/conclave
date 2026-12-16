@@ -39,6 +39,7 @@ import { storedWord } from './Pending';
 import { senderName } from './shared';
 import { TurnSpeedText } from './Speed';
 import { Attachments, chipsOf, filesOf, imagesOf, receiptsOf, userWords } from '@/features/conversation/UserMessage';
+import { trailingEmptyThought } from '@/features/conversation/units';
 
 // ---------------------------------------------------------------------------
 // The owner
@@ -145,6 +146,7 @@ export function turnPieces(messages: Message[], streaming: Record<string, true>,
     m.content.forEach((b, bi) => {
       const key = `${m.id}:${bi}`;
       const isLast = mi === messages.length - 1 && bi === m.content.length - 1;
+      if (trailingEmptyThought(m, bi, !!streaming[m.id])) return;
       if (b.type === 'tool_use') {
         if (!folded?.has(b.id)) run.push({ entry: { type: 'call', name: workName(b.name, b.input), item: { tool: b, result: results[b.id], run: tools[b.id] }, card: m.id }, msg: m, isLast, key });
       }

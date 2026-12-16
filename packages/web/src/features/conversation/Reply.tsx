@@ -49,7 +49,7 @@ import { noticeResult } from '@/features/chat/agentResult';
 import { useModelThinks } from './ChatComposer';
 import { branchChat, forgetNote, patchChat, retryFrom } from './actions';
 import { openContinue, setAsking, useChatUi } from './state';
-import { findNote, host, lastSeq, parseNotes, replyLast, replyResults, replySources, replyText, str, type Phase, type ReplyUnit } from './units';
+import { findNote, host, lastSeq, parseNotes, replyLast, replyResults, replySources, replyText, str, trailingEmptyThought, type Phase, type ReplyUnit } from './units';
 
 // ---------------------------------------------------------------------------
 // Small pieces
@@ -380,13 +380,14 @@ function replyCalls(messages: Message[], results: Record<string, ToolResultBlock
   return messages.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_use' ? [{ name: b.name, result: results[b.id] }] : [])));
 }
 
-function piecesOf(messages: Message[]): Piece[] {
+export function piecesOf(messages: Message[], streaming: Record<string, true> = {}): Piece[] {
   const out: Piece[] = [];
   const assistant = messages.filter((m) => m.role === 'assistant');
   assistant.forEach((m, mi) => {
     m.content.forEach((b, bi) => {
       const key = `${m.id}:${bi}`;
       const last = mi === assistant.length - 1 && bi === m.content.length - 1;
+      if (trailingEmptyThought(m, bi, !!streaming[m.id])) return;
       if (b.type === 'thinking') out.push({ kind: 'thinking', block: b, msg: m, key, last });
       else if (b.type === 'redacted_thinking') out.push({ kind: 'redacted', key });
       else if (b.type === 'tool_use') out.push({ kind: 'tool', tool: b, key });
@@ -425,7 +426,7 @@ export interface ReplyProps {
 }
 
 export const Reply = memo(function Reply({ reply, session, isLast, live, phase, startedAt, streaming, tools, results, failed, resuming, onYou, after, extraAction }: ReplyProps) {
-  const pieces = useMemo(() => piecesOf(reply.messages), [reply.messages]);
+  const pieces = useMemo(() => piecesOf(reply.messages, streaming), [reply.messages, streaming]);
   const toolPictures = useUi((s) => s.toolImages);
   // the reply's pictures (ToolImages.tsx pictureRows), each once: one row under each run of tool lines,
   // in a phone's open fold one under each line, and one under the phone's closed fold
@@ -473,7 +474,8 @@ export const Reply = memo(function Reply({ reply, session, isLast, live, phase, 
   // next to it says the step (Steps); the error line carries its own mark.
   const running = live ? pieces.filter((p): p is Extract<Piece, { kind: 'tool' }> => p.kind === 'tool' && !results[p.tool.id] && tools[p.tool.id]?.status !== 'ok' && tools[p.tool.id]?.status !== 'error').map((p) => p.tool) : [];
   // waiting on you freezes the Knot at its current frame, amber; it goes on from that frame after
-  const foot: MarkState | null = isLast ? (live ? (onYou ? 'waiting' : phase === 'writing' || phase === 'tool' ? 'tool' : 'thinking') : (held ?? 'done')) : null;
+  // finishing: the answer is written and the hub runs the turn end; the Knot rests, it never thinks under the text
+  const foot: MarkState | null = isLast ? (live ? (onYou ? 'waiting' : phase === 'finishing' ? 'idle' : phase === 'writing' || phase === 'tool' ? 'tool' : 'thinking') : (held ?? 'done')) : null;
   // With thinking on, a thought is on its way: the Fold's row holds the first line from the start
   // ("Thinking" after 400ms) and the Knot sits under it, so when the thought arrives it streams in
   // under the same word and nothing jumps. The first thought takes over this very row (same key).
@@ -550,7 +552,7 @@ export const Reply = memo(function Reply({ reply, session, isLast, live, phase, 
       {(live ? isLast : !!last || !!held) && (
         <ReplyFoot copyOnly={!!starter || guest} reply={reply} session={session} text={text} mark={foot} via={onYou && phase === 'tool' ? 'tool' : undefined} live={live} held={held} isLast={isLast} after={after} menuOpen={menuOpen} setMenuOpen={setMenuOpen} extra={extraAction}>
           {live && <FootStatus waiting={phase === 'waiting' && !placeholder} onYou={!!onYou} startedAt={startedAt} step={shownStep} />}
-          {live && !onYou && <LiveSpeed sessionId={session.id} className="tx-12.5 phone:tx-13.5" />}
+          {live && !onYou && phase !== 'finishing' && <LiveSpeed sessionId={session.id} className="tx-12.5 phone:tx-13.5" />}
         </ReplyFoot>
       )}
     </div>

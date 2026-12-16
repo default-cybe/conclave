@@ -7,12 +7,15 @@ public enum SessionActivity: Sendable, Hashable {
     /// A tool runs; `id` changes when the step changes.
     case tool(verb: String, target: String?, id: String)
     case writing
+    /// The answer is written; the hub runs the turn end (Stop hooks, the verify gate). Never "Thinking".
+    case finishing
 }
 
 public enum SessionLive {
     /// The newest running tool wins; then the message that still streams says whether it thinks or
     /// writes; otherwise it is thinking. Looks back over the last few messages only.
     public static func activity(_ messages: [Message], running: Set<String>) -> SessionActivity {
+        if finishedInText(messages, running: running) { return .finishing }
         for m in messages.suffix(6).reversed() {
             for b in m.content.reversed() {
                 if case .toolUse(let u) = b, running.contains(u.id) {
@@ -27,6 +30,21 @@ public enum SessionLive {
             }
         }
         return .thinking
+    }
+
+    /// The newest message is a finished answer: an assistant message that ended the turn (end_turn,
+    /// stop_sequence) on text, with no tool still running in the last few messages (web units.ts).
+    public static func finishedInText(_ messages: [Message], running: Set<String>) -> Bool {
+        guard let m = messages.last, m.role == .assistant, m.stopReason == "end_turn" || m.stopReason == "stop_sequence" else { return false }
+        let last = m.content.last { b in
+            switch b {
+            case .text(let t): !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .thinking(let t): !t.thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            default: true
+            }
+        }
+        guard case .text = last else { return false }
+        return !messages.suffix(6).contains { x in x.content.contains { if case .toolUse(let u) = $0 { running.contains(u.id) } else { false } } }
     }
 
     /// The verb and its target for a running tool, as the web says them.
