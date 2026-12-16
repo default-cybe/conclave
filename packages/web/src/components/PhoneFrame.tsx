@@ -461,7 +461,7 @@ function PanelBody() {
       </nav>
       <footer className={cn('shrink-0 px-2.5 pt-1.5 pb-1.5', next && 'flex items-center gap-1')}>
         <AccountRow phone className={next ? 'min-w-0 flex-1' : undefined} />
-        <NextPet />
+        <NextPet phone />
       </footer>
     </>
   );
