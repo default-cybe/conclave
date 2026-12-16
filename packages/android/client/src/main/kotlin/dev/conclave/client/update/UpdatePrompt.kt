@@ -38,12 +38,28 @@ object UpdatePrompt {
 
     /**
      * Install without asking and without the Install tap: Android 12+ ([sdk]
-     * 31), this app may install apps, it installed the copy that runs now
-     * ([installer] is [self], so after one update through it), and this
-     * version did not fail that way before ([failedBefore]).
+     * 31), this app may install apps, and this version did not fail that way
+     * before ([failedBefore]). Android skips the tap for an app that updates
+     * itself (PackageInstallerSession isSelfUpdate); when it still asks, its
+     * confirm screen opens.
      */
-    fun silentInstall(sdk: Int, canInstall: Boolean, installer: String?, self: String, failedBefore: Boolean): Boolean =
-        sdk >= 31 && canInstall && installer == self && !failedBefore
+    fun silentInstall(sdk: Int, canInstall: Boolean, failedBefore: Boolean): Boolean =
+        sdk >= 31 && canInstall && !failedBefore
+
+    /** How long the app stays out of sight before an update installs without a tap; a camera, file picker or sign-in comes back sooner. */
+    const val AWAY_MS = 5 * 60_000L
+
+    /**
+     * Since when the app is out of sight: from the moment it left after it
+     * was in sight in this process ([shown]), kept from [previous]. Null
+     * while in sight, or when it never was (a start in the background).
+     */
+    fun hiddenSince(previous: Long?, shown: Boolean, visible: Boolean, now: Long): Long? =
+        if (visible || !shown) null else previous ?: now
+
+    /** How long to wait before the silent install: null while it must not happen ([hiddenSince] null), 0 once away [AWAY_MS]. */
+    fun awayWait(hiddenSince: Long?, now: Long): Long? =
+        hiddenSince?.let { (AWAY_MS - (now - it)).coerceAtLeast(0L) }
 
     /** What happens after Android's install session reports [status] (PackageInstaller.EXTRA_STATUS). */
     enum class AfterInstall {

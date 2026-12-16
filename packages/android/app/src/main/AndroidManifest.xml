@@ -13,11 +13,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- the app's own updates: an install session for the checked APK; Android 12+ installs it without the Install tap
-         once this app installed the running copy, and other stores ask before they update it (update/AppUpdater.kt) -->
+    <!-- the app's own updates: an install session for the checked APK; on Android 12+ an app that updates
+         itself installs without the Install tap (update/AppUpdater.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
-    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
 
     <uses-feature
         android:name="android.hardware.camera"

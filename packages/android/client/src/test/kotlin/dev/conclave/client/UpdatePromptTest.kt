@@ -60,18 +60,35 @@ class UpdatePromptTest {
     }
 
     @Test
-    fun silentInstallNeedsAndroid12TheInstallPermissionAndThisAppAsInstaller() {
-        val self = "dev.conclave.app"
-        assertTrue(UpdatePrompt.silentInstall(31, canInstall = true, installer = self, self = self, failedBefore = false))
-        assertTrue(UpdatePrompt.silentInstall(37, canInstall = true, installer = self, self = self, failedBefore = false))
+    fun silentInstallNeedsAndroid12AndTheInstallPermission() {
+        assertTrue(UpdatePrompt.silentInstall(31, canInstall = true, failedBefore = false))
+        assertTrue(UpdatePrompt.silentInstall(37, canInstall = true, failedBefore = false))
         // Android 11 always asks
-        assertFalse(UpdatePrompt.silentInstall(30, canInstall = true, installer = self, self = self, failedBefore = false))
-        assertFalse(UpdatePrompt.silentInstall(31, canInstall = false, installer = self, self = self, failedBefore = false))
-        // installed by hand (a file manager, the browser): the first update still asks
-        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = "com.google.android.packageinstaller", self = self, failedBefore = false))
-        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = null, self = self, failedBefore = false))
+        assertFalse(UpdatePrompt.silentInstall(30, canInstall = true, failedBefore = false))
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = false, failedBefore = false))
         // this version failed through the session: the system installer instead
-        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = self, self = self, failedBefore = true))
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, failedBefore = true))
+    }
+
+    @Test
+    fun theSilentInstallWaitsForFiveMinutesAwayAfterTheAppWasInSight() {
+        val m = UpdatePrompt.AWAY_MS
+        // a start in the background (restore in Application.onCreate): never, until shown and left
+        assertNull(UpdatePrompt.hiddenSince(null, shown = false, visible = false, now = 1_000))
+        assertNull(UpdatePrompt.awayWait(null, 1_000))
+        // in sight: never
+        assertNull(UpdatePrompt.hiddenSince(500, shown = true, visible = true, now = 1_000))
+        // left: the clock starts, and keeps its start while it stays away
+        assertEquals(1_000L, UpdatePrompt.hiddenSince(null, shown = true, visible = false, now = 1_000))
+        assertEquals(1_000L, UpdatePrompt.hiddenSince(1_000, shown = true, visible = false, now = 9_000))
+        assertEquals(m, UpdatePrompt.awayWait(1_000, 1_000))
+        assertEquals(m - 60_000, UpdatePrompt.awayWait(1_000, 61_000))
+        assertEquals(0L, UpdatePrompt.awayWait(1_000, 1_000 + m))
+        assertEquals(0L, UpdatePrompt.awayWait(1_000, 1_000 + m * 3))
+        // back in sight (camera, file picker, sign-in) and away again: the clock starts over
+        val back = UpdatePrompt.hiddenSince(1_000, shown = true, visible = true, now = 120_000)
+        assertNull(back)
+        assertEquals(m, UpdatePrompt.awayWait(UpdatePrompt.hiddenSince(back, shown = true, visible = false, now = 130_000), 130_000))
     }
 
     @Test
