@@ -62,7 +62,11 @@ import { announceSent } from './window';
 import { compactChat, rewindLast } from '@/features/conversation/actions';
 import { readDesign } from '@conclave/core/session/design-directions';
 import { sessionRepo } from '@/lib/github';
-import { findSlash, INIT_PROMPT, menuList, PHONE_TOP_COMMANDS, pickAction, SECTION_WORDS, slashItems, slashMode, type SheetId, type SlashItem } from './slash';
+import { findSlash, INIT_PROMPT, menuList, PHONE_TOP_COMMANDS, pickAction, SECTION_WORDS, slashItems, slashMode, type SheetId, type SlashItem, type SlashSection } from './slash';
+import { useNext } from '@/lib/next';
+import { ModelChip } from '@/features/next/chat/ModelChip';
+import { AskStrip } from '@/features/next/chat/AskStrip';
+import { attachFromDevice, DeviceRow } from '@/features/next/chat/DeviceFiles';
 import { SessionSheets } from './sheets/SessionSheets';
 import { useMeId, useParticipants } from './shared';
 import { useDraft } from './useDraft';
@@ -128,6 +132,12 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const ownTurn = !!mineRow && seat?.status === 'running';
   // with no Effort of its own a session runs at its agent's level (a coding agent's medium), so the row says what runs
   const follow = useAgentFollow(session.agent, session.model, folders);
+  // the Next look (owner only, r5 DESIGN.md §6): same behaviour, its own skin and menus
+  const next = useNext();
+  const [slashTab, setSlashTab] = useState<SlashSection | 'all'>('all');
+  // @ lists files of this device; the Next look can switch to any online one (#573)
+  const [atDevice, setAtDevice] = useState(session.device);
+  useEffect(() => setAtDevice(session.device), [session.device]);
 
   useEffect(() => {
     setText(drafts.get(session.id) ?? '');
@@ -277,13 +287,20 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   useEffect(() => {
     if (slashQuery === undefined) setAllCommands(false);
   }, [slashQuery]);
-  const slashItemsShown = slashQuery !== undefined ? menuList(items, slashQuery, allCommands, mobile ? PHONE_TOP_COMMANDS : undefined) : [];
+  const slashAll = slashQuery !== undefined ? menuList(items, slashQuery, allCommands || (next && slashTab !== 'all'), mobile ? PHONE_TOP_COMMANDS : undefined) : [];
+  const slashTabs = next ? (['commands', 'skills', 'custom'] as const).filter((t) => items.some((it) => it.section === t)) : [];
+  const slashItemsShown = next && slashTab !== 'all' ? slashAll.filter((s) => s.section === slashTab && !s.more) : slashAll;
+  useEffect(() => {
+    if (slashQuery === undefined) setSlashTab('all');
+  }, [slashQuery]);
 
   // @ files: the token before the caret
   const at = caret < 0 ? null : /(^|\s)@([^\s@]*)$/.exec(text.slice(0, caret));
-  const atQuery = slashItemsShown.length ? undefined : at?.[2];
-  const fileItems = useFileMatches(session, atQuery);
-  const menu: 'slash' | 'files' | null = slashItemsShown.length ? 'slash' : atQuery !== undefined && fileItems.length ? 'files' : null;
+  const atQuery = slashItemsShown.length || (next && slashQuery !== undefined) ? undefined : at?.[2];
+  const fileItems = useFileMatches(session, atQuery, next ? atDevice : session.device);
+  const otherDevice = next && atDevice !== session.device ? devices[atDevice] : undefined;
+  // the Next look keeps an open / menu on an empty tab, and an @ menu with no match, so its tabs and devices stay reachable
+  const menu: 'slash' | 'files' | null = slashItemsShown.length || (next && slashQuery !== undefined && slashAll.length) ? 'slash' : atQuery !== undefined && (fileItems.length || (next && Object.keys(devices).length > 1)) ? 'files' : null;
   const count = menu === 'slash' ? slashItemsShown.length : menu === 'files' ? fileItems.length : 0;
   useEffect(() => setSel(0), [slashQuery, atQuery]);
 
@@ -328,9 +345,15 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   }
 
   const insertFile = (f: FileEntry) => {
+    // a file on another device: read and attached, its @word dropped (DeviceFiles.tsx)
+    if (otherDevice && f.type === 'file') {
+      setText(text.slice(0, caret).replace(/@([^\s@]*)$/, '') + text.slice(caret));
+      void attachFromDevice(otherDevice, f.path).then((up) => up && shownId.current === session.id && setFiles((x) => [...x, up]));
+      return;
+    }
     const before = text.slice(0, caret);
     const after = text.slice(caret);
-    const rel = relPath(f.path, session.cwd) + (f.type === 'dir' ? '/' : ' ');
+    const rel = (otherDevice ? f.path.replace(/^~\/?/, '') : relPath(f.path, session.cwd)) + (f.type === 'dir' ? '/' : ' ');
     const next = before.replace(/@([^\s@]*)$/, `@${rel}`);
     setText(next + after);
     const pos = next.length;
@@ -368,7 +391,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
     if (menu) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + count) % count);
+        if (count) setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + count) % count);
         return;
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -429,9 +452,32 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         <div
           role="listbox"
           aria-label={menu === 'slash' ? 'Commands' : 'Files'}
-          className={cn('absolute inset-x-8 bottom-[calc(100%+4px)] z-30 overflow-y-auto rounded-[var(--r-2)] border border-rule-2 bg-raise p-1 anim-pop phone:inset-x-3', menu === 'slash' ? 'max-h-[min(440px,52vh)] phone:max-h-[48dvh]' : 'max-h-72')}
+          data-nx-menu={next ? menu : undefined}
+          className={cn('absolute inset-x-8 bottom-[calc(100%+4px)] z-30 overflow-y-auto rounded-[var(--r-2)] border border-rule-2 bg-raise p-1 phone:inset-x-3', next ? 'nx-menu bottom-[calc(100%+6px)] max-h-[min(360px,52vh)] rounded-[10px] phone:max-h-[48dvh]' : menu === 'slash' ? 'anim-pop max-h-[min(440px,52vh)] phone:max-h-[48dvh]' : 'anim-pop max-h-72')}
           style={{ boxShadow: 'var(--shadow-pop)' }}
         >
+          {next && menu === 'slash' && slashTabs.length > 1 && (
+            <div role="tablist" aria-label="Show" className="sticky -top-1 z-10 -mx-1 -mt-1 mb-1 flex gap-3 border-b border-rule bg-raise px-3 pt-1.5">
+              {(['all', ...slashTabs] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={slashTab === t}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setSlashTab(t);
+                    setSel(0);
+                  }}
+                  className={cn('-mb-px h-7 border-b-2 text-[12.5px] transition-colors duration-150', slashTab === t ? 'border-signal font-medium text-fg' : 'border-transparent text-fg-3 hov:text-fg')}
+                >
+                  {t === 'all' ? 'All' : SECTION_WORDS[t]}
+                </button>
+              ))}
+            </div>
+          )}
+          {next && menu === 'files' && <DeviceRow devices={devices} current={session.device} value={atDevice} onPick={setAtDevice} />}
+          {next && menu === 'files' && !fileItems.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[atDevice]?.online === false ? 'Offline' : 'Nothing here matches'}</p>}
           {menu === 'slash'
             ? slashItemsShown.map((s, i) => (
                 <div key={`${s.section}:${s.name}`} role="presentation">
@@ -457,7 +503,23 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
                   </MenuRow>
                 </div>
               ))
-            : fileItems.map((f, i) => (
+            : next
+              ? fileItems.map((f, i) => {
+                  const rel = otherDevice ? f.path : relPath(f.path, session.cwd);
+                  const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+                  return (
+                    <MenuRow key={f.path} on={i === sel} onHover={() => setSel(i)} onPick={() => pick(i)}>
+                      <span className="mono shrink-0 text-fg">
+                        {f.name}
+                        {f.type === 'dir' ? '/' : ''}
+                      </span>
+                      <span className="mono min-w-0 flex-1 truncate text-[12px] text-fg-3">{parent}</span>
+                      {otherDevice && f.type === 'file' && <span className="shrink-0 text-[11.5px] text-fg-3">attach</span>}
+                      {f.type === 'file' && f.size !== undefined && <span className="num shrink-0 text-[12px] text-fg-3">{bytes(f.size)}</span>}
+                    </MenuRow>
+                  );
+                })
+              : fileItems.map((f, i) => (
                 <MenuRow key={f.path} on={i === sel} onHover={() => setSel(i)} onPick={() => pick(i)}>
                   <span className="mono min-w-0 flex-1 truncate text-fg">
                     {relPath(f.path, session.cwd)}
@@ -466,6 +528,11 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
                   {f.type === 'file' && f.size !== undefined && <span className="num shrink-0 text-[12px] text-fg-3">{bytes(f.size)}</span>}
                 </MenuRow>
               ))}
+          {next ? (
+            <div className="sticky -bottom-1 mt-1 -mb-1 flex h-6 items-center gap-1.5 border-t border-rule bg-raise px-2 text-[11.5px] text-fg-3 phone:hidden">
+              ↑↓ choose · {menu === 'slash' ? 'Tab complete · ↵ run' : '↵ insert'} · Esc close
+            </div>
+          ) : (
           <div className="sticky -bottom-1 mt-1 -mb-1 flex gap-4 phone:hidden border-t border-rule bg-raise px-2 pt-1.5 pb-2 text-[12px] text-fg-3">
             <span>
               <b className="font-medium text-fg-2">↵</b> {menu === 'slash' ? 'run' : 'insert'}
@@ -479,6 +546,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
               <b className="font-medium text-fg-2">esc</b> close
             </span>
           </div>
+          )}
         </div>
       );
   const sheets = (
@@ -553,8 +621,13 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const permission = (className: string) => (session.mode !== 'chat' || session.permissionMode === 'bypass') && <PermissionPicker look="text" value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} className={className} />;
   const right = !mineRow && (
     <>
-      <PlanChips session={session} />
+      {/* the Next look: limits sit in the chat header (features/next/chat/Limits.tsx) */}
+      {!next && <PlanChips session={session} />}
+      {next ? (
+        <ModelChip session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
+      ) : (
       <ModelEffort session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
+      )}
       {options}
       <ContextRing session={session} />
     </>
@@ -698,8 +771,9 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
       <BtwCards sessionId={session.id} />
       <CommentTray session={session} />
 
-      <div className={cn('relative rounded-[var(--r-2)] border bg-sunk transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-edge', drag ? 'border-signal' : 'border-rule-2')}>
+      <div data-nx-composer={next ? '' : undefined} className={cn('relative border transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-edge', next ? 'rounded-[12px] bg-raise' : 'rounded-[var(--r-2)] bg-sunk', drag ? 'border-signal' : 'border-rule-2')}>
         <Rim state={rim} />
+        {next && <AskStrip sessionId={session.id} />}
         <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
         <textarea
             ref={box}
@@ -719,8 +793,15 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             placeholder={placeholder}
             className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none phone:text-[16px]"
           />
-        <div ref={bar} className="flex items-center gap-1 px-2 pb-2">
+        <div ref={bar} className={cn('flex items-center gap-1 px-2 pb-2', next && 'min-w-0 pb-1.5')}>
           <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
+          {/* the Next look: Classic's row under the box moves into its toolbar (r5 DESIGN.md §6) */}
+          {next && !mineRow && (
+            <div className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden [&>*]:shrink-0">
+              {right}
+              {left}
+            </div>
+          )}
           {sharedChat && (
             <Tooltip content="Send without starting your AI turn">
               <button type="button" aria-pressed={justTalk} onClick={() => setJustTalk((v) => !v)} className={cn('h-[24px] rounded-[6px] px-1.5 text-[12px] font-medium transition-colors duration-[var(--dur-1)] hov:bg-side-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
@@ -745,7 +826,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
 
       {sharedRow}
 
-      <QuietRow left={mineRow ? undefined : left} right={right} />
+      {(!next || mineRow) && <QuietRow left={mineRow ? undefined : left} right={right} />}
     </div>
   );
 }
@@ -840,19 +921,20 @@ function relPath(path: string, cwd: string | undefined): string {
 }
 
 /** Entries from the session device for an "@" query: "src/au" lists src and filters by "au". */
-function useFileMatches(session: Session, query: string | undefined): FileEntry[] {
+function useFileMatches(session: Session, query: string | undefined, device = session.device): FileEntry[] {
   const [cache, setCache] = useState<Record<string, FileEntry[]>>({});
-  const base = (session.cwd || '~').replace(/\/$/, '');
+  // another device has no session folder: its home
+  const base = (device === session.device ? session.cwd || '~' : '~').replace(/\/$/, '');
   const slash = query?.lastIndexOf('/') ?? -1;
   const dir = query === undefined ? undefined : slash >= 0 ? `${base}/${query.slice(0, slash)}` : base;
   const needle = query === undefined ? '' : query.slice(slash + 1);
   // ~ on one device is not ~ on another: a session that moved, or the next session opened here, lists its own
-  const key = `${session.device}:${dir}`;
+  const key = `${device}:${dir}`;
   useEffect(() => {
     if (dir === undefined || cache[key]) return;
     let live = true;
     api()
-      .browse(session.device, dir)
+      .browse(device, dir)
       .then((list) => {
         if (live) setCache((c) => ({ ...c, [key]: list as FileEntry[] }));
       })
@@ -862,7 +944,7 @@ function useFileMatches(session: Session, query: string | undefined): FileEntry[
     return () => {
       live = false;
     };
-  }, [dir, key, session.device, cache]);
+  }, [dir, key, device, cache]);
   if (dir === undefined) return [];
   const list = [...(cache[key] ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
   return (needle ? fuzzyFilter(list, needle, (f) => f.name) : list).slice(0, 10);
