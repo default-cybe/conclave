@@ -46,7 +46,6 @@ import { closePreview, openContinue, useChatUi } from './state';
 import { acceptFileDrag, droppedFiles } from '@/lib/fileDrop';
 import { AddPeopleDialog, PeopleControl, PeopleSheet, useGuest, useHasPeople, useParticipants } from '@/features/chat/shared';
 import { IncognitoMark } from './incognito';
-import { Slot } from '@/lib/next';
 import { useNextChatMenu } from '@/features/next/chat/menuItems';
 
 export default function ChatPage() {
@@ -267,8 +266,6 @@ function ChatHeader({ id, renaming, setRenaming }: { id?: string; renaming: bool
         {session?.incognito && !renaming && <IncognitoMark />}
       </div>
       <div className="flex items-center justify-end gap-0.5 pr-3">
-        {/* the Next look: the chat's account limit, as in a session's header (nothing in Classic) */}
-        {session && <Slot name="chat.header.limits" session={session} />}
         {session && <PeopleControl session={session} />}
         {session && !guest && <ChatMenu id={session.id} onRename={() => setRenaming(true)} />}
         {session && !guest && (

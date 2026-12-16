@@ -1,37 +1,18 @@
 /**
- * Speed under the Next look (r5 DESIGN.md §7.4). Live: "42.6 tok/s" next to
- * the running state, once a second, held at its last value while a tool runs
- * (the stream is quiet then, the model is not slow). Per reply: the hub's
- * exact figure in the turn's author line; a click opens the averages: this
- * reply, this chat and this model, each a ratio of sums over finished replies.
+ * Speed under the Next look (r5 DESIGN.md §7.4, r7 §3.6). Live: Classic's
+ * LiveSpeed on the status line (features/chat/Speed.tsx), never in the
+ * header. Per reply: the hub's exact figure in the turn's author line; a
+ * click opens the averages: this reply, this chat and this model, each a
+ * ratio of sums over finished replies.
  */
 import { useMemo, useRef, useState } from 'react';
-import type { Message, Session } from '@conclave/core/types';
+import type { Message } from '@conclave/core/types';
 import { useHub } from '@/store/store';
 import { useUi } from '@/store/ui';
-import { useLiveRates } from '@/features/home/live';
 import { Popover } from '@/components/ui/Overlay';
 import { modelName } from '@/lib/models';
 import { averageSpeed, rateWords1, replyTurns, secs, turnSpeed, type AverageSpeed } from '@/lib/speed';
 import { cn } from '@/lib/text';
-
-/** The live estimate while the session runs; the last real value stays while it waits on a tool. */
-export function NextLiveSpeed({ session, className }: { session: Session; className?: string }) {
-  const on = useUi((s) => s.showSpeed);
-  const rate = useLiveRates().bySession[session.id] ?? 0;
-  const held = useRef(0);
-  const running = session.status === 'running';
-  if (!running) held.current = 0;
-  else if (rate >= 1) held.current = rate;
-  const shown = running ? held.current : 0;
-  const words = on ? rateWords1(shown) : '';
-  if (!words) return null;
-  return (
-    <span className={cn('nx-num shrink-0 text-fg-3', rate < 1 && 'opacity-60', className)} title={rate < 1 ? 'Held while a tool runs. Estimated from the streamed text' : 'Estimated from the streamed text, about 4 characters per token'}>
-      {words}
-    </span>
-  );
-}
 
 function Line({ label, a, note }: { label: string; a?: AverageSpeed | { rate: number; n?: number }; note?: string }) {
   return (

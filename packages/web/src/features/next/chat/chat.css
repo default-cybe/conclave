@@ -1,8 +1,42 @@
-/* Chat area skin under the Next look (r5 DESIGN.md §6, §7). Every selector sits under :root[data-look='next']. */
-:root[data-look='next'] [data-nx-composer] { box-shadow: 0 1px 0 var(--rule); }
-:root[data-look='next'] [data-nx-composer]:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 14%, transparent); }
+/* Chat area skin under the Next look (r5 DESIGN.md §6, §7; r7 §3). Every selector sits under :root[data-look='next']. */
+:root[data-look='next'] [data-nx-composer] { container-type: inline-size; box-shadow: 0 1px 2px color-mix(in oklab, var(--p-ink) 6%, transparent), 0 8px 24px -12px color-mix(in oklab, var(--p-ink) 18%, transparent); }
+:root[data-look='next'] [data-nx-composer]:focus-within { box-shadow: 0 0 0 4px color-mix(in oklab, var(--signal) 12%, transparent), 0 8px 24px -12px color-mix(in oklab, var(--p-ink) 18%, transparent); }
 :root[data-look='next'] [data-nx-menu] [role='option'] { min-height: 32px; }
 :root[data-look='next'] [data-nx-question] { animation: nx-arrive 180ms var(--nx-out) both; }
 :root[data-look='next'] [data-nx-progress] .nx-advance { transition-duration: 400ms; }
 :root[data-motion='reduce'] [data-nx-question] { animation: none; }
 @media (prefers-reduced-motion: reduce) { :root[data-look='next'] [data-nx-question] { animation: none; } }
+
+/* The card's action row: round 2's 40px controls, the + as a square, the ring and Send at the right */
+:root[data-look='next'] [data-nx-row] > button[aria-haspopup],
+:root[data-look='next'] [data-nx-row] > [data-chip] { height: 40px; border-radius: 12px; }
+:root[data-look='next'] [data-nx-row] > button[aria-haspopup]:not([data-chip]) { padding-inline: 10px; font-size: 13.5px; color: var(--fg-2); }
+:root[data-look='next'] [data-nx-row] > button[aria-label^='Add '] { width: 40px; padding: 0; justify-content: center; }
+:root[data-look='next'] [data-nx-row] > button[aria-label^='Add '] svg { width: 20px; height: 20px; }
+
+/* Chips over the card on a new conversation: the folder and the mode, 36 high */
+:root[data-look='next'] [data-nx-upper] > button {
+  height: 36px; border-radius: 12px; padding: 0 10px 0 12px; gap: 8px;
+  background: var(--p-sel); color: var(--p-ink); font-size: 14px; font-weight: 600;
+  transition-property: background-color, color, transform; transition-duration: 120ms;
+}
+:root[data-look='next'] [data-nx-upper] > button:hover,
+:root[data-look='next'] [data-nx-upper] > button[aria-expanded='true'] { background: color-mix(in oklab, var(--p-sel), var(--p-ink) 6%); }
+:root[data-look='next'] [data-nx-upper] > button:active { transform: scale(0.97); }
+:root[data-look='next'] [data-nx-upper] > button svg:last-child { opacity: 0.65; }
+
+/* Narrow cards (r7 §3.3): labels go before the effort ever does */
+@container (max-width: 410px) {
+  :root[data-look='next'] [data-nx-row] [data-nx-label] { display: none; }
+}
+@container (max-width: 340px) {
+  :root[data-look='next'] [data-nx-row] [data-nx-model-name] { max-width: 7ch; }
+}
+
+@media (max-width: 767px) {
+  :root[data-look='next'] [data-nx-row] > button[aria-haspopup],
+  :root[data-look='next'] [data-nx-row] > [data-chip] { height: 44px; }
+  :root[data-look='next'] [data-nx-upper] > button { height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { :root[data-look='next'] [data-nx-upper] > button { transition: none; } }
+:root[data-motion='reduce'] [data-nx-upper] > button { transition: none; }

@@ -2,8 +2,8 @@
  * Mount points across Next areas, so no file is edited by two areas: an area
  * renders <Slot name="chat.header.history" .../> in its own file, and another
  * registers the component from its own file. A slot renders nothing unless
- * the Next look is on. Names: chat.menu.items, chat.header.history,
- * chat.header.limits (r5 DESIGN.md §13).
+ * the Next look is on. Names: chat.menu.items, chat.header.history
+ * (r5 DESIGN.md §13). Limits sit under the composer, not in a header slot.
  */
 import { useSyncExternalStore, type ComponentType } from 'react';
 import { useNext } from './prefs';
