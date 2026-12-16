@@ -521,6 +521,44 @@ for t in light dark; do
   # Recent runs sit under the library, below the fold
   adb shell input swipe 600 2400 600 400 300 && sleep 2
   await_text "review-login-fix" 15 tap && await_text "Run of review-login-fix*" 20 && sleep 3 && shot "canvas-run-$t.png"
+  # Canvas editing (#511): New makes a blank program; Nodes lists the blocks; a picked block is inserted, saved
+  # to the file and opens its inspector. One step per line, no || true: an editor that does not show fails the run
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  # no || true either: a failed lookup must fail the run, not read as "no Canvas sessions" for the cleanup below
+  canvas_ids() { curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions" | python3 -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin) if s.get("title") == "Canvas"))'; }
+  canvas_before=$(canvas_ids)
+  await_text Menu 30
+  panel Canvas
+  await_text "Library workflows" 20
+  await_text New 10 tap
+  await_text "Tap Nodes to add a block" 20
+  sleep 2 && shot "canvas-program-new-$t.png"
+  # New made one session titled "Canvas" (core canvas/new.ts); only that one is deleted below
+  canvas_after=$(canvas_ids)
+  canvas_new=()
+  for id in $canvas_after; do case " $canvas_before " in *" $id "*) ;; *) canvas_new+=("$id") ;; esac; done
+  [ "${#canvas_new[@]}" -eq 1 ] || { echo "android: Canvas New made ${#canvas_new[@]} sessions, not 1: ${canvas_new[*]:-none}" >&2; exit 1; }
+  canvas_sid=${canvas_new[0]}
+  await_text Nodes 10 tap
+  await_text "Read file" 15
+  sleep 2 && shot "canvas-nodes-$t.png"
+  await_text "Read file" 10 tap
+  await_text "Read file: *" 20
+  sleep 2 && shot "canvas-inspector-$t.png"
+  # the inserted block is in the file on the hub, not only on screen
+  python3 - "$hub" "$token" "$canvas_sid" readFile <<'PY' || { echo "android: the Read file block Canvas inserted is not in the file" >&2; exit 1; }
+import json, sys, urllib.parse, urllib.request
+hub, token, sid, block = sys.argv[1:]
+q = lambda s: urllib.parse.quote(s, safe="")
+get = lambda path: json.load(urllib.request.urlopen(urllib.request.Request(hub.rstrip("/") + path, headers={"authorization": "Bearer " + token}), timeout=15))
+nodes = [n for f in get(f"/api/sessions/{q(sid)}/flows") for n in get(f"/api/sessions/{q(sid)}/flows/{q(f['name'])}/graph")["graph"]["nodes"]]
+sys.exit(0 if any(n.get("block") == block for n in nodes) else 1)
+PY
+  adb shell input keyevent KEYCODE_BACK
+  sleep 2 && shot "canvas-program-block-$t.png"
+  # left, the next pass's panel tap would open it, not the Canvas page
+  curl -fsS -X DELETE -H "authorization: Bearer $token" "$hub/api/sessions/$canvas_sid" >/dev/null
   # Memory > Map: the tree, the rings, the 3D clusters and timeline, and an item's sheet over the tree and 3D
   open_link "conclave://memory-map?view=tree" && await_text Rings 20 && sleep 2 && shot "memory-map-tree-$t.png"
   open_link "conclave://memory-map?view=rings" && await_text Rings 20 && sleep 2 && shot "memory-map-rings-$t.png"
