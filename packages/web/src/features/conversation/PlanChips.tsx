@@ -10,7 +10,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import type { Session, SessionStatus } from '@conclave/core/types';
 import type { AccountDto } from '@conclave/core/client';
-import { windowApplies, windowPace } from '@conclave/core/accounts/windows';
+import { creditsWords, windowApplies, windowPace } from '@conclave/core/accounts/windows';
 import { useHub } from '@/store/store';
 import { useIsMobile, useNow } from '@/lib/hooks';
 import { durationShort } from '@/lib/format';
@@ -23,6 +23,8 @@ import { STATE_WORD, chatFamilies, limitFallbackRoute, markedName, resetWords, r
 import { Row } from './ComposerParts';
 import { QUIET, useQuietLevel } from './quietLevel';
 import { useGuest } from '@/features/chat/shared';
+
+const bareModelId = (m: string) => m.slice(m.lastIndexOf('/') + 1);
 
 /** A child session still at work: its model is in use. */
 const ACTIVE = new Set<SessionStatus>(['running', 'waiting_approval', 'waiting_input', 'waiting_reset', 'paused']);
@@ -81,6 +83,9 @@ export function chipWords(f: ChatFamily, t: { warn: number; fault: number }, now
   const w = u?.window;
   const pct = w ? usedOf(w) : undefined;
   if (!u || !w || pct === undefined) return undefined;
+  // a full ChatGPT plan running on its own Codex credits
+  const credits = creditsWords(u.a.windows, now, bareModelId(u.model));
+  if (credits) return { text: `${markedName(u.a)} · ${credits}`, short: credits.replace('using ', ''), tone: 'warn' };
   const observed = u.a.observedAt ?? w.observedAt ?? 0;
   const stale = observed > 0 && now - observed > STALE_MS;
   const tone: ChipWords['tone'] = stale ? 'dim' : limitTone(pct, t);
@@ -181,6 +186,7 @@ const STATE_TEXT: Record<string, string> = { ok: 'text-ok', warn: 'text-warn', f
 function PlanLimits({ a, model, note }: { a: AccountDto; model: string; note?: string }) {
   const state = STATE_WORD[a.state];
   const windows = rowWindows(a).filter((w) => windowApplies(w, model));
+  const credits = creditsWords(a.windows, Date.now(), bareModelId(model));
   return (
     <div className="py-1.5">
       <div className="flex items-baseline justify-between gap-3 text-[13px] phone:text-[15px]">
@@ -189,6 +195,7 @@ function PlanLimits({ a, model, note }: { a: AccountDto; model: string; note?: s
           {note && <span className="text-[12px] text-fg-3 phone:text-[13px]"> · {note}</span>}
         </span>
         {state.tone !== 'ok' && <span className={cn('shrink-0 text-[12px] phone:text-[13px]', STATE_TEXT[state.tone])}>{state.word}</span>}
+        {state.tone === 'ok' && credits && <span className="shrink-0 text-[12px] text-warn phone:text-[13px]">{credits}</span>}
       </div>
       {windows.map((w) => (
         <LimitRow key={w.name} window={w} plan={planWords(a)} blocked={a.state === 'limited' && (w.usedPercent ?? 0) >= 99} />

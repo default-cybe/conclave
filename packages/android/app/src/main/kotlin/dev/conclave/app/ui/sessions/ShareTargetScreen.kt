@@ -102,6 +102,7 @@ fun ShareTargetScreen(
                             StartMode.CHAT -> "A new chat"
                             StartMode.ASSISTANT -> if (hasHome) "Your assistant's thread" else "The assistant on your hub"
                             StartMode.CODE -> "A coding agent, in a folder you choose"
+                            StartMode.SECURITY -> "A hunt, in a folder you choose"
                         },
                         onClick = { onNew(m) },
                     )

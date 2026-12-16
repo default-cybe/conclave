@@ -26,6 +26,9 @@ enum class StartMode(val label: String, val wire: String) {
     CHAT("Chat", "chat"),
     ASSISTANT("Assistant", "assistant"),
     CODE("Code", "code"),
+
+    /** A hunt (docs/design/SECURITY-MODE.md 1.1): the security agent with the Security switch on, in a hunt folder. */
+    SECURITY("Security", "security"),
     ;
 
     /** What New says in this mode. */
@@ -34,7 +37,21 @@ enum class StartMode(val label: String, val wire: String) {
             CHAT -> "New chat"
             ASSISTANT -> "New assistant chat"
             CODE -> "New session"
+            SECURITY -> "New hunt"
         }
+
+    /** The mode picker's line under the name (web start.ts START_MODES). */
+    val detail: String
+        get() = when (this) {
+            CHAT -> "A model answers, with the web and your memory."
+            ASSISTANT -> "Your day, goals and setup, on the hub."
+            CODE -> "An agent works in a folder on your computer."
+            SECURITY -> "A hunt in a folder with its scope file, the sec-* roles and the scope guard."
+        }
+
+    /** Code and Security work in a folder on a computer (web inFolders). */
+    val inFolders: Boolean
+        get() = this == CODE || this == SECURITY
 
     companion object {
         fun from(wire: String?): StartMode? = entries.firstOrNull { it.wire == wire }
@@ -46,9 +63,27 @@ object Start {
     const val ASSISTANT_AGENT = "assistant"
     const val CODE_AGENT = "coder"
     const val CHAT_AGENT = "chat"
+    const val SECURITY_AGENT = "security"
+
+    /** The switch's modes in order; Security only while it is on in Settings, or while it is the one in use. */
+    fun shownModes(prefs: MePreferences?, current: StartMode? = null): List<StartMode> =
+        StartMode.entries.filter { it != StartMode.SECURITY || modeOn(prefs, "security") || current == StartMode.SECURITY }
+
+    /** Canvas in the mode picker: a page, not a StartMode (it starts no conversation). */
+    const val CANVAS_DETAIL = "Programs and workflows as blocks, with their runs."
+
+    /** The picker offers More modes while Security or Canvas is off in Settings (web ModeSwitch). */
+    fun moreModes(prefs: MePreferences?): Boolean = !modeOn(prefs, "security") || !modeOn(prefs, "canvas")
 
     /** The box's words: commands for the assistant and Code, a question for a chat. */
-    fun placeholder(mode: StartMode): String = if (mode == StartMode.CHAT) "Ask anything" else "Type / for commands"
+    fun placeholder(mode: StartMode): String = when (mode) {
+        StartMode.CHAT -> "Ask anything"
+        StartMode.SECURITY -> "Name the target: a repo, URL, CVE, binary or challenge"
+        else -> "Type / for commands"
+    }
+
+    /** Incognito on a new conversation: Chat and Code only. A hunt is never incognito; Assistant is one kept thread (web start.ts offersIncognito). */
+    fun offersIncognito(mode: StartMode): Boolean = mode == StartMode.CHAT || mode == StartMode.CODE
 
     /**
      * Whether "security", "canvas" or "meetings" shows (web core/client/people.ts
@@ -87,6 +122,7 @@ object Start {
     fun modeOf(s: Session): StartMode = when {
         s.isChat -> StartMode.CHAT
         s.agent == ASSISTANT_AGENT -> StartMode.ASSISTANT
+        s.agent == SECURITY_AGENT -> StartMode.SECURITY
         else -> StartMode.CODE
     }
 
@@ -110,14 +146,15 @@ object Start {
     fun showsComputer(devices: List<Device>, repo: Boolean = false): Boolean = !repo && computers(devices).size > 1
 
     /** An agent Code may start in place of its own: not the chat or the assistant agent. */
-    fun customAgent(name: String?): Boolean = !name.isNullOrBlank() && name != CHAT_AGENT && name != ASSISTANT_AGENT
+    fun customAgent(name: String?): Boolean = !name.isNullOrBlank() && name != CHAT_AGENT && name != ASSISTANT_AGENT && name != SECURITY_AGENT
 
     /**
      * The agents "+" offers next to the default coding agent: custom ones
      * (not shipped, not a subagent, not the chat or assistant agent), and the
-     * one picked even when it is not. Empty: "+" has no Agent group.
+     * one picked even when it is not. Empty: "+" has no Agent group. A
+     * [hunt] always runs the security agent: none (web SessionStart).
      */
-    fun customAgents(agents: List<AgentDef>, picked: String? = null): List<AgentDef> = agents.filter { a ->
+    fun customAgents(agents: List<AgentDef>, picked: String? = null, hunt: Boolean = false): List<AgentDef> = if (hunt) emptyList() else agents.filter { a ->
         a.name != CODE_AGENT && customAgent(a.name) &&
             ((a.primary != false && a.subagent != true && a.source != "builtin") || a.name == picked)
     }
@@ -218,6 +255,8 @@ object Start {
         val hubDefault: String? = null,
         /** The device [cwd] was picked on; a folder pick is not a device pick. Null: [device]'s. */
         val cwdDevice: String? = null,
+        /** A hunt: the security agent, never a custom one (web sessionSetup kind security). */
+        val security: Boolean = false,
     )
 
     /** The format of Code's saved picks: from 2, a folder keeps the device it is on apart from a device picked by hand. */
@@ -249,7 +288,7 @@ object Start {
      */
     fun code(i: CodeInput): Setup {
         val known = { name: String? -> name?.takeIf { n -> n.isNotBlank() && (i.agents.isEmpty() || i.agents.any { it.name == n }) } }
-        val picked = if (customAgent(i.agent)) known(i.agent) else null
+        val picked = if (i.security) known(SECURITY_AGENT) ?: SECURITY_AGENT else if (customAgent(i.agent)) known(i.agent) else null
         val agent = picked
             ?: known(CODE_AGENT)
             ?: i.agents.filter { it.primary != false }.map { it.name }.firstOrNull { customAgent(it) && known(it) != null }

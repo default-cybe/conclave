@@ -220,8 +220,9 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
 /** What the editor shows: a routine to edit, or a new one from a draft. */
 private data class Editing(val routine: Routine?, val draft: RoutineDraft)
 
+/** [suggest]: a suggestion id (Discover's routine handoff) whose Add sheet opens once the suggestions load. */
 @Composable
-fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit) {
+fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit, suggest: String? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: RoutinesViewModel = viewModel { RoutinesViewModel(hub) }
     val routineList by vm.routines.collectAsStateWithLifecycle()
@@ -237,6 +238,11 @@ fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit) {
     var templatesOpen by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<RoutineSuggestion?>(null) }
     var deleting by remember { mutableStateOf<Routine?>(null) }
+    var suggestShown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(suggestions) {
+        if (suggest == null || suggestShown) return@LaunchedEffect
+        suggestions?.suggestions?.firstOrNull { it.id == suggest }?.let { adding = it; suggestShown = true }
+    }
 
     // active first, then the soonest next run, then by name (web RoutineList)
     val routines = remember(routineList) {

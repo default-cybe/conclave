@@ -169,6 +169,11 @@ export class ShellRegistry {
     return [...(this.sessions.get(sessionId)?.values() ?? [])].map((s) => ({ ...s.info }));
   }
 
+  /** Every running background shell on this hub with the session that owns it (Settings > Workflows > Hub load). */
+  running(): ShellInfo[] {
+    return [...this.sessions.values()].flatMap((m) => [...m.values()].filter((s) => s.running).map((s) => ({ ...s.info })));
+  }
+
   async kill(sessionId: string, id: string): Promise<boolean> {
     const s = this.get(sessionId, id);
     if (!s) return false;

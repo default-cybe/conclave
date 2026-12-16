@@ -86,6 +86,8 @@ import dev.conclave.app.ui.devices.DevicesScreen
 import dev.conclave.app.ui.friends.FriendScreen
 import dev.conclave.app.ui.friends.FriendsScreen
 import dev.conclave.app.ui.friends.ShareScreen
+import dev.conclave.app.ui.friends.SharedProjectScreen
+import dev.conclave.app.ui.friends.SharedProjectsScreen
 import dev.conclave.app.ui.friends.SharesScreen
 import dev.conclave.app.ui.home.HomeScreen
 import dev.conclave.app.ui.map.MapScreen
@@ -105,7 +107,9 @@ import dev.conclave.client.motion.RopeMoment
 import dev.conclave.app.ui.pairing.FingerprintDialog
 import dev.conclave.app.ui.pairing.IdentityScreen
 import dev.conclave.app.ui.pairing.PairingScreen
+import dev.conclave.app.ui.panel.FoldedPanel
 import dev.conclave.app.ui.panel.SidePanel
+import dev.conclave.app.ui.settings.LogsScreen
 import dev.conclave.app.ui.routines.RoutinesScreen
 import dev.conclave.app.ui.sessions.SessionsScreen
 import dev.conclave.app.ui.sessions.ShareTargetScreen
@@ -129,6 +133,8 @@ import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -153,12 +159,21 @@ object Routes {
 
     // the pages Settings opens (the side panel lists only the conversations), and Settings
     const val TASKS = "tasks"
+
+    /** All conversations: chats and sessions together, with List options (web /sessions). */
+    const val ALL = "all"
+    /** Settings > Logs, the owner's: the account menu's Report a problem. */
+    const val LOGS = "logs"
     const val GOALS = "goals"
     const val SPLIT = "sessions/split"
     const val USAGE = "usage"
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
     const val ROUTINES = "routines"
+    /** Routines with one suggestion's Add sheet open (Discover's routine handoff, web /routines?suggest=). */
+    const val ROUTINES_SUGGEST = "routines/suggest/{id}"
+    const val EXTENSIONS = "extensions"
+    const val EXTENSIONS_TAB = "extensions/{tab}"
     const val MEMORY = "memory"
     const val REFLECT = "reflect"
     const val DEVICES = "devices"
@@ -222,6 +237,10 @@ object Routes {
     /** One share from a friend. */
     const val SHARE = "share/{id}"
 
+    /** Projects shared with friends, and one of them (web /projects). */
+    const val SHARED_PROJECTS = "projects"
+    const val SHARED_PROJECT = "projects/{id}"
+
     /** Meetings (docs/design/MEETING-MODE.md 11.2), one meeting, and the form: new, start now, or edit one. */
     const val MEETINGS = "meetings"
     const val MEETING = "meeting/{id}"
@@ -242,12 +261,15 @@ object Routes {
     fun friends(link: String? = null) = if (link == null) "friends" else "friends?link=${android.net.Uri.encode(link)}"
     fun friend(id: String) = "friend/${android.net.Uri.encode(id)}"
     fun share(id: String) = "share/${android.net.Uri.encode(id)}"
+    fun sharedProject(id: String) = "projects/${android.net.Uri.encode(id)}"
     fun meeting(id: String) = "meeting/${android.net.Uri.encode(id)}"
     fun meetingForm(edit: String? = null, now: Boolean = false) = "meeting-form?edit=${android.net.Uri.encode(edit.orEmpty())}&now=$now"
     fun canvasFile(f: CanvasFile): String = when (f) {
         is CanvasFile.Program -> "canvas/program/${android.net.Uri.encode(f.name)}?device=${android.net.Uri.encode(f.device)}&cwd=${android.net.Uri.encode(f.cwd)}&session=${android.net.Uri.encode(f.sessionId)}"
         is CanvasFile.Workflow -> "canvas/workflow/${android.net.Uri.encode(f.id)}?run=${android.net.Uri.encode(f.runId.orEmpty())}&library=${f.group == CanvasFile.Group.LIBRARY}"
     }
+    fun routinesSuggest(id: String) = "routines/suggest/${android.net.Uri.encode(id)}"
+    fun extensions(tab: String?) = if (tab == null) EXTENSIONS else "extensions/${android.net.Uri.encode(tab)}"
     fun memoryMap(view: String? = null, item: String? = null) =
         "memory/map?view=${android.net.Uri.encode(view.orEmpty())}&item=${android.net.Uri.encode(item.orEmpty())}"
 
@@ -262,6 +284,7 @@ object Routes {
         "workflow-library" -> workflowLibrary()
         "agents" -> AGENTS
         "routines" -> ROUTINES
+        "extensions" -> EXTENSIONS
         "memory" -> MEMORY
         "import" -> importChats()
         "map" -> MAP
@@ -269,6 +292,7 @@ object Routes {
         "meetings" -> MEETINGS
         "friends" -> friends()
         "shares" -> SHARES
+        "projects" -> SHARED_PROJECTS
         "usage" -> USAGE
         "devices" -> DEVICES
         "pair" -> PAIR
@@ -290,8 +314,10 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.INBOX -> top(Routes.INBOX)
     SettingsPage.CHATS -> top(Routes.chats())
     SettingsPage.SESSIONS -> top(Routes.code())
+    SettingsPage.ALL -> top(Routes.ALL)
     SettingsPage.TASKS -> push(Routes.TASKS)
     SettingsPage.ROUTINES -> push(Routes.ROUTINES)
+    SettingsPage.EXTENSIONS -> push(Routes.EXTENSIONS)
     SettingsPage.WORKFLOWS -> push(Routes.workflowRuns())
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
@@ -436,6 +462,11 @@ private fun MainScaffold() {
                 nav.navigate(if (id == null) Routes.SHARES else Routes.share(id)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            is DeepLink.SharedProjects -> {
+                val id = link.id
+                nav.navigate(if (id == null) Routes.SHARED_PROJECTS else Routes.sharedProject(id)) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
             DeepLink.MapPage -> {
                 navigateTop(nav, Routes.MAP)
                 hub.pendingLink.value = null
@@ -457,6 +488,11 @@ private fun MainScaffold() {
             // the home-screen widgets (widgets/Widgets.kt)
             DeepLink.Usage -> {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
+            is DeepLink.Extensions -> {
+                // the page checks the account too, for a link that comes before it is known
+                if (link.opensFor(hub.me.value?.isOwner != false)) nav.navigate(Routes.extensions(link.tab)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
@@ -488,6 +524,7 @@ private fun MainScaffold() {
     val openInbox: () -> Unit = remember(nav) { { navigateTop(nav, Routes.INBOX) } }
     val inbox = InboxBadge(rememberInboxCount(), openInbox)
 
+    val panelSettings by container.settings.state.collectAsStateWithLifecycle()
     ProvideReducedMotion {
         BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
             val wide = maxWidth >= 840.dp
@@ -495,13 +532,15 @@ private fun MainScaffold() {
                 then()
                 if (!wide) scope.launch { drawer.close() }
             }
+            val inCanvas = route?.startsWith(Routes.CANVAS) == true
             val panel: @Composable (Modifier) -> Unit = { m ->
                 SidePanel(
                     currentId = openId,
                     inSettings = route == Routes.SETTINGS,
                     mode = mode,
-                    // another mode lists its conversations, and New starts one in it; the panel stays open
-                    onMode = { next -> StartModes.set(next) },
+                    // another mode lists its conversations, and New starts one in it; the panel stays open.
+                    // From Canvas (a page, not a mode) it opens Home in that mode, as the web's openNew
+                    onMode = { next -> if (inCanvas) close { startNew(next) } else StartModes.set(next) },
                     onNew = { close { startNew(StartModes.mode.value) } },
                     onOpen = { id, chat -> close { openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id)) } },
                     onSettings = { close { navigateTop(nav, Routes.SETTINGS) } },
@@ -514,10 +553,22 @@ private fun MainScaffold() {
                     onToday = { close { navigateTop(nav, Routes.TODAY) } },
                     inTasks = route == Routes.TASKS,
                     onTasks = { close { navigateTop(nav, Routes.TASKS) } },
-                    inCanvas = route?.startsWith(Routes.CANVAS) == true,
+                    inCanvas = inCanvas,
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
                     inGoals = route == Routes.GOALS,
                     onGoals = { close { navigateTop(nav, Routes.GOALS) } },
+                    onMoreModes = { close { navigateTop(nav, Routes.SETTINGS) } },
+                    // a group's "+": Home in that mode, starting where the group's newest session works (web openNew at)
+                    onNewAt = { m, t -> close { StartModes.at.value = t; startNew(m) } },
+                    inAll = route == Routes.ALL,
+                    onAll = { close { navigateTop(nav, Routes.ALL) } },
+                    onUsage = { close { navigateTop(nav, Routes.USAGE) } },
+                    onDevices = { close { navigateTop(nav, Routes.DEVICES) } },
+                    onLogs = { close { navigateTop(nav, Routes.LOGS) } },
+                    onCanvasFile = { f -> close { openFromPanel(nav, Routes.canvasFile(f)) } },
+                    canvasOn = { f -> canvasOpen(route, backStack?.arguments, f) },
+                    onFold = if (wide) { { scope.launch { container.settings.setPanelCollapsed(true) } } } else null,
+                    onOpenSharedProject = { id -> close { nav.navigate(Routes.sharedProject(id)) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -526,7 +577,32 @@ private fun MainScaffold() {
                 // 840dp and wider: the panel always shows, so no menu button
                 CompositionLocalProvider(LocalOpenPanel provides null, LocalNewChat provides newChat, LocalNewWords provides newWords, LocalInbox provides inbox) {
                     Row(Modifier.fillMaxSize()) {
-                        Box(Modifier.width(300.dp).fillMaxHeight().background(c.bg)) { panel(Modifier) }
+                        // folded (web Sidebar.tsx Folded): a strip of icons, kept on this tablet
+                        if (panelSettings?.panelCollapsed == true) {
+                            Box(Modifier.width(64.dp).fillMaxHeight().background(c.bg)) {
+                                FoldedPanel(
+                                    mode = mode,
+                                    onMode = { next -> if (inCanvas) startNew(next) else StartModes.set(next) },
+                                    inCanvas = inCanvas,
+                                    onCanvas = { navigateTop(nav, Routes.CANVAS) },
+                                    onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
+                                    onUnfold = { scope.launch { container.settings.setPanelCollapsed(false) } },
+                                    onNew = { startNew(StartModes.mode.value) },
+                                    onSearch = { searching = true },
+                                    onSettings = { navigateTop(nav, Routes.SETTINGS) },
+                                    onUsage = { navigateTop(nav, Routes.USAGE) },
+                                    onDevices = { navigateTop(nav, Routes.DEVICES) },
+                                    onLogs = { navigateTop(nav, Routes.LOGS) },
+                                    onHome = { navigateTop(nav, Routes.HOME) },
+                                    inInbox = route == Routes.INBOX,
+                                    onInbox = openInbox,
+                                    inMeetings = route == Routes.MEETINGS,
+                                    onMeetings = { navigateTop(nav, Routes.MEETINGS) },
+                                )
+                            }
+                        } else {
+                            Box(Modifier.width(300.dp).fillMaxHeight().background(c.bg)) { panel(Modifier) }
+                        }
                         Box(Modifier.width(1.dp).fillMaxHeight().background(c.rule))
                         AppNavHost(nav, Modifier.weight(1f))
                     }
@@ -676,8 +752,12 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenToday = { nav.navigate(Routes.TODAY) { launchSingleTop = true } },
                     onOpenUsage = openUsage,
+                    onOpenCanvas = { navigateTop(nav, Routes.CANVAS) },
+                    onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
                 )
             }
+            composable(Routes.LOGS) { LogsScreen(onBack = back) }
+            composable(Routes.ALL) { SessionsScreen(chats = null, archived = false, onOpen = openChat, onOpenArchive = {}, onBack = null) }
             composable(Routes.TODAY) { dev.conclave.app.ui.home.TodayScreen(onBack = back) }
             composable(
                 Routes.CHAT,
@@ -756,6 +836,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShare = { id -> nav.navigate(Routes.share(id)) },
                     onImport = { device -> nav.navigate(Routes.importChats(device)) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
@@ -768,6 +849,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
+            composable(Routes.ROUTINES_SUGGEST, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                RoutinesScreen(onBack = back, onOpenChat = openChat, suggest = entry.arguments?.getString("id"))
+            }
+            val openRoutines: (String?) -> Unit = { id -> nav.navigate(if (id == null) Routes.ROUTINES else Routes.routinesSuggest(id)) }
+            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines) }
+            composable(Routes.EXTENSIONS_TAB, arguments = listOf(navArgument("tab") { type = NavType.StringType })) { entry ->
+                dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines, initialTab = entry.arguments?.getString("tab"))
+            }
             composable(Routes.MEMORY) { entry ->
                 // Open in Notes on the map leaves the memory it names here
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
@@ -912,6 +1001,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShares = { nav.navigate(Routes.SHARES) },
                     onOpenRemote = { nav.navigate(Routes.REMOTE) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
+                    onOpenProjects = { nav.navigate(Routes.SHARED_PROJECTS) },
                 )
             }
             composable(Routes.FRIEND, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -976,6 +1067,21 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 val id = entry.arguments?.getString("id").orEmpty()
                 key(id) { ShareScreen(id = id, onBack = back, onOpenSession = openChat) }
             }
+            composable(Routes.SHARED_PROJECTS) {
+                SharedProjectsScreen(onBack = back, onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) })
+            }
+            composable(Routes.SHARED_PROJECT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                key(id) {
+                    SharedProjectScreen(
+                        id = id,
+                        onBack = back,
+                        onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
+                        onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
+                        onOpenSession = openChat,
+                    )
+                }
+            }
         }
     }
 }
@@ -999,3 +1105,9 @@ fun LockScreen(onUnlock: () -> Unit) {
 /** The start screen of a chat sent from Home (ChatStarts). */
 private fun isChatStart(e: NavBackStackEntry): Boolean =
     e.destination.route == Routes.CHAT && ChatStarts.isStart(e.arguments?.getString("id").orEmpty())
+
+/** The Canvas file open now, to mark its row in the panel: its route and arguments match [f]. */
+private fun canvasOpen(route: String?, args: android.os.Bundle?, f: CanvasFile): Boolean = when (f) {
+    is CanvasFile.Program -> route == Routes.CANVAS_PROGRAM && args?.getString("name") == f.name && args.getString("cwd") == f.cwd && args.getString("device") == f.device
+    is CanvasFile.Workflow -> route == Routes.CANVAS_WORKFLOW && args?.getString("id") == f.id && args.getString("run").orEmpty() == f.runId.orEmpty()
+}

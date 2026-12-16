@@ -18,6 +18,7 @@ import { Checkbox, Input, OnOff } from '@/components/ui/Field';
 import { Table, type Column } from '@/components/ui/Table';
 import { errText, Group, NumberSetting, save, SettingRow } from './parts';
 import { toast } from '@/store/store';
+import { Link } from 'wouter';
 
 type LimitKey = keyof typeof WORKFLOW_LIMITS;
 
@@ -315,6 +316,21 @@ function HubLoadGroup({ data }: { data?: WorkflowRoutesDto }) {
               {h.commands.running} / {h.commands.cap || 'no cap'}
               {h.commands.waiting ? `, ${h.commands.waiting} waiting` : ''}
             </dd>
+            {!!h.background?.length && (
+              <>
+                <dt className="text-fg-3">Left running</dt>
+                <dd className="min-w-0">
+                  {h.background.map((b) => (
+                    <div key={`${b.sessionId}/${b.id}`} className="truncate" title={b.command}>
+                      <Link href={`/s/${b.sessionId}`} className="underline decoration-rule-2 underline-offset-[3px] hover:text-fg">
+                        {b.command}
+                      </Link>{' '}
+                      <span className="text-fg-3">{Math.max(1, Math.round((Date.now() - b.startedAt) / 60_000))} min</span>
+                    </div>
+                  ))}
+                </dd>
+              </>
+            )}
             <dt className="text-fg-3">Live agents</dt>
             <dd>
               {data!.liveAgents} / {data!.hubMax}

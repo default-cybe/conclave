@@ -128,6 +128,9 @@ sealed class DeepLink {
     /** The hub path /shares, or /shares/<id>: the shares, or one from a friend. */
     data class Shares(val id: String? = null) : DeepLink()
 
+    /** conclave://projects[/<id>] or the hub path /projects[/<id>]: the shared projects, or one (a friend.project notice). */
+    data class SharedProjects(val id: String? = null) : DeepLink()
+
     /** conclave://map or the hub path /map. */
     data object MapPage : DeepLink()
 
@@ -142,6 +145,12 @@ sealed class DeepLink {
 
     /** conclave://usage (the Usage widget): the Usage page. */
     data object Usage : DeepLink()
+
+    /** conclave://extensions[/<tab>] or the web's /extensions[/<tab>]: the Extensions page, on [tab] when it names one. */
+    data class Extensions(val tab: String? = null) : DeepLink()
+
+    /** Whether the link opens for this account: Extensions is the owner's (web nav.ts OWNER_PAGES), so a member's link goes nowhere. */
+    fun opensFor(isOwner: Boolean): Boolean = this !is Extensions || isOwner
 
     /**
      * conclave://settings/<page>[#section] or the web's /settings/<page>[#section] (health notices link to
@@ -211,8 +220,10 @@ sealed class DeepLink {
                     "friend" -> FriendWords.parseLink(s)?.let { FriendInvite(it.link) }
                     "friends" -> Friends(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "shares", "share" -> Shares(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
+                    "projects" -> SharedProjects(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "map" -> MapPage
                     "usage" -> Usage
+                    "extensions" -> Extensions(path.substringBefore('/').ifBlank { null }?.let { decode(it) })
                     "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
                     "today" -> Today
                     "meetings", "meeting" -> Meetings(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
@@ -237,7 +248,9 @@ sealed class DeepLink {
             if (parts.size >= 2 && parts[0] == "settings" && parts[1] == "friends") return Friends(parts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size >= 2 && parts[0] == "settings") Settings.of(parts[1], fragment?.let(::decode))?.let { return it }
             if (parts[0] == "shares") return Shares(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
+            if (parts[0] == "projects") return SharedProjects(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts.size == 1 && parts[0] == "map") return MapPage
+            if (parts[0] == "extensions") return Extensions(parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { decode(it) })
             if (parts[0] == "meetings") return Meetings(parts.getOrNull(1)?.takeIf { it.isNotBlank() && it != "new" }?.let { decode(it) })
             if (parts.size == 2 && parts[0] == "memory" && parts[1] == "map") return MemoryMap()
             if (parts.size == 1 && parts[0] == "memory") return MemoryPage

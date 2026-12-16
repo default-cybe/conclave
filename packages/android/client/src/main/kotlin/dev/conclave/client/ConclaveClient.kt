@@ -271,7 +271,11 @@ class ConclaveClient(
      * picture). The same checks as [call]: the address proves the hub's key
      * first, and a non-2xx answer throws with the hub's words.
      */
-    internal suspend fun getBytes(segments: List<String>, query: Map<String, Any?> = emptyMap()): Pair<ByteArray, String> {
+    internal suspend fun getBytes(segments: List<String>, query: Map<String, Any?> = emptyMap()): Pair<ByteArray, String> =
+        getFile(segments, query, "content-type").let { (bytes, type) -> bytes to type.orEmpty() }
+
+    /** [getBytes] with the response's [header] (content-disposition for a download's name). */
+    internal suspend fun getFile(segments: List<String>, query: Map<String, Any?>, header: String): Pair<ByteArray, String?> {
         val reqBuilder = Request.Builder().url(url(segments, query)).get()
         if (token != null) {
             identity?.ensure(this)
@@ -283,7 +287,7 @@ class ConclaveClient(
             val msg = errorMessage(text) ?: response.message.ifBlank { "HTTP ${response.code}" }
             throw ConclaveApiException(response.code, msg, text, retryAfter(response.header("retry-after")))
         }
-        return bytes to (response.header("content-type") ?: "")
+        return bytes to response.header(header)
     }
 
     /** [method] with raw [bytes] of [contentType] as the body (a profile picture), the reply as [de]. The same checks as [call]. */
@@ -745,8 +749,12 @@ class ConclaveClient(
 
     suspend fun reloadExtensions() = sendUnit("POST", p("api", "reload"))
 
-    suspend fun syncToClis(device: String? = null): SyncResult =
-        sendJson("POST", p("api", "sync-clis"), buildJsonObject { if (device != null) put("device", device) }, SyncResult.serializer())
+    suspend fun syncToClis(device: String? = null, only: List<String>? = null, dryRun: Boolean = false): SyncResult =
+        sendJson("POST", p("api", "sync-clis"), buildJsonObject {
+            if (device != null) put("device", device)
+            if (only != null) put("only", kotlinx.serialization.json.JsonArray(only.map { JsonPrimitive(it) }))
+            if (dryRun) put("dryRun", true)
+        }, SyncResult.serializer())
 
     // ---------------------------------------------------------------- tasks
 

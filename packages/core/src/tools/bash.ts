@@ -215,7 +215,8 @@ function gatedHere(input: BashInput, ctx: ToolContext): boolean {
   return ctx.machine.id === 'local' && isHeavyCommand(input.command);
 }
 
-export const AGENT_WAIT_NOTE = 'Waiting for other agent commands on the hub to finish.';
+export const AGENT_WAIT_NOTE = 'Waiting in line for a command slot on the hub: other agents are running commands. This command starts on its own when a slot frees.';
+const AGENT_WAIT_TICK_MS = 30_000;
 
 /**
  * Local agent commands at once on the hub (server.agentCommands, #419): 0 turns
@@ -228,32 +229,45 @@ function agentCap(ctx: ToolContext): number {
   return v === undefined || v === null ? agentCommandsDefault() : Math.max(0, v);
 }
 
-/** Wait for an agent command slot; the owner's own turn goes first in line. */
+/**
+ * Wait for an agent command slot. The owner's own chat turn never waits: it is
+ * counted but runs at once. Agents wait in a FIFO line, with a note now and
+ * then (which also tells the stuck watch the call is alive).
+ */
 async function runAgentGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
   const cap = agentCap(ctx);
   const inner = () => (gatedHere(input, ctx) ? runGated(input, ctx) : runForeground(input, ctx));
   if (!cap) return inner();
+  const say = (t: string) => {
+    try {
+      ctx.progress(t);
+    } catch {
+      /* UI listener errors are not the command's problem */
+    }
+  };
   const owner = ctx.depth === 0 && !isHeadless(ctx.session, ctx.session.mode, ctx.depth);
   let release: () => void;
-  try {
-    release = await agentCommandGate.acquire(
-      cap,
-      ctx.signal,
-      () => {
-        try {
-          ctx.progress(`${AGENT_WAIT_NOTE}\n`);
-        } catch {
-          /* UI listener errors are not the command's problem */
-        }
-      },
-      owner,
-    );
-  } catch {
-    return { content: `${AGENT_WAIT_NOTE}\n\nCommand was interrupted before it started.`, isError: true };
+  if (owner) release = agentCommandGate.hold();
+  else {
+    let tick: ReturnType<typeof setInterval> | undefined;
+    const t0 = Date.now();
+    try {
+      release = await agentCommandGate.acquire(cap, ctx.signal, (ahead) => {
+        say(`${AGENT_WAIT_NOTE} ${ahead ? `${ahead} ahead in line.` : 'Next in line.'}\n`);
+        tick = setInterval(() => say(`Still waiting for a command slot (${Math.round((Date.now() - t0) / 1000)} s, ${agentCommandGate.active} of ${cap} in use).\n`), AGENT_WAIT_TICK_MS);
+      });
+    } catch {
+      return { content: `${AGENT_WAIT_NOTE}\n\nThis agent was stopped while it waited, so the command never ran.`, isError: true };
+    } finally {
+      clearInterval(tick);
+    }
   }
+  // the slot comes back when the agent is stopped, even if its process ignores the kill
+  ctx.signal.addEventListener('abort', release, { once: true });
   try {
     return await inner();
   } finally {
+    ctx.signal.removeEventListener('abort', release);
     release();
   }
 }
@@ -330,6 +344,7 @@ function runBackground(input: BashInput, ctx: ToolContext, moved = false): ToolO
     });
     // counted while it runs so a foreground suite waits for it, but never made to wait itself
     if (gatedHere(input, ctx)) void shell.done.finally(heavyGate.hold());
+    // a stopped subagent's shells are killed (engine/subagent.ts), which ends the hold
     if (agentCap(ctx)) void shell.done.finally(agentCommandGate.hold());
     return {
       content: `Command running in background with id ${shell.info.id}. Use BashOutput with bash_id "${shell.info.id}" to read its output and KillShell to stop it.`,

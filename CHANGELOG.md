@@ -13,6 +13,22 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Android Memory matches the web: Notes shows profile notes first, filters by scope, and links each note to the chat it came from or the file it was imported from. New Connections, Share and Import & export tabs add, test, sync and remove memory connections, give each CLI its MCP setup with a gateway key, and import or export memory files on a device. The memory map has a time scrubber that fades items written after the chosen day. Import past chats uploads a claude.ai or ChatGPT export from a file.
 - Android meetings listen on the device: Listen on this device streams the phone's microphone to the hub's speech to text provider (or, when the hub uses Local, Android's on-device recognizer on Android 12 or later; the audio never leaves the phone), with Pause, Resume, End meeting, Answer now and Stop on an answer, as on the iPad.
+- Android shared projects match the web: Friends lists them with New shared project, and /projects opens the full list and each project. A project page has Accept and Decline for an invite, notes with edit, delete and history, memories to share or take back, chats to share, members to invite or remove, the repository's pull requests and branches with New session from the repository, and settings for the repository, the linked project, Share my new sessions, Sync, and Leave or End. A read-only copy has Remove your copy. Project group headers in the side panel have Share (or Shared), invites and unread projects show in the Inbox with Accept and Decline in place, and Search opens Shared projects (#491).
+- Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+- Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
+- Settings > Workflows > Hub load lists background commands that agents left running (servers, watchers), with their age and a link to the chat that owns them.
+
+### Fixed
+
+- Your own chat no longer waits behind agent commands. When workflow agents had taken every hub command slot, your chat turn got "Waiting for other agent commands on the hub to finish. Command was interrupted before it started." again and again. Your chat's commands now run at once (they still count toward the limit). Agents wait in a fair queue with a clear note ("N ahead in line", then "Still waiting" every 30 s). The stuck watch no longer stops an agent while it waits.
+- Command slots held by stopped agents come back. A slot now frees when its command ends or when its agent is stopped. Stopping a subagent (Stop, its workflow stopping, or the stuck watch) also kills its background commands and their process trees. Before, a stuck-stopped subagent's `bun serve.ts` or `cargo run` kept running and held a slot for hours.
+- ChatGPT plans with Codex credits stay usable after their 5 hour and weekly limits fill. The plan's usage read now includes its credits (`has_credits`, `balance`), so the hub no longer marks the plan limited and no longer parks it in CLIProxyAPI. ChatGPT itself spends the credits once the plan's limits are reached. The account card and the plan chip show "using credits, N left". These credits are part of your own plan, not a paid API fallback. If ChatGPT still refuses a call, the plan is blocked as before.
+
+## [0.4.142] - 2026-12-15
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
 
 ## [0.4.141] - 2026-12-15
 
