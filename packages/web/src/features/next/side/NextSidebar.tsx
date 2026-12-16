@@ -9,7 +9,7 @@
  */
 import { useMemo, type ComponentType, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { CalendarDays, House, Search, SquarePen } from 'lucide-react';
+import { Bot, CalendarDays, House, Search, SquarePen } from 'lucide-react';
 import { useHub } from '@/store/store';
 import { openPalette } from '@/store/ui';
 import { cn } from '@/lib/text';
@@ -62,6 +62,8 @@ export function NextSidebar() {
   const fresh = useNewConversation();
   const nextList = useNextList();
   const assistantHome = useHub((s) => Object.values(s.sessions).find((x) => x.agent === 'assistant' && x.meta?.home)?.id);
+  const needs = useHub((s) => Object.keys(s.approvals).length + Object.keys(s.questions).length);
+  const running = useHub((s) => Object.values(s.sessions).filter((x) => x.status === 'running' && !x.archived).length);
   const rows = sidePages(mode, meetingsOn)
     .map((to) => SIDE_ROWS[to])
     .filter((r) => owner || !OWNER_PAGES.has(r.to));
@@ -71,7 +73,7 @@ export function NextSidebar() {
     <aside aria-label="Sidebar" className="nx-rail flex h-full shrink-0 flex-col bg-side pt-safe" style={{ width: NEXT_SIDEBAR_W }}>
       <div className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
         <Link href="/" aria-label="Conclave, Home" className="nx-brand">
-          <Mark size={20} />
+          <Mark size={24} />
           <span className="nx-wordmark">Conclave</span>
         </Link>
         <span className="flex-1" />
@@ -85,6 +87,10 @@ export function NextSidebar() {
         <NavRow Icon={SquarePen} label={fresh.words} onClick={mode === 'assistant' ? () => void openAssistantChat(navigate) : fresh.start} />
         <SearchRow />
         <NavRow Icon={House} label="Home" to="/" on={path === '/'} />
+        {/* the Dashboard: what needs you first, else what runs */}
+        <NavRow Icon={Bot} label="Agents" to="/dashboard" on={path === '/dashboard'}>
+          {needs > 0 ? <span className="nx-num nx-need">{needs} needs you</span> : running > 0 ? <span className="nx-num text-[12.5px] text-fg-3">{running} running</span> : null}
+        </NavRow>
         <NavRow Icon={CalendarDays} label="Assistant" on={!!assistantHome && path === `/s/${assistantHome}`} onClick={() => void openAssistantChat(navigate)} />
         {rows.map((r) => (
           <NavRow key={r.to} Icon={r.Icon} label={r.label} to={r.to} on={isActive(r, path)}>
