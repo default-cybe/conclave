@@ -4,7 +4,7 @@
  * same as a hub without these routes.
  */
 import type { Context, Hono } from 'hono';
-import { ChatFolderStore, FOLDER_COLORS, FOLDER_ICONS, type ChatFolderPatch } from '@conclave/core/folders/store.ts';
+import { ChatFolderStore, FOLDER_COLORS, FOLDER_ICONS, FOLDER_LIMIT, type ChatFolderPatch } from '@conclave/core/folders/store.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { HttpError, badRequest, notFound, readJson } from './http';
 import { accountOf, nextOn } from './scope';
@@ -27,13 +27,23 @@ export function registerFolderRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     if (!nextOn(ctx.engine, c)) throw new HttpError(404, 'Not found');
     return (store ??= new ChatFolderStore(ctx.engine.repos.db));
   };
+  // every write tells the account's other devices, with the fresh list
+  const changed = (s: ChatFolderStore, accountId: string) => {
+    const list = s.list(accountId);
+    ctx.engine.bus.emit({ type: 'chatfolders.updated', accountId, folders: list });
+    return list;
+  };
 
   app.get('/api/chat-folders', (c) => c.json(folders(c).list(accountOf(c))));
 
   app.post('/api/chat-folders', async (c) => {
     const s = folders(c);
     const b = await readJson<Record<string, unknown>>(c);
-    const f = s.create(accountOf(c), { name: name(b.name), color: pick(b.color, FOLDER_COLORS, 'color') ?? undefined, icon: pick(b.icon, FOLDER_ICONS, 'icon') ?? undefined });
+    const acct = accountOf(c);
+    const input = { name: name(b.name), color: pick(b.color, FOLDER_COLORS, 'color') ?? undefined, icon: pick(b.icon, FOLDER_ICONS, 'icon') ?? undefined };
+    if (s.list(acct).length >= FOLDER_LIMIT) throw badRequest(`At most ${FOLDER_LIMIT} folders`);
+    const f = s.create(acct, input);
+    changed(s, acct);
     return c.json(f, 201);
   });
 
@@ -41,7 +51,8 @@ export function registerFolderRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     const s = folders(c);
     const b = await readJson<{ ids?: unknown }>(c);
     if (!Array.isArray(b.ids) || b.ids.some((i) => typeof i !== 'string')) throw badRequest('ids must be a list of folder ids');
-    return c.json(s.reorder(accountOf(c), b.ids as string[]));
+    s.reorder(accountOf(c), b.ids as string[]);
+    return c.json(changed(s, accountOf(c)));
   });
 
   app.patch('/api/chat-folders/:id', async (c) => {
@@ -54,11 +65,14 @@ export function registerFolderRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     };
     const f = s.update(accountOf(c), c.req.param('id'), patch);
     if (!f) throw notFound('No such folder');
+    changed(s, accountOf(c));
     return c.json(f);
   });
 
   app.delete('/api/chat-folders/:id', (c) => {
-    if (!folders(c).remove(accountOf(c), c.req.param('id'))) throw notFound('No such folder');
+    const s = folders(c);
+    if (!s.remove(accountOf(c), c.req.param('id'))) throw notFound('No such folder');
+    changed(s, accountOf(c));
     return c.json({ ok: true });
   });
 
@@ -74,6 +88,6 @@ export function registerFolderRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     if (folderId === undefined) throw badRequest('folderId must be a folder id or null');
     if (folderId && !s.get(acct, folderId)) throw notFound('No such folder');
     s.file(acct, sid, folderId);
-    return c.json(s.list(acct));
+    return c.json(changed(s, acct));
   });
 }

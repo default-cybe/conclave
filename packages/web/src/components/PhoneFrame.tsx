@@ -34,6 +34,9 @@ import { useModeOn } from '@/features/home/modes';
 import { useMeetingHint } from '@/features/meeting/useMeetingHint';
 import { AccountRow } from './AccountMenu';
 import { SIDE_ROWS, SideSessions } from './Sidebar';
+import { openAssistantChat, useNext } from '@/lib/next';
+import { NextDrawerList } from '@/features/next/side/NextSidebar';
+import { NextPet } from '@/features/next/pet/NextPet';
 import { isActive, MODE_PAGES, PHONE_MORE, useInboxCount } from './nav';
 
 // ---------------------------------------------------------------------------
@@ -424,11 +427,13 @@ function PanelBody() {
   const mode = useStartMode((s) => s.mode);
   const path = loc.split('?')[0];
   const close = () => useUi.setState({ panelOpen: false });
+  const next = useNext();
   return (
     <>
       <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pt-2 pb-4">
         <ModeSwitch phone className="mx-1 mb-2 w-fit" />
-        <MainRow Icon={SquarePen} label={NEW_WORDS[mode]} onClick={() => newChat(navigate)} />
+        {/* Next: Assistant is one chat, so New in Assistant opens it */}
+        <MainRow Icon={SquarePen} label={NEW_WORDS[mode]} onClick={() => (next && mode === 'assistant' ? (close(), void openAssistantChat(navigate)) : newChat(navigate))} />
         <MainRow
           Icon={Search}
           label="Search"
@@ -452,12 +457,11 @@ function PanelBody() {
           return <MainRow key={to} Icon={r.Icon} label={r.label} to={r.to} active={isActive(r, path)} />;
         })}
         <MainRow Icon={Ellipsis} label="More" to={PHONE_MORE} active={path === PHONE_MORE} />
-        <div className="mt-4">
-          <SideSessions mode={mode} phone onPick={close} />
-        </div>
+        <div className="mt-4">{next ? <NextDrawerList mode={mode} onPick={close} /> : <SideSessions mode={mode} phone onPick={close} />}</div>
       </nav>
-      <footer className="shrink-0 px-2.5 pt-1.5 pb-1.5">
-        <AccountRow phone />
+      <footer className={cn('shrink-0 px-2.5 pt-1.5 pb-1.5', next && 'flex items-center gap-1')}>
+        <AccountRow phone className={next ? 'min-w-0 flex-1' : undefined} />
+        <NextPet />
       </footer>
     </>
   );
