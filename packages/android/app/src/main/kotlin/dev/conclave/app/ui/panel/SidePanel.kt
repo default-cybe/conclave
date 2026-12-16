@@ -34,7 +34,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import dev.conclave.client.logic.GroupTarget
+import dev.conclave.client.logic.CanvasFile
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
+import dev.conclave.client.model.Session
+import dev.conclave.client.model.SessionPatch
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Schedule
@@ -60,7 +67,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +121,10 @@ import dev.conclave.client.meetings
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Meeting
 import dev.conclave.client.update.UpdatePrompt
+import dev.conclave.app.data.HubRepository
+import dev.conclave.client.ConclaveClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -155,6 +165,18 @@ fun SidePanel(
     onCanvas: () -> Unit = {},
     inGoals: Boolean = false,
     onGoals: () -> Unit = {},
+    onMoreModes: () -> Unit = {},
+    onNewAt: (StartMode, GroupTarget) -> Unit = { _, _ -> },
+    inAll: Boolean = false,
+    onAll: () -> Unit = {},
+    onUsage: () -> Unit = {},
+    onDevices: () -> Unit = {},
+    onLogs: () -> Unit = {},
+    /** A Canvas file from the panel's list in Canvas; [canvasOn] marks the open one. */
+    onCanvasFile: (CanvasFile) -> Unit = {},
+    canvasOn: (CanvasFile) -> Boolean = { false },
+    /** A tablet: folds the panel to its strip (web FoldButton). */
+    onFold: (() -> Unit)? = null,
     onOpenSharedProject: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
@@ -192,11 +214,18 @@ fun SidePanel(
     LaunchedEffect(mode, hasHome) {
         if (mode == StartMode.ASSISTANT && !hasHome) runCatching { hub.api { it.assistantHome() } }.getOrNull()?.let { hub.putSession(it) }
     }
-    var delegatedFolded by rememberSaveable { mutableStateOf(false) }
+    // folded groups as "mode:key" (Delegated work: "delegated", one for every mode), as the web and iPad
+    // kept on this phone (SettingsStore), as the web keeps them
+    val folded = settings?.panelFolded ?: emptySet()
+    fun fold(k: String) {
+        scope.launch { container.settings.setPanelFolded(if (k in folded) folded - k else folded + k) }
+    }
+    // long press on a conversation: its menu (Move to main list, Rename, Pin, Archive, Delete)
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
     // Share on a project group (web ShareProjectButton): the owner's, as shared projects are
     val sharedProjects by hub.sharedProjects.collectAsStateWithLifecycle()
     var sharing by remember { mutableStateOf<Pair<String, String>?>(null) }
-    // long press on a conversation: Delete, after a confirm
     var deleting by remember { mutableStateOf<Recent?>(null) }
     val context = LocalContext.current
 
@@ -230,17 +259,25 @@ fun SidePanel(
                     })
                 }
             }
-            // Canvas is a page here, not a StartMode: sharing into the app offers only the modes that start a conversation.
-            // Turned off in Settings (web, Appearance, Modes): no row, unless Canvas is the page open
-            if (Start.modeOn(me?.preferences, "canvas") || inCanvas) {
-                PanelRow("Canvas", selected = inCanvas, strong = true, onClick = onCanvas, leading = {
-                    Icon(Icons.Outlined.AccountTree, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-                })
+            // Canvas is in the switch but is a page, not a StartMode: sharing into the app offers only the modes that start a conversation.
+            // Security and Canvas turned off in Settings (Modes) leave the switch, unless in use; More modes opens Settings
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // a tablet's panel (it has the fold button) shows the icon row, as the web sidebar; a phone's the picker
+                val tablet = onFold != null
+                ModeSwitch(mode, onChange = onMode, modifier = (if (tablet) Modifier else Modifier.weight(1f)).padding(start = 4.dp, top = 12.dp), canvas = inCanvas, onCanvas = onCanvas, onMore = onMoreModes, compact = tablet)
+                if (onFold != null) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onFold, modifier = Modifier.padding(top = 12.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Fold the side panel", tint = c.fg2)
+                    }
+                }
             }
-            ModeSwitch(mode, onChange = onMode, modifier = Modifier.padding(start = 4.dp, top = 12.dp))
         }
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+        // Canvas lists its programs and workflows instead of conversations (web SideFiles)
+        if (inCanvas) {
+            CanvasPanelList(onCanvasFile, canvasOn, onAll = onCanvas, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
             // hidden in Assistant, as on the iPad
             if (mode != StartMode.ASSISTANT) {
                 item(key = "group-by") {
@@ -269,31 +306,24 @@ fun SidePanel(
                 }
             }
             groups.forEach { g ->
+                val foldKey = "${mode.wire}:${g.key}"
+                val shut = foldKey in folded
                 item(key = "h:" + g.key) {
+                    val t = g.target
                     val pid = g.key.removePrefix("p:").takeIf { g.key.startsWith("p:") && me?.isOwner == true }
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = GroupHeadTop - if (pid != null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            g.title,
-                            style = GroupHeadStyle,
-                            color = c.fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp, bottom = 4.dp).semantics { heading() },
-                        )
-                        if (pid != null) {
-                            val shared = SharedProjectWords.sharedFrom(pid, sharedProjects) != null
-                            TextButton(onClick = { sharing = pid to g.title }, modifier = Modifier.semantics { contentDescription = if (shared) "${g.title} is shared with friends" else "Share ${g.title} with friends" }) {
-                                Text(if (shared) "Shared" else "Share", style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3)
-                            }
+                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, onPlus = t?.let { { onNewAt(mode, it) } }, trailing = pid?.let { p -> {
+                        val shared = SharedProjectWords.sharedFrom(p, sharedProjects) != null
+                        TextButton(onClick = { sharing = p to g.title }, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).semantics { contentDescription = if (shared) "${g.title} is shared with friends" else "Share ${g.title} with friends" }) {
+                            Text(if (shared) "Shared" else "Share", style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3)
                         }
-                    }
+                    } })
                 }
-                items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
+                if (!shut) items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
                     PanelRow(
                         r.title,
                         selected = r.id == currentId,
                         onClick = { onOpen(r.id, r.chat) },
-                        onLongClick = { deleting = r },
+                        onLongClick = { menuFor = r.id },
                         unread = r.unread,
                         trailing = {
                             // an imported chat's source and original date (Imported.kt)
@@ -305,13 +335,13 @@ fun SidePanel(
                 }
             }
             if (delegated.isNotEmpty()) {
-                val shown = !delegatedFolded
+                val shown = "delegated" !in folded
                 item(key = "h:delegated") {
-                    DelegatedHeading(open = shown, onToggle = { delegatedFolded = !delegatedFolded })
+                    GroupHeading(Delegated.WORDS, open = shown, onToggle = { fold("delegated") })
                 }
                 if (shown) {
                     items(delegated, key = { "d:" + it.id }) { r ->
-                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = { onOpen(r.id, false) })
+                        DelegatedPanelRow(r, selected = r.id == currentId, onClick = { onOpen(r.id, false) }, onLongClick = { menuFor = r.id })
                     }
                 }
             }
@@ -354,11 +384,41 @@ fun SidePanel(
                     )
                 }
             }
+            // every conversation, with its own Group by, Sort by and Pinned only (web Sidebar.tsx)
+            item(key = "all") {
+                Text(
+                    "All conversations",
+                    style = ConclaveType.body,
+                    color = if (inAll) c.fg else c.fg3,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (inAll) c.surface2 else Color.Transparent).clickable(onClick = onAll).padding(horizontal = 12.dp, vertical = 14.dp),
+                )
+            }
             item(key = "foot") { Spacer(Modifier.size(12.dp)) }
         }
 
         HorizontalDivider(thickness = 1.dp, color = c.rule)
-        AccountRow(selected = inSettings, onClick = onSettings)
+        Box {
+            var accountMenu by remember { mutableStateOf(false) }
+            AccountRow(selected = inSettings, onClick = { accountMenu = true })
+            AccountMenu(accountMenu, onDismiss = { accountMenu = false }, onSettings = onSettings, onUsage = onUsage, onDevices = onDevices, onLogs = onLogs)
+        }
+    }
+    menuFor?.let { id ->
+        sessions.firstOrNull { it.id == id }?.let { s ->
+            RowMenu(
+                s,
+                scope,
+                onDismiss = { menuFor = null },
+                onRename = { renaming = s.id },
+                onDelete = { deleting = Recent(s.id, Panel.title(s), s.isChat, RecentDot.NONE) },
+                onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() },
+            )
+        }
+    }
+    renaming?.let { id ->
+        sessions.firstOrNull { it.id == id }?.let { s ->
+            RenameDialog(s, scope, onDone = { renaming = null }, onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() })
+        }
     }
     deleting?.let { r ->
         val what = if (r.chat) "chat" else "session"
@@ -391,9 +451,28 @@ private val GroupHeadStyle = ConclaveType.meta.copy(fontSize = 14.sp, fontWeight
 /** Space above a group heading, so it starts a section. */
 private val GroupHeadTop = 20.dp
 
-/** "Delegated work" and its chevron: a tap folds the group (Search opens it while it looks). */
+/**
+ * A group's heading and its chevron: a tap folds the group (web Sidebar.tsx
+ * GroupHeading). A project or folder group in Code and Security has "+"
+ * ([onPlus]), a new session where its newest one works.
+ */
 @Composable
-private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
+private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onPlus: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    val c = Conclave.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { FoldRow(title, open, onToggle) }
+        // an owner's project group: Share or Shared (web ShareProjectButton)
+        trailing?.invoke()
+        if (onPlus != null) {
+            IconButton(onClick = onPlus, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).size(40.dp)) {
+                Icon(Icons.Outlined.Add, contentDescription = "New session in $title", tint = c.fg3, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldRow(title: String, open: Boolean, onToggle: () -> Unit) {
     val c = Conclave.colors
     Row(
         Modifier
@@ -409,7 +488,7 @@ private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(Delegated.WORDS, style = GroupHeadStyle, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+        Text(title, style = GroupHeadStyle, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp).rotate(if (open) 0f else -90f))
     }
@@ -422,7 +501,7 @@ private fun DelegatedHeading(open: Boolean, onToggle: () -> Unit) {
  * one on a fill.
  */
 @Composable
-private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () -> Unit) {
+private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = Conclave.colors
     Column(
         Modifier
@@ -430,7 +509,7 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Actions")
             .semantics { this.selected = selected }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.Center,
@@ -450,6 +529,80 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * A conversation's menu on a long press (web Sidebar.tsx useRowActions):
+ * delegated work offers Move to main list first and no Pin; then Rename,
+ * Pin or Unpin, Archive, and Delete after a confirm. [scope] is the panel's:
+ * the change goes on after the menu closes.
+ */
+@Composable
+private fun RowMenu(s: Session, scope: CoroutineScope, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    val c = Conclave.colors
+    val delegated = Delegated.isDelegated(s)
+    fun patch(p: SessionPatch) = scope.change(hub, onError) { it.updateSession(s.id, p) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.bgRaise) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(Panel.title(s), style = ConclaveType.title, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() })
+            if (delegated) MenuChoice(Delegated.MOVE, false) {
+                onDismiss()
+                scope.change(hub, onError) { it.moveToMainList(s.id) }
+            }
+            MenuChoice("Rename", false) {
+                onDismiss()
+                onRename()
+            }
+            if (!delegated) MenuChoice(if (s.pinned) "Unpin" else "Pin", false) {
+                onDismiss()
+                patch(SessionPatch(pinned = !s.pinned))
+            }
+            MenuChoice("Archive", false) {
+                onDismiss()
+                patch(SessionPatch(archived = true))
+            }
+            HorizontalDivider(thickness = 1.dp, color = c.rule)
+            DropdownMenuItem(text = { Text("Delete", color = c.fault) }, onClick = {
+                onDismiss()
+                onDelete()
+            })
+        }
+    }
+}
+
+/**
+ * A row's change on the hub, launched in the panel's scope so closing the
+ * menu or dialog does not cancel it; cancellation is not an error.
+ */
+private fun CoroutineScope.change(hub: HubRepository, onError: (Throwable) -> Unit, call: suspend (ConclaveClient) -> Session) = launch {
+    try {
+        hub.putSession(hub.api(call))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+    }
+}
+
+/** Rename: the title in a field, saved on the hub when it changed; [scope] is the panel's. */
+@Composable
+private fun RenameDialog(s: Session, scope: CoroutineScope, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+    val hub = LocalAppContainer.current.hub
+    var text by remember(s.id) { mutableStateOf(s.title) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Rename") },
+        text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = {
+                val t = text.trim()
+                if (t != s.title) scope.change(hub, onError) { it.updateSession(s.id, SessionPatch(title = t)) }
+                onDone()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
+    )
 }
 
 /** A chat someone else owns: its title, then "Maya's chat, Participant" (web SharedChatsGroup). 56dp to touch. */
@@ -589,6 +742,17 @@ private fun MenuChoice(label: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun MeetingsRow(open: Boolean, selected: Boolean, onClick: () -> Unit) {
     val c = Conclave.colors
+    val meta = rememberMeetingMeta(open)
+    PanelRow("Meetings", selected = selected, onClick = onClick, strong = true, leading = {
+        Icon(Icons.Outlined.Event, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
+    }, trailing = if (meta == null) null else {
+        { Text(meta, style = ConclaveType.metaNum, color = if (meta == "Live") c.fault else c.fg3, maxLines = 1) }
+    })
+}
+
+/** Meetings' hint while [open]: "Live" while one listens, else the countdown to the next within a day (Meetings.panelMeta). */
+@Composable
+internal fun rememberMeetingMeta(open: Boolean): String? {
     val hub = LocalAppContainer.current.hub
     var list by remember { mutableStateOf<List<Meeting>>(emptyList()) }
     LaunchedEffect(open) {
@@ -599,12 +763,7 @@ private fun MeetingsRow(open: Boolean, selected: Boolean, onClick: () -> Unit) {
         }
     }
     val now by rememberNow(60_000)
-    val meta = remember(list, now) { Meetings.panelMeta(list, now) }
-    PanelRow("Meetings", selected = selected, onClick = onClick, strong = true, leading = {
-        Icon(Icons.Outlined.Event, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
-    }, trailing = if (meta == null) null else {
-        { Text(meta, style = ConclaveType.metaNum, color = if (meta == "Live") c.fault else c.fg3, maxLines = 1) }
-    })
+    return remember(list, now) { Meetings.panelMeta(list, now) }
 }
 
 /** One row of the panel: 48dp to touch, the open conversation on a quiet fill. */
@@ -626,7 +785,7 @@ private fun PanelRow(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Delete" })
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClick?.let { "Actions" })
             .semantics { this.selected = selected }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -677,7 +836,7 @@ fun Dot(dot: RecentDot, modifier: Modifier = Modifier) {
 /**
  * The account row at the foot: the avatar with the owner's first letter, the
  * name, and the hub with its state ("homelab · online"). A tap opens
- * Settings. A small dot on the avatar when the app's update waits and was
+ * the account menu (AccountMenu). A small dot on the avatar when the app's update waits and was
  * not skipped (client UpdatePrompt).
  */
 @Composable
@@ -704,7 +863,7 @@ private fun AccountRow(selected: Boolean, onClick: () -> Unit) {
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) c.surface2 else Color.Transparent)
-            .clickable(onClickLabel = "Settings", onClick = onClick)
+            .clickable(onClickLabel = "Account", onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

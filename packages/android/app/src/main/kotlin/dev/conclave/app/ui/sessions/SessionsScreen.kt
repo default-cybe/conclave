@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +68,7 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Lists
 import dev.conclave.client.logic.Panel
+import dev.conclave.client.logic.SortBy
 import dev.conclave.client.logic.Unread
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
@@ -80,14 +82,16 @@ import dev.conclave.client.model.SessionStatus
  */
 @Composable
 fun SessionsScreen(
-    chats: Boolean,
+    /** Null: All conversations, chats and sessions together, with List options. */
+    chats: Boolean?,
     archived: Boolean,
     onOpen: (String) -> Unit,
     onOpenArchive: () -> Unit,
     onBack: (() -> Unit)?,
 ) {
-    val hub = LocalAppContainer.current.hub
-    val vm: SessionsViewModel = viewModel(key = "list:$chats:$archived") { SessionsViewModel(hub, chats, archived) }
+    val container = LocalAppContainer.current
+    val hub = container.hub
+    val vm: SessionsViewModel = viewModel(key = "list:$chats:$archived") { SessionsViewModel(hub, chats, archived, container.settings) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
@@ -97,20 +101,53 @@ fun SessionsScreen(
     var renaming by remember { mutableStateOf<Session?>(null) }
     var deleting by remember { mutableStateOf<Session?>(null) }
     val c = Conclave.colors
+    val view by vm.view.collectAsStateWithLifecycle()
+    var options by remember { mutableStateOf(false) }
     val title = when {
-        archived -> "Archived"
-        chats -> "Chats"
+        archived || (chats == null && view.archived) -> "Archived"
+        chats == null -> "All conversations"
+        chats == true -> "Chats"
         else -> "Code"
     }
 
     Scaffold(
-        topBar = { TopBar(title, onBack = onBack) },
+        topBar = {
+            TopBar(title, onBack = onBack, actions = {
+                if (chats == null) {
+                    Box {
+                        // an icon, so the bar's title keeps its room (a word here pushed it out)
+                        IconButton(onClick = { options = true }) { Icon(Icons.Outlined.SwapVert, contentDescription = "List options", tint = c.fg2) }
+                        DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                            GroupLabel("Group by")
+                            Lists.AllGroup.entries.forEach { g ->
+                                DropdownMenuItem(text = { Text(g.label) }, trailingIcon = { if (g == view.group) Text("✓") }, onClick = { vm.setView(view.copy(group = g)); options = false })
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = c.rule)
+                            GroupLabel("Sort by")
+                            SortBy.entries.forEach { s ->
+                                DropdownMenuItem(text = { Text(s.label) }, trailingIcon = { if (s == view.sort) Text("✓") }, onClick = { vm.setView(view.copy(sort = s)); options = false })
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = c.rule)
+                            DropdownMenuItem(text = { Text("Pinned only") }, trailingIcon = { if (view.pinnedOnly) Text("✓") }, onClick = { vm.setView(view.copy(pinnedOnly = !view.pinnedOnly)); options = false })
+                            DropdownMenuItem(text = { Text("Archived") }, trailingIcon = { if (view.archived) Text("✓") }, onClick = { vm.setView(view.copy(archived = !view.archived)); options = false })
+                        }
+                    }
+                }
+            })
+        },
         snackbarHost = { ToastHost(snackbar) },
         containerColor = c.bg,
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             OfflineBanner(connection)
-            SearchField(query, onChange = { vm.query.value = it }, placeholder = if (chats) "Search chats" else "Search sessions")
+            SearchField(query, onChange = { vm.query.value = it }, placeholder = when (chats) { null -> "Search conversations"; true -> "Search chats"; false -> "Search sessions" })
+            // not the default view: say so, with the way back (web SessionList.tsx viewNote)
+            if (chats == null) Lists.viewNote(view.group, view.sort, view.pinnedOnly, view.archived)?.let { note ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(note, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.setView(SessionsViewModel.AllView()) }) { Text("Reset") }
+                }
+            }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     if (ui.total == 0 && ui.messageHits.isEmpty()) {
@@ -118,8 +155,9 @@ fun SessionsScreen(
                             Text(
                                 when {
                                     query.isNotBlank() -> "Nothing matches."
-                                    archived -> "Nothing archived."
-                                    chats -> "No chats yet. Ask anything on Home to start one."
+                                    archived || (chats == null && view.archived) -> "Nothing archived."
+                                    chats == null -> "Nothing here yet. Ask anything on Home to start."
+                                    chats == true -> "No chats yet. Ask anything on Home to start one."
                                     else -> "No sessions yet. On Home, switch to Code and describe a task."
                                 },
                                 style = ConclaveType.body,
@@ -148,13 +186,17 @@ fun SessionsScreen(
                         item(key = "hits") { GroupLabel("In messages") }
                         items(ui.messageHits.distinctBy { it.sessionId + "/" + it.messageId }, key = { "hit:" + it.sessionId + "/" + it.messageId }) { hit ->
                             Column(Modifier.fillMaxWidth().clickable { onOpen(hit.sessionId) }.heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                Text(hit.title.ifBlank { if (chats) "New chat" else "New session" }, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(hit.title.ifBlank { if (chats == true) "New chat" else "New session" }, style = ConclaveType.body.copy(fontSize = 16.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(hit.snippet, style = ConclaveType.meta, color = c.fg3, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    if (!archived && query.isBlank()) {
+                    if (!archived && query.isBlank() && chats != null) {
                         item(key = "archived") { ArchivedRow(onOpenArchive) }
+                    }
+                    // web SessionList.tsx "Show archived": turns the list's Archived option on
+                    if (chats == null && !view.archived && query.isBlank()) {
+                        item(key = "archived") { ArchivedRow { vm.setView(view.copy(archived = true)) } }
                     }
                     item(key = "foot") { Spacer(Modifier.size(24.dp)) }
                 }

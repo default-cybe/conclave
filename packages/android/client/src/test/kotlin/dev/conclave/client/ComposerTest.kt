@@ -266,6 +266,8 @@ class ComposerTest {
     fun aCustomAgentIsPickedUnderPlusOnly() {
         assertEquals(listOf("researcher"), Start.customAgents(agents).map { it.name })
         assertEquals(listOf("explore", "researcher"), Start.customAgents(agents, picked = "explore").map { it.name })
+        // a hunt runs the security agent: no agent to pick, even one picked for Code
+        assertEquals(emptyList(), Start.customAgents(agents, picked = "researcher", hunt = true).map { it.name })
         val custom = Start.code(Start.CodeInput(agent = "researcher", agents = agents, devices = listOf(mac)))
         assertEquals("researcher", custom.agent)
         assertEquals("openai/gpt-5.5", custom.model)
