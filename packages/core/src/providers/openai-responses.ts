@@ -305,7 +305,7 @@ export class OpenAIResponsesProvider extends BaseProvider {
     if (req.maxTokens) body.max_output_tokens = req.maxTokens;
     if (req.temperature !== undefined && !info.thinking) body.temperature = req.temperature;
     if (wantsThinking(req.thinking) && info.thinking) body.reasoning = { effort: effortOf(req.thinking), summary: 'auto' };
-    if (req.cacheKey && this.official) body.prompt_cache_key = req.cacheKey;
+    if (req.cacheKey && (this.official || this.opts.config.promptCacheKey)) body.prompt_cache_key = req.cacheKey;
     if (req.responseSchema) body.text = { format: { type: 'json_schema', name: 'response', schema: req.responseSchema, strict: false } };
     if (req.accessPrograms) body.access_programs = { cyber: req.accessPrograms.cyber };
     return body;

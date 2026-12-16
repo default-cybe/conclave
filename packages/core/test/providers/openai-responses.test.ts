@@ -108,6 +108,12 @@ describe('OpenAIResponsesProvider', () => {
     expect(req.body.tools[0]).toMatchObject({ type: 'function', name: 'Read', strict: false });
   });
 
+  test('prompt_cache_key off api.openai.com when config.promptCacheKey is set (CLIProxyAPI to the Codex backend)', () => {
+    const cpa = new OpenAIResponsesProvider({ id: 'cliproxy', config: { type: 'openai', baseUrl: `${server.url}/v1`, responsesApi: true, promptCacheKey: true }, apiKey: 'sk-x' });
+    expect((cpa.buildBody(ask('go', { cacheKey: 'conclave-ses_1' })) as any).prompt_cache_key).toBe('conclave-ses_1');
+    expect((cpa.buildBody(ask('go')) as any).prompt_cache_key).toBeUndefined();
+  });
+
   test('replays encrypted reasoning only for the same model', () => {
     const history = (model: string): ChatRequest =>
       ask('next', {

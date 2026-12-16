@@ -77,6 +77,14 @@ export interface ProviderConfig {
    * X-Session-ID to keep one conversation on one account).
    */
   sessionHeader?: string;
+  /**
+   * For type "openai" off api.openai.com: send prompt_cache_key anyway on
+   * the Responses route (GPT). CLIProxyAPI forwards it to the Codex backend,
+   * which routes its prompt cache by it. Chat Completions never gets it, since
+   * that route reaches other vendors. Off by default: other compatible
+   * servers may reject it.
+   */
+  promptCacheKey?: boolean;
   /** Request timeout in ms. */
   timeoutMs?: number;
 }
