@@ -116,7 +116,7 @@ export function NextSidebar() {
           <SideSessions mode={listMode} next={nextList} />
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 px-2 pt-1 pb-2 pb-safe">
+      <div className="nx-side-foot flex shrink-0 items-center gap-0.5 px-2 pt-1 pb-2 pb-safe">
         <AccountRow className="min-w-0 flex-1" />
         <ThemeToggle />
         <DevicesButton />

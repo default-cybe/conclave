@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { ARTBOARDS, desaturate, drawScene, homeKind, paintFor, sceneSvg, type SceneKind } from '../src/features/next/art/scene';
+import { ARTBOARDS, desaturate, drawScene, homeKind, mix, paintFor, sceneSvg, type SceneKind } from '../src/features/next/art/scene';
 import { boatSvg, sailFor } from '../src/features/next/art/boats';
 import { NEXT_PALETTES } from '@conclave/core/client/people';
 
@@ -43,8 +43,11 @@ describe('scene', () => {
   test('looks: magenta paints riso by day, black is a grey night, dark palettes take their accent', () => {
     expect(paintFor('magenta', false).look).toBe('riso');
     expect(paintFor('magenta', true).look).toBe('night');
-    expect(paintFor('black', false).look).toBe('night');
-    expect(paintFor('black', false).paint.sky[0]).toBe(desaturate('#151c3b', 0.3));
+    expect(paintFor('black', true).look).toBe('night');
+    expect(paintFor('black', true).paint.sky[0]).toBe(desaturate(mix('#151c3b', '#000000', 0.25), 0.9));
+    // light Classic Black: a grey day, so the dark greeting ink stays readable
+    expect(paintFor('black', false).look).toBe('dusk');
+    expect(paintFor('black', false).paint.sky[0]).toBe(desaturate('#c9dfe2', 0.9));
     expect(paintFor('orbit', true).paint.sky[0]).not.toBe(paintFor('dusk', true).paint.sky[0]);
     expect(paintFor('orbit', false).look).toBe('dusk');
   });

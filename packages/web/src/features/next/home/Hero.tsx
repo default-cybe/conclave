@@ -18,11 +18,11 @@ import { sceneSrc, type SceneKind, type SceneLook } from './scene';
 /** The artboard for a width (§1.3): wide >1400, home 1120-1400, tablet 561-1119, phone ≤560. */
 export const artboardFor = (w: number): SceneKind => (w > 1400 ? 'wide' : w >= 1120 ? 'home' : w > 560 ? 'tablet' : 'phone');
 
-/** The scene's look: night in dark, the magenta riso in Purple Magenta's light, dusk otherwise. */
+/** The palette and scheme the scene paints from (art/scene paintFor picks the picture). */
 export function useSceneLook(): SceneLook {
   const dark = useUi((s) => s.resolved === 'dark');
-  const theme = useUi((s) => s.next.theme as string);
-  return dark ? 'night' : theme === 'magenta' ? 'riso' : 'dusk';
+  const theme = useUi((s) => s.next.theme);
+  return useMemo(() => ({ theme, dark }), [theme, dark]);
 }
 
 /** The devices with their states, from the store; the boats and the line read this one list. */

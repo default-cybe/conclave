@@ -73,7 +73,9 @@ export function drawScene(P: Paint, o: Opts, seed = 11): string {
     for (let i = 0; i < n; i++) d += `q52 ${f(-9 - r() * 12)} 105 ${f(r() * 5)}t105 ${f(-r() * 5)}`;
     out.push(`<path d="${d}V${h}H0z" fill="${P.sky[k]}"/>`);
   }
-  if (P.stars) for (let i = 0; i < w / 16; i++) out.push(`<circle cx="${f(r() * w)}" cy="${f(r() * H * 0.6)}" r="${f(0.6 + r() * 1.2)}" fill="#fff" opacity="${f(0.4 + r() * 0.6)}"/>`);
+  // env: the greeting sits in the left sky, so stars start right of it
+  const sx0 = env ? 0.46 : 0;
+  if (P.stars) for (let i = 0; i < w / 16; i++) out.push(`<circle cx="${f((sx0 + r() * (1 - sx0)) * w)}" cy="${f(r() * H * 0.6)}" r="${f(0.6 + r() * 1.2)}" fill="#fff" opacity="${f(0.4 + r() * 0.6)}"/>`);
   for (let i = 0; i < w / 58; i++) {
     const y = H * (cl + r() * (0.8 - cl));
     out.push(sliv(r() * w * 1.05 - 60, y, 70 + r() * 210, 3 + r() * 9, P.cloud[y < H * 0.45 ? 0 : r() < 0.55 ? 1 : 2]));
@@ -233,7 +235,11 @@ const NIGHT_TINT: Partial<Record<NextPalette, string>> = { orbit: '#A6CAFF', bin
 
 /** Which picture a palette paints (DESIGN §6.2 look map). */
 export function paintFor(theme: NextPalette, dark: boolean): { look: SceneLook; paint: Paint } {
-  if (theme === 'black') return { look: 'night', paint: mapPaint(LOOKS.night, (c) => desaturate(c, 0.3)) };
+  // Classic Black: the night scene in graphite, nearly no hue left (Classic's black, not indigo)
+  if (theme === 'black')
+    return dark
+      ? { look: 'night', paint: mapPaint(LOOKS.night, (c) => desaturate(mix(c, '#000000', 0.25), 0.9)) }
+      : { look: 'dusk', paint: mapPaint(LOOKS.dusk, (c) => desaturate(c, 0.9)) };
   if (!dark) return theme === 'magenta' ? { look: 'riso', paint: LOOKS.riso } : { look: 'dusk', paint: LOOKS.dusk };
   const tint = NIGHT_TINT[theme];
   if (!tint) return { look: 'night', paint: LOOKS.night };
