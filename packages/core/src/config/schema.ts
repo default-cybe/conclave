@@ -77,6 +77,12 @@ export interface ProviderConfig {
    * X-Session-ID to keep one conversation on one account).
    */
   sessionHeader?: string;
+  /**
+   * For type "openai" off api.openai.com: send prompt_cache_key anyway.
+   * CLIProxyAPI forwards it to the Codex backend, which routes its prompt
+   * cache by it. Off by default: other compatible servers may reject it.
+   */
+  promptCacheKey?: boolean;
   /** Request timeout in ms. */
   timeoutMs?: number;
 }
