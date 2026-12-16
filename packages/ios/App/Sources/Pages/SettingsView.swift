@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage("reduceMotion") private var legacyReduce = false
     @AppStorage(ToolPictures.settingKey) private var toolPictures = true
     @AppStorage(Speed.settingKey) private var showSpeed = true
+    @AppStorage(Diagrams.settingKey) private var diagrams = true
     @AppStorage("textSize") private var textSize = "default"
     @AppStorage("density") private var density = "comfortable"
     @AppStorage("logos") private var logos = "brand"
@@ -120,6 +121,10 @@ struct SettingsView: View {
                     Toggle("Show generation speed", isOn: $showSpeed).labelsHidden().tint(Tone.signal)
                         .accessibilityIdentifier("setting-speed")
                 }
+                CardRow(label: "Draw diagrams in chat", detail: "Mermaid diagrams and SVG pictures in a reply draw as pictures. Off shows their code.") {
+                    Toggle("Draw diagrams in chat", isOn: $diagrams).labelsHidden().tint(Tone.signal)
+                        .accessibilityIdentifier("setting-diagrams")
+                }
                 AppearanceRows(textSize: $textSize, density: $density, logos: $logos)
             }
             CardSection(title: "Every device") { nameRow }
@@ -159,6 +164,7 @@ struct SettingsView: View {
                 if me?.isMember == false {
                     link("Hub updates", "The newest release, Update now, and automatic updates", .updates)
                     link("Backup and restore", "The hub's settings, memory and sessions as one file", .backup)
+                    link("Logs", "The hub's log files, errors, debug lines and Download logs", .logs)
                 }
                 CardRow(label: "Updates", detail: "SideStore updates the app from the Conclave source.") {
                     Link("Check for updates", destination: Self.releaseURL).font(.sans(13, .medium)).foregroundStyle(Tone.signal)

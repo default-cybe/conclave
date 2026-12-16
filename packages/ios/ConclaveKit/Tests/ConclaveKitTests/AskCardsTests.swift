@@ -39,6 +39,33 @@ struct AskCardsTests {
         #expect(AskCards.ready(question, picked: [0: ["Monday"], 1: ["Code"]], other: [:]))
     }
 
+    @Test func editAndWriteNameTheirFileAboveThePreview() {
+        var a = ApprovalRequest(id: "a1", sessionId: "s1")
+        a.tool = "Write"
+        a.input = ["file_path": "/etc/hosts", "content": "127.0.0.1 x"]
+        // the box shows only the content, so the path must show on its own
+        #expect(AskCards.body(a) == "127.0.0.1 x")
+        #expect(AskCards.target(a) == "/etc/hosts")
+        a.tool = "Edit"
+        a.input = ["path": "src/a.ts", "old_string": "a", "new_string": "b"]
+        #expect(AskCards.target(a) == "src/a.ts")
+        a.tool = "Bash"
+        a.input = ["command": "ls", "path": "/tmp"]
+        #expect(AskCards.target(a) == nil)
+    }
+
+    @Test func aSentQuestionTakesNoSecondAnswer() {
+        var s = QuestionSteps()
+        #expect(s.commit("Which day?", "Monday", total: 2) == nil)
+        #expect(s.step == 1)
+        #expect(s.commit("Which parts?", "Docs", total: 2) == ["Which day?": "Monday", "Which parts?": "Docs"])
+        // a second tap on another option while sent sends nothing
+        #expect(s.commit("Which parts?", "Code", total: 2) == nil)
+        #expect(s.answers["Which parts?"] == "Docs")
+        s.reopen()
+        #expect(s.commit("Which parts?", "Code", total: 2)?["Which parts?"] == "Code")
+    }
+
     @Test func answersByQuestionTextOtherFirstLabelsInListOrder() {
         let a = AskCards.answers(question, picked: [0: ["Friday"], 1: ["Code", "Docs"]], other: [:])
         #expect(a == ["Which day?": "Friday", "Which parts?": "Docs, Code"])

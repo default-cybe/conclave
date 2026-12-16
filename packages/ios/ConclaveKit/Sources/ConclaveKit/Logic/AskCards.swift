@@ -19,11 +19,49 @@ public enum AskCards {
     public static func answers(_ q: QuestionRequest, picked: [Int: Set<String>], other: [Int: String]) -> [String: String] {
         var out: [String: String] = [:]
         for (i, question) in q.questions.enumerated() {
-            let typed = (other[i] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let chosen = picked[i] ?? []
-            out[question.question] = typed.isEmpty ? question.options.map(\.label).filter(chosen.contains).joined(separator: ", ") : typed
+            out[question.question] = answer(question, picked: picked[i] ?? [], other: other[i] ?? "") ?? ""
         }
         return out
+    }
+
+    /// One question's answer: the Other answer when typed, else the picks in option order; nil with neither.
+    public static func answer(_ q: Question, picked: Set<String>, other: String) -> String? {
+        let typed = other.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        let s = q.options.map(\.label).filter(picked.contains).joined(separator: ", ")
+        return s.isEmpty ? nil : s
+    }
+
+    /// "1 of 2" after a question of several, stepped one at a time (web QuestionCard); nil for one.
+    public static func stepWords(_ step: Int, of total: Int) -> String? { total > 1 ? "\(step + 1) of \(total)" : nil }
+
+    private static func str(_ a: ApprovalRequest, _ k: String) -> String? { a.input[k]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// The agent's reason, unquoted: the call's description, reason or justification (web ApprovalCard reason).
+    public static func reason(_ a: ApprovalRequest) -> String? { said(a.input) }
+
+    private static func said(_ input: JSONObject) -> String? {
+        ["description", "reason", "justification"].lazy
+            .compactMap { input[$0]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
+
+    /// An Edit's change as a unified diff (web ApprovalCard editDiff), drawn inline; nil for a command
+    /// and for a Write, whose content is the body (`diff` has it for the sheet).
+    public static func editDiff(_ a: ApprovalRequest) -> String? {
+        ["diff", "old_string", "new_string"].contains { str(a, $0) != nil } ? diff(a.input) : nil
+    }
+
+    /// The file an Edit, MultiEdit, Write or NotebookEdit would change, shown above its preview (web
+    /// ApprovalCard "Edit <path>?"): the diff drops its header and a Write shows only the content.
+    public static func target(_ a: ApprovalRequest) -> String? {
+        guard ["Edit", "MultiEdit", "Write", "NotebookEdit"].contains(a.tool) else { return nil }
+        return str(a, "file_path") ?? str(a, "path") ?? str(a, "notebook_path")
+    }
+
+    /// What the sunk box shows: the command, else a Write's content, else the summary (web ApprovalCard body).
+    public static func body(_ a: ApprovalRequest) -> String {
+        str(a, "command") ?? (editDiff(a) == nil ? str(a, "content") : nil) ?? (a.summary.isEmpty ? a.tool : a.summary)
     }
 
     /// A tap on an option: single choice replaces the pick, multiple choice toggles it.
@@ -44,10 +82,7 @@ public enum AskCards {
     /// The agent's reason, in curly quotes: the call's description, reason or justification (web
     /// ApprovalCard). Nil when it only repeats [line].
     public static func reason(_ input: JSONObject, line: String) -> String? {
-        let r = ["description", "reason", "justification"].lazy
-            .compactMap { input[$0]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        guard let r, r != line.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard let r = said(input), r != line.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         return "“\(r)”"
     }
 
@@ -72,21 +107,21 @@ public enum AskCards {
     }
 
     /// "1 of 2" beside a question when one request asks several; nil for one.
-    public static func questionStep(_ step: Int, _ total: Int) -> String? { total > 1 ? "\(step + 1) of \(total)" : nil }
+    public static func questionStep(_ step: Int, _ total: Int) -> String? { stepWords(step, of: total) }
 }
 
 /// A question card's state (Android QuestionFlow, web QuestionCard): the step on screen, the answers
 /// so far, the step's picks and typed words, and whether the answers are on their way. A step's picks
 /// and words clear only when it moves on, so a send that failed keeps them to send again.
 public struct QuestionFlow: Equatable, Sendable {
-    public let total: Int
+    public private(set) var total: Int
     public var step = 0
     public var answers: [String: String] = [:]
     public var picked: [String] = []
     public var reply = ""
     public var sending = false
 
-    public init(total: Int) { self.total = total }
+    public init(total: Int = 0) { self.total = total }
 
     /// A multiple choice tap: picks or unpicks [label].
     public func pick(_ label: String) -> QuestionFlow {
@@ -118,7 +153,25 @@ public struct QuestionFlow: Equatable, Sendable {
         if !ok { f.sending = false }
         return f
     }
+
+    /// Sent and not yet settled (the QuestionSteps name).
+    public var sent: Bool { sending }
+
+    /// `answer` in place, for a card that learns the count late: every answer once the last question
+    /// has one; nil before that and while sent.
+    public mutating func commit(_ question: String, _ value: String, total: Int) -> [String: String]? {
+        self.total = total
+        let (f, all) = answer(question, value)
+        self = f
+        return all
+    }
+
+    /// The answer did not land: ready to send again.
+    public mutating func reopen() { self = settled(ok: false) }
 }
+
+/// The question card's steps under their earlier name: one type, QuestionFlow.
+public typealias QuestionSteps = QuestionFlow
 
 /// An approval card's state (Android ApprovalFlow): the answer tapped, held while it is on its way so
 /// a second tap sends nothing, and whether "Always allow this?" is open. Cancelling it sends nothing.
@@ -158,3 +211,4 @@ public struct ApprovalFlow: Equatable, Sendable {
         return f
     }
 }
+

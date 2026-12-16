@@ -86,6 +86,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "s18" { return (200, watchMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s19" { return (200, reelMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "s8" { return (200, previewMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", id == "sdg" { return (200, diagramMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
@@ -205,6 +206,9 @@ enum MockHub {
             return (200, #"{"current":"0.4.107","available":true,"latest":{"version":"0.4.112","notes":"Canvas programs run from the phone. Location banner. Faster sidebar.","signed":true},"checkedAt":\#(Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000),"checking":false,"install":{"kind":"systemd-user","canUpdate":true,"dir":"~/.conclave/app"},"keyMissing":false,"auto":{"on":true,"window":"night","hours":"03:00 to 05:00"}}"#)
         }
         if path == "/api/auth/password" { return (200, #"{"set":true,"setAt":1}"#) }
+        if path == "/api/logs" || path == "/api/logs/debug" {
+            return (200, #"{"dir":"/var/lib/conclave/logs","files":12,"bytes":4404019,"oldest":"2026-12-03","newest":"2026-12-14","keepDays":28,"maxMB":500,"errorsToday":2,"errorsWeek":9,"warningsToday":5}"#)
+        }
         if path == "/api/map" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
             let u = #""usage":{"inputTokens":184000,"outputTokens":12400,"cacheReadTokens":920000,"cacheWriteTokens":41000,"costUsd":1.84}"#
@@ -379,6 +383,7 @@ enum MockHub {
         }
         if path.hasPrefix("/api/accounts") {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let kaiUsed = ProcessInfo.processInfo.arguments.contains("-nearLimit") ? 92 : 42
             // `-resetFails`: ChatGPT refuses the saved reset
             if path.hasSuffix("/reset"), ProcessInfo.processInfo.arguments.contains("-resetFails") { return (409, #"{"error":"No saved reset left on this plan."}"#) }
             // Check now finds work's sign-in broken; later reads show it
@@ -387,7 +392,7 @@ enum MockHub {
                 return (200, #"{"checked":[{"account":"sub:claude-work","label":"work","ok":false,"detail":"401"}],"skipped":1}"#)
             }
             let workState = checked.withLock { $0 } ? "error" : "limited"
-            let plans = #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":42,"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"\#(workState)","detail":"Weekly limit","resets":{"how":"api","available":2,"credits":[{"id":"cr1","expiresAt":\#(now + 432_000_000)}],"auto":false},"windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#
+            let plans = #"{"management":true,"refreshedAt":\#(now),"accounts":[{"id":"sub:claude-kai","label":"personal","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Max 20x","email":"kai@dymnitguys.com","enabled":true,"state":"ready","prefix":"kai","windows":[{"name":"5h","usedPercent":\#(kaiUsed),"resetsAt":\#(now + 7_800_000)}],"models":[{"id":"claude-haiku-5","name":"Claude Haiku 5","vendor":"anthropic"},{"id":"claude-opus-5-5","name":"Claude Opus 5.5","vendor":"anthropic"},{"id":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)","vendor":"anthropic"}],"starter":{"enabled":true,"start":"07:00","end":"23:00","zone":"America/Los_Angeles","autoModel":"anthropic/claude-haiku-5","state":"scheduled","nextAt":\#(now + 7_800_000),"startedAt":\#(now - 10_200_000)}},{"id":"sub:claude-work","label":"work","vendor":"anthropic","vendorName":"Claude","kind":"subscription","plan":"Pro","enabled":true,"state":"\#(workState)","detail":"Weekly limit","resets":{"how":"api","available":2,"credits":[{"id":"cr1","expiresAt":\#(now + 432_000_000)}],"auto":false},"windows":[{"name":"7d","usedPercent":100,"resetsAt":\#(now + 172_800_000)}]},{"id":"api:anthropic","label":"Anthropic key","vendor":"anthropic","vendorName":"Claude","kind":"api","enabled":false,"state":"paused","windows":[],"budget":{"usd":100,"period":"month","resetDay":1,"resetHour":0,"warnAt":80,"hardStop":true,"spentUsd":12.4}},{"id":"api:zai","label":"Z.ai","vendor":"zai","vendorName":"GLM","kind":"api","plan":"Coding plan","enabled":true,"state":"ready","refusal":true,"windows":[]}],"routes":[{"vendor":"anthropic","vendorName":"Claude","order":["sub:claude-kai","sub:claude-work","api:anthropic"]},{"vendor":"zai","vendorName":"GLM","order":["api:zai"]},{"vendor":"anthropic","vendorName":"Claude","match":"claude-opus-5-5","order":["sub:claude-work","sub:claude-kai"]}]}"#
             if path == "/api/accounts/overview" {
                 return (200, #"{"summary":{"ready":2,"limited":1,"attention":1},"accounts":\#(plans),"cliproxy":{"mode":"builtin","state":"on","version":"6.9.3","updater":{"channel":"off","trusted":false,"candidate":{"tag":"v6.9.4","publishedAt":\#(now - 86_400_000)},"phase":"idle","canRollback":true},"plugins":[]},"providerKeys":[{"provider":"openai","name":"OpenAI","keys":[{"label":"key1","last4":"a1b2","status":"working"}]}],"apiKeys":[{"id":"k9","name":"n8n","prefix":"cgw_8f2a","kind":"owner","createdAt":1,"revoked":false,"network":["tailscale","lan"],"usedRequests":12,"maxRequests":500,"budgetPeriod":"day","usedTokens":40000,"expiresAt":\#(now + 259_200_000)}],"alerts":[{"key":"a1","account":"sub:claude-work","reason":"blocked","title":"work: blocked 2 days by its weekly limit","since":\#(now - 3_600_000)}]}"#)
             }
@@ -498,7 +503,16 @@ enum MockHub {
         if path.hasPrefix("/api/goals/g1") {
             return (200, #"{"goal":{"id":"g1","title":"Land a full-time security role","area":"career","description":"An offer for a security engineer or researcher role, full time, by March. It turns the CyLab work into a job.","nextStep":"Two applications this week","targetDate":"2027-03-01","status":"active","taskIds":[]},"subgoals":[{"id":"g1a","title":"Resume tailored for each posting","area":"career","status":"done","parentId":"g1"},{"id":"g1b","title":"Ten mock interviews","area":"career","status":"active","parentId":"g1"}],"entries":[{"id":"e2","goalId":"g1","date":"2026-11-27","text":"Applied to Cloudflare and Trail of Bits.","source":"owner","createdAt":2},{"id":"e1","goalId":"g1b","date":"2026-11-25","text":"Mock interview 3 of 10 done.","source":"assistant","createdAt":1}],"tasks":[]}"#)
         }
-        if path == "/api/routines/preview" { return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#) }
+        if path == "/api/routines/preview" {
+            // a daily "M H * * *" gets its real next runs, so the editor's "Every day at 06:00" and Next agree
+            let f = (query.first { $0.name == "schedule" }?.value ?? "").split(separator: " ")
+            if f.count == 5, f[2...].allSatisfy({ $0 == "*" }), let m = Int(f[0]), let h = Int(f[1]),
+               let d = Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: h, minute: m), matchingPolicy: .nextTime) {
+                let t = Int64(d.timeIntervalSince1970 * 1000)
+                return (200, #"{"next":[\#(t),\#(t + 86_400_000)]}"#)
+            }
+            return (200, #"{"next":[\#(now + 3_600_000),\#(now + 90_000_000)]}"#)
+        }
         // r1 also keeps a site's listings: the Watches section and a watch page
         if path == "/api/watches" {
             let n = Int64(Date().timeIntervalSince1970 * 1000)
@@ -529,6 +543,7 @@ enum MockHub {
         guard p.count == 5, p[1] == "sessions", p[3] == "files" else { return nil }
         switch p[4] {
         case "t9": return ("application/pdf", Data(pdf.utf8))
+        case "t10": return ("image/svg+xml", Data(svg.utf8))
         case "t8": return ("text/markdown", Data("# Notes\n\nThe iPad keeps the web's column.\n".utf8))
         default: return ("image/png", Data(base64Encoded: png) ?? Data())
         }
@@ -544,10 +559,13 @@ enum MockHub {
         let base = (try? JSONSerialization.jsonObject(with: Data(sessions.utf8))) as? [[String: Any]] ?? []
         let edits = edited.withLock { $0 }
         let idle = ProcessInfo.processInfo.arguments.contains("-repoFailed")
+        let nearLimit = ProcessInfo.processInfo.arguments.contains("-nearLimit")
         return base.map { s in
             var s = s
             // `-repoFailed`: s2 rests, so Fix failing checks shows (it hides while the agent runs)
             if idle, s["id"] as? String == "s2" { s["status"] = "idle" }
+            // `-nearLimit`: s2 runs on the kai plan, whose 5h window is 92% used (plan chip and heads-up show)
+            if nearLimit, s["id"] as? String == "s2" { s["model"] = "cliproxy/kai/claude-opus-5-5" }
             return (s["id"] as? String).flatMap { edits[$0] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? s
         }
     }
@@ -600,6 +618,7 @@ enum MockHub {
          {"id":"s11","title":"Paper section 4 edits","kind":"chat","projectId":"p4","updatedAt":\(ago(260))},
          {"id":"s16","title":"Secure Coding homework 5 write-up","kind":"chat","updatedAt":\(ago(400))},
          {"id":"s17","title":"Proxmox random reboot triage","agent":"coder","cwd":"/root","device":"d3","updatedAt":\(ago(500))},
+         {"id":"sdg","title":"How the hub routes a message","kind":"chat","updatedAt":\(ago(510))},
          {"id":"a1","title":"Assistant","agent":"assistant","device":"local","meta":{"home":true},"updatedAt":\(ago(0.5))},
          {"id":"a2","title":"Plan the week around the FSE deadline","agent":"assistant","device":"local","updatedAt":\(ago(26))},
          {"id":"a3","title":"Evening check-in","agent":"assistant","device":"local","routineId":"r1","updatedAt":\(ago(20))},
@@ -608,7 +627,7 @@ enum MockHub {
          {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
          {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},
          {"id":"ar1","title":"Old router config notes","kind":"chat","archived":true,"updatedAt":\(ago(300))},
-         {"id":"j1","title":"Caddy or nginx in front of the hub","kind":"chat","mode":"jury","modeConfig":{"jury":{"jurors":[{"model":"a"},{"model":"b"},{"model":"c"},{"model":"d"}]}},"meta":{"verdict":"**Use Caddy.** It renews certificates by itself."},"updatedAt":\(ago(28))},
+         {"id":"j1","title":"Caddy or nginx in front of the hub","kind":"chat","mode":"jury","modeConfig":{"jury":{"jurors":["anthropic/claude-opus-5-5","openai/gpt-5.5","gemini/gemini-3-pro","zai/glm-5"],"strategy":"synthesize","anonymize":true}},"meta":{"verdict":"**Use Caddy.** It renews certificates by itself."},"updatedAt":\(ago(28))},
          {"id":"im2","title":"Apartment hunting checklist","kind":"chat","archived":true,"tags":["imported","chatgpt"],"meta":{"import":{"source":"chatgpt","createdAt":\(ago(24 * 420))}},"updatedAt":\(ago(1))}
         ]
         """
@@ -812,6 +831,14 @@ enum MockHub {
         ]
         """##
 
+    /// sdg's transcript: a flowchart and a sequence diagram drawn from mermaid, and a broken one left as code.
+    static let diagramMessages = ##"""
+        [
+         {"id":"dg1","sessionId":"sdg","seq":1,"role":"user","content":[{"type":"text","text":"How does a message get from my phone to the model?"}]},
+         {"id":"dg2","sessionId":"sdg","seq":2,"role":"assistant","content":[{"type":"text","text":"The hub sits in the middle:\n\n```mermaid\nflowchart LR\n  A[Phone] --> B{Hub}\n  B --> C[Model]\n  B --> D[(Memory)]\n```\n\nOne turn, in order:\n\n```mermaid\nsequenceDiagram\n  You->>Hub: ask\n  Hub->>Model: prompt\n  Model-->>Hub: reply\n  Hub-->>You: answer\n```\n\nThis one is cut off:\n\n```mermaid\nflowchart LR\n  A --> \n```"}]}
+        ]
+        """##
+
     /// s4's transcript: a place search, directions with leave-by and the map of the route.
     static let mapsMessages = """
         [
@@ -859,6 +886,9 @@ enum MockHub {
         chat.files = [Attachment(mediaType: "image/png", data: png, name: "sidebar-sketch.png")]
     }
 
+    /// The shared SVG: the iPad's reading column in a sidebar and inspector.
+    private static let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" rx="8" fill="#1d1b26"/><rect x="12" y="12" width="64" height="156" rx="4" fill="#3b3550"/><rect x="88" y="12" width="150" height="156" rx="4" fill="#8b6fd6"/><rect x="250" y="12" width="58" height="156" rx="4" fill="#3b3550"/></svg>"##
+
     // a 16x16 purple PNG
     private static let png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHUlEQVR4nGOs2vSAgRTARJLqUQ2jGkY1jGoYQhoAqpACKZMzvwUAAAAASUVORK5CYII="
 
@@ -879,10 +909,14 @@ enum MockHub {
            {"type":"tool_use","id":"t3","name":"Grep","input":{"pattern":"TranscriptReducer","path":"packages/ios"}},
            {"type":"tool_use","id":"t4","name":"Edit","input":{"file_path":"packages/ios/App/Sources/Chat/ChatView.swift","old_string":"ForEach(blocks) { ToolFold($0) }","new_string":"ForEach(pieces) { piece in\\n    row(piece)\\n}"}},
            {"type":"tool_use","id":"t9","name":"ShareFile","input":{"path":"ipad-plan.pdf"}},
+           {"type":"tool_use","id":"t10","name":"ShareFile","input":{"path":"layout.svg"}},
+           {"type":"tool_use","id":"t11","name":"MemorySave","input":{"content":"The iPad keeps the web's reading column."}},
            {"type":"text","text":"\(answer)"}],"usage":{"inputTokens":18000,"outputTokens":1220,"ttftMs":1400,"streamMs":21400}},
          {"id":"m3","sessionId":"s1","seq":3,"role":"user","content":[{"type":"tool_result","toolUseId":"t1","content":"\(longListing)"},{"type":"tool_result","toolUseId":"t2","content":"620 lines"},{"type":"tool_result","toolUseId":"t3","content":"4 files"},
            {"type":"tool_result","toolUseId":"t4","content":"The file was updated.","meta":{"diff":"@@ -266,4 +266,6 @@ struct MessageView\\n         VStack(alignment: .leading, spacing: 10) {\\n-            ForEach(blocks) { ToolFold($0) }\\n+            ForEach(pieces) { piece in\\n+                row(piece)\\n+            }\\n             if actions.row { turnRow }\\n"}},
-           {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}}]},
+           {"type":"tool_result","toolUseId":"t9","content":"Shared ipad-plan.pdf","meta":{"file":{"toolUseId":"t9","name":"ipad-plan.pdf","title":"iPad plan","mediaType":"application/pdf","size":48210}}},
+           {"type":"tool_result","toolUseId":"t10","content":"Shared layout.svg","meta":{"file":{"toolUseId":"t10","name":"layout.svg","title":"Column layout","mediaType":"image/svg+xml","size":\(svg.utf8.count)}}},
+           {"type":"tool_result","toolUseId":"t11","content":"Saved.","meta":{"memoryId":"mem1"}}]},
          {"id":"m4","sessionId":"s1","seq":4,"role":"user","content":[{"type":"text","text":"Here is the icon colour."},{"type":"image","mediaType":"image/png","data":"\(png)"}]},
          {"id":"m5","sessionId":"s1","seq":5,"role":"assistant","kind":"notice","content":[{"type":"text","text":"Background task finished: check the icon contrast."}],"meta":{"kind":"agent-result","agentResult":{"type":"subagent","id":"s2","label":"check the icon contrast","agent":"coder","state":"completed"}}},
          {"id":"m6","sessionId":"s1","seq":6,"role":"user","content":[{"type":"text","text":"<system-reminder>\\n<subagent_result session=\\"s2\\" agent=\\"coder\\" state=\\"completed\\" description=\\"check the icon contrast\\">\\nThe purple on dark is **7.1:1**, fine for text. On light it is 4.8:1, so keep it for marks only.\\n</subagent_result>\\n</system-reminder>"}]}

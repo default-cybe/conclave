@@ -6,6 +6,7 @@ import dev.conclave.client.model.Project
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
 import dev.conclave.client.model.obj
+import dev.conclave.client.model.repo
 import dev.conclave.client.model.string
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -94,7 +95,10 @@ enum class ShowFilter(val wire: String, val label: String, val emptyWords: Strin
 }
 
 /** One group of the side panel: its title and its conversations, newest first. */
-data class DrawerGroup(val key: String, val title: String, val items: List<Recent>)
+data class DrawerGroup(val key: String, val title: String, val items: List<Recent>, val target: GroupTarget? = null)
+
+/** Where the "+" of a project group starts a new session: its newest session's folder or repository (web sidebar.ts targetOf). */
+data class GroupTarget(val device: String, val cwd: String? = null, val repo: String? = null)
 
 /**
  * A row of Delegated work: the title, who did it and where ("Code on MadX
@@ -150,6 +154,7 @@ object Delegated {
             StartMode.CHAT -> if (Regex("\\bchat$", RegexOption.IGNORE_CASE).containsMatchIn(title)) "from $title" else "from $title chat"
             StartMode.ASSISTANT -> "from $title in Assistant"
             StartMode.CODE -> "from $title in Code"
+            StartMode.SECURITY -> "from $title in Security"
         }
     }
 }
@@ -239,7 +244,12 @@ object Drawer {
             if (needle.isNotEmpty() && !matches(s, needle, if (key.startsWith("p:") || key.startsWith("d:")) title else "")) continue
             out.getOrPut(key) { title to ArrayList() }.second.add(Recent(s.id, Panel.title(s), s.isChat, Panel.dot(s, s.id in waiting), unread = Unread.isUnread(s), pinned = s.pinned))
         }
-        val groups = out.map { (k, v) -> DrawerGroup(k, v.first, v.second) }
+        val byId = list.associateBy { it.id }
+        // the + starts where the newest session is, whatever the order; folders only (Code and Security), by project
+        val groups = out.map { (k, v) ->
+            val target = if (mode?.inFolders == true && by == GroupBy.PROJECT && (k.startsWith("p:") || k.startsWith("f:"))) targetOf(v.second.mapNotNull { byId[it.id] }) else null
+            DrawerGroup(k, v.first, v.second, target)
+        }
         val first = groups.filter { it.key == HOME } + groups.filter { it.key == PINNED }
         val last = setOf(HOME, PINNED, CHATS, NO_PROJECT)
         // imported chats not continued yet: a group of their own, last, by their original date (Imported.kt)
@@ -282,6 +292,14 @@ object Drawer {
             .map { s -> DelegatedRow(s.id, Panel.title(s), Delegated.who(s, byDevice), Delegated.from(s.parentId?.let { byId[it] }), Panel.dot(s, s.id in waiting)) }
             .filter { r -> needle.isEmpty() || listOfNotNull(r.title, r.who, r.from).any { it.lowercase().contains(needle) } }
             .take(limit)
+    }
+
+    /** The + of a project group: its newest session's repository, else its folder; none without a folder. */
+    fun targetOf(items: List<Session>): GroupTarget? {
+        val s = items.maxByOrNull { it.updatedAt } ?: return null
+        s.repo?.repo?.let { return GroupTarget(s.device, repo = it) }
+        if (s.cwd.isBlank() || s.cwd == "~") return null
+        return GroupTarget(s.device, cwd = s.cwd)
     }
 
     /** Search: the title, and for a session its agent, its folder and its group (a project or device name). */

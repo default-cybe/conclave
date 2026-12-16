@@ -33,6 +33,7 @@ struct RoutinesView: View {
                 if routines.isEmpty {
                     EmptyLine(text: "No routines. Scheduled prompts (morning brief, nightly checks) appear here.")
                 } else {
+                    RoutineDayAxis(hub: hub, routines: routines)
                     if !watches.isEmpty { watchSection(routines) }
                     CardSection(title: "Scheduled") {
                         ForEach(routines.sorted { $0.name.lowercased() < $1.name.lowercased() }) { r in
@@ -113,6 +114,79 @@ struct RoutinesView: View {
             routines = routines?.map { $0.id == next.id ? next : $0 }
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Today on a 24 hour axis (web DayAxis): ticks every three hours, labels at 00 06 12 18 24, today's
+/// runs filled, the next ones hollow, the now line in signal.
+private struct RoutineDayAxis: View {
+    let hub: HubModel
+    let routines: [Routine]
+    /// each routine's runs (web loadRuns), so today's failed and running runs show too
+    @State private var runs: [String: [RoutineRun]] = [:]
+    @State private var read: [String: RoutineDay.RunsRead] = [:]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+            let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
+            let marks = RoutineDay.marks(routines, runs: runs, now: now)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Today").font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3).accessibilityAddTraits(.isHeader)
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Tone.rule).frame(height: 1)
+                        ForEach(0..<9, id: \.self) { i in
+                            Rectangle().fill(Tone.rule2).frame(width: 1, height: i % 2 == 0 ? 5 : 3).offset(x: w * Double(i) / 8 - 0.5, y: 1)
+                        }
+                        ForEach(marks) { m in
+                            if m.kind == .tick {
+                                Rectangle().fill(Tone.fg4).frame(width: 2, height: 2)
+                                    .offset(x: w * RoutineDay.fraction(m.at, now: now) - 1, y: -5)
+                            } else {
+                                Circle().fill(Self.fill(m.kind))
+                                    .overlay { if m.kind == .scheduled { Circle().stroke(Tone.fg3, lineWidth: 1) } }
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: w * RoutineDay.fraction(m.at, now: now) - 3)
+                            }
+                        }
+                        Rectangle().fill(Tone.signal).frame(width: 1, height: 16).offset(x: w * RoutineDay.fraction(now, now: now) - 0.5)
+                    }
+                    .frame(height: 16)
+                }
+                .frame(height: 16)
+                HStack {
+                    ForEach([0, 6, 12, 18, 24], id: \.self) { h in
+                        Text(String(format: "%02d", h)).font(.mono(11)).foregroundStyle(Tone.fg3)
+                        if h < 24 { Spacer() }
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Routines today: \(marks.filter { $0.kind != .tick }.count) runs")
+            .accessibilityIdentifier("routines-today")
+        }
+        // read again when a routine changes, while a run runs, and once a scheduled time has passed
+        .task(id: routines.map { $0.id + " " + RoutineDay.stamp($0) }) {
+            while !Task.isCancelled {
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                for id in RoutineDay.runsToLoad(routines, runs: runs, read: read, now: now) {
+                    guard let list = try? await hub.client.routineRuns(id), let r = routines.first(where: { $0.id == id }) else { continue }
+                    runs[id] = list
+                    read[id] = RoutineDay.RunsRead(stamp: RoutineDay.stamp(r), at: now)
+                }
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private static func fill(_ k: RoutineDay.Kind) -> Color {
+        switch k {
+        case .done: Tone.fg2
+        case .failed: Tone.fault
+        case .running: Tone.signal
+        case .scheduled, .tick: Tone.bg
         }
     }
 }
@@ -277,6 +351,8 @@ private struct RoutineEditor: View {
     @State private var day = Date()
     @State private var custom = ""
     @State private var preview: SchedulePreview?
+    /// Mode, Sessions, Time zone, Active, Model, Notify and the While you are away fields (web RoutineEditor).
+    @State private var form = RoutineForm()
     @State private var saving = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -321,22 +397,24 @@ private struct RoutineEditor: View {
                             .font(.sans(12.5)).foregroundStyle(Tone.fg3)
                     }
                 }
+                advancedFields
                 if let error { Text(error).font(.sans(13)).foregroundStyle(Tone.fault) }
                 Button(saving ? "Saving…" : "Save") { Task { await save() } }
                     .buttonStyle(CVButton(look: .solid, height: 40, full: true))
-                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || prompt.trimmingCharacters(in: .whitespaces).isEmpty || preview?.error != nil)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty || prompt.trimmingCharacters(in: .whitespaces).isEmpty || preview?.error != nil || form.limitError() != nil)
                     .accessibilityIdentifier("routine-save")
             }
             .padding(24).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(Tone.bg.ignoresSafeArea())
         .onAppear(perform: fill)
-        // the hub reads the line (300 ms after the last change)
-        .task(id: expr) {
+        // the hub reads the line in the picked zone (300 ms after the last change)
+        .task(id: expr + "\n" + form.timezone) {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, !expr.isEmpty else { return }
-            preview = try? await hub.client.previewSchedule(expr)
+            preview = try? await hub.client.previewSchedule(expr, timezone: form.timezone)
         }
+        .task { if hub.models.isEmpty { await hub.loadModels() } }
         .sheet(isPresented: $browsing) {
             FolderBrowser(client: hub.client, device: device, start: cwd.isEmpty ? nil : cwd) { cwd = $0 }
         }
@@ -356,6 +434,84 @@ private struct RoutineEditor: View {
                 Button("Browse…", systemImage: "folder") { browsing = true }.buttonStyle(CVButton(look: .outline))
                     .accessibilityIdentifier("routine-browse")
             }
+        }
+    }
+
+    /// The web editor's fields past name, prompt, agent, place and schedule, in its words.
+    @ViewBuilder private var advancedFields: some View {
+        choice("Mode", RoutineForm.modes.first { $0.value == form.mode }?.help, RoutineForm.modes.map { ($0.value, $0.label) }, $form.mode, id: "routine-mode")
+        choice("Sessions", RoutineForm.sessionHelp(form.sessionPolicy), RoutineForm.sessions(watch: routine?.isWatch ?? false).map { ($0.value, $0.label) }, $form.sessionPolicy, id: "routine-sessions")
+        labeled("Time zone", "Schedules follow this zone, so 07:30 stays 07:30 when you travel.") {
+            Picker("Time zone", selection: $form.timezone) {
+                Text("The hub's zone").tag("")
+                ForEach(RoutineForm.zones, id: \.self) { z in Text(z == TimeZone.current.identifier ? "\(z) (this device)" : z).tag(z) }
+                if !form.timezone.isEmpty, !RoutineForm.zones.contains(form.timezone) { Text(form.timezone).tag(form.timezone) }
+            }
+            .font(.sans(14))
+        }
+        labeled("Active", "Paused routines keep their history and do not run.") {
+            Toggle(form.enabled ? "Active" : "Paused", isOn: $form.enabled).font(.sans(14)).tint(Tone.signal)
+        }
+        labeled("Model", form.model.isEmpty ? "Uses the default model." : "Overrides the agent's model.") {
+            Menu {
+                Button("Default model") { form.model = "" }
+                ForEach(hub.models.filter { $0.enabled && $0.configured }, id: \.provider) { g in
+                    Section(g.name.isEmpty ? g.provider : g.name) {
+                        ForEach(g.models) { m in Button(m.name) { form.model = m.ref } }
+                    }
+                }
+            } label: {
+                Text(form.model.isEmpty ? "Default model" : hub.models.flatMap(\.models).first { $0.ref == form.model }?.name ?? ModelRefs.displayName(form.model))
+                    .font(.sans(14)).foregroundStyle(form.model.isEmpty ? Tone.fg2 : Tone.fg)
+            }
+            .accessibilityIdentifier("routine-model")
+        }
+        choice("Notify", RoutineForm.notifyHelp(form.notify) + " Through the channels in Notifications.", RoutineForm.notifyOptions.map { ($0.value, $0.label) }, $form.notify, id: "routine-notify")
+        Text("While you are away").font(.sans(15, .semibold)).foregroundStyle(Tone.fg).padding(.top, 6).accessibilityAddTraits(.isHeader)
+        choice("Needs approval", RoutineForm.approvalHelp(form.onApproval), [("deny", "Refuse and go on"), ("wait", "Wait for me")], $form.onApproval, id: "routine-approval")
+        labeled("Allowed without asking", "One rule per line, in Claude Code syntax: Bash(git log:*), mcp__basic-memory__edit_note. Only this routine's sessions get them.") {
+            TextField("Bash(zpool status -x)", text: $form.allow, axis: .vertical).font(.mono(13)).lineLimit(2...10)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        labeled("Never allowed", "Refused even when another rule allows them.") {
+            TextField("Bash(zpool scrub:*)", text: $form.deny, axis: .vertical).font(.mono(13)).lineLimit(1...8)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        labeled("Before it runs", "A command run on the device first, 30 seconds at most. When it prints nothing, or the same as last time, the run is skipped without calling the model. Run now skips it.") {
+            TextField("git -C ~/code/conclave log -1 --format=%h", text: $form.precheck).font(.mono(13))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        labeled("Limits", "The run stops when it takes longer or costs more. Empty means no limit.") {
+            HStack(spacing: 10) {
+                TextField("No limit", text: $form.timeout).keyboardType(.decimalPad).font(.sans(14)).frame(width: 90)
+                    .accessibilityLabel("Timeout in minutes")
+                Text("min").font(.sans(13)).foregroundStyle(Tone.fg3)
+                Text("$").font(.sans(13)).foregroundStyle(Tone.fg3).padding(.leading, 12)
+                TextField("No limit", text: $form.cost).keyboardType(.decimalPad).font(.sans(14)).frame(width: 90)
+                    .accessibilityLabel("Cost limit in dollars")
+            }
+        }
+        if let e = form.limitError() { Text(e).font(.sans(12.5)).foregroundStyle(Tone.fault) }
+        if let r = routine {
+            labeled("Webhook", "A POST to this address runs the routine now. The request body is added to the prompt.") {
+                Text(RoutineForm.webhook(r, hub: hub.client.baseURL)).font(.mono(12)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func choice(_ title: String, _ help: String?, _ options: [(String, String)], _ value: Binding<String>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.sans(12.5, .semibold)).foregroundStyle(Tone.fg3)
+            ScrollView(.horizontal) { Segmented(options: options, selection: value, id: id) }.scrollIndicators(.hidden)
+            if let help { Text(help).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func labeled(_ title: String, _ help: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            field(title, content)
+            Text(help).font(.sans(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -397,6 +553,7 @@ private struct RoutineEditor: View {
             device = r.device ?? "local"
             cwd = r.cwd ?? ""
             schedule = r.schedule
+            form = RoutineForm(r)
         } else if let t = template {
             name = t.name
             prompt = t.prompt
@@ -404,6 +561,10 @@ private struct RoutineEditor: View {
             device = t.raw["device"]?.string ?? "local"
             cwd = t.raw["cwd"]?.string ?? ""
             schedule = t.schedule
+            // the template's mode, notify and rules show in the fields
+            var raw = t.raw
+            raw["id"] = .string(t.id)
+            if let data = try? JSONEncoder().encode(JSONValue.object(raw)), let r = try? JSONDecoder().decode(Routine.self, from: data) { form = RoutineForm(r) }
         } else {
             return
         }
@@ -418,21 +579,18 @@ private struct RoutineEditor: View {
 
     private func save() async {
         saving = true
-        let folder = cwd.trimmingCharacters(in: .whitespaces)
-        let input = RoutineInput(name: name.trimmingCharacters(in: .whitespaces), schedule: expr, prompt: prompt, agent: agent,
-                                 device: device, cwd: folder.isEmpty ? nil : folder)
         do {
             let r: Routine
+            // "" clears a field on update; a cleared folder or model goes as null
+            var edits = form.saveBody(name: name, schedule: expr, prompt: prompt, agent: agent, device: device, cwd: cwd, update: routine != nil)
             if let routine {
-                r = try await hub.client.updateRoutine(routine.id, input)
+                r = try await hub.client.updateRoutine(routine.id, edits)
             } else if let template {
-                // the template's own fields (mode, notify, allow, template id) go along, the edits on top
-                var edits: JSONObject = ["name": .string(input.name ?? ""), "schedule": .string(expr), "prompt": .string(prompt),
-                                         "agent": .string(agent), "device": .string(device)]
-                if !folder.isEmpty { edits["cwd"] = .string(folder) }
+                // the template's own fields (template id and the rest) go along, the edits on top
                 r = try await hub.client.createRoutine(template.input(edits))
             } else {
-                r = try await hub.client.createRoutine(input)
+                for k in ["timezone", "model", "precheck", "timeoutMin", "maxCostUsd"] where edits[k] == .string("") { edits[k] = nil }
+                r = try await hub.client.createRoutine(edits)
             }
             saved(r)
             dismiss()

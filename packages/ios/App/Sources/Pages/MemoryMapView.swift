@@ -21,6 +21,8 @@ struct MemoryMapView: View {
     @State private var shown: [String: Int] = [:]
     /// Time: show memory as it was then (nil: everything).
     @State private var cut: Int64?
+    /// 3D layout: "clusters" or "timeline" (web MemoryMap space).
+    @State private var space = "clusters"
 
     var body: some View {
         Page(title: "Memory map", sub: graph.map { "\($0.nodes.count) items, \($0.links.count) links" }) {
@@ -35,7 +37,13 @@ struct MemoryMapView: View {
                     Segmented(options: [("tree", "Tree"), ("rings", "Rings"), ("3d", "3D")], selection: $mode, id: "mapview").fixedSize()
                     if let s = g.timeSpan { MemoryTimeScrubber(lo: s.lo, hi: s.hi, cut: $cut, existed: g.existed(cut)) }
                     if mode == "3d" {
+                        Segmented(options: [("clusters", "Clusters"), ("timeline", "Timeline")], selection: $space, id: "maplayout").fixedSize()
+                            .accessibilityLabel("Layout")
                         holo(g)
+                        Text(space == "clusters"
+                             ? "Each point is an item, bigger the more it links, higher the newer; each cluster an area; each line a real link, bent through the middle when it crosses areas."
+                             : "Time runs left to right, oldest first; each lane around the axis is an area; each line a real link, bent through the time axis when it crosses areas.")
+                            .font(.sans(12.5)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
                         if let i = picked, g.nodes.indices.contains(i) { detail(g, i) }
                         legend(g)
                     } else if mode == "rings" {
@@ -54,7 +62,7 @@ struct MemoryMapView: View {
     }
 
     private func holo(_ g: MemoryGraph) -> some View {
-        MemoryHoloView(graph: g, cut: cut, picked: picked, colors: kindColor) { picked = $0 }
+        MemoryHoloView(graph: g, timeline: space == "timeline", cut: cut, picked: picked, colors: kindColor) { picked = $0 }
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)

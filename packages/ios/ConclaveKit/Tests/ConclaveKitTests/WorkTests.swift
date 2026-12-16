@@ -22,4 +22,24 @@ struct WorkTests {
         #expect(Work.summary([.call(steps.compactMap { if case .call(let u) = $0 { u } else { nil } }[0])]) == "Ran 1 command")
         #expect(Work.standsAlone("mcp__conclave__Workflow") && !Work.standsAlone("Bash"))
     }
+
+    @Test func jumpToAToolFileLandsOnTheRowThatDrawsTheCall() throws {
+        let m = try msgs(#"""
+        [{"id":"a1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]},
+         {"id":"u1","role":"user","content":[{"type":"tool_result","toolUseId":"t1","content":"ok"}]},
+         {"id":"a2","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/w/a.png"}}]},
+         {"id":"u2","role":"user","content":[{"type":"tool_result","toolUseId":"t2","content":[{"type":"image","data":"AAAA"}]}]},
+         {"id":"a3","role":"assistant","content":[{"type":"text","text":"Done."}]},
+         {"id":"u3","role":"user","content":[{"type":"text","text":"thanks"}]}]
+        """#)
+        let l = Work.layout(m)
+        // the screenshot's message (u2) draws nothing; its call is in a1's group, not a2's
+        #expect(l["u2"] == nil && l["a2"] == nil)
+        #expect(Work.anchor("u2", messages: m, layout: l) == "a1")
+        #expect(Work.anchor("a2", messages: m, layout: l) == "a1")
+        #expect(Work.anchor("a3", messages: m, layout: l) == "a3")
+        #expect(Work.anchor("u3", messages: m, layout: l) == "u3")
+        // not loaded: nothing to scroll to, the caller says so
+        #expect(Work.anchor("gone", messages: m, layout: l) == nil)
+    }
 }

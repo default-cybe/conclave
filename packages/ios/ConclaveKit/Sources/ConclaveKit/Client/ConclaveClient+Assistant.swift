@@ -37,6 +37,9 @@ extension ConclaveClient {
 
     public func updateRoutine(_ id: String, _ input: RoutineInput) async throws -> Routine { try await send("PATCH", ["api", "routines", id], input) }
 
+    /// The editor's whole form: "" clears a field.
+    public func updateRoutine(_ id: String, _ input: JSONObject) async throws -> Routine { try await send("PATCH", ["api", "routines", id], JSONValue.object(input)) }
+
     public func deleteRoutine(_ id: String) async throws { try await sendUnit("DELETE", ["api", "routines", id]) }
 
     /// Answers once the run has its session; updates come as routine.run events.
@@ -98,5 +101,8 @@ extension ConclaveClient {
         return try await send("POST", ["api", "workflows", "runs", runId, "findings", findingId], JSONValue.object(body))
     }
 
-    public func previewSchedule(_ schedule: String) async throws -> SchedulePreview { try await get(["api", "routines", "preview"], query: [("schedule", schedule)]) }
+    /// The next runs as the hub reads the line; `timezone` "" is the hub's zone.
+    public func previewSchedule(_ schedule: String, timezone: String = "") async throws -> SchedulePreview {
+        try await get(["api", "routines", "preview"], query: [("schedule", schedule), ("timezone", timezone.isEmpty ? nil : timezone)])
+    }
 }

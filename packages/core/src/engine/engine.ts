@@ -1235,6 +1235,9 @@ export class Engine implements EngineApi {
 
   abort(id: string): void {
     this.runners.get(id)?.abort();
+    // a stopped subagent's background commands (a dev server, a long build) die with it and give their command slot back
+    const s = this.repos.sessions.get(id);
+    if (s?.parentId && !movedToMain(s)) void shellRegistry.disposeSession(id).catch((err) => log.warn(`could not stop the background shells of ${id}`, err));
   }
 
   /**
@@ -1928,6 +1931,9 @@ export class Engine implements EngineApi {
     if (!t) throw new EngineError(404, 'Task not found');
     // the id and the account are the row's, whatever the patch says
     const next = { ...t, ...patch, id: t.id, accountId: t.accountId, updatedAt: Date.now() };
+    // a missing field keeps its value, so "" or null clears the project and 0 or null the due date
+    if ('project' in patch && !patch.project) delete next.project;
+    if ('due' in patch && !patch.due) delete next.due;
     this.repos.tasks.upsert(next);
     this.bus.emit({ type: 'task.updated', task: next });
     return next;

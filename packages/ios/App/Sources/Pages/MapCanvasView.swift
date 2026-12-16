@@ -10,6 +10,8 @@ struct MapCanvasView: View {
     var narrow: [MapPlace] = []
     /// Files two agents change at once: a dashed fault link with the file's name.
     var conflicts: [MapConflict] = []
+    /// Streams: full, quiet or lines (MapWords.streamModes).
+    var streams = "full"
     let selected: String?
     let select: (String) -> Void
     @State private var offset: CGSize = .zero
@@ -81,7 +83,7 @@ struct MapCanvasView: View {
                 let live = p.state == "running" || p.state == "waiting"
                 let tone = mapTone(p.state)
                 ctx.stroke(path, with: .color(live ? tone.opacity(0.55) : Tone.rule2), lineWidth: live ? 1.5 : 1)
-                let n = MapWords.streamDots(flow: p.flow, state: p.state)
+                let n = MapWords.streamDots(flow: p.flow, state: p.state, mode: streams)
                 for i in 0..<n {
                     // one trip along the link takes 1.6 s; dots are spread evenly over it
                     let u = (t / 1.6 + Double(i) / Double(n)).truncatingRemainder(dividingBy: 1)

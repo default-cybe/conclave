@@ -9,13 +9,53 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
-### Added
-
-- Android Code start, folder picker and workflow runs match the web: Start from GitHub lists the repository's open issues to pick one for the next session. Search folders covers recent and project folders, and Browse… has Show hidden, New folder and Add as project. The run dialog asks for Device, Folder and Budget, and the run view has Winner and Branches actions, the wait strip and the run's own limits. A new owner-only Settings screen, Workflows and subagents, holds speed, routes, hub load and runaway guards.
-
 ### Fixed
 
 - A model you name for a Task or a workflow agent (a provider/model such as `cliproxy/gpt-5.5`) is never swapped to another model. At a usage limit it waits for the reset and goes on on the same model, also with the adaptive switch off. On another error (the model not found, no progress) it fails with a clear error instead of moving to the parent's model, and the refusal fallback no longer moves it on its own. Tier words (fast, smart, deep) still move as before.
+
+## [0.4.143] - 2026-12-16
+
+### Added
+
+- Android Memory matches the web: Notes shows profile notes first, filters by scope, and links each note to the chat it came from or the file it was imported from. New Connections, Share and Import & export tabs add, test, sync and remove memory connections, give each CLI its MCP setup with a gateway key, and import or export memory files on a device. The memory map has a time scrubber that fades items written after the chosen day. Import past chats uploads a claude.ai or ChatGPT export from a file.
+- Android meetings listen on the device: Listen on this device streams the phone's microphone to the hub's speech to text provider (or, when the hub uses Local, Android's on-device recognizer on Android 12 or later; the audio never leaves the phone), with Pause, Resume, End meeting, Answer now and Stop on an answer, as on the iPad.
+- Android shared projects match the web: Friends lists them with New shared project, and /projects opens the full list and each project. A project page has Accept and Decline for an invite, notes with edit, delete and history, memories to share or take back, chats to share, members to invite or remove, the repository's pull requests and branches with New session from the repository, and settings for the repository, the linked project, Share my new sessions, Sync, and Leave or End. A read-only copy has Remove your copy. Project group headers in the side panel have Share (or Shared), invites and unread projects show in the Inbox with Accept and Decline in place, and Search opens Shared projects (#491).
+- Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+- Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
+- Settings > Workflows > Hub load lists background commands that agents left running (servers, watchers), with their age and a link to the chat that owns them.
+
+### Fixed
+
+- Your own chat no longer waits behind agent commands. When workflow agents had taken every hub command slot, your chat turn got "Waiting for other agent commands on the hub to finish. Command was interrupted before it started." again and again. Your chat's commands now run at once (they still count toward the limit). Agents wait in a fair queue with a clear note ("N ahead in line", then "Still waiting" every 30 s). The stuck watch no longer stops an agent while it waits.
+- Command slots held by stopped agents come back. A slot now frees when its command ends or when its agent is stopped. Stopping a subagent (Stop, its workflow stopping, or the stuck watch) also kills its background commands and their process trees. Before, a stuck-stopped subagent's `bun serve.ts` or `cargo run` kept running and held a slot for hours.
+- ChatGPT plans with Codex credits stay usable after their 5 hour and weekly limits fill. The plan's usage read now includes its credits (`has_credits`, `balance`), so the hub no longer marks the plan limited and no longer parks it in CLIProxyAPI. ChatGPT itself spends the credits once the plan's limits are reached. The account card and the plan chip show "using credits, N left". These credits are part of your own plan, not a paid API fallback. If ChatGPT still refuses a call, the plan is blocked as before.
+
+## [0.4.142] - 2026-12-15
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
+
+## [0.4.141] - 2026-12-15
+
+### Added
+
+- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
+
+## [0.4.140] - 2026-12-15
+
+### Added
+
+- iPad navigation, settings and pages match the web: the sidebar has a Meetings row, Tasks and Goals under the Assistant, the web's More pages and an Advanced fold, and the account menu has Usage and Report a problem with a new Settings > Logs page. Friends shows the invite as a QR code and scans one. The map has Streams. The folder browser has New folder and Add as project, and a new Code session can start from a GitHub repository, branch and issue or run in a worktree. Tasks move between columns by drag or [ and ], the memory map has a 3D Timeline, the routine editor has every web field with a Today axis on the list, and a failed canvas block offers Re-run and Ask the agent.
+
+## [0.4.139] - 2026-12-15
+
+### Added
+
+- Android Code start, folder picker and workflow runs match the web: Start from GitHub lists the repository's open issues to pick one for the next session. Search folders covers recent and project folders, and Browse… has Show hidden, New folder and Add as project. The run dialog asks for Device, Folder and Budget, and the run view has Winner and Branches actions, the wait strip and the run's own limits. A new owner-only Settings screen, Workflows and subagents, holds speed, routes, hub load and runaway guards.
+- Android Routines, Tasks and Meetings match the web: a full routine editor (schedule in words or cron, next runs, who and where, limits, webhook), the list with last outcome and the Today axis, templates and suggestions. Tasks has the status and project filters, the detail sheet, Start a session and Review with a model. Meetings has Start now, End meeting, the calendar-moved prompt, notes as sections, answers, transcript, Open in chat and Settings > Meetings.
+- iPad composer and chat actions match the web: Steer on a running Code session, Send on a held message, Ask aside with dismissible /btw answer cards, Ask another model on a reply, A/S/D on the first approval card and Shift+Up to edit your last message. The composer row has the Permissions, folder and device, and limits chips, the near-limit heads-up line, "@" file mentions, Design direction… in Code's + menu, and a Jury, Debate and Loop setup chip you can edit mid-session.
+- iPad transcript matches the web: tool rows show their state word, live command output, folded terminal output, web search links and diffs with line numbers and syntax colours. The memory row has Undo and Edit, GenerateImage and Workflow calls get their own cards, and an SVG draws in its file card. The Files tab has the All, Generated, Screenshots and Uploaded filter with video thumbnails, and the tasks line shows the pet, a workflow's phases and Pause or Resume.
 
 ## [0.4.138] - 2026-12-15
 

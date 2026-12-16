@@ -22,4 +22,14 @@ extension ConclaveClient {
     public func folderCheck(device: String, path: String) async throws -> FolderCheck {
         try await get(["api", "devices", device, "folder"], query: [("path", path)])
     }
+
+    /// POST /api/devices/:device/folder: makes the folder (web FolderBrowser New folder).
+    public func makeFolder(device: String, path: String) async throws -> FolderCheck {
+        try await send("POST", ["api", "devices", device, "folder"], ["path": path])
+    }
+
+    /// POST /api/projects: the folder becomes a project (web FolderBrowser Add as project).
+    public func addProject(device: String, path: String, name: String) async throws -> Project {
+        try await send("POST", ["api", "projects"], ["device": device, "path": path, "name": name])
+    }
 }

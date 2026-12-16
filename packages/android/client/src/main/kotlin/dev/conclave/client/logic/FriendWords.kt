@@ -60,8 +60,10 @@ data class FriendInboxItem(
     val count: Int,
     /** A share card: Accept and Decline in place. */
     val share: ReceivedShareDto? = null,
+    /** A shared project: an invite (Accept and Decline in place) or items from members not read yet. */
+    val project: dev.conclave.client.model.SharedProjectDto? = null,
 ) {
-    enum class Kind { REQUEST, KEY, NOTE, SHARE }
+    enum class Kind { REQUEST, KEY, NOTE, SHARE, PROJECT }
 }
 
 object FriendWords {
@@ -308,7 +310,12 @@ object FriendWords {
      * per friend, with its newest note and how many) and share cards not seen
      * yet (one row each), newest first.
      */
-    fun inbox(friends: List<FriendDto>, notes: List<InboxItemDto>, shares: List<ReceivedShareDto> = emptyList()): List<FriendInboxItem> {
+    fun inbox(
+        friends: List<FriendDto>,
+        notes: List<InboxItemDto>,
+        shares: List<ReceivedShareDto> = emptyList(),
+        projects: List<dev.conclave.client.model.SharedProjectDto> = emptyList(),
+    ): List<FriendInboxItem> {
         val out = ArrayList<FriendInboxItem>()
         val byId = friends.associateBy { it.id }
         for (f in friends) {
@@ -328,6 +335,15 @@ object FriendWords {
             if (f.isRemoved || !unreadShare(s)) continue
             val line = if (s.state == "offered") "Sent '${s.title}'" else "Sent revision ${s.revision} of '${s.title}'"
             out += FriendInboxItem("share:${s.id}", FriendInboxItem.Kind.SHARE, f.id, f.name, s.receivedAt, line, 1, s)
+        }
+        // shared projects: an invite counts one; a project you are in, each item from a member not read yet
+        for (p in projects) {
+            val fid = p.owner.friendId.orEmpty()
+            if (p.state == "invited") {
+                out += FriendInboxItem("project:${p.id}", FriendInboxItem.Kind.PROJECT, fid, p.owner.name, p.updatedAt, "Invited you to '${p.name}'", 1, project = p)
+            } else if (p.state == "active" && p.unread > 0) {
+                out += FriendInboxItem("project:${p.id}", FriendInboxItem.Kind.PROJECT, fid, p.name, p.updatedAt, SharedProjectWords.unreadLine(p), minOf(p.unread, 99), project = p)
+            }
         }
         return out.sortedByDescending { it.at }
     }

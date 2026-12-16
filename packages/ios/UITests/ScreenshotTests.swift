@@ -524,7 +524,27 @@ final class ScreenshotTests: XCTestCase {
     }
     /// The composer's Options on a coding session: working style, permissions, memory, Same model, Security.
     @MainActor func testComposerOptionsLight() throws {
-        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Ask before edits") }
+        try page("composeroptions", "light", ["-openChat", "s2", "-emptyComposer", "-openOptions"]) { Self.text($0, "Agent") }
+    }
+    /// The row chips under the box: permissions, folder and device, the plan's limits; the near-limit line above it.
+    @MainActor func testComposerChipsDark() throws {
+        try page("composerchips", "dark", ["-openChat", "s2", "-emptyComposer", "-nearLimit"]) { app in
+            XCTAssertTrue(app.buttons["folder-chip"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.descendants(matching: .any)["plan-chip"].waitForExistence(timeout: 10))
+            return Self.text(app, "92% used")
+        }
+    }
+    /// Code's "+": Design direction, its sheet with the six directions.
+    @MainActor func testDesignDirectionLight() throws {
+        try page("designdirection", "light", ["-openChat", "s2", "-emptyComposer", "-openDesign"]) { Self.text($0, "No direction") }
+    }
+    /// "@" in the box lists the files on the session's device.
+    @MainActor func testFileMentionDark() throws {
+        try page("filemention", "dark", ["-openChat", "s2", "-emptyComposer", "-composerText", "@"]) { Self.text($0, "package.json") }
+    }
+    /// A jury's setup chip and its panel: jurors, how the judge decides, the judge, the two switches.
+    @MainActor func testModeSetupLight() throws {
+        try page("modesetup", "light", ["-openChat", "j1", "-emptyComposer", "-openSetup"]) { Self.text($0, "How the judge decides") }
     }
     /// The sidebar grouped by project from the project list, with "Group by" by the list heading.
     @MainActor func testSidebarGroupLight() throws {
@@ -983,14 +1003,14 @@ final class ScreenshotTests: XCTestCase {
     /// A live meeting another app listens to: its answers, the newest still streaming, and Answer now.
     @MainActor func testMeetingLiveLight() throws {
         try page("meetinglive", "light", ["-openPage", "meetings"]) { app in
-            let row = Self.text(app, "Standup with Maya")
+            let row = Self.listRow(app, "Standup with Maya")
             if row.waitForExistence(timeout: 12) { row.tap() }
             return Self.text(app, "Is the demo ready for Friday?")
         }
     }
     @MainActor func testMeetingLiveDark() throws {
         try page("meetinglive", "dark", ["-openPage", "meetings"]) { app in
-            let row = Self.text(app, "Standup with Maya")
+            let row = Self.listRow(app, "Standup with Maya")
             if row.waitForExistence(timeout: 12) { row.tap() }
             return Self.text(app, "Is the demo ready for Friday?")
         }
@@ -1174,10 +1194,22 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPreviewLight() throws { try preview("light") }
     @MainActor func testPreviewDark() throws { try preview("dark") }
     @MainActor private func preview(_ appearance: String) throws {
-        try page("preview", appearance, ["-openChat", "s8"]) { app in
+        // diagrams off: the SVG stays a code block with its Preview button
+        try page("preview", appearance, ["-openChat", "s8", "-diagrams", "NO"]) { app in
             let b = app.buttons["code-preview"]
             if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
             return app.staticTexts["Allow scripts"]
+        }
+    }
+
+    /// sdg: a flowchart and a sequence diagram drawn from mermaid, and a broken one left as code with its line.
+    @MainActor func testChatDiagramsLight() throws { try diagrams("light") }
+    @MainActor func testChatDiagramsDark() throws { try diagrams("dark") }
+    @MainActor private func diagrams(_ appearance: String) throws {
+        try page("chatdiagrams", appearance, ["-openChat", "sdg", "-emptyComposer"]) { app in
+            // mermaid draws offscreen after the chat opens: wait for both pictures and the failed one's line
+            _ = app.buttons.matching(identifier: "diagram").element(boundBy: 1).waitForExistence(timeout: 30)
+            return app.staticTexts["Could not draw this diagram"]
         }
     }
 
@@ -1267,6 +1299,10 @@ final class ScreenshotTests: XCTestCase {
     /// Any element whose label holds `s`: a row's title may be a Button's label, not a StaticText.
     @MainActor private static func text(_ app: XCUIApplication, _ s: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+    /// A meeting row on the page, not the sidebar's Meetings row ("Meetings, <live title> listening").
+    @MainActor private static func listRow(_ app: XCUIApplication, _ s: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND identifier != 'nav-meetings'", s)).firstMatch
     }
 
     /// Search with "passkey": the title hit, then the message hits.

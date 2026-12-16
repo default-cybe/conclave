@@ -26,10 +26,13 @@ struct SessionModesTests {
         let all = SessionModes.changes(s, security: true, cyber: false)
         #expect(all == ["No memory", "Security", "Plan", "Ultra", "Same model"])
         #expect(SessionModes.words(all) == "No memory, Security +3")
-        // a chat takes neither Ultra nor permissions, except a Bypass that must show
-        s.kind = .chat
+        // a custom agent of a Code session is a change; permissions have their own chip
+        s.agent = "reviewer"
         s.permissionMode = .bypass
-        #expect(SessionModes.changes(s, security: false, cyber: false) == ["No memory", "Plan", "Bypass", "Same model"])
+        #expect(SessionModes.changes(s, security: false, cyber: false) == ["No memory", "Plan", "Ultra", "reviewer", "Same model"])
+        // a chat takes no Ultra and no agent
+        s.kind = .chat
+        #expect(SessionModes.changes(s, security: false, cyber: false) == ["No memory", "Plan", "Same model"])
         #expect(SessionModes.words(["Plan", "Bypass", "Ultra"]) == "Plan, Bypass +1")
         s.kind = nil
         s.mode = .chat

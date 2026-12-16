@@ -2,6 +2,20 @@ import ConclaveKit
 import Foundation
 import Observation
 
+/// A /btw question and its answer (nil while the hub answers), over the composer (web store BtwCard).
+struct BtwCard: Identifiable, Equatable {
+    let id = UUID()
+    let question: String
+    var answer: String?
+}
+
+/// A "/" command for the composer to run; a new id each time, so the same one twice runs twice.
+struct AppCommand: Equatable {
+    let id = UUID()
+    let name: String
+    let arg: String
+}
+
 /// One open chat's transcript: the newest page first (trimmed), older pages on demand, live events on top.
 @MainActor @Observable
 final class ChatModel {
@@ -22,12 +36,25 @@ final class ChatModel {
     var sendError: String?
     /// The hub could not read a file: the words to ask "Send without it?" with.
     var lostFile: String?
-    /// The "/" menu's commands (ChatModel+Send loadCommands): /btw, then the hub's.
-    var commands: [CommandDef] = []
+    /// The "/" menu's items in sections (ChatModel+Send loadCommands): built-ins, skills, custom commands.
+    var items: [SlashItem] = []
+    /// The "more" row was picked: a bare "/" lists every command until the box leaves "/".
+    var allCommands = false
+    /// A command the app runs (a sheet, /new, /rewind, /agents name), for the composer to carry out.
+    var appCommand: AppCommand?
+    /// The sheet a "/" command opened over the chat.
+    var sheet: SlashSheet?
+    /// The caret in the box, in characters (ComposerField reports it); `caretTick` moves the field's caret there.
+    var caret = 0
+    var caretTick = 0
     /// What the last command said (Compacted., an aside's answer), over the composer.
     var notice: String?
     /// The Markdown /export made, for the share sheet.
     var exported: String?
+    /// /btw answers over the composer, each dismissible; never part of the transcript (web BtwCards).
+    var btws: [BtwCard] = []
+    /// Shift+Up in an empty box bumps it: the chat asks to edit your last message (web ChatComposer).
+    var editLast = 0
     /// ↑/↓ in the box walk the messages you sent (ChatModel+Send recallMove); a message's Edit edits one.
     @ObservationIgnored var recall = Recall()
     /// The chat's people (GET participants), nil until read or for a session; "Just talk" posts human
@@ -104,6 +131,8 @@ final class ChatModel {
     var focus: String?
     /// Bumped to put the cursor in the composer (a jury's Ask all a follow-up).
     var focusBox = 0
+    /// A change opens the composer's model picker.
+    var openModel = 0
     /// iPad: the Preview column beside this chat is open (web usePreviewOpen).
     var previewOpen = false
 

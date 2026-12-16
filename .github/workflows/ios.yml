@@ -13,6 +13,11 @@ on:
       - "packages/ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
+    inputs:
+      shots:
+        description: "Shot keys, comma list (empty: the full set)"
+        required: false
+        default: ""
   # the full shot set once a night (schedules run from the default branch's copy of this file)
   schedule:
     - cron: "30 9 * * *"
@@ -98,10 +103,11 @@ jobs:
 
       # Which shots: a push or PR takes the keys in its commits' "Shots: a,b" trailers (ScreenshotTests.key:
       # test name without test/Light/Dark, lowercased), "Shots: all" the full set, none listed only the
-      # chat; a manual or nightly run the full set; ios-ci-check none (a compile check, no shots).
+      # chat; a manual run its shots input or else the full set, a nightly run the full set; ios-ci-check none (a compile check, no shots).
       - name: Which shots
         env:
           EVENT: ${{ github.event_name }}
+          DISPATCH_SHOTS: ${{ inputs.shots }}
           COMMITS: ${{ toJSON(github.event.commits) }}
           PR: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
@@ -122,7 +128,8 @@ jobs:
           if os.environ["GITHUB_REF_NAME"] == "ios-ci-check":
               print("SHOT_ONLY=none"); raise SystemExit
           if os.environ["EVENT"] not in ("push", "pull_request"):
-              print("SHOT_ONLY="); raise SystemExit
+              # a manual run with a shots input runs only those keys
+              print("SHOT_ONLY=" + re.sub(r"[^a-z0-9,]", "", os.environ.get("DISPATCH_SHOTS", "").lower())); raise SystemExit
           keys = set()
           for c in json.loads(os.environ.get("COMMITS") or "[]") or []:
               for m in re.finditer(r"^Shots:\s*(.+)$", c.get("message", ""), re.M):

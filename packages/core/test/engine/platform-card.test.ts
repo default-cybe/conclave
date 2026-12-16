@@ -129,7 +129,8 @@ describe('the platform card in requests', () => {
     // 14,476 chars before the cut (v0.4.41), about 13.5k after
     // +350 for the identity lines at the top of BASE.md (who Conclave is and who made it)
     // +50 for the Environment's Shell line (the device's OS and shell, so Windows gets Windows commands)
-    expect(sys.length).toBeLessThan(14_300);
+    // +270 for the mermaid line in coder.md (diagrams drawn in chat)
+    expect(sys.length).toBeLessThan(14_570);
 
     const assistant = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'assistant' });
     await t.run(assistant.id, 'my day');

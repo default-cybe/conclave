@@ -88,10 +88,11 @@ import kotlinx.coroutines.launch
  * there are several, where it works (a folder or a GitHub repository), Run
  * in a worktree when the folder is in a git repository, and Ultra (Home has
  * no mode chip to hold it). The agent and memory are chips beside the
- * model. [onWhere] opens where it works, on GitHub when true.
+ * model. [onWhere] opens where it works, on GitHub when true. [noRepo]: a
+ * hunt, which works in a folder only, never in a worktree.
  */
 @Composable
-fun CodePlus(d: CodeDefaults, setup: Start.Setup, onChange: (CodeDefaults) -> Unit, onWhere: (github: Boolean) -> Unit, dismiss: () -> Unit) {
+fun CodePlus(d: CodeDefaults, setup: Start.Setup, onChange: (CodeDefaults) -> Unit, onWhere: (github: Boolean) -> Unit, dismiss: () -> Unit, noRepo: Boolean = false) {
     val hub = LocalAppContainer.current.hub
     val devices by hub.devices.collectAsStateWithLifecycle()
     val info by hub.hubInfo.collectAsStateWithLifecycle()
@@ -117,12 +118,14 @@ fun CodePlus(d: CodeDefaults, setup: Start.Setup, onChange: (CodeDefaults) -> Un
             onWhere(false)
         }
     })
-    ChoiceRow("A GitHub repository", selected = d.repo != null, detail = "A new worktree on its own branch", onClick = {
-        dismiss()
-        onWhere(true)
-    })
+    if (!noRepo) {
+        ChoiceRow("A GitHub repository", selected = d.repo != null, detail = "A new worktree on its own branch", onClick = {
+            dismiss()
+            onWhere(true)
+        })
+    }
     // offered only for a folder in a git repository, asked of the device
-    val cwd = if (d.repo == null) setup.cwd else null
+    val cwd = if (d.repo == null && !noRepo) setup.cwd else null
     var git by remember { mutableStateOf<FolderGit?>(null) }
     LaunchedEffect(setup.device, cwd) {
         git = null

@@ -30,6 +30,8 @@ interface Prefs {
   toolImages: boolean;
   /** Appearance: tok/s next to the live status line and on a finished reply's meta line. */
   showSpeed: boolean;
+  /** Appearance: ```mermaid and ```svg fences in replies draw as pictures (conversation/Diagram.tsx). */
+  diagrams: boolean;
   listGroup: ListGroup;
   showArchived: boolean;
   pinnedOnly: boolean;
@@ -98,6 +100,7 @@ function loadPrefs(): Prefs {
     textSize: 'default',
     toolImages: true,
     showSpeed: true,
+    diagrams: true,
     listGroup: 'date',
     showArchived: false,
     pinnedOnly: false,
@@ -151,12 +154,12 @@ export const useUi = create<UiState>((set) => ({
 
 // persist prefs on change
 useUi.subscribe((s, prev) => {
-  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'showSpeed', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'sideGroupChat', 'sideSort', 'sideSortChat', 'sideShow', 'sideShowChat', 'listSort', 'foldedGroups', 'cards'];
+  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'showSpeed', 'diagrams', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'sideGroupChat', 'sideSort', 'sideSortChat', 'sideShow', 'sideShowChat', 'listSort', 'foldedGroups', 'cards'];
   if (!keys.some((k) => s[k] !== prev[k])) return;
   try {
-    const { theme, logos, density, motion, textSize, toolImages, showSpeed, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards } = s;
+    const { theme, logos, density, motion, textSize, toolImages, showSpeed, diagrams, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards } = s;
     localStorage.setItem(PREFS_KEY, JSON.stringify({ listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards }));
-    localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ theme, logos, density, motion, textSize, toolImages, showSpeed }));
+    localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ theme, logos, density, motion, textSize, toolImages, showSpeed, diagrams }));
   } catch {
     /* private mode: keep it in memory */
   }

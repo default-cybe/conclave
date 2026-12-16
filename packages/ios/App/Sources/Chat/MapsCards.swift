@@ -156,7 +156,7 @@ private struct MapPicture: View {
                 if let png {
                     Image(uiImage: png).resizable().scaledToFill()
                 } else if let svg {
-                    SVGView(svg: svg)
+                    SVGView(page: "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>html,body{margin:0}svg{display:block;width:100%;height:auto}</style></head><body>\(svg)</body></html>")
                 } else if let error {
                     Text("Could not load the map. \(error)").font(.sans(13)).foregroundStyle(Tone.fg3)
                         .multilineTextAlignment(.center).padding(16)
@@ -189,9 +189,9 @@ private struct MapPicture: View {
     }
 }
 
-/// An SVG drawn by WebKit: no scripts, no network (the tiles are inline), no taps.
-private struct SVGView: UIViewRepresentable {
-    let svg: String
+/// An SVG drawn by WebKit: no scripts, no network (the tiles are inline), no taps. `page` is the whole HTML.
+struct SVGView: UIViewRepresentable {
+    let page: String
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -201,7 +201,6 @@ private struct SVGView: UIViewRepresentable {
         web.backgroundColor = .clear
         web.scrollView.isScrollEnabled = false
         web.isUserInteractionEnabled = false
-        let page = "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>html,body{margin:0}svg{display:block;width:100%;height:auto}</style></head><body>\(svg)</body></html>"
         web.loadHTMLString(page, baseURL: nil)
         return web
     }

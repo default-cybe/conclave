@@ -19,6 +19,8 @@ struct TasksView: View {
     @State private var agent: String?
     @State private var status: TaskStatus?
     @State private var query = ""
+    /// The column a dragged task hovers over (web TasksPage `over`).
+    @State private var over: TaskStatus?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var filtered: Bool { area != nil || agent != nil || status != nil || !query.isEmpty }
@@ -124,7 +126,8 @@ struct TasksView: View {
     /// iPad: the web's columns side by side, scrolling sideways past the page's width.
     private func board(_ tasks: [BoardTask]) -> some View {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return VStack(alignment: .leading, spacing: 12) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(BoardWords.columns(tasks), id: \.status) { col in
                     VStack(alignment: .leading, spacing: 8) {
@@ -143,9 +146,22 @@ struct TasksView: View {
                                 .padding(.horizontal, 12).padding(.vertical, 10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .panel(Tone.raise, radius: Radius.r3, border: Tone.rule)
+                                .draggable(t.id)
                         }
                     }
+                    // an empty column still takes a drop
                     .frame(width: 210, alignment: .topLeading)
+                    .frame(minHeight: 160, alignment: .top)
+                    .background(over == col.status ? Tone.hover : .clear, in: RoundedRectangle(cornerRadius: Radius.r2, style: .continuous))
+                    .contentShape(Rectangle())
+                    // web TasksPage drop: a task dragged onto another column moves there
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard let id = ids.first, let t = tasks.first(where: { $0.id == id }) else { return false }
+                        Task { await setStatus(t, col.status) }
+                        return true
+                    } isTargeted: { on in
+                        if on { over = col.status } else if over == col.status { over = nil }
+                    }
                     // keeps each card's own task-<id> instead of the column's id
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("column-\(col.status.rawValue)")
@@ -154,6 +170,9 @@ struct TasksView: View {
         }
         // the board runs past the page's 760 pt column to the window's edge, as the web's board does
         .scrollClipDisabled()
+        Text(BoardWords.keysHint).font(.sans(12)).foregroundStyle(Tone.fg3)
+            .accessibilityIdentifier("tasks-keys")
+        }
     }
 
     /// Phone: the non-empty columns in order, each a card of rows.
@@ -185,6 +204,12 @@ struct TasksView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // a hardware keyboard: [ and ] move the focused task a column (web TasksPage onKey)
+            .onKeyPress(characters: CharacterSet(charactersIn: "[]")) { k in
+                guard let to = BoardWords.step(t.status, k.characters == "]" ? 1 : -1) else { return .ignored }
+                Task { await setStatus(t, to) }
+                return .handled
+            }
             .accessibilityIdentifier("task-\(t.id)")
             Menu {
                 ForEach(TaskStatus.allCases) { s in

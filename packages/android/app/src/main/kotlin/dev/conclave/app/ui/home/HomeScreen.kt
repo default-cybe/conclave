@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,8 @@ fun HomeScreen(
     onScanCode: () -> Unit,
     onOpenToday: () -> Unit = {},
     onOpenUsage: (() -> Unit)? = null,
+    onOpenCanvas: () -> Unit = {},
+    onMoreModes: () -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -160,6 +163,16 @@ fun HomeScreen(
             }
         }
     }
+    // a group's "+" in the panel: Code (or the hunt) starts in that repository, or that folder on that computer (web openNew at)
+    LaunchedEffect(Unit) {
+        StartModes.at.collect { t ->
+            if (t != null && StartModes.at.compareAndSet(t, null)) {
+                val now = chat.code.value
+                // a hunt never starts in a GitHub repository: its groups are folders (setCode drops a repo too)
+                chat.setCode(if (t.repo != null && StartModes.mode.value != StartMode.SECURITY) now.copy(repo = t.repo, base = null) else now.copy(repo = null, base = null, device = t.device, cwd = t.cwd, cwdDevice = t.device))
+            }
+        }
+    }
     // "/" in the box lists the hub's commands (Assistant and Code)
     var commands by remember { mutableStateOf<List<CommandDef>>(emptyList()) }
     LaunchedEffect(connection) {
@@ -180,16 +193,20 @@ fun HomeScreen(
         if (connection == ConnectionState.OPEN) hubDefault = runCatching { hub.api { it.config() }.config.string("defaultDevice")?.ifBlank { null } }.getOrDefault(hubDefault)
     }
     val hour = remember { LocalTime.now().hour }
-    val coding = mode == StartMode.CODE
+    // a hunt starts as Code does, with the security agent and the Security switch on (web SessionStart hunt)
+    val coding = mode.inFolders
+    val hunt = mode == StartMode.SECURITY
     val assisting = mode == StartMode.ASSISTANT
+    // before the effects run, so a group's "+" lands in the right picks
+    SideEffect { chat.setHunting(hunt) }
 
     // the models of providers that are off (a harness) are not carried over from the last session
     val off = remember(groups) { groups.filter { !it.enabled }.map { it.provider }.toSet() }
     // the last Code session, read once the sessions are in, so where Code starts does not move while you look
-    val lastCode = remember(sessions.isNotEmpty()) { Start.lastOwn(sessions, StartMode.CODE) }
+    val lastCode = remember(sessions.isNotEmpty(), hunt) { Start.lastOwn(sessions, if (hunt) StartMode.SECURITY else StartMode.CODE) }
     val defaultModel = info?.defaultModel?.ifBlank { null }
     fun setupOf(d: CodeDefaults): Start.Setup =
-        Start.code(Start.CodeInput(d.agent, d.model, d.device, d.cwd, lastCode, agents, defaultModel, devices, off, hubDefault, d.cwdDevice))
+        Start.code(Start.CodeInput(d.agent, d.model, d.device, d.cwd, lastCode, agents, defaultModel, devices, off, hubDefault, d.cwdDevice, security = hunt))
     val setup = setupOf(code)
     val assistantModel = Start.assistantModel(code.assistantModel, agents, defaultModel, off)
     val chatModel = model ?: defaultModel
@@ -203,7 +220,7 @@ fun HomeScreen(
                 held = true
                 where = true
             }
-            else -> chat.startCode(setup, commands, onOpenSession)
+            else -> chat.startCode(setup, commands, onOpenSession, security = hunt)
         }
     }
     // Assistant and Code share the permission mode and Effort picked here (web picks)
@@ -219,9 +236,9 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread
-            val offersIncognito = (mode == StartMode.CHAT || coding) && !sending
-            TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }) }, actions = {
+            // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread, a hunt never incognito
+            val offersIncognito = Start.offersIncognito(mode) && !sending
+            TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }, onCanvas = onOpenCanvas, onMore = onMoreModes) }, actions = {
                 if (offersIncognito) IncognitoAction(privacy, code = coding, onChange = chat::setPrivacy)
             })
             if (offersIncognito && privacy.incognito) IncognitoMark(code = coding)
@@ -327,7 +344,7 @@ fun HomeScreen(
                         onModel = { pickModel(it, assistant = false) },
                         running = false,
                         busy = sending,
-                        placeholder = issue?.let { "Add a note for #${it.number}" } ?: Start.placeholder(StartMode.CODE),
+                        placeholder = issue?.let { "Add a note for #${it.number}" } ?: Start.placeholder(mode),
                         sendEmpty = issue != null,
                         onSend = ::send,
                         onStop = {},
@@ -352,18 +369,19 @@ fun HomeScreen(
                         },
                         // one Options chip beside the model (web SessionStart.tsx): the agent, then memory
                         options = {
-                            val customs = Start.customAgents(agents, code.agent).map { it.name to it.description.ifBlank { null } }
+                            val customs = Start.customAgents(agents, code.agent, hunt).map { it.name to it.description.ifBlank { null } }
                             OptionsChip(
                                 agent = if (customs.isEmpty()) null else AgentOption(setup.agent, listOf(Start.CODE_AGENT to "The default. Hands work to its subagents itself") + customs, onChange = { name ->
                                     // another agent brings its own model and computer: only the permission mode, Effort and Ultra stay
                                     val now = chat.code.value
                                     chat.setCode(CodeDefaults(agent = if (name == Start.CODE_AGENT) null else name, permissionMode = now.permissionMode, ultra = now.ultra, thinking = now.thinking, assistantModel = now.assistantModel))
                                 }),
-                                memory = if (privacy.incognito) null else MemoryOption(privacy.memory, onChange = { m -> chat.setPrivacy(privacy.copy(memory = m)) }),
+                                // Incognito left on from Code does not hold for a hunt: its memory setting shows
+                                memory = if (privacy.incognito && !hunt) null else MemoryOption(privacy.memory, onChange = { m -> chat.setPrivacy(privacy.copy(memory = m)) }),
                             )
                         },
                         plus = { dismiss ->
-                            CodePlus(code, setup, onChange = chat::setCode, onWhere = { gh ->
+                            CodePlus(code, setup, noRepo = hunt, onChange = chat::setCode, onWhere = { gh ->
                                 whereGithub = gh
                                 where = true
                             }, dismiss = dismiss)
@@ -423,7 +441,7 @@ fun HomeScreen(
             onDone = {
                 where = false
                 // a send waited for the place: it goes now; from a chip or "+" the place is only set
-                if (held) chat.startCode(setupOf(chat.code.value), commands, onOpenSession)
+                if (held) chat.startCode(setupOf(chat.code.value), commands, onOpenSession, security = hunt)
                 held = false
             },
             onDismiss = {
@@ -432,7 +450,8 @@ fun HomeScreen(
                 held = false
             },
             done = if (held) "Start" else "Done",
-            github = true,
+            // a folder only: a hunt starts in no GitHub repository (web SessionStart noRepo)
+            github = !hunt,
             startGithub = whereGithub,
             issue = issue,
             onIssue = { p ->

@@ -305,3 +305,13 @@ describe('specialist agents keep their key lines', () => {
     expect(MODE_NOTES.workflow).toStartWith('# Mode: workflow\nYou are one step of a workflow.');
   });
 });
+
+describe('diagrams in chat', () => {
+  test('chat, assistant and coder ask for a small mermaid diagram, in static text', () => {
+    const line = 'When a diagram, flow, architecture, timeline or comparison would explain the answer better, include a short ```mermaid diagram (flowchart, sequence, state, gantt, pie or mindmap) in the reply and keep it small; charts of real data stay PNG or SVG files.';
+    for (const name of ['chat', 'assistant', 'coder']) expect(BUILTIN_AGENTS.find((a) => a.name === name)!.prompt).toContain(line);
+    // subagents report to their caller, not the owner: no diagrams there
+    expect(BUILTIN_AGENTS.find((a) => a.name === 'reviewer')!.prompt).not.toContain('```mermaid');
+    expect(BASE_PROMPT).not.toContain('```mermaid');
+  });
+});

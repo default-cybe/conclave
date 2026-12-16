@@ -88,6 +88,19 @@ data class AppSettings(
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
+    /** Appearance, "Draw diagrams in chat": mermaid and svg blocks in replies as pictures, on this phone. */
+    val drawDiagrams: Boolean = true,
+    /** Security's picks (device, hunt folder, model) apart from Code's, so a hunt folder never becomes Code's next one (web SECURITY_PICKS_KEY). */
+    val huntDefaults: CodeDefaults = CodeDefaults(),
+    /** The side panel's folded groups, as "mode:key" ("delegated" for Delegated work). */
+    val panelFolded: Set<String> = emptySet(),
+    /** A tablet's side panel folded to its strip of icons. */
+    val panelCollapsed: Boolean = false,
+    /** All conversations' List options: Group by, Sort by, Pinned only and Archived (web useUi listGroup ...). */
+    val allGroup: String? = null,
+    val allSort: SortBy = SortBy.ACTIVITY,
+    val allPinned: Boolean = false,
+    val allArchived: Boolean = false,
 )
 
 /** A new chat's model and switches (CHAT-AND-MOTION 2.5). Null model: the hub's default. */
@@ -180,6 +193,17 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val motion = stringPreferencesKey("motion")
         val wrapProse = booleanPreferencesKey("wrap_prose")
         val wrapCode = booleanPreferencesKey("wrap_code")
+        val drawDiagrams = booleanPreferencesKey("draw_diagrams")
+        val huntModel = stringPreferencesKey("hunt_model")
+        val huntDevice = stringPreferencesKey("hunt_device")
+        val huntCwd = stringPreferencesKey("hunt_cwd")
+        val huntCwdDevice = stringPreferencesKey("hunt_cwd_device")
+        val panelFolded = stringSetPreferencesKey("panel_folded")
+        val panelCollapsed = booleanPreferencesKey("panel_collapsed")
+        val allGroup = stringPreferencesKey("all_group")
+        val allSort = stringPreferencesKey("all_sort")
+        val allPinned = booleanPreferencesKey("all_pinned")
+        val allArchived = booleanPreferencesKey("all_archived")
     }
 
     /** Code's device pick and its folder's device, from picks of any version (Start.savedPlace). */
@@ -238,6 +262,23 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         motion = p[Keys.motion] ?: "system",
         wrapProse = p[Keys.wrapProse],
         wrapCode = p[Keys.wrapCode],
+        drawDiagrams = p[Keys.drawDiagrams] ?: true,
+        // the permission mode, Effort and Ultra are shared with Code (web picks); the place and model are the hunt's own
+        huntDefaults = CodeDefaults(
+            model = p[Keys.huntModel],
+            device = p[Keys.huntDevice],
+            cwd = p[Keys.huntCwd],
+            cwdDevice = p[Keys.huntCwdDevice],
+            permissionMode = PermissionMode.entries.firstOrNull { it.wire == p[Keys.codePermission] } ?: PermissionMode.DEFAULT,
+            ultra = p[Keys.codeUltra] ?: false,
+            thinking = ThinkingLevel.from(p[Keys.codeThinking]),
+        ),
+        panelFolded = p[Keys.panelFolded] ?: emptySet(),
+        panelCollapsed = p[Keys.panelCollapsed] ?: false,
+        allGroup = p[Keys.allGroup],
+        allSort = SortBy.from(p[Keys.allSort]),
+        allPinned = p[Keys.allPinned] ?: false,
+        allArchived = p[Keys.allArchived] ?: false,
     )
 
     /** Null until the first read finishes. */
@@ -306,6 +347,28 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
 
     suspend fun setMotion(v: String) = edit { it[Keys.motion] = v }
     suspend fun setWrap(prose: Boolean, on: Boolean) = edit { it[if (prose) Keys.wrapProse else Keys.wrapCode] = on }
+    suspend fun setDrawDiagrams(on: Boolean) = edit { it[Keys.drawDiagrams] = on }
+    suspend fun setPanelFolded(keys: Set<String>) = edit { it[Keys.panelFolded] = keys }
+    suspend fun setPanelCollapsed(on: Boolean) = edit { it[Keys.panelCollapsed] = on }
+
+    /** All conversations' List options; Reset puts every one back. */
+    suspend fun setAllView(group: String, sort: SortBy, pinned: Boolean, archived: Boolean) = edit { p ->
+        p[Keys.allGroup] = group
+        p[Keys.allSort] = sort.wire
+        p[Keys.allPinned] = pinned
+        p[Keys.allArchived] = archived
+    }
+
+    /** A hunt's own place and model; the shared picks go with Code's. Never a repository (a hunt starts in a folder). */
+    suspend fun setHuntDefaults(d: CodeDefaults) = edit { p ->
+        if (d.model != null) p[Keys.huntModel] = d.model else p.remove(Keys.huntModel)
+        if (d.device != null) p[Keys.huntDevice] = d.device else p.remove(Keys.huntDevice)
+        if (d.cwd != null) p[Keys.huntCwd] = d.cwd else p.remove(Keys.huntCwd)
+        if (d.cwdDevice != null) p[Keys.huntCwdDevice] = d.cwdDevice else p.remove(Keys.huntCwdDevice)
+        p[Keys.codePermission] = d.permissionMode.wire
+        p[Keys.codeUltra] = d.ultra
+        if (d.thinking != null) p[Keys.codeThinking] = d.thinking.wire else p.remove(Keys.codeThinking)
+    }
 
     suspend fun setChatDefaults(d: ChatDefaults) = edit { p ->
         if (d.model != null) p[Keys.chatModel] = d.model else p.remove(Keys.chatModel)

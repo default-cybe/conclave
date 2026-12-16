@@ -251,8 +251,23 @@ public struct Routine: Sendable, Hashable, Decodable, Identifiable {
     public var cwd: String?
     /// The suggested routine it was added from (GET /api/routines/suggestions).
     public var suggestion: String?
+    /// The editor's other fields (web RoutineEditor, core types Routine).
+    public var model: String?
+    public var mode = "agent"
+    public var sessionPolicy = "new"
+    public var notify = "on_error"
+    public var onApproval: String?
+    public var allow: [String] = []
+    public var deny: [String] = []
+    public var precheck: String?
+    public var timeoutMin: Double?
+    public var maxCostUsd: Double?
+    public var webhookSecret: String?
+    /// A watch: it reads web pages, so it cannot post into the Assistant chat.
+    public var isWatch = false
 
-    private enum CodingKeys: String, CodingKey { case id, name, schedule, timezone, agent, prompt, enabled, lastRunAt, nextRunAt, device, cwd, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, name, schedule, timezone, agent, prompt, enabled, lastRunAt, nextRunAt, device, cwd, suggestion,
+        model, mode, sessionPolicy, notify, onApproval, allow, deny, precheck, timeoutMin, maxCostUsd, webhookSecret, watch }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -267,6 +282,18 @@ public struct Routine: Sendable, Hashable, Decodable, Identifiable {
         device = try c.opt(.device)
         cwd = try c.opt(.cwd)
         suggestion = try c.opt(.suggestion)
+        model = try? c.opt(.model)
+        mode = (try? c.or(.mode, "agent")) ?? "agent"
+        sessionPolicy = (try? c.or(.sessionPolicy, "new")) ?? "new"
+        notify = (try? c.or(.notify, "on_error")) ?? "on_error"
+        onApproval = try? c.opt(.onApproval)
+        allow = (try? c.or(.allow, [String]())) ?? []
+        deny = (try? c.or(.deny, [String]())) ?? []
+        precheck = try? c.opt(.precheck)
+        timeoutMin = try? c.opt(.timeoutMin)
+        maxCostUsd = try? c.opt(.maxCostUsd)
+        webhookSecret = try? c.opt(.webhookSecret)
+        isWatch = ((try? c.decodeNil(forKey: .watch)) == false)
     }
 }
 

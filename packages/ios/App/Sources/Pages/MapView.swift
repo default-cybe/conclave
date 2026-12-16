@@ -20,6 +20,9 @@ struct MapView: View {
     /// Open run on a workflow node: the run page in a sheet.
     @State private var run: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    /// Streams on the links (web useStreamMode, Android settings mapStreams): full, quiet or lines.
+    @AppStorage("mapStreams") private var streams = "full"
 
     private var phone: Bool { Metrics(sizeClass).compact }
     private var node: MapNode? { selected.flatMap { id in snapshot?.nodes.first { $0.id == id } } }
@@ -71,6 +74,17 @@ struct MapView: View {
         Segmented(options: [(false, "Map"), (true, "List")], selection: $listShown, id: "map-view")
     }
 
+    /// web MapPage streams: Full, Quiet, Lines; Reduce motion leaves only Lines.
+    private var streamsPicker: some View {
+        HStack(spacing: 8) {
+            Text(reduce ? "Streams: Lines, as animations are off" : "Streams").font(.sans(12.5)).foregroundStyle(Tone.fg3)
+            if !reduce {
+                Segmented(options: MapWords.streamModes, selection: Binding(get: { MapWords.streamMode(streams, reduced: false) }, set: { streams = $0 }), id: "map-streams")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
     /// iPad: the title, the sentence and the replay above the map, which takes the rest.
     private var canvasPage: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -80,6 +94,7 @@ struct MapView: View {
                     if let s = snapshot { Text(summary(s)).font(.sans(13)).foregroundStyle(Tone.fg3) }
                 }
                 Spacer(minLength: 0)
+                streamsPicker
                 viewPicker
             }
             .padding(.horizontal, 28).padding(.top, 28)
@@ -94,7 +109,7 @@ struct MapView: View {
 
     @ViewBuilder private var canvas: some View {
         if let s = snapshot, !s.nodes.isEmpty {
-            MapCanvasView(places: MapLayout.places(s), narrow: MapLayout.places(s, oneSide: true), conflicts: s.conflicts, selected: selected) { id in
+            MapCanvasView(places: MapLayout.places(s), narrow: MapLayout.places(s, oneSide: true), conflicts: s.conflicts, streams: MapWords.streamMode(streams, reduced: reduce), selected: selected) { id in
                 if s.nodes.contains(where: { $0.id == id }) { selected = id }
             }
         } else if snapshot != nil {

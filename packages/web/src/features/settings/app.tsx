@@ -47,6 +47,7 @@ export function AppearanceSection() {
   const textSize = useUi((s) => s.textSize);
   const toolImages = useUi((s) => s.toolImages);
   const showSpeed = useUi((s) => s.showSpeed);
+  const diagrams = useUi((s) => s.diagrams);
   const set = useUi((s) => s.set);
   // a member's greeting is their display name, set in Your account; the hub's ui.name is the owner's
   const owner = useIsOwner();
@@ -97,6 +98,9 @@ export function AppearanceSection() {
         </SettingRow>
         <SettingRow label="Show generation speed" help="Tokens per second next to the live status while a reply streams (an estimate from the text), and the real figure from the hub on the finished reply.">
           <OnOff label="Show generation speed" size={size} checked={showSpeed} onChange={(v) => set({ showSpeed: v })} />
+        </SettingRow>
+        <SettingRow label="Draw diagrams in chat" help="Mermaid diagrams and SVG pictures in a reply draw as pictures. Off shows their code.">
+          <OnOff label="Draw diagrams in chat" size={size} checked={diagrams} onChange={(v) => set({ diagrams: v })} />
         </SettingRow>
         <SettingRow label="Density" help="Compact tightens rows and uses 13px body text.">
           <Segmented<Density>

@@ -3,15 +3,18 @@ import SwiftUI
 
 /// An approval inline in the chat, as the web's ApprovalCard (components/inbox/ApprovalCard.tsx) and
 /// Android's Cards.kt: a raised card with a rule-2 line, the question in semibold with "Waiting 2 min"
-/// in amber (ticking each second), what it would run in a sunk box, the agent's reason in curly quotes,
-/// "Show the changes" for an edit, then Allow once (ink), the wider allow (outline), Deny (quiet, fault
-/// on press) and Always allow (quiet, asked first with the rule it saves) at the right. An answer draws
-/// an ok rule on the left and holds until its request finishes; a failed one is ready again.
+/// in amber (ticking each second), the file it would change, what it would run in a sunk box (an edit's
+/// change as a diff), the agent's reason in curly quotes, "Show the changes" for an edit or a write,
+/// then Allow once (ink), the wider allow (outline), Deny (quiet, fault on press) and Always allow…
+/// (quiet, asked first with the rule it saves) at the right. An answer draws an ok rule on the left and
+/// holds until its request finishes; a failed one is ready again.
 struct ApprovalCard: View {
     let request: ApprovalRequest
     let viewing: String
     /// Sends the answer; false when the request failed.
     let onAnswer: (ApprovalResponse) async -> Bool
+    /// A, S and D answer it from a keyboard (web ApprovalCard keys): only the first waiting card takes them.
+    var keys = false
     @State private var flow = ApprovalFlow()
     @State private var details = false
     @State private var changes = false
@@ -22,7 +25,9 @@ struct ApprovalCard: View {
         let phone = Metrics(sizeClass).compact
         let pr = request.tool == AskCards.pullRequest
         let line = request.summary.isEmpty ? request.tool : request.summary
+        // the whole change for the sheet (a Write's content too); an edit's change inline
         let diff = AskCards.diff(request.input)
+        let inline = AskCards.editDiff(request).map { Diffs.parse($0).filter { $0.kind != .meta } }
         CardFrame(from: Asks.fromLine(request, viewing: viewing), landed: flow.decided.map { $0 == .deny ? Tone.fg3 : Tone.ok }) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(pr ? "Open this pull request?" : "Allow \(request.tool)?")
@@ -32,25 +37,42 @@ struct ApprovalCard: View {
                 if let d = flow.decided {
                     Text(done(d)).font(.sans(phone ? 13 : 12)).foregroundStyle(Tone.fg3).contentTransition(.opacity)
                 } else {
+                    // how long it has waited, counting up (web ApprovalCard waitWords)
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        Text(AskCards.waitWords(Int64(ctx.date.timeIntervalSince1970 * 1000) - request.createdAt))
+                        Text(request.createdAt > 0 ? AskCards.waitWords(Int64(ctx.date.timeIntervalSince1970 * 1000) - request.createdAt) : "Waiting")
                             .font(.sans(phone ? 13 : 12)).monospacedDigit().foregroundStyle(Tone.warn)
                     }
                 }
             }
-            Text(line)
-                .font(pr ? .sans(13.5) : .mono(phone ? 13 : 12.5))
-                .foregroundStyle(Tone.fg)
-                .lineSpacing(3)
-                .lineLimit(details ? nil : 8)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
-                .padding(.top, 12)
-            // the agent's own words for it
+            // the file it would change, before any approval: the diff below has no header, a Write shows only its content
+            if let path = AskCards.target(request) {
+                Text(path).font(.mono(phone ? 13 : 12.5)).foregroundStyle(Tone.fg2).lineLimit(2).truncationMode(.head)
+                    .textSelection(.enabled).padding(.top, 10)
+                    .accessibilityLabel("File \(path)")
+                    .accessibilityIdentifier("approval-path")
+            }
+            if let inline, !inline.isEmpty {
+                DiffView(lines: details ? inline : Array(inline.prefix(8))).padding(.top, 12)
+                if !details, inline.count > 8 {
+                    Text("\(inline.count - 8) more lines in Details").font(.sans(12)).foregroundStyle(Tone.fg3).padding(.top, 4)
+                }
+            } else {
+                Text(AskCards.body(request))
+                    .font(pr ? .sans(13.5) : .mono(phone ? 13 : 12.5))
+                    .foregroundStyle(Tone.fg)
+                    .lineSpacing(3)
+                    .lineLimit(details ? nil : 8)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
+                    .padding(.top, 12)
+            }
+            // the agent's own words for it, in curly quotes
             if let reason = AskCards.reason(request.input, line: line) {
-                Text(reason).font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg2).padding(.top, 8)
+                Text(reason)
+                    .font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg2).lineSpacing(2).lineLimit(details ? nil : 2)
+                    .padding(.top, 10)
             }
             if diff != nil {
                 Button("Show the changes") { changes = true }
@@ -73,11 +95,12 @@ struct ApprovalCard: View {
             .disabled(flow.decided != nil)
             .animation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce), value: flow.decided)
         }
+        // a standing rule asks first, with the rule it saves (web ApprovalCard ConfirmDialog)
         .alert("Always allow this?", isPresented: Binding(get: { flow.confirmingAlways }, set: { if !$0 { flow = flow.cancelAlways() } })) {
             Button("Always allow") { send(flow.confirmAlways(), .allowAlways(rule: request.suggestedRule)) }
             Button("Cancel", role: .cancel) { flow = flow.cancelAlways() }
         } message: {
-            Text("Conclave saves \(AskCards.alwaysRule(request)) to the hub's permissions and stops asking when a session matches it. Remove it later in Settings, Permissions.")
+            Text("Conclave saves this rule to the hub's permissions and stops asking when a session matches it.\n\n\(AskCards.alwaysRule(request))\n\nRemove it later in Settings, Permissions.")
         }
         .sheet(isPresented: $changes) {
             if let diff {
@@ -102,9 +125,9 @@ struct ApprovalCard: View {
 
     @ViewBuilder private func buttons(_ phone: Bool) -> some View {
         let h: CGFloat = phone ? 44 : 30
-        answer("Allow once", .once, .allowOnce, look: .solid, height: h)
-        if AskCards.wider(request) { answer(Asks.sessionLabel(request), .session, .allowSession, look: .outline, height: h) }
-        answer("Deny", .deny, .deny(), look: .quietFault, height: h)
+        answer("Allow once", .once, .allowOnce, look: .solid, height: h, key: "a")
+        if AskCards.wider(request) { answer(Asks.sessionLabel(request), .session, .allowSession, look: .outline, height: h, key: "s") }
+        answer("Deny", .deny, .deny(), look: .quietFault, height: h, key: "d")
     }
 
     @ViewBuilder private func trailing(_ phone: Bool) -> some View {
@@ -112,7 +135,7 @@ struct ApprovalCard: View {
             if AskCards.wider(request) {
                 // asks first, with the rule it saves
                 Button("Always allow…") { flow = flow.askAlways() }
-                    .buttonStyle(CVButton(look: .quiet, height: phone ? 44 : 30))
+                    .buttonStyle(CVButton(look: .quiet, height: phone ? 44 : 30, size: phone ? 15 : 13))
             }
             Button(details ? "Hide details" : "Details") {
                 withAnimation(Motion.of(Motion.ease, reduce: reduce)) { details.toggle() }
@@ -121,11 +144,14 @@ struct ApprovalCard: View {
         }
     }
 
-    private func answer(_ title: String, _ c: ApprovalFlow.Choice, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat) -> some View {
+    private func answer(_ title: String, _ c: ApprovalFlow.Choice, _ r: ApprovalResponse, look: CVButton.Look, height: CGFloat, key: Character? = nil) -> some View {
         Button(title) { send(flow.decide(c), r) }
             .buttonStyle(CVButton(look: look, height: height, size: height > 40 ? 15 : 13))
+            // ViewThatFits draws the buttons once, so each key has one owner
+            .keyboardShortcut(keys ? key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
     }
 
+    /// Sends a tap once; the card holds it until the request finishes, and a failed one is ready again.
     private func send(_ next: (ApprovalFlow, Bool), _ r: ApprovalResponse) {
         flow = next.0
         guard next.1 else { return }
@@ -138,8 +164,9 @@ struct ApprovalCard: View {
 
 /// A question inline in the chat, as the web's QuestionCard: several questions in one request step
 /// one at a time with "1 of 2" beside the question, the answers sent together after the last. A tap on
-/// an option answers its step (multiple choice: taps pick, Send answers); "Other answer" has its own
-/// send arrow. Options are quiet rows (label 14 medium, description 13 fg-3), bordered tiles on a phone.
+/// a single choice answers its step; a multiple choice picks, and Send answers (a typed Other answer
+/// wins). "Other answer" has its own send arrow. Options are quiet rows (label 14 medium, description
+/// 13 fg-3) with a ring or box that fills in signal, bordered tiles on a phone.
 struct QuestionCard: View {
     let request: QuestionRequest
     let viewing: String
@@ -176,12 +203,6 @@ struct QuestionCard: View {
                 }
                 .padding(.top, 8)
                 .padding(.horizontal, phone ? 0 : -12)
-                if q.multiSelect {
-                    Button(flow.sending ? "Sending" : "Send") { commit(q, q.options.map(\.label).filter(flow.picked.contains).joined(separator: ", ")) }
-                        .buttonStyle(CVButton(look: .solid, height: phone ? 48 : 30, radius: phone ? Radius.tile : Radius.r2, size: phone ? 16 : 13, full: phone))
-                        .disabled(flow.sending || flow.picked.isEmpty)
-                        .padding(.top, 8)
-                }
                 let typed = flow.reply.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack(spacing: 6) {
                     TextField("Other answer", text: Binding(get: { flow.reply }, set: { flow.reply = $0 }))
@@ -202,6 +223,15 @@ struct QuestionCard: View {
                 .frame(height: phone ? 48 : 32)
                 .panel(phone ? Tone.surface2 : Tone.sunk, radius: phone ? Radius.tile : Radius.r2, border: Tone.rule)
                 .padding(.top, 8)
+                .disabled(flow.sending)
+                if q.multiSelect {
+                    // the picks in option order, or the typed Other answer when there is one
+                    let value = AskCards.answer(q, picked: Set(flow.picked), other: flow.reply)
+                    Button(flow.sending ? "Sending" : "Send") { if let value { commit(q, value) } }
+                        .buttonStyle(CVButton(look: .solid, height: phone ? 48 : 30, radius: phone ? Radius.tile : Radius.r2, size: phone ? 16 : 13, full: phone))
+                        .disabled(flow.sending || value == nil)
+                        .padding(.top, 8)
+                }
             }
         }
     }
@@ -209,7 +239,7 @@ struct QuestionCard: View {
     /// Answers this step: the next one, or after the last the answers go, once.
     private func commit(_ q: Question, _ value: String) {
         let (next, send) = flow.answer(q.question, value)
-        flow = next
+        withAnimation(.easeOut(duration: 0.15)) { flow = next }
         guard let send else { return }
         Task {
             let ok = await onAnswer(send)
@@ -220,10 +250,11 @@ struct QuestionCard: View {
     private func option(_ q: Question, _ o: QuestionOption, _ phone: Bool) -> some View {
         let on = flow.picked.contains(o.label)
         return Button {
+            // a single choice answers its step (web QuestionCard commit)
             if q.multiSelect { flow = flow.pick(o.label) } else { commit(q, o.label) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: q.multiSelect ? (on ? "checkmark.square.fill" : "square") : "circle")
+                Image(systemName: q.multiSelect ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
                     .font(.system(size: 14))
                     .foregroundStyle(on ? Tone.signal : Tone.fg4)
                     .contentTransition(.symbolEffect(.replace))

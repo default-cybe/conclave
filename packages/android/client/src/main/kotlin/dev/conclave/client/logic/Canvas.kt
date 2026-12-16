@@ -120,6 +120,9 @@ object Canvas {
         is CanvasFile.Workflow -> "/canvas/workflow/${enc(f.runId ?: f.id)}"
     }
 
+    /** A file's list key: unique in its group, a run by its run id (two runs of one workflow share id and name). */
+    fun rowKey(group: String, f: CanvasFile): String = "$group:${webPath(f)}"
+
     /** What New made, as the file its read-only canvas opens. */
     fun newFile(made: NewCanvasProgram): CanvasFile.Program = CanvasFile.Program(made.view.name, made.device, made.cwd, made.sessionId)
 

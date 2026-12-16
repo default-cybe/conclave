@@ -14,6 +14,7 @@
  *   Push the login fix     waiting on an approval for git push origin fix/login
  *   Move session routes    an open AskUserQuestion: "Keep the old API route?"
  *   Plan the week          a plain chat with a short answer
+ *   How a message travels  a chat whose reply has two mermaid diagrams and a broken one
  *   review-login-fix       a workflow run with one agent still working
  *   Raise the session timeout  a repo session on fernway/portal from a fake
  *                          GitHub (local bare repos and a small API): one
@@ -413,6 +414,20 @@ function scenarios(repo: string): Scenario[] {
           blocks: [
             {
               text: "Here's a plan that keeps Thursday safe:\n\n- **Mon:** finish the login redirect fix and open the PR\n- **Tue:** review both PRs in the morning, answer feedback on yours after lunch\n- **Wed:** merge, then write the demo script and do one dry run\n- **Thu:** keep the morning for fixes, demo in the afternoon\n- **Fri:** send demo notes and plan next week\n\nWant me to add these as tasks?",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      // diagrams in chat: two mermaid blocks that draw and a broken one that stays code
+      match: 'Draw how a message gets from my phone to a model',
+      steps: [
+        {
+          blocks: [
+            {
+              text:
+                'The path a message takes:\n\n```mermaid\nflowchart LR\n  A[Phone] --> B{Hub}\n  B --> C[Model]\n  B --> D[(Memory)]\n```\n\nOne turn, in order:\n\n```mermaid\nsequenceDiagram\n  You->>Hub: ask\n  Hub->>Model: prompt\n  Model-->>Hub: reply\n  Hub-->>You: answer\n```\n\nAnd one that is not finished:\n\n```mermaid\nflowchart LR\n  A --> \n```',
             },
           ],
         },
@@ -1022,6 +1037,15 @@ async function runHub(root: string): Promise<void> {
   // two hours ahead, so Home shows it as next and never as missed
   const at = (new Date().getHours() + 2) % 24;
   await api.createRoutine({ name: 'PR check', schedule: `0 ${at} * * *`, prompt: 'Check open PRs on fernway-web and the CI runs since the last check. Tell me what needs me.', cwd: repo, device: mac });
+  // a few tasks, so the Tasks pages show filters, priorities and due words
+  await api.createTask({ title: 'Write the demo script', status: 'todo', priority: 2, project: 'fernway-web', labels: ['demo'], due: Date.now() + 26 * 3600_000 });
+  await api.createTask({ title: 'Review the billing PR', status: 'review', priority: 3, project: 'fernway-web', agent: 'reviewer' });
+  await api.createTask({ title: 'Fix the login redirect', status: 'doing', priority: 1, project: 'fernway-web', labels: ['auth'], agent: 'coder' });
+  await api.createTask({ title: 'Plan next week', status: 'inbox', labels: ['planning'] });
+  // a meeting tomorrow, so the meeting page shows Start now and "Also include chats" (no prep runs: autoPrep off)
+  const meeting = await api
+    .request<{ id: string }>('POST', '/api/meetings', { device: mac, cwd: repo, title: 'Fernway demo review', agenda: 'Walk Alice through the login fix.', scheduledAt: Date.now() + 26 * 3600_000, durationMin: 30, tz: 'UTC', autoPrep: false })
+    .then((m) => m.id, () => undefined);
 
   // (a) a finished coding session with a diff and a test run
   const fix = await api.createSession({
@@ -1072,6 +1096,13 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     if (s.status !== 'idle') return false;
     return (await api.messages(chat.id)).some((m) => m.role === 'assistant' && JSON.stringify(m.content).includes('keeps Thursday safe'));
   }, () => sessionState(chat.id));
+  // a chat whose reply has mermaid diagrams (the apps draw them)
+  const diagrams = await api.createSession({ kind: 'chat', title: 'How a message travels', prompt: 'Draw how a message gets from my phone to a model.' });
+  await waitFor('the diagrams answer', async () => {
+    const s = await api.getSession(diagrams.id);
+    if (s.status !== 'idle') return false;
+    return (await api.messages(diagrams.id)).some((m) => m.role === 'assistant' && JSON.stringify(m.content).includes('sequenceDiagram'));
+  }, () => sessionState(diagrams.id));
 
   // (c) an open question
   const routes = await api.createSession({ title: 'Move session routes to v2', agent: 'coder', cwd: repo, device: mac, prompt: 'Move the session endpoints under /api/v2 and update the web client.' });
@@ -1271,7 +1302,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     process.exit(0);
   }
 
-  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, friends, shares, sharedProjects, github: github.url };
+  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, diagrams: diagrams.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, meeting, friends, shares, sharedProjects, github: github.url };
   if (opts.info) writeFileSync(opts.info, JSON.stringify(info, null, 2) + '\n');
 
   const web = running.conclave.webDir ? `${hub}/#token=${token}` : 'not built (bun run --filter @conclave/web build, then start this again)';

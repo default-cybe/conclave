@@ -194,6 +194,21 @@ public enum MeetingWords {
 
     public static func pastKey(_ m: Meeting) -> Int64 { m.startedAt ?? m.scheduledAt ?? m.createdAt }
 
+    /// The sidebar's Meetings row hint (web time.ts sideHint): a live or paused meeting, else the
+    /// nearest scheduled or ready one starting within the hour.
+    public static func sideHint(_ list: [Meeting], now: Int64) -> (live: Meeting?, next: Meeting?) {
+        if let live = list.first(where: { $0.status == "live" || $0.status == "paused" }) { return (live, nil) }
+        let next = list
+            .filter { ($0.status == "scheduled" || $0.status == "ready") && ($0.scheduledAt.map { $0 > now && $0 - now <= hour } ?? false) }
+            .min { ($0.scheduledAt ?? 0) < ($1.scheduledAt ?? 0) }
+        return (nil, next)
+    }
+
+    /// "in 42m" for the sidebar (always minutes: it is within the hour).
+    public static func sideCountdown(_ start: Int64, now: Int64) -> String {
+        "in \(max(1, (start - now + minute - 1) / minute))m"
+    }
+
     static func staleAt(_ m: Meeting, _ at: Int64) -> Int64 { at + Int64(m.durationMin ?? 0) * minute + notHeldAfter }
 
     public static func notHeld(_ m: Meeting, now: Int64) -> Bool {
