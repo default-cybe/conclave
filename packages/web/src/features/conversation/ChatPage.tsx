@@ -46,6 +46,7 @@ import { closePreview, openContinue, useChatUi } from './state';
 import { acceptFileDrag, droppedFiles } from '@/lib/fileDrop';
 import { AddPeopleDialog, PeopleControl, PeopleSheet, useGuest, useHasPeople, useParticipants } from '@/features/chat/shared';
 import { IncognitoMark } from './incognito';
+import { Slot } from '@/lib/next';
 
 export default function ChatPage() {
   const params = useParams<{ id?: string }>();
@@ -317,6 +318,8 @@ function ChatMenu({ id, onRename }: { id: string; onRename: () => void }) {
             { group: true, label: tokens ? `Usage, ${compact(tokens)} tokens, ${usd(session.stats.costUsd)}${worthLine(session.stats) ? `, ${worthLine(session.stats)}` : ''}` : 'No usage yet' },
           ]}
         />
+        {/* the Next look: Move to folder, Hide Purl (renders nothing when Next is off) */}
+        <Slot name="chat.menu.items" session={session} sessionId={session.id} onDone={() => setOpen(false)} />
       </Popover>
       <AddPeopleDialog session={session} taken={(people ?? []).filter((r) => r.state === 'active' || r.state === 'invited')} open={adding} onClose={() => setAdding(false)} onAdded={() => {}} />
       <ConfirmDialog
