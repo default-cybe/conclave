@@ -60,6 +60,71 @@ class UpdatePromptTest {
     }
 
     @Test
+    fun silentInstallNeedsAndroid12AndTheInstallPermission() {
+        assertTrue(UpdatePrompt.silentInstall(31, canInstall = true, failedBefore = false))
+        assertTrue(UpdatePrompt.silentInstall(37, canInstall = true, failedBefore = false))
+        // Android 11 always asks
+        assertFalse(UpdatePrompt.silentInstall(30, canInstall = true, failedBefore = false))
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = false, failedBefore = false))
+        // this version failed through the session: the system installer instead
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, failedBefore = true))
+    }
+
+    @Test
+    fun anUpdateInstallsByItselfOncePerVersionAndNeverWhenSkipped() {
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = null, autoCommitted = null))
+        assertFalse(UpdatePrompt.installsBySelf(silent = false, version = "0.9.3", skipped = null, autoCommitted = null))
+        // Skip this version (or an older skipped one that is not newer)
+        assertFalse(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = "0.9.3", autoCommitted = null))
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = "0.9.2", autoCommitted = null))
+        // it already started once for this version (a no on the confirm screen, a restart): Install now asks
+        assertFalse(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = null, autoCommitted = "0.9.3"))
+        // a newer version gets its own one
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.4", skipped = null, autoCommitted = "0.9.3"))
+    }
+
+    @Test
+    fun aResumedInstallWaitsForTheAppToBeAwayWhenItInstallsByItself() {
+        // allowed while away: never commits while the app opens
+        assertEquals(UpdatePrompt.Resume.WaitAway, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = true, bySelf = true))
+        assertEquals(UpdatePrompt.Resume.Installer, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = true, bySelf = false))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = false, fileExists = true, canInstall = true, bySelf = true))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = false, bySelf = false))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = true, fileExists = false, canInstall = true, bySelf = true))
+    }
+
+    @Test
+    fun theSilentInstallWaitsForFiveMinutesAwayAfterTheAppWasInSight() {
+        val m = UpdatePrompt.AWAY_MS
+        // a start in the background (restore in Application.onCreate): never, until shown and left
+        assertNull(UpdatePrompt.hiddenSince(null, shown = false, visible = false, now = 1_000))
+        assertNull(UpdatePrompt.awayWait(null, 1_000))
+        // in sight: never
+        assertNull(UpdatePrompt.hiddenSince(500, shown = true, visible = true, now = 1_000))
+        // left: the clock starts, and keeps its start while it stays away
+        assertEquals(1_000L, UpdatePrompt.hiddenSince(null, shown = true, visible = false, now = 1_000))
+        assertEquals(1_000L, UpdatePrompt.hiddenSince(1_000, shown = true, visible = false, now = 9_000))
+        assertEquals(m, UpdatePrompt.awayWait(1_000, 1_000))
+        assertEquals(m - 60_000, UpdatePrompt.awayWait(1_000, 61_000))
+        assertEquals(0L, UpdatePrompt.awayWait(1_000, 1_000 + m))
+        assertEquals(0L, UpdatePrompt.awayWait(1_000, 1_000 + m * 3))
+        // back in sight (camera, file picker, sign-in) and away again: the clock starts over
+        val back = UpdatePrompt.hiddenSince(1_000, shown = true, visible = true, now = 120_000)
+        assertNull(back)
+        assertEquals(m, UpdatePrompt.awayWait(UpdatePrompt.hiddenSince(back, shown = true, visible = false, now = 130_000), 130_000))
+    }
+
+    @Test
+    fun theSessionStatusPicksConfirmDoneCancelledOrFallback() {
+        // PackageInstaller.STATUS_*
+        assertEquals(UpdatePrompt.AfterInstall.Confirm, UpdatePrompt.afterInstall(-1))
+        assertEquals(UpdatePrompt.AfterInstall.Done, UpdatePrompt.afterInstall(0))
+        assertEquals(UpdatePrompt.AfterInstall.Cancelled, UpdatePrompt.afterInstall(3))
+        // FAILURE, BLOCKED, INVALID, CONFLICT, STORAGE, INCOMPATIBLE, TIMED_OUT, and unknown ones
+        for (s in listOf(1, 2, 4, 5, 6, 7, 8, 99)) assertEquals(UpdatePrompt.AfterInstall.Fallback, UpdatePrompt.afterInstall(s))
+    }
+
+    @Test
     fun whatsNewIsTheFirstPlainLineOfTheNotes() {
         assertNull(UpdatePrompt.whatsNew(""))
         assertNull(UpdatePrompt.whatsNew("  \n\n "))

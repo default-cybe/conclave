@@ -36,6 +36,76 @@ object UpdatePrompt {
     fun resumeInstall(pending: Boolean, fileExists: Boolean, canInstall: Boolean): Boolean =
         pending && fileExists && canInstall
 
+    /**
+     * Install without asking and without the Install tap: Android 12+ ([sdk]
+     * 31), this app may install apps, and this version did not fail that way
+     * before ([failedBefore]). Android skips the tap for an app that updates
+     * itself (PackageInstallerSession isSelfUpdate); when it still asks, its
+     * confirm screen opens.
+     */
+    fun silentInstall(sdk: Int, canInstall: Boolean, failedBefore: Boolean): Boolean =
+        sdk >= 31 && canInstall && !failedBefore
+
+    /**
+     * [version] waits to install by itself once the app is away: it can
+     * ([silent], silentInstall), it is not [skipped], and no install started
+     * by itself for it yet ([autoCommitted]): one per version, so after a no
+     * on Android's confirm screen it asks with Install now instead.
+     */
+    fun installsBySelf(silent: Boolean, version: String, skipped: String?, autoCommitted: String?): Boolean =
+        silent && autoCommitted != version && !isSkipped(version, skipped)
+
+    /** What the app does when it comes back with a checked APK (resume). */
+    enum class Resume {
+        Nothing,
+        /** Installs by itself once the app is away, never while it opens. */
+        WaitAway,
+        /** The system installer (or Android's session) now. */
+        Installer,
+    }
+
+    /** An install that waited for the install permission ([resumeInstall]) goes on: by itself when [bySelf] (installsBySelf), else now. */
+    fun resume(pending: Boolean, fileExists: Boolean, canInstall: Boolean, bySelf: Boolean): Resume = when {
+        !resumeInstall(pending, fileExists, canInstall) -> Resume.Nothing
+        bySelf -> Resume.WaitAway
+        else -> Resume.Installer
+    }
+
+    /** How long the app stays out of sight before an update installs without a tap; a camera, file picker or sign-in comes back sooner. */
+    const val AWAY_MS = 5 * 60_000L
+
+    /**
+     * Since when the app is out of sight: from the moment it left after it
+     * was in sight in this process ([shown]), kept from [previous]. Null
+     * while in sight, or when it never was (a start in the background).
+     */
+    fun hiddenSince(previous: Long?, shown: Boolean, visible: Boolean, now: Long): Long? =
+        if (visible || !shown) null else previous ?: now
+
+    /** How long to wait before the silent install: null while it must not happen ([hiddenSince] null), 0 once away [AWAY_MS]. */
+    fun awayWait(hiddenSince: Long?, now: Long): Long? =
+        hiddenSince?.let { (AWAY_MS - (now - it)).coerceAtLeast(0L) }
+
+    /** What happens after Android's install session reports [status] (PackageInstaller.EXTRA_STATUS). */
+    enum class AfterInstall {
+        /** Android still wants a tap: its confirm screen opens. */
+        Confirm,
+        /** Installed. */
+        Done,
+        /** The person said no on the confirm screen: the update stays ready. */
+        Cancelled,
+        /** It failed: say why and open the system installer instead. */
+        Fallback,
+    }
+
+    /** PackageInstaller's STATUS_PENDING_USER_ACTION (-1), STATUS_SUCCESS (0), STATUS_FAILURE_ABORTED (3); anything else failed. */
+    fun afterInstall(status: Int): AfterInstall = when (status) {
+        -1 -> AfterInstall.Confirm
+        0 -> AfterInstall.Done
+        3 -> AfterInstall.Cancelled
+        else -> AfterInstall.Fallback
+    }
+
     private val HEADING = Regex("""^#{1,6}\s*""")
     private val MARKER = Regex("""^(?:[-*+]|\d+[.)])\s+""")
     private val LINK = Regex("""\[([^\]]+)]\([^)]*\)""")

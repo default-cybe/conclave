@@ -1224,7 +1224,9 @@ conclave login https://hub.example.com --code ABCD-EFGH
    there is nothing else to install.
 
 From then on the app updates itself from the releases: Settings, About says
-**Update available**, and Android asks you to tap Install (section 14).
+**Update available**. On Android 12 or later new versions install by themselves
+a few minutes after you leave the app; older Android asks you to tap Install
+(section 14).
 
 **Pair another device from the phone.** Settings > Devices > **Pair** makes a
 pairing code, as **Pair a device** on the web's Devices page does. Pick

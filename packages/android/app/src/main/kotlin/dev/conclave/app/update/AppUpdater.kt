@@ -1,12 +1,17 @@
 package dev.conclave.app.update
 
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import dev.conclave.app.BuildConfig
 import dev.conclave.app.data.TinkEd25519
 import dev.conclave.client.update.AppUpdates
@@ -18,15 +23,20 @@ import dev.conclave.client.update.UpdatePrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** Where the app's own update stands (the dialog at app start, the account row's dot, Settings, About). */
@@ -44,7 +54,7 @@ sealed interface UpdateState {
 
     data class Downloading(val version: String, val percent: Int) : UpdateState
 
-    /** Downloaded and checked: the system installer opens; the person taps Install. */
+    /** Downloaded and checked: Android installs it, by itself once the app is away (installsBySelf), else the person taps Install. */
     data class Ready(val version: String, val file: File) : UpdateState
 
     data class Failed(val version: String, val why: String, val apk: UpdateArtifact?) : UpdateState
@@ -69,6 +79,16 @@ val UpdateState.waiting: String?
  * sideloaded app; the release APK is signed with the same key as the one
  * installed, so it updates in place and keeps the pairing.
  *
+ * The APK goes to Android through a PackageInstaller session. On Android 12+
+ * a new version downloads and installs without asking and without the tap
+ * (UPDATE_PACKAGES_WITHOUT_USER_ACTION; Android allows it for an app that
+ * updates itself), once the app left the screen and stayed away AWAY_MS,
+ * since the update restarts it. When Android still wants a tap, its confirm
+ * screen opens (when the app comes back, if it was away). When a session
+ * fails, the checked APK stays and that version goes through the system
+ * installer as before, at once in front or at the next start. The bytes
+ * written to the session are checked against the SHA-256 again.
+ *
  * The last manifest read is kept, so an update found earlier is offered
  * again at the next start without waiting for the next look. A download
  * checked earlier is checked again at start and offered as Install now. An
@@ -77,14 +97,43 @@ val UpdateState.waiting: String?
  * asks (Skip this version, Don't show at startup) is in the settings store
  * (data/SettingsStore.kt, client UpdatePrompt).
  */
-class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
+class AppUpdater(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val visible: StateFlow<Boolean>,
+    /** The version the person skipped (Skip this version), from the settings store. */
+    private val skipped: suspend () -> String?,
+) {
     private val key = Minisign.readKey(BuildConfig.UPDATE_KEY)
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     private val _state = MutableStateFlow(stateOf(saved()))
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+    private val _autoCommitted = MutableStateFlow(prefs.getString(AUTO_COMMITTED, null))
+    /** The version an install by itself was started for: screens key on it, so their text follows a no on Android's screen. */
+    val autoCommitted: StateFlow<String?> = _autoCommitted.asStateFlow()
 
     private var job: Job? = null
+    private var away: Job? = null
+
+    /** Android's confirm screen for a session that still wants a tap, until the app is in front to open it. */
+    private var confirm: Intent? = null
+
+    /** Since when the app is out of sight after it was in sight in this process (client UpdatePrompt.hiddenSince). */
+    private val hiddenSince = MutableStateFlow<Long?>(null)
+
+    init {
+        abandonLeftoverSession()
+        scope.launch {
+            var shown = false
+            visible.collect { v ->
+                shown = shown || v
+                hiddenSince.value = UpdatePrompt.hiddenSince(hiddenSince.value, shown, v, SystemClock.elapsedRealtime())
+            }
+        }
+    }
+
+    // after away and hiddenSince: the restore may use them
     private var restoring: Job? = restoreReady()
 
     /** A cold start looks now; when the app comes back, look when an hour has passed since the last look. */
@@ -132,9 +181,30 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         if (!file.exists()) return null
         return scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { AppUpdates.verify(file.inputStream(), a.apk, k, TinkEd25519) }.isSuccess }
-            // no resumeIfPending here: the process may start in the background, where Android blocks the installer
-            if (ok && _state.value == a) _state.value = UpdateState.Ready(a.version, file)
+            if (ok && _state.value == a) {
+                prefs.edit().putString(READY_SHA, a.apk.sha256).apply()
+                _state.value = UpdateState.Ready(a.version, file)
+                if (installsBySelf(a.version, skipped())) installWhenAway(file)
+                // only in front: the process may start in the background, where Android blocks the installer
+                if (visible.value) resumeIfPending()
+            }
         }
+    }
+
+    /** Android 12+ installs [version] without a tap (client UpdatePrompt.silentInstall). */
+    private fun canInstallSilently(version: String): Boolean =
+        UpdatePrompt.silentInstall(Build.VERSION.SDK_INT, context.packageManager.canRequestPackageInstalls(), prefs.getString(SESSION_FAILED, null) == version)
+
+    /** [version] installs by itself once the app is away: silent, not [skipped], not started by itself before (client UpdatePrompt.installsBySelf). */
+    fun installsBySelf(version: String, skipped: String?): Boolean =
+        UpdatePrompt.installsBySelf(canInstallSilently(version), version, skipped, prefs.getString(AUTO_COMMITTED, null))
+
+    /** A new version offered when it installs by itself: download it without asking. */
+    suspend fun installIfSilent() {
+        // a download checked earlier is used, not fetched again
+        restoring?.join()
+        val a = _state.value as? UpdateState.Available ?: return
+        if (installsBySelf(a.version, skipped())) install(a.version, a.apk)
     }
 
     /** What a manifest offers this build; Idle (or Off without a key) when it is up to date or there is none. */
@@ -155,9 +225,9 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             try {
                 val file = download(version, apk)
                 withContext(Dispatchers.IO) { AppUpdates.verify(file.inputStream(), apk, k, TinkEd25519) }
-                prefs.edit().putString(READY_VERSION, version).putString(READY_FILE, file.path).apply()
+                prefs.edit().putString(READY_VERSION, version).putString(READY_FILE, file.path).putString(READY_SHA, apk.sha256).apply()
                 _state.value = UpdateState.Ready(version, file)
-                openInstaller(file)
+                if (installsBySelf(version, skipped())) installWhenAway(file) else openInstaller(file)
             } catch (e: SignatureException) {
                 _state.value = UpdateState.Failed(version, e.message ?: "The download did not check out.", apk)
             } catch (e: Exception) {
@@ -213,20 +283,190 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             runCatching { context.startActivity(allow) }
             return false
         }
+        away?.cancel()
+        val version = prefs.getString(READY_VERSION, null)
+        // this version failed through a session before: the system installer, as before
+        if (version != null && prefs.getString(SESSION_FAILED, null) == version) {
+            val opened = openView(file)
+            if (opened) clearPending()
+            return opened
+        }
+        scope.launch(Dispatchers.IO) { commit(file) }
+        return true
+    }
+
+    /**
+     * The update restarts the app: it installs once the app left the screen
+     * and stayed away AWAY_MS (a camera, file picker or sign-in comes back
+     * sooner and starts the clock over). Never in a process that started in
+     * the background and was not shown. One per version (AUTO_COMMITTED).
+     */
+    private fun installWhenAway(file: File) {
+        away?.cancel()
+        away = scope.launch {
+            val self = this
+            hiddenSince.collectLatest { at ->
+                val wait = UpdatePrompt.awayWait(at, SystemClock.elapsedRealtime()) ?: return@collectLatest
+                delay(wait)
+                // no suspension from here to the claim: coming back now cannot start a second wait
+                self.cancel()
+                val r = _state.value as? UpdateState.Ready ?: return@collectLatest
+                if (prefs.getString(AUTO_COMMITTED, null) == r.version) return@collectLatest
+                setAutoCommitted(r.version)
+                // coming back during the write does not cut the session short
+                withContext(NonCancellable + Dispatchers.IO) { commit(file, away = true) }
+            }
+        }
+    }
+
+    private fun setAutoCommitted(version: String?) {
+        prefs.edit().apply { if (version == null) remove(AUTO_COMMITTED) else putString(AUTO_COMMITTED, version) }.apply()
+        _autoCommitted.value = version
+    }
+
+    /**
+     * The checked APK to Android in an install session; onInstallStatus gets
+     * the answer. [away]: installing by itself, so the app coming back during
+     * the write drops this session and waits for the next time it is away.
+     */
+    private fun commit(file: File, away: Boolean = false) {
+        val installer = context.packageManager.packageInstaller
+        // one waiting for a tap that never came: this one takes its place
+        abandonSession(prefs.getInt(SESSION_ID, -1))
+        var id = -1
+        try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(context.packageName)
+            params.setSize(file.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            id = installer.createSession(params)
+            prefs.edit().putInt(SESSION_ID, id).apply()
+            val sha = MessageDigest.getInstance("SHA-256")
+            installer.openSession(id).use { session ->
+                session.openWrite("conclave.apk", 0, file.length()).use { out ->
+                    DigestInputStream(file.inputStream(), sha).use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                // the bytes Android gets are the ones checked after the download
+                val hex = sha.digest().joinToString("") { "%02x".format(it) }
+                if (!hex.equals(prefs.getString(READY_SHA, null), ignoreCase = true)) throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                // back in front while the APK was written: the update would restart the app under the person
+                if (away && visible.value) {
+                    abandonSession(id)
+                    setAutoCommitted(null)
+                    installWhenAway(file)
+                    return
+                }
+                // mutable: Android adds the status to it
+                val status = PendingIntent.getBroadcast(context, id, Intent(context, InstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                session.commit(status.intentSender)
+            }
+            clearPending()
+        } catch (e: SignatureException) {
+            abandonSession(id)
+            dropReady(e.message ?: "The download did not check out.")
+        } catch (e: Exception) {
+            abandonSession(id)
+            sessionFailed()
+        }
+    }
+
+    private fun abandonSession(id: Int) {
+        if (id < 0) return
+        runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+        if (prefs.getInt(SESSION_ID, -1) == id) prefs.edit().remove(SESSION_ID).apply()
+    }
+
+    /**
+     * A session an earlier run left: one committed and waiting for Android's
+     * tap stays (its answer may still come, and the next commit replaces
+     * it); a half-written one is abandoned; a finished one is forgotten.
+     */
+    private fun abandonLeftoverSession() {
+        val id = prefs.getInt(SESSION_ID, -1)
+        if (id < 0) return
+        val info = runCatching { context.packageManager.packageInstaller.getSessionInfo(id) }.getOrNull()
+        when {
+            info == null -> prefs.edit().remove(SESSION_ID).apply()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isCommitted -> Unit
+            else -> abandonSession(id)
+        }
+    }
+
+    /** The APK no longer matches what was checked: it is deleted and never installed. */
+    private fun dropReady(why: String) {
+        val version = prefs.getString(READY_VERSION, null) ?: return
+        prefs.getString(READY_FILE, null)?.let { File(it).delete() }
+        prefs.edit().remove(READY_VERSION).remove(READY_FILE).remove(READY_SHA).remove(PENDING).apply()
+        _state.value = UpdateState.Failed(version, why, null)
+    }
+
+    /** The session's answer (InstallReceiver). */
+    fun onInstallStatus(intent: Intent) {
+        // a session replaced or abandoned since: its answer changes nothing
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (id < 0 || id != prefs.getInt(SESSION_ID, -1)) return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val step = UpdatePrompt.afterInstall(status)
+        if (step != UpdatePrompt.AfterInstall.Confirm) prefs.edit().remove(SESSION_ID).apply()
+        when (step) {
+            UpdatePrompt.AfterInstall.Confirm -> {
+                confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                openConfirm()
+            }
+            UpdatePrompt.AfterInstall.Done -> {
+                confirm = null
+                prefs.edit().remove(READY_VERSION).remove(READY_FILE).remove(READY_SHA).apply()
+            }
+            UpdatePrompt.AfterInstall.Cancelled -> confirm = null
+            UpdatePrompt.AfterInstall.Fallback -> sessionFailed()
+        }
+    }
+
+    /** Android's confirm screen; it cannot open from the background, so it waits for the app to come back (resumeIfPending). */
+    private fun openConfirm() {
+        val c = confirm ?: return
+        if (visible.value && runCatching { context.startActivity(c) }.isSuccess) confirm = null
+    }
+
+    /**
+     * A session failed: the checked APK stays Ready, and this version goes
+     * through the system installer from now on, at once when the app is in
+     * front, else when it comes back (resumeIfPending), so updates never get stuck.
+     */
+    private fun sessionFailed() {
+        confirm = null
+        val version = prefs.getString(READY_VERSION, null) ?: return
+        val file = File(prefs.getString(READY_FILE, null) ?: return)
+        if (!file.exists()) return
+        prefs.edit().putString(SESSION_FAILED, version).putBoolean(PENDING, true).apply()
+        _state.value = UpdateState.Ready(version, file)
+        if (visible.value) openInstaller(file)
+    }
+
+    /** The system installer for the APK: the person taps Install. */
+    private fun openView(file: File): Boolean {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
         val view = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val opened = runCatching { context.startActivity(view) }.isSuccess
-        if (opened) clearPending()
-        return opened
+        return runCatching { context.startActivity(view) }.isSuccess
     }
 
-    /** When the app comes back: an install that waited for the permission opens the installer once it is allowed. */
+    /** When the app comes back: Android's confirm screen that waited opens, and an install that waited for the permission opens the installer once it is allowed. */
     fun resumeIfPending() {
+        openConfirm()
         val r = _state.value as? UpdateState.Ready ?: return
         val pending = prefs.getBoolean(PENDING, false)
-        if (UpdatePrompt.resumeInstall(pending, r.file.exists(), context.packageManager.canRequestPackageInstalls())) openInstaller(r.file)
+        // a tap remembered from before the permission: installs by itself once away, never while the app opens
+        when (UpdatePrompt.resume(pending, r.file.exists(), context.packageManager.canRequestPackageInstalls(), installsBySelf(r.version, null))) {
+            UpdatePrompt.Resume.Nothing -> Unit
+            UpdatePrompt.Resume.WaitAway -> {
+                clearPending()
+                installWhenAway(r.file)
+            }
+            UpdatePrompt.Resume.Installer -> openInstaller(r.file)
+        }
     }
 
     /** No install waits any more (Skip this version). */
@@ -240,5 +480,9 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         private const val READY_VERSION = "readyVersion"
         private const val READY_FILE = "readyFile"
         private const val PENDING = "installPending"
+        private const val SESSION_FAILED = "sessionFailedVersion"
+        private const val READY_SHA = "readySha256"
+        private const val SESSION_ID = "sessionId"
+        private const val AUTO_COMMITTED = "autoCommittedVersion"
     }
 }

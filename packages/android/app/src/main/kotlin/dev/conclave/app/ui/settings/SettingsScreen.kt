@@ -455,10 +455,11 @@ fun SettingsScreen(
             InfoRow("App version", BuildConfig.VERSION_NAME)
             // the app's own update from the public releases (update/AppUpdater.kt)
             val update by container.updates.state.collectAsStateWithLifecycle()
+            val autoCommitted by container.updates.autoCommitted.collectAsStateWithLifecycle()
             when (val u = update) {
                 is UpdateState.Available -> NavRow("Update available", "Conclave ${u.version}. Download and install it.", chevron = false, onClick = { container.updates.install(u.version, u.apk) })
                 is UpdateState.Downloading -> InfoRow("Downloading Conclave ${u.version}", "${u.percent}%")
-                is UpdateState.Ready -> NavRow("Install Conclave ${u.version}", "Android asks you to tap Install.", chevron = false, onClick = {
+                is UpdateState.Ready -> NavRow("Install Conclave ${u.version}", if (remember(u.version, s.updateSkipped, autoCommitted) { container.updates.installsBySelf(u.version, s.updateSkipped) }) "Installs by itself a few minutes after you leave the app." else "Android asks you to tap Install.", chevron = false, onClick = {
                     if (!container.updates.openInstaller(u.file)) say("Allow Conclave to install apps, then tap Install again.")
                 })
                 is UpdateState.Failed -> NavRow("Update failed", u.why, chevron = false, onClick = {
