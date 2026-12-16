@@ -19,7 +19,8 @@ public enum ToolRowWords {
 
     /// Denied, not failed: the meta says so, or an error that starts "Denied" (web isDenied).
     public static func isDenied(_ r: ToolResultBlock) -> Bool {
-        if r.meta?["denied"]?.bool == true { return true }
+        // core sends who said no: "user", "rule", "hook" or "extension"
+        if r.meta?["denied"]?.bool == true || !(r.meta?["denied"]?.string ?? "").isEmpty { return true }
         return r.isError && r.text.trimmingCharacters(in: .whitespacesAndNewlines)
             .range(of: #"^denied\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }

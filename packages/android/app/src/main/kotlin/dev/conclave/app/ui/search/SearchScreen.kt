@@ -226,6 +226,7 @@ fun SearchScreen(
         action("today", "Open Today, the day plan")
         action("reflect", "Open Reflect, your report and nightly learnings")
         if (owner) action("shares", "Open Shares")
+        if (owner) action("projects", "Open Shared projects")
         action("run", "Run a routine now")
         action("workflow", "Run a workflow")
         if (current != null) {
@@ -290,7 +291,7 @@ fun SearchScreen(
             }
             "workflow" -> onWorkflow(rest)
             "theme" -> scope.launch { container.settings.setTheme(if (dark) ThemeMode.LIGHT else ThemeMode.DARK) }
-            "pair", "inbox", "import", "today", "reflect", "shares" -> onGo(kind)
+            "pair", "inbox", "import", "today", "reflect", "shares", "projects" -> onGo(kind)
             "mode" -> StartMode.from(rest)?.let(onNew)
             "model" -> useModel(rest)
             "agent" -> if (sub == "agent") patchCurrent(SessionPatch(agent = rest)) else attempt {

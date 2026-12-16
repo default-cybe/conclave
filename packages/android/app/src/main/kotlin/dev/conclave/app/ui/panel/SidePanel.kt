@@ -107,6 +107,8 @@ import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.Panel
 import dev.conclave.client.logic.Recent
 import dev.conclave.client.logic.SharedChatWords
+import dev.conclave.client.logic.SharedProjectWords
+import dev.conclave.app.ui.friends.ShareProjectSheet
 import dev.conclave.client.acceptChatInvite
 import dev.conclave.client.declineChatInvite
 import dev.conclave.client.model.ChatInviteCard
@@ -175,6 +177,7 @@ fun SidePanel(
     canvasOn: (CanvasFile) -> Boolean = { false },
     /** A tablet: folds the panel to its strip (web FoldButton). */
     onFold: (() -> Unit)? = null,
+    onOpenSharedProject: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
     val hub = container.hub
@@ -220,6 +223,9 @@ fun SidePanel(
     // long press on a conversation: its menu (Move to main list, Rename, Pin, Archive, Delete)
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<String?>(null) }
+    // Share on a project group (web ShareProjectButton): the owner's, as shared projects are
+    val sharedProjects by hub.sharedProjects.collectAsStateWithLifecycle()
+    var sharing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleting by remember { mutableStateOf<Recent?>(null) }
     val context = LocalContext.current
 
@@ -304,7 +310,13 @@ fun SidePanel(
                 val shut = foldKey in folded
                 item(key = "h:" + g.key) {
                     val t = g.target
-                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, onPlus = t?.let { { onNewAt(mode, it) } })
+                    val pid = g.key.removePrefix("p:").takeIf { g.key.startsWith("p:") && me?.isOwner == true }
+                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, onPlus = t?.let { { onNewAt(mode, it) } }, trailing = pid?.let { p -> {
+                        val shared = SharedProjectWords.sharedFrom(p, sharedProjects) != null
+                        TextButton(onClick = { sharing = p to g.title }, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).semantics { contentDescription = if (shared) "${g.title} is shared with friends" else "Share ${g.title} with friends" }) {
+                            Text(if (shared) "Shared" else "Share", style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3)
+                        }
+                    } })
                 }
                 if (!shut) items(g.items, key = { "s:" + g.key + ":" + it.id }) { r ->
                     PanelRow(
@@ -429,6 +441,9 @@ fun SidePanel(
             onDismiss = { deleting = null },
         )
     }
+    sharing?.let { (pid, name) ->
+        ShareProjectSheet(onDismiss = { sharing = null }, onShared = onOpenSharedProject, localProjectId = pid, startName = name)
+    }
 }
 
 /** A group heading (Today, a project, a device): semibold in full fg, so it stands out from the regular fg-2 rows (web Sidebar.tsx GroupHeading). Sentence case, never uppercase. */
@@ -442,10 +457,12 @@ private val GroupHeadTop = 20.dp
  * ([onPlus]), a new session where its newest one works.
  */
 @Composable
-private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onPlus: (() -> Unit)? = null) {
+private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onPlus: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val c = Conclave.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { FoldRow(title, open, onToggle) }
+        // an owner's project group: Share or Shared (web ShareProjectButton)
+        trailing?.invoke()
         if (onPlus != null) {
             IconButton(onClick = onPlus, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).size(40.dp)) {
                 Icon(Icons.Outlined.Add, contentDescription = "New session in $title", tint = c.fg3, modifier = Modifier.size(18.dp))

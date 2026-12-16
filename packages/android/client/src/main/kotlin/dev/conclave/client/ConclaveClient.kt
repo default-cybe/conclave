@@ -746,8 +746,12 @@ class ConclaveClient(
 
     suspend fun reloadExtensions() = sendUnit("POST", p("api", "reload"))
 
-    suspend fun syncToClis(device: String? = null): SyncResult =
-        sendJson("POST", p("api", "sync-clis"), buildJsonObject { if (device != null) put("device", device) }, SyncResult.serializer())
+    suspend fun syncToClis(device: String? = null, only: List<String>? = null, dryRun: Boolean = false): SyncResult =
+        sendJson("POST", p("api", "sync-clis"), buildJsonObject {
+            if (device != null) put("device", device)
+            if (only != null) put("only", kotlinx.serialization.json.JsonArray(only.map { JsonPrimitive(it) }))
+            if (dryRun) put("dryRun", true)
+        }, SyncResult.serializer())
 
     // ---------------------------------------------------------------- tasks
 

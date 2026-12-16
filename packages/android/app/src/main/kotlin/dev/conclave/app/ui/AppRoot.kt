@@ -86,6 +86,8 @@ import dev.conclave.app.ui.devices.DevicesScreen
 import dev.conclave.app.ui.friends.FriendScreen
 import dev.conclave.app.ui.friends.FriendsScreen
 import dev.conclave.app.ui.friends.ShareScreen
+import dev.conclave.app.ui.friends.SharedProjectScreen
+import dev.conclave.app.ui.friends.SharedProjectsScreen
 import dev.conclave.app.ui.friends.SharesScreen
 import dev.conclave.app.ui.home.HomeScreen
 import dev.conclave.app.ui.map.MapScreen
@@ -131,6 +133,8 @@ import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.HubAddress
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -166,6 +170,10 @@ object Routes {
     const val AGENTS = "agents"
     const val AGENT = "agent/{name}"
     const val ROUTINES = "routines"
+    /** Routines with one suggestion's Add sheet open (Discover's routine handoff, web /routines?suggest=). */
+    const val ROUTINES_SUGGEST = "routines/suggest/{id}"
+    const val EXTENSIONS = "extensions"
+    const val EXTENSIONS_TAB = "extensions/{tab}"
     const val MEMORY = "memory"
     const val REFLECT = "reflect"
     const val DEVICES = "devices"
@@ -229,6 +237,10 @@ object Routes {
     /** One share from a friend. */
     const val SHARE = "share/{id}"
 
+    /** Projects shared with friends, and one of them (web /projects). */
+    const val SHARED_PROJECTS = "projects"
+    const val SHARED_PROJECT = "projects/{id}"
+
     /** Meetings (docs/design/MEETING-MODE.md 11.2), one meeting, and the form: new, start now, or edit one. */
     const val MEETINGS = "meetings"
     const val MEETING = "meeting/{id}"
@@ -249,12 +261,15 @@ object Routes {
     fun friends(link: String? = null) = if (link == null) "friends" else "friends?link=${android.net.Uri.encode(link)}"
     fun friend(id: String) = "friend/${android.net.Uri.encode(id)}"
     fun share(id: String) = "share/${android.net.Uri.encode(id)}"
+    fun sharedProject(id: String) = "projects/${android.net.Uri.encode(id)}"
     fun meeting(id: String) = "meeting/${android.net.Uri.encode(id)}"
     fun meetingForm(edit: String? = null, now: Boolean = false) = "meeting-form?edit=${android.net.Uri.encode(edit.orEmpty())}&now=$now"
     fun canvasFile(f: CanvasFile): String = when (f) {
         is CanvasFile.Program -> "canvas/program/${android.net.Uri.encode(f.name)}?device=${android.net.Uri.encode(f.device)}&cwd=${android.net.Uri.encode(f.cwd)}&session=${android.net.Uri.encode(f.sessionId)}"
         is CanvasFile.Workflow -> "canvas/workflow/${android.net.Uri.encode(f.id)}?run=${android.net.Uri.encode(f.runId.orEmpty())}&library=${f.group == CanvasFile.Group.LIBRARY}"
     }
+    fun routinesSuggest(id: String) = "routines/suggest/${android.net.Uri.encode(id)}"
+    fun extensions(tab: String?) = if (tab == null) EXTENSIONS else "extensions/${android.net.Uri.encode(tab)}"
     fun memoryMap(view: String? = null, item: String? = null) =
         "memory/map?view=${android.net.Uri.encode(view.orEmpty())}&item=${android.net.Uri.encode(item.orEmpty())}"
 
@@ -269,6 +284,7 @@ object Routes {
         "workflow-library" -> workflowLibrary()
         "agents" -> AGENTS
         "routines" -> ROUTINES
+        "extensions" -> EXTENSIONS
         "memory" -> MEMORY
         "import" -> importChats()
         "map" -> MAP
@@ -276,6 +292,7 @@ object Routes {
         "meetings" -> MEETINGS
         "friends" -> friends()
         "shares" -> SHARES
+        "projects" -> SHARED_PROJECTS
         "usage" -> USAGE
         "devices" -> DEVICES
         "pair" -> PAIR
@@ -300,6 +317,7 @@ private fun openPage(page: SettingsPage, top: (String) -> Unit, push: (String) -
     SettingsPage.ALL -> top(Routes.ALL)
     SettingsPage.TASKS -> push(Routes.TASKS)
     SettingsPage.ROUTINES -> push(Routes.ROUTINES)
+    SettingsPage.EXTENSIONS -> push(Routes.EXTENSIONS)
     SettingsPage.WORKFLOWS -> push(Routes.workflowRuns())
     SettingsPage.AGENTS -> push(Routes.AGENTS)
     SettingsPage.MEMORY -> push(Routes.MEMORY)
@@ -444,6 +462,11 @@ private fun MainScaffold() {
                 nav.navigate(if (id == null) Routes.SHARES else Routes.share(id)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            is DeepLink.SharedProjects -> {
+                val id = link.id
+                nav.navigate(if (id == null) Routes.SHARED_PROJECTS else Routes.sharedProject(id)) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
             DeepLink.MapPage -> {
                 navigateTop(nav, Routes.MAP)
                 hub.pendingLink.value = null
@@ -461,6 +484,11 @@ private fun MainScaffold() {
             // the home-screen widgets (widgets/Widgets.kt)
             DeepLink.Usage -> {
                 nav.navigate(Routes.USAGE) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
+            is DeepLink.Extensions -> {
+                // the page checks the account too, for a link that comes before it is known
+                if (link.opensFor(hub.me.value?.isOwner != false)) nav.navigate(Routes.extensions(link.tab)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
             // the route names match DeepLink.Settings.PAGES; an Accounts card (#sign-in, #api-keys) is its own page here
@@ -536,6 +564,7 @@ private fun MainScaffold() {
                     onCanvasFile = { f -> close { openFromPanel(nav, Routes.canvasFile(f)) } },
                     canvasOn = { f -> canvasOpen(route, backStack?.arguments, f) },
                     onFold = if (wide) { { scope.launch { container.settings.setPanelCollapsed(true) } } } else null,
+                    onOpenSharedProject = { id -> close { nav.navigate(Routes.sharedProject(id)) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -803,6 +832,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShare = { id -> nav.navigate(Routes.share(id)) },
                     onImport = { device -> nav.navigate(Routes.importChats(device)) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
@@ -815,6 +845,14 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
+            composable(Routes.ROUTINES_SUGGEST, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                RoutinesScreen(onBack = back, onOpenChat = openChat, suggest = entry.arguments?.getString("id"))
+            }
+            val openRoutines: (String?) -> Unit = { id -> nav.navigate(if (id == null) Routes.ROUTINES else Routes.routinesSuggest(id)) }
+            composable(Routes.EXTENSIONS) { dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines) }
+            composable(Routes.EXTENSIONS_TAB, arguments = listOf(navArgument("tab") { type = NavType.StringType })) { entry ->
+                dev.conclave.app.ui.extensions.ExtensionsScreen(onBack = back, onOpenRoutines = openRoutines, initialTab = entry.arguments?.getString("tab"))
+            }
             composable(Routes.MEMORY) { entry ->
                 // Open in Notes on the map leaves the memory it names here
                 val focus by entry.savedStateHandle.getStateFlow<String?>("focus", null).collectAsStateWithLifecycle()
@@ -958,6 +996,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShares = { nav.navigate(Routes.SHARES) },
                     onOpenRemote = { nav.navigate(Routes.REMOTE) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
+                    onOpenProjects = { nav.navigate(Routes.SHARED_PROJECTS) },
                 )
             }
             composable(Routes.FRIEND, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -1021,6 +1061,21 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.SHARE, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()
                 key(id) { ShareScreen(id = id, onBack = back, onOpenSession = openChat) }
+            }
+            composable(Routes.SHARED_PROJECTS) {
+                SharedProjectsScreen(onBack = back, onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) })
+            }
+            composable(Routes.SHARED_PROJECT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                key(id) {
+                    SharedProjectScreen(
+                        id = id,
+                        onBack = back,
+                        onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
+                        onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
+                        onOpenSession = openChat,
+                    )
+                }
             }
         }
     }

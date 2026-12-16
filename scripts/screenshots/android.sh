@@ -493,6 +493,15 @@ for t in light dark; do
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
   if [ -n "$run" ]; then open_link "conclave://workflow-run/$run" && shot "workflow-$t.png"; fi
+  # Shared projects (#491): the list, the Fernway portal with Alice's note and code, and Alice's invite
+  open_link conclave://projects && await_text "Fernway portal" 20 && sleep 2 && shot "shared-projects-$t.png" || true
+  portal=$(field sharedProjects.portal)
+  if [ -n "$portal" ]; then
+    open_link "conclave://projects/$portal" && await_text Notes 20 && sleep 3 && shot "shared-project-$t.png" || true
+    adb shell input swipe 600 2000 600 500 300 && sleep 2 && shot "shared-project-code-$t.png" || true
+  fi
+  logo=$(field sharedProjects.logo)
+  if [ -n "$logo" ]; then open_link "conclave://projects/$logo" && await_text Accept 20 && sleep 2 && shot "shared-project-invite-$t.png" || true; fi
   # Canvas: the files, then the demo's run as block cards. A fresh start, so the top bar has Menu, not Back
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
@@ -525,6 +534,36 @@ for t in light dark; do
   await_text Menu 30 && await_text Menu 15 tap && sleep 2 && pick Assistant && sleep 2 && { await_text Tasks 5 tap || { await_text Menu 10 tap && sleep 2 && await_text Tasks 10 tap; }; } && await_text "Write the demo script" 20 && sleep 2 && shot "tasks-$t.png" || true
   await_text "Write the demo script" 10 tap && sleep 3 && shot "task-detail-$t.png" || true
   adb shell input keyevent KEYCODE_BACK && sleep 2
+  # Extensions (#512): the index, Overview, Skills, Commands with a command open, Plugins and its Marketplace, Discover
+  if open_link conclave://extensions && await_text Overview 20; then
+    sleep 2 && shot "extensions-$t.png"
+    await_text Overview 10 tap && await_text Loaded 20 && sleep 2 && shot "extensions-overview-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    # Learned sits below the fold under the demo skills, so wait for one of those
+    await_text Skills 10 tap && await_text release-notes 20 && sleep 2 && shot "extensions-skills-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    await_text Commands 10 tap && sleep 3 && shot "extensions-commands-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    await_text Plugins 10 tap && sleep 3 && shot "extensions-plugins-$t.png" || true
+    await_text Marketplace 10 tap && sleep 5 && shot "extensions-marketplace-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    await_text Discover 10 tap && sleep 5 && shot "extensions-discover-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    # part 2: Tools, Hooks with Recipes and Built in, MCP servers, Sources
+    await_text Tools 10 tap && sleep 4 && shot "extensions-tools-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    if await_text Hooks 10 tap && sleep 4; then
+      shot "extensions-hooks-$t.png"
+      await_text "Recipes*" 10 tap && sleep 3 && shot "extensions-recipes-$t.png" || true
+      await_text "Built in" 10 tap && sleep 3 && shot "extensions-builtin-hooks-$t.png" || true
+      adb shell input keyevent KEYCODE_BACK && sleep 1
+    fi
+    await_text "MCP servers" 10 tap && sleep 4 && shot "extensions-mcp-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    await_text Sources 10 tap && await_text "Load order" 15 && sleep 2 && shot "extensions-sources-$t.png" || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
   # a meeting tomorrow: Start now, the prep and "Also include chats" below the fold
   if [ -n "$mtg" ] && [ "$mtg" != null ]; then
     open_link "conclave://meeting/$mtg" && await_text "Start now" 20 && sleep 2 && shot "meeting-$t.png" || true
