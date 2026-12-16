@@ -1,6 +1,7 @@
 import ConclaveKit
 import Foundation
 import Observation
+import SwiftUI
 
 /// One paired hub: its sessions, the live socket and the open chats (Android HubRepository, trimmed
 /// to what reading needs). The socket runs while the app is on screen and tells the hub so (presence).
@@ -62,9 +63,16 @@ final class HubModel {
     private var chats: [String: ChatModel] = [:]
     private var live: Task<Void, Never>?
 
+    /// Chat folders (Next look, owner only): read once /api/me opened Next, kept by chatfolders.updated.
+    private(set) var folders: [ChatFolder] = []
+    /// A folder name being asked for (new, rename, or new for a chat): FolderPromptHost shows it.
+    var folderPrompt: FolderPrompt?
+
     init(client: ConclaveClient, transport: any LiveTransport) {
         self.client = client
         self.transport = transport
+        // another hub or account: Classic until its /api/me says otherwise
+        NextLook.shared.reset(for: self)
     }
 
     func start() {
@@ -171,9 +179,54 @@ final class HubModel {
         if let projects { self.projects = projects }
         if let agents { self.agents = agents }
         if let devices { self.devices = devices }
-        if let me { self.me = me }
+        if let me {
+            self.me = me
+            NextLook.shared.hydrate(me, from: self)
+            if Me.nextAllowed(me) { await loadFolders() } else { folders = [] }
+        }
         if let ui { uiName = ui }
         if let info { self.info = info }
+    }
+
+    // MARK: Next look: chat folders and the Assistant's one chat
+
+    func loadFolders() async {
+        guard Me.nextAllowed(me), let f = try? await client.chatFolders() else { return }
+        folders = f
+    }
+
+    /// A folder change, saved, then the list read again. Nil when it worked, else the hub's words.
+    @discardableResult func folderChange(_ work: () async throws -> Void) async -> String? {
+        var said: String?
+        do { try await work() } catch {
+            said = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+            self.error = said
+        }
+        await loadFolders()
+        return said
+    }
+
+    /// A chat into a folder (nil: out of it). The row moves at once; a refusal puts it back.
+    func file(_ sessionId: String, in folderId: String?) async {
+        withAnimation(Motion.ease) { folders = ChatFolders.moved(folders, sessionId, to: folderId) }
+        await folderChange { _ = try await client.fileChat(sessionId, folderId: folderId) }
+    }
+
+    /// A folder up or down the list.
+    func moveFolder(_ id: String, by: Int) async {
+        let ids = ChatFolders.shifted(folders.map(\.id), id, by: by)
+        withAnimation(Motion.ease) { folders = ids.compactMap { i in folders.first { $0.id == i } } }
+        await folderChange { _ = try await client.reorderChatFolders(ids) }
+    }
+
+    /// The one Assistant conversation (GET /api/assistant/home), made on first use; nil when the hub has none.
+    private var assistantHomeId: String?
+    func assistantHome() async -> String? {
+        if let id = assistantHomeId, session(id) != nil { return id }
+        guard let s = try? await client.assistantHome() else { return nil }
+        if !sessions.contains(where: { $0.id == s.id }) { sessions.append(s) }
+        assistantHomeId = s.id
+        return s.id
     }
 
     /// Settings > Defaults changed the person's own defaults.
@@ -259,6 +312,8 @@ final class HubModel {
             taskTick += 1
         case .other(let type) where type.hasPrefix("meeting."):
             meetingTick += 1
+        case .other(let type) where type == "chatfolders.updated":
+            Task { await loadFolders() }
         case .hubCopyProgress(let p):
             hubCopy[p.sessionId] = p
         case .other(let type) where type == "alert.raised" || type == "alert.cleared":

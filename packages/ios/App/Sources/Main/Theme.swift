@@ -4,32 +4,53 @@ import SwiftUI
 /// the same values as the Android app's ui/theme/Theme.kt. Light and dark. Color means one thing each:
 /// signal is live work, focus and the brand; warn waits on you; ok is healthy; fault failed.
 enum Tone {
-    static let bg = pair(0xF9F9FA, 0x0E0E10)
-    static let sunk = pair(0xF1F1F4, 0x08080B)
-    static let raise = pair(0xFFFFFF, 0x151518)
-    static let hover = pair(0xEEEEF1, 0x19191D)
+    static var bg: Color { NextLook.tone(\.bg) ?? ClassicTone.bg }
+    fileprivate static let _bg = pair(0xF9F9FA, 0x0E0E10)
+    static var sunk: Color { NextLook.tone(\.sunk) ?? ClassicTone.sunk }
+    fileprivate static let _sunk = pair(0xF1F1F4, 0x08080B)
+    static var raise: Color { NextLook.tone(\.raise) ?? ClassicTone.raise }
+    fileprivate static let _raise = pair(0xFFFFFF, 0x151518)
+    static var hover: Color { NextLook.tone(\.hover) ?? ClassicTone.hover }
+    fileprivate static let _hover = pair(0xEEEEF1, 0x19191D)
     /// Phones: the composer and your message bubble (docs/design/MOBILE-V2.md).
-    static let surface2 = pair(0xEDEDF0, 0x1D1D21)
+    static var surface2: Color { NextLook.tone(\.surface2) ?? ClassicTone.surface2 }
+    fileprivate static let _surface2 = pair(0xEDEDF0, 0x1D1D21)
     /// The sidebar and the phone's drawer, a step under the page, and its rows.
-    static let side = pair(0xF1F1F3, 0x09090C)
-    static let sideHover = pair(0xE7E7EA, 0x131316)
-    static let sideActive = pair(0xE1E1E5, 0x18181C)
-    static let card = pair(0xFFFFFF, 0x141417)
-    static let rule = pair(0xDFDFE3, 0x242428)
-    static let rule2 = pair(0xC3C3C9, 0x36363B)
-    static let edge = pair(0x8B8B91, 0x5D5D63)
-    static let fg = pair(0x17171C, 0xECECEF)
-    static let fg2 = pair(0x48484F, 0xB2B2B8)
-    static let fg3 = pair(0x686870, 0x828289)
-    static let fg4 = pair(0x85858C, 0x626269)
-    static let signal = pair(0x7A4ABA, 0xC6A2F7)
-    static let ok = pair(0x007E46, 0x71D29D)
-    static let warn = pair(0xA66000, 0xF2BE62)
-    static let fault = pair(0xCC3430, 0xF1756C)
+    static var side: Color { NextLook.tone(\.side) ?? ClassicTone.side }
+    fileprivate static let _side = pair(0xF1F1F3, 0x09090C)
+    static var sideHover: Color { NextLook.tone(\.sideHover) ?? ClassicTone.sideHover }
+    fileprivate static let _sideHover = pair(0xE7E7EA, 0x131316)
+    static var sideActive: Color { NextLook.tone(\.sideActive) ?? ClassicTone.sideActive }
+    fileprivate static let _sideActive = pair(0xE1E1E5, 0x18181C)
+    static var card: Color { NextLook.tone(\.card) ?? ClassicTone.card }
+    fileprivate static let _card = pair(0xFFFFFF, 0x141417)
+    static var rule: Color { NextLook.tone(\.rule) ?? ClassicTone.rule }
+    fileprivate static let _rule = pair(0xDFDFE3, 0x242428)
+    static var rule2: Color { NextLook.tone(\.rule2) ?? ClassicTone.rule2 }
+    fileprivate static let _rule2 = pair(0xC3C3C9, 0x36363B)
+    static var edge: Color { NextLook.tone(\.edge) ?? ClassicTone.edge }
+    fileprivate static let _edge = pair(0x8B8B91, 0x5D5D63)
+    static var fg: Color { NextLook.tone(\.fg) ?? ClassicTone.fg }
+    fileprivate static let _fg = pair(0x17171C, 0xECECEF)
+    static var fg2: Color { NextLook.tone(\.fg2) ?? ClassicTone.fg2 }
+    fileprivate static let _fg2 = pair(0x48484F, 0xB2B2B8)
+    static var fg3: Color { NextLook.tone(\.fg3) ?? ClassicTone.fg3 }
+    fileprivate static let _fg3 = pair(0x686870, 0x828289)
+    static var fg4: Color { NextLook.tone(\.fg4) ?? ClassicTone.fg4 }
+    fileprivate static let _fg4 = pair(0x85858C, 0x626269)
+    static var signal: Color { NextLook.tone(\.signal) ?? ClassicTone.signal }
+    fileprivate static let _signal = pair(0x7A4ABA, 0xC6A2F7)
+    static var ok: Color { NextLook.tone(\.ok) ?? ClassicTone.ok }
+    fileprivate static let _ok = pair(0x007E46, 0x71D29D)
+    static var warn: Color { NextLook.tone(\.warn) ?? ClassicTone.warn }
+    fileprivate static let _warn = pair(0xA66000, 0xF2BE62)
+    static var fault: Color { NextLook.tone(\.fault) ?? ClassicTone.fault }
+    fileprivate static let _fault = pair(0xCC3430, 0xF1756C)
     /// --solid and --solid-fg: the ink button (fg on bg).
-    static let solid = fg
-    static let solidInk = bg
-    static let scrim = Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(0x050507, 0.6) : rgb(0x1E1E24, 0.28) })
+    static var solid: Color { fg }
+    static var solidInk: Color { bg }
+    static var scrim: Color { NextLook.scrim ?? ClassicTone.scrim }
+    fileprivate static let _scrim = Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(0x050507, 0.6) : rgb(0x1E1E24, 0.28) })
 
     // code (--syn-*)
     static let synKeyword = pair(0x6D41A9, 0xC4A8EC)
@@ -37,13 +58,38 @@ enum Tone {
     static let synNumber = pair(0x9C5313, 0xE9B082)
     static let synType = pair(0x006488, 0x8AC9DD)
 
-    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
     }
 
     static func rgb(_ v: UInt32, _ alpha: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: alpha)
     }
+}
+
+/// Classic's values, unchanged: what every Tone token is unless the owner's Next look is on (NextLook.swift).
+enum ClassicTone {
+    static let bg = Tone._bg
+    static let sunk = Tone._sunk
+    static let raise = Tone._raise
+    static let hover = Tone._hover
+    static let surface2 = Tone._surface2
+    static let side = Tone._side
+    static let sideHover = Tone._sideHover
+    static let sideActive = Tone._sideActive
+    static let card = Tone._card
+    static let rule = Tone._rule
+    static let rule2 = Tone._rule2
+    static let edge = Tone._edge
+    static let fg = Tone._fg
+    static let fg2 = Tone._fg2
+    static let fg3 = Tone._fg3
+    static let fg4 = Tone._fg4
+    static let signal = Tone._signal
+    static let ok = Tone._ok
+    static let warn = Tone._warn
+    static let fault = Tone._fault
+    static let scrim = Tone._scrim
 }
 
 /// The web's radii (--r-1..3) and the phone shapes of MOBILE-V2 (bubble 20, composer 24, cards 18, tiles 12).

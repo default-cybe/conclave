@@ -182,6 +182,8 @@ public struct MePreferences: Sendable, Hashable, Codable {
     public var memory: MemberMemory?
     /// Side by side's sessions, left to right (web split.ts).
     public var splitView: [String]?
+    /// The owner's Next look prefs; only on a hub with ui.next (NextModels.swift).
+    public var next: NextPrefs?
 
     public init(defaultModel: String? = nil, smallModel: String? = nil, defaultAgent: String? = nil) {
         self.defaultModel = defaultModel
@@ -213,6 +215,8 @@ public struct Me: Sendable, Hashable, Codable {
     public var preferences = MePreferences()
     /// Whose key each provider's calls use (a member's API keys section).
     public var providers: [ProviderAccess] = []
+    /// true only for the hub's owner on a hub with ui.next: the Next look and chat folders open. Missing for everyone else.
+    public var next: Bool?
 
     public init(id: String = "", name: String = "", role: String = "owner", preferences: MePreferences = MePreferences()) {
         self.id = id
@@ -231,7 +235,12 @@ public struct Me: Sendable, Hashable, Codable {
         avatarVersion = try? c.opt(.avatarVersion)
         preferences = (try? c.opt(.preferences)) ?? MePreferences()
         providers = (try? c.or(.providers, [ProviderAccess]())) ?? []
+        let n: Bool? = try? c.opt(.next)
+        next = n == true ? true : nil
     }
+
+    /// The Next look may show: the hub said so, and this is not a member (never on an unknown /api/me).
+    public static func nextAllowed(_ me: Me?) -> Bool { me?.next == true && me?.isMember == false }
 
     public var isMember: Bool { role == "member" }
 

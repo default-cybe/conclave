@@ -106,6 +106,8 @@ struct SettingsView: View {
             }
             // the hub's own settings: a member sees none of them (v0.4.112)
             if me?.isMember == false { HubSettingsSections(hub: hub) }
+            // the owner's Next look, only where the hub opened it; nothing for anyone else
+            NextLookSection(hub: hub)
             CardSection(title: "Appearance") {
                 CardRow(label: "Theme") {
                     Segmented(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: $theme)

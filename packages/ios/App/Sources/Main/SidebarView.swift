@@ -59,7 +59,11 @@ struct SidebarView: View {
         // web lib/sidebar.ts sideGroups: a mode shows its own conversations grouped by the chosen key
         // (Android: Project, Device or Time in every mode), the Assistant its home then History
         // a chat someone else owns lists under Shared with you, not with your own (web ModeSessions)
-        let own = hub.sharedCards.isEmpty ? hub.sessions : hub.sessions.filter { hub.sharedCards[$0.id] == nil }
+        let shared = hub.sharedCards.isEmpty ? hub.sessions : hub.sessions.filter { hub.sharedCards[$0.id] == nil }
+        // Next look: a chat in a folder shows under its folder, not in the list
+        let next = NextLook.shared.on
+        let filed = next ? ChatFolders.filed(hub.folders) : []
+        let own = filed.isEmpty ? shared : shared.filter { !filed.contains($0.id) }
         let show = ShowFilter.from(showBinding.wrappedValue)
         let listed = Drawer.groups(
             own, mode: start, by: GroupBy.from(groupBinding.wrappedValue), sort: SortBy.from(sortBinding.wrappedValue),
@@ -84,6 +88,9 @@ struct SidebarView: View {
                     } else if !hub.loaded {
                         SkeletonRows(m: m)
                     }
+                    if next && !inCanvas && start != .assistant {
+                        NextFolders(hub: hub, selection: $selection, page: $page, m: m, query: query).padding(.bottom, 8)
+                    }
                     ForEach(inCanvas ? [] : groups) { g in
                         groupHeader(g, first: g.id == groups.first?.id)
                         // a search opens folded groups, so a match is never hidden
@@ -99,6 +106,7 @@ struct SidebarView: View {
                                         if let id { selection = id } else if selection == item.id { selection = nil }
                                     }
                                 }
+                                if next { MoveToFolderMenu(hub: hub, sessionId: item.id) }
                             }
                         }
                     }
@@ -137,6 +145,9 @@ struct SidebarView: View {
         }
         .background(Tone.side.ignoresSafeArea())
         .background { keys(groups.flatMap(\.items).map(\.id)) }
+        .modifier(FolderPromptHost(hub: hub))
+        // Adaptive accent follows the open mode (Next look)
+        .onChange(of: mode, initial: true) { NextLook.shared.follow(mode: mode) }
         .task(id: meetingsOn) { await watchMeetings() }
         // the web's sidebar is 264 px; the system default (320) made it read wide on iPad
         .navigationSplitViewColumnWidth(min: 240, ideal: 272, max: 340)
@@ -185,7 +196,10 @@ struct SidebarView: View {
         HStack(spacing: 8) {
             KnotMark(size: 20, ground: Tone.side)
             Spacer(minLength: 0)
-            ModeSwitch(mode: $mode, modes: modes, canvas: canvasOn)
+            ModeSwitch(mode: $mode, modes: modes, canvas: canvasOn) { v in
+                // Next look: the Assistant is one chat, opened at once; its history stays in this list
+                if v == "assistant", NextLook.shared.on { openAssistant() }
+            }
         }
         .padding(.leading, 16).padding(.trailing, 8)
         .frame(height: 52)
@@ -506,6 +520,15 @@ struct SidebarView: View {
         }
     }
 
+    /// The one Assistant conversation (Next look), opened from the mode switch.
+    private func openAssistant() {
+        Task {
+            guard let id = await hub.assistantHome() else { return }
+            page = nil
+            withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { selection = id }
+        }
+    }
+
     /// The New session sheet; a chat in Chat mode, else the Agent style.
     private func openNewChat() {
         var f = NewChat.Form()
@@ -666,6 +689,8 @@ private struct ModeSwitch: View {
     let modes: [StartMode]
     /// Canvas last, as the web's START_MODES.
     let canvas: Bool
+    /// A tap on a mode, even the open one (the Next look opens the Assistant's chat).
+    var picked: (String) -> Void = { _ in }
     @Namespace private var ns
     @Environment(\.accessibilityReduceMotion) private var reduce
     private static let looks: [String: (String, String)] = [
@@ -682,7 +707,7 @@ private struct ModeSwitch: View {
                 let (icon, label) = Self.looks[value] ?? ("circle", value)
                 let on = value == mode || (value == "chat" && !values.contains(mode))
                 // no withAnimation here: it animated the whole sidebar list swapping out; only the switch moves
-                Button { mode = value } label: {
+                Button { mode = value; picked(value) } label: {
                     Image(systemName: icon)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(on ? Tone.fg : Tone.fg3)
@@ -769,7 +794,7 @@ private struct NavRow: View {
 
 /// A chat's row: its title, and "running" in signal or "waiting" in amber as words (SPEC 0.4 rule 2).
 /// An imported chat adds its source and date; delegated work adds who and where, and its origin below.
-private struct SideRow: View {
+struct SideRow: View {
     let item: Recent
     let on: Bool
     let m: Metrics
