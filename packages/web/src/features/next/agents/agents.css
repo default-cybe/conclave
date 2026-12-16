@@ -23,7 +23,7 @@
 .nx-fold[data-open] .nx-run-kids::before { animation: nx-branch 240ms var(--nx-out) both; }
 
 .nx-kid { display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-items: center; column-gap: 10px; min-height: var(--kid-h); }
-.nx-kid-btn { display: grid; grid-template-columns: 14px minmax(0, 132px) minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: var(--kid-h); text-align: left; }
+.nx-kid-btn { display: grid; grid-template-columns: 14px minmax(0, 220px) minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: var(--kid-h); text-align: left; }
 .nx-kid-btn:hover .nx-kid-name { color: var(--fg); }
 .nx-kid-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .nx-kid-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
@@ -155,7 +155,7 @@
 
 /* ---------- calm Home ---------- */
 .nx-home { width: 100%; max-width: 680px; margin: 0 auto; }
-.nx-home-lines { list-style: none; margin: 14px 0 0; padding: 0; }
+.nx-home-lines { list-style: none; margin: 0 0 20px; padding: 0; }
 .nx-home-lines li > a { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; height: 32px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; font-size: 13.5px; color: var(--fg-2); }
 .nx-home-lines li > a:hover { background: var(--bg-hover); color: var(--fg); }
 .nx-home-lines .t { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
@@ -176,3 +176,24 @@
 }
 :root[data-motion='reduce'] :is(.nx-tl-bar, .nx-speed-row .bar > i, .nx-pane, .nx-tail li, .nx-table tr td, .nx-live-dot) { animation: none !important; }
 :root[data-motion='reduce'] .nx-fold[data-open] .nx-run-kids::before { animation: none; }
+
+/* run names get the room; the other columns are as wide as their words */
+.nx-table { table-layout: fixed; }
+.nx-table th:nth-child(1) { width: 22px; padding-right: 0; }
+.nx-table th:nth-child(3) { width: 130px; }
+.nx-table th:nth-child(4) { width: 150px; }
+.nx-table th:nth-child(5) { width: 84px; }
+.nx-table th:nth-child(6) { width: 72px; }
+@media (max-width: 760px) { .nx-table th:nth-child(4) { width: 120px; } .nx-table th:nth-child(5) { width: 72px; } }
+@media (max-width: 760px) {
+  /* the phone bar already says Dashboard; the filters scroll in one line */
+  .nx-dash-top h1 { display: none; }
+  .nx-dash-top { overflow-x: auto; scrollbar-width: none; }
+  .nx-dash-top .nx-tl-tabs { margin-left: 0; }
+  .nx-tl-tab { white-space: nowrap; }
+  .nx-table th:nth-child(4) { width: 110px; }
+  .nx-table th:nth-child(5) { width: 76px; }
+  .nx-sec li > a, .nx-sec li > div { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .nx-sec .d { display: none; }
+  .nx-dash, .nx-dash-split, .nx-dash-grid { min-width: 0; overflow-x: hidden; }
+}

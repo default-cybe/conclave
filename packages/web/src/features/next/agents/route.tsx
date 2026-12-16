@@ -7,15 +7,16 @@
 import { lazy, Suspense } from 'react';
 import { Redirect } from 'wouter';
 import { useHub } from '@/store/store';
-import { useNext } from '@/lib/next/prefs';
+import { useNextAllowed } from '@/lib/next/prefs';
 
 const Dashboard = lazy(() => import('./Dashboard'));
 
 export function DashboardRoute() {
   const loaded = useHub((s) => !!s.me);
-  const next = useNext();
+  // the grant, not the look: the look hydrates a tick after /api/me, and a Classic owner may open it by link
+  const allowed = useNextAllowed();
   if (!loaded) return null;
-  if (!next) return <Redirect to="/" />;
+  if (!allowed) return <Redirect to="/" />;
   return (
     <Suspense fallback={null}>
       <Dashboard />
