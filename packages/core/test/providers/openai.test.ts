@@ -307,8 +307,8 @@ describe('OpenAIProvider request mapping', () => {
     expect(body.max_tokens).toBe(500);
     expect(body.max_completion_tokens).toBeUndefined();
     expect(body.prompt_cache_key).toBeUndefined();
-    // CLIProxyAPI (config.promptCacheKey) forwards it to the Codex backend
-    expect((compat({ promptCacheKey: true }).buildBody({ ...ask('x'), cacheKey: 'sess-1' }) as any).prompt_cache_key).toBe('sess-1');
+    // config.promptCacheKey is for the Responses route only: Chat Completions through CLIProxyAPI reaches Gemini, GLM, Kiro and Copilot too
+    expect((compat({ promptCacheKey: true }).buildBody({ ...ask('x'), cacheKey: 'sess-1' }) as any).prompt_cache_key).toBeUndefined();
     expect(body.temperature).toBe(0.3);
     expect(body.reasoning_effort).toBe('low');
     const router = new OpenAIProvider({ id: 'openrouter', config: { type: 'openai', baseUrl: 'https://openrouter.ai/api/v1' } });

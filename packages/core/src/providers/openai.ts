@@ -359,7 +359,7 @@ export class OpenAIProvider extends BaseProvider {
     if (req.temperature !== undefined && !(this.official && info.thinking)) body.temperature = req.temperature;
     if (req.stopSequences?.length) body.stop = req.stopSequences;
     Object.assign(body, reasoningParams(this.host, req, info));
-    if (req.cacheKey && (this.official || this.opts.config.promptCacheKey)) body.prompt_cache_key = req.cacheKey;
+    if (req.cacheKey && this.official) body.prompt_cache_key = req.cacheKey;
     if (zaiJson) body.response_format = { type: 'json_object' };
     else if (req.responseSchema) {
       body.response_format = { type: 'json_schema', json_schema: { name: 'response', schema: req.responseSchema, strict: false } };
