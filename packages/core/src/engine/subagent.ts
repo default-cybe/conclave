@@ -172,7 +172,8 @@ export async function runSubagent(
     createdAt: now,
     updatedAt: now,
     stats: { messages: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
-    meta: { subagent: true, ...(untrusted ? { untrusted: true } : {}), ...(opts.workflow ? {} : { modelSource, ...(word ? { askedModel: word } : {}), ...(overflow ? { overflow } : {}) }), ...(wf?.meta ?? {}) },
+    // a provider/model the call named never moves to another model: it waits for its limit or fails (pinnedModel, as Delegate sets it)
+    meta: { subagent: true, ...(untrusted ? { untrusted: true } : {}), ...((opts.workflow ? opts.workflow.meta?.modelSource : modelSource) === 'explicit' ? { pinnedModel: true } : {}), ...(opts.workflow ? {} : { modelSource, ...(word ? { askedModel: word } : {}), ...(overflow ? { overflow } : {}) }), ...(wf?.meta ?? {}) },
     ...(chat ? { chat } : {}),
     ...(parent.incognito ? { incognito: true } : {}),
   };
@@ -437,6 +438,7 @@ async function driveSubagent(
         : stalled
           ? `${model} made no progress past the stuck threshold, so the subagent was stopped`
           : ((err as Error)?.message ?? String(err));
+      if (session.meta?.pinnedModel === true && !controller.signal.aborted && !stalled?.tool) error += ` (${model} was named for this job, so it did not move to another model)`;
       break;
     }
     if (!parent) break;

@@ -13,6 +13,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Android Canvas edits programs and your own workflows as the web does: the free graph canvas (pan, pinch, drag on a tablet), Nodes to add blocks, an inspector to set inputs, wires, names, labels, models and prompts, Duplicate, Remove, Undo and Redo, file rename, and Duplicate to edit for library workflows. The canvas opens on the running or failed block, with Go to when it is off screen. A failed node has Re-run (on a past run's canvas too, which opens the new run) and Ask the agent, and an Agent sheet sends the file to a Code session (#511).
 
+### Fixed
+
+- A model you name for a Task or a workflow agent (a provider/model such as `cliproxy/gpt-5.5`) is never swapped to another model. At a usage limit it waits for the reset and goes on on the same model, also with the adaptive switch off. On another error (the model not found, no progress) it fails with a clear error instead of moving to the parent's model, and the refusal fallback no longer moves it on its own. Tier words (fast, smart, deep) still move as before.
+
 ## [0.4.143] - 2026-12-16
 
 ### Added

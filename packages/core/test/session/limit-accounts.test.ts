@@ -514,6 +514,10 @@ describe('the usage fallback list (models.limitFallback): by model, each on its 
       const old = await engine.createSession({ cwd, title: 'pinned, kill switch', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
       engine.patchMeta(old.id, { modelSource: 'explicit' });
       expect(await limit(old.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ fallback: 'cliproxy/gpt-6-mini' });
+      // a model the owner named for the job (pinnedModel: Delegate, Task, workflow call) waits even then
+      const named = await engine.createSession({ cwd, title: 'named, kill switch', model: 'cliproxy/personal-gpt/gpt-6-sol' } as never);
+      engine.patchMeta(named.id, { modelSource: 'explicit', pinnedModel: true });
+      expect(await limit(named.id, 'cliproxy/personal-gpt/gpt-6-sol')).toEqual({ parked: true });
     } finally {
       engine.config.update({ limits: { fallbacks: {} }, workflows: { adaptive: null } } as never);
     }
