@@ -27,6 +27,10 @@ export interface UsageUse {
   resetsAt?: number;
   /** It cannot take a call now. */
   blocked: boolean;
+  /** The plan's own name ("API key", "personal"), said when plans ahead of it are out. */
+  label?: string;
+  /** Plans ahead of it in the order that are out: the summary names the first. */
+  full?: string[];
 }
 
 /** Every plan in use now (not the ones next in line), once each, at its fullest. */
@@ -38,16 +42,24 @@ export function usageUses(fams: readonly ChatFamily[]): UsageUse[] {
       const w = u.window;
       const used = w ? usedOf(w) : undefined;
       const blocked = !u.ready;
-      const use: UsageUse = { id: u.a.id, vendor: f.vendor, vendorName: f.vendorName, blocked, left: blocked ? 0 : used === undefined ? undefined : Math.max(0, 100 - used), resetsAt: blocked ? (u.a.until ?? w?.resetsAt) : w?.resetsAt };
+      const use: UsageUse = {
+        id: u.a.id,
+        vendor: f.vendor,
+        vendorName: f.vendorName,
+        blocked,
+        left: blocked ? 0 : used === undefined ? undefined : Math.max(0, 100 - used),
+        resetsAt: blocked ? (u.a.until ?? w?.resetsAt) : w?.resetsAt,
+        ...(u.full?.length ? { full: u.full.map((a) => a.label), label: u.a.label } : {}),
+      };
       const had = out.get(use.id);
       if (!had || tightest([use, had]) === use) out.set(use.id, use);
     }
   return [...out.values()];
 }
 
-/** Out first, then the least known room left; a tie goes to the earlier reset. Unknown ranks after any known value. */
+/** Out first, then a plan standing in for one that is out, then the least known room left; a tie goes to the earlier reset. Unknown ranks after any known value. */
 export function tightest(uses: readonly UsageUse[]): UsageUse | undefined {
-  const rank = (u: UsageUse) => (u.blocked ? -1 : (u.left ?? 1000));
+  const rank = (u: UsageUse) => (u.blocked ? -2 : u.full ? -1 : (u.left ?? 1000));
   const reset = (u: UsageUse) => u.resetsAt ?? Number.MAX_SAFE_INTEGER;
   return [...uses].sort((a, b) => rank(a) - rank(b) || reset(a) - reset(b))[0];
 }
@@ -56,8 +68,10 @@ export function tightest(uses: readonly UsageUse[]): UsageUse | undefined {
 export function usageWords(u: UsageUse, now: number): { text: string; tone: 'neutral' | 'warn' | 'fault' | 'dim' } {
   const reset = u.resetsAt && u.resetsAt > now ? ` · resets ${resetWords(u.resetsAt, now)}` : '';
   if (u.blocked || u.left === 0) return { text: `${u.vendorName} limit reached${reset}`, tone: 'fault' };
-  if (u.left === undefined) return { text: `${u.vendorName} usage unknown`, tone: 'dim' };
-  return { text: `${u.vendorName} ${u.left}% left${reset}`, tone: u.left <= 20 ? 'warn' : 'neutral' };
+  // the owner's first plan is out and calls go to another: say both, never the stand-in's room alone
+  const who = u.full ? `${u.vendorName} ${u.full[0]} full${u.full.length > 1 ? ` +${u.full.length - 1}` : ''} · ${u.label ?? 'next plan'}` : u.vendorName;
+  if (u.left === undefined) return { text: `${who} usage unknown`, tone: 'dim' };
+  return { text: `${who} ${u.left}% left${reset}`, tone: u.full || u.left <= 20 ? 'warn' : 'neutral' };
 }
 
 const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-[var(--p-need,var(--warn))]', fault: 'text-fault' } as const;
@@ -79,6 +93,7 @@ export function NextUsageLine({ session, model }: { session?: Session; model?: s
         type="button"
         data-nx-usage=""
         data-chip="plan"
+        data-tone={w.tone}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Limits: ${w.text}${more > 0 ? `, and ${more} more` : ''}`}

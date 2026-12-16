@@ -146,6 +146,8 @@
 .nx-row { gap: 10px; font-size: 14px; font-weight: 500; color: color-mix(in oklab, var(--fg) 92%, transparent); }
 .nx-row[aria-current='page'] { font-weight: 600; background: var(--p-lift, var(--bg-raise)); }
 .nx-ricon { display: grid; width: 20px; height: 20px; flex: none; place-items: center; border-radius: 6px; background: color-mix(in oklab, var(--fg) 6%, transparent); color: var(--p-chat, var(--signal)); }
+.nx-ricon[data-mode='chat'] { color: hsl(var(--h) 52% 42%); background: hsl(var(--h) 60% 55% / .16); }
+:root[data-theme='dark'] .nx-ricon[data-mode='chat'] { color: hsl(var(--h) 70% 74%); background: hsl(var(--h) 55% 55% / .2); }
 .nx-ricon[data-mode='code'] { color: var(--p-code, var(--signal)); background: color-mix(in oklab, var(--p-code, var(--signal)) 13%, transparent); }
 .nx-ricon[data-mode='assistant'] { color: var(--p-assistant, var(--signal)); background: color-mix(in oklab, var(--p-assistant, var(--signal)) 13%, transparent); }
 .nx-ricon[data-mode='security'] { color: var(--p-security, var(--fault)); background: color-mix(in oklab, var(--p-security, var(--fault)) 13%, transparent); }

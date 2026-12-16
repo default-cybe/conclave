@@ -173,6 +173,8 @@ export interface SessionPlan {
   ready: boolean;
   /** The first other plan or key ready for it: where calls go when `current` runs out. */
   next?: AccountDto;
+  /** Plans ahead of `current` in the order that cannot take a call now (out, cooling down): why it is on `current`. */
+  full?: AccountDto[];
 }
 
 /** The gateway whose ids carry a plan's short name (as ModelPicker's PLAN_GATEWAY). */
@@ -215,7 +217,8 @@ export function sessionPlan(model: string | undefined, meta: Record<string, unkn
           : { kind: 'default' };
   const others = ordered.filter((a) => a !== current);
   const next = others.find(ready);
-  return { current, pinned, reason, others, ready: !!current && ready(current), ...(next ? { next } : {}) };
+  const full = current && !pinned ? ordered.slice(0, ordered.indexOf(current)).filter((a) => !ready(a)) : [];
+  return { current, pinned, reason, others, ready: !!current && ready(current), ...(next ? { next } : {}), ...(full.length ? { full } : {}) };
 }
 
 /** One plan or key a chat runs on: the model it serves, why it is in use, and its fullest window for that model. */
@@ -229,6 +232,8 @@ export interface PlanUse {
   ready: boolean;
   /** The plan the router moves to when this one runs out. */
   next?: AccountDto;
+  /** SessionPlan.full: the plans it passed over because they are out. */
+  full?: AccountDto[];
 }
 
 /** A model family (vendor) a chat uses, with its plans in use and the fullest of them. */
@@ -260,7 +265,7 @@ export function chatFamilies(models: Array<{ model: string; role: 'chat' | 'agen
     if (!plan?.current) continue;
     const bare = bareId(m.model);
     const tight = (a: AccountDto) => tightestWindow(rowWindows(a), bare);
-    add({ a: plan.current, model: m.model, role: m.role, window: tight(plan.current), ready: plan.ready, ...(plan.next ? { next: plan.next } : {}) });
+    add({ a: plan.current, model: m.model, role: m.role, window: tight(plan.current), ready: plan.ready, ...(plan.next ? { next: plan.next } : {}), ...(plan.full ? { full: plan.full } : {}) });
     if (plan.next) add({ a: plan.next, model: m.model, role: 'next', window: tight(plan.next), ready: true });
   }
   for (const f of fams.values()) f.tight = f.uses.filter((u) => u.role !== 'next' && u.window).sort((x, y) => (y.window!.usedPercent ?? 0) - (x.window!.usedPercent ?? 0))[0];

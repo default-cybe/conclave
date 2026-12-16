@@ -23,4 +23,9 @@ describe('usageWords', () => {
   test('unknown', () => expect(usageWords(u('a', undefined), 0).text).toBe('Anthropic usage unknown'));
   test('reached', () => expect(usageWords(u('a', 0, undefined, true), 0)).toEqual({ text: 'Anthropic limit reached', tone: 'fault' }));
   test('plenty is neutral', () => expect(usageWords(u('a', 62), 0).tone).toBe('neutral'));
+  test('a full first plan is named, not hidden behind the stand-in', () => {
+    const k = { ...u('key', 62), label: 'API key', full: ['personal'] };
+    expect(usageWords(k, 0)).toEqual({ text: 'Anthropic personal full · API key 62% left', tone: 'warn' });
+    expect(tightest([u('team', 40), k])?.id).toBe('key');
+  });
 });

@@ -167,7 +167,7 @@ export interface NextPrefs {
   homePins: string[];
 }
 
-export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'dusk', adaptive: false, pet: 'on', petHidden: [], homePins: [] };
+export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'magenta', adaptive: false, pet: 'on', petHidden: [], homePins: [] };
 
 /** Merge a PATCH into saved prefs; throws a message on a bad field. */
 export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown): NextPrefs {

@@ -58,16 +58,18 @@ export function Hero({ phone, composer }: { phone?: boolean; composer?: ReactNod
     const ro = new ResizeObserver(() => {
       setWidth(el.clientWidth);
       const card = dock.current?.firstElementChild as HTMLElement | null;
-      if (!card) return;
+      if (!card || !dock.current) return;
       const h = card.offsetHeight;
       // grown: the draft added about three lines over the empty box; slack so it does not flap
       base.current ||= h;
       setGrown((g) => (g ? h > base.current + 40 : h > base.current + 64));
-      el.style.setProperty('--nx-dock-h', `${Math.round(Math.min(h, 220))}px`);
+      // the whole dock (chip row, box, usage line): the boats sail above all of it
+      el.style.setProperty('--nx-dock-h', `${Math.round(Math.min(dock.current.offsetHeight, 330))}px`);
     });
     ro.observe(el);
     const card = dock.current?.firstElementChild;
     if (card) ro.observe(card);
+    if (dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
   }, []);
 

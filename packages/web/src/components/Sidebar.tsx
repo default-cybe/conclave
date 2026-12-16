@@ -579,8 +579,9 @@ function RowIcon({ id }: { id: string }) {
   const mode = nxModeOf(s);
   const Icon = NX_MODE_ICONS[mode];
   return (
-    <span aria-hidden className="nx-ricon" data-mode={mode}>
-      {mode === 'chat' ? <ModelMark model={s.model} size={13} tone="brand" /> : <Icon className="size-[13px]" strokeWidth={2} />}
+    // round 1's colour per chat: a stable hue of its own for a chat, of its folder otherwise
+    <span aria-hidden className="nx-ricon" data-mode={mode} style={{ '--h': hueOf(mode === 'chat' ? s.id : s.cwd || s.id) } as CSSProperties}>
+      {mode === 'chat' ? <ModelMark model={s.model} size={13} /> : <Icon className="size-[13px]" strokeWidth={2} />}
     </span>
   );
 }

@@ -586,7 +586,7 @@ export function ChatComposer({
   const incognitoNote = mobile && !target && !session && priv.incognito;
   const notes =
     memoryNote || incognitoNote || target?.note ? (
-      <div className="mt-2 space-y-0.5 px-0.5 text-[12px] text-fg-3 phone:px-2 phone:text-[13px]">
+      <div data-composer-notes="" className="mt-2 space-y-0.5 px-0.5 text-[12px] text-fg-3 phone:px-2 phone:text-[13px]">
         {incognitoNote && <p>Incognito. {INCOGNITO_LINE}</p>}
         {memoryNote && <p>Memory is off for this chat. It will not read or save notes.</p>}
         {target?.note}

@@ -671,5 +671,19 @@ for t in light dark; do
   await_text "Open the side panel" 5 tap || true
   adb shell wm density reset && sleep 3
 done
+# the Next look (owner-only, behind ui.next; the hub reads the ui-next file on each request): Home's top bar
+# carries no mode switch, the mode is a chip over the box; then the panel and a chat
+if mkdir -p "$(field home)/.conclave" && touch "$(field home)/.conclave/ui-next" \
+  && curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"next":{"look":"next"}}' "$hub/api/me" >/dev/null; then
+  for t in light dark; do
+    theme "$t"
+    adb shell am force-stop "$pkg"
+    adb shell am start -W -n "$activity" >/dev/null
+    { await_text Menu 30 && sleep 4 && shot "next-home-$t.png"; } || true
+    { await_text Menu 10 tap && sleep 2 && shot "next-panel-$t.png"; } || true
+    { open_link "conclave://session/$chat" && sleep 4 && shot "next-chat-$t.png"; } || true
+  done
+  curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"next":{"look":"classic"}}' "$hub/api/me" >/dev/null || true
+fi
 theme light
 ls -l "$out"

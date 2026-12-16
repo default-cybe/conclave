@@ -8,7 +8,7 @@ import { mergeNextPrefs, NEXT_DEFAULTS, NEXT_HOME_PINS_MAX, NEXT_PALETTES } from
 describe('Next prefs', () => {
   test('Purple Magenta and Classic Black come first, Dusk is the default', () => {
     expect(NEXT_PALETTES.slice(0, 3)).toEqual(['magenta', 'black', 'dusk']);
-    expect(NEXT_DEFAULTS.theme).toBe('dusk');
+    expect(NEXT_DEFAULTS.theme).toBe('magenta');
     expect(mergeNextPrefs(undefined, { theme: 'magenta' }).theme).toBe('magenta');
     expect(mergeNextPrefs(undefined, { theme: 'black' }).theme).toBe('black');
   });
