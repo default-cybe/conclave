@@ -34,6 +34,8 @@ import { subagentOf, type Subagent } from './liveTasks';
 import { callCostWord } from './panel';
 import { callMs, useSubagentNow, type ToolItem } from './ToolRows';
 import { fanOutIndex, fanOutWords, firstLine, lineState, type ChildNews, type LineState } from './fanOut';
+import { useNext } from '@/lib/next/prefs';
+import { NextFanOut } from '@/features/next/agents/NextFanOut';
 
 const EMPTY: Message[] = [];
 
@@ -53,6 +55,7 @@ const TONE: Record<LineState, StateTone> = { running: 'signal', done: 'neutral',
 const WORD: Record<LineState, string> = { running: 'running', done: 'done', failed: 'failed', limited: 'limited', pending: 'stopped' };
 
 export function FanOutCard({ items, sessionId }: { items: ToolItem[]; sessionId: string }) {
+  const next = useNext();
   const index = useIndex(sessionId);
   // every line's subagent in one selector: one string, so other events do not draw the card again
   const key = useHub((s) => JSON.stringify(items.map((it) => subagentOf(it, { sessionId, status: s.sessions[sessionId]?.status, sessions: s.sessions }))));
@@ -80,6 +83,8 @@ export function FanOutCard({ items, sessionId }: { items: ToolItem[]; sessionId:
   else if (since && ends.length) time = thoughtTime(Math.max(...ends) - since);
   else if (longest) time = thoughtTime(longest);
 
+  // the Next look (owner only): the same lines as a 30px summary with sorted children (features/next/agents)
+  if (next) return <NextFanOut lines={lines} time={time} running={running} />;
   return (
     <div data-fanout="" data-state={running ? 'running' : 'ended'}>
       <div className={ROW}>
@@ -106,8 +111,8 @@ function lineDetail(state: LineState, report: string | undefined, now: { text: s
   return { text: first || 'Finished. The report is in its session.' };
 }
 
-function FanOutLine({ item, sub, news, state, took, report }: { item: ToolItem; sub: Subagent; news?: ChildNews; state: LineState; took?: number; report?: string }) {
-  const [open, setOpen] = useState(false);
+/** What a line says: its detail, its meta (agent, model, tokens and bill, round) and its label. Shared with the Next look's rows. */
+export function useLineInfo(sub: Subagent, news: ChildNews | undefined, state: LineState, report: string | undefined) {
   const running = state === 'running';
   const now = useSubagentNow(running, sub.childId);
   const model = useHub((s) => (sub.childId ? s.sessions[sub.childId]?.model : undefined));
@@ -127,6 +132,13 @@ function FanOutLine({ item, sub, news, state, took, report }: { item: ToolItem; 
   const detail = lineDetail(state, report, now);
   const meta = [sub.handedTo ?? sub.agent, moved ? moved.chip : model && modelName(model), used, news && news.round > 1 ? `round ${news.round}` : ''].filter(Boolean).join(', ');
   const label = news?.label ?? sub.description;
+  return { now, detail, meta, label, moved };
+}
+
+function FanOutLine({ item, sub, news, state, took, report }: { item: ToolItem; sub: Subagent; news?: ChildNews; state: LineState; took?: number; report?: string }) {
+  const [open, setOpen] = useState(false);
+  const running = state === 'running';
+  const { detail, meta, label, moved } = useLineInfo(sub, news, state, report);
   return (
     <div id={`tool-${item.tool.id}`} data-fanout-line="" data-state={state}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={ROW_BTN}>

@@ -23,6 +23,8 @@ import { LearningsBadge } from '@/features/settings/reflectLearnings';
 import { offersIncognito, showsDay, type SessionKind, type StartMode } from './start';
 import { ModesNote } from './modes';
 import { SetupLaterSection } from '@/features/onboarding/SetupLater';
+import { useNext } from '@/lib/next/prefs';
+import { NextHomeLines } from '@/features/next/agents/HomeLines';
 
 /** The knot over the greeting: as heavy over its 26px heading as the phone's 64px mark over its 28px one. */
 const MARK = 60;
@@ -32,6 +34,7 @@ const PLACEHOLDER = { chat: 'Ask anything, or type / for skills' };
 /** Canvas starts no conversation: Home sends it to /canvas (HomePage), so it never gets here. */
 export function EmptyConversation({ mode }: { mode: Exclude<StartMode, 'canvas'> }) {
   const touch = useCoarsePointer();
+  const next = useNext();
   useTypeToStart(!touch);
   // what waits on you is listed here, answerable in place: no toast over it
   useQuietAskToasts();
@@ -42,11 +45,13 @@ export function EmptyConversation({ mode }: { mode: Exclude<StartMode, 'canvas'>
       <div aria-hidden className="min-h-8 flex-[4]" />
       <Greeting as="h1" size={MARK} />
       <div className="mt-7">{mode === 'chat' ? <ChatComposer chatId="new" minRows={3} blurOnEsc placeholder={PLACEHOLDER.chat} /> : <SessionComposer key={mode} mode={mode} />}</div>
-      <div className="mx-auto w-full max-w-[784px] space-y-7 px-8 pt-4">
+      <div className={next ? 'mx-auto w-full max-w-[712px] space-y-6 px-8 pt-2' : 'mx-auto w-full max-w-[784px] space-y-7 px-8 pt-4'}>
         <ModesNote />
+        {/* the Next look's calm Home: resume, live runs and the day as lines; the day's cards stay at /today */}
+        {next && <NextHomeLines mode={mode} />}
         <WaitingSection key={mode} mode={mode} open={1} />
         <LearningsBadge />
-        {showsDay(mode) && <TodaySection />}
+        {!next && showsDay(mode) && <TodaySection />}
         <SetupLaterSection />
       </div>
       <div aria-hidden className="min-h-8 flex-[6]" />

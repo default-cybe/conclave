@@ -1,0 +1,178 @@
+/*
+  Next look · agents (r5 DESIGN.md §8-9): inline runs, workflow phase strip,
+  run timeline, Dashboard, calm Home, per-model speed. Only Next components
+  render these classes; Classic never sees them. Rows 30 desktop, 44 phone.
+*/
+
+/* ---------- inline run (fan-out) ---------- */
+.nx-run { --kid-h: 30px; margin: 2px 0 6px; }
+@media (max-width: 767px) { .nx-run { --kid-h: 44px; } }
+.nx-run-head {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 12px; align-items: center; column-gap: 10px;
+  width: 100%; min-height: var(--kid-h); padding: 0 6px; margin: 0 -6px; box-sizing: content-box;
+  border-radius: 8px; text-align: left; transition: background-color 120ms var(--nx-std);
+}
+.nx-run-head:hover { background: var(--bg-hover); }
+.nx-run-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.nx-run-time { font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+@media (max-width: 767px) { .nx-run-title { font-size: 15px; } .nx-run-time { font-size: 13px; } }
+
+.nx-run-kids { position: relative; list-style: none; margin: 0; padding: 0 0 2px 19px; }
+/* the branch: a 1px connector from the summary's glyph, drawn top down when it opens */
+.nx-run-kids::before { content: ''; position: absolute; left: 6.5px; top: 0; bottom: 10px; width: 1px; background: var(--rule-2); transform-origin: top; }
+.nx-fold[data-open] .nx-run-kids::before { animation: nx-branch 240ms var(--nx-out) both; }
+
+.nx-kid { display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-items: center; column-gap: 10px; min-height: var(--kid-h); }
+.nx-kid-btn { display: grid; grid-template-columns: 14px minmax(0, 132px) minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: var(--kid-h); text-align: left; }
+.nx-kid-btn:hover .nx-kid-name { color: var(--fg); }
+.nx-kid-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.nx-kid-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.nx-kid-right { text-align: right; font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+.nx-kid-detail { display: grid; gap: 6px; padding: 2px 0 10px 24px; }
+.nx-run-more { min-height: 24px; padding-left: 24px; font-size: 12px; display: flex; align-items: center; }
+@media (max-width: 767px) {
+  .nx-kid-btn { grid-template-columns: 14px minmax(0, 1fr); row-gap: 0; }
+  .nx-kid-now { grid-column: 2; font-size: 13px; line-height: 16px; }
+  .nx-kid-name { font-size: 15px; line-height: 20px; }
+  .nx-kid { grid-template-columns: minmax(0, 1fr) auto; }
+  .nx-kid-right { font-size: 13px; }
+  .nx-run-more { min-height: 44px; font-size: 14px; }
+}
+
+/* ---------- workflow phase strip (in the row) ---------- */
+.nx-phases { display: flex; align-items: center; gap: 10px; padding: 2px 0 6px calc(64px * var(--log-scale, 1) + 12px); }
+@media (max-width: 767px) { .nx-phases { padding-left: 0; } }
+.nx-phase-bar { display: flex; gap: 3px; flex: 1; max-width: 280px; }
+.nx-phase-seg { flex: 1; min-width: 10px; height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.nx-phase-seg > i { display: block; height: 100%; background: var(--signal); }
+.nx-phase-seg[data-tone='done'] { background: color-mix(in oklab, var(--signal) 55%, var(--rule)); }
+.nx-phase-seg[data-tone='fail'] { background: var(--fault); }
+.nx-phase-seg[data-tone='wait'] { background: var(--warn); }
+.nx-phase-words { font-size: 12px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nx-asks { list-style: none; margin: 0 0 6px; padding: 0 0 0 calc(64px * var(--log-scale, 1) + 12px); }
+.nx-asks li { display: flex; gap: 8px; align-items: center; min-height: 26px; font-size: 12.5px; }
+@media (max-width: 767px) { .nx-asks { padding-left: 0; } .nx-asks li { min-height: 44px; font-size: 14px; } }
+
+/* ---------- run timeline (RunView) ---------- */
+.nx-tl { --tl-cols: 14px minmax(0, 168px) minmax(0, 1fr) minmax(160px, 1.4fr) 52px 52px 60px; }
+.nx-tl-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 4px 0 8px; border-bottom: 1px solid var(--rule); }
+.nx-tl-tabs { display: flex; gap: 2px; }
+.nx-tl-tab { height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--fg-3); }
+.nx-tl-tab:hover { color: var(--fg); background: var(--bg-hover); }
+.nx-tl-tab[aria-pressed='true'] { color: var(--fg); background: var(--surface-2); font-weight: 550; }
+.nx-tl-search { height: 26px; width: 180px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; font-size: 12.5px; color: var(--fg); }
+.nx-tl-search:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
+.nx-tl-head, .nx-tl-row { display: grid; grid-template-columns: var(--tl-cols); align-items: center; column-gap: 12px; }
+.nx-tl-head { height: 28px; font-size: 11.5px; color: var(--fg-3); }
+.nx-tl-phase { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 8px; height: 32px; padding-top: 6px; background: var(--bg); font-size: 13.5px; font-weight: 600; color: var(--fg); }
+.nx-tl-phase .n { font-weight: 450; font-size: 12px; color: var(--fg-3); }
+.nx-tl-phase .r { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--fg-3); }
+.nx-tl-phase[data-current] { color: var(--signal); }
+.nx-tl-row { height: 28px; width: 100%; padding: 0 6px; margin: 0 -6px; box-sizing: content-box; border-radius: 6px; text-align: left; font-size: 13px; }
+.nx-tl-row:hover { background: var(--bg-hover); }
+.nx-tl-row[aria-current='true'] { background: var(--side-active); }
+.nx-tl-row > .c { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-tl-row > .m { font-size: 12px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; }
+.nx-tl-track { position: relative; height: 100%; }
+.nx-tl-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--rule); }
+.nx-tl-bar { position: absolute; top: calc(50% - 2px); height: 4px; min-width: 3px; border-radius: 2px; background: var(--fg-3); transform-origin: left; animation: nx-bar 240ms var(--nx-out) both; }
+@keyframes nx-bar { from { transform: scaleX(0); } }
+.nx-tl-bar[data-tone='run'] { background: var(--signal); }
+.nx-tl-bar[data-tone='run']::after { content: ''; position: absolute; right: -3px; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+.nx-tl-bar[data-tone='done'] { background: color-mix(in oklab, var(--ok) 70%, var(--fg-3)); }
+.nx-tl-bar[data-tone='fail'] { background: var(--fault); }
+.nx-tl-bar[data-tone='wait'] { background: transparent; border-top: 2px dotted var(--warn); height: 0; top: calc(50% - 1px); }
+.nx-tl-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--fault); opacity: 0.6; }
+.nx-tl-axis { position: relative; height: 16px; font-size: 11px; color: var(--fg-3); }
+.nx-tl-axis span { position: absolute; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+.nx-tl-axis span:first-child { transform: none; }
+.nx-tl-axis span:last-child { transform: translateX(-100%); }
+.nx-tl-empty { padding: 10px 0; font-size: 12.5px; color: var(--fg-3); }
+@media (max-width: 767px) {
+  .nx-tl { --tl-cols: 14px minmax(0, 1fr) 96px 44px; }
+  .nx-tl :is(.nx-tl-row, .nx-tl-head) > :is(.out, .tok, .cost) { display: none; }
+  .nx-tl-row { height: 44px; font-size: 15px; }
+  .nx-tl-search { width: 100%; height: 36px; font-size: 15px; }
+  .nx-tl-tab { height: 36px; font-size: 14px; }
+}
+
+/* live tail */
+.nx-tail { list-style: none; margin: 0; padding: 0; }
+.nx-tail li { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 12px; min-height: 24px; align-items: baseline; font-size: 13px; }
+.nx-tail li .t { font-variant-numeric: tabular-nums; color: var(--fg-3); font-size: 12px; font-family: var(--mono); }
+.nx-tail li[data-fresh] { animation: nx-arrive 180ms var(--nx-out) both; }
+.nx-live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); margin-right: 6px; vertical-align: 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .nx-live-dot { animation: nx-pulse 1.6s var(--nx-std) infinite; }
+}
+@keyframes nx-pulse { 50% { opacity: 0.35; } }
+
+/* ---------- Dashboard ---------- */
+.nx-dash { max-width: 1120px; margin: 0 auto; padding: 18px 24px 40px; }
+.nx-dash-top { display: flex; align-items: center; gap: 12px; height: 44px; }
+.nx-dash-top h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.nx-dash-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; row-gap: 28px; margin-top: 28px; }
+.nx-sec h2 { display: flex; align-items: baseline; gap: 6px; margin: 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 600; }
+.nx-sec h2 a { color: inherit; }
+.nx-sec h2 a:hover { color: var(--signal); }
+.nx-sec h2 .r { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.nx-sec ul { list-style: none; margin: 0; padding: 0; }
+.nx-sec li > a, .nx-sec li > div { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(0, auto) auto; align-items: center; column-gap: 10px; height: 32px; font-size: 13px; color: var(--fg); }
+.nx-sec li > a:hover { background: var(--bg-hover); border-radius: 6px; }
+.nx-sec .c { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-sec .d { font-size: 12.5px; color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-sec .t { font-size: 12px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nx-sec .none { height: 32px; display: flex; align-items: center; font-size: 12.5px; color: var(--fg-3); }
+
+.nx-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.nx-table th { position: sticky; top: 0; z-index: 1; height: 32px; padding: 0 10px; background: var(--bg); border-bottom: 1px solid var(--rule); text-align: left; font-weight: 500; font-size: 12px; color: var(--fg-3); white-space: nowrap; }
+.nx-table th button { display: inline-flex; gap: 4px; align-items: center; }
+.nx-table th button:hover, .nx-table th[aria-sort]:not([aria-sort='none']) button { color: var(--fg); }
+.nx-table td { height: 32px; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+.nx-table tbody tr { cursor: pointer; }
+.nx-table tbody tr:hover td { background: var(--bg-hover); }
+.nx-table tbody tr[aria-selected='true'] td { background: var(--side-active); }
+.nx-table td.num, .nx-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.nx-table tr.nx-arrive td { animation: nx-arrive 180ms var(--nx-out) both; }
+.nx-dash-split { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 24px; }
+.nx-dash-split[data-pane] { grid-template-columns: minmax(0, 1fr) 320px; }
+.nx-pane { border-left: 1px solid var(--rule); padding: 8px 0 8px 20px; font-size: 13px; animation: nx-pane 240ms var(--nx-emph, cubic-bezier(0.2, 0, 0, 1)) both; }
+@keyframes nx-pane { from { opacity: 0; transform: translateX(12px); } }
+.nx-pane dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); row-gap: 6px; margin: 10px 0; }
+.nx-pane dt { color: var(--fg-3); font-size: 12px; }
+.nx-pane dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .nx-dash-grid { grid-template-columns: 1fr; }
+  .nx-dash-split[data-pane] { grid-template-columns: minmax(0, 1fr); }
+  .nx-pane { border-left: 0; border-top: 1px solid var(--rule); padding: 12px 0 0; margin-top: 12px; }
+}
+@media (max-width: 760px) {
+  .nx-dash { padding: 8px 16px 32px; }
+  .nx-table .wide { display: none; }
+  .nx-table td, .nx-table th { height: 44px; font-size: 15px; }
+  .nx-sec li > a, .nx-sec li > div { height: 44px; font-size: 15px; }
+}
+
+/* ---------- calm Home ---------- */
+.nx-home { width: 100%; max-width: 680px; margin: 0 auto; }
+.nx-home-lines { list-style: none; margin: 14px 0 0; padding: 0; }
+.nx-home-lines li > a { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; height: 32px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; font-size: 13.5px; color: var(--fg-2); }
+.nx-home-lines li > a:hover { background: var(--bg-hover); color: var(--fg); }
+.nx-home-lines .t { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.nx-home-lines .c { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 767px) { .nx-home-lines li > a { height: 44px; font-size: 15px; } }
+
+/* ---------- Usage: speed per model ---------- */
+.nx-speed { width: 100%; }
+.nx-speed-row { display: grid; grid-template-columns: minmax(0, 220px) minmax(80px, 1fr) 76px 64px; align-items: center; column-gap: 14px; height: 32px; font-size: 13px; }
+.nx-speed-row .bar { height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.nx-speed-row .bar > i { display: block; height: 100%; background: var(--signal); transform-origin: left; animation: nx-bar 320ms var(--nx-out) both; }
+.nx-speed-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) { .nx-speed-row { grid-template-columns: minmax(0, 1fr) 72px 48px; height: 44px; font-size: 15px; } .nx-speed-row .bar { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) :is(.nx-tl-bar, .nx-speed-row .bar > i, .nx-pane, .nx-tail li, .nx-table tr td) { animation: none !important; }
+  :root:not([data-motion='full']) .nx-fold[data-open] .nx-run-kids::before { animation: none; }
+}
+:root[data-motion='reduce'] :is(.nx-tl-bar, .nx-speed-row .bar > i, .nx-pane, .nx-tail li, .nx-table tr td, .nx-live-dot) { animation: none !important; }
+:root[data-motion='reduce'] .nx-fold[data-open] .nx-run-kids::before { animation: none; }

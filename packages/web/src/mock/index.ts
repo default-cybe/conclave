@@ -620,6 +620,14 @@ on('PUT', '/api/me/secrets', ({ body }) => {
   return { ok: true };
 });
 on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
+// Next look Usage > Speed (server routes-next-speed.ts): 404 without the grant, like the hub
+on('GET', '/api/next/model-speed', ({ query }) => {
+  if (!NEXT_GRANTED) throw new HttpError(404, 'Not found');
+  const days = Number(query.get('days')) || 30;
+  const k = days / 30;
+  const m = (model: string, tokens: number, tps: number, calls: number, chats: number) => ({ model, tokens: Math.round(tokens * k), genMs: Math.round(((tokens * k) / tps) * 1000), calls: Math.max(1, Math.round(calls * k)), chats: Math.max(1, Math.round(chats * k)) });
+  return { days, models: [m('anthropic/claude-opus-5-5', 412_000, 61, 380, 41), m('openai/gpt-6.3-astra', 298_000, 88, 240, 28), m('anthropic/claude-haiku-5-5', 120_000, 164, 210, 19), m('google/gemini-3-pro', 64_000, 112, 70, 9), m('deepseek/deepseek-v4.1', 22_000, 39, 31, 4)] };
+});
 // account management: People with pictures, usage, devices and a disabled member
 const mockUsage = (w: number, m: number) => ({ week: { from: Date.now() - 3 * 86_400_000, tokens: w * 1000, costUsd: w / 40 }, month: { from: Date.now() - 20 * 86_400_000, tokens: m * 1000, costUsd: m / 40 } });
 const mockPeople = [

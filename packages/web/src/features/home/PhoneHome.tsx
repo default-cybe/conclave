@@ -22,6 +22,8 @@ import { IncognitoBarLine } from '@/features/conversation/incognito';
 import { useSessionTarget } from './SessionStart';
 import { setStartMode, showsDay, useStartMode, type SessionKind } from './start';
 import { useToday } from './today';
+import { useNext } from '@/lib/next/prefs';
+import { NextHomeLines } from '@/features/next/agents/HomeLines';
 import { nextEventLine } from './proposalWords';
 import { useLearningsWaiting } from '@/features/settings/reflectLearnings';
 import { learningsWaitWords } from '@/features/settings/reflectWords';
@@ -44,6 +46,7 @@ export function PhoneHome() {
   const line = homeLine({ waiting, proposals, next, learnings, later });
   const search = useSearch();
   const [, navigate] = useLocation();
+  const nextLook = useNext();
 
   // New asks for Chat, Assistant or Code in the address, once
   useEffect(() => {
@@ -75,6 +78,7 @@ export function PhoneHome() {
             {line.text}
           </Link>
         )}
+        {nextLook && mode !== 'canvas' && <NextHomeLines mode={mode} phone />}
       </div>
       <Docked>{mode === 'chat' || mode === 'canvas' ? <ChatComposer chatId="new" /> : <SessionBox key={mode} mode={mode} />}</Docked>
     </div>

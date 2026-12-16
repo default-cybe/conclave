@@ -22,6 +22,7 @@ import { ChatsPage } from './features/chat/ChatsPage';
 import { SplitPage } from './features/chat/SplitPage';
 import { ChatsRedirect, SessionRoute } from './features/conversation/routes';
 import HomePage from './features/home/HomePage';
+import { DashboardRoute } from './features/next/agents/route';
 // loads on demand like the pages below; once Home has preloaded it, sending from Home opens it with no blank frame
 import { ChatPageRoute } from './features/conversation/lazy';
 
@@ -268,6 +269,7 @@ export function App() {
               <Route path="/canvas" component={CanvasPage} />
               <Route path="/memory/:tab?" component={MemoryPage} />
               <Route path="/usage" component={UsagePage} />
+              <Route path="/dashboard" component={DashboardRoute} />
               <Route path="/map" component={MapPage} />
               <Route path="/devices" component={DevicesPage} />
               <Route path="/devices/:id/files" component={DevicesPage} />
