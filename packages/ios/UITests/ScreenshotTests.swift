@@ -1194,10 +1194,22 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPreviewLight() throws { try preview("light") }
     @MainActor func testPreviewDark() throws { try preview("dark") }
     @MainActor private func preview(_ appearance: String) throws {
-        try page("preview", appearance, ["-openChat", "s8"]) { app in
+        // diagrams off: the SVG stays a code block with its Preview button
+        try page("preview", appearance, ["-openChat", "s8", "-diagrams", "NO"]) { app in
             let b = app.buttons["code-preview"]
             if b.waitForExistence(timeout: 12) { sleep(1); b.tap() }
             return app.staticTexts["Allow scripts"]
+        }
+    }
+
+    /// sdg: a flowchart and a sequence diagram drawn from mermaid, and a broken one left as code with its line.
+    @MainActor func testChatDiagramsLight() throws { try diagrams("light") }
+    @MainActor func testChatDiagramsDark() throws { try diagrams("dark") }
+    @MainActor private func diagrams(_ appearance: String) throws {
+        try page("chatdiagrams", appearance, ["-openChat", "sdg", "-emptyComposer"]) { app in
+            // mermaid draws offscreen after the chat opens: wait for both pictures and the failed one's line
+            _ = app.buttons.matching(identifier: "diagram").element(boundBy: 1).waitForExistence(timeout: 30)
+            return app.staticTexts["Could not draw this diagram"]
         }
     }
 

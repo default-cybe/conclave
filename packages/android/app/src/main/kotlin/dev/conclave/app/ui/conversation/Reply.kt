@@ -469,7 +469,7 @@ fun ReplyView(
                         is TextBlock -> {
                             val on = live && phase == LivePhase.WRITING && p.last && p.message.stopReason == null
                             // a long press selects: paragraphs, lists, tables and code blocks alike
-                            SelectionContainer { ChatProse(b.text, streaming = on, modifier = Modifier.padding(vertical = 4.dp)) }
+                            SelectionContainer { ChatProse(b.text, streaming = on, modifier = Modifier.padding(vertical = 4.dp), diagrams = true) }
                         }
                         else -> Unit
                     }

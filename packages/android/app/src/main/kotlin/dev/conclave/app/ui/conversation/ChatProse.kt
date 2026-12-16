@@ -70,6 +70,7 @@ import dev.conclave.app.ui.theme.ConclaveColors
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.JetBrainsMono
 import dev.conclave.client.logic.ChatMarkdown
+import dev.conclave.client.logic.Diagrams
 import dev.conclave.client.logic.MdBlock
 import dev.conclave.client.logic.MdInline
 import dev.conclave.client.logic.MdStyle
@@ -218,7 +219,9 @@ fun MdInline.annotated(c: ConclaveColors): AnnotatedString = buildAnnotatedStrin
 
 /**
  * The reply's text. [streaming] while it still grows: open emphasis shows
- * styled at once and new characters fade in.
+ * styled at once and new characters fade in. [diagrams]: an assistant reply,
+ * whose closed mermaid and svg fences draw (Diagram.kt) unless Settings,
+ * Appearance turned that off.
  */
 @Composable
 fun ChatProse(
@@ -227,15 +230,18 @@ fun ChatProse(
     modifier: Modifier = Modifier,
     color: Color = Conclave.colors.fg,
     style: TextStyle = ConclaveType.chat,
+    diagrams: Boolean = false,
 ) {
     val blocks = remember(text, streaming) { ChatMarkdown.parse(text, open = streaming) }
     val reveal = rememberInk(text, streaming)
     val c = Conclave.colors
+    val draw = diagrams && dev.conclave.app.ui.common.LocalAppContainer.current.settings.state.collectAsStateWithLifecycle().value?.drawDiagrams != false
     Column(modifier.fillMaxWidth()) {
         var prev: MdBlock? = null
         blocks.forEachIndexed { i, block ->
             if (i > 0) Spacer(Modifier.height(if (prev is MdBlock.Item && block is MdBlock.Item) 4.dp else 12.dp))
-            Block(block, reveal, color, style, c)
+            val kind = if (draw && block is MdBlock.Code) Diagrams.kind(block.lang, block.text, block.closed) else null
+            if (kind != null && block is MdBlock.Code) DiagramBlock(block.text, kind) { CodeBlock(block, reveal) } else Block(block, reveal, color, style, c)
             prev = block
         }
     }

@@ -12,6 +12,20 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Android shared projects match the web: Friends lists them with New shared project, and /projects opens the full list and each project. A project page has Accept and Decline for an invite, notes with edit, delete and history, memories to share or take back, chats to share, members to invite or remove, the repository's pull requests and branches with New session from the repository, and settings for the repository, the linked project, Share my new sessions, Sync, and Leave or End. A read-only copy has Remove your copy. Project group headers in the side panel have Share (or Shared), invites and unread projects show in the Inbox with Accept and Decline in place, and Search opens Shared projects (#491).
+- Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
+- Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
+
+## [0.4.142] - 2026-12-15
+
+### Fixed
+
+- Android: chats with a denied tool call opened with "Unexpected reply from the hub" and an empty transcript, with any hub version. The app read the call's denied mark as true or false, but the hub says who denied it ("user", "rule", "hook" or "extension"). A tool result the app cannot read now never blanks the chat, and Android and iPad show such calls as denied, not failed.
+
+## [0.4.141] - 2026-12-15
+
+### Added
+
+- Diagrams in chat on the web, Android and iPad: a ```mermaid fence in a reply draws as a diagram (flowchart, sequence, state, gantt, pie, mindmap) and an ```svg fence as a picture, sanitised first, scaled to the reply and opening full screen on a click. Code shows the source, Copy copies it, and a diagram that cannot be drawn shows its code with "Could not draw this diagram". The chat, assistant and code agents add a small diagram when one explains better. Settings > Appearance > Draw diagrams in chat turns it off.
 
 ## [0.4.140] - 2026-12-15
 

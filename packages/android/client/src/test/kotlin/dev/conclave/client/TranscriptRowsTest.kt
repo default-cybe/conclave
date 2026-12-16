@@ -110,7 +110,7 @@ class TranscriptRowsTest {
         val failed = ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("boom"), isError = true, meta = ToolResultMeta(exitCode = 2)))
         assertTrue(failed.failed)
         assertEquals(2, failed.exitCode)
-        assertTrue(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("x"), isError = true, meta = ToolResultMeta(denied = true))).denied)
+        assertTrue(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("x"), isError = true, meta = ToolResultMeta(denied = JsonPrimitive("user")))).denied)
         assertFalse(ToolLines.step(bash, ToolResultBlock("b", JsonPrimitive("deniedness"), isError = true)).denied)
         assertEquals("1 failed, 2 denied", ToolLines.troubleWords(1, 2))
         assertEquals("1 denied", ToolLines.troubleWords(0, 1))
@@ -190,7 +190,7 @@ class TranscriptRowsTest {
         val results = mapOf("t1" to found)
         assertNull(ChatTools.retiredNote(msgs, results, forget, null))
         assertNull(ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("no such memory"), isError = true)))
-        assertNull(ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("x"), meta = ToolResultMeta(denied = true))))
+        assertNull(ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("x"), meta = ToolResultMeta(denied = JsonPrimitive("user")))))
         assertEquals("Caddy runs in LXC 101.", ChatTools.retiredNote(msgs, results, forget, ToolResultBlock("f1", JsonPrimitive("Forgot mm5."))))
     }
 

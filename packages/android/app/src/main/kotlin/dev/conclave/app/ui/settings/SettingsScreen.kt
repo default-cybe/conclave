@@ -117,6 +117,7 @@ enum class SettingsPage(val label: String) {
     DEVICES("Devices"),
     MAP("Map"),
     SPLIT("Side by side"),
+    EXTENSIONS("Extensions"),
 }
 
 /** The sections of pages at the top of Settings, under quiet headings, in this order. Devices is under Hub; Agents and Map under Advanced (the web's More, Advanced). */
@@ -124,7 +125,7 @@ private val PAGE_SECTIONS = listOf(
     "Conversations" to listOf(SettingsPage.INBOX, SettingsPage.CHATS, SettingsPage.SESSIONS),
     "Automation" to listOf(SettingsPage.TASKS, SettingsPage.GOALS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
     "Memory and usage" to listOf(SettingsPage.MEMORY, SettingsPage.REFLECT, SettingsPage.IMPORT, SettingsPage.USAGE),
-    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP, SettingsPage.SPLIT),
+    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.EXTENSIONS, SettingsPage.MAP, SettingsPage.SPLIT),
 )
 
 /**
@@ -221,7 +222,8 @@ fun SettingsScreen(
             // ---------------------------------------------------------------- pages
             PAGE_SECTIONS.forEachIndexed { i, (label, pages) ->
                 Group(label, first = i == 0)
-                pages.forEach { page ->
+                // Extensions is the owner's (web nav.ts OWNER_PAGES)
+                pages.filter { it != SettingsPage.EXTENSIONS || isOwner }.forEach { page ->
                     PageRow(page.label, count = if (page == SettingsPage.INBOX) waiting else 0, onClick = { onOpenPage(page) })
                 }
             }
@@ -398,6 +400,12 @@ fun SettingsScreen(
                 help = "Tokens a second while a reply is written, and the exact figure under it when it ends.",
                 checked = s.showSpeed,
                 onChange = { on -> scope.launch { settingsStore.setShowSpeed(on) } },
+            )
+            ToggleRow(
+                title = "Draw diagrams in chat",
+                help = "Mermaid and SVG blocks in replies show as pictures. Off, they show as code.",
+                checked = s.drawDiagrams,
+                onChange = { on -> scope.launch { settingsStore.setDrawDiagrams(on) } },
             )
             NavRow("Logos", Appearance.label(Appearance.LOGOS, s.logos), onClick = {
                 choosing = Choice("Logos", "Brand colors where the model or provider is the subject of a row.", Appearance.LOGOS, s.logos) { v -> scope.launch { settingsStore.setLogos(v) } }

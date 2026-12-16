@@ -1,3 +1,4 @@
+import ConclaveKit
 import Foundation
 import Markdown
 
@@ -6,7 +7,8 @@ indirect enum MDBlock: Hashable {
     case paragraph(AttributedString)
     case heading(level: Int, AttributedString)
     case list(start: Int?, items: [MDItem])
-    case code(language: String?, text: String)
+    /// closed: the fence has its closing line (a streaming reply's last one may not yet).
+    case code(language: String?, text: String, closed: Bool)
     case quote([MDBlock])
     case table(head: [AttributedString], rows: [[AttributedString]])
     case rule
@@ -20,21 +22,24 @@ struct MDItem: Hashable {
 
 enum MarkdownBlocks {
     static func parse(_ text: String) -> [MDBlock] {
-        blocks(Document(parsing: text).children)
+        blocks(Document(parsing: text).children, text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline))
     }
 
-    private static func blocks(_ children: MarkupChildren) -> [MDBlock] {
-        children.compactMap(block)
+    /// `lines`: the source, to tell a closed fence from one still streaming.
+    private static func blocks(_ children: MarkupChildren, _ lines: [Substring]) -> [MDBlock] {
+        children.compactMap { block($0, lines) }
     }
 
-    private static func block(_ m: Markup) -> MDBlock? {
+    private static func block(_ m: Markup, _ lines: [Substring]) -> MDBlock? {
         switch m {
         case let p as Paragraph: return .paragraph(inline(p.children))
         case let h as Heading: return .heading(level: h.level, inline(h.children))
-        case let l as UnorderedList: return .list(start: nil, items: l.listItems.map(item))
-        case let l as OrderedList: return .list(start: Int(l.startIndex), items: l.listItems.map(item))
-        case let c as CodeBlock: return .code(language: c.language.flatMap { $0.isEmpty ? nil : $0 }, text: String(c.code.dropLast(c.code.hasSuffix("\n") ? 1 : 0)))
-        case let q as BlockQuote: return .quote(blocks(q.children))
+        case let l as UnorderedList: return .list(start: nil, items: l.listItems.map { item($0, lines) })
+        case let l as OrderedList: return .list(start: Int(l.startIndex), items: l.listItems.map { item($0, lines) })
+        case let c as CodeBlock:
+            let closed = c.range.map { Diagrams.closed(lines, first: $0.lowerBound.line - 1, last: min($0.upperBound.line, lines.count) - 1) } ?? false
+            return .code(language: c.language.flatMap { $0.isEmpty ? nil : $0 }, text: String(c.code.dropLast(c.code.hasSuffix("\n") ? 1 : 0)), closed: closed)
+        case let q as BlockQuote: return .quote(blocks(q.children, lines))
         case let t as Table:
             return .table(
                 head: t.head.cells.map { inline($0.children) },
@@ -46,8 +51,8 @@ enum MarkdownBlocks {
         }
     }
 
-    private static func item(_ i: ListItem) -> MDItem {
-        MDItem(checked: i.checkbox.map { $0 == .checked }, blocks: blocks(i.children))
+    private static func item(_ i: ListItem, _ lines: [Substring]) -> MDItem {
+        MDItem(checked: i.checkbox.map { $0 == .checked }, blocks: blocks(i.children, lines))
     }
 
     private static func inline(_ children: MarkupChildren, _ intent: InlinePresentationIntent = []) -> AttributedString {
