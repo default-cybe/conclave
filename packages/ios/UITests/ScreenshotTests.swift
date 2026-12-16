@@ -596,8 +596,9 @@ final class ScreenshotTests: XCTestCase {
         }
     }
     /// Chat mode: a chat that finished since it was last opened has a bold title.
+    /// `-sideMode chat`: the mode is saved, and testModeSwitch leaves it on Assistant (run 49543647984)
     @MainActor func testSidebarUnreadLight() throws {
-        try page("sidebarunread", "light", []) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }
+        try page("sidebarunread", "light", ["-sideMode", "chat"]) { $0.buttons.matching(NSPredicate(format: "value == 'unread'")).firstMatch }
     }
     /// Chat mode sorted by Date created, the Sort and group menu open: Group by, Sort by, Show.
     @MainActor func testSidebarSortLight() throws {
@@ -1370,7 +1371,12 @@ final class ScreenshotTests: XCTestCase {
     private func viewer(_ appearance: String) throws {
         try page("viewer", appearance, ["-openChat", "s1", "-scrollTo", "m4"]) { app in
             let pic = app.buttons.matching(identifier: "picture").firstMatch
-            if pic.waitForExistence(timeout: 12) { sleep(1); pic.tap() }
+            // on a phone the scroll can still land on the lazy stack's estimate below m4 (run 49543647984):
+            // drag the transcript down a little at a time until the picture's row is built
+            if !pic.waitForExistence(timeout: 10) {
+                for _ in 0..<5 where !pic.exists { app.swipeDown(velocity: .slow); sleep(1) }
+            }
+            if pic.exists { sleep(1); pic.tap() }
             return app.buttons["Save to Photos"]
         }
     }
