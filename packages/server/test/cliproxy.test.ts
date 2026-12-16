@@ -766,6 +766,7 @@ describe('builtin: the hub runs CLIProxyAPI', () => {
     // one account per vendor so far: each is first in its order
     await until(() => file('claude-me@example.test.json').priority === 1 && file('codex-you@example.test.json').priority === 1, 5000, 'priorities');
     expect(hub.engine.config.get().providers.cliproxy.sessionHeader).toBe('X-Session-ID');
+    expect(hub.engine.config.get().providers.cliproxy.promptCacheKey).toBe(true);
   });
 
   test('device sign-in (Grok): a code to type, then the hub sees it finish', async () => {

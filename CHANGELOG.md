@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- GPT models on a ChatGPT plan (through CLIProxyAPI) hit OpenAI's prompt cache again. Conclave now sends each conversation's `prompt_cache_key`, which CLIProxyAPI passes to the Codex backend. Before, only about 5 to 7% of input was read from cache, so a plan's weekly limit ran out many times faster.
+
 ## [0.4.144] - 2026-12-16
 
 ### Added

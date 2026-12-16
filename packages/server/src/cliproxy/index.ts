@@ -1017,6 +1017,8 @@ export class CliproxyManager {
       subscription: PROVIDER_ID,
       // one id per Conclave session: CLIProxyAPI's session affinity keeps it on one account, so its prompt cache holds
       sessionHeader: 'X-Session-ID',
+      // the Codex backend routes its prompt cache by prompt_cache_key; X-Session-ID is not forwarded and stops CLIProxyAPI deriving one
+      promptCacheKey: true,
     };
     if (mode === 'builtin') entry.apiKey = `\${secret:${CLIENT_SECRET}}`;
     else if (this.cfg().key) entry.apiKey = this.cfg().key;
