@@ -99,6 +99,8 @@ fun FriendsScreen(
     onOpenFriend: (String) -> Unit,
     onOpenShares: () -> Unit,
     onOpenRemote: () -> Unit,
+    onOpenProject: (String) -> Unit = {},
+    onOpenProjects: () -> Unit = {},
 ) {
     val hub = LocalAppContainer.current.hub
     val vm: FriendsViewModel = viewModel { FriendsViewModel(hub) }
@@ -195,6 +197,8 @@ fun FriendsScreen(
                         }
                     }
                 }
+
+                SharedProjectsGroup(onOpenProject = onOpenProject, onOpenAll = onOpenProjects)
 
                 SectionHeader("Add a friend")
                 Text(

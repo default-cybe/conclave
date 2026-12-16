@@ -438,6 +438,15 @@ for t in light dark; do
   open_link conclave://usage && await_text Limits 20 && sleep 3 && shot "usage-$t.png"
   adb shell input swipe 600 2000 600 600 300 && sleep 2 && shot "usage-spend-$t.png"
   if [ -n "$run" ]; then open_link "conclave://workflow-run/$run" && shot "workflow-$t.png"; fi
+  # Shared projects (#491): the list, the Fernway portal with Alice's note and code, and Alice's invite
+  open_link conclave://projects && await_text "Fernway portal" 20 && sleep 2 && shot "shared-projects-$t.png" || true
+  portal=$(field sharedProjects.portal)
+  if [ -n "$portal" ]; then
+    open_link "conclave://projects/$portal" && await_text Notes 20 && sleep 3 && shot "shared-project-$t.png" || true
+    adb shell input swipe 600 2000 600 500 300 && sleep 2 && shot "shared-project-code-$t.png" || true
+  fi
+  logo=$(field sharedProjects.logo)
+  if [ -n "$logo" ]; then open_link "conclave://projects/$logo" && await_text Accept 20 && sleep 2 && shot "shared-project-invite-$t.png" || true; fi
   # Canvas: the files, then the demo's run as block cards. A fresh start, so the top bar has Menu, not Back
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null

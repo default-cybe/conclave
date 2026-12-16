@@ -86,6 +86,8 @@ import dev.conclave.app.ui.devices.DevicesScreen
 import dev.conclave.app.ui.friends.FriendScreen
 import dev.conclave.app.ui.friends.FriendsScreen
 import dev.conclave.app.ui.friends.ShareScreen
+import dev.conclave.app.ui.friends.SharedProjectScreen
+import dev.conclave.app.ui.friends.SharedProjectsScreen
 import dev.conclave.app.ui.friends.SharesScreen
 import dev.conclave.app.ui.home.HomeScreen
 import dev.conclave.app.ui.map.MapScreen
@@ -228,6 +230,10 @@ object Routes {
     /** One share from a friend. */
     const val SHARE = "share/{id}"
 
+    /** Projects shared with friends, and one of them (web /projects). */
+    const val SHARED_PROJECTS = "projects"
+    const val SHARED_PROJECT = "projects/{id}"
+
     /** Meetings (docs/design/MEETING-MODE.md 11.2), one meeting, and the form: new, start now, or edit one. */
     const val MEETINGS = "meetings"
     const val MEETING = "meeting/{id}"
@@ -248,6 +254,7 @@ object Routes {
     fun friends(link: String? = null) = if (link == null) "friends" else "friends?link=${android.net.Uri.encode(link)}"
     fun friend(id: String) = "friend/${android.net.Uri.encode(id)}"
     fun share(id: String) = "share/${android.net.Uri.encode(id)}"
+    fun sharedProject(id: String) = "projects/${android.net.Uri.encode(id)}"
     fun meeting(id: String) = "meeting/${android.net.Uri.encode(id)}"
     fun meetingForm(edit: String? = null, now: Boolean = false) = "meeting-form?edit=${android.net.Uri.encode(edit.orEmpty())}&now=$now"
     fun canvasFile(f: CanvasFile): String = when (f) {
@@ -278,6 +285,7 @@ object Routes {
         "meetings" -> MEETINGS
         "friends" -> friends()
         "shares" -> SHARES
+        "projects" -> SHARED_PROJECTS
         "usage" -> USAGE
         "devices" -> DEVICES
         "pair" -> PAIR
@@ -446,6 +454,11 @@ private fun MainScaffold() {
                 nav.navigate(if (id == null) Routes.SHARES else Routes.share(id)) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            is DeepLink.SharedProjects -> {
+                val id = link.id
+                nav.navigate(if (id == null) Routes.SHARED_PROJECTS else Routes.sharedProject(id)) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
             DeepLink.MapPage -> {
                 navigateTop(nav, Routes.MAP)
                 hub.pendingLink.value = null
@@ -529,6 +542,7 @@ private fun MainScaffold() {
                     onCanvas = { close { navigateTop(nav, Routes.CANVAS) } },
                     inGoals = route == Routes.GOALS,
                     onGoals = { close { navigateTop(nav, Routes.GOALS) } },
+                    onOpenSharedProject = { id -> close { nav.navigate(Routes.sharedProject(id)) } },
                     modifier = m,
                     open = wide || drawer.isOpen,
                 )
@@ -767,6 +781,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShare = { id -> nav.navigate(Routes.share(id)) },
                     onImport = { device -> nav.navigate(Routes.importChats(device)) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
                 )
             }
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
@@ -930,6 +945,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onOpenFriend = { id -> nav.navigate(Routes.friend(id)) },
                     onOpenShares = { nav.navigate(Routes.SHARES) },
                     onOpenRemote = { nav.navigate(Routes.REMOTE) },
+                    onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) },
+                    onOpenProjects = { nav.navigate(Routes.SHARED_PROJECTS) },
                 )
             }
             composable(Routes.FRIEND, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -993,6 +1010,21 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.SHARE, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()
                 key(id) { ShareScreen(id = id, onBack = back, onOpenSession = openChat) }
+            }
+            composable(Routes.SHARED_PROJECTS) {
+                SharedProjectsScreen(onBack = back, onOpenProject = { id -> nav.navigate(Routes.sharedProject(id)) })
+            }
+            composable(Routes.SHARED_PROJECT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                key(id) {
+                    SharedProjectScreen(
+                        id = id,
+                        onBack = back,
+                        onOpenFriend = { fid -> nav.navigate(Routes.friend(fid)) },
+                        onOpenShare = { sid -> nav.navigate(Routes.share(sid)) },
+                        onOpenSession = openChat,
+                    )
+                }
             }
         }
     }

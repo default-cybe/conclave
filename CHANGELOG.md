@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
+- Android shared projects match the web: Friends lists them with New shared project, and /projects opens the full list and each project. A project page has Accept and Decline for an invite, notes with edit, delete and history, memories to share or take back, chats to share, members to invite or remove, the repository's pull requests and branches with New session from the repository, and settings for the repository, the linked project, Share my new sessions, Sync, and Leave or End. A read-only copy has Remove your copy. Project group headers in the side panel have Share (or Shared), invites and unread projects show in the Inbox with Accept and Decline in place, and Search opens Shared projects (#491).
 - Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
 - Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
 

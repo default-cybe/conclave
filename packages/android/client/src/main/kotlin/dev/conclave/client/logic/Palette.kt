@@ -138,6 +138,7 @@ object Palette {
         Triple("routines", "Routines", "schedule cron"), Triple("memory", "Memory", "facts import"),
         Triple("map", "Map", "running live"), Triple("canvas", "Canvas", "flows programs"), Triple("meetings", "Meetings", "notes transcript"),
         Triple("friends", "Friends", "other hubs share"), Triple("shares", "Shares", "friends sent received"),
+        Triple("projects", "Shared projects", "friends project repository notes"),
         Triple("usage", "Usage", "cost tokens spend"), Triple("devices", "Devices", "computers pair"),
         Triple("settings", "Settings", "preferences"), Triple("providers", "Providers", "keys api plans logins"),
         Triple("subscriptions", "Subscriptions", "cliproxyapi plans"), Triple("remote", "Remote access", "phone away tunnel tailscale cloudflare"),
@@ -145,7 +146,7 @@ object Palette {
     )
 
     /** The hub owner's pages (web nav.ts OWNER_PAGES): a member's Search leaves them out, its Recent too. */
-    val OWNER_PAGES = setOf("extensions", "friends", "shares", "remote")
+    val OWNER_PAGES = setOf("extensions", "friends", "shares", "projects", "remote")
 
     /** The pages this person may open; Meetings only while it is on. */
     fun pages(owner: Boolean, meetings: Boolean) = PAGES.filter { (owner || it.first !in OWNER_PAGES) && (meetings || it.first != "meetings") }

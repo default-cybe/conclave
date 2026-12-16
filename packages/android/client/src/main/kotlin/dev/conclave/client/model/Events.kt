@@ -300,6 +300,11 @@ sealed class EngineEvent {
     @SerialName("friend.share.sent")
     data class FriendShareSent(val change: String = "", val share: SentShareDto) : EngineEvent()
 
+    /** A shared project changed here: an invite, its members, an item from a member. [change] "forgotten": its copy left this hub. */
+    @Serializable
+    @SerialName("friend.project")
+    data class FriendProject(val change: String = "", val project: SharedProjectDto) : EngineEvent()
+
     /**
      * Token and tool activity on the Map, only while live(map = ...) asks for
      * it. [delta] stays JSON: MapDeltas.parse tells a null from a field that
