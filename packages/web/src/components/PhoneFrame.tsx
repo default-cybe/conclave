@@ -22,8 +22,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'wouter';
-import { ArrowLeft, ChevronDown, Ellipsis, Inbox, Presentation, Search, SquarePen } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronDown, Ellipsis, Inbox, Presentation, Search, SquarePen } from 'lucide-react';
 import { openPalette, useUi } from '@/store/ui';
+import { useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { NEW_WORDS } from '@/lib/sidebar';
 import { useReducedMotion } from './motion';
@@ -420,6 +421,12 @@ function MeetingsMainRow({ active }: { active: boolean }) {
   );
 }
 
+/** The Assistant row under Next (lit while its one chat is open); mounted only with Next on. */
+function AssistantMainRow({ path, onOpen }: { path: string; onOpen: () => void }) {
+  const home = useHub((s) => Object.values(s.sessions).find((x) => x.agent === 'assistant' && x.meta?.home)?.id);
+  return <MainRow Icon={CalendarDays} label="Assistant" onClick={onOpen} active={!!home && path === `/s/${home}`} />;
+}
+
 function PanelBody() {
   const [loc, navigate] = useLocation();
   const inbox = useInboxCount();
@@ -442,6 +449,8 @@ function PanelBody() {
             openPalette();
           }}
         />
+        {/* Next: Assistant is one chat, the same row as the desktop side panel */}
+        {next && <AssistantMainRow path={path} onOpen={() => (close(), void openAssistantChat(navigate))} />}
         {meetingsOn && <MeetingsMainRow active={path === '/meetings' || path.startsWith('/meetings/')} />}
         {inbox > 0 && (
           <MainRow Icon={Inbox} label="Inbox" to="/approvals" active={path === '/approvals' || path === '/inbox'}>

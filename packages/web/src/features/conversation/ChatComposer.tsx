@@ -51,6 +51,8 @@ import { branchChat, compactChat, patchChat, rewindLast, sendTo, startChat, stop
 import { DEFAULTS_EVENT, readDefaults, saveDefaults, setEditing, setRestore, useChatUi, usePutBack, type Thinking } from './state';
 import { useSharedChat } from '@/features/chat/shared';
 import { ModelName } from '@/components/logo';
+import { useNext } from '@/lib/next';
+import { ModelChip } from '@/features/next/chat/ModelChip';
 import { NO_KV } from '@/features/chat/draft';
 import { firstSend, INCOGNITO_LINE, memoryChat, usePrivacy, type MemoryMode } from './incognito';
 
@@ -218,6 +220,7 @@ export function ChatComposer({
   const walk = useRef(RECALL_IDLE);
   const box = useRef<HTMLTextAreaElement>(null);
   const mobile = useIsMobile();
+  const next = useNext();
   const [, navigate] = useLocation();
   const [sw, change] = useSwitches(session);
   // Same model for all work: a switch of this chat only, never a default for the next one; a new chat holds it until the first send
@@ -640,10 +643,12 @@ export function ChatComposer({
   };
   // a target that has no chips of its own (an Assistant start) still offers Cyber access where the model takes it
   const chips = target ? (target.chips || <OptionsChip turn={turn} />) : <OptionsChip web={{ on: sw.webSearch, onChange: (on) => change({ webSearch: on }) }} memory={!session && priv.incognito ? undefined : { value: memoryMode, onChange: pickMemory }} turn={turn} />;
+  // the Next look: provider mark + name + effort, same picker body (features/next/chat/ModelChip.tsx)
+  const Picker = next ? ModelChip : ModelEffort;
   const modelEffort = target ? (
-    <ModelEffort model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
+    <Picker model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   ) : (
-    <ModelEffort session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
+    <Picker session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   );
   const right = mine ? (
     seatModel

@@ -499,7 +499,7 @@ function SettingsModal({ section, item }: { section?: string; item?: string }) {
               <X />
             </IconButton>
           </div>
-          <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div ref={body} data-settings-body="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {current && (
               <div className="mx-auto w-full px-10 pt-9 pb-14" style={{ maxWidth: (Item ? 1000 : (current.width ?? 760)) + 80 }}>
                 {Item && item ? (

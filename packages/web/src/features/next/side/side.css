@@ -100,6 +100,8 @@
 .nx-move input:focus-visible { box-shadow: 0 0 0 2px var(--signal); }
 .nx-slot-item { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; border-radius: 6px; padding: 0 8px; font-size: 13.5px; color: var(--fg); }
 .nx-slot-item:hover { background: var(--bg-hover); }
+/* phone: the chat sheet's rows (ConversationSheet Action: 48px, 16px) */
+@media (max-width: 767px) { .nx-slot-item { height: 48px; border-radius: 10px; font-size: 16px; } .nx-slot-item > svg { display: none; } }
 
 /* Assistant history (chat.header.history) */
 .nx-hist-btn { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 7px; color: var(--fg-3); }

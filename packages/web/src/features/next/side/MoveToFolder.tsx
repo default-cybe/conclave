@@ -10,7 +10,7 @@ import { registerSlot } from '@/lib/next';
 import { createFolder, fileChat, folderOf, useFolders, wireFolders } from './folders';
 import { GLYPH } from './FoldersBlock';
 
-export function MoveToFolder({ sessionId, anchor, open, onClose }: { sessionId?: string; anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void }) {
+export function MoveToFolder({ sessionId, anchor, open, onClose, onPicked }: { sessionId?: string; anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; /** after a pick, e.g. close the chat's own menu or sheet */ onPicked?: () => void }) {
   const list = useFolders((s) => s.list);
   const [q, setQ] = useState('');
   useEffect(() => {
@@ -35,7 +35,7 @@ export function MoveToFolder({ sessionId, anchor, open, onClose }: { sessionId?:
           </span>
         ),
         checked: f.id === current,
-        onSelect: () => void fileChat(sessionId, f.id),
+        onSelect: () => (void fileChat(sessionId, f.id), onPicked?.()),
       };
     }),
     ...(needle && !exact
@@ -45,11 +45,12 @@ export function MoveToFolder({ sessionId, anchor, open, onClose }: { sessionId?:
             onSelect: async () => {
               const f = await createFolder({ name: q.trim().slice(0, 60) });
               if (f) void fileChat(sessionId, f.id);
+              onPicked?.();
             },
           },
         ]
       : []),
-    ...(current && !needle ? [{ separator: true, label: '' }, { label: 'No folder', onSelect: () => void fileChat(sessionId, null) }] : []),
+    ...(current && !needle ? [{ separator: true, label: '' }, { label: 'No folder', onSelect: () => (void fileChat(sessionId, null), onPicked?.()) }] : []),
   ];
   return (
     <Popover anchor={anchor} open={open} onClose={onClose} placement="bottom-end" width={232} label="Move to folder" sheetTitle="Move to folder">
@@ -62,7 +63,7 @@ export function MoveToFolder({ sessionId, anchor, open, onClose }: { sessionId?:
 }
 
 /** chat.menu.items: a "Move to folder" row for a chat's own menu (area 3 mounts the slot with sessionId). */
-function MoveToFolderItem({ sessionId }: { sessionId?: string }) {
+function MoveToFolderItem({ sessionId, onDone }: { sessionId?: string; onDone?: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const name = useFolders((s) => (sessionId ? folderOf(s.list, sessionId)?.name : undefined));
@@ -74,7 +75,7 @@ function MoveToFolderItem({ sessionId }: { sessionId?: string }) {
         <span className="min-w-0 flex-1 truncate text-left">Move to folder</span>
         {name && <span className="truncate text-[12px] text-fg-3">{name}</span>}
       </button>
-      <MoveToFolder sessionId={sessionId} anchor={ref} open={open} onClose={() => setOpen(false)} />
+      <MoveToFolder sessionId={sessionId} anchor={ref} open={open} onClose={() => setOpen(false)} onPicked={onDone} />
     </>
   );
 }

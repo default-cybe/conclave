@@ -32,6 +32,7 @@ import { moveToMainList, MOVE_TO_MAIN } from './delegated';
 import { addNote } from './NotesStrip';
 import { canScheduleHere, scheduleHere } from '@/features/meeting/links';
 import { useModeOn } from '@/features/home/modes';
+import { Slot } from '@/lib/next';
 
 /** "Today, 18:58", "16 Oct, 14:02". */
 export function startedWords(ts: number, now = Date.now()): string {
@@ -112,6 +113,8 @@ export function ConversationSheet({ session, open, onClose, onPeople, peopleLabe
           <SendToFriendAction session={session} onOpen={later(() => setSend(true))} />
           <Action onClick={archive}>{session.archived ? 'Unarchive' : 'Archive'}</Action>
           {chat ? <Action onClick={later(() => openContinue(session.id))}>Move to Code</Action> : <Action onClick={toChat}>Move to Chat</Action>}
+          {/* the Next look only (Move to folder, Hide Purl); renders nothing in Classic */}
+          <Slot name="chat.menu.items" session={session} sessionId={session.id} onDone={onClose} />
           {!chat && <Action onClick={later(() => (useUi.getState().set({ panelTab: 'details' }), setDetails(true)))}>Details</Action>}
           <Action onClick={later(() => (useUi.getState().set({ panelTab: 'files' }), setDetails(true)))}>Files</Action>
           {meetingsOn && canScheduleHere(session) && <Action onClick={() => (onClose(), navigate(scheduleHere(session)))}>Schedule a meeting here…</Action>}

@@ -5,7 +5,8 @@
  */
 import { useEffect, useMemo } from 'react';
 import { Link } from 'wouter';
-import { Folder } from 'lucide-react';
+import { Folder, FolderMinus } from 'lucide-react';
+import { usePageHeader } from '@/components/ui/Page';
 import { useHub } from '@/store/store';
 import { useNow } from '@/lib/hooks';
 import { askHome } from '@/lib/asks';
@@ -26,6 +27,8 @@ export function FolderPage({ id }: { id: string }) {
   const approvals = useHub((s) => s.approvals);
   const questions = useHub((s) => s.questions);
   const now = useNow(60_000);
+  // the phone bar shows the folder's name, not the route's mode title
+  usePageHeader(f?.name, '/');
   useEffect(() => {
     if (!useFolders.getState().loaded) wireFolders();
   }, []);
@@ -52,8 +55,8 @@ export function FolderPage({ id }: { id: string }) {
                 <span className="hidden max-w-[40%] truncate text-[12.5px] text-fg-3 sm:block">{where}</span>
                 <span className={cn('nx-num w-16 shrink-0 text-right text-[12.5px]', SLOT[r.slot.kind])}>{r.slot.text}</span>
               </Link>
-              <button type="button" onClick={() => void fileChat(r.id, null)} className="ml-1 shrink-0 rounded-[6px] px-2 py-1 text-[12px] text-fg-3 opacity-0 group-hover/r:opacity-100 focus-visible:opacity-100 hov:text-fg coarse:opacity-100">
-                Remove
+              <button type="button" onClick={() => void fileChat(r.id, null)} aria-label={`Remove ${r.title} from ${f.name}`} title="Remove from folder" className="ml-1 grid size-8 shrink-0 place-items-center rounded-[6px] text-fg-3 opacity-0 group-hover/r:opacity-100 focus-visible:opacity-100 hov:bg-hover hov:text-fg coarse:size-11 coarse:opacity-70">
+                <FolderMinus className="size-4" strokeWidth={1.75} aria-hidden />
               </button>
             </div>
           );

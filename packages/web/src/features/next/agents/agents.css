@@ -196,4 +196,23 @@
   .nx-sec li > a, .nx-sec li > div { grid-template-columns: 16px minmax(0, 1fr) auto; }
   .nx-sec .d { display: none; }
   .nx-dash, .nx-dash-split, .nx-dash-grid { min-width: 0; overflow-x: hidden; }
+  /* a flex parent sized .nx-dash to its content (420px at 390): hold it to the screen */
+  .nx-dash { width: 100%; max-width: 100%; }
+  .nx-dash-top .nx-tl-tabs { flex: none; }
+  /* rows stack: name over state, time at the right; the sort headers scroll in one line */
+  .nx-table, .nx-table thead, .nx-table tbody { display: block; }
+  .nx-table thead tr { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
+  .nx-table th { width: auto !important; height: 44px; padding: 0 8px; border: 0; position: static; }
+  .nx-table th:nth-child(1) { display: none; }
+  .nx-table th button { min-height: 44px; }
+  .nx-table tbody tr { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; min-height: 52px; padding: 5px 0; border-radius: 8px; }
+  .nx-table td { height: auto; padding: 0; min-width: 0; max-width: none; background: transparent !important; }
+  .nx-table td:nth-child(1) { grid-row: 1 / span 2; grid-column: 1; padding-left: 4px; }
+  .nx-table td:nth-child(2) { grid-row: 1; grid-column: 2; font-size: 15px; line-height: 20px; }
+  .nx-table td:nth-child(4) { grid-row: 2; grid-column: 2; font-size: 13px; line-height: 18px; }
+  .nx-table td:nth-child(5) { grid-row: 1; grid-column: 3; font-size: 13px; padding-right: 4px; }
+  .nx-table tbody tr:hover { background: var(--bg-hover); }
+  .nx-table tbody tr[aria-selected='true'] { background: var(--side-active); }
 }
+/* touch: tab and sort hit areas reach 44px; rows already do */
+@media (pointer: coarse) { .nx-tl-tab { min-height: 44px; } .nx-table th button { min-height: 44px; } }

@@ -177,7 +177,7 @@ export function PurlChatItem({ sessionId, onDone }: { sessionId?: string; onDone
         void setNext({ petHidden: hidden ? petHidden.filter((x) => x !== sessionId) : [...petHidden, sessionId].slice(-200) });
         onDone?.();
       }}
-      className="flex min-h-[30px] w-full items-center gap-2 rounded-[var(--r-1)] px-2 py-1 text-left text-[13px] text-fg outline-none hov:bg-hover focus-visible:bg-hover phone:min-h-11 phone:text-[15px]"
+      className="flex min-h-[30px] w-full items-center gap-2 rounded-[var(--r-1)] px-2 py-1 text-left text-[13px] text-fg outline-none hov:bg-hover focus-visible:bg-hover phone:min-h-12 phone:rounded-[10px] phone:text-[16px]"
     >
       <span className="min-w-0 flex-1 truncate">{hidden ? 'Show Purl in this chat' : 'Hide Purl in this chat'}</span>
     </button>
