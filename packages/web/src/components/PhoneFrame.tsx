@@ -34,6 +34,7 @@ import { useModeOn } from '@/features/home/modes';
 import { useMeetingHint } from '@/features/meeting/useMeetingHint';
 import { AccountRow } from './AccountMenu';
 import { SIDE_ROWS, SideSessions } from './Sidebar';
+import { NextPet } from '@/features/next/pet/NextPet';
 import { isActive, MODE_PAGES, PHONE_MORE, useInboxCount } from './nav';
 
 // ---------------------------------------------------------------------------
@@ -458,6 +459,7 @@ function PanelBody() {
       </nav>
       <footer className="shrink-0 px-2.5 pt-1.5 pb-1.5">
         <AccountRow phone />
+        <NextPet phone />
       </footer>
     </>
   );

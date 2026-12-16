@@ -51,7 +51,7 @@ export function NextLookGroup({ size }: { size: 'touch' | 'sm' }) {
             label="Pet"
             help={
               <span>
-                Purl sits in the side panel. Quiet keeps the poses still.
+                Purl sits in the side panel. Quiet keeps the poses without animation. Each chat's menu can hide Purl there.
                 {petHidden.length > 0 && (
                   <>
                     {' '}
