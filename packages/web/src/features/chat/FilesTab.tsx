@@ -17,7 +17,7 @@ import { filesOf, newestFirst, pagesIn, type FileGroup, type SessionFile } from 
 import { api } from '@/lib/api';
 import { useLoad } from '@/lib/hooks';
 import { cn } from '@/lib/text';
-import { dayTime } from '@/lib/format';
+import { dayTime, shortPath } from '@/lib/format';
 import { useHub } from '@/store/store';
 import { toast } from '@/store/store';
 import { Segmented } from '@/components/ui/Field';
@@ -26,6 +26,8 @@ import { saveFile } from '@/lib/saveFile';
 import { DownloadIcon, FileIcon, fileBlob } from '@/features/files/FileCard';
 import { sizeWords } from '@/features/files/words';
 import { revealToolRow } from './ToolRows';
+import { useNext } from '@/lib/next';
+
 
 export const GROUPS: Array<{ id: FileGroup; label: string }> = [
   { id: 'generated', label: 'Generated' },
@@ -247,13 +249,28 @@ function Section({ files, sessionId, messages, title }: { files: SessionFile[]; 
 }
 
 export function FilesTab({ session }: { session: Session }) {
-  const files = useSessionFiles(session.id);
+  const all = useSessionFiles(session.id);
   const messages = useHub((s) => s.messages[session.id]);
+  const device = useHub((s) => s.devices[session.device]);
+  const next = useNext();
   const [group, setGroup] = useState<FileGroup | 'all'>('all');
+  const [q, setQ] = useState('');
+  // the Next look filters by name
+  const files = next && q.trim() ? all.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())) : all;
   const count = (g: FileGroup) => files.filter((f) => f.group === g).length;
   const shown = group === 'all' ? files : files.filter((f) => f.group === group);
   return (
     <div data-media-scope="" data-files-tab="">
+      {next && (
+        <div className="nx-files-head">
+          {session.kind !== 'chat' && (
+            <div className="nx-files-where mono" title={session.cwd}>
+              {device?.name ?? session.device} <span aria-hidden>›</span> {shortPath(session.cwd || '~', 2)}
+            </div>
+          )}
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a file" aria-label="Find a file" className="nx-files-search" />
+        </div>
+      )}
       <Segmented
         label="Show"
         size="sm"
@@ -263,7 +280,7 @@ export function FilesTab({ session }: { session: Session }) {
         className="mb-3"
         options={[{ value: 'all', label: 'All' }, ...GROUPS.map((g) => ({ value: g.id, label: g.label, disabled: !count(g.id) }))]}
       />
-      {files.length === 0 && <p className="m-0 px-1 py-1 text-[13px] leading-[1.45] text-fg-3">Files shared in this chat, pictures from tools and what you attach show up here.</p>}
+      {files.length === 0 && <p className="m-0 px-1 py-1 text-[13px] leading-[1.45] text-fg-3">{all.length ? 'No file has that name.' : 'Files shared in this chat, pictures from tools and what you attach show up here.'}</p>}
       {group === 'all'
         ? GROUPS.map((g) => {
             const list = files.filter((f) => f.group === g.id);

@@ -53,6 +53,8 @@ interface Prefs {
   foldedGroups: string[];
   /** The session panel's cards that are open, by card id. */
   cards: Record<string, boolean>;
+  /** The Next look's right panel width while an artifact is open, as a share of the page (features/next/panel). */
+  nxPanelW: number;
 }
 
 export interface PageHeaderInfo {
@@ -76,7 +78,7 @@ interface UiState extends Prefs {
   /** context panel drawer on phones and tablets (not persisted) */
   drawerOpen: boolean;
   /** The session panel's tab (ContextPanel.tsx): its cards, or the Files tab. Not persisted. */
-  panelTab: 'details' | 'files';
+  panelTab: 'details' | 'files' | 'artifact' | 'findings';
   /** Phones: the side panel is open (components/PhoneFrame.tsx). */
   panelOpen: boolean;
   /** A chat page is open (features/conversation/ChatPage.tsx), so the panel toggle uses chatContextOpen. Not persisted. */
@@ -125,6 +127,7 @@ function loadPrefs(): Prefs {
     foldedGroups: [],
     // the panel starts as one row per card, as Settings does; a card opens with a click
     cards: {},
+    nxPanelW: 0.44,
   };
   try {
     const a = JSON.parse(localStorage.getItem(APPEARANCE_KEY) || '{}');
@@ -185,11 +188,11 @@ useUi.subscribe((s, prev) => {
 
 // persist prefs on change
 useUi.subscribe((s, prev) => {
-  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'showSpeed', 'diagrams', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'sideGroupChat', 'sideSort', 'sideSortChat', 'sideShow', 'sideShowChat', 'listSort', 'foldedGroups', 'cards'];
+  const keys: Array<keyof Prefs> = ['theme', 'logos', 'density', 'motion', 'textSize', 'toolImages', 'showSpeed', 'diagrams', 'listGroup', 'showArchived', 'pinnedOnly', 'contextOpen', 'chatContextOpen', 'juryLayout', 'sideGroup', 'sideGroupChat', 'sideSort', 'sideSortChat', 'sideShow', 'sideShowChat', 'listSort', 'foldedGroups', 'cards', 'nxPanelW'];
   if (!keys.some((k) => s[k] !== prev[k])) return;
   try {
-    const { theme, logos, density, motion, textSize, toolImages, showSpeed, diagrams, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards } = s;
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards }));
+    const { theme, logos, density, motion, textSize, toolImages, showSpeed, diagrams, listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards, nxPanelW } = s;
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ listGroup, showArchived, pinnedOnly, contextOpen, chatContextOpen, juryLayout, sideGroup, sideGroupChat, sideSort, sideSortChat, sideShow, sideShowChat, listSort, foldedGroups, cards, nxPanelW }));
     localStorage.setItem(APPEARANCE_KEY, JSON.stringify({ theme, logos, density, motion, textSize, toolImages, showSpeed, diagrams }));
   } catch {
     /* private mode: keep it in memory */

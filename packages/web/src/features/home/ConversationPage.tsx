@@ -25,6 +25,8 @@ import { FILES_EVENT } from '@/features/conversation/ChatComposer';
 import { PreviewSheet } from '@/features/conversation/Preview';
 import { PreviewDock, usePreviewOpen } from '@/features/preview/PreviewPane';
 import { EmptyConversation } from './EmptyConversation';
+import { useNext } from '@/lib/next';
+import { useArtifactDock } from '@/features/next/panel/RightPanel';
 import { PhoneHome } from './PhoneHome';
 import { modeOf, setStartMode, useStartMode } from './start';
 import { acceptFileDrag, droppedFiles } from '@/lib/fileDrop';
@@ -54,6 +56,9 @@ export default function ConversationPage() {
   usePageHeader(session ? session.title : undefined);
 
   const missing = useMissingSession(id);
+  const next = useNext();
+  // the Next look docks artifacts in the right panel on a wide screen (features/next/panel)
+  const dock = useArtifactDock(wide, PANEL_W);
 
   if (phone) {
     if (!id) return <PhoneHome />;
@@ -64,12 +69,13 @@ export default function ConversationPage() {
         <ChatView session={session} />
         <ImportSheet />
         <PreviewDock session={session} />
+        {next && <PreviewSheet />}
       </div>
     );
   }
 
   // the Preview column takes the panel's place
-  const panel = !!session && wide && contextOpen && !previewing;
+  const panel = !!session && wide && ((contextOpen && !previewing) || dock.open);
   // canvas never gets here (HomePage sends it to /canvas); the type still needs a box
   const sideMode = mode === 'chat' || mode === 'canvas' ? 'assistant' : mode;
 
@@ -107,9 +113,9 @@ export default function ConversationPage() {
       </div>
       <ImportSheet />
       {/* an artifact from the panel's Outputs */}
-      <PreviewSheet />
+      {!dock.on && <PreviewSheet />}
       {panel && (
-        <div className="shrink-0 anim-right" style={{ width: PANEL_W }}>
+        <div className="shrink-0 anim-right" style={{ width: dock.width }}>
           <ContextPanel session={session} />
         </div>
       )}

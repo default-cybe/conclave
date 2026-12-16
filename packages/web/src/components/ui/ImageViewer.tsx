@@ -26,6 +26,7 @@ import { openInApp, saveFile } from '@/lib/saveFile';
 import { toast } from '@/store/store';
 import { kindWord, opensInTab, sizeWords } from '@/features/files/words';
 import { FileView, viewerFor } from './FileView';
+import { openAsArtifact } from '@/features/next/panel/open';
 import { useEscape, useFocusTrap, useLockScroll } from './Overlay';
 
 export interface MediaItem {
@@ -97,6 +98,8 @@ export function MediaButton({ item, label, className, children }: { item: MediaI
 let host: Root | undefined;
 let opened = 0;
 export function openMedia({ list, at }: { list: MediaItem[]; at: number }) {
+  // the Next look renders html, svg and markdown in the right panel
+  if (openAsArtifact(list[at])) return;
   if (!host) {
     const el = document.createElement('div');
     document.body.appendChild(el);
