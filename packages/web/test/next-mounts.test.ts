@@ -18,9 +18,15 @@ describe('Next mounts', () => {
     expect(src('features/chat/ConversationSheet.tsx')).toMatch(/<Slot name="chat\.menu\.items"[^>]*sessionId=\{session\.id\}[^>]*onDone=/);
     expect(src('features/next/chat/menuItems.tsx')).toMatch(/if \(!next\) return \{ items: \[\], overlay: null \};/);
   });
-  test('a phone keeps the limit chip under Next (no header there)', () => {
-    expect(src('features/chat/Composer.tsx')).toContain('{(!next || mobile) && <PlanChips session={session} />}');
-    expect(src('features/conversation/ChatComposer.tsx')).toContain('{(!next || mobile || !session) && <PlanChips');
+  test('limits sit under the Next composer, never in a header; Classic keeps its chips', () => {
+    expect(src('features/chat/Composer.tsx')).toContain('<NextUsageLine session={session} model={session.model} />');
+    expect(src('features/conversation/ChatComposer.tsx')).toContain('<NextUsageLine session={session} model={usedModel} />');
+    expect(src('features/chat/Composer.tsx')).toContain('<PlanChips session={session} />');
+    for (const f of ['features/chat/ChatView.tsx', 'features/conversation/ChatPage.tsx']) expect(src(f)).not.toContain('chat.header.limits');
+    expect(src('features/chat/ChatView.tsx')).not.toContain('NextLiveSpeed');
+  });
+  test('tok/s is on the status line under Next too', () => {
+    expect(src('features/chat/Speed.tsx')).toContain("const words = on ? rateWords(rate) : '';");
   });
   test('the Chat page composer shows ModelChip only under Next', () => {
     expect(src('features/conversation/ChatComposer.tsx')).toContain('const Picker = next ? ModelChip : ModelEffort;');

@@ -53,6 +53,10 @@ import { useSharedChat } from '@/features/chat/shared';
 import { ModelName } from '@/components/logo';
 import { useNext } from '@/lib/next';
 import { ModelChip } from '@/features/next/chat/ModelChip';
+import { NextUsageLine } from '@/features/next/chat/Limits';
+import { AskStrip } from '@/features/next/chat/AskStrip';
+import { NextCard, NextChatFolderChip, NextModeChip, NextUnder, NextUpper, NX_FIELD } from '@/features/next/chat/CardChips';
+import { fileChat } from '@/features/next/side/folders';
 import { useChatAt } from '@/features/next/chat/DeviceFiles';
 import { NO_KV } from '@/features/chat/draft';
 import { firstSend, INCOGNITO_LINE, memoryChat, usePrivacy, type MemoryMode } from './incognito';
@@ -396,6 +400,8 @@ export function ChatComposer({
   // the hub steers only a reply that is running (runner.ts enqueue), not one waiting on you; someone else's chat sends on your seat
   const canSteer = !!session && !target && !mine && own?.status === 'running';
 
+  // the Next look: the chat folder a new chat goes in once it exists
+  const [folder, setFolder] = useState<string | null>(null);
   const send = async (whenBusy?: 'steer') => {
     if (!hasText || busy) return;
     const out: Outgoing = { text: text.trim(), attachments: files.map(({ size: _s, preview: _p, ...a }) => a), ...(whenBusy ? { whenBusy } : {}) };
@@ -444,6 +450,9 @@ export function ChatComposer({
       // a throw must not leave the toggle hidden
       if (!session) firstSend(ok);
     }
+    // startChat leaves the page on /chat/<id> once the chat exists
+    const made = ok && next && folder && !session && !target ? /^\/chat\/([^/]+)$/.exec(window.location.pathname)?.[1] : undefined;
+    if (made) void fileChat(made, folder, { quiet: true });
     if (!ok) {
       if (alive.current) {
         setText(out.text);
@@ -648,7 +657,7 @@ export function ChatComposer({
   };
   // a target that has no chips of its own (an Assistant start) still offers Cyber access where the model takes it
   const chips = target ? (target.chips || <OptionsChip turn={turn} />) : <OptionsChip web={{ on: sw.webSearch, onChange: (on) => change({ webSearch: on }) }} memory={!session && priv.incognito ? undefined : { value: memoryMode, onChange: pickMemory }} turn={turn} />;
-  // the Next look: provider mark + name + effort, same picker body (features/next/chat/ModelChip.tsx)
+  // the Next look: provider mark + name + effort inside the card, same picker body (features/next/chat/ModelChip.tsx)
   const Picker = next ? ModelChip : ModelEffort;
   const modelEffort = target ? (
     <Picker model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
@@ -659,14 +668,84 @@ export function ChatComposer({
     seatModel
   ) : (
     <>
-      {/* the Next look: an open chat's limit sits in its header on a computer (features/next/chat/Limits.tsx) */}
-      {(!next || mobile || !session) && <PlanChips session={session} model={target ? target.model : sw.model} />}
+      <PlanChips session={session} model={target ? target.model : sw.model} />
       {modelEffort}
       {chips}
       <ContextRing session={session} model={target ? target.model : sw.model} />
     </>
   );
 
+  const usedModel = target ? target.model : sw.model;
+  // the Next look (r7 DESIGN.md §3): a new conversation names its folder and mode over the card; an open one has them fixed
+  const upper = next && !session && !mine && (
+    <NextUpper>
+      {target ? target.left : <NextChatFolderChip value={folder} onChange={setFolder} />}
+      <NextModeChip />
+    </NextUpper>
+  );
+  const nextSend = (
+    <SendStopButton
+      running={running && !hasText}
+      ready={hasText}
+      size={mobile ? 18 : 17}
+      tone="accent"
+      sendLabel={sendLabel}
+      aria-disabled={!running && !hasText ? true : undefined}
+      onMouseDown={(e) => {
+        if (document.activeElement === box.current) e.preventDefault();
+      }}
+      onClick={running ? (hasText ? () => send() : stop) : () => send()}
+      className={cn('rounded-full!', mobile ? 'relative size-10 after:absolute after:-inset-[3px]' : 'size-[38px]')}
+    />
+  );
+  const steer = canSteer && hasText && (
+    <Button variant="quiet" busy={busy} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send('steer')} title={`Add this to the running reply now (${MOD}↵)`} className={mobile ? 'h-11 px-3 text-[15px]' : undefined}>
+      Steer
+    </Button>
+  );
+  const nextBox = next && (
+    <NextCard
+      rim={rim}
+      top={
+        <>
+          {session && <AskStrip sessionId={session.id} />}
+          <AttachmentStrip phone={mobile} files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
+        </>
+      }
+      field={field(mobile ? PHONE_FIELD : NX_FIELD)}
+      row={
+        <>
+          {!mine && (mobile ? <AddButton onFiles={(list) => void addFiles(list)} items={target ? [] : plus} /> : <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />)}
+          {!mine && modelEffort}
+          {mobile ? (target ? target.phoneOptions : talk) : !mine && chips}
+          {!mobile && talk}
+          <span className="flex-1" />
+          {!mobile && askAside}
+          {steer}
+          {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className={mobile ? undefined : 'size-10 [&_svg]:size-[18px]'} />}
+          {!mobile && !mine && <ContextRing session={session} model={usedModel} />}
+          <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
+            {nextSend}
+          </Tooltip>
+        </>
+      }
+    />
+  );
+  const nextUnder = next && (
+    <NextUnder
+      left={mine ? seatModel : <NextUsageLine session={session} model={usedModel} />}
+      right={
+        !mine &&
+        mobile && (
+          <>
+            {target?.phoneLeft}
+            {chips}
+            <ContextRing session={session} model={usedModel} />
+          </>
+        )
+      }
+    />
+  );
   if (mobile)
     return (
       <div className="w-full px-3 pt-1 pb-2">
@@ -675,27 +754,30 @@ export function ChatComposer({
           {commandList}
           {!menuOpen && at.box}
           {session && <BtwCards sessionId={session.id} />}
-          <PhoneBox
-            rim={rim}
-            attachments={<AttachmentStrip phone files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />}
-            field={field(PHONE_FIELD)}
-            // the target's add-ons are in its options sheet on phones
-            add={mine ? null : <AddButton onFiles={(list) => void addFiles(list)} items={target ? [] : plus} />}
-            options={target ? target.phoneOptions : talk}
-            // the slot before the mic: Steer, as in a session, while a reply runs and the box has words
-            model={
-              canSteer &&
-              hasText && (
-                <Button variant="quiet" busy={busy} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send('steer')} title="Add this to the running reply now" className="h-11 px-3 text-[15px]">
-                  Steer
-                </Button>
-              )
-            }
-            mic={canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />}
-            send={<PhoneSend running={running} ready={hasText} label={sendLabel} onSend={() => send()} onStop={stop} keepFocus={() => document.activeElement === box.current} />}
-          />
+          {upper}
+          {nextBox || (
+            <PhoneBox
+              rim={rim}
+              attachments={<AttachmentStrip phone files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />}
+              field={field(PHONE_FIELD)}
+              // the target's add-ons are in its options sheet on phones
+              add={mine ? null : <AddButton onFiles={(list) => void addFiles(list)} items={target ? [] : plus} />}
+              options={target ? target.phoneOptions : talk}
+              // the slot before the mic: Steer, as in a session, while a reply runs and the box has words
+              model={
+                canSteer &&
+                hasText && (
+                  <Button variant="quiet" busy={busy} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send('steer')} title="Add this to the running reply now" className="h-11 px-3 text-[15px]">
+                    Steer
+                  </Button>
+                )
+              }
+              mic={canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />}
+              send={<PhoneSend running={running} ready={hasText} label={sendLabel} onSend={() => send()} onStop={stop} keepFocus={() => document.activeElement === box.current} />}
+            />
+          )}
         </div>
-        {mine ? <div className="mt-1.5 flex justify-center px-2">{seatModel}</div> : <QuietRow wrap left={target?.phoneLeft} right={right} />}
+        {nextUnder || (mine ? <div className="mt-1.5 flex justify-center px-2">{seatModel}</div> : <QuietRow wrap left={target?.phoneLeft} right={right} />)}
         {notes}
       </div>
     );
@@ -707,39 +789,42 @@ export function ChatComposer({
         {commandList}
         {!menuOpen && at.box}
         {session && <BtwCards sessionId={session.id} />}
-        <div className="relative rounded-[var(--r-2)] border border-rule-2 bg-sunk transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus-visible]:border-edge">
-          <Rim state={rim} />
-          <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
-          {field('t-chat block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none')}
-          <div className="flex items-center gap-1 px-2 pb-2">
-            {!mine && <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />}
-            {talk}
-            <span className="flex-1" />
-            {askAside}
-            {canSteer && hasText && (
-              <Button variant="quiet" busy={busy} onClick={() => send('steer')} title={`Add this to the running reply now (${MOD}↵)`}>
-                Steer
-              </Button>
-            )}
-            {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
-            <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
-              <SendStopButton
-                running={running && !hasText}
-                ready={hasText}
-                size={16}
-                sendLabel={sendLabel}
-                aria-disabled={!running && !hasText ? true : undefined}
-                onMouseDown={(e) => {
-                  if (document.activeElement === box.current) e.preventDefault();
-                }}
-                onClick={running ? (hasText ? () => send() : stop) : () => send()}
-                className="size-[30px]"
-              />
-            </Tooltip>
+        {upper}
+        {nextBox || (
+          <div className="relative rounded-[var(--r-2)] border border-rule-2 bg-sunk transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus-visible]:border-edge">
+            <Rim state={rim} />
+            <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
+            {field('t-chat block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none')}
+            <div className="flex items-center gap-1 px-2 pb-2">
+              {!mine && <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />}
+              {talk}
+              <span className="flex-1" />
+              {askAside}
+              {canSteer && hasText && (
+                <Button variant="quiet" busy={busy} onClick={() => send('steer')} title={`Add this to the running reply now (${MOD}↵)`}>
+                  Steer
+                </Button>
+              )}
+              {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
+              <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
+                <SendStopButton
+                  running={running && !hasText}
+                  ready={hasText}
+                  size={16}
+                  sendLabel={sendLabel}
+                  aria-disabled={!running && !hasText ? true : undefined}
+                  onMouseDown={(e) => {
+                    if (document.activeElement === box.current) e.preventDefault();
+                  }}
+                  onClick={running ? (hasText ? () => send() : stop) : () => send()}
+                  className="size-[30px]"
+                />
+              </Tooltip>
+            </div>
           </div>
-        </div>
+        )}
       </div>
-      <QuietRow left={target?.left} right={right} />
+      {nextUnder || <QuietRow left={target?.left} right={right} />}
       {notes}
     </div>
   );

@@ -1,77 +1,102 @@
 /**
- * Account limits in the Next chat header (r5 DESIGN.md §7.5): the chat's own
- * plan, its mark, a 48x3 meter and "18% left · resets 16:30". 20% or less
- * left is warn; none left reads "Limit reached" in fault. Phones: the mark
- * and "18%". A click opens the same plans popover as Classic's limit chips.
- * A plan with no window read says "Limits unavailable", never 0%. Context
- * use stays in the context panel.
+ * Account limits under the Next composer (r7 DESIGN.md §3.4): one line under
+ * the card with the tightest limit across every plan the conversation uses
+ * now (its model, the agents and subagents it started that are still at
+ * work), "Anthropic 18% left · resets 16:30", and "+2" for the other plans.
+ * 20% or less left is warn; a plan that is out reads "limit reached" in
+ * fault with Switch model. A plan with no window read says "usage unknown",
+ * never 0%. A click opens Classic's plans popover with every plan and the
+ * agents on it. Never in the header: that keeps only the running state.
  */
 import { useRef, useState } from 'react';
 import type { Session } from '@conclave/core/types';
 import { CompanyMark } from '@/components/logo';
 import { Popover } from '@/components/ui/Overlay';
-import { useIsMobile, useNow } from '@/lib/hooks';
-import { resetWords, usedOf } from '@/lib/accounts';
+import { useNow } from '@/lib/hooks';
+import { resetWords, usedOf, type ChatFamily } from '@/lib/accounts';
 import { cn } from '@/lib/text';
-import { ChatLimits, useChatFamilies, vendorMark } from '@/features/conversation/PlanChips';
+import { ChatLimits, openModelPicker, useChatFamilies, vendorMark } from '@/features/conversation/PlanChips';
 
-export interface HeaderLimit {
+export interface UsageUse {
+  /** The plan or key's id: a plan two agents share counts once. */
+  id: string;
   vendor: string;
-  /** Percent left, 0..100; undefined when no window was read. */
+  vendorName: string;
+  /** Percent left, 0..100; undefined when no window was read (unknown is not 0). */
   left?: number;
   resetsAt?: number;
-  tone: 'neutral' | 'warn' | 'fault' | 'dim';
+  /** It cannot take a call now. */
+  blocked: boolean;
 }
 
-/** The chat's family and its tightest window, as the header says it. */
-export function headerLimit(fams: ReturnType<typeof useChatFamilies>): HeaderLimit | undefined {
-  const f = fams.find((x) => x.uses.some((u) => u.role === 'chat')) ?? fams[0];
-  if (!f) return undefined;
-  const out = f.uses.find((u) => u.role === 'chat' && !u.ready);
-  if (out) return { vendor: f.vendor, left: 0, resetsAt: out.a.until ?? out.window?.resetsAt, tone: 'fault' };
-  const w = f.tight?.window;
-  const used = w ? usedOf(w) : undefined;
-  if (used === undefined) return { vendor: f.vendor, tone: 'dim' };
-  const left = Math.max(0, 100 - used);
-  return { vendor: f.vendor, left, resetsAt: w?.resetsAt, tone: left === 0 ? 'fault' : left <= 20 ? 'warn' : 'neutral' };
+/** Every plan in use now (not the ones next in line), once each, at its fullest. */
+export function usageUses(fams: readonly ChatFamily[]): UsageUse[] {
+  const out = new Map<string, UsageUse>();
+  for (const f of fams)
+    for (const u of f.uses) {
+      if (u.role === 'next') continue;
+      const w = u.window;
+      const used = w ? usedOf(w) : undefined;
+      const blocked = !u.ready;
+      const use: UsageUse = { id: u.a.id, vendor: f.vendor, vendorName: f.vendorName, blocked, left: blocked ? 0 : used === undefined ? undefined : Math.max(0, 100 - used), resetsAt: blocked ? (u.a.until ?? w?.resetsAt) : w?.resetsAt };
+      const had = out.get(use.id);
+      if (!had || tightest([use, had]) === use) out.set(use.id, use);
+    }
+  return [...out.values()];
 }
 
-const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-warn', fault: 'text-fault' } as const;
-const FILL = { neutral: 'bg-signal', dim: 'bg-fg-4', warn: 'bg-warn', fault: 'bg-fault' } as const;
+/** Out first, then the least known room left; a tie goes to the earlier reset. Unknown ranks after any known value. */
+export function tightest(uses: readonly UsageUse[]): UsageUse | undefined {
+  const rank = (u: UsageUse) => (u.blocked ? -1 : (u.left ?? 1000));
+  const reset = (u: UsageUse) => u.resetsAt ?? Number.MAX_SAFE_INTEGER;
+  return [...uses].sort((a, b) => rank(a) - rank(b) || reset(a) - reset(b))[0];
+}
 
-export function HeaderLimits({ session }: { session: Session }) {
-  const fams = useChatFamilies(session, session.model);
+/** What the line says about one plan. */
+export function usageWords(u: UsageUse, now: number): { text: string; tone: 'neutral' | 'warn' | 'fault' | 'dim' } {
+  const reset = u.resetsAt && u.resetsAt > now ? ` · resets ${resetWords(u.resetsAt, now)}` : '';
+  if (u.blocked || u.left === 0) return { text: `${u.vendorName} limit reached${reset}`, tone: 'fault' };
+  if (u.left === undefined) return { text: `${u.vendorName} usage unknown`, tone: 'dim' };
+  return { text: `${u.vendorName} ${u.left}% left${reset}`, tone: u.left <= 20 ? 'warn' : 'neutral' };
+}
+
+const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-[var(--p-need,var(--warn))]', fault: 'text-fault' } as const;
+
+export function NextUsageLine({ session, model }: { session?: Session; model?: string }) {
+  const fams = useChatFamilies(session, model);
   const now = useNow(30_000);
-  const mobile = useIsMobile();
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const h = headerLimit(fams);
-  if (!h) return null;
-  const reset = h.resetsAt && h.resetsAt > now ? resetWords(h.resetsAt, now) : undefined;
-  const words = h.left === undefined ? 'Limits unavailable' : h.left === 0 ? `Limit reached${reset ? ` · resets ${reset}` : ''}` : mobile ? `${h.left}%` : `${h.left}% left${reset ? ` · resets ${reset}` : ''}`;
+  const uses = usageUses(fams);
+  const top = tightest(uses);
+  if (!top) return null;
+  const w = usageWords(top, now);
+  const more = uses.length - 1;
   return (
-    <>
+    <span className="flex min-w-0 items-center gap-1">
       <button
         ref={ref}
         type="button"
-        data-nx-limits=""
+        data-nx-usage=""
+        data-chip="plan"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Limits: ${words}`}
+        aria-label={`Limits: ${w.text}${more > 0 ? `, and ${more} more` : ''}`}
         onClick={() => setOpen((o) => !o)}
-        className={cn('nx-press flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] leading-[18px] hov:bg-hover', TONE[h.tone])}
+        className={cn('nx-press relative flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium hov:bg-hover phone:h-9 phone:text-[13px]', TONE[w.tone])}
       >
-        <CompanyMark provider={vendorMark(h.vendor)} size={14} tone="brand" className="shrink-0" />
-        {h.left !== undefined && h.left > 0 && !mobile && (
-          <span aria-hidden className="relative h-[3px] w-12 shrink-0 overflow-hidden rounded-full bg-rule">
-            <span className={cn('nx-advance absolute inset-0 rounded-full', FILL[h.tone])} style={{ ['--nx-p' as string]: h.left / 100 }} />
-          </span>
-        )}
-        <span className="nx-num truncate whitespace-nowrap">{words}</span>
+        <CompanyMark provider={vendorMark(top.vendor)} size={13} tone="brand" className="shrink-0" />
+        <span className="nx-num min-w-0 truncate">{w.text}</span>
+        {more > 0 && <span className="nx-num shrink-0 text-fg-3">+{more}</span>}
       </button>
-      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} placement="bottom-end" width={360} maxHeight={560} label="Limits" sheetTitle="Limits">
-        <ChatLimits fams={fams} session={session} model={session.model} onClose={() => setOpen(false)} />
+      {w.tone === 'fault' && (
+        <button type="button" onClick={openModelPicker} className="link shrink-0 text-[12.5px] phone:min-h-9 phone:text-[13px]">
+          Switch model
+        </button>
+      )}
+      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} placement="top-start" width={360} maxHeight={560} label="Limits" sheetTitle="Limits">
+        <ChatLimits fams={fams} session={session} model={session?.model ?? model} onClose={() => setOpen(false)} />
       </Popover>
-    </>
+    </span>
   );
 }
