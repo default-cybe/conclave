@@ -506,7 +506,7 @@ export const GROUP_HEAD_TEXT = 'font-semibold text-fg';
  * button inside that folds the group, and the chevron shows on hover.
  * `actions`: room at the right for the project's + and ... (children).
  */
-export function GroupHeading({ nx, label, folded, onToggle, phone, actions, children }: { /** The Next look's heading style: dates quiet and uppercase, places by name with their colour. */ nx?: 'date' | 'project' | 'device'; label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
+export function GroupHeading({ nx, label, folded, onToggle, phone, actions, children }: { /** The Next look's heading style: dates as quiet small capitals, places by name with their colour. */ nx?: 'date' | 'project' | 'device'; label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
   const Chevron = folded ? ChevronRight : ChevronDown;
   return (
     <div className={cn('group/head relative flex items-center', phone ? 'min-h-10' : 'h-6', nx && `nx-gh nx-gh-${nx}`)}>

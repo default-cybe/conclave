@@ -34,7 +34,7 @@ test('the owner with ui.next reads and saves Next prefs; a member sees none of i
   hubs.push(hub);
   let me = await (await hub.api('/api/me')).json();
   expect(me.next).toBe(true);
-  expect(me.preferences.next).toEqual({ look: 'classic', theme: 'orbit', adaptive: false, pet: 'on', petHidden: [] });
+  expect(me.preferences.next).toEqual({ look: 'classic', theme: 'dusk', adaptive: false, pet: 'on', petHidden: [], homePins: [] });
   expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { look: 'next', theme: 'lichen', adaptive: true } } })).status).toBe(200);
   expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { theme: 'neon' } } })).status).toBe(400);
   expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { extra: 1 } } })).status).toBe(400);
