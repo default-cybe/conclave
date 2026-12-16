@@ -432,7 +432,7 @@ function SessionMenu({ session }: { session: Session }) {
           ]}
         />
         {/* the Next look: Move to folder, Hide pet (registered by the side panel area) */}
-        <Slot name="chat.menu.items" session={session} onDone={() => setMenu(false)} />
+        <Slot name="chat.menu.items" session={session} sessionId={session.id} onDone={() => setMenu(false)} />
       </Popover>
       <Popover anchor={ref} open={!!pick} onClose={() => setPick(null)} placement="bottom-end" width={380} label="Second opinion from" sheetTitle="Second opinion from">
         <p className="shrink-0 px-3 pt-2.5 text-[12px] text-fg-3 phone:hidden">Ask for a second opinion on the last reply from</p>
