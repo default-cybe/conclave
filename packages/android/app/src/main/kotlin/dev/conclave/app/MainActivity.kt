@@ -36,6 +36,8 @@ import dev.conclave.app.ui.theme.ThemeMode
 import dev.conclave.app.ui.theme.isDarkScheme
 import dev.conclave.client.logic.Attach
 import dev.conclave.client.logic.DeepLink
+import dev.conclave.client.logic.NextLook
+import dev.conclave.app.ui.conversation.StartModes
 import dev.conclave.client.logic.ShareIn
 import dev.conclave.client.logic.TextSize
 import dev.conclave.client.model.Attachment
@@ -85,12 +87,19 @@ class MainActivity : FragmentActivity() {
             // the app's screens and back stack outlive the lock screen: unlocking returns where it was, not to Home
             val kept = rememberSaveableStateHolder()
             val s = settings
+            // the Next look: the owner's own, only when the hub opens it (NextLook); the kept answer paints the first frame
+            val me by container.hub.me.collectAsStateWithLifecycle()
+            val startMode by StartModes.mode.collectAsStateWithLifecycle()
+            val m = me
+            val next = if (m != null) NextLook.shown(m) else NextLook.fromCache(s?.nextLook, s?.hubUrl)
             ConclaveTheme(
                 mode = s?.theme ?: ThemeMode.SYSTEM,
                 textSize = s?.textSize ?: TextSize.DEFAULT,
                 logos = s?.logos ?: "brand",
                 density = s?.density ?: "comfortable",
                 motion = s?.motion ?: "system",
+                next = next,
+                nextMode = startMode.wire,
             ) {
                 // System bar icons follow the app theme, not only the system one.
                 val dark = isDarkScheme()

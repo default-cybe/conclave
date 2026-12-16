@@ -55,6 +55,22 @@ data class MePreferences(
     val modes: ModesPreference? = null,
     /** Side by side: the sessions, left to right (at most 4; the hub leaves it out when empty). */
     val splitView: List<String> = emptyList(),
+    /** The owner's Next look prefs; the hub sends them only to the owner on a hub with ui.next. */
+    val next: NextPrefs? = null,
+)
+
+/** The Next look prefs (core client/people.ts NextPrefs); the hub merges and checks them. */
+@Serializable
+data class NextPrefs(
+    /** "classic" or "next". */
+    val look: String = "classic",
+    /** orbit, bindery, cyanotype, persimmon or lichen (NextLook.PALETTES). */
+    val theme: String = "orbit",
+    /** The accent follows the mode. */
+    val adaptive: Boolean = false,
+    /** on, quiet or off (the web's pet; the app keeps the value as it is). */
+    val pet: String = "on",
+    val petHidden: List<String> = emptyList(),
 )
 
 /** The modes a person may hide. Off only hides them: their sessions still open and the hub still serves them. */
@@ -86,6 +102,8 @@ data class Me(
     val passwordSet: Boolean = false,
     val providers: List<ProviderAccess> = emptyList(),
     val preferences: MePreferences = MePreferences(),
+    /** The Next look is open to this person: the owner, on a hub with ui.next. False for everyone else. */
+    val next: Boolean = false,
 ) {
     val isOwner: Boolean get() = role == "owner"
     val ref: AccountRef get() = AccountRef(id, name, role)
@@ -189,6 +207,8 @@ data class MePatch(
     val modes: ModesPreference? = null,
     /** Side by side, the whole list; an empty list clears it. Null leaves it as it is. */
     val splitView: List<String>? = null,
+    /** The owner's Next look prefs; the hub answers 400 to anyone it does not open Next to. Null leaves them. */
+    val next: NextPrefs? = null,
 )
 
 /** GET /api/invite/:secret: who an invite is for, before they set a password. */

@@ -47,8 +47,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.conclave.app.data.HubRepository
+import dev.conclave.app.ui.conversation.LocalOpenSession
+import dev.conclave.app.ui.theme.LocalNext
+import dev.conclave.client.logic.Drawer
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
+import dev.conclave.client.model.Session
+import kotlinx.coroutines.launch
+
+/** The one Assistant chat: the listed home thread, else the hub's (made on the first ask); null on a hub without it. */
+internal suspend fun assistantHome(hub: HubRepository): Session? =
+    Drawer.homeOf(hub.sessions.value) ?: runCatching { hub.api { it.assistantHome() } }.getOrNull()?.also { hub.putSession(it) }
 
 /** The compact switch's glyphs (web ModeSwitch MODE_ICONS). */
 private fun iconOf(m: StartMode): ImageVector = when (m) {
@@ -79,15 +90,23 @@ fun ModeSwitch(
     compact: Boolean = false,
     vertical: Boolean = false,
 ) {
-    val me by LocalAppContainer.current.hub.me.collectAsStateWithLifecycle()
+    val hub = LocalAppContainer.current.hub
+    val me by hub.me.collectAsStateWithLifecycle()
     val prefs = me?.preferences
+    // Next look: Assistant is one chat, so picking it opens that chat where something can open it (web openAssistantChat)
+    val open = LocalOpenSession.current
+    val scope = rememberCoroutineScope()
+    val pick: (StartMode) -> Unit = if (LocalNext.current == null || open == null) onChange else { m ->
+        onChange(m)
+        if (m == StartMode.ASSISTANT) scope.launch { assistantHome(hub)?.let { open(it.id) } }
+    }
     val modes = Start.shownModes(prefs, if (canvas) null else mode)
     val showCanvas = onCanvas != null && (Start.modeOn(prefs, "canvas") || canvas)
     val more = onMore != null && Start.moreModes(prefs)
     if (compact) {
-        CompactSwitch(mode, canvas, modes, showCanvas, more, onChange, onCanvas, onMore, vertical, modifier)
+        CompactSwitch(mode, canvas, modes, showCanvas, more, pick, onCanvas, onMore, vertical, modifier)
     } else {
-        ModePicker(mode, canvas, modes, showCanvas, more, onChange, onCanvas, onMore, modifier)
+        ModePicker(mode, canvas, modes, showCanvas, more, pick, onCanvas, onMore, modifier)
     }
 }
 

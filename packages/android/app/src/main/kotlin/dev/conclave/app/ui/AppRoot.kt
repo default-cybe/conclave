@@ -90,6 +90,8 @@ import dev.conclave.app.ui.friends.SharedProjectScreen
 import dev.conclave.app.ui.friends.SharedProjectsScreen
 import dev.conclave.app.ui.friends.SharesScreen
 import dev.conclave.app.ui.home.HomeScreen
+import dev.conclave.app.ui.home.assistantHome
+import dev.conclave.app.ui.theme.LocalNext
 import dev.conclave.app.ui.map.MapScreen
 import dev.conclave.app.ui.meetings.MeetingDetailScreen
 import dev.conclave.app.ui.meetings.MeetingFormScreen
@@ -533,6 +535,14 @@ private fun MainScaffold() {
                 if (!wide) scope.launch { drawer.close() }
             }
             val inCanvas = route?.startsWith(Routes.CANVAS) == true
+            // Next look: Assistant is one chat, so the panel's switch opens it rather than a list
+            val nextOn = LocalNext.current != null
+            fun pickMode(next: StartMode, fromCanvas: () -> Unit) {
+                if (nextOn && next == StartMode.ASSISTANT) {
+                    StartModes.set(next)
+                    scope.launch { assistantHome(hub)?.let { s -> close { openFromPanel(nav, if (s.isChat) Routes.chat(s.id) else Routes.session(s.id)) } } }
+                } else if (inCanvas) fromCanvas() else StartModes.set(next)
+            }
             val panel: @Composable (Modifier) -> Unit = { m ->
                 SidePanel(
                     currentId = openId,
@@ -540,7 +550,7 @@ private fun MainScaffold() {
                     mode = mode,
                     // another mode lists its conversations, and New starts one in it; the panel stays open.
                     // From Canvas (a page, not a mode) it opens Home in that mode, as the web's openNew
-                    onMode = { next -> if (inCanvas) close { startNew(next) } else StartModes.set(next) },
+                    onMode = { next -> pickMode(next) { close { startNew(next) } } },
                     onNew = { close { startNew(StartModes.mode.value) } },
                     onOpen = { id, chat -> close { openFromPanel(nav, if (chat) Routes.chat(id) else Routes.session(id)) } },
                     onSettings = { close { navigateTop(nav, Routes.SETTINGS) } },
@@ -582,7 +592,7 @@ private fun MainScaffold() {
                             Box(Modifier.width(64.dp).fillMaxHeight().background(c.bg)) {
                                 FoldedPanel(
                                     mode = mode,
-                                    onMode = { next -> if (inCanvas) startNew(next) else StartModes.set(next) },
+                                    onMode = { next -> pickMode(next) { startNew(next) } },
                                     inCanvas = inCanvas,
                                     onCanvas = { navigateTop(nav, Routes.CANVAS) },
                                     onMoreModes = { navigateTop(nav, Routes.SETTINGS) },

@@ -22,6 +22,9 @@ import dev.conclave.client.sentShares
 import dev.conclave.client.chatInvites
 import dev.conclave.client.importOffers
 import dev.conclave.client.sharedChats
+import dev.conclave.client.chatFolders
+import dev.conclave.client.logic.NextLook
+import dev.conclave.client.model.ChatFolder
 import dev.conclave.client.model.ChatInviteCard
 import dev.conclave.client.model.ImportOffer
 import dev.conclave.client.logic.AddressRecovery
@@ -222,6 +225,19 @@ class HubRepository(
     val pinnedModels = MutableStateFlow<List<String>>(emptyList())
     /** GET /api/me: who this token is and their preferences (Start.modeOn reads preferences.modes). Null: not loaded, or a hub from before accounts. */
     val me = MutableStateFlow<Me?>(null)
+
+    /** The owner's chat folders (Next look, NextLook); always empty for anyone the hub does not open Next to. */
+    val chatFolders = MutableStateFlow<List<ChatFolder>>(emptyList())
+
+    init {
+        // the look for the first frame of the next start, kept for this hub only; a member or Classic clears it
+        scope.launch {
+            me.filterNotNull().collect { m ->
+                settings.setNextLook(NextLook.cache(settings.state.value?.hubUrl, NextLook.shown(m)))
+                if (!NextLook.allowed(m)) chatFolders.value = emptyList()
+            }
+        }
+    }
     val tasks = MutableStateFlow<List<Task>>(emptyList())
     val hubInfo = MutableStateFlow<HubInfo?>(null)
     val lastError = MutableStateFlow<String?>(null)
@@ -505,6 +521,9 @@ class HubRepository(
         models.value = emptyList()
         pinnedModels.value = emptyList()
         me.value = null
+        chatFolders.value = emptyList()
+        // another hub or account starts in Classic until its /api/me says otherwise
+        scope.launch { settings.setNextLook(null) }
         tasks.value = emptyList()
         hubInfo.value = null
         syncedAt.value = null
@@ -704,6 +723,7 @@ class HubRepository(
             }
             is EngineEvent.DeviceDeleted -> devices.update { list -> list.filterNot { it.id == e.deviceId } }
             is EngineEvent.ProjectUpdated -> projects.update { list -> list.filterNot { it.id == e.project.id } + e.project }
+            is EngineEvent.ChatFoldersUpdated -> if (NextLook.allowed(me.value)) chatFolders.value = e.folders
             is EngineEvent.TaskUpdated -> tasks.update { list -> list.filterNot { it.id == e.task.id } + e.task }
             is EngineEvent.TaskDeleted -> tasks.update { list -> list.filterNot { it.id == e.taskId } }
             is EngineEvent.RemoteUpdated -> onRemote(e.remote, c)
@@ -798,6 +818,7 @@ class HubRepository(
                 val m = c.me()
                 me.value = m
                 pinnedModels.value = m.preferences.pinnedModels
+                if (NextLook.allowed(m)) chatFolders.value = c.chatFolders()
             }
         }
         // config changes (config.updated) can rename the owner too

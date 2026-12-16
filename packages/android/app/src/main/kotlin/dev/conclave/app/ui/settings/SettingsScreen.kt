@@ -425,6 +425,9 @@ fun SettingsScreen(
                 NavRow("Display name", meNow?.displayName?.ifBlank { null } ?: "Not set", onClick = { editingName = true })
             }
 
+            // the owner's Next look; nothing at all for anyone the hub does not open it to
+            NextLookGroup()
+
             // ---------------------------------------------------------------- modes
             // on the account, so every device agrees (PATCH /api/me modes, the web's saveModes)
             Group("Modes")

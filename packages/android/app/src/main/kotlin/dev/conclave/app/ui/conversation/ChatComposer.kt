@@ -504,6 +504,8 @@ fun ChatComposer(
                     // room for Options beside it on a narrow phone
                     maxWidth = if (m.options != null) 160.dp else 200.dp,
                     marked = m.sameModel,
+                    // Next look: the provider's logo, then the name and effort ("Opus 5.5 High")
+                    logo = m.model.takeIf { dev.conclave.app.ui.theme.LocalNext.current != null },
                     modifier = if (short) Modifier.weight(1f, fill = false).widthIn(min = 96.dp) else Modifier,
                 )
                 m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
