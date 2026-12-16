@@ -32,6 +32,8 @@ import { useAccounts, limitFallbackRoute, resetWords } from '@/lib/accounts';
 import { CostColumns, type ColumnDatum } from './charts';
 import { StatCard } from './StatCard';
 import { ByChat } from './ByChat';
+import { useNext } from '@/lib/next/prefs';
+import { ModelSpeed } from '@/features/next/agents/ModelSpeed';
 import { deltaWords, planServed, saved, stackOf, topRows, worth } from './value';
 
 export type Range = 'today' | '7d' | '30d' | '90d';
@@ -116,6 +118,8 @@ export default function UsagePage() {
   const mobile = useIsMobile();
   const [, navigate] = useLocation();
   const { range, by, set } = useUrlState();
+  // the Next look (owner only) adds average tok/s per model
+  const next = useNext();
   const usageVersion = useHub((s) => s.usageVersion);
   const tick = Math.floor(usageVersion / 3);
 
@@ -169,6 +173,7 @@ export default function UsagePage() {
           <>
             <PerDay u={u} range={range} from={b.from} to={b.to} dim={usage.loading} mobile={mobile} />
             <Breakdown u={u} by={by} onBy={(x) => set({ by: x })} />
+            {next && <ModelSpeed range={range} />}
             <ByChat u={u} from={b.from} to={b.to} />
           </>
         )}

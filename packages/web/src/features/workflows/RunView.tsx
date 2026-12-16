@@ -35,6 +35,8 @@ import { Worktrees } from './Worktrees';
 import { RunControls, WaitStrip } from './RunLimits';
 import { Race, raceOf } from './Race';
 import { byPhase, isLive, petFor, runSummary, statusParts } from './words';
+import { useNext } from '@/lib/next/prefs';
+import { LiveTail, RunLookSwitch, RunTimeline, type RunLook } from '@/features/next/agents/RunTimeline';
 
 export function RunView({ id }: { id: string }) {
   const phone = useIsMobile();
@@ -45,6 +47,9 @@ export function RunView({ id }: { id: string }) {
   const [detail, setDetail] = useState<WorkflowRunDetail>();
   const [openCall, setOpenCall] = useState<WorkflowCall>();
   const [stopping, setStopping] = useState(false);
+  // the Next look (owner only): a timeline by default, Classic's rows behind Table
+  const next = useNext();
+  const [look, setLook] = useState<RunLook>('timeline');
   const devices = useHub((s) => s.devices);
   usePageHeader(data?.run.name ?? 'Run', '/workflows/runs');
   useEffect(() => setDetail(data), [data]);
@@ -222,7 +227,9 @@ export function RunView({ id }: { id: string }) {
           )}
         </section>
 
-        {phases.map((p, i) => (
+        {next && look === 'timeline' && <RunTimeline detail={detail} progress={progress} selected={openCall?.seq} onOpen={actions.open} look={look} onLook={setLook} />}
+        {next && look === 'table' && <RunLookSwitch value={look} onChange={setLook} />}
+        {(!next || look === 'table') && phases.map((p, i) => (
           <section key={p.title} aria-labelledby={`ph-${i}`}>
             <SectionHeading
               id={`ph-${i}`}
@@ -251,7 +258,8 @@ export function RunView({ id }: { id: string }) {
         <Findings runId={run.id} findings={detail.findings} refutedRate={detail.refutedRate} onChange={setFinding} />
         <Worktrees runId={run.id} sessionId={run.sessionId} calls={detail.calls} onChange={setWorktree} />
 
-        {detail.logs.length > 0 && (
+        {next && <LiveTail logs={detail.logs} live={live} />}
+        {!next && detail.logs.length > 0 && (
           <section aria-labelledby="wf-log">
             <SectionHeading id="wf-log" count={detail.logs.length}>
               Log
