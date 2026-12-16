@@ -60,6 +60,31 @@ class UpdatePromptTest {
     }
 
     @Test
+    fun silentInstallNeedsAndroid12TheInstallPermissionAndThisAppAsInstaller() {
+        val self = "dev.conclave.app"
+        assertTrue(UpdatePrompt.silentInstall(31, canInstall = true, installer = self, self = self, failedBefore = false))
+        assertTrue(UpdatePrompt.silentInstall(37, canInstall = true, installer = self, self = self, failedBefore = false))
+        // Android 11 always asks
+        assertFalse(UpdatePrompt.silentInstall(30, canInstall = true, installer = self, self = self, failedBefore = false))
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = false, installer = self, self = self, failedBefore = false))
+        // installed by hand (a file manager, the browser): the first update still asks
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = "com.google.android.packageinstaller", self = self, failedBefore = false))
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = null, self = self, failedBefore = false))
+        // this version failed through the session: the system installer instead
+        assertFalse(UpdatePrompt.silentInstall(31, canInstall = true, installer = self, self = self, failedBefore = true))
+    }
+
+    @Test
+    fun theSessionStatusPicksConfirmDoneCancelledOrFallback() {
+        // PackageInstaller.STATUS_*
+        assertEquals(UpdatePrompt.AfterInstall.Confirm, UpdatePrompt.afterInstall(-1))
+        assertEquals(UpdatePrompt.AfterInstall.Done, UpdatePrompt.afterInstall(0))
+        assertEquals(UpdatePrompt.AfterInstall.Cancelled, UpdatePrompt.afterInstall(3))
+        // FAILURE, BLOCKED, INVALID, CONFLICT, STORAGE, INCOMPATIBLE, TIMED_OUT, and unknown ones
+        for (s in listOf(1, 2, 4, 5, 6, 7, 8, 99)) assertEquals(UpdatePrompt.AfterInstall.Fallback, UpdatePrompt.afterInstall(s))
+    }
+
+    @Test
     fun whatsNewIsTheFirstPlainLineOfTheNotes() {
         assertNull(UpdatePrompt.whatsNew(""))
         assertNull(UpdatePrompt.whatsNew("  \n\n "))

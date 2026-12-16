@@ -13,8 +13,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- the app's own updates: the system installer opens the checked APK, the person taps Install (update/AppUpdater.kt) -->
+    <!-- the app's own updates: an install session for the checked APK; Android 12+ installs it without the Install tap
+         once this app installed the running copy, and other stores ask before they update it (update/AppUpdater.kt) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -77,6 +80,11 @@
 
         <receiver
             android:name=".notify.ApprovalActionReceiver"
+            android:exported="false" />
+
+        <!-- the answer of an update's install session (update/InstallReceiver.kt) -->
+        <receiver
+            android:name=".update.InstallReceiver"
             android:exported="false" />
 
         <!-- After a restart or an update: start the background connection again when it was on -->

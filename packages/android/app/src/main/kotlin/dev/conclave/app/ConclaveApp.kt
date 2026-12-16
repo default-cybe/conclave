@@ -18,6 +18,7 @@ import dev.conclave.app.notify.LiveConnectionService
 import dev.conclave.app.notify.Notifications
 import dev.conclave.app.notify.RefreshWorker
 import dev.conclave.app.update.AppUpdater
+import dev.conclave.app.update.UpdateState
 import dev.conclave.app.widgets.Widgets
 import dev.conclave.client.logic.WidgetWords
 import dev.conclave.client.logic.DraftStore
@@ -43,13 +44,15 @@ class AppContainer(context: Context) {
     val network = NetworkMonitor(context)
     val hub = HubRepository(appScope, settings, tokens, network.online, network.changes)
     /** The app's own updates from the public releases (update/AppUpdater.kt). */
-    val updates = AppUpdater(context, appScope)
+    val updates = AppUpdater(context, appScope, hub.visible)
     /** Each chat's unsent composer text and files, until sent, the chat is deleted, or sign out. */
     val drafts = DraftStore(File(context.filesDir, "drafts"))
 
     init {
         // shortcut: a chat deleted while this phone was offline keeps its draft file, sign out clears it
         appScope.launch { hub.events.collect { if (it is EngineEvent.SessionDeleted) drafts.clear(it.sessionId) } }
+        // Android 12+ after one update through the app: a new version installs without asking, unless skipped
+        appScope.launch { updates.state.collect { if (it is UpdateState.Available) updates.installIfSilent(settings.current().updateSkipped) } }
     }
 }
 

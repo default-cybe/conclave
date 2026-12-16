@@ -54,6 +54,8 @@ fun StartupUpdate() {
     if (u !is UpdateState.Available && u !is UpdateState.Ready) return
     val version = u.waiting ?: return
     if (!UpdatePrompt.showDialog(version, s.updateSkipped, s.updateAtStartup, shown)) return
+    // it installs by itself when the app is out of sight (AppUpdater.installIfSilent)
+    if (remember(version) { container.updates.canInstallSilently(version) }) return
     val c = Conclave.colors
     val notes = (u as? UpdateState.Available)?.notes.orEmpty()
     val whatsNew = remember(notes) { UpdatePrompt.whatsNew(notes) }

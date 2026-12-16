@@ -36,6 +36,35 @@ object UpdatePrompt {
     fun resumeInstall(pending: Boolean, fileExists: Boolean, canInstall: Boolean): Boolean =
         pending && fileExists && canInstall
 
+    /**
+     * Install without asking and without the Install tap: Android 12+ ([sdk]
+     * 31), this app may install apps, it installed the copy that runs now
+     * ([installer] is [self], so after one update through it), and this
+     * version did not fail that way before ([failedBefore]).
+     */
+    fun silentInstall(sdk: Int, canInstall: Boolean, installer: String?, self: String, failedBefore: Boolean): Boolean =
+        sdk >= 31 && canInstall && installer == self && !failedBefore
+
+    /** What happens after Android's install session reports [status] (PackageInstaller.EXTRA_STATUS). */
+    enum class AfterInstall {
+        /** Android still wants a tap: its confirm screen opens. */
+        Confirm,
+        /** Installed. */
+        Done,
+        /** The person said no on the confirm screen: the update stays ready. */
+        Cancelled,
+        /** It failed: say why and open the system installer instead. */
+        Fallback,
+    }
+
+    /** PackageInstaller's STATUS_PENDING_USER_ACTION (-1), STATUS_SUCCESS (0), STATUS_FAILURE_ABORTED (3); anything else failed. */
+    fun afterInstall(status: Int): AfterInstall = when (status) {
+        -1 -> AfterInstall.Confirm
+        0 -> AfterInstall.Done
+        3 -> AfterInstall.Cancelled
+        else -> AfterInstall.Fallback
+    }
+
     private val HEADING = Regex("""^#{1,6}\s*""")
     private val MARKER = Regex("""^(?:[-*+]|\d+[.)])\s+""")
     private val LINK = Regex("""\[([^\]]+)]\([^)]*\)""")
