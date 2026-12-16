@@ -22,13 +22,13 @@ afterAll(async () => {
 
 const one = (workflows?: Record<string, unknown>) => fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 1 }, ...(workflows ? { workflows } : {}) } });
 
-/** Start a 0.4 s command, then a quick one; how long the quick one took. */
-async function second(host: ReturnType<typeof fakeHost>, machine?: LocalMachine): Promise<{ ms: number; waited: number }> {
-  const a = BashTool.run({ command: 'sleep 0.4; echo A' }, makeCtx({ cwd: dir, host, ...(machine ? { machine } : {}) }));
+/** A subagent starts a 0.4 s command, then another (depth 0: the owner's chat) a quick one; how long the quick one took. */
+async function second(host: ReturnType<typeof fakeHost>, machine?: LocalMachine, depthB = 1): Promise<{ ms: number; waited: number }> {
+  const a = BashTool.run({ command: 'sleep 0.4; echo A' }, makeCtx({ cwd: dir, host, depth: 1, ...(machine ? { machine } : {}) }));
   await Bun.sleep(100);
   const waited = agentCommandGate.waiting;
   const t0 = performance.now();
-  const b = BashTool.run({ command: 'echo B' }, makeCtx({ cwd: dir, host, ...(machine ? { machine } : {}) }));
+  const b = BashTool.run({ command: 'echo B' }, makeCtx({ cwd: dir, host, depth: depthB, ...(machine ? { machine } : {}) }));
   await Bun.sleep(30);
   const waitedB = agentCommandGate.waiting;
   expect(text(await b)).toContain('B');
@@ -57,6 +57,37 @@ describe('agent command gate', () => {
     const r = await second(one(), new LocalMachine({ id: 'dev_pc' }));
     expect(r.waited).toBe(0);
     expect(r.ms).toBeLessThan(250);
+  });
+
+  test("the owner's own chat turn never waits behind agent commands", async () => {
+    const r = await second(one(), undefined, 0);
+    expect(r.waited).toBe(0);
+    expect(r.ms).toBeLessThan(250);
+    expect(agentCommandGate.active).toBe(0);
+  });
+
+  test('a waiting agent hears it is in line, and starts once the slot frees', async () => {
+    const host = one();
+    const a = BashTool.run({ command: 'sleep 0.3' }, makeCtx({ cwd: dir, host, depth: 1 }));
+    await Bun.sleep(50);
+    const ctx = makeCtx({ cwd: dir, host, depth: 1 });
+    const out = await BashTool.run({ command: 'echo B' }, ctx);
+    expect(text(out)).toContain('B');
+    expect(ctx.progressLog.join('')).toContain('Waiting in line for a command slot');
+    await a;
+  });
+
+  test('stopping an agent frees its slot and kills its command', async () => {
+    const host = one();
+    const ac = new AbortController();
+    const a = BashTool.run({ command: 'sleep 30' }, makeCtx({ cwd: dir, host, depth: 1, signal: ac.signal }));
+    await Bun.sleep(100);
+    expect(agentCommandGate.active).toBe(1);
+    ac.abort();
+    expect(agentCommandGate.active).toBe(0); // at once, before the process is reaped
+    const t0 = performance.now();
+    expect(text(await a)).toContain('interrupted');
+    expect(performance.now() - t0).toBeLessThan(5_000);
   });
 
   test('agentCommands 0 turns the gate off', async () => {

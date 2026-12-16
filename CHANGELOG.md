@@ -13,6 +13,13 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Android has the Extensions page (owner only), part 1: a project folder picker, then Overview (problems, loaded counts, Trust this folder, the other-CLI switches, Reload), Discover (catalog, search, preview, Add and Remove), Skills (in use, shadowed, learned on/off and Delete), Commands (template with a live argument preview) and Plugins (Installed with on/off and detail, Marketplace with search, Install and Add a marketplace). Open it from Settings > Advanced, Search or a `conclave://extensions` link.
 - Android Extensions page, part 2: MCP servers, Sources, Tools, Hooks (with the Last runs drawer, Test, and import from Codex or Gemini CLI), Recipes and Built in. A `conclave://extensions/<tab>` link opens that tab.
+- Settings > Workflows > Hub load lists background commands that agents left running (servers, watchers), with their age and a link to the chat that owns them.
+
+### Fixed
+
+- Your own chat no longer waits behind agent commands. When workflow agents had taken every hub command slot, your chat turn got "Waiting for other agent commands on the hub to finish. Command was interrupted before it started." again and again. Your chat's commands now run at once (they still count toward the limit). Agents wait in a fair queue with a clear note ("N ahead in line", then "Still waiting" every 30 s). The stuck watch no longer stops an agent while it waits.
+- Command slots held by stopped agents come back. A slot now frees when its command ends or when its agent is stopped. Stopping a subagent (Stop, its workflow stopping, or the stuck watch) also kills its background commands and their process trees. Before, a stuck-stopped subagent's `bun serve.ts` or `cargo run` kept running and held a slot for hours.
+- ChatGPT plans with Codex credits stay usable after their 5 hour and weekly limits fill. The plan's usage read now includes its credits (`has_credits`, `balance`), so the hub no longer marks the plan limited and no longer parks it in CLIProxyAPI. ChatGPT itself spends the credits once the plan's limits are reached. The account card and the plan chip show "using credits, N left". These credits are part of your own plan, not a paid API fallback. If ChatGPT still refuses a call, the plan is blocked as before.
 
 ## [0.4.142] - 2026-12-15
 
