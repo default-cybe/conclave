@@ -180,6 +180,8 @@ export default function Dashboard() {
                   </td>
                   <td className="text-fg" title={r.name}>
                     {r.name}
+                    {/* phones hide the Device and Cost columns: they ride here as a second line */}
+                    <span className="nx-sub">{[r.device, r.cost ? usd(r.cost) : ''].filter(Boolean).join(' · ')}</span>
                   </td>
                   <td className="wide text-fg-2">{r.device}</td>
                   <td className={TONE_TEXT[r.tone]}>{r.state}</td>

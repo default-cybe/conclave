@@ -3,6 +3,8 @@
  * gets /api/me next and preferences.next; a member never sees ui.next in
  * /api/config, and nobody else may save preferences.next.
  */
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, expect, test } from 'bun:test';
 import { startHub, type TestHub } from './helpers';
 
@@ -46,5 +48,16 @@ test('the owner with ui.next reads and saves Next prefs; a member sees none of i
   const cfg = await (await hub.api('/api/config', { token: bob })).json();
   expect(JSON.stringify(cfg)).not.toContain('"next"');
   expect((await hub.api('/api/me', { method: 'PATCH', token: bob, json: { next: { look: 'next' } } })).status).toBe(400);
+  expect((await hub.api('/api/chat-folders', { token: bob })).status).toBe(404);
+});
+
+test('a ui-next file in the hub home opens Next to the owner only', async () => {
+  const hub = startHub();
+  hubs.push(hub);
+  writeFileSync(join(hub.engine.config.paths.home, 'ui-next'), '');
+  expect((await (await hub.api('/api/me')).json()).next).toBe(true);
+  expect((await hub.api('/api/chat-folders')).status).toBe(200);
+  const bob = await memberToken(hub);
+  expect((await (await hub.api('/api/me', { token: bob })).json()).next).toBeUndefined();
   expect((await hub.api('/api/chat-folders', { token: bob })).status).toBe(404);
 });

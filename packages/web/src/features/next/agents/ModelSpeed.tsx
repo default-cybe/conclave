@@ -44,7 +44,7 @@ export function ModelSpeed({ range }: { range: string }) {
         {rows.map((m) => (
           <div key={m.model} className="nx-speed-row" role="row">
             <span role="cell" className="min-w-0 truncate">
-              <ModelName model={m.model} size={14} />
+              <ModelName model={m.model} as="model" tone="brand" size={14} />
             </span>
             <span role="cell" className="bar" aria-hidden>
               <i style={{ width: `${(m.rate / top) * 100}%` }} />
@@ -52,7 +52,7 @@ export function ModelSpeed({ range }: { range: string }) {
             <span role="cell" className="num text-fg">
               {rateWords(m.rate)}
             </span>
-            <span role="cell" className="num tx-12 text-fg-3" title={`${compact(m.tokens)} output tokens in ${m.calls} replies across ${m.chats} chats`}>
+            <span role="cell" className="num tx-12 whitespace-nowrap text-fg-3" title={`${compact(m.tokens)} output tokens in ${m.calls} replies across ${m.chats} chats`}>
               {m.calls} {m.calls === 1 ? 'reply' : 'replies'}
             </span>
           </div>

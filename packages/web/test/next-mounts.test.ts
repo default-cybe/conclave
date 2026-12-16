@@ -10,10 +10,17 @@ import { readFileSync } from 'node:fs';
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
 
 describe('Next mounts', () => {
-  test('chat.menu.items is in every chat menu, with sessionId and onDone', () => {
-    for (const f of ['features/chat/ChatView.tsx', 'features/conversation/ChatPage.tsx', 'features/chat/ConversationSheet.tsx']) {
-      expect(src(f)).toMatch(/<Slot name="chat\.menu\.items"[^>]*sessionId=\{session\.id\}[^>]*onDone=/);
+  test('every chat menu has the Next rows: MenuList rows on a computer, the slot in the phone sheet', () => {
+    for (const f of ['features/chat/ChatView.tsx', 'features/conversation/ChatPage.tsx']) {
+      expect(src(f)).toContain('...nx.items,');
+      expect(src(f)).toContain('{nx.overlay}');
     }
+    expect(src('features/chat/ConversationSheet.tsx')).toMatch(/<Slot name="chat\.menu\.items"[^>]*sessionId=\{session\.id\}[^>]*onDone=/);
+    expect(src('features/next/chat/menuItems.tsx')).toMatch(/if \(!next\) return \{ items: \[\], overlay: null \};/);
+  });
+  test('a phone keeps the limit chip under Next (no header there)', () => {
+    expect(src('features/chat/Composer.tsx')).toContain('{(!next || mobile) && <PlanChips session={session} />}');
+    expect(src('features/conversation/ChatComposer.tsx')).toContain('{(!next || mobile || !session) && <PlanChips');
   });
   test('the Chat page composer shows ModelChip only under Next', () => {
     expect(src('features/conversation/ChatComposer.tsx')).toContain('const Picker = next ? ModelChip : ModelEffort;');

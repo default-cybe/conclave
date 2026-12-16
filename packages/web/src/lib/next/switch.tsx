@@ -60,6 +60,8 @@ export function morph(kind: 'next-on' | 'next-off' | 'palette', change: () => vo
   const vt = doc.startViewTransition(() => {
     flushSync(change);
     if (kind === 'palette') return;
+    // with Settings open the seam would cut through the window: the rail wipe alone carries the change
+    if (document.querySelector('[role="dialog"][aria-label="Settings"]')) return;
     // the seam exists only in the new state, so it is its own transition layer above both rails
     const to = railEdge();
     seam = document.createElement('div');

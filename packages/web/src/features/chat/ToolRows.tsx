@@ -614,7 +614,8 @@ export function ToolRow({ item, sessionId, depth = 0, pictures }: { item: ToolIt
   );
 
   return (
-    <div id={`tool-${tool.id}`} data-tool-path={info.kind === 'edit' ? info.target : undefined}>
+    // the Next look: a row that starts here slides in (nx-receipt), and settles with one short accent pulse when it ends (next.css)
+    <div id={`tool-${tool.id}`} data-tool-path={info.kind === 'edit' ? info.target : undefined} data-nx-tool={next && ranHere.current ? (settle ? status : 'live') : undefined}>
       {expandable ? (
         <button type="button" aria-expanded={!!expanded} onClick={() => setOpen(!expanded)} className={ROW_BTN}>
           {head}

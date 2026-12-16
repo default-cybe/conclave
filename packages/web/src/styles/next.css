@@ -38,7 +38,7 @@
 }
 :root[data-look='next'][data-next-theme='persimmon'][data-theme='dark'],
 :root[data-theme='dark'] .nx-sw[data-p='persimmon'] {
-  --p-page: #281C1D; --p-rail: #1B1316; --p-lift: #352526; --p-sel: #482C2A; --p-rule: #59403D; --p-ink: #FFF0E5; --p-dim: #E0BFB5; --p-base: #FFA486; --p-chat: #FFA486; --p-assistant: #F3D77A; --p-code: #94D6F7; --p-security: #FFB1C3; --p-canvas: #EBC0FC;
+  --p-page: #281C1D; --p-rail: #1B1316; --p-lift: #352526; --p-sel: #482C2A; --p-rule: #59403D; --p-ink: #FFF0E5; --p-dim: #EBCDC3; --p-base: #FFA486; --p-chat: #FFA486; --p-assistant: #F3D77A; --p-code: #94D6F7; --p-security: #FFB1C3; --p-canvas: #EBC0FC;
 }
 :root[data-look='next'][data-next-theme='lichen'],
 .nx-sw[data-p='lichen'] {
@@ -364,3 +364,27 @@
   :root:not([data-motion='full']) :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop) { animation: none !important; }
   :root:not([data-motion='full']) :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
 }
+
+/* ---- transcript motion (Next only; reduced motion turns it off below) ---
+   A tool row that starts while you watch slides in; when it ends its knot gets
+   one short accent pulse. The streaming caret breathes instead of standing still. */
+:root[data-look='next'] [data-nx-tool='live'] { animation: nx-receipt 180ms var(--nx-std) both; }
+:root[data-look='next'] [data-nx-tool='done'] > :first-child { animation: nx-settle 360ms var(--nx-out) both; }
+:root[data-look='next'] [data-nx-tool='failed'] > :first-child { animation: nx-settle-fault 360ms var(--nx-out) both; }
+@keyframes nx-settle { 0% { background: color-mix(in oklab, var(--signal) 12%, transparent); } 100% { background: transparent; } }
+@keyframes nx-settle-fault { 0% { background: color-mix(in oklab, var(--fault) 12%, transparent); } 100% { background: transparent; } }
+:root[data-look='next'] .md-streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
+:root[data-look='next'] .md-streaming > :is(ul, ol):last-child > li:last-child::after,
+:root[data-look='next'] .stream-caret::after {
+  border-radius: 1px;
+  animation: nx-caret 1s var(--nx-std) infinite;
+}
+@keyframes nx-caret { 0%, 45% { opacity: 1; } 70%, 100% { opacity: 0.25; } }
+/* the newest turn arrives a touch longer and from further, with its tool rows staggered in after it */
+:root[data-look='next'] .log-unit:last-child [data-nx-tool='live'] { animation-delay: 40ms; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look='next']:not([data-motion='full']) :is([data-nx-tool], [data-nx-tool] > :first-child, .log-unit:last-child),
+  :root[data-look='next']:not([data-motion='full']) :is(.md-streaming > *:last-child, .md-streaming li:last-child, .stream-caret)::after { animation: none !important; }
+}
+:root[data-look='next'][data-motion='reduce'] :is([data-nx-tool], [data-nx-tool] > :first-child, .log-unit:last-child),
+:root[data-look='next'][data-motion='reduce'] :is(.md-streaming > *:last-child, .md-streaming li:last-child, .stream-caret)::after { animation: none !important; }

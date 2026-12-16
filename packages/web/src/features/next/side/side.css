@@ -127,3 +127,11 @@
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full']) :is(.nx-landed, .nx-chevron) { animation: none !important; transition: none !important; }
 }
+
+/* phone: the New folder button and the colour dots get real tap targets */
+.nx-folders[data-phone] .nx-head-btn { width: 44px; height: 44px; }
+@media (pointer: coarse) {
+  .nx-swatch { position: relative; width: 24px; height: 24px; }
+  .nx-swatch::after { content: ''; position: absolute; inset: -10px; }
+  .nx-glyph-pick { width: 32px; height: 32px; }
+}

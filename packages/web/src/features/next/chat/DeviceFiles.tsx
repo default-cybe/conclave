@@ -6,10 +6,11 @@
  * GET /api/devices/:id/file and attached, named "<device>: <name>", so the
  * agent gets its contents wherever it runs.
  */
+import { useEffect, useState } from 'react';
 import type { Device } from '@conclave/core/types';
+import { toast, useHub } from '@/store/store';
 import { api } from '@/lib/api';
-import { toast } from '@/store/store';
-import { cn } from '@/lib/text';
+import { cn, fuzzyFilter } from '@/lib/text';
 import { uploadPicked, type UploadedPick } from '@/features/conversation/ComposerParts';
 
 /** The session's device first, then the others by name. */
@@ -61,4 +62,88 @@ export async function attachFromDevice(device: Device, path: string): Promise<Up
     toast({ title: err instanceof Error ? err.message : `Could not read ${name} from ${device.name}.`, level: 'error' });
     return undefined;
   }
+}
+
+type Entry = { name: string; path: string; type: 'dir' | 'file' };
+
+/**
+ * The @ menu in a Chat (Next only): a chat has no folder, so it starts in the
+ * hub's home ("local", ~) with the device row on top. A folder opens in
+ * place; a file is read and attached, from any device. Off returns nothing.
+ */
+export function useChatAt(on: boolean, text: string, setText: (t: string) => void, onAttach: (up: UploadedPick) => void, shown: () => boolean) {
+  const devices = useHub((s) => s.devices);
+  const [device, setDevice] = useState('local');
+  const [sel, setSel] = useState(0);
+  const [cache, setCache] = useState<Record<string, Entry[]>>({});
+  const m = on ? /(^|\s)@([^\s@]*)$/.exec(text) : null;
+  const query = m?.[2];
+  const slash = query?.lastIndexOf('/') ?? -1;
+  const dir = query === undefined ? undefined : slash >= 0 ? `~/${query.slice(0, slash)}` : '~';
+  const key = `${device}:${dir}`;
+  useEffect(() => {
+    if (dir === undefined || cache[key]) return;
+    let live = true;
+    api()
+      .browse(device, dir)
+      .then((list) => live && setCache((c) => ({ ...c, [key]: list as Entry[] })))
+      .catch(() => live && setCache((c) => ({ ...c, [key]: [] })));
+    return () => {
+      live = false;
+    };
+  }, [dir, key, device, cache]);
+  const needle = query === undefined ? '' : query.slice(slash + 1);
+  const all = [...(cache[key] ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+  const items = (needle ? fuzzyFilter(all, needle, (f) => f.name) : all).slice(0, 10);
+  const open = query !== undefined;
+  useEffect(() => setSel(0), [query, device]);
+  const pick = (f: Entry | undefined) => {
+    if (!f || query === undefined) return;
+    const before = text.slice(0, text.length - query.length);
+    if (f.type === 'dir') return setText(`${before}${slash >= 0 ? query.slice(0, slash + 1) : ''}${f.name}/`);
+    setText(before.replace(/@$/, ''));
+    const d = devices[device];
+    if (d) void attachFromDevice(d, f.path).then((up) => up && shown() && onAttach(up));
+  };
+  const onKey = (e: { key: string; shiftKey: boolean; preventDefault: () => void }): boolean => {
+    if (!open) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items.length) setSel((s) => (s + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
+      return true;
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && items.length) {
+      e.preventDefault();
+      pick(items[sel]);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setText(text.replace(/@[^\s@]*$/, ''));
+      return true;
+    }
+    return false;
+  };
+  const box = open && (
+    <div data-nx-menu="files" role="listbox" aria-label="Files" className="nx-menu absolute inset-x-0 bottom-[calc(100%+6px)] z-30 max-h-[min(360px,52vh)] overflow-y-auto rounded-[10px] border border-rule-2 bg-raise p-1 phone:max-h-[48dvh]">
+      <DeviceRow devices={devices} current="local" value={device} onPick={setDevice} />
+      {!items.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[device]?.online === false ? 'Offline' : cache[key] ? 'Nothing here matches' : 'Reading…'}</p>}
+      {items.map((f, i) => (
+        <div
+          key={f.path}
+          role="option"
+          aria-selected={i === sel}
+          onMouseMove={() => setSel(i)}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            pick(f);
+          }}
+          className={cn('flex min-h-[30px] cursor-default items-center gap-2 rounded-[var(--r-1)] px-2 text-[13px] phone:min-h-11 phone:text-[15px]', i === sel && 'bg-hover')}
+        >
+          <span className="mono min-w-0 truncate text-fg">{f.name}{f.type === 'dir' ? '/' : ''}</span>
+        </div>
+      ))}
+    </div>
+  );
+  return { open, box, onKey };
 }

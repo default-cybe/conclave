@@ -168,7 +168,7 @@
 .nx-speed-row .bar { height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
 .nx-speed-row .bar > i { display: block; height: 100%; background: var(--signal); transform-origin: left; animation: nx-bar 320ms var(--nx-out) both; }
 .nx-speed-row .num { text-align: right; font-variant-numeric: tabular-nums; }
-@media (max-width: 767px) { .nx-speed-row { grid-template-columns: minmax(0, 1fr) 72px 48px; height: 44px; font-size: 15px; } .nx-speed-row .bar { display: none; } }
+@media (max-width: 767px) { .nx-speed-row { grid-template-columns: minmax(0, 1fr) 72px auto; height: 44px; font-size: 15px; } .nx-speed-row .bar { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full']) :is(.nx-tl-bar, .nx-speed-row .bar > i, .nx-pane, .nx-tail li, .nx-table tr td) { animation: none !important; }
@@ -216,3 +216,10 @@
 }
 /* touch: tab and sort hit areas reach 44px; rows already do */
 @media (pointer: coarse) { .nx-tl-tab { min-height: 44px; } .nx-table th button { min-height: 44px; } }
+
+/* phone Dashboard: device and cost as a quiet second line under the run name */
+.nx-table .nx-sub { display: none; }
+@media (max-width: 760px) {
+  .nx-table td:has(> .nx-sub) { height: 52px; line-height: 20px; }
+  .nx-table .nx-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 17px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+}

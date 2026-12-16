@@ -61,9 +61,12 @@ function PurlButton({ chat, quiet, phone }: { chat?: string; quiet: boolean; pho
   const [typing, setTyping] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [blurred, setBlurred] = useState(() => typeof document !== 'undefined' && !document.hasFocus());
-  // a send or another chat ends the reading and typing latches
+  // a send (a new owner message) or another chat ends the reading and typing latches
+  const sent = useRef(facts.turn);
   useEffect(() => {
     setReading(false);
+    if (sent.current === facts.turn) return;
+    sent.current = facts.turn;
     setTyping(false);
   }, [chat, facts.turn]);
   // the first visible reply text latches reading: nobody can tell when it was read

@@ -62,6 +62,7 @@ import { useHubCopy } from './HubCopy';
 import { addToSplit, saveSplit, shownSplit } from './split';
 import { IncognitoMark } from '@/features/conversation/incognito';
 import { Slot, useNext } from '@/lib/next';
+import { useNextChatMenu } from '@/features/next/chat/menuItems';
 import { NextLiveSpeed } from '@/features/next/chat/Speed';
 import '@/features/next/chat/register';
 
@@ -368,6 +369,7 @@ function SessionMenu({ session }: { session: Session }) {
   const arch = useArchiveRepo(session, () => patch({ archived: true }, 'Archived. It is under Show archived.'));
   // Move to hub (copy folder) and Move back to <device>
   const hub = useHubCopy(session, menu);
+  const nx = useNextChatMenu(session.id, ref);
 
   return (
     <>
@@ -420,6 +422,7 @@ function SessionMenu({ session }: { session: Session }) {
             // meetings start from the Meetings page now (MEETING-MODE.md 11.1); this fills in the folder
             ...(meetingsOn && canScheduleHere(session) ? [{ label: 'Schedule a meeting here…', onSelect: () => navigate(scheduleHere(session)) }] : []),
             ...(hub.items.length ? [{ separator: true, label: '' }, ...hub.items] : []),
+            ...nx.items,
             { separator: true, label: '' },
             { label: 'Export Markdown', onSelect: () => downloadExport(session, 'md') },
             { label: 'Export JSON', onSelect: () => downloadExport(session, 'json') },
@@ -431,9 +434,8 @@ function SessionMenu({ session }: { session: Session }) {
             { label: 'Delete', danger: true, onSelect: later(() => setDel(true)) },
           ]}
         />
-        {/* the Next look: Move to folder, Hide pet (registered by the side panel area) */}
-        <Slot name="chat.menu.items" session={session} sessionId={session.id} onDone={() => setMenu(false)} />
       </Popover>
+      {nx.overlay}
       <Popover anchor={ref} open={!!pick} onClose={() => setPick(null)} placement="bottom-end" width={380} label="Second opinion from" sheetTitle="Second opinion from">
         <p className="shrink-0 px-3 pt-2.5 text-[12px] text-fg-3 phone:hidden">Ask for a second opinion on the last reply from</p>
         <ModelList

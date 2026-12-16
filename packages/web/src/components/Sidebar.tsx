@@ -582,6 +582,8 @@ export function DelegatedGroup({ rows, folded, path, phone, onPick, actions }: {
 }
 
 function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow; active: boolean; phone?: boolean; onPick?: () => void; actions: RowActions }) {
+  // the Next look's phone drawer is denser: 44px rows so more chats fit under the folders
+  const next = useNext();
   return (
     <div className="group/row relative" data-delegated-row="">
       <Link
@@ -594,7 +596,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
         aria-current={active ? 'page' : undefined}
         className={cn(
           'relative flex w-full min-w-0 flex-col justify-center rounded-[8px] px-2.5 text-left transition-colors duration-[var(--dur-1)] focus-visible:-outline-offset-2',
-          phone ? 'min-h-14 py-1.5 text-[15px]' : 'min-h-11 py-1 text-[13.5px] group-hover/row:pr-8 group-focus-within/row:pr-8',
+          phone ? (next ? 'min-h-11 py-1 text-[15px]' : 'min-h-14 py-1.5 text-[15px]') : 'min-h-11 py-1 text-[13.5px] group-hover/row:pr-8 group-focus-within/row:pr-8',
           active ? ROW_ON : ROW_IDLE,
         )}
       >

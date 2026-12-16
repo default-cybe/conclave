@@ -621,8 +621,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const permission = (className: string) => (session.mode !== 'chat' || session.permissionMode === 'bypass') && <PermissionPicker look="text" value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} className={className} />;
   const right = !mineRow && (
     <>
-      {/* the Next look: limits sit in the chat header (features/next/chat/Limits.tsx) */}
-      {!next && <PlanChips session={session} />}
+      {/* the Next look: limits sit in the chat header (features/next/chat/Limits.tsx); a phone has no such header */}
+      {(!next || mobile) && <PlanChips session={session} />}
       {next ? (
         <ModelChip session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
       ) : (
@@ -793,15 +793,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             placeholder={placeholder}
             className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none phone:text-[16px]"
           />
-        <div ref={bar} className={cn('flex items-center gap-1 px-2 pb-2', next && 'min-w-0 pb-1.5')}>
+        <div ref={bar} className="flex items-center gap-1 px-2 pb-2">
           <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
-          {/* the Next look: Classic's row under the box moves into its toolbar (r5 DESIGN.md §6) */}
-          {next && !mineRow && (
-            <div className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden [&>*]:shrink-0">
-              {right}
-              {left}
-            </div>
-          )}
           {sharedChat && (
             <Tooltip content="Send without starting your AI turn">
               <button type="button" aria-pressed={justTalk} onClick={() => setJustTalk((v) => !v)} className={cn('h-[24px] rounded-[6px] px-1.5 text-[12px] font-medium transition-colors duration-[var(--dur-1)] hov:bg-side-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
@@ -826,7 +819,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
 
       {sharedRow}
 
-      {(!next || mineRow) && <QuietRow left={mineRow ? undefined : left} right={right} />}
+      {/* one placement for Chat and Code, Classic and Next: the row under the box */}
+      <QuietRow left={mineRow ? undefined : left} right={right} />
     </div>
   );
 }

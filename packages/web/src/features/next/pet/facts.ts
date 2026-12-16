@@ -37,7 +37,8 @@ export function usePurlFacts(chat: string | undefined): Facts {
     // the current turn: back to the last message the owner sent
     for (let i = list.length - 1; i >= 0 && !user; i--) {
       const m = list[i];
-      if (m.role === 'user' && m.kind !== 'aside') user = m.id;
+      // tool results ride in user messages: only words the owner sent start a turn
+      if (m.role === 'user' && m.kind !== 'aside' && !m.content.every((b) => b.type === 'tool_result')) user = m.id;
       if (m.role !== 'assistant') continue;
       if (s.streaming[m.id] && m.content.some((b) => b.type === 'text' && b.text.trim())) streaming = true;
       if (m.content.some((b) => b.type === 'tool_use' && s.tools[b.id]?.status === 'running')) tool = true;

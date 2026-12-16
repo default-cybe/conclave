@@ -486,7 +486,8 @@ function MainRow({ Icon, label, to, onClick, active, children }: { Icon: Compone
       {children}
     </>
   );
-  const cls = cn(ROW, 'min-h-12', active && 'bg-side-active');
+  const next = useNext();
+  const cls = cn(ROW, next ? 'min-h-11' : 'min-h-12', active && 'bg-side-active');
   if (to)
     return (
       <Link href={to} aria-current={active ? 'page' : undefined} className={cls}>
