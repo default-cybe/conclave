@@ -21,7 +21,7 @@
       for (var i = 0; i < c.token.length; i++) h = ((h << 5) + h + c.token.charCodeAt(i)) >>> 0;
       if (n.grant === c.baseUrl + '|' + h.toString(36)) {
         root.dataset.look = 'next';
-        root.dataset.nextTheme = n.theme || 'orbit';
+        root.dataset.nextTheme = n.theme || 'dusk'; // core NEXT_DEFAULTS.theme
         if (n.adaptive) root.dataset.nextAdaptive = '';
       }
     }

@@ -46,4 +46,8 @@ describe('theme.js and the Next grant', () => {
     expect(d.nextTheme).toBe('lichen');
     expect(d.nextAdaptive).toBe('');
   });
+
+  test('no palette saved: Dusk, the default', () => {
+    expect(paint({ 'conclave.connection': conn, 'conclave.next': { grant, look: 'next' } }).nextTheme).toBe('dusk');
+  });
 });
