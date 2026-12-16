@@ -97,7 +97,7 @@ private suspend fun saveNext(hub: HubRepository, p: NextPrefs): String? {
     }
 }
 
-/** The five palettes as swatches: the page with the accent as a dot. */
+/** The palettes as swatches, Purple Magenta and Classic Black first: the page with the accent as a dot. */
 @Composable
 private fun PaletteRow(chosen: String, onPick: (String) -> Unit) {
     val c = Conclave.colors

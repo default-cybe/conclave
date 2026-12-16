@@ -1,6 +1,10 @@
 package dev.conclave.client
 
+import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.NextLook
+import dev.conclave.client.model.AccountDto
+import dev.conclave.client.model.LimitWindow
+import java.time.ZoneId
 import dev.conclave.client.model.ChatFolder
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Me
@@ -107,6 +111,29 @@ class NextLookTest {
         server.enqueue(MockResponse(body = """[]"""))
         client().orderChatFolders(listOf("b", "a"))
         assertEquals("""{"ids":["b","a"]}""", server.takeRequest().body?.utf8())
+    }
+
+    @Test
+    fun theUsageLineNamesTheTightestFamilyAndNeverCallsUnknownZero() {
+        fun fam(name: String, id: String, vararg w: LimitWindow) = Limits.Family(name.lowercase(), name, listOf(Limits.FamilyAccount(AccountDto(id = id, vendorName = name, windows = w.toList()), "m", Limits.Role.MAIN)))
+        val zone = ZoneId.of("UTC")
+        val now = 1_000_000_000_000L
+        val claude = fam("Claude", "a", LimitWindow("5h", usedPercent = 82.0, resetsAt = now + 3_600_000))
+        val gpt = fam("ChatGPT", "b", LimitWindow("5h", usedPercent = 82.0, resetsAt = now + 60_000))
+        val glm = fam("GLM", "c")
+        // a tie at 82% goes to the earlier reset; the others count as +N
+        val u = NextLook.usage(listOf(claude, gpt, glm), emptyList())!!
+        assertEquals(NextLook.Usage("ChatGPT", 18, now + 60_000, 2), u)
+        assertTrue(NextLook.usageWords(u, now, zone).startsWith("ChatGPT 18% left · resets "))
+        // nothing known: unknown, not 0% and not hidden
+        val none = NextLook.usage(listOf(glm), emptyList())!!
+        assertNull(none.left)
+        assertEquals("GLM usage unknown", NextLook.usageWords(none, now, zone))
+        assertEquals("Claude limit reached", NextLook.usageWords(NextLook.Usage("Claude", 0, now - 1, 0), now, zone))
+        assertNull(NextLook.usage(emptyList(), emptyList()))
+        // the two new palettes lead, and an unknown one still falls back to Orbit
+        assertEquals(listOf("magenta", "black"), NextLook.PALETTES.take(2).map { it.first })
+        assertEquals("orbit", NextLook.palette("neon"))
     }
 
     @Test
