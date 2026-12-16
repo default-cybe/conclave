@@ -1,6 +1,7 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.ChatFolder
+import dev.conclave.client.model.LimitState
 import dev.conclave.client.model.Me
 import dev.conclave.client.model.NextPrefs
 import dev.conclave.client.model.Session
@@ -12,8 +13,11 @@ import dev.conclave.client.model.Session
  * nothing new, so nothing here shows unless [allowed].
  */
 object NextLook {
-    /** The palettes, in the web's order (core NEXT_PALETTES); Classic is look "classic", not a palette. */
-    val PALETTES = listOf("orbit" to "Orbit", "bindery" to "Bindery", "cyanotype" to "Cyanotype", "persimmon" to "Persimmon", "lichen" to "Lichen")
+    /** The palettes, in the web's order (core NEXT_PALETTES); Classic is look "classic", not a palette. The owner's two favourites come first. */
+    val PALETTES = listOf(
+        "magenta" to "Purple Magenta", "black" to "Classic Black", "dusk" to "Dusk",
+        "orbit" to "Orbit", "bindery" to "Bindery", "cyanotype" to "Cyanotype", "persimmon" to "Persimmon", "lichen" to "Lichen",
+    )
 
     const val LOOK_HELP = "The new side panel, chat folders, palettes and the model chip. Off is Classic."
     const val GO_WORDS = "A new side panel with folders for chats from any project, themes, and quicker motion. Your chats and drafts stay where they are."
@@ -50,6 +54,30 @@ object NextLook {
         val j = value.lastIndexOf('|', i - 1)
         if (i < 0 || j < 0 || value.substring(0, j) != hub) return null
         return Shown(palette(value.substring(j + 1, i)), value.substring(i + 1) == "1")
+    }
+
+    // ---- usage under the composer (web features/next/chat/Limits.tsx) ----
+
+    /** The one usage line: the tightest family, its % left (null: unknown, never 0), when it resets, and how many other families the sheet lists. */
+    data class Usage(val name: String, val left: Int?, val resetsAt: Long?, val more: Int)
+
+    /** The fullest known window across [families]; ties go to the earlier reset. Null with no family at all. */
+    fun usage(families: List<Limits.Family>, limits: List<LimitState>): Usage? {
+        if (families.isEmpty()) return null
+        val t = families.mapNotNull { f -> Limits.familyTightest(f, limits)?.let { f to it } }
+            .minWithOrNull(compareByDescending<Pair<Limits.Family, Limits.Tightest>> { it.second.used }.thenBy { it.second.window.resetsAt ?: Long.MAX_VALUE })
+        val more = families.size - 1
+        return if (t == null) Usage(families.first().name, null, null, more) else Usage(t.first.name, 100 - t.second.used, t.second.window.resetsAt, more)
+    }
+
+    /** "Anthropic 18% left · resets 16:30", "Anthropic limit reached · resets 16:30" or "Anthropic usage unknown". */
+    fun usageWords(u: Usage, now: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val resets = u.resetsAt?.takeIf { it > now }?.let { " · resets " + Limits.resetWords(it, now, zone) }.orEmpty()
+        return when (u.left) {
+            null -> "${u.name} usage unknown"
+            0 -> "${u.name} limit reached$resets"
+            else -> "${u.name} ${u.left}% left$resets"
+        }
     }
 
     // ---- chat folders (web features/next/side/folders.ts) ----------------

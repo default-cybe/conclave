@@ -170,6 +170,13 @@ val LocalConclaveColors = staticCompositionLocalOf { DarkTokens }
 // ---------------------------------------------------------------------------
 
 private val NEXT_HEX: Map<String, Pair<LongArray, LongArray>> = mapOf(
+    "magenta" to (longArrayOf(0xFDF9FD, 0xF3E6F3, 0xFFFFFF, 0xF6E3F4, 0xE2CFE0, 0x2A1730, 0x6A5070, 0x9A1F8C, 0x9A1F8C, 0x6B3FB8, 0x5B3FC4, 0xA3324A, 0xC02A7A) to
+        longArrayOf(0x1A1220, 0x120C17, 0x24192C, 0x33203D, 0x3E2C48, 0xF7EEF8, 0xCDB6D3, 0xF08BE0, 0xF08BE0, 0xC3A6FF, 0xB4A8FF, 0xFFB3A8, 0xFF9ACB)),
+    // Classic Black: light is Classic's own light tokens (empty here), dark is Classic's near-black in oklch, converted
+    "black" to (longArrayOf() to
+        longArrayOf(0x0E0E10, 0x09090C, 0x151518, 0x1E1E21, 0x242428, 0xECECEF, 0xA4A4AB, 0xC6A2F7, 0xC6A2F7, 0x77DEBC, 0xB5BAFF, 0xFFC47D, 0xF4ACE2)),
+    "dusk" to (longArrayOf(0xFFFDFD, 0xF1D8D3, 0xFFFFFF, 0xF9ECEA, 0xECDFE0, 0x1B2A35, 0x575D69, 0x24588A, 0x24588A, 0x17694C, 0x24588A, 0xAD2740, 0x8F4406) to
+        longArrayOf(0x1B2340, 0x131930, 0x232C4C, 0x283255, 0x323C60, 0xF2EFF3, 0xB0B7D0, 0x9FC6F2, 0x9FC6F2, 0x8BDAB4, 0x9FC6F2, 0xFF9EA8, 0xFFC77F)),
     "orbit" to (longArrayOf(0xFCFAFB, 0xEBE2E7, 0xFFFFFF, 0xF8F2F6, 0xD9CFD5, 0x27212B, 0x625661, 0x813E60, 0x813E60, 0x126354, 0x344E9F, 0x913C22, 0x713B89) to
         longArrayOf(0x192236, 0x101829, 0x232F46, 0x293C57, 0x38475E, 0xF1F4FC, 0xBCCBE0, 0xA6CAFF, 0xA6CAFF, 0x77DEBC, 0xB5BAFF, 0xFFC47D, 0xF4ACE2)),
     "bindery" to (longArrayOf(0xFFFCF3, 0xF0EBDD, 0xFFFFFB, 0xE1EADF, 0xDAD5C6, 0x24271F, 0x575B50, 0x205C46, 0x205C46, 0x66501B, 0x2E5281, 0x903C26, 0x7F3E60) to
@@ -190,6 +197,7 @@ private fun mix(a: Color, b: Color, t: Float) = androidx.compose.ui.graphics.ler
 /** A palette's swatch colours (page, base) for Settings. */
 fun nextSwatch(palette: String, dark: Boolean): Pair<Color, Color> {
     val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first } ?: return Color.Gray to Color.DarkGray
+    if (v.isEmpty()) return LightTokens.bg to LightTokens.signal
     return hex(v[0]) to hex(v[7])
 }
 
@@ -200,7 +208,7 @@ fun nextSwatch(palette: String, dark: Boolean): Pair<Color, Color> {
  */
 fun nextTokens(palette: String, dark: Boolean, adaptive: Boolean = false, mode: String = "chat"): ConclaveColors {
     val base = if (dark) DarkTokens else LightTokens
-    val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first } ?: return base
+    val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first }?.takeIf { it.isNotEmpty() } ?: return base
     val page = hex(v[0]); val lift = hex(v[2]); val rule = hex(v[4]); val ink = hex(v[5]); val dim = hex(v[6])
     val accent = if (adaptive) hex(v[8 + listOf("chat", "assistant", "code", "security", "canvas").indexOf(mode).coerceAtLeast(0)]) else hex(v[7])
     val ok = if (dark) Color(0xFF8DE4B4) else Color(0xFF175A3F)
