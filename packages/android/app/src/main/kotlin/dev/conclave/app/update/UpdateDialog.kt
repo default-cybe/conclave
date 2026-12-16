@@ -45,6 +45,7 @@ fun StartupUpdate() {
     val container = LocalAppContainer.current
     val state by container.updates.state.collectAsStateWithLifecycle()
     val settings by container.settings.state.collectAsStateWithLifecycle()
+    val autoCommitted by container.updates.autoCommitted.collectAsStateWithLifecycle()
     // closed once since the app started: not again until the next start
     var shown by rememberSaveable { mutableStateOf(false) }
     var dontShow by rememberSaveable { mutableStateOf(false) }
@@ -55,7 +56,7 @@ fun StartupUpdate() {
     val version = u.waiting ?: return
     if (!UpdatePrompt.showDialog(version, s.updateSkipped, s.updateAtStartup, shown)) return
     // it installs by itself when the app is out of sight (AppUpdater.installIfSilent)
-    if (remember(version, s.updateSkipped) { container.updates.installsBySelf(version, s.updateSkipped) }) return
+    if (remember(version, s.updateSkipped, autoCommitted) { container.updates.installsBySelf(version, s.updateSkipped) }) return
     val c = Conclave.colors
     val notes = (u as? UpdateState.Available)?.notes.orEmpty()
     val whatsNew = remember(notes) { UpdatePrompt.whatsNew(notes) }

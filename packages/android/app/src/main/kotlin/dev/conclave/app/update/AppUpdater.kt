@@ -109,6 +109,9 @@ class AppUpdater(
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     private val _state = MutableStateFlow(stateOf(saved()))
     val state: StateFlow<UpdateState> = _state.asStateFlow()
+    private val _autoCommitted = MutableStateFlow(prefs.getString(AUTO_COMMITTED, null))
+    /** The version an install by itself was started for: screens key on it, so their text follows a no on Android's screen. */
+    val autoCommitted: StateFlow<String?> = _autoCommitted.asStateFlow()
 
     private var job: Job? = null
     private var away: Job? = null
@@ -309,15 +312,24 @@ class AppUpdater(
                 self.cancel()
                 val r = _state.value as? UpdateState.Ready ?: return@collectLatest
                 if (prefs.getString(AUTO_COMMITTED, null) == r.version) return@collectLatest
-                prefs.edit().putString(AUTO_COMMITTED, r.version).apply()
+                setAutoCommitted(r.version)
                 // coming back during the write does not cut the session short
-                withContext(NonCancellable + Dispatchers.IO) { commit(file) }
+                withContext(NonCancellable + Dispatchers.IO) { commit(file, away = true) }
             }
         }
     }
 
-    /** The checked APK to Android in an install session; onInstallStatus gets the answer. */
-    private fun commit(file: File) {
+    private fun setAutoCommitted(version: String?) {
+        prefs.edit().apply { if (version == null) remove(AUTO_COMMITTED) else putString(AUTO_COMMITTED, version) }.apply()
+        _autoCommitted.value = version
+    }
+
+    /**
+     * The checked APK to Android in an install session; onInstallStatus gets
+     * the answer. [away]: installing by itself, so the app coming back during
+     * the write drops this session and waits for the next time it is away.
+     */
+    private fun commit(file: File, away: Boolean = false) {
         val installer = context.packageManager.packageInstaller
         // one waiting for a tap that never came: this one takes its place
         abandonSession(prefs.getInt(SESSION_ID, -1))
@@ -338,6 +350,13 @@ class AppUpdater(
                 // the bytes Android gets are the ones checked after the download
                 val hex = sha.digest().joinToString("") { "%02x".format(it) }
                 if (!hex.equals(prefs.getString(READY_SHA, null), ignoreCase = true)) throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                // back in front while the APK was written: the update would restart the app under the person
+                if (away && visible.value) {
+                    abandonSession(id)
+                    setAutoCommitted(null)
+                    installWhenAway(file)
+                    return
+                }
                 // mutable: Android adds the status to it
                 val status = PendingIntent.getBroadcast(context, id, Intent(context, InstallReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                 session.commit(status.intentSender)
