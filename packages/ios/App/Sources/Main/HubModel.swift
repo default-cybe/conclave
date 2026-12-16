@@ -170,19 +170,20 @@ final class HubModel {
     /// The person, the hub's ui.name and version, for the account row and its menu.
     func loadAccount() async {
         await readAccount()
-        // outside readAccount's async lets: another await in that scope made the runtime abort in
-        // swift_task_dealloc when they finished (Xcode 16.4, iPad simulator, PR #578)
         if let me, Me.nextAllowed(me) { await loadFolders() } else { folders = [] }
     }
 
     private func readAccount() async {
-        async let m = try? client.me()
+        // /api/me in its own Task, not an async let: once Me carried the Next prefs, finishing these
+        // async lets aborted in swift_task_dealloc at launch (Xcode 16.4, iPad simulator, PR #578)
+        let m = Task { try? await client.me() }
         async let u = try? client.uiName()
         async let i = try? client.info()
         async let a = try? client.agents()
         async let d = try? client.devices()
         async let p = try? client.projects()
-        let (me, ui, info, agents, devices, projects) = await (m, u, i, a, d, p)
+        let (ui, info, agents, devices, projects) = await (u, i, a, d, p)
+        let me = await m.value
         if let projects { self.projects = projects }
         if let agents { self.agents = agents }
         if let devices { self.devices = devices }
