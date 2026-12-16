@@ -49,6 +49,25 @@ export const CSP = [
   "form-action 'self'",
 ].join('; ');
 
+/**
+ * web/public/sandbox.html runs a generated page with its scripts on (the Next
+ * look's artifact panel). Its own policy, not the app's: an opaque origin
+ * (sandbox), inline scripts, no network, no child frame loads but srcdoc, and
+ * framed only by the app.
+ */
+export const SANDBOX_CSP = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  'media-src data: blob:',
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join('; ');
+
 /** Headers on every response. CSP only matters for documents but is harmless elsewhere. */
 export const SECURITY_HEADERS: Record<string, string> = {
   'x-content-type-options': 'nosniff',
@@ -148,7 +167,10 @@ function headersFor(path: string, size?: number): Headers {
   if (NO_CACHE.has(path) || name === 'index.html') h.set('cache-control', 'no-cache');
   else if (path.startsWith('/assets/') || HASHED.test(name)) h.set('cache-control', 'public, max-age=31536000, immutable');
   else h.set('cache-control', 'public, max-age=3600');
-  if (extname(path) === '.html') h.set('content-security-policy', CSP);
+  if (path === '/sandbox.html') {
+    h.set('content-security-policy', SANDBOX_CSP);
+    h.set('x-frame-options', 'SAMEORIGIN');
+  } else if (extname(path) === '.html') h.set('content-security-policy', CSP);
   if (size !== undefined) h.set('content-length', String(size));
   return h;
 }

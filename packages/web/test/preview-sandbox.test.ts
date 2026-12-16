@@ -35,6 +35,25 @@ describe('artifact sandbox', () => {
 
   test('a meta refresh cannot navigate the frame away', () => {
     expect(previewDocument({ lang: 'html', code: '<meta http-equiv="refresh" content="0;url=https://evil.test">' }, false)).not.toMatch(/refresh/i);
+    for (const v of ['"&#114;efresh"', '&#x52;EFRESH', "'re&#102;resh'"]) expect(previewDocument({ lang: 'html', code: `<meta http-equiv=${v} content="0;url=https://evil.test">` }, true)).not.toContain('evil.test');
+    expect(previewDocument({ lang: 'html', code: '<meta http-equiv="content-type" content="text/html">' }, false)).toContain('content-type');
+  });
+
+  test('scripts on load the page in sandbox.html, which the hub serves with its own policy', async () => {
+    const v = src('features/next/panel/ArtifactView.tsx');
+    expect(v).toMatch(/scripts \? \(\s*<ScriptFrame/);
+    expect(v).toContain('src={SANDBOX_HOST}');
+    const host = readFileSync(new URL('../public/sandbox.html', import.meta.url), 'utf8');
+    expect(host).toContain("e.source !== parent");
+    expect(host).toContain("setAttribute('sandbox', 'allow-scripts')");
+    const { SANDBOX_CSP, serveStatic } = await import('../../server/src/static');
+    expect(SANDBOX_CSP).toMatch(/^sandbox allow-scripts;/);
+    expect(SANDBOX_CSP).toContain("default-src 'none'");
+    expect(SANDBOX_CSP).toContain("frame-ancestors 'self'");
+    expect(SANDBOX_CSP).not.toMatch(/same-origin|connect-src|https?:/);
+    const res = await serveStatic(new URL('../public', import.meta.url).pathname.replace(/\/$/, ''), '/sandbox.html', 'GET');
+    expect(res?.headers.get('content-security-policy')).toBe(SANDBOX_CSP);
+    expect(res?.headers.get('x-frame-options')).toBe('SAMEORIGIN');
   });
 
   test('the new window holds the page escaped in a sandboxed srcdoc, with no script of its own', () => {

@@ -6,7 +6,7 @@
  * or Source, Reload, Open in new window, and a menu with Allow scripts,
  * Copy and Download. Scripts are off each time an artifact opens.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, FileCode2, FileText, MoreHorizontal, PenTool, RotateCw, X } from 'lucide-react';
 import { useCopy } from '@/lib/hooks';
 import { cn } from '@/lib/text';
@@ -18,7 +18,7 @@ import { IconButton } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Field';
 import { Menu } from '@/components/ui/Overlay';
 import type { PreviewDoc } from '@/features/conversation/state';
-import { openInWindow, previewDocument, RENDER_MAX, sandboxFor } from './render';
+import { openInWindow, previewDocument, RENDER_MAX, SANDBOX_HOST, sandboxFor } from './render';
 import './panel.css';
 
 const WORD = { html: 'HTML', svg: 'SVG', markdown: 'Markdown' } as const;
@@ -36,6 +36,25 @@ export function artifactTitle(doc: Pick<PreviewDoc, 'name' | 'lang' | 'code'>): 
 export function ArtifactIcon({ lang, className }: { lang: PreviewDoc['lang']; className?: string }) {
   const I = lang === 'svg' ? PenTool : lang === 'markdown' ? FileText : FileCode2;
   return <I aria-hidden strokeWidth={1.75} className={className} />;
+}
+
+/**
+ * A page with scripts on: public/sandbox.html (its own CSP from the hub) says
+ * ready, then gets the document. A srcdoc frame would inherit the app's CSP
+ * and refuse every inline script.
+ */
+function ScriptFrame({ doc, title }: { doc: string; title: string }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const w = ref.current?.contentWindow;
+      if (!w || e.source !== w || (e.data as { conclaveSandbox?: string })?.conclaveSandbox !== 'ready') return;
+      w.postMessage({ conclaveDoc: doc }, '*');
+    };
+    addEventListener('message', on);
+    return () => removeEventListener('message', on);
+  }, [doc]);
+  return <iframe ref={ref} title={title} sandbox={sandboxFor(true)} src={SANDBOX_HOST} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />;
 }
 
 export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc; onClose: () => void; phone?: boolean }) {
@@ -113,7 +132,9 @@ export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc;
       {scripts && <p className="nx-art-note">Scripts run in a sandbox with no network and no access to Conclave.</p>}
       {(big || empty) && <p className="nx-art-note">{big ? 'Too large to preview. The source is below.' : 'Nothing to preview.'}</p>}
       <div className={cn('nx-art-body', view === 'preview' && framed && 'is-frame')}>
-        {view === 'preview' && framed ? (
+        {view === 'preview' && framed && scripts ? (
+          <ScriptFrame key={`${doc.key}:${reload}`} doc={srcdoc} title={`${title}, preview`} />
+        ) : view === 'preview' && framed ? (
           <iframe key={`${doc.key}:${scripts ? 's' : 'n'}:${reload}`} title={`${title}, preview`} sandbox={sandboxFor(scripts)} srcDoc={srcdoc} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />
         ) : view === 'preview' ? (
           <div className="nx-art-md">

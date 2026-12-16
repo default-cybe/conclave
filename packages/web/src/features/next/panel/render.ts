@@ -2,10 +2,12 @@
  * The artifact renderer's pure parts (r7 DESIGN.md 4.3): which files and
  * blocks render, the CSP-first document a sandboxed frame shows, and the
  * page "Open in new window" opens. Generated pages never run as the hub:
- * the frame is `sandbox` without allow-same-origin and loads by srcdoc, so
- * its origin is opaque (no cookies, no storage, no hub token), and the CSP
- * blocks the network. Scripts run only when the owner turns them on, and
- * then only inside that sandbox. test/preview-sandbox.test.ts reads these.
+ * the frame is `sandbox` without allow-same-origin, so its origin is opaque
+ * (no cookies, no storage, no hub token), and the CSP blocks the network.
+ * Scripts run only when the owner turns them on, and then only inside that
+ * sandbox: a srcdoc frame inherits the app's CSP (script-src 'self'), so a
+ * scripted page loads in public/sandbox.html, which the hub serves with a
+ * policy of its own (server/src/static.ts SANDBOX_CSP). test/preview-sandbox.test.ts reads these.
  */
 
 export type ArtifactLang = 'html' | 'svg' | 'markdown';
@@ -34,7 +36,12 @@ export function artifactLang(name: string, mediaType = ''): ArtifactLang | undef
 export const MD_PREVIEW_LINES = 12;
 export const isMarkdownLang = (lang: string | undefined) => lang === 'md' || lang === 'markdown';
 
-const REFRESH = /<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh[^>]*>/gi;
+// the attribute value may be quoted, entity-encoded (&#114;efresh) or both; any meta naming refresh goes
+const REFRESH = /<meta\b[^>]*http-equiv[^>]*>/gi;
+const isRefresh = (tag: string) => /refresh/i.test(tag.replace(/&#(x?)([0-9a-f]+);?/gi, (_, x: string, n: string) => String.fromCharCode(parseInt(n, x ? 16 : 10))));
+
+/** The page that runs a scripted preview (public/sandbox.html). */
+export const SANDBOX_HOST = `${import.meta.env?.BASE_URL ?? '/'}sandbox.html`;
 
 /**
  * The document the frame shows. The CSP meta is the first thing after the
@@ -45,7 +52,7 @@ export function previewDocument(doc: { lang: ArtifactLang; code: string }, scrip
   const csp = scripts ? `${CSP}; script-src 'unsafe-inline'` : CSP;
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}"><meta charset="utf-8"><meta name="referrer" content="no-referrer">`;
   // CSP does not stop a frame navigating itself: a meta refresh would load a remote page with no click
-  const body = doc.code.replace(REFRESH, '');
+  const body = doc.code.replace(REFRESH, (tag) => (isRefresh(tag) ? '' : tag));
   if (doc.lang === 'svg')
     return `<!doctype html><html><head>${meta}<style>html,body{margin:0;height:100%;background:#fff}body{display:grid;place-items:center;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%;height:auto}</style></head><body>${body}</body></html>`;
   const code = body.replace(/^\uFEFF/, '').trim();
@@ -70,8 +77,15 @@ export function windowDocument(doc: { lang: ArtifactLang; code: string; name?: s
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${title}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{border:0;width:100%;height:100%;display:block}</style><iframe sandbox="${sandboxFor(scripts)}" referrerpolicy="no-referrer" title="${title}" srcdoc="${attr(previewDocument(doc, scripts))}"></iframe>`;
 }
 
+/** Past this a scripted page does not fit a URL fragment; it opens with scripts off. */
+const HASH_MAX = 1_500_000;
+
 /** Open the page in a window of its own, with no opener. */
 export function openInWindow(doc: { lang: ArtifactLang; code: string; name?: string }, scripts: boolean) {
+  const hash = scripts ? encodeURIComponent(previewDocument(doc, true)) : '';
+  // srcdoc and blob: documents inherit the app's CSP, which refuses inline scripts
+  if (scripts && hash.length <= HASH_MAX) return void window.open(`${SANDBOX_HOST}#${hash}`, '_blank', 'noopener,noreferrer');
+  scripts = false;
   const url = URL.createObjectURL(new Blob([windowDocument(doc, scripts)], { type: 'text/html' }));
   window.open(url, '_blank', 'noopener,noreferrer');
   // the new window has read it by then
