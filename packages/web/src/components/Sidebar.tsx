@@ -27,6 +27,8 @@
  * (Cmd \), it is a strip of icons. The phone's drawer reuses the list
  * (SideSessions) and the account row.
  */
+import { NextFolders } from '@/features/next/side/FoldersBlock';
+import { NextPet } from '@/features/next/pet/NextPet';
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, SquarePen, Sun, Target } from 'lucide-react';
@@ -149,10 +151,12 @@ function Expanded() {
       </nav>
       {/* the list fades out over its last 20px above the account row, instead of a rule */}
       <div className="mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
+        <NextFolders />
         <SideSessions mode={mode} />
       </div>
       <div className="shrink-0 px-2 pt-1 pb-2 pb-safe">
         <AccountRow />
+        <NextPet />
       </div>
     </aside>
   );

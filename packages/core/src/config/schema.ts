@@ -844,6 +844,8 @@ export interface ConclaveConfig {
     onboardingSteps?: string[];
     /** The owner's first name. The Chat page greets them with it. */
     name?: string;
+    /** The owner's Next look (web): set by hand on one hub, never by the apps. */
+    next?: boolean;
   };
 }
 

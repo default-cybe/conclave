@@ -142,6 +142,56 @@ export interface MePreferences {
    * off); the hub fills in meetings then.
    */
   modes?: Partial<ModesPreference>;
+  /** The owner's Next look prefs (web), only on a hub with ui.next; missing for everyone else. */
+  next?: NextPrefs;
+}
+
+/** Next look palettes; Classic is look 'classic', not a palette. */
+export const NEXT_PALETTES = ['orbit', 'bindery', 'cyanotype', 'persimmon', 'lichen'] as const;
+export type NextPalette = (typeof NEXT_PALETTES)[number];
+export type NextPet = 'on' | 'quiet' | 'off';
+export const NEXT_PET_HIDDEN_MAX = 200;
+
+export interface NextPrefs {
+  look: 'classic' | 'next';
+  theme: NextPalette;
+  /** The accent follows the mode (Chat, Assistant, Code, Security, Studio). */
+  adaptive: boolean;
+  pet: NextPet;
+  /** Chats the pet stays hidden in, at most NEXT_PET_HIDDEN_MAX ids. */
+  petHidden: string[];
+}
+
+export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'orbit', adaptive: false, pet: 'on', petHidden: [] };
+
+/** Merge a PATCH into saved prefs; throws a message on a bad field. */
+export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown): NextPrefs {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('next must be an object');
+  const p = v as Record<string, unknown>;
+  const out: NextPrefs = { ...NEXT_DEFAULTS, ...saved };
+  for (const k of Object.keys(p)) if (!(k in NEXT_DEFAULTS)) throw new Error(`next.${k} is not a setting`);
+  if (p.look !== undefined) {
+    if (p.look !== 'classic' && p.look !== 'next') throw new Error('next.look must be classic or next');
+    out.look = p.look;
+  }
+  if (p.theme !== undefined) {
+    if (!NEXT_PALETTES.includes(p.theme as NextPalette)) throw new Error(`next.theme must be one of ${NEXT_PALETTES.join(', ')}`);
+    out.theme = p.theme as NextPalette;
+  }
+  if (p.adaptive !== undefined) {
+    if (typeof p.adaptive !== 'boolean') throw new Error('next.adaptive must be true or false');
+    out.adaptive = p.adaptive;
+  }
+  if (p.pet !== undefined) {
+    if (p.pet !== 'on' && p.pet !== 'quiet' && p.pet !== 'off') throw new Error('next.pet must be on, quiet or off');
+    out.pet = p.pet;
+  }
+  if (p.petHidden !== undefined) {
+    const ids = p.petHidden;
+    if (!Array.isArray(ids) || ids.length > NEXT_PET_HIDDEN_MAX || ids.some((x) => typeof x !== 'string' || !x || x.length > 100)) throw new Error(`next.petHidden must be at most ${NEXT_PET_HIDDEN_MAX} chat ids`);
+    out.petHidden = [...new Set(ids as string[])];
+  }
+  return out;
 }
 
 export interface AccountUsage {
@@ -164,6 +214,8 @@ export interface MeDto extends AccountRef {
   allow?: string[];
   /** A member's files on the hub: what they take and the owner's cap, in bytes. Missing for the owner. */
   disk?: { usedBytes: number; limitBytes: number };
+  /** The Next look is open to this person (the owner, on a hub with ui.next). Missing otherwise. */
+  next?: true;
 }
 
 /** A member's own memory switches (Settings > Defaults, Memory); a key left out follows the hub's memory.*. */
@@ -177,6 +229,8 @@ export interface MemberMemory {
 
 /** PATCH /api/me. null clears a default or the display name. */
 export interface MePatch {
+  /** The owner's Next look prefs, merged into the saved ones; only on a hub with ui.next. */
+  next?: Partial<NextPrefs>;
   /** The sign-in name. */
   name?: string;
   /** 1 to 60 characters, spaces and common punctuation allowed. */

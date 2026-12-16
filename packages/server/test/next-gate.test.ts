@@ -1,0 +1,50 @@
+/**
+ * The Next look gate (scope.ts nextOn): only the owner on a hub with ui.next
+ * gets /api/me next and preferences.next; a member never sees ui.next in
+ * /api/config, and nobody else may save preferences.next.
+ */
+import { afterAll, expect, test } from 'bun:test';
+import { startHub, type TestHub } from './helpers';
+
+const PW = 'a long enough password';
+const hubs: TestHub[] = [];
+afterAll(async () => {
+  for (const h of hubs) await h.stop();
+});
+
+async function memberToken(hub: TestHub): Promise<string> {
+  await hub.api('/api/auth/password', { method: 'PUT', json: { password: PW } });
+  expect((await hub.api('/api/people', { method: 'POST', json: { name: 'bob', password: PW } })).status).toBe(200);
+  return ((await (await hub.api('/api/login', { method: 'POST', token: null, json: { account: 'bob', password: PW, name: 'phone' } })).json()) as { token: string }).token;
+}
+
+test('an owner without ui.next: no next in /api/me, preferences.next refused', async () => {
+  const hub = startHub();
+  hubs.push(hub);
+  const me = await (await hub.api('/api/me')).json();
+  expect(me.next).toBeUndefined();
+  expect(me.preferences.next).toBeUndefined();
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { look: 'next' } } })).status).toBe(400);
+});
+
+test('the owner with ui.next reads and saves Next prefs; a member sees none of it', async () => {
+  const hub = startHub({}, { ui: { theme: 'system', next: true } });
+  hubs.push(hub);
+  let me = await (await hub.api('/api/me')).json();
+  expect(me.next).toBe(true);
+  expect(me.preferences.next).toEqual({ look: 'classic', theme: 'orbit', adaptive: false, pet: 'on', petHidden: [] });
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { look: 'next', theme: 'lichen', adaptive: true } } })).status).toBe(200);
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { theme: 'neon' } } })).status).toBe(400);
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { extra: 1 } } })).status).toBe(400);
+  me = await (await hub.api('/api/me')).json();
+  expect(me.preferences.next).toMatchObject({ look: 'next', theme: 'lichen', adaptive: true });
+
+  const bob = await memberToken(hub);
+  const bobMe = await (await hub.api('/api/me', { token: bob })).json();
+  expect(bobMe.next).toBeUndefined();
+  expect(bobMe.preferences.next).toBeUndefined();
+  const cfg = await (await hub.api('/api/config', { token: bob })).json();
+  expect(JSON.stringify(cfg)).not.toContain('"next"');
+  expect((await hub.api('/api/me', { method: 'PATCH', token: bob, json: { next: { look: 'next' } } })).status).toBe(400);
+  expect((await hub.api('/api/chat-folders', { token: bob })).status).toBe(404);
+});

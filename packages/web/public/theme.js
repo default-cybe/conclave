@@ -13,6 +13,18 @@
     var size = p.textSize;
     var scale = size === 'small' ? 0.875 : size === 'large' ? 1.125 : size === 'larger' ? 1.25 : 0;
     if (scale) root.style.setProperty('--text-scale', String(scale));
+    // the Next look, only for the sign in the hub granted it to (src/lib/next/prefs.ts grantOf): no grant, no attributes
+    var n = JSON.parse(localStorage.getItem('conclave.next') || '{}');
+    var c = JSON.parse(localStorage.getItem('conclave.connection') || '{}');
+    if (n.grant && n.look === 'next' && c.token) {
+      var h = 5381;
+      for (var i = 0; i < c.token.length; i++) h = ((h << 5) + h + c.token.charCodeAt(i)) >>> 0;
+      if (n.grant === c.baseUrl + '|' + h.toString(36)) {
+        root.dataset.look = 'next';
+        root.dataset.nextTheme = n.theme || 'orbit';
+        if (n.adaptive) root.dataset.nextAdaptive = '';
+      }
+    }
     var meta = document.querySelector('meta[name="theme-color"]:not([media])');
     if (meta) meta.setAttribute('content', t === 'light' ? '#f9f9fa' : '#141417');
   } catch (e) {

@@ -1,6 +1,7 @@
 /** UI state and per-device preferences (appearance, list grouping, panels). */
 import { create } from 'zustand';
 import type { SessionMode } from '@conclave/core/types';
+import { NEXT_DEFAULTS, type NextPrefs } from '@conclave/core/client/people';
 import { applyTextSize, textSizeOf, type TextSize } from '@/lib/textSize';
 
 export type Theme = 'system' | 'dark' | 'light';
@@ -85,6 +86,12 @@ interface UiState extends Prefs {
   newChatPreset?: { agent?: string; model?: string; taskId?: string; prompt?: string; device?: string; mode?: SessionMode };
   /** Set by pages through usePageHeader. */
   header?: PageHeaderInfo;
+  /**
+   * The owner's Next look prefs (lib/next): kept in conclave.next with the
+   * sign in it belongs to, and on the hub. They do nothing unless the hub
+   * opened the Next look to this person (lib/next useNextAllowed).
+   */
+  next: NextPrefs;
   set: (p: Partial<UiState>) => void;
 }
 
@@ -137,6 +144,18 @@ function resolve(theme: Theme): 'dark' | 'light' {
 
 const initial = loadPrefs();
 
+/** localStorage: { grant, ...NextPrefs }; grant is the sign in it belongs to (lib/next/prefs.ts, public/theme.js). */
+export const NEXT_KEY = 'conclave.next';
+
+function loadNext(): NextPrefs {
+  try {
+    const { grant: _g, ...p } = JSON.parse(localStorage.getItem(NEXT_KEY) || '{}');
+    return { ...NEXT_DEFAULTS, ...p };
+  } catch {
+    return { ...NEXT_DEFAULTS };
+  }
+}
+
 export const useUi = create<UiState>((set) => ({
   ...initial,
   resolved: resolve(initial.theme),
@@ -149,8 +168,20 @@ export const useUi = create<UiState>((set) => ({
   panelOpen: false,
   onChat: false,
   notes: 'closed',
+  next: typeof localStorage === 'undefined' ? { ...NEXT_DEFAULTS } : loadNext(),
   set: (p) => set(p),
 }));
+
+// the Next prefs keep their grant: only lib/next writes or drops it
+useUi.subscribe((s, prev) => {
+  if (s.next === prev.next) return;
+  try {
+    const grant = JSON.parse(localStorage.getItem(NEXT_KEY) || '{}').grant;
+    if (grant) localStorage.setItem(NEXT_KEY, JSON.stringify({ grant, ...s.next }));
+  } catch {
+    /* private mode */
+  }
+});
 
 // persist prefs on change
 useUi.subscribe((s, prev) => {

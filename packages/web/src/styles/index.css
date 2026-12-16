@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import './motion.css';
 @import './pet.css';
+@import './next.css';
 
 /*
   Conclave tokens (docs/design/SPEC.md, section 3).

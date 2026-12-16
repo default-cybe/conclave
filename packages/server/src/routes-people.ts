@@ -27,7 +27,7 @@ import type { Context, Hono } from 'hono';
 import { createHash, randomBytes } from 'node:crypto';
 import type { PairResult } from '@conclave/core/client/index.ts';
 import type { Contact } from '@conclave/core/client/contacts.ts';
-import { contactName, shownName, SPLIT_MAX, PINS_MAX, type AccountRef, type InviteDto, type InviteInfo, type MeDto, type MePatch, type ModesPreference, type PersonCreated, type PersonDto, type PersonInput, type PersonPatch, type ProviderGrantsDto, type WorkspaceCode } from '@conclave/core/client/people.ts';
+import { contactName, shownName, mergeNextPrefs, NEXT_DEFAULTS, SPLIT_MAX, PINS_MAX, type AccountRef, type InviteDto, type InviteInfo, type MeDto, type MePatch, type ModesPreference, type PersonCreated, type PersonDto, type PersonInput, type PersonPatch, type ProviderGrantsDto, type WorkspaceCode } from '@conclave/core/client/people.ts';
 import { isMember } from '@conclave/core/people/context.ts';
 import { PeopleError, accountKey, type HubAccount, type ProviderGrants } from '@conclave/core/people/store.ts';
 import { MEMBER_ALLOW_KEY } from '@conclave/core/engine/permissions-view.ts';
@@ -40,7 +40,7 @@ import type { ConclaveConfig } from '@conclave/core/config/index.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { BodyTooLarge, HttpError, auditFor, badRequest, clientIp, isDirectLocal, notFound, readCapped, readJson } from './http';
 import { usageSummary } from '@conclave/core/people/access.ts';
-import { accountOf, ownerOnly } from './scope';
+import { accountOf, nextOn, ownerOnly } from './scope';
 import { checkNewPassword, hashPassword } from './password';
 import { appDto, hubAddresses, hubInfo, revokeApp } from './routes';
 import { removeDevice } from './routes-daemon';
@@ -225,8 +225,10 @@ export function registerPeopleRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
         ...(a.settings.splitView?.length ? { splitView: a.settings.splitView } : {}),
         ...(a.settings.pinnedModels?.length ? { pinnedModels: a.settings.pinnedModels } : {}),
         // meetings always: what the person chose, else on only when they already have meetings (meeting/index.ts enabled)
+        ...(nextOn(engine, c) ? { next: { ...NEXT_DEFAULTS, ...a.settings.next } } : {}),
         modes: { ...a.settings.modes, meetings: meetingsOf(engine)?.enabled(a.id) ?? a.settings.modes?.meetings ?? false },
       },
+      ...(nextOn(engine, c) ? { next: true as const } : {}),
       ...(isMember(a.id) ? { allow: engine.repos.kv.get<string[]>(accountKey(a.id, MEMBER_ALLOW_KEY), []), disk: engine.diskUse(a.id) } : {}),
     };
     return c.json(me);
@@ -344,6 +346,15 @@ export function registerPeopleRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
       const m = body.modes as Record<string, unknown> | null;
       if (!m || typeof m !== 'object' || Array.isArray(m) || Object.entries(m).some(([k, v]) => (k !== 'security' && k !== 'canvas' && k !== 'meetings') || typeof v !== 'boolean')) throw badRequest('modes is { security, canvas, meetings }, each true or false');
       settings.modes = { security: true, canvas: true, ...settings.modes, ...(m as Partial<ModesPreference>) };
+    }
+    if (body.next !== undefined) {
+      // the Next look: a hub without ui.next, or a member, has no such setting
+      if (!nextOn(engine, c)) throw badRequest('next is not a setting');
+      try {
+        settings.next = mergeNextPrefs(settings.next, body.next);
+      } catch (err) {
+        throw badRequest((err as Error).message);
+      }
     }
     if (body.allow !== undefined) {
       // the owner's rules are the hub's config (permissions.allow)

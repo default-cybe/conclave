@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { shownName, type MeDto } from '@conclave/core/client';
 import { api, clearConnection, loadConnection, saveConnection, type Connection } from './api';
+import { dropNextGrant } from './next/prefs';
 import { useHub } from '@/store/store';
 import { dropAllDrafts } from '@/features/chat/draft';
 import { dropAllComments } from '@/features/chat/lineComments';
@@ -86,6 +87,7 @@ export function isCurrent(c: Connection): boolean {
 
 /** Use another kept sign in: it becomes the connection and the app starts again on Home. */
 export function switchAccount(conn: Connection): void {
+  dropNextGrant();
   saveConnection(conn);
   window.location.assign('/');
 }
@@ -112,6 +114,7 @@ export async function signOut(): Promise<void> {
   const rest = savedAccounts().filter((c) => !cur || !same(c, cur));
   keep(rest);
   await clearConnection();
+  dropNextGrant();
   // a draft holds whole attachments: the next person on this browser must not find it
   await dropAllDrafts();
   dropAllComments();
