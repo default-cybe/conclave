@@ -351,6 +351,8 @@ export class AlertService {
           this.forget(e.sessionId);
           break;
         case 'message.delta':
+        // a tool's own output is progress too, like a command waiting in line for a slot (tools/bash.ts)
+        case 'tool.progress':
           this.progress(e.sessionId, e.ts);
           break;
         case 'tool.started':

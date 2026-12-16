@@ -58,6 +58,7 @@ import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.common.rememberNow
 import dev.conclave.app.ui.friends.FriendsViewModel
+import dev.conclave.app.ui.friends.PhoneProjectRow
 import dev.conclave.app.ui.friends.PhoneShareRow
 import dev.conclave.app.ui.motion.Swap
 import dev.conclave.app.ui.motion.ToastHost
@@ -145,7 +146,7 @@ class ApprovalsViewModel(hub: HubRepository) : HubViewModel(hub) {
  * selected item's card beside it, where approvals can be denied in bulk.
  */
 @Composable
-fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {}, onOpenShare: (String) -> Unit = {}, onImport: (String) -> Unit = {}) {
+fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {}, onOpenShare: (String) -> Unit = {}, onImport: (String) -> Unit = {}, onOpenProject: (String) -> Unit = {}) {
     val container = LocalAppContainer.current
     val hub = container.hub
     val vm: ApprovalsViewModel = viewModel { ApprovalsViewModel(hub) }
@@ -156,6 +157,7 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
     val friends by hub.friends.collectAsStateWithLifecycle()
     val notes by hub.friendNotes.collectAsStateWithLifecycle()
     val shares by hub.receivedShares.collectAsStateWithLifecycle()
+    val projects by hub.sharedProjects.collectAsStateWithLifecycle()
     val offers by hub.importOffers.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(InboxFilter.ALL) }
     // wide: the row shown on the right, and approvals checked for Deny selected
@@ -183,7 +185,7 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
     val shownQuestions = rememberGapList(questions, { it.id })
     val sortedAlerts = remember(alerts) { alerts.sortedByDescending { it.createdAt } }
     val shownAlerts = rememberGapList(sortedAlerts, { it.id })
-    val fromFriends = remember(friends, notes, shares) { FriendWords.inbox(friends, notes, shares) }
+    val fromFriends = remember(friends, notes, shares, projects) { FriendWords.inbox(friends, notes, shares, projects) }
     val shownFriends = rememberGapList(fromFriends, { it.id })
     fun titleOf(id: String): String = sessions.firstOrNull { it.id == id }?.let { Panel.title(it) } ?: "Session"
     // checked rows that were resolved elsewhere drop out
@@ -304,6 +306,9 @@ fun InboxScreen(onOpenChat: (String) -> Unit, onOpenFriend: (String) -> Unit = {
                         onDecline = { friendsVm.declineShare(share) },
                         modifier = gapItem().gapRow(e.leaving),
                     )
+                } else if (it.project != null) {
+                    val pid = it.project!!.id
+                    PhoneProjectRow(it, onOpen = { onOpenProject(pid) }, say = { m -> snackbar.post(m) }, modifier = gapItem().gapRow(e.leaving))
                 } else {
                     FriendRow(it, onOpen = { onOpenFriend(it.friendId) }, modifier = gapItem().gapRow(e.leaving))
                 }

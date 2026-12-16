@@ -6,9 +6,11 @@
  *
  * { plan_type, rate_limit: { allowed, limit_reached, primary_window:
  * { used_percent, limit_window_seconds, reset_after_seconds, reset_at },
- * secondary_window }, code_review_rate_limit: {...} }
+ * secondary_window }, code_review_rate_limit: {...}, credits: { has_credits,
+ * unlimited, balance } }
  */
 import type { LimitWindow } from '../../types';
+import { CODEX_CREDITS } from '../../accounts/windows';
 
 export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 
@@ -65,5 +67,16 @@ export function mapWhamUsage(json: Record<string, any> | undefined, now = Date.n
   const raw = String(json.plan_type ?? json.planType ?? '').toLowerCase();
   const plan = raw ? (PLANS[raw] ?? raw[0].toUpperCase() + raw.slice(1)) : undefined;
   const windows = [...windowsOf(json.rate_limit ?? json.rateLimit, now), ...windowsOf(json.code_review_rate_limit ?? json.codeReviewRateLimit, now, 'code review')];
+  const credits = creditsOf(json.credits);
+  if (credits) windows.push(credits);
   return { ...(plan ? { plan } : {}), windows };
+}
+
+/** wham/usage `credits` { has_credits, unlimited, balance } (codex-rs CreditStatusDetails) as the CODEX_CREDITS window. */
+function creditsOf(c: Record<string, any> | null | undefined): LimitWindow | undefined {
+  if (!c || typeof c !== 'object') return undefined;
+  if (c.unlimited === true) return { name: CODEX_CREDITS };
+  const balance = num(c.balance);
+  if (c.has_credits !== true) return { name: CODEX_CREDITS, remaining: 0 };
+  return { name: CODEX_CREDITS, ...(balance !== undefined ? { remaining: Math.max(0, balance) } : {}) };
 }

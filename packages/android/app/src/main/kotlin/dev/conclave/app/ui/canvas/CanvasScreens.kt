@@ -218,7 +218,7 @@ fun CanvasListScreen(onOpen: (CanvasFile) -> Unit) {
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     for (g in list) {
                         item(key = "h:${g.label}") { SectionHeader(g.label) }
-                        items(g.files, key = { f -> "${g.label}:${Canvas.webPath(f)}" }) { f ->
+                        items(g.files, key = { f -> Canvas.rowKey(g.label, f) }) { f ->
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpen(f) }.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,

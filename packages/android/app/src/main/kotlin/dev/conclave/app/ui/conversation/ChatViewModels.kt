@@ -871,6 +871,9 @@ class ChatThreadViewModel(
 object StartModes {
     val mode = MutableStateFlow(StartMode.CHAT)
 
+    /** A group's "+" in the side panel: where the next Code session or hunt starts; Home takes it once. */
+    val at = MutableStateFlow<dev.conclave.client.logic.GroupTarget?>(null)
+
     /** Set once a mode was picked or the remembered one was read: a link or a press before the read wins. */
     @Volatile
     private var settled = false
@@ -893,8 +896,21 @@ object StartModes {
 class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore) : HubViewModel(hub) {
     val draft = MutableStateFlow("")
 
-    /** What a new Code (and Assistant) session starts with: what was picked on this phone. */
+    /** What a new Code (and Assistant) session starts with: what was picked on this phone; in Security mode the hunt's own picks ([setHunting]). */
     val code = MutableStateFlow(CodeDefaults())
+    private var hunting = false
+    private var savedCode = CodeDefaults()
+    private var savedHunt = CodeDefaults()
+
+    /** Security mode on Home: [code] shows and keeps the hunt's picks, apart from Code's (web SECURITY_PICKS_KEY). */
+    fun setHunting(on: Boolean) {
+        if (hunting == on) return
+        hunting = on
+        code.value = if (on) savedHunt else savedCode
+    }
+
+    /** The hunt's picks written in order. */
+    private val wantedHunt = MutableStateFlow<CodeDefaults?>(null)
 
     /** An open issue of the repository to work on: for the next session only, so it is not kept with the picks (web SessionStart issuePick). */
     val issue = MutableStateFlow<IssuePick?>(null)
@@ -939,14 +955,33 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         }
         viewModelScope.launch { wanted.filterNotNull().collect { settings.setChatDefaults(it) } }
         viewModelScope.launch {
-            settings.state.filterNotNull().map { it.codeDefaults }.distinctUntilChanged().collect { code.value = it }
+            settings.state.filterNotNull().map { it.codeDefaults }.distinctUntilChanged().collect {
+                savedCode = it
+                if (!hunting) code.value = it
+            }
+        }
+        viewModelScope.launch {
+            settings.state.filterNotNull().map { it.huntDefaults }.distinctUntilChanged().collect {
+                savedHunt = it
+                if (hunting) code.value = it
+            }
         }
         viewModelScope.launch { wantedCode.filterNotNull().collect { settings.setCodeDefaults(it) } }
+        viewModelScope.launch { wantedHunt.filterNotNull().collect { settings.setHuntDefaults(it) } }
     }
 
     fun setCode(d: CodeDefaults) {
-        code.value = d
-        wantedCode.value = d
+        if (hunting) {
+            // a hunt always runs the security agent in a folder: never a GitHub repository or a worktree
+            val h = d.copy(agent = null, repo = null, base = null, worktree = false)
+            code.value = h
+            savedHunt = h
+            wantedHunt.value = h
+        } else {
+            code.value = d
+            savedCode = d
+            wantedCode.value = d
+        }
     }
 
     /**
@@ -956,7 +991,7 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
      * on, the session is switched before the message goes. A message that
      * is one of the hub's [commands] runs as that command in the new session.
      */
-    fun startCode(setup: Start.Setup, commands: List<CommandDef>, onOpen: (String) -> Unit) {
+    fun startCode(setup: Start.Setup, commands: List<CommandDef>, onOpen: (String) -> Unit, security: Boolean = false) {
         val text = draft.value.trim()
         val files = attachments.value
         val d = code.value
@@ -966,16 +1001,18 @@ class ChatHomeViewModel(hub: HubRepository, private val settings: SettingsStore)
         val command = if (files.isEmpty()) Start.commandOf(text, commands) else null
         val priv = privacy.value
         val effort = Effort.clamp(d.thinking, hub.modelInfo(setup.model)?.effort)
-        val chat = if (effort == null && priv.memory == MemoryMode.SAVE && !sameModel.value) null else priv.chat(pinned(ChatSettingsPatch(thinking = effort)))
-        val incognito = if (priv.incognito) true else null
+        // a hunt starts with the Security switch on: the hub loads the security agent and makes the hunt folder
+        val chat = if (effort == null && priv.memory == MemoryMode.SAVE && !sameModel.value && !security) null else priv.chat(pinned(ChatSettingsPatch(thinking = effort, security = if (security) true else null)))
+        // a hunt is never incognito (web start.ts offersIncognito)
+        val incognito = if (priv.incognito && !security) true else null
         sending.value = true
         viewModelScope.launch {
             try {
                 val (prompt, later) = Start.firstSend(text, files.isNotEmpty(), d.ultra, picked != null, command != null)
-                val repo = d.repo
+                val repo = if (security) null else d.repo
                 val cwd = setup.cwd
                 // "Run in a worktree": only when the folder is in a git repository; otherwise the folder itself
-                val inWorktree = repo == null && d.worktree && cwd != null &&
+                val inWorktree = repo == null && !security && d.worktree && cwd != null &&
                     try {
                         hub.api { it.folderGit(setup.device, cwd) }.git
                     } catch (e: CancellationException) {

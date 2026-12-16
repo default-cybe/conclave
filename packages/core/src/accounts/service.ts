@@ -35,7 +35,7 @@ import { assess, bareModel, orderIds, ownModel, pickAccount, priorities, reaches
 import { credentialVendor, vendorName, vendorOfModel } from './vendors';
 import { splitAccount } from '../providers/split';
 import { DEFAULT_END, DEFAULT_START, type StarterFacts } from './starter';
-import { annotateWindow, limitKey, mergeWindows, MODEL_SCOPES, modelFamily, windowApplies, windowOrder } from './windows';
+import { annotateWindow, CODEX_CREDITS, limitKey, mergeWindows, MODEL_SCOPES, modelFamily, windowApplies, windowOrder } from './windows';
 import type { CyberProgram } from '../providers/access-programs';
 
 /** One CLIProxyAPI credential as the cliproxy manager reads it. No tokens. */
@@ -774,7 +774,8 @@ export class AccountsService {
         const v = this.view(a, now, m.id);
         // only a known full 5h, weekly or monthly window parks (#313): never CLIProxyAPI's own cooldowns after short 429s, a per-minute window, or the hub's guess from a 429
         // and only the plan's own usage read, fresh: a header signal from one response (a 400, the starter's ping) or an old read never parks; a parked plan whose read goes stale is enabled and read again
-        const usage = v.windows.filter((w) => w.source === 'oauth' && now - (w.observedAt ?? 0) <= PARK_READ_MS && ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? ''));
+        // the same read's Codex credits come along: a full plan with credits left is never parked, since CLIProxyAPI's request is what spends them
+        const usage = v.windows.filter((w) => w.source === 'oauth' && now - (w.observedAt ?? 0) <= PARK_READ_MS && (w.name === CODEX_CREDITS || ['session', 'weekly', 'monthly'].includes(annotateWindow(w).kind ?? '')));
         return assess({ ...v, windows: usage, cooldowns: [], blockedUntil: undefined }, now, m.id);
       });
       // a block on one model family (Opus) must not take the plan's other models out of CLIProxyAPI; only a limit counts, never a sign-in or provider error

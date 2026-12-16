@@ -1235,6 +1235,9 @@ export class Engine implements EngineApi {
 
   abort(id: string): void {
     this.runners.get(id)?.abort();
+    // a stopped subagent's background commands (a dev server, a long build) die with it and give their command slot back
+    const s = this.repos.sessions.get(id);
+    if (s?.parentId && !movedToMain(s)) void shellRegistry.disposeSession(id).catch((err) => log.warn(`could not stop the background shells of ${id}`, err));
   }
 
   /**

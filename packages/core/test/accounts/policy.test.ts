@@ -5,7 +5,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { assess, orderIds, pickAccount, priorities, routeFor, type AccountView } from '../../src/accounts/policy';
-import { windowApplies, windowKind, windowLength } from '../../src/accounts/windows';
+import { CODEX_CREDITS, creditsWords, windowApplies, windowKind, windowLength } from '../../src/accounts/windows';
+import { mapWhamUsage } from '../../src/usage/readers/codex-usage';
 import type { LimitWindow } from '../../src/types';
 
 const Z = (iso: string) => Date.parse(iso);
@@ -181,5 +182,35 @@ describe('the order and CLIProxyAPI priorities', () => {
     expect(windowKind('budget')).toBe('budget');
     expect([windowKind('requests'), windowLength('tokens')]).toEqual(['rate', 60_000]);
     expect(windowKind('extra usage')).toBe('extra');
+  });
+});
+
+describe('Codex credits on a ChatGPT plan', () => {
+  const now = Z('2026-12-15T12:00:00Z');
+  const usage = (credits: unknown) =>
+    mapWhamUsage({ plan_type: 'plus', rate_limit: { allowed: false, limit_reached: true, primary_window: { used_percent: 100, limit_window_seconds: 18_000, reset_after_seconds: 3_600 }, secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_after_seconds: 86_400 } }, credits }, now).windows;
+  const plan = (windows: LimitWindow[], blockedUntil?: number): AccountView => ({ id: 'gpt-muh', kind: 'subscription', enabled: true, windows, ...(blockedUntil ? { blockedUntil } : {}) });
+
+  test('wham/usage credits become the credits window: balance, unlimited, none', () => {
+    expect(usage({ has_credits: true, unlimited: false, balance: '2500' }).find((w) => w.name === CODEX_CREDITS)).toEqual({ name: CODEX_CREDITS, remaining: 2500 });
+    expect(usage({ has_credits: true, unlimited: true, balance: null }).find((w) => w.name === CODEX_CREDITS)).toEqual({ name: CODEX_CREDITS });
+    expect(usage({ has_credits: false, unlimited: false, balance: '0' }).find((w) => w.name === CODEX_CREDITS)).toEqual({ name: CODEX_CREDITS, remaining: 0 });
+    expect(usage(undefined).some((w) => w.name === CODEX_CREDITS)).toBe(false);
+    expect(windowApplies({ name: CODEX_CREDITS, remaining: 5 }, 'gpt-6-astra')).toBe(false);
+  });
+
+  test('full 5h and 7d with credits left: still ready, and says so', () => {
+    const w = usage({ has_credits: true, unlimited: false, balance: '2500' });
+    expect(assess(plan(w), now, 'gpt-6-astra').state).toBe('ready');
+    expect(pickAccount([plan(w)], now, 'gpt-6-astra').account).toBe('gpt-muh');
+    expect(creditsWords(w, now, 'gpt-6-astra')).toBe('using credits, 2,500 left');
+  });
+
+  test('no credits left: limited as before; a real refusal still blocks; room in the windows says nothing', () => {
+    expect(assess(plan(usage({ has_credits: false, unlimited: false, balance: '0' })), now).state).toBe('limited');
+    expect(assess(plan(usage(undefined)), now).state).toBe('limited');
+    const w = usage({ has_credits: true, balance: '10' });
+    expect(assess(plan(w, now + 60_000), now).state).toBe('limited');
+    expect(creditsWords([{ name: '5h', usedPercent: 40, resetsAt: now + H }, { name: CODEX_CREDITS, remaining: 10 }], now)).toBeUndefined();
   });
 });

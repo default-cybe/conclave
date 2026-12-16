@@ -57,11 +57,11 @@ export class HeavyGate {
 
   /**
    * Wait for a slot (FIFO) and return its release; call it in a finally.
-   * onWait runs once when the call has to wait. An abort while waiting leaves
-   * the queue and rejects; it never holds a slot. `front`: the owner's own
-   * turn goes to the head of the line.
+   * onWait runs once when the call has to wait, with how many are in line
+   * ahead of it. An abort while waiting leaves the queue and rejects; it never
+   * holds a slot. `front`: goes to the head of the line.
    */
-  async acquire(limit: number, signal?: AbortSignal, onWait?: () => void, front = false): Promise<() => void> {
+  async acquire(limit: number, signal?: AbortSignal, onWait?: (ahead: number) => void, front = false): Promise<() => void> {
     if (limit <= 0) return () => undefined;
     if (signal?.aborted) throw new Error('aborted');
     this.limit = limit;
@@ -69,7 +69,7 @@ export class HeavyGate {
       this.running++;
       return this.releaser();
     }
-    onWait?.();
+    onWait?.(front ? 0 : this.waiters.length);
     await new Promise<void>((resolve, reject) => {
       const grant = () => {
         signal?.removeEventListener('abort', onAbort);

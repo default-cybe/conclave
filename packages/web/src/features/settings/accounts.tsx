@@ -22,6 +22,7 @@ import { api } from '@/lib/api';
 import { useIsMobile, useLoad, useNow } from '@/lib/hooks';
 import { compact, usd } from '@/lib/format';
 import { cn } from '@/lib/text';
+import { creditsWords } from '@conclave/core/accounts/windows';
 import { MANAGEMENT_NOTE, REFUSAL_HINT, REFUSAL_SWITCH, STATE_WORD, VENDOR_LOGO, balanceWords, budgetWords, nowLine, planActions, resetWords, rowWindows, sharedModels, shortNameSuggestions, useAccounts, usedOf, windowName } from '@/lib/accounts';
 import { TONE_CLASS, useSubscriptions } from '@/lib/subscriptions';
 import { ProviderLine, ensureBuiltinOn } from '@/components/subscriptions/Subscriptions';
@@ -375,7 +376,8 @@ export function AccountRow({
   const detail = sub
     ? [a.plan && `${a.vendorName} ${a.plan}`, a.email && a.email !== a.label && a.email, a.prefix && `ids also as ${a.prefix}/`].filter(Boolean).join(' · ')
     : [a.subscription ? `${a.plan} · API key` : `${a.vendorName} API key`, a.budget ? `Budget $${a.budget.usd} a ${a.budget.period ?? 'month'}` : 'No budget'].filter((x, i) => i > 0 || x !== a.label).join(' · ');
-  const why = a.state === 'paused' ? undefined : a.state !== 'ready' && a.state !== 'unknown' ? `${a.detail ?? word.word}${a.until && a.until > now ? `, until ${resetWords(a.until, now)}` : ''}.` : a.state === 'unknown' ? 'No usage read yet.' : undefined;
+  const credits = a.state === 'ready' ? creditsWords(a.windows, now) : undefined;
+  const why = a.state === 'paused' ? undefined : a.state !== 'ready' && a.state !== 'unknown' ? `${a.detail ?? word.word}${a.until && a.until > now ? `, until ${resetWords(a.until, now)}` : ''}.` : a.state === 'unknown' ? 'No usage read yet.' : credits ? `Limits full, ${credits} (your plan's own Codex credits).` : undefined;
   const menu = [
     ...(!first ? [{ label: 'Move up', onSelect: () => onMove(-1) }] : []),
     ...(!last ? [{ label: 'Move down', onSelect: () => onMove(1) }] : []),

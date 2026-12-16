@@ -65,9 +65,30 @@ export function annotateWindow(w: LimitWindow, extra: { source?: LimitWindow['so
   return out;
 }
 
+/**
+ * ChatGPT Codex credits on the owner's own plan (wham/usage `credits`:
+ * has_credits, unlimited, balance), kept as a window by this name with the
+ * balance as remaining (none: has credits, amount not said; 0: none left).
+ * The backend draws on them by itself once the 5h or weekly window is full,
+ * so a full window does not block while some are left. Not a paid API key.
+ */
+export const CODEX_CREDITS = 'codex credits';
+
+/** The plan's Codex credits window when some are left, else undefined. */
+export function creditsLeft(windows: LimitWindow[]): LimitWindow | undefined {
+  return windows.find((w) => w.name === CODEX_CREDITS && w.remaining !== 0);
+}
+
+/** "using credits, 2,500 left" when a full plan runs on its Codex credits, else undefined. */
+export function creditsWords(windows: LimitWindow[], now: number, model?: string): string | undefined {
+  const c = creditsLeft(windows);
+  if (!c || !governing(windows, model).some((w) => windowFull(w, now))) return undefined;
+  return c.remaining === undefined ? 'using credits' : `using credits, ${Math.floor(c.remaining).toLocaleString('en-US')} left`;
+}
+
 /** Whether a window limits calls to this model. Without a model, only windows for every model do. */
 export function windowApplies(w: LimitWindow, model?: string): boolean {
-  if (w.kind === 'extra' || creditPool(w)) return false;
+  if (w.kind === 'extra' || creditPool(w) || w.name === CODEX_CREDITS) return false;
   const scope = windowScope(w.name);
   if (!scope) return true;
   if (SCOPE_MODELS[scope]) return !!model && SCOPE_MODELS[scope].test(model.toLowerCase());
