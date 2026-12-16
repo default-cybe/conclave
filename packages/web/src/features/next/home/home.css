@@ -17,7 +17,8 @@
 /* ---- hero ---------------------------------------------------------------- */
 .nxh-hero { position: relative; }
 .nxh-stage { position: relative; height: clamp(440px, 66vh, 620px); overflow: hidden; }
-.nxh-page[data-phone] .nxh-stage { height: max(400px, 58vh); }
+/* a phone keeps the hero to under half the screen: what needs you and Pick up show above the docked box (r6 phone) */
+.nxh-page[data-phone] .nxh-stage { height: clamp(300px, 45vh, 390px); }
 .nxh-scene { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center bottom; user-select: none; pointer-events: none; }
 .nxh-sky { position: relative; padding: 34px 40px 0; color: var(--skyink); }
 .nxh-page[data-phone] .nxh-sky { padding: 18px 18px 0; }
@@ -75,6 +76,8 @@
   font-size: 13px; font-weight: 600; background: color-mix(in oklab, var(--p-lift, var(--bg-raise)) 88%, transparent); color: var(--fg);
 }
 .nxh-page[data-phone] .nxb-all { bottom: auto; top: 46%; right: 12px; }
+/* 44px to a finger without a bigger pill */
+.nxb-all::after { content: ''; position: absolute; inset: -7px -2px; }
 @keyframes nxb-arrive { from { transform: translateX(-160px); opacity: 0; } }
 @keyframes nxb-bob { 50% { transform: translateY(2.5px) rotate(-1.6deg); } }
 
@@ -99,10 +102,16 @@
 }
 .nxa-card[data-done] { opacity: .55; }
 .nxa-text { min-width: 0; flex: 1 1 240px; }
-.nxa-title { margin: 0; font-size: 15px; line-height: 21px; font-weight: 600; text-wrap: pretty; }
+.nxa-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 21px; font-weight: 600; }
 .nxa-who { color: var(--need); }
-.nxa-code { display: block; margin-top: 6px; font-family: var(--mono); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--fg-2); }
-.nxa-where { margin: 4px 0 0; font-size: 13.5px; line-height: 19px; color: var(--fg-3); overflow-wrap: anywhere; }
+.nxa-code { display: block; margin-top: 6px; max-height: 9em; overflow: auto; font-family: var(--mono); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--fg-2); }
+.nxa-where { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 19px; color: var(--fg-2); }
+.nxa-more { margin-top: 2px; }
+.nxa-more > summary { display: inline-flex; min-height: 24px; align-items: center; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; color: var(--fg-3); }
+.nxa-more > summary::-webkit-details-marker { display: none; }
+.nxa-more > summary::after { content: '›'; margin-left: 4px; transition: transform 120ms; }
+.nxa-more[open] > summary::after { transform: rotate(90deg); }
+.nxa-more > summary:hover { color: var(--fg); }
 .nxa-actions { display: flex; gap: 6px; margin-left: auto; }
 .nxa-allow, .nxa-deny { display: inline-flex; height: 36px; align-items: center; border-radius: 10px; padding: 0 14px; font-size: 14px; font-weight: 600; transition-property: background-color, transform; transition-duration: 120ms; }
 .nxa-allow { background: var(--fg); color: var(--bg); }
@@ -110,6 +119,7 @@
 .nxa-deny:hover { background: color-mix(in oklab, var(--fg) 8%, transparent); }
 .nxa-allow:active, .nxa-deny:active { transform: scale(.97); }
 .nxa-allow:disabled, .nxa-deny:disabled { opacity: .6; }
+.nxh-page[data-phone] :is(.nxa-allow, .nxa-deny) { height: 44px; }
 .nxa-said { font-size: 14px; font-weight: 600; color: var(--fg-2); }
 
 /* pick up */

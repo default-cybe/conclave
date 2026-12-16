@@ -26,15 +26,23 @@ function ApprovalItem({ a }: { a: ApprovalRequest }) {
   const { where } = useWhere(a.sessionId);
   const sub = approvalSubject(a);
   const who = a.from?.agent ?? top?.agent;
+  // one short title (a grant's scope is a page of text: it goes under Details), one line of where
+  const line = a.tool === 'SecurityGrant' ? sub.verb.replace(/ to$/, '') : approvalLine(a);
+  const long = sub.mono && sub.text.length > 0 && !line.endsWith(sub.text);
   return (
     <li className="nxa-card" data-done={done ? '' : undefined}>
       <div className="nxa-text">
-        <p className="nxa-title">
+        <p className="nxa-title" title={line}>
           {who && <span className="nxa-who">{who} </span>}
-          {approvalLine(a).replace(/^Wants/, who ? 'wants' : 'Wants')}
+          {line.replace(/^Wants/, who ? 'wants' : 'Wants')}
         </p>
-        {sub.mono && <code className="nxa-code">{sub.text}</code>}
         {where && <p className="nxa-where">{where}</p>}
+        {long && (
+          <details className="nxa-more">
+            <summary>Details</summary>
+            <code className="nxa-code">{sub.text}</code>
+          </details>
+        )}
       </div>
       <div className="nxa-actions">
         {done ? (

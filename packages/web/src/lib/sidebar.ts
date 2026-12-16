@@ -356,3 +356,8 @@ export function hueOf(key: string): number {
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   return h % 360;
 }
+
+/** The first letter or digit of a title, upper case; "?" when it has none (the Next look's chat tile). */
+export function firstLetter(title: string | undefined): string {
+  return (title?.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toLocaleUpperCase();
+}

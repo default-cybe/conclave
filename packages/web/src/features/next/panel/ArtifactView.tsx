@@ -57,6 +57,17 @@ function ScriptFrame({ doc, title }: { doc: string; title: string }) {
   return <iframe ref={ref} title={title} sandbox={sandboxFor(true)} src={SANDBOX_HOST} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />;
 }
 
+/**
+ * A page with scripts off. A link click can still navigate the frame (CSP does not cover navigation):
+ * the first load is ours, a second one is somewhere else, so the frame is dropped.
+ */
+function StaticFrame({ doc, title, sandbox }: { doc: string; title: string; sandbox: string }) {
+  const loads = useRef(0);
+  const [left, setLeft] = useState(false);
+  if (left) return <p className="nx-art-note">This page tried to open another address, so the preview was closed. Reload to show it again.</p>;
+  return <iframe title={title} sandbox={sandbox} srcDoc={doc} referrerPolicy="no-referrer" onLoad={() => ++loads.current > 1 && setLeft(true)} className="absolute inset-0 size-full border-0 bg-white" />;
+}
+
 export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc; onClose: () => void; phone?: boolean }) {
   const big = doc.code.length > RENDER_MAX;
   const empty = !doc.code.trim();
@@ -135,7 +146,7 @@ export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc;
         {view === 'preview' && framed && scripts ? (
           <ScriptFrame key={`${doc.key}:${reload}`} doc={srcdoc} title={`${title}, preview`} />
         ) : view === 'preview' && framed ? (
-          <iframe key={`${doc.key}:${scripts ? 's' : 'n'}:${reload}`} title={`${title}, preview`} sandbox={sandboxFor(scripts)} srcDoc={srcdoc} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />
+          <StaticFrame key={`${doc.key}:${scripts ? 's' : 'n'}:${reload}`} title={`${title}, preview`} sandbox={sandboxFor(scripts)} doc={srcdoc} />
         ) : view === 'preview' ? (
           <div className="nx-art-md">
             <Markdown text={doc.code} />

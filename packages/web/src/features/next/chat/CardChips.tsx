@@ -6,7 +6,7 @@
  * Behaviour comes from the composers; this file is only the layout and
  * the two start chips.
  */
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { Folder, ShieldAlert, ShieldHalf } from 'lucide-react';
 import type { PermissionMode } from '@conclave/core/types';
@@ -17,7 +17,7 @@ import { PERMISSION_MODES } from '@/features/chat/modes';
 import { MODE_ICONS, MORE_MODES, openNew, useCurrentMode } from '@/features/home/ModeSwitch';
 import { useShownModes } from '@/features/home/modes';
 import { START_MODES, type StartMode } from '@/features/home/start';
-import { useFolders } from '@/features/next/side/folders';
+import { useFolders, wireFolders } from '@/features/next/side/folders';
 
 const MORE = '__more';
 const NONE = '__none';
@@ -62,6 +62,10 @@ export function NextModeChip() {
 /** The chat folder a new chat is filed in once it exists. No folders yet: no chip. */
 export function NextChatFolderChip({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
   const list = useFolders((s) => s.list);
+  // a phone has no side panel mounted to load the folders: the chip loads them itself
+  useEffect(() => {
+    if (!useFolders.getState().loaded) wireFolders();
+  }, []);
   if (!list.length) return null;
   const cur = list.find((f) => f.id === value);
   return (

@@ -3,7 +3,6 @@
    radius 8; selection = sel fill + 600 + accent glyph, never a bar or outline. */
 
 .nx-brand { display: flex; min-width: 0; align-items: center; gap: 8px; border-radius: 6px; color: var(--fg); }
-.nx-wordmark { font-family: Georgia, 'Times New Roman', serif; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; }
 
 .nx-nav {
   position: relative; display: flex; height: 32px; width: 100%; min-width: 0; align-items: center; gap: 10px;
@@ -27,6 +26,19 @@
 @media (hover: hover) { .nx-head-btn:hover { background: var(--side-hover); color: var(--fg); } }
 .nx-side-hint { margin: 0; padding: 4px 10px 6px; font-size: 12.5px; line-height: 18px; color: var(--fg-3); text-wrap: pretty; }
 .nx-folders { margin-bottom: 12px; }
+.nx-made { margin-bottom: 12px; }
+
+/* the footer's theme and devices buttons, beside the account */
+.nx-foot-btn { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 8px; color: var(--fg-3); transition: background-color var(--dur-1), color var(--dur-1); }
+@media (hover: hover) { .nx-foot-btn:hover { background: var(--side-hover); color: var(--fg); } }
+
+/* a folder's state, in place of its count */
+.nx-ftag { padding-right: 6px; font-size: 12px; font-weight: 600; }
+@media (hover: hover) { .nx-frow:hover .nx-ftag { display: none; } }
+.nx-frow:focus-within .nx-ftag { display: none; }
+
+/* a chat tile's letter (the usual model's chats) */
+.nx-rletter { font-size: 11px; line-height: 1; font-weight: 700; }
 
 /* ---- folder rows ------------------------------------------------------- */
 .nx-folder { position: relative; }

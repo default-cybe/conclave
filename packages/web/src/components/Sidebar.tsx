@@ -41,8 +41,9 @@ import { cn } from '@/lib/text';
 import { useNow } from '@/lib/hooks';
 import { askHome } from '@/lib/asks';
 import { useIsOwner } from '@/lib/people';
-import { groupKind, hueOf } from '@/lib/sidebar';
+import { firstLetter, groupKind, hueOf } from '@/lib/sidebar';
 import { ModelMark } from '@/components/logo/Logo';
+import { modelLogo } from '@/components/logo/resolve';
 import { MODE_ICONS as NX_MODE_ICONS } from '@/features/home/ModeSwitch';
 import { modeOf as nxModeOf } from '@/features/home/start';
 import type { CSSProperties } from 'react';
@@ -572,16 +573,22 @@ function Row({ nx, r, active, phone, onPick, actions }: { nx?: boolean; r: SideR
   );
 }
 
-/** The Next look's per-chat icon: the provider's mark for a chat, the mode's glyph otherwise, in a small tile. */
-function RowIcon({ id }: { id: string }) {
+/**
+ * The Next look's per-chat icon in a small tile: the mode's glyph for Code, Assistant and Security; for a chat
+ * the provider's mark when it is not the usual model, else the title's first letter, so a list on one model is not
+ * a column of the same mark.
+ */
+export function RowIcon({ id }: { id: string }) {
   const s = useHub((st) => st.sessions[id]);
+  const usual = useHub((st) => modelLogo(st.hub?.defaultModel));
   if (!s) return <span aria-hidden className="nx-ricon" />;
   const mode = nxModeOf(s);
   const Icon = NX_MODE_ICONS[mode];
+  const mark = modelLogo(s.model);
   return (
     // round 1's colour per chat: a stable hue of its own for a chat, of its folder otherwise
     <span aria-hidden className="nx-ricon" data-mode={mode} style={{ '--h': hueOf(mode === 'chat' ? s.id : s.cwd || s.id) } as CSSProperties}>
-      {mode === 'chat' ? <ModelMark model={s.model} size={13} /> : <Icon className="size-[13px]" strokeWidth={2} />}
+      {mode !== 'chat' ? <Icon className="size-[13px]" strokeWidth={2} /> : mark && mark !== usual ? <ModelMark model={s.model} size={13} /> : <span className="nx-rletter">{firstLetter(s.title)}</span>}
     </span>
   );
 }
@@ -622,6 +629,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
         )}
       >
         <span className="flex min-w-0 items-center gap-2">
+          {next && <RowIcon id={r.id} />}
           <span className={cn('min-w-0 flex-1 truncate', r.unread && UNREAD)}>{r.title}</span>
           {r.unread && <span className="sr-only">, new reply</span>}
           {r.state && (
@@ -631,7 +639,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
           )}
         </span>
         {/* the quiet second line: who did it and where, then the conversation it came from */}
-        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]')}>
+        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]', next && 'pl-7')}>
           <span className="text-fg-3">{r.who}</span>
           {r.from && `, ${r.from}`}
         </span>

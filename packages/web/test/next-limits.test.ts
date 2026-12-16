@@ -6,7 +6,7 @@
  *   cd packages/web && bun test test/next-limits.test.ts
  */
 import { describe, expect, test } from 'bun:test';
-import { tightest, usageWords, type UsageUse } from '../src/features/next/chat/Limits';
+import { modeModels, tightest, usageWords, type UsageUse } from '../src/features/next/chat/Limits';
 
 const u = (id: string, left: number | undefined, resetsAt?: number, blocked = false): UsageUse => ({ id, vendor: 'anthropic', vendorName: 'Anthropic', left, resetsAt, blocked });
 
@@ -28,4 +28,10 @@ describe('usageWords', () => {
     expect(usageWords(k, 0)).toEqual({ text: 'Anthropic personal full · API key 62% left', tone: 'warn' });
     expect(tightest([u('team', 40), k])?.id).toBe('key');
   });
+});
+
+describe('modeModels', () => {
+  test('debaters and judge count, once each', () => expect(modeModels({ modeConfig: { debate: { a: 'openai/gpt-5.5', b: 'anthropic/claude-opus-5-5', rounds: 2, judge: 'openai/gpt-5.5' } } })).toEqual(['openai/gpt-5.5', 'anthropic/claude-opus-5-5']));
+  test('jurors; agent names are skipped', () => expect(modeModels({ modeConfig: { jury: { jurors: ['google/gemini-3-pro', '@coder'], strategy: 'vote', anonymize: false } } })).toEqual(['google/gemini-3-pro']));
+  test('a plain chat has none', () => expect(modeModels({})).toEqual([]));
 });

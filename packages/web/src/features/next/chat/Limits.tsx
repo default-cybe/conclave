@@ -76,8 +76,16 @@ export function usageWords(u: UsageUse, now: number): { text: string; tone: 'neu
 
 const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-[var(--p-need,var(--warn))]', fault: 'text-fault' } as const;
 
+/** The models a session's mode runs besides its own: debaters and judge, jurors and judge. Agent names ("@coder") are skipped. */
+export function modeModels(s: Pick<Session, 'modeConfig'> | undefined): string[] {
+  const d = s?.modeConfig?.debate;
+  const j = s?.modeConfig?.jury;
+  const all = [d?.a, d?.b, d?.judge, ...(j?.jurors ?? []), j?.judge];
+  return [...new Set(all.filter((m): m is string => !!m && !m.startsWith('@')))];
+}
+
 export function NextUsageLine({ session, model }: { session?: Session; model?: string }) {
-  const fams = useChatFamilies(session, model);
+  const fams = useChatFamilies(session, model, modeModels(session));
   const now = useNow(30_000);
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -85,6 +93,8 @@ export function NextUsageLine({ session, model }: { session?: Session; model?: s
   const top = tightest(uses);
   if (!top) return null;
   const w = usageWords(top, now);
+  // a phone drops the reset words (the popover has them), so the line never truncates
+  const bare = usageWords({ ...top, resetsAt: undefined }, now).text;
   const more = uses.length - 1;
   return (
     <span className="flex min-w-0 items-center gap-1">
@@ -98,10 +108,13 @@ export function NextUsageLine({ session, model }: { session?: Session; model?: s
         aria-expanded={open}
         aria-label={`Limits: ${w.text}${more > 0 ? `, and ${more} more` : ''}`}
         onClick={() => setOpen((o) => !o)}
-        className={cn('nx-press relative flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium hov:bg-hover phone:h-9 phone:text-[13px]', TONE[w.tone])}
+        className={cn('nx-press relative flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium hov:bg-hover phone:h-11 phone:text-[13px]', TONE[w.tone])}
       >
         <CompanyMark provider={vendorMark(top.vendor)} size={13} tone="brand" className="shrink-0" />
-        <span className="nx-num min-w-0 truncate">{w.text}</span>
+        <span className="nx-num min-w-0 truncate">
+          {bare}
+          {w.text !== bare && <span className="phone:hidden">{w.text.slice(bare.length)}</span>}
+        </span>
         {more > 0 && <span className="nx-num shrink-0 text-fg-3">+{more}</span>}
       </button>
       {w.tone === 'fault' && (

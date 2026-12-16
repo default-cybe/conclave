@@ -126,6 +126,7 @@ function FolderItem({ f, rows, index, count, open, phone, onPick }: { f: ChatFol
   const landed = useFolders((s) => s.landed === f.id);
   const G = GLYPH[f.icon ?? 'folder'] ?? Folder;
   const peek = rows.slice(0, FOLDER_PEEK);
+  const tag = folderTag(rows);
   useEffect(() => () => clearTimeout(hold.current), []);
   useEffect(() => {
     if (!landed) return;
@@ -226,9 +227,14 @@ function FolderItem({ f, rows, index, count, open, phone, onPick }: { f: ChatFol
             <span className="min-w-0 flex-1 truncate">{f.name}</span>
           )}
         </button>
-        <span className="nx-count nx-num" aria-label={`${rows.length} chats`}>
-          {rows.length || ''}
-        </span>
+        {/* a chat in it waits on you, failed or runs: the folder says so (r5's "Waiting"), else the count */}
+        {tag ? (
+          <span className={cn('nx-ftag', SLOT_CLASS[tag])}>{TAG_WORDS[tag]}</span>
+        ) : (
+          <span className="nx-count nx-num" aria-label={`${rows.length} chats`}>
+            {rows.length || ''}
+          </span>
+        )}
         <Menu
           label={`${f.name} actions`}
           width={200}
@@ -261,6 +267,13 @@ function FolderItem({ f, rows, index, count, open, phone, onPick }: { f: ChatFol
       </div>
     </div>
   );
+}
+
+const TAG_WORDS = { waiting: 'Waiting', failed: 'Failed', running: 'Running' } as const;
+
+/** The folder's tag: the most urgent state among its chats, waiting before failed before running. */
+export function folderTag(rows: readonly Pick<FolderRow, 'slot'>[]): keyof typeof TAG_WORDS | undefined {
+  return (['waiting', 'failed', 'running'] as const).find((k) => rows.some((r) => r.slot.kind === k));
 }
 
 const SLOT_CLASS: Record<FolderRow['slot']['kind'], string> = { waiting: 'text-warn', failed: 'text-fault', running: 'text-signal', time: 'text-fg-4' };

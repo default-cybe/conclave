@@ -237,8 +237,9 @@ export function ShellBar({ path }: { path: string }) {
   const header = useUi((s) => s.header);
   const place = phonePlace(path);
   const route = phoneTitle(path);
-  // Home has the switch for a title
-  if (path.split('?')[0] === '/') return <PhoneBar title={<ModeSwitch phone />} heading={false} action={<HomeIncognito />} />;
+  const next = useNext();
+  // Home has the switch for a title; the Next look keeps the bar clear (the mode is a chip over the box)
+  if (path.split('?')[0] === '/') return <PhoneBar title={next ? undefined : <ModeSwitch phone />} heading={false} action={<HomeIncognito />} />;
   // a main screen inside itself (the archived chats) leads back to it
   if (place === 'main' && !header?.back) return <PhoneBar title={route.title} code={startsCode(path)} />;
   const title = header?.title ?? route.title;

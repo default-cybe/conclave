@@ -8,7 +8,7 @@
  * Decline for invites. The composer's "Just talk" toggle posts a plain human
  * message without starting the sender's AI turn.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { Session } from '@conclave/core/types';
 import type { ChatParticipantDto, Contact } from '@conclave/core/client';
@@ -16,6 +16,8 @@ import { api } from '@/lib/api';
 import { useAvatar } from '@/lib/people';
 import { attempt, removeKey, reloadSharedChats, upsertSeat, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
+import { useNext } from '@/lib/next';
+import { firstLetter, hueOf } from '@/lib/sidebar';
 import { Button } from '@/components/ui/Button';
 import { Checkbox, Segmented } from '@/components/ui/Field';
 import { ConfirmDialog, Dialog, Popover, Sheet } from '@/components/ui/Overlay';
@@ -343,6 +345,7 @@ export function SharedChatsGroup({ phone, onPick }: { phone?: boolean; onPick?: 
   const invites = useHub((s) => s.chatInvites);
   const shared = useHub((s) => s.sharedChats);
   const sessions = useHub((s) => s.sessions);
+  const next = useNext();
   const [loc] = useLocation();
   const path = loc.split('?')[0];
   const chats = Object.values(shared)
@@ -355,8 +358,16 @@ export function SharedChatsGroup({ phone, onPick }: { phone?: boolean; onPick?: 
       <h3 className={cn('m-0 flex items-center px-2.5 font-semibold text-fg-3', phone ? 'min-h-10 text-[13px]' : 'h-6 text-[12px]')}>Shared with you</h3>
       {chats.map(({ card, session }) => (
         <Link key={card.chatId} href={`/chat/${card.chatId}`} onClick={onPick} aria-current={path === `/chat/${card.chatId}` ? 'page' : undefined} className={cn('flex w-full flex-col justify-center rounded-[8px] px-2.5 text-left transition-colors duration-[var(--dur-1)]', phone ? 'min-h-14 py-1.5 text-[15px]' : 'min-h-11 py-1 text-[13.5px]', path === `/chat/${card.chatId}` ? 'bg-side-active text-fg' : 'text-fg-2 hov:bg-side-hover hov:text-fg')}>
-          <span className="min-w-0 truncate">{session!.title}</span>
-          <span className={cn('block truncate leading-[1.35] text-fg-3', phone ? 'text-[13px]' : 'text-[12px]')}>
+          <span className="flex min-w-0 items-center gap-2">
+            {/* the Next look's chat tile: the title's letter on the chat's own hue */}
+            {next && (
+              <span aria-hidden className="nx-ricon" data-mode="chat" style={{ '--h': hueOf(card.chatId) } as CSSProperties}>
+                <span className="nx-rletter">{firstLetter(session!.title)}</span>
+              </span>
+            )}
+            <span className="min-w-0 truncate">{session!.title}</span>
+          </span>
+          <span className={cn('block truncate leading-[1.35] text-fg-3', phone ? 'text-[13px]' : 'text-[12px]', next && 'pl-7')}>
             {card.owner}'s chat, {ROLE_WORDS[card.access]}
           </span>
         </Link>

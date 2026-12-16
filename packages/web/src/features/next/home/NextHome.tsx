@@ -23,11 +23,12 @@ export function NextHome({ mode, composer, dock, phone }: { mode: Exclude<StartM
         <Hero phone={phone} composer={phone ? undefined : composer} />
         <div className="nxh-low">
           <div className="nxh-col">
-            <ModesNote />
             <HomeApprovals />
             <PickUp mode={mode} />
             <LearningsBadge />
             <SetupLaterSection />
+            {/* a settings tip, after the content: never between the hero and what needs you */}
+            <ModesNote />
           </div>
           <div className="nxh-col">
             <Widgets />

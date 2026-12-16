@@ -9,13 +9,15 @@
  */
 import { useMemo, type ComponentType, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { Bot, CalendarDays, House, Search, SquarePen } from 'lucide-react';
+import { Bot, CalendarClock, CalendarDays, House, Laptop, Moon, Sailboat, Search, SquarePen, Sun, Wrench } from 'lucide-react';
 import { useHub } from '@/store/store';
-import { openPalette } from '@/store/ui';
+import { openPalette, toggleTheme, useUi } from '@/store/ui';
 import { cn } from '@/lib/text';
 import { useIsOwner } from '@/lib/people';
 import { openAssistantChat } from '@/lib/next';
-import { Mark } from '@/components/brand/Mark';
+import { Brand } from '@/components/brand/Mark';
+import { Tooltip } from '@/components/ui/Tooltip';
+import { usePins } from '@/features/next/home/Widgets';
 import { MOD } from '@/components/ui/Kbd';
 import { AccountRow } from '@/components/AccountMenu';
 import { isActive, OWNER_PAGES, sidePages, useInboxCount } from '@/components/nav';
@@ -73,8 +75,8 @@ export function NextSidebar() {
     <aside aria-label="Sidebar" className="nx-rail flex h-full shrink-0 flex-col bg-side pt-safe" style={{ width: NEXT_SIDEBAR_W }}>
       <div className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
         <Link href="/" aria-label="Conclave, Home" className="nx-brand">
-          <Mark size={24} />
-          <span className="nx-wordmark">Conclave</span>
+          {/* Classic's own mark and wordmark (Mona Sans 600) */}
+          <Brand size={16} />
         </Link>
         <span className="flex-1" />
         <FoldButton />
@@ -103,16 +105,21 @@ export function NextSidebar() {
             {r.to === '/meetings' && <MeetingHint />}
           </NavRow>
         ))}
+        {/* Tools: skills, tools, MCP servers and plugins; Workflows and Canvas stay in More and the mode row */}
+        <NavRow Icon={Wrench} label="Tools" to="/extensions" on={path.startsWith('/extensions')} />
         <MoreRow path={path} />
       </nav>
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
+        <MadeByYou path={path} />
         <NextFolders />
         <div {...unfileOnDrop} className="nx-list">
           <SideSessions mode={listMode} next={nextList} />
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1 px-2 pt-1 pb-2 pb-safe">
+      <div className="flex shrink-0 items-center gap-0.5 px-2 pt-1 pb-2 pb-safe">
         <AccountRow className="min-w-0 flex-1" />
+        <ThemeToggle />
+        <DevicesButton />
         <NextPet />
       </div>
     </aside>
@@ -148,6 +155,64 @@ function NavRow({ Icon, label, to, on, onClick, children }: { Icon: Icon; label:
     <button type="button" onClick={onClick} aria-current={on ? 'page' : undefined} className={cls}>
       {inner}
     </button>
+  );
+}
+
+/**
+ * Made by you (r5): what the owner set up to run for them, one row each: the tiles pinned on Home and the
+ * routines that are on (at most three, then Routines). Nothing made yet: no group.
+ */
+function MadeByYou({ path }: { path: string }) {
+  const pins = usePins();
+  const routines = useHub((s) => s.routines);
+  const on = Object.values(routines)
+    .filter((r) => r.enabled)
+    .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity));
+  const focus = pins.includes('focus');
+  if (!focus && !on.length) return null;
+  return (
+    <section aria-labelledby="nx-made" className="nx-made">
+      <div className="nx-side-head">
+        <h2 id="nx-made">Made by you</h2>
+      </div>
+      {focus && <NavRow Icon={Sailboat} label="Focus boat" to="/" on={false} />}
+      {on.slice(0, 3).map((r) => (
+        <NavRow key={r.id} Icon={CalendarClock} label={r.name} to={`/routines/${r.id}`} on={path === `/routines/${r.id}`} />
+      ))}
+      {on.length > 3 && (
+        <Link href="/routines" className="nx-nav nx-viewall">
+          <span className="w-4 shrink-0" />
+          All {on.length} routines
+        </Link>
+      )}
+    </section>
+  );
+}
+
+/** Light or dark in one tap, beside the account (r5's footer). System stays in Settings, Appearance. */
+function ThemeToggle() {
+  const dark = useUi((s) => s.resolved === 'dark');
+  const label = dark ? 'Switch to light' : 'Switch to dark';
+  const Icon = dark ? Sun : Moon;
+  return (
+    <Tooltip content={label}>
+      <button type="button" aria-label={label} onClick={toggleTheme} className="nx-foot-btn">
+        <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      </button>
+    </Tooltip>
+  );
+}
+
+/** Devices, with how many are online (r5's device toggle, on Conclave's own page). */
+function DevicesButton() {
+  const online = useHub((s) => Object.values(s.devices).filter((d) => d.online).length);
+  const label = `Devices, ${online} online`;
+  return (
+    <Tooltip content={label}>
+      <Link href="/devices" aria-label={label} className="nx-foot-btn">
+        <Laptop className="size-4" strokeWidth={1.75} aria-hidden />
+      </Link>
+    </Tooltip>
   );
 }
 

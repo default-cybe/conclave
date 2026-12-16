@@ -1,6 +1,6 @@
 /**
  * On your home (r7 DESIGN.md §1.8): only the tiles the owner pinned, at most
- * six; with none, one dashed "Add something here" tile. Tiles: the Focus boat
+ * six, then a dashed "Add something here" tile. A first visit has the Focus boat. Tiles: the Focus boat
  * (a local timer), Usage this week (the /usage endpoint), a routine (next run
  * and Run now), and Today.
  */
@@ -26,7 +26,8 @@ const pinListeners = new Set<() => void>();
 
 function readPins(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+    // never pinned anything: Home starts with the Focus boat, not an empty tile (unpinning it saves [])
+    const v = JSON.parse(localStorage.getItem(PINS_KEY) ?? '["focus"]');
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, MAX_PINS) : [];
   } catch {
     return [];
@@ -38,7 +39,7 @@ function writePins(p: string[]) {
   localStorage.setItem(PINS_KEY, JSON.stringify(pinCache));
   pinListeners.forEach((l) => l());
 }
-const usePins = () =>
+export const usePins = () =>
   useSyncExternalStore(
     (l) => (pinListeners.add(l), () => void pinListeners.delete(l)),
     () => pinCache,
