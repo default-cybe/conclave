@@ -40,6 +40,7 @@ import { BrowserLive } from '@/features/chat/BrowserLive';
 import { ChatMessages } from './ChatMessages';
 import { ContinueDialog } from './ContinueDialog';
 import { PreviewPanel, PreviewSheet } from './Preview';
+import { useArtifactDock } from '@/features/next/panel/RightPanel';
 import { EmptyConversation } from '@/features/home/EmptyConversation';
 import { setStartMode } from '@/features/home/start';
 import { closePreview, openContinue, useChatUi } from './state';
@@ -117,14 +118,17 @@ export default function ChatPage() {
   // the window's title; phones draw the header themselves (PhoneChatHeader)
   usePageHeader(id ? (session?.title ?? 'Chat') : 'Chat');
 
+  // the Next look docks artifacts in the right panel on a wide screen (features/next/panel); not in someone else's chat
+  const dock = useArtifactDock(bp === 'wide' && !!session && !guest, PANEL_W);
+
   if (session && !isChat(session)) return <Redirect to={`/s/${session.id}`} replace />;
   // a phone's new chat is Home
   if (phone && !id && !pendingNew && !new URLSearchParams(search).has('list')) return <Redirect to="/?chat" replace />;
 
-  const previewW = dockPreview && preview ? Math.max(420, Math.round(width * 0.46)) : 0;
   // the chat's cards at the right on wide screens, unless a preview has that place
   const wide = bp === 'wide';
-  const panel = !!session && !guest && wide && contextOpen && !previewW;
+  const previewW = dockPreview && preview && !dock.on ? Math.max(420, Math.round(width * 0.46)) : 0;
+  const panel = !!session && !guest && wide && ((contextOpen && !previewW) || dock.open);
   const missing = useMissingSession(id);
 
   const onDragOver = (e: DragEvent) => {
@@ -191,9 +195,9 @@ export default function ChatPage() {
         )}
         {column}
       </div>
-      {dockPreview ? <PreviewPanel width={previewW} /> : <PreviewSheet />}
+      {dock.on ? null : dockPreview ? <PreviewPanel width={previewW} /> : <PreviewSheet />}
       {panel && session && (
-        <div className="shrink-0 anim-right" style={{ width: PANEL_W }}>
+        <div className="shrink-0 anim-right" style={{ width: dock.width }}>
           <ContextPanel session={session} />
         </div>
       )}

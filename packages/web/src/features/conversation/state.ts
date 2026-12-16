@@ -9,6 +9,8 @@ import type { ChatSettings } from '@conclave/core/types';
 import type { Attachment } from '@conclave/core/client';
 import { isEffortSetting } from '@conclave/core/providers/effort';
 import { isCyberProgram, type CyberProgram } from '@conclave/core/providers/access-programs';
+import { nextOnNow } from '@/lib/next/prefs';
+import { useUi } from '@/store/ui';
 
 export type Thinking = NonNullable<ChatSettings['thinking']>;
 
@@ -42,8 +44,13 @@ export interface Asking {
 
 export interface PreviewDoc {
   key: string;
-  lang: 'html' | 'svg';
+  /** markdown: the Next look's artifact panel only (features/next/panel). */
+  lang: 'html' | 'svg' | 'markdown';
   code: string;
+  /** A file's name, for the panel's title. */
+  name?: string;
+  /** The file it came from: a later write of the same path updates the open artifact. */
+  path?: string;
 }
 
 interface ChatUi {
@@ -177,8 +184,21 @@ export function usePutBack(sessionId: string, take: (b: PutBack) => void) {
   }, [back, sessionId]);
 }
 
+/** Mounted places that show the open preview (Preview.tsx, the Next right panel): with none, a file opens in the media viewer. */
+let hosts = 0;
+export const previewHosted = () => hosts > 0;
+export function usePreviewHost(on = true) {
+  useEffect(() => {
+    if (!on) return;
+    hosts++;
+    return () => void hosts--;
+  }, [on]);
+}
+
 export function openPreview(doc: PreviewDoc) {
   set({ preview: doc });
+  // the Next look shows it as the right panel's artifact tab (features/next/panel)
+  if (nextOnNow()) useUi.getState().set({ panelTab: 'artifact' });
 }
 
 export function closePreview() {

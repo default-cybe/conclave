@@ -1,0 +1,125 @@
+/* The Next look's right panel (r7 DESIGN.md 4). Only Next components render
+   these classes, so Classic is untouched. Tabs as words with an ink underline,
+   sections divided by one rule, no boxed cards; the artifact is a sheet. */
+
+.nx-rp {
+  position: relative; display: flex; height: 100%; min-height: 0; width: 100%; flex-direction: column;
+  border-left: 1px solid var(--rule); background: color-mix(in oklab, var(--bg), var(--side) 35%);
+}
+.nx-rp[data-tab='artifact'] { background: var(--bg); }
+
+/* ---- tabs -------------------------------------------------------------- */
+.nx-rp-tabs {
+  display: flex; height: 54px; flex-shrink: 0; align-items: stretch; gap: 4px; padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.nx-rp-tab {
+  position: relative; display: inline-flex; min-width: 0; align-items: center; gap: 6px; padding: 0 8px;
+  font-size: 14px; font-weight: 550; color: var(--fg-3); white-space: nowrap;
+  transition: color var(--dur-1) var(--nx-std);
+}
+.nx-rp-tab.is-art { max-width: 46%; }
+.nx-rp-tab::after {
+  content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px;
+  background: var(--fg); transform: scaleX(0); transition: transform 180ms var(--nx-out);
+}
+.nx-rp-tab[aria-selected='true'] { color: var(--fg); }
+.nx-rp-tab[aria-selected='true']::after { transform: scaleX(1); }
+@media (hover: hover) { .nx-rp-tab:hover { color: var(--fg); } }
+.nx-rp-tab:focus-visible { outline: 2px solid var(--signal); outline-offset: -6px; border-radius: 8px; }
+.nx-rp-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11.5px; line-height: 18px; text-align: center;
+  background: color-mix(in oklab, var(--warn) 16%, transparent); color: var(--warn);
+}
+.nx-rp-body { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 32px; }
+
+/* ---- grip (artifact width) --------------------------------------------- */
+.nx-rp-grip {
+  position: absolute; z-index: 2; top: 50%; left: -7px; display: grid; width: 14px; height: 58px; place-items: center;
+  transform: translateY(-50%); cursor: col-resize; touch-action: none;
+}
+.nx-rp-grip > span { width: 6px; height: 44px; border-radius: 3px; background: var(--rule-2); transition: background-color var(--dur-1); }
+.nx-rp-grip:hover > span, .nx-rp-grip:focus-visible > span { background: var(--fg-3); }
+.nx-rp-grip:focus-visible { outline: none; }
+
+/* ---- Details: state block and sections --------------------------------- */
+.nx-state { padding: 14px 18px 14px; border-bottom: 1px solid var(--rule); }
+.nx-state-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-4); flex-shrink: 0; }
+.nx-state[data-tone='live'] .nx-state-dot { background: var(--signal); box-shadow: 0 0 0 4px color-mix(in oklab, var(--signal) 16%, transparent); }
+.nx-state[data-tone='warn'] .nx-state-dot { background: var(--warn); box-shadow: 0 0 0 4px color-mix(in oklab, var(--warn) 16%, transparent); }
+.nx-state[data-tone='fault'] .nx-state-dot { background: var(--fault); }
+.nx-state-word { font-size: 15px; font-weight: 650; }
+.nx-state[data-tone='dim'] .nx-state-word { color: var(--fg); }
+.nx-state-where { margin-top: 6px; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-3); }
+
+.nx-card { border-bottom: 1px solid var(--rule); }
+.nx-card-head {
+  display: flex; min-height: 46px; width: 100%; align-items: center; gap: 10px; padding: 0 14px 0 18px; text-align: left;
+  transition: background-color var(--dur-1) var(--nx-std);
+}
+@media (hover: hover) { .nx-card-head:hover { background: var(--bg-hover); } }
+.nx-card-head:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+.nx-card-title { flex-shrink: 0; font-size: 13px; font-weight: 650; color: var(--fg); }
+.nx-card-value { display: flex; min-width: 0; margin-left: auto; align-items: center; justify-content: flex-end; gap: 6px; overflow: hidden; white-space: nowrap; font-size: 13px; color: var(--fg-2); }
+.nx-card-chev { width: 14px; height: 14px; flex-shrink: 0; color: var(--fg-4); transition: transform 180ms var(--nx-std); }
+.nx-card-body { padding: 0 18px 14px; font-size: 13px; }
+.nx-card-body .text-ok { font-weight: 600; }
+.nx-card-body .text-fault { font-weight: 600; }
+
+/* ---- Files ------------------------------------------------------------- */
+.nx-rp-body [data-files-tab] { padding: 12px 14px 0; }
+.nx-files-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.nx-files-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-3); padding: 0 2px; }
+.nx-files-where span { color: var(--fg-4); }
+.nx-files-search {
+  height: 34px; width: 100%; border-radius: 10px; border: 1px solid var(--rule); background: var(--bg); padding: 0 12px;
+  font-size: 13.5px; color: var(--fg); outline: none; transition: border-color var(--dur-1);
+}
+.nx-files-search::placeholder { color: var(--fg-3); }
+.nx-files-search:focus { border-color: var(--fg-3); }
+.nx-rp-body [data-files-group] > h4 { font-size: 11.5px; font-weight: 650; color: var(--fg-3); }
+.nx-rp-body [data-files-tab] li > button, .nx-rp-body [data-files-tab] li > [data-media] { min-height: 40px; }
+
+/* ---- Findings ---------------------------------------------------------- */
+.nx-rp-body > section[aria-labelledby='wf-findings'] { padding: 8px 18px 0; }
+
+/* ---- the artifact ------------------------------------------------------ */
+.nx-art { position: relative; background: var(--bg); }
+.nx-art-head { display: flex; height: 58px; flex-shrink: 0; align-items: center; gap: 10px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--rule); }
+.nx-art-tile {
+  display: grid; width: 32px; height: 32px; flex-shrink: 0; place-items: center; border-radius: 9px;
+  background: color-mix(in oklab, var(--signal) 12%, var(--bg)); color: var(--signal);
+}
+.nx-art[data-artifact='svg'] .nx-art-tile { background: color-mix(in oklab, var(--p-canvas, var(--signal)) 12%, var(--bg)); color: var(--p-canvas, var(--signal)); }
+.nx-art[data-artifact='markdown'] .nx-art-tile { background: color-mix(in oklab, var(--p-assistant, var(--signal)) 12%, var(--bg)); color: var(--p-assistant, var(--signal)); }
+.nx-art-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 20px; color: var(--fg); }
+.nx-art-sub { display: block; font-size: 12px; line-height: 16px; color: var(--fg-3); }
+.nx-art-tools { display: flex; align-items: center; gap: 2px; }
+.nx-art-note { margin: 0; flex-shrink: 0; padding: 7px 16px; border-bottom: 1px solid var(--rule); font-size: 12.5px; color: var(--fg-3); }
+.nx-art-body { position: relative; min-height: 0; flex: 1; background: var(--surface-2); }
+.nx-art-body.is-frame { padding: 12px; }
+.nx-art-body.is-frame > iframe { inset: 12px; width: calc(100% - 24px); height: calc(100% - 24px); border-radius: 10px; box-shadow: 0 0 0 1px var(--rule), 0 6px 22px rgb(0 0 0 / 0.08); }
+.nx-art-md { position: absolute; inset: 0; overflow: auto; background: var(--bg); padding: 26px 32px 40px; }
+.nx-art-md > * { max-width: 72ch; margin-inline: auto; }
+.nx-art-toast {
+  position: absolute; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px;
+  background: var(--solid); color: var(--solid-fg); font-size: 12.5px; animation: nx-fade 150ms var(--nx-out) both;
+}
+
+@media (max-width: 767px) {
+  .nx-art-head { height: 60px; padding: 0 6px 0 14px; gap: 8px; }
+  .nx-art-sub { display: none; }
+  .nx-art-body.is-frame { padding: 0; }
+  .nx-art-body.is-frame > iframe { inset: 0; width: 100%; height: 100%; border-radius: 0; box-shadow: none; }
+  .nx-art-md { padding: 18px 16px 32px; }
+  .nx-rp-tabs { padding: 0 6px; }
+  .nx-card-head { min-height: 50px; padding: 0 12px 0 16px; }
+  .nx-card-body { padding: 0 16px 14px; }
+  .nx-state { padding: 12px 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-rp-tab::after, .nx-card-chev { transition: none; }
+  .nx-art-toast { animation: none; }
+}
+:root[data-motion='reduce'] .nx-rp-tab::after, :root[data-motion='reduce'] .nx-card-chev { transition: none; }

@@ -15,6 +15,8 @@ import { ImageLink, isCodeFenceClosed, useThrottledText } from '@/features/chat/
 import { useUi } from '@/store/ui';
 import { Diagram, diagramKind } from './Diagram';
 import { openPreview, useChatUi } from './state';
+import { useNext } from '@/lib/next';
+import { isMarkdownLang, MD_PREVIEW_LINES } from '@/features/next/panel/render';
 import './chat.css';
 
 type PreviewLang = 'html' | 'svg';
@@ -31,7 +33,9 @@ export function ChatCode({ code, lang, closed = true, streaming = false, preview
   const [copied, copy] = useCopy();
   // while the fence is still open the code changes on every delta: highlighting it each time is wasted, it renders as plain text until the fence closes
   const html = useMemo(() => (closed || !streaming ? highlight(code, lang) : null), [closed, streaming, code, lang]);
-  const pv = previewLang(lang, code);
+  const next = useNext();
+  // the Next look also previews a markdown block long enough to be a document
+  const pv = previewLang(lang, code) ?? (next && isMarkdownLang(lang) && code.split('\n').length >= MD_PREVIEW_LINES ? 'markdown' : undefined);
   const open = useChatUi((s) => (previewKey ? s.preview?.key === previewKey : false));
   return (
     <div data-preview-key={pv ? (previewKey ?? code.slice(0, 64)) : undefined} className="cv-code group/code my-3 min-w-0 rounded-[var(--r-2)] border border-rule bg-sunk">
