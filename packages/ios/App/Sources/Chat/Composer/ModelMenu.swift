@@ -18,20 +18,22 @@ struct ModelMenu: View {
         let row = groups.lazy.flatMap(\.rows).first { $0.ref == current }
         let phone = Metrics(sizeClass).compact
         Button { open = true } label: {
-            HStack(spacing: 6) {
-                // Same model for all work is on: the web's SameModelDot, a 6 pt signal dot
-                if session.chat?.sameModel == true { Circle().fill(Tone.signal).frame(width: 6, height: 6) }
-                if let row { MakerLogo(key: row.harness ? ModelPicks.agents : (ModelPicks.makerOf(row.model) ?? "")).frame(width: 14, height: 14) }
-                Text(Effort.words(session.model.isEmpty ? nil : session.model, session.chat?.thinking, row?.model.effort)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
+            if NextLook.shared.on { nextChip(row, phone: phone) } else {
+                HStack(spacing: 6) {
+                    // Same model for all work is on: the web's SameModelDot, a 6 pt signal dot
+                    if session.chat?.sameModel == true { Circle().fill(Tone.signal).frame(width: 6, height: 6) }
+                    if let row { MakerLogo(key: row.harness ? ModelPicks.agents : (ModelPicks.makerOf(row.model) ?? "")).frame(width: 14, height: 14) }
+                    Text(Effort.words(session.model.isEmpty ? nil : session.model, session.chat?.thinking, row?.model.effort)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.fg4)
+                }
+                .font(.sans(phone ? 14 : 13))
+                .foregroundStyle(Tone.fg2)
+                .padding(.horizontal, 8)
+                .frame(height: phone ? 44 : 30)
+                .contentShape(Rectangle())
             }
-            .font(.sans(phone ? 14 : 13))
-            .foregroundStyle(Tone.fg2)
-            .padding(.horizontal, 8)
-            .frame(height: phone ? 44 : 30)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(QuietPress(radius: Radius.r1))
+        .buttonStyle(QuietPress(radius: NextLook.shared.on ? 8 : Radius.r1))
         .accessibilityLabel("Model")
         .accessibilityValue(session.chat?.sameModel == true ? "Same model for all work" : "")
         .onChange(of: openTick) { open = true }
@@ -42,6 +44,25 @@ struct ModelMenu: View {
                 .presentationDetents([.medium, .large])
         }
         .task { await hub.loadModels() }
+    }
+
+    /// The Next look's chip (web features/next/chat/ModelChip.tsx): the maker's mark, the name in ink and the
+    /// effort in fg-3, no chevron, no box. A narrow row shortens the name first, never the effort.
+    private func nextChip(_ row: ModelPicks.Row?, phone: Bool) -> some View {
+        let name = ModelRefs.displayName(session.model.isEmpty ? nil : session.model)
+        let e = row?.model.effort
+        let level = e.flatMap { $0.levels.count > 1 ? Effort.shown(session.chat?.thinking, $0) : nil }
+        return HStack(spacing: 6) {
+            if session.chat?.sameModel == true { Circle().fill(Tone.signal).frame(width: 6, height: 6) }
+            if let row { MakerLogo(key: row.harness ? ModelPicks.agents : (ModelPicks.makerOf(row.model) ?? "")).frame(width: 16, height: 16) }
+            Text(name.isEmpty ? "Choose a model" : name).font(.sans(phone ? 14 : 13, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
+            if let level, level != .off {
+                Text(Effort.label(level, e)).font(.sans(phone ? 13 : 12)).foregroundStyle(Tone.fg3).fixedSize()
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: phone ? 44 : 28)
+        .contentShape(Rectangle())
     }
 }
 

@@ -148,6 +148,20 @@ enum MockHub {
         if path == "/api/me", method == "GET", ProcessInfo.processInfo.arguments.contains("-member") {
             return (200, #"{"id":"m1","name":"sam","displayName":"Sam Lee","role":"member","preferences":{},"providers":[{"provider":"anthropic","name":"Anthropic","source":"hub","monthlyUsd":10,"spentUsd":3.2}]}"#)
         }
+        // `-next`: the owner on a hub with ui.next, the Next look on (`-nextTheme <palette>`), three chat folders
+        if ProcessInfo.processInfo.arguments.contains("-next") {
+            if path == "/api/me", method == "GET" {
+                let theme = UserDefaults.standard.string(forKey: "nextTheme") ?? "orbit"
+                return (200, #"{"id":"owner","name":"owner","displayName":"Kai","role":"owner","email":"kai@dymnitguys.com","people":true,"next":true,"preferences":{"defaultModel":"anthropic/claude-opus-5-5","next":{"look":"next","theme":"\#(theme)","adaptive":false,"pet":"on","petHidden":[]}}}"#)
+            }
+            if path.hasPrefix("/api/chat-folders") {
+                if method == "DELETE" { return (200, #"{"ok":true}"#) }
+                if method == "POST" { return (201, #"{"id":"f9","name":"New","position":3,"sessions":[]}"#) }
+                if method == "PATCH" { return (200, #"{"id":"f1","name":"FSE paper","color":"violet","icon":"book","position":0,"sessions":["s13","s11"]}"#) }
+                return (200, #"[{"id":"f1","name":"FSE paper","color":"violet","icon":"book","position":0,"sessions":["s13","s11"]},{"id":"f2","name":"Homelab","color":"teal","icon":"home","position":1,"sessions":["s3","s12","s17"]},{"id":"f3","name":"Trips","color":"amber","icon":"star","position":2,"sessions":["s4","sh1"]}]"#)
+            }
+        }
+        if path == "/api/assistant/home" { return session("a1", patch: nil) }
         // the owner's real shape: sign-in name "owner", the name to show set apart, several people
         if path == "/api/me" { return (200, method == "PATCH" ? #"{"ok":true}"# : #"{"id":"owner","name":"owner","displayName":"Kai","role":"owner","email":"kai@dymnitguys.com","people":true,"preferences":{"defaultModel":"anthropic/claude-opus-5-5","splitView":["s2","s3"]}}"#) }
         if path == "/api/me/usage" { return (200, #"{"week":{"from":1,"tokens":412000,"costUsd":3.4},"month":{"from":1,"tokens":1830000,"costUsd":14.2}}"#) }

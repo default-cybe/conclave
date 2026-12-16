@@ -34,6 +34,8 @@ struct ConclaveApp: App {
                 if reduce, t.animation != nil { t.animation = .linear(duration: Motion.dur1) }
             }
             .modifier(PrivacyCover())
+            // the Next look's switch sweep; nothing is mounted unless a switch runs
+            .modifier(NextSeamLayer())
     }
 
     private var scheme: ColorScheme? {

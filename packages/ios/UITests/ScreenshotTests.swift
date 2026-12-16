@@ -203,6 +203,27 @@ final class ScreenshotTests: XCTestCase {
     }
     @MainActor func testPairLight() throws { try pair("light") }
     @MainActor func testPairDark() throws { try pair("dark") }
+    /// The owner's Next look (`-next`): chat folders over the list, the Orbit palette, the model chip.
+    @MainActor func testNextSideLight() throws { try page("nextside", "light", ["-next", "-sideMode", "chat", "-openChat", "s13"]) { $0.buttons["folder-f1"] } }
+    @MainActor func testNextSideDark() throws { try page("nextside", "dark", ["-next", "-sideMode", "chat", "-openChat", "s13"]) { $0.buttons["folder-f1"] } }
+    /// Folder FSE paper open, on the Lichen palette.
+    @MainActor func testNextFolderLight() throws {
+        try page("nextfolder", "light", ["-next", "-nextTheme", "lichen", "-sideMode", "chat", "-nextOpenFolders", "f1"]) { Self.text($0, "FSE paper: rewrite threats to validity") }
+    }
+    @MainActor func testNextFolderDark() throws {
+        try page("nextfolder", "dark", ["-next", "-nextTheme", "lichen", "-sideMode", "chat", "-nextOpenFolders", "f1"]) { Self.text($0, "FSE paper: rewrite threats to validity") }
+    }
+    /// Settings > Look: Next look, Palette (Classic and five), Adaptive accent.
+    @MainActor func testNextSettingsLight() throws { try page("nextsettings", "light", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
+    @MainActor func testNextSettingsDark() throws { try page("nextsettings", "dark", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
+    /// Assistant in the mode switch opens its one chat (a1) at once.
+    @MainActor func testNextAssistantLight() throws {
+        try page("nextassistant", "light", ["-next", "-sideMode", "chat"]) { app in
+            let b = app.buttons["mode-assistant"]
+            if b.waitForExistence(timeout: 12) { b.tap() }
+            return app.buttons["composer-send"].exists ? app.buttons["composer-send"] : app.textViews.firstMatch
+        }
+    }
     @MainActor func testSettingsLight() throws { try page("settings", "light", ["-openPage", "settings"]) { $0.staticTexts["0.4.107"] } }
     @MainActor func testSettingsDark() throws { try page("settings", "dark", ["-openPage", "settings"]) { $0.staticTexts["0.4.107"] } }
 
