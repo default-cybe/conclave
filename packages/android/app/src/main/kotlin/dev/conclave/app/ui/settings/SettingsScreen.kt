@@ -104,6 +104,7 @@ enum class SettingsPage(val label: String) {
     INBOX("Inbox"),
     CHATS("Chats"),
     SESSIONS("Sessions"),
+    ALL("All conversations"),
     TASKS("Tasks"),
     ROUTINES("Routines"),
     GOALS("Goals"),
@@ -117,14 +118,15 @@ enum class SettingsPage(val label: String) {
     DEVICES("Devices"),
     MAP("Map"),
     SPLIT("Side by side"),
+    EXTENSIONS("Extensions"),
 }
 
 /** The sections of pages at the top of Settings, under quiet headings, in this order. Devices is under Hub; Agents and Map under Advanced (the web's More, Advanced). */
 private val PAGE_SECTIONS = listOf(
-    "Conversations" to listOf(SettingsPage.INBOX, SettingsPage.CHATS, SettingsPage.SESSIONS),
+    "Conversations" to listOf(SettingsPage.INBOX, SettingsPage.CHATS, SettingsPage.SESSIONS, SettingsPage.ALL),
     "Automation" to listOf(SettingsPage.TASKS, SettingsPage.GOALS, SettingsPage.ROUTINES, SettingsPage.WORKFLOWS),
     "Memory and usage" to listOf(SettingsPage.MEMORY, SettingsPage.REFLECT, SettingsPage.IMPORT, SettingsPage.USAGE),
-    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.MAP, SettingsPage.SPLIT),
+    "Advanced" to listOf(SettingsPage.AGENTS, SettingsPage.EXTENSIONS, SettingsPage.MAP, SettingsPage.SPLIT),
 )
 
 /**
@@ -221,7 +223,8 @@ fun SettingsScreen(
             // ---------------------------------------------------------------- pages
             PAGE_SECTIONS.forEachIndexed { i, (label, pages) ->
                 Group(label, first = i == 0)
-                pages.forEach { page ->
+                // Extensions is the owner's (web nav.ts OWNER_PAGES)
+                pages.filter { it != SettingsPage.EXTENSIONS || isOwner }.forEach { page ->
                     PageRow(page.label, count = if (page == SettingsPage.INBOX) waiting else 0, onClick = { onOpenPage(page) })
                 }
             }

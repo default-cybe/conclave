@@ -77,7 +77,7 @@ object Canvas {
 
     // ---- the files ----
 
-    private fun codeSession(s: Session) = !s.archived && !Delegated.underParent(s) && Start.modeOf(s) == StartMode.CODE && s.cwd.isNotBlank()
+    internal fun codeSession(s: Session) = !s.archived && !Delegated.underParent(s) && Start.modeOf(s) == StartMode.CODE && s.cwd.isNotBlank()
 
     /** The newest Code session of each folder (device and cwd), newest folder first, at most [max]. */
     fun folderSessions(sessions: Iterable<Session>, max: Int = 12): List<Session> =
@@ -119,6 +119,9 @@ object Canvas {
         is CanvasFile.Program -> "/canvas/program/${enc(f.name)}?device=${enc(f.device)}&cwd=${enc(f.cwd)}"
         is CanvasFile.Workflow -> "/canvas/workflow/${enc(f.runId ?: f.id)}"
     }
+
+    /** A file's list key: unique in its group, a run by its run id (two runs of one workflow share id and name). */
+    fun rowKey(group: String, f: CanvasFile): String = "$group:${webPath(f)}"
 
     /** What New made, as the file its read-only canvas opens. */
     fun newFile(made: NewCanvasProgram): CanvasFile.Program = CanvasFile.Program(made.view.name, made.device, made.cwd, made.sessionId)

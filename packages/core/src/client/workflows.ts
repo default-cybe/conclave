@@ -179,6 +179,8 @@ export interface WorkflowRoutesDto {
     rss: number;
     at: number;
     commands: { running: number; waiting: number; cap: number };
+    /** Background commands agents left running; absent on hubs before 0.4.133. */
+    background?: Array<{ id: string; sessionId: string; command: string; startedAt: number }>;
     admission: { waiting: number; busy: boolean };
   } | null;
   liveAgents: number;

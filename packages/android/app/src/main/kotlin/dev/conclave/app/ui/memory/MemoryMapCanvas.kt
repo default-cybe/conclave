@@ -43,6 +43,7 @@ import dev.conclave.client.logic.MemoryIndex
 import dev.conclave.client.logic.MemoryLinks
 import dev.conclave.client.logic.MemoryMapState
 import dev.conclave.client.logic.MemoryMaps
+import dev.conclave.client.logic.MemoryTime
 import dev.conclave.client.logic.areaId
 import dev.conclave.client.map.LBox
 import dev.conclave.client.map.Insets
@@ -98,7 +99,7 @@ private class Boxes {
 // ----- Tree ------------------------------------------------------------------------
 
 @Composable
-fun MemoryTreeCanvas(ix: MemoryIndex, center: String, picked: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+fun MemoryTreeCanvas(ix: MemoryIndex, center: String, picked: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier, cut: Long? = null) {
     val c = Conclave.colors
     val d = LocalDensity.current.density
     val measurer = rememberTextMeasurer(cacheSize = 64)
@@ -138,11 +139,13 @@ fun MemoryTreeCanvas(ix: MemoryIndex, center: String, picked: String?, onPick: (
                     view = MapViews.clamp(next, current.bounds.let { LBox(it[0], it[1], it[2], it[3]) }, size.width / d.toDouble(), size.height / d.toDouble())
                 }
             }
-            .pointerInput(center) {
+            .pointerInput(center, cut) {
                 detectTapGestures(onTap = { pos ->
                     val v = view ?: return@detectTapGestures
                     val (wx, wy) = MapViews.toWorld(v, pos.x / d.toDouble(), pos.y / d.toDouble())
                     val hit = MemoryMaps.hit(current, wx, wy, 8.0 / v.k) ?: return@detectTapGestures
+                    // an item written after the scrubber's cut is faded and takes no taps, as in 3D
+                    if (cut != null && (hit.item?.at ?: 0L) > cut) return@detectTapGestures
                     when (hit.t.kind) {
                         MTKind.AREA, MTKind.GROUP -> open = if (hit.id in open) open - hit.id else open + hit.id
                         MTKind.MORE -> hit.t.key?.let { k -> more = more + (k to (more[k] ?: 0) + MemoryMaps.MORE_STEP) }
@@ -182,8 +185,11 @@ fun MemoryTreeCanvas(ix: MemoryIndex, center: String, picked: String?, onPick: (
             val h = (p.h * v.k * d).toFloat()
             if (x > size.width || x + w < 0 || y - h > size.height || y + h < 0) continue
             val on = p.item?.id == picked || (p.t.kind == MTKind.FOCUS)
+            // the time scrubber: an item written after the cut steps back, nothing moves
+            val gone = cut != null && (p.item?.at ?: 0L) > cut
             val color = when {
                 p.item?.id == picked -> c.signal
+                gone -> c.fg4.copy(alpha = 0.45f)
                 p.t.kind == MTKind.MORE || p.t.kind == MTKind.GROUP -> c.fg3
                 else -> c.fg
             }
@@ -372,7 +378,7 @@ private fun drawnEdges(g: MemoryGraph, l: dev.conclave.client.logic.LinkLayout):
 // ----- 3D --------------------------------------------------------------------------
 
 @Composable
-fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier, cut: Long? = null) {
     val c = Conclave.colors
     val d = LocalDensity.current.density
     val measurer = rememberTextMeasurer(cacheSize = 32)
@@ -389,6 +395,8 @@ fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: St
     val n = links.items.size
     val deg = remember(links) { IntArray(n) { g.nodes[links.items[it].node].degree } }
     val hot = remember(deg) { deg.sortedDescending().getOrElse(n / 12) { 0 }.coerceAtLeast(3) }
+    // the time scrubber: points written after the cut fade to a trace and take no taps
+    val gone = remember(links, cut) { BooleanArray(n) { MemoryTime.isAfter(g, links.items[it].node, cut) } }
     // orbit: yaw round y, pitch round x, the camera's distance from the origin
     // Timeline as the web's home on a phone: square to history, looking down from (0, 0.7, 1)·d, with
     // d fitting 1.2 SPAN across the width (f below spans FOV over the narrower side, the width on a phone)
@@ -417,12 +425,12 @@ fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: St
                     dist = (dist / zoom).coerceIn(holo.extent * 0.35, holo.extent * 5)
                 }
             }
-            .pointerInput(holo) {
+            .pointerInput(holo, gone) {
                 detectTapGestures(onTap = { pos ->
                     var best = -1
                     var bd = 22f * d
                     for (i in 0 until n) {
-                        if (!seen[i]) continue
+                        if (!seen[i] || gone[i]) continue
                         val dd = hypot(sx[i] - pos.x, sy[i] - pos.y)
                         if (dd < bd) {
                             bd = dd
@@ -503,12 +511,16 @@ fun MemoryHoloCanvas(g: MemoryGraph, ix: MemoryIndex, mode: HoloMode, picked: St
                 }
             }
             // points: faint at rest, fuller the more linked, the most linked brighter
-            for (pass in 0..1) {
-                dotPaint.color = (if (pass == 0) c.signal.copy(alpha = 0.55f) else (if (c.dark) c.waveHot else c.signal)).toArgb()
-                dotPaint.strokeWidth = (if (pass == 0) 2.6f else 4.2f) * d
+            for (pass in -1..1) {
+                dotPaint.color = when (pass) {
+                    -1 -> c.fg4.copy(alpha = 0.3f)
+                    0 -> c.signal.copy(alpha = 0.55f)
+                    else -> if (c.dark) c.waveHot else c.signal
+                }.toArgb()
+                dotPaint.strokeWidth = (if (pass == 1) 4.2f else 2.6f) * d
                 val pts = FloatArray(n * 2)
                 var k = 0
-                for (i in 0 until n) if (seen[i] && (deg[i] >= hot) == (pass == 1)) {
+                for (i in 0 until n) if (seen[i] && (if (pass == -1) gone[i] else !gone[i] && (deg[i] >= hot) == (pass == 1))) {
                     pts[k++] = sx[i]
                     pts[k++] = sy[i]
                 }

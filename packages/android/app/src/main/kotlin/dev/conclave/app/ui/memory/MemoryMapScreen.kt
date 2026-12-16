@@ -25,6 +25,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import dev.conclave.client.logic.MemoryTime
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -129,6 +133,8 @@ fun MemoryMapScreen(
     var holo by rememberSaveable { mutableStateOf(if (startView == "timeline") HoloMode.TIMELINE else HoloMode.CLUSTERS) }
     var center by rememberSaveable { mutableStateOf(BRAIN) }
     var picked by rememberSaveable { mutableStateOf(startItem) }
+    /** The time scrubber's cut: null is everything. */
+    var cut by rememberSaveable { mutableStateOf<Long?>(null) }
     val c = Conclave.colors
 
     Scaffold(
@@ -156,12 +162,15 @@ fun MemoryMapScreen(
                             Segmented(holo, listOf(HoloMode.CLUSTERS to "Clusters", HoloMode.TIMELINE to "Timeline"), { holo = it }, Modifier.fillMaxWidth())
                         }
                         StoreLine(l.g)
+                        // as the web: Tree and 3D step back in time; Rings shows every item
+                        val span = remember(l.g) { MemoryTime.span(l.g) }
+                        if (span != null && view != MemView.RINGS) TimeScrubber(l.g, span, cut) { cut = it }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (view) {
-                            MemView.TREE -> MemoryTreeCanvas(l.ix, center, picked, onPick = { picked = it }, modifier = Modifier.fillMaxSize())
+                            MemView.TREE -> MemoryTreeCanvas(l.ix, center, picked, onPick = { picked = it }, modifier = Modifier.fillMaxSize(), cut = cut)
                             MemView.RINGS -> MemoryRingsCanvas(l.g, l.ix, picked, onPick = { picked = it }, modifier = Modifier.fillMaxSize())
-                            MemView.HOLO -> MemoryHoloCanvas(l.g, l.ix, holo, picked, onPick = { picked = it }, modifier = Modifier.fillMaxSize())
+                            MemView.HOLO -> MemoryHoloCanvas(l.g, l.ix, holo, picked, onPick = { picked = it }, modifier = Modifier.fillMaxSize(), cut = cut)
                         }
                     }
                     val n = picked?.let { l.ix.byId[it] }
@@ -182,6 +191,40 @@ fun MemoryMapScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The memory map's time (web TimeScrubber.tsx): drag back to see memory as it was on a day. Items
+ * written after the handle step back; the right end is everything.
+ */
+@Composable
+private fun TimeScrubber(g: MemoryGraph, span: Pair<Long, Long>, cut: Long?, onCut: (Long?) -> Unit) {
+    val c = Conclave.colors
+    val (lo, hi) = span
+    var drag by remember { mutableStateOf<Float?>(null) }
+    // the slider holds ms after lo: epoch ms as a Float step in ~2 minutes, so items written close together had no range
+    val shown = drag?.let { lo + it.toLong() } ?: cut
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Slider(
+            value = drag ?: ((cut ?: hi) - lo).toFloat(),
+            onValueChange = { drag = it },
+            onValueChangeFinished = {
+                drag?.let { onCut(MemoryTime.settle(lo + it.toLong(), lo, hi)) }
+                drag = null
+            },
+            valueRange = 0f..maxOf(1L, hi - lo).toFloat(),
+            modifier = Modifier.weight(1f).semantics { stateDescription = MemoryTime.label(shown) },
+        )
+        if (shown == null) {
+            Text("All time", style = ConclaveType.meta, color = c.fg3)
+        } else {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(MemoryTime.label(shown), style = ConclaveType.metaNum, color = c.fg)
+                Text("${MemoryMaps.num(MemoryTime.existed(g, shown))} existed", style = ConclaveType.metaNum, color = c.fg3)
+            }
+            TextButton(onClick = { onCut(null) }) { Text("Show all") }
         }
     }
 }

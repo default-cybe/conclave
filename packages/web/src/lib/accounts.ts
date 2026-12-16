@@ -11,7 +11,7 @@ import type { LimitFallbackConfig, RefusalFallbackConfig } from '@conclave/core/
 import { parseRefusalEntries } from '@conclave/core/session/refusal-entries';
 import { suggestPrefixes } from '@conclave/core/accounts/prefix';
 import { modelBase } from '@conclave/core/providers/model-id';
-import { annotateWindow, governing, tightestWindow, windowFull } from '@conclave/core/accounts/windows';
+import { annotateWindow, creditsLeft, governing, tightestWindow, windowFull } from '@conclave/core/accounts/windows';
 import type { LogoId } from '@/components/logo';
 import { api } from './api';
 import { useHub } from '@/store/store';
@@ -298,7 +298,8 @@ function routeOf(model: string, status: Pick<AccountsStatus, 'accounts' | 'route
   const ready = (a: AccountDto) =>
     a.enabled &&
     (a.state === 'ready' || a.state === 'unknown') &&
-    !governing(a.windows.map((w) => (w.kind ? w : annotateWindow(w))), bare).some((w) => windowFull(w, now)) &&
+    // a ChatGPT plan with Codex credits left still answers once its windows fill (core assess)
+    (!!creditsLeft(a.windows) || !governing(a.windows.map((w) => (w.kind ? w : annotateWindow(w))), bare).some((w) => windowFull(w, now))) &&
     !(a.cooldowns ?? []).some((c) => c.until > now && (!c.model || modelBase(bareId(c.model)).toLowerCase() === base));
   const current = key ?? (prefix ? status.accounts.find((a) => a.kind === 'subscription' && a.prefix === prefix) : (plans.find(ready) ?? plans[0]));
   // a harness, or a provider no plan or key stands behind: nothing to say

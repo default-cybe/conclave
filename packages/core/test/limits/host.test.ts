@@ -7,6 +7,10 @@
 import { describe, expect, test } from 'bun:test';
 import { HOST_TUNING, HostGuard, agentCommandsDefault, loadWords, memory, type HostSample } from '../../src/limits/host';
 import { agentCommandGate } from '../../src/tools/heavy-gate';
+import { BashTool } from '../../src/tools/bash';
+import { shellRegistry } from '../../src/tools/shells';
+import { DEFAULT_CONFIG } from '../../src/config/schema';
+import { fakeHost, makeCtx, tempDir } from '../tools/helpers';
 
 const GB = 1024 ** 3;
 const sample = (load1: number, freeGb = 4): HostSample => ({ load1, cores: 2, memAvailable: freeGb * GB, memTotal: 8 * GB, rss: 0, at: 0 });
@@ -100,5 +104,41 @@ describe('agent command gate', () => {
     (await c)();
     expect(order).toEqual(['owner', 'agent']);
     expect([agentCommandGate.active, agentCommandGate.waiting]).toEqual([0, 0]);
+  });
+
+  test('a waiter hears how many are ahead of it, in FIFO order', async () => {
+    const a = await agentCommandGate.acquire(1);
+    const ahead: number[] = [];
+    const order: string[] = [];
+    const b = agentCommandGate.acquire(1, undefined, (n) => ahead.push(n)).then((r) => (order.push('b'), r));
+    const c = agentCommandGate.acquire(1, undefined, (n) => ahead.push(n)).then((r) => (order.push('c'), r));
+    expect(ahead).toEqual([0, 1]);
+    a();
+    (await b)();
+    (await c)();
+    expect(order).toEqual(['b', 'c']);
+    expect(agentCommandGate.active).toBe(0);
+  });
+});
+
+describe('background commands', () => {
+  test('are listed in the snapshot with their session, and disposing the session frees their slot', async () => {
+    const { dir, cleanup } = tempDir();
+    const host = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 4 } } });
+    try {
+      const out = await BashTool.run({ command: 'sleep 30', run_in_background: true }, makeCtx({ cwd: dir, host, depth: 1, sessionId: 'ses_child' }));
+      expect(out.meta?.background).toBe(true);
+      const h = new HostGuard({ timer: false, sampler: () => sample(0), agentCommands: () => 4 });
+      const snap = h.snapshot();
+      expect(snap.background.map((b) => [b.sessionId, b.command])).toEqual([['ses_child', 'sleep 30']]);
+      expect(snap.commands.running).toBe(1);
+      await shellRegistry.disposeSession('ses_child');
+      await Bun.sleep(10);
+      expect(agentCommandGate.active).toBe(0);
+      expect(h.snapshot().background).toEqual([]);
+    } finally {
+      await shellRegistry.disposeAll();
+      cleanup();
+    }
   });
 });
