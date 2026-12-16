@@ -10,6 +10,8 @@ import dev.conclave.client.importBatches
 import dev.conclave.client.importEstimate
 import dev.conclave.client.importScan
 import dev.conclave.client.importScanAll
+import dev.conclave.client.uploadImport
+import dev.conclave.client.model.ImportUpload
 import dev.conclave.client.logic.ImportPick
 import dev.conclave.client.logic.ImportWords
 import dev.conclave.client.model.EngineEvent
@@ -28,6 +30,7 @@ import dev.conclave.client.resumeImport
 import dev.conclave.client.startImport
 import dev.conclave.client.undoImport
 import kotlinx.coroutines.CancellationException
+import okhttp3.RequestBody
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,7 +52,8 @@ enum class ImportSince(val days: Int?, val label: String) {
  * 1.4, 1.5, 1.10 and 5): the scan of one device grouped by project, what
  * the owner ticked, the mode, the cost line and Start; then the batches with
  * their progress, Pause, Resume, Cancel and Undo. The job runs on the hub,
- * so it keeps going when the app closes. Uploading exports stays on the web.
+ * so it keeps going when the app closes. A claude.ai or ChatGPT export goes
+ * up from a file and is read as device "upload:<id>" (web PastChats UploadLine).
  */
 class ImportViewModel(hub: HubRepository) : HubViewModel(hub) {
     /** The device to scan; null until the owner picks, then the first online computer. */
@@ -75,6 +79,29 @@ class ImportViewModel(hub: HubRepository) : HubViewModel(hub) {
     val notLearned = MutableStateFlow(0)
     /** A batch action in flight, by batch id. */
     val acting = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Exports uploaded on this page, newest first: the device picker lists them. */
+    val uploads = MutableStateFlow<List<Pair<ImportUpload, String>>>(emptyList())
+    val uploading = MutableStateFlow(false)
+
+    /**
+     * Upload an export ([source] claude-ai or chatgpt) and pick it as the device. [body] streams the
+     * file (uploadBody), so a large export never sits in memory.
+     */
+    fun upload(source: String, name: String, body: () -> RequestBody) {
+        uploading.value = true
+        action {
+            try {
+                val b = body()
+                val r = hub.api { it.uploadImport(source, b, name) }
+                uploads.update { listOf(r to name) + it }
+                say("Found ${r.items} ${ImportWords.sourceName(r.source)} conversations. Pick the ones to import below.")
+                device.value = "upload:${r.uploadId}"
+            } finally {
+                uploading.value = false
+            }
+        }
+    }
 
     private var scanJob: Job? = null
     private var estimateJob: Job? = null

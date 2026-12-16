@@ -55,6 +55,16 @@ import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.motion.ToastHost
 import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.client.logic.Format
+import dev.conclave.client.logic.MemoryConnectionWords
+import dev.conclave.client.logic.Panel
+import dev.conclave.client.memoryConnections
+import dev.conclave.client.model.MemoryConnection
+import dev.conclave.client.model.MemoryScope
+import dev.conclave.client.model.Session
+import dev.conclave.app.ui.common.Segmented
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.saveable.rememberSaveable
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.MemoryEntry
 import dev.conclave.client.model.MemoryInput
@@ -69,10 +79,15 @@ import kotlinx.coroutines.launch
 class MemoryViewModel(hub: HubRepository) : HubViewModel(hub) {
     val query = MutableStateFlow("")
     val kind = MutableStateFlow<MemoryKind?>(null)
+    /** The scope filter; applied here, the hub lists every scope. */
+    val scope = MutableStateFlow<MemoryScope?>(null)
+    /** For the "Imported from Basic Memory" line. */
+    val connections = MutableStateFlow<List<MemoryConnection>>(emptyList())
     val entries = MutableStateFlow<List<MemoryEntry>>(emptyList())
     val loading = MutableStateFlow(false)
 
     init {
+        viewModelScope.launch { connections.value = runCatching { hub.api { it.memoryConnections() } }.getOrDefault(emptyList()) }
         viewModelScope.launch {
             combine(query.debounce(300), kind) { q, k -> q.trim() to k }.collect { (q, k) -> load(q, k) }
         }
@@ -122,6 +137,8 @@ fun MemoryScreen(
     onMap: () -> Unit = {},
     /** The memory switches (web /memory/settings): the hub's for the owner, a member's own. */
     onSettings: () -> Unit = {},
+    /** A note's source session (its From link). */
+    onOpenSession: (String) -> Unit = {},
     /** "<memory id>\u0000<its text>" from the map's Open in Notes: found by its text, then opened. */
     focus: String? = null,
     onFocused: () -> Unit = {},
@@ -131,6 +148,10 @@ fun MemoryScreen(
     val entries by vm.entries.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val kind by vm.kind.collectAsStateWithLifecycle()
+    val scope by vm.scope.collectAsStateWithLifecycle()
+    val connections by vm.connections.collectAsStateWithLifecycle()
+    val sessions by hub.sessions.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(MemoryTab.NOTES) }
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     var editing by remember { mutableStateOf<MemoryEntry?>(null) }
@@ -160,43 +181,40 @@ fun MemoryScreen(
         snackbarHost = { ToastHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { vm.query.value = it },
-                placeholder = { Text("Search memory") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = kind == null, onClick = { vm.kind.value = null }, label = { Text("All") })
-                MemoryKind.entries.forEach { k ->
-                    FilterChip(selected = kind == k, onClick = { vm.kind.value = k }, label = { Text(k.wire) })
-                }
+            Box(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Segmented(tab, MemoryTab.entries.map { it to it.label }, { tab = it }, Modifier.width((MemoryTab.entries.size * 116).dp))
             }
-            if (entries.isEmpty()) {
-                EmptyState(Icons.Outlined.Memory, "No memories", "Facts, procedures and episodes the agents keep across chats.", Modifier.fillMaxSize())
-            } else {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(entries, key = { it.id }) { m ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth().clickable { editing = m },
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(m.content, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Pill(m.kind.wire, MaterialTheme.colorScheme.primary)
-                                    Pill(m.scope.wire + (m.scopeKey?.let { ": $it" } ?: ""), MaterialTheme.colorScheme.tertiary)
-                                    m.tags.take(3).forEach { Pill("#$it", MaterialTheme.colorScheme.secondary) }
-                                }
-                                Text(
-                                    "updated ${Format.relative(m.updatedAt)}, used ${m.useCount} times",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
-                            }
+            when (tab) {
+                MemoryTab.CONNECTIONS -> MemoryConnectionsTab()
+                MemoryTab.SHARE -> MemoryShareTab()
+                MemoryTab.FILES -> MemoryFilesTab(onPastChats = onImport)
+                MemoryTab.NOTES -> Column(Modifier.fillMaxSize()) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { vm.query.value = it },
+                        placeholder = { Text("Search memory") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = kind == null, onClick = { vm.kind.value = null }, label = { Text("All") })
+                        MemoryKind.entries.forEach { k ->
+                            FilterChip(selected = kind == k, onClick = { vm.kind.value = k }, label = { Text(k.wire) })
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "Any scope", MemoryScope.GLOBAL to "Global", MemoryScope.PROJECT to "Project", MemoryScope.AGENT to "Agent").forEach { (s, label) ->
+                            FilterChip(selected = scope == s, onClick = { vm.scope.value = s }, label = { Text(label) })
+                        }
+                    }
+                    // profile notes first: they always reach the agents
+                    val shown = MemoryConnectionWords.ordered(entries.filter { scope == null || it.scope == scope })
+                    if (shown.isEmpty()) {
+                        EmptyState(Icons.Outlined.Memory, "No memories", "Facts, procedures and episodes the agents keep across chats.", Modifier.fillMaxSize())
+                    } else {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(shown, key = { it.id }) { m -> NoteRow(m, connections, sessions, onEdit = { editing = m }, onOpenSession = onOpenSession) }
                         }
                     }
                 }
@@ -225,6 +243,51 @@ fun MemoryScreen(
         )
     }
 }
+
+/** One note: text, kind, scope and tags; where it was imported from; its source session as a link. */
+@Composable
+private fun NoteRow(m: MemoryEntry, connections: List<MemoryConnection>, sessions: List<Session>, onEdit: () -> Unit, onOpenSession: (String) -> Unit) {
+    val (from, tagsLeft) = MemoryConnectionWords.origin(m.tags, connections)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(m.content, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill(m.kind.wire, MaterialTheme.colorScheme.primary)
+                Pill(m.scope.wire + (m.scopeKey?.let { ": $it" } ?: ""), MaterialTheme.colorScheme.tertiary)
+                tagsLeft.take(3).forEach { Pill("#$it", MaterialTheme.colorScheme.secondary) }
+            }
+            if (from != null) {
+                Text(
+                    "Imported from $from. The next sync puts its text back; change it there to keep the edit.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Conclave.colors.fg3,
+                )
+            }
+            Text(
+                "updated ${Format.relative(m.updatedAt)}, used ${m.useCount} times",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            m.sourceSessionId?.let { sid ->
+                Text(
+                    sessions.firstOrNull { it.id == sid }?.let { "From ${Panel.title(it)}" } ?: "From a session",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onOpenSession(sid) }.padding(vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** The Memory page's tabs (web MemoryPage, iPad MemoryTab). */
+enum class MemoryTab(val label: String) { NOTES("Notes"), CONNECTIONS("Connections"), SHARE("Share"), FILES("Import & export") }
 
 @Composable
 private fun MemoryEditDialog(

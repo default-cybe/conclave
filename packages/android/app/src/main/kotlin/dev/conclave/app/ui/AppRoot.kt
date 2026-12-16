@@ -471,6 +471,10 @@ private fun MainScaffold() {
                 navigateTop(nav, Routes.MAP)
                 hub.pendingLink.value = null
             }
+            DeepLink.MemoryPage -> {
+                navigateTop(nav, Routes.MEMORY)
+                hub.pendingLink.value = null
+            }
             is DeepLink.Meetings -> {
                 val id = link.id
                 if (id == null) navigateTop(nav, Routes.MEETINGS) else nav.navigate(Routes.meeting(id)) { launchSingleTop = true }
@@ -861,6 +865,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onImport = { nav.navigate(Routes.importChats()) },
                     onMap = { nav.navigate(Routes.memoryMap()) { launchSingleTop = true } },
                     onSettings = { push(Routes.defaults(memory = true)) },
+                    onOpenSession = openChat,
                     focus = focus,
                     onFocused = { entry.savedStateHandle["focus"] = null },
                 )
