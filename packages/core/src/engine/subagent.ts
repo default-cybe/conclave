@@ -16,6 +16,7 @@ import { isMember } from '../people/context';
 import { checkFallback } from '../session/limit-tree';
 import { ProviderError } from '../providers/types';
 import { isUnattended } from '../session/runner';
+import { shellRegistry } from '../tools/shells';
 import { adaptiveOn, hostOf } from '../limits/attached';
 import { overflowAtStart, overflowNotice, sourceOf, type ModelSource, type OverflowRecord } from '../limits/overflow';
 
@@ -446,6 +447,8 @@ async function driveSubagent(
     engine.addMessage(sessionId, { role: 'user', kind: 'normal', content: [reminder(`SubagentStop hook feedback:\n${stop.reason}`)], meta: { auto: true } });
   }
   signal?.removeEventListener('abort', onAbort);
+  // stopped (its caller stopped, or the stuck watch cut it): its background commands die with it and free their command slots
+  if (controller.signal.aborted || runner.stalled) void shellRegistry.disposeSession(sessionId).catch((err) => log.warn(`could not stop the background shells of ${sessionId}`, err));
   const text = lastAssistantText(engine.repos.messages.list(sessionId)) || '(the subagent produced no final answer)';
   // idle also when a usage limit parked it: the caller decides (a workflow parks the call, workflows/agents.ts)
   const parked = engine.getSession(sessionId);

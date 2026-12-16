@@ -4,8 +4,9 @@
  *
  * - Local agent commands at once (server.agentCommands, default cores x 2):
  *   agentCommandGate in tools/heavy-gate.ts, taken by tools/bash.ts on the
- *   hub's own machine. The owner's own turn goes first; background shells
- *   are counted but never wait; paired devices are never held.
+ *   hub's own machine. The owner's own chat turn never waits (counted, runs
+ *   at once); agents wait in a FIFO line; background shells are counted but
+ *   never wait, and die with a stopped subagent; paired devices are never held.
  * - New-agent admission: a workflow agent, Task child or Delegate starts only
  *   while load1 < cores x 2 and at least 15 % of memory is free. A running
  *   agent and a model request are never held, nor the owner's own turn.
@@ -13,6 +14,7 @@
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { agentCommandGate } from '../tools/heavy-gate';
+import { shellRegistry, type ShellInfo } from '../tools/shells';
 import { logger } from '../util/log';
 import type { RouteClass } from './routes';
 
@@ -40,6 +42,8 @@ export interface HostSample {
 
 export interface HostSnapshot extends HostSample {
   commands: { running: number; waiting: number; cap: number };
+  /** Background commands agents left running (servers, watchers): each holds a command slot until it ends or its session is stopped. */
+  background: Array<Pick<ShellInfo, 'id' | 'sessionId' | 'command' | 'startedAt'>>;
   admission: { waiting: number; busy: boolean };
 }
 
@@ -209,7 +213,7 @@ export class HostGuard {
     const s = this.current();
     const v = this.opts.agentCommands?.();
     const cap = v === undefined || v === null ? agentCommandsDefault(s.cores) : Math.max(0, v);
-    return { ...s, commands: { running: agentCommandGate.active, waiting: agentCommandGate.waiting, cap }, admission: { waiting: this.admitWaiters.length, busy: this.busy(s) } };
+    return { ...s, commands: { running: agentCommandGate.active, waiting: agentCommandGate.waiting, cap }, background: shellRegistry.running().map(({ id, sessionId, command, startedAt }) => ({ id, sessionId, command: command.slice(0, 200), startedAt })), admission: { waiting: this.admitWaiters.length, busy: this.busy(s) } };
   }
 
   dispose(): void {

@@ -103,7 +103,7 @@ function ROUTES_MOCK(): WorkflowRoutesDto {
       r('cliproxy:openai', 'GPT plans (2)', { limit: 9, ceiling: 64, ready: 2, inFlight: 4, p50Ms: 23_000 }),
       r('zai', 'Z.ai key', { limit: 6, inFlight: 1, state: 'backing_off', until: now + 40_000, rateLimitsHour: 1 }),
     ],
-    host: { load1: 3.4, cores: 2, memAvailable: 2.3 * 1024 ** 3, memTotal: 8 * 1024 ** 3, rss: 900 * 1024 ** 2, at: now, commands: { running: 3, waiting: 1, cap: 4 }, admission: { waiting: 0, busy: false } },
+    host: { load1: 3.4, cores: 2, memAvailable: 2.3 * 1024 ** 3, memTotal: 8 * 1024 ** 3, rss: 900 * 1024 ** 2, at: now, commands: { running: 3, waiting: 1, cap: 4 }, background: [{ id: 'bash_4', sessionId: 'ses_mock1', command: 'bun run serve.ts', startedAt: now - 42 * 60_000 }], admission: { waiting: 0, busy: false } },
     liveAgents: 27,
     hubMax: 128,
     migration: { done: true, prev: { concurrency: 16, hubMax: 64 } },

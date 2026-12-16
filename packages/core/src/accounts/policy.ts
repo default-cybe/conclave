@@ -14,7 +14,7 @@ import type { AccountRoute } from '../config/schema';
 import type { LimitWindow } from '../types';
 import { wirePattern } from '../providers/split';
 import { modelBase } from '../providers/model-id';
-import { annotateWindow, governing, windowFull, windowScope } from './windows';
+import { annotateWindow, creditsLeft, governing, windowFull, windowScope } from './windows';
 
 export interface AccountView {
   id: string;
@@ -110,7 +110,8 @@ export function assess(a: AccountView, now: number, model?: string): Verdict {
     return { ...v, state: 'cooldown', reason: COOLDOWN_WORDS[last.reason] ?? 'Resting after errors', until: last.until };
   }
   const full = windows.filter((w) => windowFull(w, now));
-  if (full.length) {
+  // a ChatGPT plan with Codex credits left keeps answering after its windows fill: the backend spends the credits (windows.ts CODEX_CREDITS); a real refusal still blocks below
+  if (full.length && !creditsLeft(a.windows)) {
     // every full window must reset before a call goes through
     const resets = full.map((w) => w.resetsAt).filter((t): t is number => t !== undefined);
     const worst = full.reduce((x, y) => ((y.resetsAt ?? Infinity) > (x.resetsAt ?? Infinity) ? y : x));
