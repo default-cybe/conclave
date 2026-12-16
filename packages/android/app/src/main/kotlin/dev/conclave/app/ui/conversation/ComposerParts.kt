@@ -219,6 +219,8 @@ fun QuietChip(
     marked: Boolean = false,
     /** A risky state (Bypass): red words on a red tint, never missed (design review #6). */
     danger: Boolean = false,
+    /** Next look's model chip: this model's logo before the words. Null in Classic. */
+    logo: String? = null,
 ) {
     val c = Conclave.colors
     Row(
@@ -234,6 +236,10 @@ fun QuietChip(
     ) {
         if (marked) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(c.signal))
+            Spacer(Modifier.width(6.dp))
+        }
+        if (logo != null) {
+            dev.conclave.app.ui.common.ModelMark(logo, size = 14.dp, brand = true)
             Spacer(Modifier.width(6.dp))
         }
         Text(

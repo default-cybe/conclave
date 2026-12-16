@@ -212,6 +212,11 @@ sealed class EngineEvent {
     @SerialName("project.updated")
     data class ProjectUpdated(val project: Project) : EngineEvent()
 
+    /** The owner's chat folders changed (Next look); the fresh list. Only that account's sockets get it. */
+    @Serializable
+    @SerialName("chatfolders.updated")
+    data class ChatFoldersUpdated(val accountId: String = "", val folders: List<ChatFolder> = emptyList()) : EngineEvent()
+
     /** A session moved to another device or folder. */
     @Serializable
     @SerialName("session.moved")

@@ -23,7 +23,16 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.conclave.app.R
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.conclave.app.ui.motion.Motion
+import dev.conclave.app.ui.motion.rememberSystemReducedMotion
 import dev.conclave.client.logic.Appearance
+import dev.conclave.client.logic.NextLook
 import dev.conclave.client.logic.TextSize
 
 /**
@@ -153,6 +162,91 @@ val LightTokens = ConclaveColors(
 )
 
 val LocalConclaveColors = staticCompositionLocalOf { DarkTokens }
+
+// ---------------------------------------------------------------------------
+// Next look palettes (web styles/next.css, r5 DESIGN.md 2.1 and 2.3): page,
+// rail, lift, sel, rule, ink, dim, base, then the accents of Chat, Assistant,
+// Code, Security and Canvas. Only the owner with Next on ever paints these.
+// ---------------------------------------------------------------------------
+
+private val NEXT_HEX: Map<String, Pair<LongArray, LongArray>> = mapOf(
+    "orbit" to (longArrayOf(0xFCFAFB, 0xEBE2E7, 0xFFFFFF, 0xF8F2F6, 0xD9CFD5, 0x27212B, 0x625661, 0x813E60, 0x813E60, 0x126354, 0x344E9F, 0x913C22, 0x713B89) to
+        longArrayOf(0x192236, 0x101829, 0x232F46, 0x293C57, 0x38475E, 0xF1F4FC, 0xBCCBE0, 0xA6CAFF, 0xA6CAFF, 0x77DEBC, 0xB5BAFF, 0xFFC47D, 0xF4ACE2)),
+    "bindery" to (longArrayOf(0xFFFCF3, 0xF0EBDD, 0xFFFFFB, 0xE1EADF, 0xDAD5C6, 0x24271F, 0x575B50, 0x205C46, 0x205C46, 0x66501B, 0x2E5281, 0x903C26, 0x7F3E60) to
+        longArrayOf(0x20231F, 0x161915, 0x2A2F29, 0x304137, 0x40483E, 0xF4F1E5, 0xC1C8B8, 0x97DBB4, 0x97DBB4, 0xEDD589, 0xA6CCF9, 0xFFB188, 0xEDB1D3)),
+    "cyanotype" to (longArrayOf(0xF5FAFD, 0xE1EDF4, 0xFFFFFF, 0xD6E8F6, 0xC6DAE6, 0x122C42, 0x405A70, 0x114F92, 0x114F92, 0x00615B, 0x4B449A, 0x823B27, 0x87376D) to
+        longArrayOf(0x092234, 0x061826, 0x103044, 0x153E55, 0x2E5164, 0xEAF8FF, 0xB2D0E2, 0x80D7FC, 0x80D7FC, 0x72E5CF, 0xBFC4FF, 0xFFC26E, 0xFAB5DE)),
+    "persimmon" to (longArrayOf(0xFFF9F3, 0xF5E6DC, 0xFFFDFC, 0xF5DCD1, 0xE5CFC1, 0x37211F, 0x694F47, 0x963820, 0x963820, 0x665016, 0x285770, 0x802F47, 0x713B74) to
+        longArrayOf(0x281C1D, 0x1B1316, 0x352526, 0x482C2A, 0x59403D, 0xFFF0E5, 0xE0BFB5, 0xFFA486, 0xFFA486, 0xF3D77A, 0x94D6F7, 0xFFB1C3, 0xEBC0FC)),
+    "lichen" to (longArrayOf(0xF8FAF1, 0xE7ECDB, 0xFFFFF9, 0xDDE8CC, 0xCDD6BD, 0x242D21, 0x4F5C44, 0x416219, 0x416219, 0x0E6058, 0x3E507B, 0x873D21, 0x763F69) to
+        longArrayOf(0x192218, 0x111810, 0x253022, 0x34442A, 0x45523C, 0xEFF5DA, 0xC3D1AF, 0xC1DF80, 0xC1DF80, 0x83E2CC, 0xADCBFF, 0xFFB483, 0xEDB3D5)),
+)
+
+private fun hex(v: Long) = Color(0xFF000000 or v)
+
+/** [a] with [t] of [b] mixed in (the web's color-mix, in sRGB). */
+private fun mix(a: Color, b: Color, t: Float) = androidx.compose.ui.graphics.lerp(a, b, t)
+
+/** A palette's swatch colours (page, base) for Settings. */
+fun nextSwatch(palette: String, dark: Boolean): Pair<Color, Color> {
+    val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first } ?: return Color.Gray to Color.DarkGray
+    return hex(v[0]) to hex(v[7])
+}
+
+/**
+ * Classic's tokens with a Next palette on top (web next.css maps --p-* onto
+ * Classic's names the same way). [mode] picks the accent when [adaptive]:
+ * chat, assistant, code, security or canvas.
+ */
+fun nextTokens(palette: String, dark: Boolean, adaptive: Boolean = false, mode: String = "chat"): ConclaveColors {
+    val base = if (dark) DarkTokens else LightTokens
+    val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first } ?: return base
+    val page = hex(v[0]); val lift = hex(v[2]); val rule = hex(v[4]); val ink = hex(v[5]); val dim = hex(v[6])
+    val accent = if (adaptive) hex(v[8 + listOf("chat", "assistant", "code", "security", "canvas").indexOf(mode).coerceAtLeast(0)]) else hex(v[7])
+    val ok = if (dark) Color(0xFF8DE4B4) else Color(0xFF175A3F)
+    val warn = if (dark) Color(0xFFFFCF7C) else Color(0xFF794400)
+    val fault = if (dark) Color(0xFFFFADB3) else Color(0xFF95263D)
+    return base.copy(
+        bg = page,
+        bgSunk = mix(page, ink, 0.03f),
+        bgRaise = lift,
+        bgHover = mix(page, ink, 0.07f),
+        rule = rule,
+        rule2 = mix(rule, ink, 0.14f),
+        edge = dim,
+        fg = ink,
+        fg2 = dim,
+        fg3 = mix(dim, page, 0.22f),
+        fg4 = mix(dim, page, 0.40f),
+        signal = accent,
+        signalDim = accent.copy(alpha = 0.14f),
+        ok = ok,
+        warn = warn,
+        fault = fault,
+        addBg = ok.copy(alpha = 0.10f),
+        delBg = fault.copy(alpha = 0.10f),
+        meterOff = rule,
+        meterOn = dim,
+        waveHot = accent,
+        scrim = if (dark) Color(0x73000000) else ink.copy(alpha = 0.20f),
+    )
+}
+
+/** Every token of [a] moved [t] of the way to [b]: the Next switch's morph. */
+private fun ConclaveColors.towards(b: ConclaveColors, t: Float): ConclaveColors = if (t >= 1f) b else ConclaveColors(
+    dark = if (t < 0.5f) dark else b.dark,
+    bg = mix(bg, b.bg, t), bgSunk = mix(bgSunk, b.bgSunk, t), bgRaise = mix(bgRaise, b.bgRaise, t), bgHover = mix(bgHover, b.bgHover, t),
+    rule = mix(rule, b.rule, t), rule2 = mix(rule2, b.rule2, t), edge = mix(edge, b.edge, t),
+    fg = mix(fg, b.fg, t), fg2 = mix(fg2, b.fg2, t), fg3 = mix(fg3, b.fg3, t), fg4 = mix(fg4, b.fg4, t),
+    signal = mix(signal, b.signal, t), signalDim = mix(signalDim, b.signalDim, t),
+    ok = mix(ok, b.ok, t), warn = mix(warn, b.warn, t), fault = mix(fault, b.fault, t),
+    addBg = mix(addBg, b.addBg, t), delBg = mix(delBg, b.delBg, t), meterOff = mix(meterOff, b.meterOff, t), meterOn = mix(meterOn, b.meterOn, t),
+    waveInk = mix(waveInk, b.waveInk, t), waveHot = mix(waveHot, b.waveHot, t), scrim = mix(scrim, b.scrim, t),
+    synKw = mix(synKw, b.synKw, t), synStr = mix(synStr, b.synStr, t), synNum = mix(synNum, b.synNum, t), synType = mix(synType, b.synType, t),
+)
+
+/** The Next look as painted now (null: Classic), for the few places that change under it. */
+val LocalNext = staticCompositionLocalOf<NextLook.Shown?> { null }
 
 /** Semantic colors Material does not have, derived from the tokens. */
 @Immutable
@@ -363,6 +457,10 @@ fun ConclaveTheme(
     logos: String = Appearance.BRAND,
     density: String = "comfortable",
     motion: String = "system",
+    /** The Next look (owner only); null is Classic, exactly as before. */
+    next: NextLook.Shown? = null,
+    /** The mode for Next's adaptive accent: chat, assistant, code, security or canvas. */
+    nextMode: String = "chat",
     content: @Composable () -> Unit,
 ) {
     // Density, Compact: the whole app's text a step smaller, on top of the phone's font size
@@ -373,7 +471,8 @@ fun ConclaveTheme(
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
-    val tokens = if (dark) DarkTokens else LightTokens
+    val target = if (next == null) (if (dark) DarkTokens else LightTokens) else remember(next, dark, nextMode) { nextTokens(next.palette, dark, next.adaptive, nextMode) }
+    val tokens = morphed(target, still = Appearance.reduced(motion, rememberSystemReducedMotion()))
     val extra = remember(tokens) { tokens.extra() }
     val scheme = remember(tokens) { tokens.scheme() }
     CompositionLocalProvider(
@@ -383,8 +482,43 @@ fun ConclaveTheme(
         LocalLogoBrand provides (logos == Appearance.BRAND),
         LocalMotionPref provides motion,
         LocalDensity provides appDensity,
+        LocalNext provides next,
     ) {
         MaterialTheme(colorScheme = scheme, typography = ConclaveTypography, content = content)
+    }
+}
+
+/**
+ * The switch between Classic and Next (and between palettes): every token
+ * slides to the new one in 360ms, so Classic morphs into Next and back. A
+ * plain theme change (light, dark) and reduced motion swap at once.
+ */
+@Composable
+private fun morphed(target: ConclaveColors, still: Boolean): ConclaveColors {
+    var from by remember { mutableStateOf(target) }
+    var to by remember { mutableStateOf(target) }
+    val p = remember { Animatable(1f) }
+    LaunchedEffect(target) {
+        if (target == to) return@LaunchedEffect
+        // from wherever the last morph had got to
+        val start = from.towards(to, p.value)
+        to = target
+        if (still || start.dark != target.dark) {
+            from = target
+            p.snapTo(1f)
+        } else {
+            from = start
+            p.snapTo(0f)
+            p.animateTo(1f, tween(360, easing = Motion.EaseMorph))
+            from = target
+        }
+    }
+    return when {
+        to == target -> from.towards(to, p.value)
+        // light to dark (Classic's own theme change) and reduced motion: at once, as before
+        still || to.dark != target.dark -> target
+        // the one frame before the morph starts
+        else -> from.towards(to, p.value)
     }
 }
 

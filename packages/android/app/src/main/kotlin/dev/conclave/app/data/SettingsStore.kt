@@ -85,6 +85,8 @@ data class AppSettings(
     val density: String = "comfortable",
     /** Appearance, Reduce motion: "system", "reduce" (On) or "full" (Off). */
     val motion: String = "system",
+    /** The Next look as the hub last said, for the first frame (NextLook.cache); null: Classic. */
+    val nextLook: String? = null,
     /** Wrap on prose and on code blocks, as the owner last set it on this phone; null: the default (Wrap.wraps). */
     val wrapProse: Boolean? = null,
     val wrapCode: Boolean? = null,
@@ -189,6 +191,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val toolPictures = booleanPreferencesKey("tool_pictures")
         val showSpeed = booleanPreferencesKey("show_speed")
         val logos = stringPreferencesKey("logos")
+        val nextLook = stringPreferencesKey("next_look")
         val density = stringPreferencesKey("density")
         val motion = stringPreferencesKey("motion")
         val wrapProse = booleanPreferencesKey("wrap_prose")
@@ -258,6 +261,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         toolPictures = p[Keys.toolPictures] ?: Media.TOOL_PICTURES_DEFAULT,
         showSpeed = p[Keys.showSpeed] ?: true,
         logos = p[Keys.logos] ?: "brand",
+        nextLook = p[Keys.nextLook],
         density = p[Keys.density] ?: "comfortable",
         motion = p[Keys.motion] ?: "system",
         wrapProse = p[Keys.wrapProse],
@@ -342,6 +346,11 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     suspend fun setShowSpeed(on: Boolean) = edit { it[Keys.showSpeed] = on }
 
     suspend fun setLogos(v: String) = edit { it[Keys.logos] = v }
+
+    suspend fun setNextLook(v: String?) = edit { p ->
+        p.remove(Keys.nextLook)
+        if (v != null) p[Keys.nextLook] = v
+    }
 
     suspend fun setDensity(v: String) = edit { it[Keys.density] = v }
 

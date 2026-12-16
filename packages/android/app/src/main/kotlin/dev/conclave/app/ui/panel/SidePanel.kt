@@ -9,6 +9,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.conclave.app.ui.theme.LocalNext
+import dev.conclave.client.chatFolders
+import dev.conclave.client.createChatFolder
+import dev.conclave.client.logic.NextLook
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -200,7 +205,16 @@ fun SidePanel(
     // a chat someone else owns lists under Shared with you, not with your own (web Sidebar.tsx)
     val sharedChats by hub.sharedChats.collectAsStateWithLifecycle()
     val invites by hub.chatInvites.collectAsStateWithLifecycle()
-    val own = remember(sessions, sharedChats) { sharedChats.map { it.chatId }.toSet().let { ids -> if (ids.isEmpty()) sessions else sessions.filterNot { it.id in ids } } }
+    // Next look: chat folders (owner only); a filed chat lists in its folder, not in the groups below
+    val nextOn = LocalNext.current != null
+    val allFolders by hub.chatFolders.collectAsStateWithLifecycle()
+    val folders = if (nextOn) allFolders else emptyList()
+    val filed = remember(folders) { NextLook.filed(folders) }
+    var openFolders by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var folderMenu by remember { mutableStateOf<String?>(null) }
+    var filing by remember { mutableStateOf<String?>(null) }
+    var makingFolder by remember { mutableStateOf(false) }
+    val own = remember(sessions, sharedChats, filed) { sharedChats.map { it.chatId }.toSet().let { ids -> if (ids.isEmpty() && filed.isEmpty()) sessions else sessions.filterNot { it.id in ids || it.id in filed } } }
     val shared = remember(sessions, sharedChats) { sharedChats.mapNotNull { card -> sessions.firstOrNull { it.id == card.chatId }?.let { card to it } } }
     val groups = remember(own, waitingIds, mode, by, sort, show, projects, devices) {
         Drawer.groups(own, mode, by, sort = sort, show = show, waiting = waitingIds, projects = projects, devices = devices)
@@ -278,6 +292,14 @@ fun SidePanel(
         if (inCanvas) {
             CanvasPanelList(onCanvasFile, canvasOn, onAll = onCanvas, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
         } else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+            if (nextOn && mode != StartMode.ASSISTANT) nextFolders(
+                folders, sessions, openFolders, currentId,
+                onToggle = { id -> openFolders = if (id in openFolders) openFolders - id else openFolders + id },
+                onNew = { makingFolder = true },
+                onMenu = { folderMenu = it.id },
+                onOpen = { s -> onOpen(s.id, s.isChat) },
+                onChatMenu = { menuFor = it },
+            )
             // hidden in Assistant, as on the iPad
             if (mode != StartMode.ASSISTANT) {
                 item(key = "group-by") {
@@ -412,9 +434,20 @@ fun SidePanel(
                 onRename = { renaming = s.id },
                 onDelete = { deleting = Recent(s.id, Panel.title(s), s.isChat, RecentDot.NONE) },
                 onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() },
+                onMoveToFolder = if (nextOn) { { filing = s.id } } else null,
             )
         }
     }
+    // Next look's folder sheets; a refusal says so and the list stays as the hub has it
+    val runFolders: (suspend (dev.conclave.client.ConclaveClient) -> List<dev.conclave.client.model.ChatFolder>?) -> Unit = { call ->
+        scope.launch { runCatching { hub.folders(call) }.onFailure { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() } }
+    }
+    filing?.let { id -> MoveToFolderSheet(id, folders, runFolders, onDismiss = { filing = null }) }
+    folderMenu?.let { id -> folders.firstOrNull { it.id == id }?.let { f -> FolderMenu(f, folders, runFolders, onDismiss = { folderMenu = null }) } }
+    if (makingFolder) NameDialog("New folder", "", onDone = { name ->
+        makingFolder = false
+        if (name != null) runFolders { it.createChatFolder(name); it.chatFolders() }
+    })
     renaming?.let { id ->
         sessions.firstOrNull { it.id == id }?.let { s ->
             RenameDialog(s, scope, onDone = { renaming = null }, onError = { Toast.makeText(context, errorText(it), Toast.LENGTH_LONG).show() })
@@ -538,7 +571,7 @@ private fun DelegatedPanelRow(r: DelegatedRow, selected: Boolean, onClick: () ->
  * the change goes on after the menu closes.
  */
 @Composable
-private fun RowMenu(s: Session, scope: CoroutineScope, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit) {
+private fun RowMenu(s: Session, scope: CoroutineScope, onDismiss: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onError: (Throwable) -> Unit, onMoveToFolder: (() -> Unit)? = null) {
     val hub = LocalAppContainer.current.hub
     val c = Conclave.colors
     val delegated = Delegated.isDelegated(s)
@@ -553,6 +586,10 @@ private fun RowMenu(s: Session, scope: CoroutineScope, onDismiss: () -> Unit, on
             MenuChoice("Rename", false) {
                 onDismiss()
                 onRename()
+            }
+            if (onMoveToFolder != null) MenuChoice("Move to folder", false) {
+                onDismiss()
+                onMoveToFolder()
             }
             if (!delegated) MenuChoice(if (s.pinned) "Unpin" else "Pin", false) {
                 onDismiss()
