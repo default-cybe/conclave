@@ -8,6 +8,47 @@
 */
 
 /* ---- palettes (generated: r5/foundation/gen-palettes.py) ------------- */
+/* What every palette also has (r7 DESIGN §6.1): the "needs you" ink and its
+   ground, the sun (Send on Dusk), and the ink over the sky. Palettes that set
+   their own come later with one attribute more. */
+:root[data-look='next'] {
+  --p-need: var(--warn);
+  --p-needbg: color-mix(in oklab, var(--warn) 18%, var(--p-page));
+  --p-sun: var(--p-base);
+  --p-onsun: var(--nx-on-accent);
+  --p-skyink: var(--p-ink);
+}
+/* Purple Magenta (the owner's pick): purple ink, magenta accent */
+:root[data-look='next'][data-next-theme='magenta'],
+.nx-sw[data-p='magenta'] {
+  --p-page: #FDF9FD; --p-rail: #F3E6F3; --p-lift: #FFFFFF; --p-sel: #F6E3F4; --p-rule: #E2CFE0; --p-ink: #2A1730; --p-dim: #6A5070; --p-base: #9A1F8C; --p-chat: #9A1F8C; --p-assistant: #6B3FB8; --p-code: #5B3FC4; --p-security: #A3324A; --p-canvas: #C02A7A;
+}
+:root[data-look='next'][data-next-theme='magenta'][data-theme='dark'],
+:root[data-theme='dark'] .nx-sw[data-p='magenta'] {
+  --p-page: #1A1220; --p-rail: #120C17; --p-lift: #24192C; --p-sel: #33203D; --p-rule: #3E2C48; --p-ink: #F7EEF8; --p-dim: #CDB6D3; --p-base: #F08BE0; --p-chat: #F08BE0; --p-assistant: #C3A6FF; --p-code: #B4A8FF; --p-security: #FFB3A8; --p-canvas: #FF9ACB;
+}
+/* Classic Black (the owner's pick): Classic's own near-black and paper, Classic's violet */
+:root[data-look='next'][data-next-theme='black'],
+.nx-sw[data-p='black'] {
+  --p-page: oklch(0.982 0.002 286); --p-rail: oklch(0.958 0.003 286); --p-lift: oklch(1 0 0); --p-sel: oklch(0.912 0.005 286); --p-rule: oklch(0.905 0.005 286); --p-ink: oklch(0.205 0.01 286); --p-dim: oklch(0.405 0.012 286); --p-base: oklch(0.52 0.17 300); --p-chat: oklch(0.52 0.17 300); --p-assistant: #126354; --p-code: #344E9F; --p-security: #913C22; --p-canvas: #713B89;
+}
+:root[data-look='next'][data-next-theme='black'][data-theme='dark'],
+:root[data-theme='dark'] .nx-sw[data-p='black'] {
+  --p-page: oklch(0.163 0.005 286); --p-rail: oklch(0.142 0.005 286); --p-lift: oklch(0.198 0.006 286); --p-sel: oklch(0.235 0.007 286); --p-rule: oklch(0.262 0.007 286); --p-ink: oklch(0.945 0.004 286); --p-dim: oklch(0.72 0.01 286); --p-base: oklch(0.775 0.125 303); --p-chat: oklch(0.775 0.125 303); --p-assistant: #77DEBC; --p-code: #B5BAFF; --p-security: #FFC47D; --p-canvas: #F4ACE2;
+}
+/* Dusk (r5/r6): cream sheet on a coral rail, the lake's colours; dark is r6 Night */
+:root[data-look='next'][data-next-theme='dusk'],
+.nx-sw[data-p='dusk'],
+.nx-preview-half[data-side='next'] {
+  --p-page: #FFFDFD; --p-rail: #F1D8D3; --p-lift: #FFFFFF; --p-sel: #F9ECEA; --p-rule: #ECDFE0; --p-ink: #1B2A35; --p-dim: #575D69; --p-base: #24588A; --p-chat: #24588A; --p-assistant: #17694C; --p-code: #24588A; --p-security: #AD2740; --p-canvas: #8F4406;
+  --p-need: #8F4406; --p-needbg: #FFE5C6; --p-sun: #FF7D5A; --p-onsun: #33100A; --p-skyink: #1B2A35;
+}
+:root[data-look='next'][data-next-theme='dusk'][data-theme='dark'],
+:root[data-theme='dark'] .nx-sw[data-p='dusk'],
+:root[data-theme='dark'] .nx-preview-half[data-side='next'] {
+  --p-page: #1B2340; --p-rail: #131930; --p-lift: #232C4C; --p-sel: #283255; --p-rule: #323C60; --p-ink: #F2EFF3; --p-dim: #B0B7D0; --p-base: #9FC6F2; --p-chat: #9FC6F2; --p-assistant: #8BDAB4; --p-code: #9FC6F2; --p-security: #FF9EA8; --p-canvas: #FFC77F;
+  --p-need: #FFC77F; --p-needbg: #44341F; --p-sun: #FFD37D; --p-onsun: #2B1D02; --p-skyink: #F6F2F5;
+}
 :root[data-look='next'][data-next-theme='orbit'],
 .nx-sw[data-p='orbit'] {
   --p-page: #FCFAFB; --p-rail: #EBE2E7; --p-lift: #FFFFFF; --p-sel: #F8F2F6; --p-rule: #D9CFD5; --p-ink: #27212B; --p-dim: #625661; --p-base: #813E60; --p-chat: #813E60; --p-assistant: #126354; --p-code: #344E9F; --p-security: #913C22; --p-canvas: #713B89;
@@ -107,13 +148,19 @@
 :root[data-look='next'] aside[aria-label='Sidebar'] {
   position: relative;
 }
-/* Orbit's reading surface: a sheet that floats 8px off the rail on three sides, every corner rounded */
+/* the reading surface: one continuous sheet on the tinted rail (r6), 10px off it, 22px corners */
 :root[data-look='next'] aside[aria-label='Sidebar'] + div {
-  margin: 8px 8px 8px 0;
+  margin: 10px 10px 10px 4px;
   background: var(--bg);
   border: 1px solid var(--rule);
-  border-radius: var(--nx-surface-r);
+  border-radius: 22px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+/* a palette change eases the three big colour fields over 500 ms; words and rows change at once */
+:root[data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) {
+  transition-property: background-color, border-color;
+  transition-duration: 500ms;
+  transition-timing-function: var(--nx-std);
 }
 :root[data-look='next'][data-theme='dark'] aside[aria-label='Sidebar'] + div { box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
 
@@ -148,6 +195,11 @@
   background: var(--signal);
   border-color: transparent;
   color: var(--nx-on-accent);
+}
+/* Dusk sends with the sun (r6), every other palette with its accent */
+:root[data-look='next'][data-next-theme='dusk'] .cv-sendstop-btn:not([aria-disabled='true']) {
+  background: var(--p-sun);
+  color: var(--p-onsun);
 }
 /* a turn arriving at the live edge rises 4px; opening a chat plays it once on the newest turn */
 :root[data-look='next'] .log-unit:last-child { animation: nx-arrive 220ms var(--nx-out) both; }
@@ -203,84 +255,11 @@
 /* Press */
 :root[data-look='next'] .nx-press:active { transform: scale(0.97); transition: transform 80ms var(--nx-std); }
 
-/* ---- the switch (lib/next/switch.tsx): 360 ms, html[data-vt] while it runs */
-:root[data-vt^='next'] aside[aria-label='Sidebar'] { view-transition-name: nx-rail; }
-:root[data-vt^='next'] aside[aria-label='Sidebar'] + div { view-transition-name: nx-surface; }
-/* an open Settings window (desktop) is one layer of its own, so the page behind it never shows through its text */
-:root[data-vt^='next'] body > div:has(> [role='dialog'][aria-label='Settings']) { view-transition-name: nx-dialog; }
-.nx-seam {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--signal);
-  pointer-events: none;
-  view-transition-name: nx-seam;
-  opacity: 0;
-  z-index: 100;
-}
-/* the snapshot needs it opaque; ::view-transition-new(nx-seam) does the fading, and it leaves the DOM in the same task */
-:root[data-vt^='next'] .nx-seam { opacity: 1; }
-/* text layers never cross-fade: the old one is gone (0-120 ms) before the new one comes in (100-260 ms) */
-/* Settings' body gains the Next rows (rows below shift), so it goes and comes like the surface; the window frame around it stays */
-:root[data-vt^='next'] [data-settings-body] { view-transition-name: nx-dialog-body; }
-:root[data-vt^='next']::view-transition-old(root),
-:root[data-vt^='next']::view-transition-old(nx-surface),
-:root[data-vt^='next']::view-transition-old(nx-dialog-body) {
-  animation: nx-gone 120ms var(--nx-std) both;
-}
-:root[data-vt^='next']::view-transition-new(root),
-:root[data-vt^='next']::view-transition-new(nx-surface),
-:root[data-vt^='next']::view-transition-new(nx-dialog-body) {
-  animation: nx-come 160ms var(--nx-out) 100ms both;
-}
-/* the window frame keeps its place and its words: only its colours change, so a plain crossfade cannot ghost */
-:root[data-vt^='next']::view-transition-group(nx-dialog),
-:root[data-vt^='next']::view-transition-group(nx-dialog-body) { animation: none; }
-:root[data-vt^='next']::view-transition-old(nx-dialog),
-:root[data-vt^='next']::view-transition-new(nx-dialog) { animation-duration: 200ms; animation-timing-function: var(--nx-std); }
-:root[data-vt^='next']::view-transition-group(nx-rail),
-:root[data-vt^='next']::view-transition-group(nx-surface) {
-  animation-duration: 240ms;
-  animation-delay: 60ms;
-  animation-timing-function: var(--nx-std);
-}
-/* rail and surface snapshots keep their pixel size while the box resizes: no stretched words */
-:root[data-vt^='next']::view-transition-old(nx-rail),
-:root[data-vt^='next']::view-transition-new(nx-rail),
-:root[data-vt^='next']::view-transition-old(nx-surface),
-:root[data-vt^='next']::view-transition-new(nx-surface) {
-  inline-size: auto;
-  block-size: 100%;
-  object-fit: none;
-  object-position: left top;
-}
-:root[data-vt^='next']::view-transition-group(nx-rail),
-:root[data-vt^='next']::view-transition-group(nx-surface) { overflow: clip; }
-:root[data-vt^='next']::view-transition-old(nx-rail) { animation: nx-hold 360ms both; }
-:root[data-vt='next-on']::view-transition-new(nx-rail) { animation: nx-wipe-rtl 120ms var(--nx-std) 120ms both; }
-:root[data-vt='next-off']::view-transition-new(nx-rail) { animation: nx-wipe-ltr 120ms var(--nx-std) 120ms both; }
-:root[data-vt^='next']::view-transition-new(nx-seam) { animation: nx-seam 360ms linear both; }
-@keyframes nx-hold { to { opacity: 1; } }
-@keyframes nx-gone { to { opacity: 0; } }
-@keyframes nx-come { from { opacity: 0; } }
-@keyframes nx-wipe-rtl { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
-@keyframes nx-wipe-ltr { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
-@keyframes nx-seam {
-  0%, 17% { opacity: 0; transform: translateX(var(--nx-seam-dx, 0)); }
-  33% { opacity: 1; transform: translateX(var(--nx-seam-dx, 0)); animation-timing-function: var(--nx-std); }
-  67% { opacity: 1; transform: none; }
-  83%, 100% { opacity: 0; transform: none; }
-}
-/* palette and Adaptive changes: one 180 ms crossfade of the page, no scale, no blur */
-:root[data-vt='palette']::view-transition-old(root),
-:root[data-vt='palette']::view-transition-new(root) {
-  animation-duration: 180ms;
-  animation-timing-function: var(--ease-sine);
-}
+/* ---- the switch (lib/next/switch.tsx): rows travel from their Classic place to their Next place (WAAPI), no page wipe */
+:root[data-nx-morph] aside[aria-label='Sidebar'] { overflow: clip; }
 
-/* ---- Go next gen preview: three neutral lines, Classic left, Next right */
+/* ---- Go next gen preview: Classic's three neutral lines left, Next's lake right */
+.nx-go-mark { display: flex; justify-content: center; margin: 2px 0 14px; }
 .nx-preview {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -308,21 +287,21 @@
 .nx-preview-half i { display: block; height: 6px; border-radius: 3px; background: var(--rule-2); }
 .nx-preview-half i:nth-child(2) { width: 72%; }
 .nx-preview-half i:nth-child(3) { width: 48%; }
+/* Next: Home's lake on the Dusk rail */
 .nx-preview-half[data-side='next'] {
-  --p-page: #fcfafb; --p-rail: #ebe2e7; --p-rule: #d9cfd5; --p-base: #813e60;
+  padding: 0;
   background: var(--p-rail);
-  border-left: 2px solid var(--signal);
-  padding-left: 22px;
 }
-:root[data-theme='dark'] .nx-preview-half[data-side='next'] {
-  --p-page: #192236;
-  --p-rail: #101829;
-  --p-rule: #38475e;
-  --p-base: #a6caff;
+.nx-preview-half[data-side='next']::before { display: none; }
+.nx-preview-half[data-side='next'] img {
+  position: absolute;
+  inset: 8px 0 8px 10px;
+  width: calc(100% - 10px);
+  height: calc(100% - 16px);
+  object-fit: cover;
+  object-position: center bottom;
+  border-radius: 10px 0 0 10px;
 }
-.nx-preview-half[data-side='next']::before { inset: 8px 0 8px 12px; width: auto; background: var(--p-page); border-radius: 12px 0 0 12px; }
-.nx-preview-half[data-side='next'] i { position: relative; background: var(--p-rule); }
-.nx-preview-half[data-side='next'] i:first-child { background: var(--p-base); width: 40%; }
 
 /* ---- Settings palette swatch: rail strip | page | selected line ------ */
 .nx-sw {
@@ -388,6 +367,10 @@
 :root[data-motion='reduce'] :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop) { animation: none !important; }
 :root[data-motion='reduce'][data-look='next'] .log-unit:last-child { animation: none !important; }
 :root[data-motion='reduce'] :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
+:root[data-motion='reduce'][data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full'])[data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
+}
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full'])[data-look='next'] .log-unit:last-child,
   :root:not([data-motion='full']) :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop) { animation: none !important; }

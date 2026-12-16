@@ -1,10 +1,10 @@
 /**
- * The look switch (r5 DESIGN.md §11.1). Classic morphs into Next with one
- * view transition: the live DOM stays mounted (no remount of transcript or
- * composer, drafts and scroll stay), a 2px accent seam walks from the old
- * rail edge to the new one while the new rail is uncovered behind it, and
- * the reading surface settles into its 12px corner. Off runs it backwards.
- * Reduced motion, or no View Transitions API: an instant swap.
+ * The look switch (r7 DESIGN §6.4). Classic morphs into Next row by row: the
+ * live DOM stays mounted (no remount of transcript or composer, drafts and
+ * scroll stay); every side panel chat row both looks draw (matched by its
+ * link) travels from its old box to its new one, rows with no match fade in,
+ * and the reading surface grows its margin and corners. Off runs the same
+ * the other way. Reduced motion, or no Web Animations: an instant swap.
  *
  * Only the private toggle in Settings > Appearance opens the dialog; nothing
  * calls it on load or on update.
@@ -17,9 +17,9 @@ import { useUi } from '@/store/ui';
 import { reducedNow } from '@/components/motion/useReducedMotion';
 import { Dialog } from '@/components/ui/Overlay';
 import { Button } from '@/components/ui/Button';
+import { Mark } from '@/components/brand/Mark';
+import { sceneUrl } from '@/features/next/art/scene';
 import { setNext } from './prefs';
-
-type VTDoc = Document & { startViewTransition?: (cb: () => void | Promise<void>) => { finished: Promise<void> } };
 
 // the screen reader line after a switch; no toast
 let said = '';
@@ -41,42 +41,56 @@ export function NextAnnouncer() {
   );
 }
 
-const railEdge = () => document.querySelector('aside[aria-label="Sidebar"]')?.getBoundingClientRect().right ?? 0;
+const EASE = 'cubic-bezier(0.2, 0, 0, 1)'; // --nx-emph
+const ROWS_MAX = 24;
+
+/** Side panel chat rows by their link: both looks render the same /s/<id> hrefs. */
+function rowBoxes(): Map<string, { el: HTMLElement; box: DOMRect }> {
+  const out = new Map<string, { el: HTMLElement; box: DOMRect }>();
+  for (const el of document.querySelectorAll<HTMLElement>('aside[aria-label="Sidebar"] a[href^="/s/"]')) {
+    const href = el.getAttribute('href')!;
+    const box = el.getBoundingClientRect();
+    if (!out.has(href) && box.height > 0) out.set(href, { el, box });
+  }
+  return out;
+}
+const sheet = () => document.querySelector<HTMLElement>('aside[aria-label="Sidebar"] + div');
+const frame = (c: CSSStyleDeclaration) => ({ marginTop: c.marginTop, marginRight: c.marginRight, marginBottom: c.marginBottom, marginLeft: c.marginLeft, borderRadius: c.borderTopLeftRadius });
 
 /**
- * Run a DOM change inside a named view transition. kind 'next-on'/'next-off'
- * is the switch storyboard, 'palette' the 180 ms crossfade (next.css).
+ * Run a look change. 'next-on'/'next-off' is the row morph (360 ms, 12 ms
+ * stagger over at most 24 rows); 'palette' changes at once and next.css eases
+ * the page, rail and sheet colours over 500 ms.
  */
 export function morph(kind: 'next-on' | 'next-off' | 'palette', change: () => void): Promise<void> {
-  const doc = document as VTDoc;
-  if (!doc.startViewTransition || reducedNow()) {
+  if (kind === 'palette' || reducedNow() || typeof Element.prototype.animate !== 'function') {
     flushSync(change);
     return Promise.resolve();
   }
+  const before = rowBoxes();
+  const s0 = sheet();
+  const sheetFrom = s0 && frame(getComputedStyle(s0));
+  flushSync(change);
   const root = document.documentElement;
-  root.dataset.vt = kind;
-  let seam: HTMLDivElement | undefined;
-  const from = railEdge();
-  const vt = doc.startViewTransition(() => {
-    flushSync(change);
-    if (kind === 'palette') return;
-    // with Settings open the seam would cut through the window: the rail wipe alone carries the change
-    if (document.querySelector('[role="dialog"][aria-label="Settings"]')) return;
-    // the seam exists only in the new state, so it is its own transition layer above both rails
-    const to = railEdge();
-    seam = document.createElement('div');
-    seam.className = 'nx-seam';
-    seam.setAttribute('aria-hidden', 'true');
-    // phone or folded rail: travel 12px in from the leading edge
-    const phoneish = to === 0 || Math.abs(from - to) < 1;
-    seam.style.left = `${phoneish ? (kind === 'next-on' ? 12 : 0) : to}px`;
-    root.style.setProperty('--nx-seam-dx', `${phoneish ? (kind === 'next-on' ? -12 : 12) : from - to}px`);
-    document.body.append(seam);
-  });
-  return vt.finished.finally(() => {
-    seam?.remove();
-    delete root.dataset.vt;
-    root.style.removeProperty('--nx-seam-dx');
+  root.dataset.nxMorph = '';
+  const runs: Animation[] = [];
+  let i = 0;
+  for (const [href, { el, box }] of rowBoxes()) {
+    if (i >= ROWS_MAX) break;
+    const old = before.get(href);
+    const delay = i++ * 12;
+    if (old) {
+      const dx = old.box.left - box.left;
+      const dy = old.box.top - box.top;
+      runs.push(el.animate([{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 360, delay, easing: EASE, fill: 'backwards' }));
+    } else runs.push(el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay, easing: EASE, fill: 'backwards' }));
+  }
+  const s1 = sheet();
+  if (s1 && sheetFrom) {
+    runs.push(s1.animate([sheetFrom, frame(getComputedStyle(s1))], { duration: 360, easing: EASE }));
+  }
+  return Promise.allSettled(runs.map((a) => a.finished)).then(() => {
+    delete root.dataset.nxMorph;
   });
 }
 
@@ -87,15 +101,16 @@ export async function switchLook(look: NextPrefs['look']): Promise<void> {
   say(look === 'next' ? 'Next look on' : 'Next look off');
 }
 
-/** A palette or Adaptive change: the 180 ms crossfade, then saved. */
+/** A palette or Adaptive change: shown at once (next.css eases the big fields), then saved. */
 export function setPalette(p: Partial<Pick<NextPrefs, 'theme' | 'adaptive'>>): Promise<void> {
   void morph('palette', () => useUi.setState((s) => ({ next: { ...s.next, ...p } })));
   return setNext(p);
 }
 
 /**
- * "Go next gen": the one moment the switch is explained. A split preview of
- * three neutral lines drawn as Classic (left) and Next (right), no screenshot.
+ * "Go next gen": the one moment the switch is explained. Conclave's own mark,
+ * then a split preview: Classic's three neutral lines (left) and Home's lake
+ * (right), drawn, no screenshot.
  */
 export function GoNextGenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -134,6 +149,9 @@ export function GoNextGenDialog({ open, onClose }: { open: boolean; onClose: () 
         </>
       }
     >
+      <div className="nx-go-mark">
+        <Mark size={48} />
+      </div>
       <div className="nx-preview" aria-hidden>
         <div className="nx-preview-half" data-side="classic">
           <i />
@@ -141,9 +159,7 @@ export function GoNextGenDialog({ open, onClose }: { open: boolean; onClose: () 
           <i />
         </div>
         <div className="nx-preview-half" data-side="next">
-          <i />
-          <i />
-          <i />
+          <img src={sceneUrl('swatch', 'dusk', document.documentElement.dataset.theme === 'dark')} alt="" />
         </div>
       </div>
       <p className="mt-3 text-[13.5px] text-fg-2 [text-wrap:pretty]">

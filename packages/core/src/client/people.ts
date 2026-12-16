@@ -146,11 +146,14 @@ export interface MePreferences {
   next?: NextPrefs;
 }
 
-/** Next look palettes; Classic is look 'classic', not a palette. */
-export const NEXT_PALETTES = ['orbit', 'bindery', 'cyanotype', 'persimmon', 'lichen'] as const;
+/** Next look palettes in picker order (after Classic); Classic is look 'classic', not a palette. */
+export const NEXT_PALETTES = ['magenta', 'black', 'dusk', 'orbit', 'bindery', 'cyanotype', 'persimmon', 'lichen'] as const;
 export type NextPalette = (typeof NEXT_PALETTES)[number];
 export type NextPet = 'on' | 'quiet' | 'off';
 export const NEXT_PET_HIDDEN_MAX = 200;
+/** What Home's "On your home" may hold, at most NEXT_HOME_PINS_MAX: a fixed tile or "routine:<id>". */
+export const NEXT_HOME_PINS_MAX = 6;
+const HOME_PIN = /^(focus|usage|today|routine:[\w-]{1,80})$/;
 
 export interface NextPrefs {
   look: 'classic' | 'next';
@@ -160,9 +163,11 @@ export interface NextPrefs {
   pet: NextPet;
   /** Chats the pet stays hidden in, at most NEXT_PET_HIDDEN_MAX ids. */
   petHidden: string[];
+  /** Home's pinned tiles, top to bottom. */
+  homePins: string[];
 }
 
-export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'orbit', adaptive: false, pet: 'on', petHidden: [] };
+export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'dusk', adaptive: false, pet: 'on', petHidden: [], homePins: [] };
 
 /** Merge a PATCH into saved prefs; throws a message on a bad field. */
 export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown): NextPrefs {
@@ -190,6 +195,11 @@ export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown
     const ids = p.petHidden;
     if (!Array.isArray(ids) || ids.length > NEXT_PET_HIDDEN_MAX || ids.some((x) => typeof x !== 'string' || !x || x.length > 100)) throw new Error(`next.petHidden must be at most ${NEXT_PET_HIDDEN_MAX} chat ids`);
     out.petHidden = [...new Set(ids as string[])];
+  }
+  if (p.homePins !== undefined) {
+    const pins = p.homePins;
+    if (!Array.isArray(pins) || pins.length > NEXT_HOME_PINS_MAX || pins.some((x) => typeof x !== 'string' || !HOME_PIN.test(x))) throw new Error(`next.homePins must be at most ${NEXT_HOME_PINS_MAX} of focus, usage, today or routine:<id>`);
+    out.homePins = [...new Set(pins as string[])];
   }
   return out;
 }

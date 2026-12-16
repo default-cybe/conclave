@@ -18,6 +18,11 @@ struct NextTests {
         let odd = try decode(#"{"role":"owner","next":true,"preferences":{"defaultModel":"x","next":{"look":"wild","theme":"neon"}}}"#, as: Me.self)
         #expect(odd.preferences.defaultModel == "x")
         #expect(odd.preferences.next == NextPrefs())
+        // the owner's two picks and Dusk decode as themselves
+        for t in ["magenta", "black", "dusk"] {
+            let me = try decode(#"{"role":"owner","next":true,"preferences":{"next":{"look":"next","theme":"\#(t)"}}}"#, as: Me.self)
+            #expect(me.preferences.next?.theme == t)
+        }
     }
 
     @Test func savingPrefsSendsOnlyWhatThisAppChanges() {
