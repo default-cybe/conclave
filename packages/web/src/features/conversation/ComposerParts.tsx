@@ -79,7 +79,7 @@ export function modelEffortWords(model: string | undefined, shown: EffortSetting
   return e && shown && shown !== 'off' && e.levels.length > 1 ? `${name} ${effortLabel(shown, e)}` : name;
 }
 
-interface PickerProps {
+export interface PickerProps {
   model: string | undefined;
   /** The picked setting; unset runs at `follow`'s level, else the model's default. */
   value: EffortSetting | undefined;
@@ -150,7 +150,7 @@ function SameModelRow({ model, on, onChange, mobile }: { model: string | undefin
  * has levels), the Same model switch, then the model list. Cyber access and
  * Security are in Options (design review #7).
  */
-function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf, sameModel, onSameModel }: PickerProps & { onDone: () => void }) {
+export function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf, sameModel, onSameModel }: PickerProps & { onDone: () => void }) {
   const e = useModelEffort(model);
   const mobile = useIsMobile();
   const shown = effortShown(value, e, follow);

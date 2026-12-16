@@ -10,7 +10,7 @@ import { newId } from '../util/ids';
 import { OWNER_ID } from './context';
 import { ACCOUNT_TABLES, CHILD_TABLES } from './tables';
 import { emailKey, migratePeople } from './migrate';
-import { DISPLAY_NAME_MAX, NEW_ACCOUNT_MODES, contactName, displayNameProblem, tidyDisplayName, type MemberMemory, type ModesPreference } from '../client/people';
+import { DISPLAY_NAME_MAX, NEW_ACCOUNT_MODES, contactName, displayNameProblem, tidyDisplayName, type MemberMemory, type ModesPreference, type NextPrefs } from '../client/people';
 
 export { migratePeople };
 
@@ -50,6 +50,8 @@ export interface AccountSettings {
   refusalFallback?: RefusalFallbackConfig;
   /** Set by the owner: how many GB a member's files on the hub may take (people/disk.ts). Missing: DEFAULT_DISK_GB. */
   diskLimitGb?: number;
+  /** The owner's Next look prefs (web); read and written only on a hub with ui.next. */
+  next?: NextPrefs;
 }
 
 export interface HubAccount {

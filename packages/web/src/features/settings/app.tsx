@@ -8,6 +8,7 @@ import { api, clearConnection, loadConnection, MOCK } from '@/lib/api';
 import { attempt, toast, useHub } from '@/store/store';
 import { useUi, type Density, type LogoTone, type MotionPref, type Theme } from '@/store/ui';
 import { TEXT_SIZES, type TextSize } from '@/lib/textSize';
+import { NextLookGroup } from '@/features/next/settings/NextLookGroup';
 import { useIsMobile, useLoad, useNow } from '@/lib/hooks';
 import { durationShort, hhmm, shortDate } from '@/lib/format';
 import { RUN_SETUP_AGAIN } from '@/lib/onboarding';
@@ -54,6 +55,7 @@ export function AppearanceSection() {
   const size = mobile ? 'touch' : 'sm';
   return (
     <div className="space-y-9">
+      <NextLookGroup size={size} />
       <Group title="This device">
         <SettingRow label="Theme" help="System follows the light or dark setting of this device.">
           <Segmented<Theme>

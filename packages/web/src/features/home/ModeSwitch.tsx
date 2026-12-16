@@ -8,6 +8,7 @@
  * remembered; a pick opens a new conversation in that mode. Security and
  * Canvas are left out when the person turned them off (modes.tsx).
  */
+import { nextOnNow, openAssistantChat } from '@/lib/next';
 import { useLocation } from 'wouter';
 import { CalendarDays, Code, MessageCircle, Plus, ShieldCheck, Spline, type LucideIcon } from 'lucide-react';
 import { useHub } from '@/store/store';
@@ -41,6 +42,8 @@ export function useCurrentMode(): StartMode {
  * sidebar); the box is drawn again so it reads the new picks.
  */
 export function openNew(mode: StartMode, navigate: (to: string) => void, at?: Pick<Picks, 'device' | 'cwd' | 'repo'>) {
+  // the Next look: Assistant is one chat, opened straight away
+  if (mode === 'assistant' && nextOnNow()) return void openAssistantChat(navigate);
   setStartMode(mode);
   // Canvas starts no conversation: it opens on the last file open (owner decision, PR #250)
   if (mode === 'canvas') return navigate(canvasHome());

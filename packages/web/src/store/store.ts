@@ -40,6 +40,7 @@ import { followMove, recoverAddress, rememberAddresses } from '@/lib/remote';
 import { appInUse, deviceNotice, isDesktopApp, syncDeviceNotify, watchPresence } from '@/lib/notify';
 import { watchAttention } from '@/lib/attention';
 import { registerModelNames } from '@/lib/models';
+import { dispatchNextEvent } from '@/lib/next/events';
 import { afterHubList, newPendingId, pendingIdsOf, shownQueue, withoutIds, type Sending } from './queue';
 
 export type ConnState = 'connecting' | 'open' | 'closed';
@@ -1442,6 +1443,9 @@ export function applyEvent(e: EngineEventEnvelope) {
     case 'project.updated':
       set({ projects: { ...s.projects, [e.project.id]: e.project } });
       break;
+    default:
+      // events only the Next look reads (lib/next/events.ts)
+      dispatchNextEvent(e);
   }
 }
 

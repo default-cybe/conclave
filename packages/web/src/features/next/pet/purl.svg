@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="purl" data-state="idle" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+  <style>
+    .purl { --p-ink:#382536; --p-fur:#fff1d4; --p-oat:#e9ac72; --p-peach:#f38f7b; --p-gold:#ffbf52; --p-thread:var(--purl-accent,#924665); --p-soft:cubic-bezier(.37,0,.25,1); --p-out:cubic-bezier(.2,.72,.28,1) }
+    .purl .p-hide { display:none }
+    .purl .p-body { transform-origin:13px 27px }
+    .purl .p-face { transform-origin:12px 18px }
+    .purl .p-ear { transform-origin:18px 12px }
+    .purl .p-tail { transform-origin:21px 25px }
+    .purl .p-paw { transform-origin:16px 25px }
+    .purl .p-bead { transform-origin:26px 15px }
+    .purl .p-open { transform-origin:12px 17px }
+    .purl:is([data-state="done"],[data-state="clicked"],[data-state="sleep"],[data-state="night"]) .p-open,
+    .purl:is([data-state="night"],[data-state="sleep"],[data-state="limit"]) .p-tail,
+    .purl:is([data-state="tool"],[data-state="limit"],[data-state="night"],[data-state="sleep"]) .p-feet,
+    .purl[data-state="question"] .p-curl { display:none }
+    .purl:is([data-state="done"],[data-state="clicked"]) .p-smile,
+    .purl:is([data-state="sleep"],[data-state="night"]) :is(.p-closed,.p-wrap),
+    .purl[data-state="night"] .p-moon,
+    .purl[data-state="tool"] .p-tool,
+    .purl[data-state="limit"] .p-save,
+    .purl[data-state="question"] .p-hook,
+    .purl[data-state="fan"] .p-pair,
+    .purl[data-state="done"] .p-gleam { display:inline }
+    .purl[data-state="thinking"] .p-face { transform:translate(1px,-1px) }
+    .purl[data-state="streaming"] .p-face { transform:translate(-1px,0) }
+    .purl[data-state="tool"] .p-face { transform:translateY(1px) }
+    .purl[data-state="waiting"] .p-ear { transform:translate(-.5px,-1.2px) rotate(12deg) scale(.86,1.22) }
+    .purl[data-state="question"] .p-body { transform:rotate(-6deg) }
+    .purl[data-state="error"] .p-ear { transform:translate(1.2px,1.2px) rotate(22deg) scale(1,.58) }
+    .purl[data-state="error"] .p-face { transform:translateY(1.3px) rotate(6deg) }
+    .purl[data-state="long"] .p-body { transform:scale(1.04,.87) }
+    .purl[data-state="long"] .p-open { transform:scaleY(.65) }
+    .purl:is([data-state="sleep"],[data-state="night"]) .p-body { transform:scale(1.03,.78) }
+    .purl[data-state="clicked"] .p-paw { transform:translate(2px,-2px) rotate(-28deg) }
+    @media (prefers-reduced-motion:no-preference) {
+      .purl.play[data-state="idle"] .p-open { animation:p-blink 180ms var(--p-soft) }
+      .purl.play:is([data-state="thinking"],[data-state="streaming"]) .p-face { animation:p-rest 240ms var(--p-soft) }
+      .purl.play[data-state="tool"] .p-tool { animation:p-tap 260ms var(--p-soft) }
+      .purl.play[data-state="fan"] .p-pair { animation:p-fan 320ms var(--p-out) }
+      .purl.play[data-state="waiting"] .p-ear { animation:p-rest 200ms var(--p-out) }
+      .purl.play[data-state="question"] .p-body { animation:p-rest 280ms var(--p-soft) }
+      .purl.play[data-state="error"] :is(.p-face,.p-ear) { animation:p-rest 260ms var(--p-soft) }
+      .purl.play[data-state="done"] .p-body { animation:p-proud 340ms var(--p-soft) }
+      .purl.play[data-state="long"] .p-body { animation:p-rest 360ms var(--p-soft) }
+      .purl.play[data-state="limit"] .p-save { animation:p-hold 240ms var(--p-out) }
+      .purl.play:is([data-state="sleep"],[data-state="night"]) .p-body { animation:p-rest 400ms var(--p-soft) }
+      .purl.play:is([data-state="sleep"],[data-state="night"]) .p-wrap { animation:p-tuck 400ms var(--p-soft) }
+      .purl.play[data-state="clicked"] .p-paw { animation:p-wave 360ms var(--p-soft) }
+    }
+    @keyframes p-rest { from { transform:none } }
+    @keyframes p-blink { 50% { transform:scaleY(.09) } }
+    @keyframes p-tap { 45% { transform:translateY(-1.6px) } }
+    @keyframes p-fan { from { opacity:0; transform:translateY(3px) } }
+    @keyframes p-proud { 42% { transform:scale(.97,1.075) } }
+    @keyframes p-hold { from { transform:translate(1px,1px) } }
+    @keyframes p-tuck { from { opacity:0; transform:translateX(3px) } }
+    @keyframes p-wave { 0% { transform:none } 58% { transform:translate(2.5px,-3px) rotate(-48deg) } }
+  </style>
+  <g stroke="var(--p-ink)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" fill="var(--p-fur)">
+    <g class="p-tail" fill="none" stroke="var(--p-thread)" stroke-width="2">
+      <g class="p-curl">
+        <path d="M18 25C30 27 34 12 26 12Q22 12 23 16Q24 18 26 16"/>
+        <circle class="p-bead" cx="26" cy="16" r="1.9" fill="var(--p-gold)" stroke="var(--p-ink)" stroke-width="1"/>
+      </g>
+      <g class="p-hide p-hook">
+        <path d="M18 25Q25 26 26 22M23 9C23 4 31 5 30 10C29.5 12.2 26 12 26 14"/>
+        <circle cx="26" cy="18" r="1.8" fill="var(--p-gold)" stroke="var(--p-ink)" stroke-width="1"/>
+      </g>
+    </g>
+    <g class="p-hide p-pair" fill="var(--p-gold)" stroke-width="1">
+      <circle cx="25" cy="3.7" r="1.9"/><circle cx="29" cy="8" r="1.65"/>
+    </g>
+    <path class="p-hide p-gleam" d="M26 1.8Q26.5 5.4 29.8 6Q26.5 6.4 26 10Q25.5 6.4 22.2 6Q25.5 5.4 26 1.8Z" fill="var(--p-gold)" stroke-width=".9"/>
+    <path class="p-hide p-moon" d="M26 2A4.5 4.5 0 1 0 30 8A4.5 4.5 0 0 1 26 2Z" fill="var(--p-gold)" stroke-width="1"/>
+    <g class="p-body">
+      <g fill="var(--p-oat)">
+        <circle cx="6.5" cy="10.8" r="4.5"/>
+        <circle cx="6.5" cy="10.8" r="2.7" fill="var(--p-peach)" stroke="none"/>
+        <g class="p-ear">
+          <circle cx="18.7" cy="9.6" r="5"/>
+          <circle cx="18.7" cy="9.6" r="3" fill="var(--p-peach)" stroke="none"/>
+        </g>
+      </g>
+      <path fill="var(--p-oat)" d="M2.3 19C2.9 12 6.7 9 12 9C18 9 22.5 13 23.5 20Q25 28 13 27.5Q.8 28 2.3 19Z"/>
+      <path stroke="none" d="M3 19.3C3.4 15 8 15.7 9.6 12.6Q11.4 9.2 13 12.7C14.7 16.4 20.6 14 21.3 21C21.7 25.5 17 26.9 13 26.9Q1.8 27.4 3 19.3Z"/>
+      <g class="p-face">
+        <g fill="var(--p-peach)" stroke="none"><ellipse cx="5.3" cy="19.5" rx="1.7" ry="1.05"/><ellipse cx="18.2" cy="19.5" rx="1.7" ry="1.05"/></g>
+        <g class="p-open" stroke="none" fill="var(--p-ink)">
+          <ellipse cx="7.4" cy="17" rx="1.52" ry="1.93"/><ellipse cx="16" cy="17" rx="1.52" ry="1.93"/>
+          <circle cx="7.8" cy="16.35" r=".48" fill="white"/><circle cx="16.4" cy="16.35" r=".48" fill="white"/>
+        </g>
+        <path class="p-smile p-hide" fill="none" d="M5.7 17.5q1.7-3.2 3.4 0m5.2 0q1.7-3.2 3.4 0"/>
+        <path class="p-closed p-hide" fill="none" d="M5.7 17q1.7 2 3.4 0m5.2 0q1.7 2 3.4 0"/>
+        <path fill="var(--p-ink)" stroke="none" d="M10.45 18.4c0-1.1 2.5-1.1 2.5 0q-1.25 2.4-2.5 0"/>
+        <path fill="none" stroke-width=".9" d="M10 19.8q.8 1.25 1.7-.65q.9 1.9 1.7.65"/>
+      </g>
+      <g class="p-feet" stroke-width="1.15">
+        <path d="M10.6 25c.7 2.4-1 3.5-3.1 2.7c-2.1-.8-1.8-3.6-.1-4"/>
+        <path class="p-paw" d="M14 25c-.7 2.4 1 3.5 3.1 2.7c2.1-.8 1.8-3.6.1-4"/>
+      </g>
+      <g class="p-tool p-hide" stroke-width="1.1">
+        <path d="M6 24h13l-1 4H7Z" fill="var(--p-thread)"/>
+        <ellipse cx="9" cy="24" rx="2" ry="1.6"/><ellipse cx="16" cy="24" rx="2" ry="1.6"/>
+      </g>
+      <g class="p-save p-hide" stroke-width="1.2">
+        <circle cx="12" cy="25.3" r="3.4" fill="var(--p-gold)"/>
+        <ellipse cx="8.3" cy="25.2" rx="2" ry="1.6"/><ellipse cx="15.7" cy="25.2" rx="2" ry="1.6"/>
+      </g>
+    </g>
+    <g class="p-wrap p-hide">
+      <path d="M26 21Q25 29 9 26" fill="none" stroke="var(--p-thread)" stroke-width="3.4"/>
+      <circle cx="8" cy="26" r="2.2" fill="var(--p-gold)" stroke-width="1"/>
+    </g>
+  </g>
+</svg>

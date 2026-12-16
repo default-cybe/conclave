@@ -1,0 +1,26 @@
+/* Purl's spot (r5 pet/PET.md): at the end of the account row, no box, border, badge or shadow.
+   Only Next renders .nx-purl, so Classic is untouched. */
+:root[data-look='next'] :has(> .nx-purl) { position: relative; }
+/* the account name truncates before Purl instead of running under it */
+:root[data-look='next'] :has(> .nx-purl) > button[aria-haspopup='menu'] { padding-right: 46px; }
+:root[data-look='next'] :has(> .nx-purl-phone) > button[aria-haspopup='menu'] { padding-right: 56px; }
+
+.nx-purl {
+  --purl-accent: var(--signal);
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.nx-purl-phone { right: 14px; width: 48px; height: 48px; }
+@media (pointer: coarse) { .nx-purl:not(.nx-purl-phone) { width: 44px; height: 44px; } }
+.nx-purl:focus-visible { outline: 2px solid var(--focus, var(--signal)); outline-offset: -2px; }
+.nx-purl svg { display: block; overflow: visible; }
+/* a lock pauses a movement mid-way; unlock drops it */
+.purl.held, .purl.held * { animation-play-state: paused !important; }

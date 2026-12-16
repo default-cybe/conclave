@@ -46,6 +46,8 @@ import { closePreview, openContinue, useChatUi } from './state';
 import { acceptFileDrag, droppedFiles } from '@/lib/fileDrop';
 import { AddPeopleDialog, PeopleControl, PeopleSheet, useGuest, useHasPeople, useParticipants } from '@/features/chat/shared';
 import { IncognitoMark } from './incognito';
+import { Slot } from '@/lib/next';
+import { useNextChatMenu } from '@/features/next/chat/menuItems';
 
 export default function ChatPage() {
   const params = useParams<{ id?: string }>();
@@ -265,6 +267,8 @@ function ChatHeader({ id, renaming, setRenaming }: { id?: string; renaming: bool
         {session?.incognito && !renaming && <IncognitoMark />}
       </div>
       <div className="flex items-center justify-end gap-0.5 pr-3">
+        {/* the Next look: the chat's account limit, as in a session's header (nothing in Classic) */}
+        {session && <Slot name="chat.header.limits" session={session} />}
         {session && <PeopleControl session={session} />}
         {session && !guest && <ChatMenu id={session.id} onRename={() => setRenaming(true)} />}
         {session && !guest && (
@@ -288,6 +292,7 @@ function ChatMenu({ id, onRename }: { id: string; onRename: () => void }) {
   // fetched only while the Add dialog is open, so it can mark who is already in
   const { rows: people } = useParticipants(id, adding);
   const [, navigate] = useLocation();
+  const nx = useNextChatMenu(id, ref);
   if (!session) return null;
   const tokens = session.stats.inputTokens + session.stats.outputTokens;
   const later = (fn: () => void) => () => setTimeout(fn, 0);
@@ -307,6 +312,7 @@ function ChatMenu({ id, onRename }: { id: string; onRename: () => void }) {
             { label: 'Add a note', onSelect: later(addNote) },
             ...(session.stats.messages ? [{ label: 'Compact', detail: 'Summarize older messages', onSelect: () => void compactChat(session.id) }] : []),
             { label: session.pinned ? 'Unpin' : 'Pin to the top', onSelect: () => void patchChat(session.id, { pinned: !session.pinned }) },
+            ...nx.items,
             { separator: true, label: '' },
             { label: 'Export Markdown', onSelect: () => downloadExport(session, 'md') },
             { label: 'Export with thinking', detail: 'Markdown with the model\'s thinking text', onSelect: () => downloadExport(session, 'md', { thinking: true }) },
@@ -318,6 +324,7 @@ function ChatMenu({ id, onRename }: { id: string; onRename: () => void }) {
           ]}
         />
       </Popover>
+      {nx.overlay}
       <AddPeopleDialog session={session} taken={(people ?? []).filter((r) => r.state === 'active' || r.state === 'invited')} open={adding} onClose={() => setAdding(false)} onAdded={() => {}} />
       <ConfirmDialog
         open={del}

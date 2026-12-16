@@ -3,6 +3,8 @@
  * route-policy.ts decides who may call a route and checks the ids in its
  * path; a handler uses these for what is in the body and for lists.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Context } from 'hono';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import { OWNER_ID, isMember } from '@conclave/core/people/context.ts';
@@ -15,11 +17,30 @@ export function accountOf(c: Context<HonoEnv>): string {
   return c.get('auth')?.accountId ?? OWNER_ID;
 }
 
+/** The hub's ui config without the owner's private keys (ui.next). */
+const uiShared = <T extends { next?: boolean }>(ui: T): Omit<T, 'next'> => {
+  const { next: _private, ...rest } = ui;
+  return rest;
+};
+
 export const OWNER_ONLY = 'Only the owner of this hub can do this.';
 
 /** Throw 403 unless the caller is the hub's owner (the owner token or an app the owner signed in to). */
 export function ownerOnly(c: Context<HonoEnv>): void {
   if (c.get('auth')?.role !== 'owner') throw new HttpError(403, OWNER_ONLY);
+}
+
+/**
+ * The Next look is open to this caller: the owner, on a hub whose config has ui.next
+ * or whose home holds a `ui-next` file (both set by hand on one hub). Never true for a member.
+ * The file lets a hub opt in before it runs this build: an older hub ignores it, while an
+ * older hub would hand ui.next from config.json to members.
+ */
+export function nextOn(engine: EngineApi, c: Context<HonoEnv>): boolean {
+  if (c.get('auth')?.role !== 'owner') return false;
+  if ((engine.config.get().ui as { next?: unknown } | undefined)?.next === true) return true;
+  const home = engine.config.paths?.home;
+  return !!home && existsSync(join(home, 'ui-next'));
 }
 
 /** A member may start agents that ship and plugin agents only; another name reads as unknown. */
@@ -73,7 +94,7 @@ export function memberConfig(engine: EngineApi, accountId: string): { config: Re
     // the hub's speech-to-text choice; the member's own stt.* keys are in secrets.values
     meetings: c.meetings,
     // ui.name is the name apps greet by: the member's own display name, never the owner's
-    ui: { ...c.ui, name: shownName(account) },
+    ui: { ...uiShared(c.ui), name: shownName(account) },
     // the member's own fallback lists stand in for the hub's, so Settings shows and edits theirs (PATCH /api/me saves them)
     models: { ...(c.models?.tiers ? { tiers: c.models.tiers } : {}), ...(prefs.usageFallback ? { limitFallback: prefs.usageFallback } : {}), ...(prefs.refusalFallback ? { refusalFallback: prefs.refusalFallback } : {}) },
   };

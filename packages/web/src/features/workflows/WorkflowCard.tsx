@@ -33,6 +33,8 @@ import { Chevron, ROW, ROW_BTN, RESULT, RunningTime, verbClass } from '@/feature
 import { callWord, cardPhases, isLive, phaseLine, phaseWords, resultLine, shownCalls, taskLine, workflowName, workflowRowState, type CardPhase } from './words';
 import { Meter } from '@/components/ui/Meter';
 import { useRunDetail, useSessionRuns } from './data';
+import { useNext } from '@/lib/next/prefs';
+import { PhaseStrip } from '@/features/next/agents/PhaseStrip';
 
 export { workflowName };
 
@@ -85,12 +87,15 @@ export function WorkflowRowView({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const next = useNext();
   const toolText = result ? resultText(result) : undefined;
   const st = workflowRowState({ run, result, runResult, toolText });
   const expandable = !!run || !!toolText?.trim();
   const shown = open && expandable;
   const since = run ? (run.startedAt ?? run.createdAt) : startedAt;
   const detail = st.detail && <span className={st.fault ? 'text-fault' : 'text-fg-3'}>{`${st.sep}${st.detail}`}</span>;
+  // the Next look (owner only) keeps a segmented phase strip under the row; Classic shows its meters in the detail
+  const strip = next && run && run.phases.length > 0 && !shown && <PhaseStrip run={run} calls={calls ?? []} />;
   // the phase meters and agent counts are in the detail: the row's summary is enough until it is opened
   const body = shown && (
     <>
@@ -113,6 +118,7 @@ export function WorkflowRowView({
           {stat && <span className="num shrink-0 tx-14 text-fg-3">{stat}</span>}
           {expandable && <ChevronRight aria-hidden strokeWidth={2} className={cn('size-4 shrink-0 text-fg-4 transition-transform duration-[var(--dur-1)]', shown && 'rotate-90')} />}
         </button>
+        {strip}
         {body && <div className="mb-2 ml-1 border-l border-rule pl-3 anim-fade">{body}</div>}
       </div>
     );
@@ -141,6 +147,7 @@ export function WorkflowRowView({
       ) : (
         <div className={ROW}>{head}</div>
       )}
+      {strip}
       {body && <div className="mb-2 ml-4 border-l border-rule pl-4 anim-fade">{body}</div>}
     </div>
   );

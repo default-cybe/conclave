@@ -25,6 +25,7 @@ import { registerOAuth } from './oauth';
 import { registerDiscover } from './discover';
 import { registerRoutinesSuggest } from './routines-suggest';
 import { registerAssistant } from './assistant';
+import { registerNextFolders } from './next-folders';
 import { registerPim } from './pim';
 import { registerProjects } from './projects';
 import { registerImport } from './import';
@@ -595,6 +596,10 @@ const MEETINGS_Q = new URLSearchParams(location.search).get('meetings');
 mePrefs.modes = { ...mePrefs.modes, meetings: MEETINGS_Q === 'off' ? false : MEETINGS_Q === 'on' ? true : (mePrefs.modes?.meetings ?? true) };
 // ?member=1 signs in as a member (nihir), with their own fallback lists in Settings > Models
 const MEMBER = new URLSearchParams(location.search).get('member') === '1';
+// the owner's Next look: ?next=1 (or localStorage mock.next=1) grants it, starting on Next; &look=classic, &palette=lichen, &adaptive=1 for shots. Members never get it.
+const NQ = new URLSearchParams(location.search);
+const NEXT_GRANTED = !MEMBER && (NQ.get('next') === '1' || localStorage.getItem('mock.next') === '1');
+const mockNext = { look: NQ.get('look') === 'classic' ? 'classic' : 'next', theme: NQ.get('palette') ?? 'orbit', adaptive: NQ.get('adaptive') === '1', pet: 'on', petHidden: [] as string[] };
 const memberLists: Record<string, unknown> = { limitFallback: { enabled: true, models: ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-mini'] }, refusalFallback: { enabled: true, entries: [{ model: 'anthropic/claude-sonnet-5-5' }, { model: 'openai/gpt-6-mini' }] } };
 // a member's own Settings > Defaults (PATCH /api/me) and Settings > Secrets (/api/me/secrets)
 const memberPrefs: Record<string, unknown> = { defaultModel: 'anthropic/claude-sonnet-5-5', reviewer: 'openai/gpt-6-mini', hiddenModels: ['openrouter/*'], memory: { autoExtract: false, injectLimit: 10 } };
@@ -615,7 +620,17 @@ on('PUT', '/api/me/secrets', ({ body }) => {
   if (body?.value) memberSecrets.unshift({ name: key, prefix: String(body.value).length > 8 ? String(body.value).slice(0, 4) : undefined, setAt: Date.now() });
   return { ok: true };
 });
-on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs } }));
+// chat folders for the Next look (owner with ?next=1 only, 404 otherwise)
+registerNextFolders(ctx, NEXT_GRANTED);
+on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
+// Next look Usage > Speed (server routes-next-speed.ts): 404 without the grant, like the hub
+on('GET', '/api/next/model-speed', ({ query }) => {
+  if (!NEXT_GRANTED) throw new HttpError(404, 'Not found');
+  const days = Number(query.get('days')) || 30;
+  const k = days / 30;
+  const m = (model: string, tokens: number, tps: number, calls: number, chats: number) => ({ model, tokens: Math.round(tokens * k), genMs: Math.round(((tokens * k) / tps) * 1000), calls: Math.max(1, Math.round(calls * k)), chats: Math.max(1, Math.round(chats * k)) });
+  return { days, models: [m('anthropic/claude-opus-5-5', 412_000, 61, 380, 41), m('openai/gpt-6.3-astra', 298_000, 88, 240, 28), m('anthropic/claude-haiku-5-5', 120_000, 164, 210, 19), m('google/gemini-3-pro', 64_000, 112, 70, 9), m('deepseek/deepseek-v4.1', 22_000, 39, 31, 4)] };
+});
 // account management: People with pictures, usage, devices and a disabled member
 const mockUsage = (w: number, m: number) => ({ week: { from: Date.now() - 3 * 86_400_000, tokens: w * 1000, costUsd: w / 40 }, month: { from: Date.now() - 20 * 86_400_000, tokens: m * 1000, costUsd: m / 40 } });
 const mockPeople = [
@@ -650,6 +665,10 @@ on('PATCH', '/api/me', ({ body }) => {
     else delete mePrefs.pinnedModels;
   }
   if (body?.modes) mePrefs.modes = { security: true, canvas: true, ...mePrefs.modes, ...body.modes };
+  if (body?.next !== undefined) {
+    if (!NEXT_GRANTED) throw new HttpError(400, 'next is not a setting');
+    Object.assign(mockNext, body.next);
+  }
   return { ok: true };
 });
 on('POST', '/api/pair', async ({ body }) => {

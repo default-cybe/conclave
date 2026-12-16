@@ -1,0 +1,8 @@
+/* Chat area skin under the Next look (r5 DESIGN.md §6, §7). Every selector sits under :root[data-look='next']. */
+:root[data-look='next'] [data-nx-composer] { box-shadow: 0 1px 0 var(--rule); }
+:root[data-look='next'] [data-nx-composer]:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 14%, transparent); }
+:root[data-look='next'] [data-nx-menu] [role='option'] { min-height: 32px; }
+:root[data-look='next'] [data-nx-question] { animation: nx-arrive 180ms var(--nx-out) both; }
+:root[data-look='next'] [data-nx-progress] .nx-advance { transition-duration: 400ms; }
+:root[data-motion='reduce'] [data-nx-question] { animation: none; }
+@media (prefers-reduced-motion: reduce) { :root[data-look='next'] [data-nx-question] { animation: none; } }

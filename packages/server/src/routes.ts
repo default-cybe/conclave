@@ -63,6 +63,8 @@ import { registerBrowserRoutes } from './routes-browser';
 import { registerPreviewRoutes } from './routes-preview';
 import { registerFlowRoutes } from './routes-flows';
 import { pathString, patchSession, registerProjectRoutes } from './routes-projects';
+import { registerFolderRoutes } from './routes-folders';
+import { registerNextSpeedRoutes } from './routes-next-speed';
 import { registerGithubRoutes } from './routes-github';
 import { registerImportRoutes } from './routes-import';
 import { registerWorkflowRoutes } from './routes-workflows';
@@ -415,6 +417,8 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
 
   // move, location, projects, device folders (folders across devices)
   registerProjectRoutes(app, ctx, audit);
+  registerFolderRoutes(app, ctx);
+  registerNextSpeedRoutes(app, ctx);
   // repo sessions on GitHub: the connection, repositories, push, pull requests, clean up
   registerGithubRoutes(app, ctx);
 

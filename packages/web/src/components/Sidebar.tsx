@@ -27,6 +27,9 @@
  * (Cmd \), it is a strip of icons. The phone's drawer reuses the list
  * (SideSessions) and the account row.
  */
+import { NextSidebar } from '@/features/next/side/NextSidebar';
+import { MoveToFolder } from '@/features/next/side/MoveToFolder';
+import { useNext } from '@/lib/next';
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, SquarePen, Sun, Target } from 'lucide-react';
@@ -59,6 +62,8 @@ import { isActive, MORE_ADVANCED, MORE_PAGES, OWNER_PAGES, sidePages, useInboxCo
 
 export const SIDEBAR_W = 272;
 export const SIDEBAR_FOLDED_W = 56;
+/** The Next look's rail (r5 DESIGN.md §3). */
+export const NEXT_SIDEBAR_W = 252;
 
 const SEARCH_KEY = MOD === '⌘' ? '⌘K' : 'Ctrl K';
 
@@ -81,14 +86,14 @@ export const SIDE_ROWS: Record<string, { to: string; label: string; Icon: Icon; 
 };
 
 /** The mode the sidebar lists and starts: the open one, or Chat when it is a mode turned off in Settings (a hunt or Canvas opened by a link). */
-function useSideMode() {
+export function useSideMode() {
   const mode = useCurrentMode();
   const prefs = useHub((s) => s.me?.preferences);
   return listedMode(mode, prefs);
 }
 
 /** A new conversation in the mode the switch is on. */
-function useNewConversation(): { words: string; start: () => void } {
+export function useNewConversation(): { words: string; start: () => void } {
   const mode = useSideMode();
   const [, navigate] = useLocation();
   return { words: NEW_WORDS[mode], start: () => openNew(mode, navigate) };
@@ -96,13 +101,15 @@ function useNewConversation(): { words: string; start: () => void } {
 
 export function Sidebar() {
   const open = useChatUi((s) => s.railOpen);
+  const next = useNext();
   // what floats at the bottom left (the toasts) sits past it
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty('--side-w', `${open ? SIDEBAR_W : SIDEBAR_FOLDED_W}px`);
+    root.style.setProperty('--side-w', `${open ? (next ? NEXT_SIDEBAR_W : SIDEBAR_W) : SIDEBAR_FOLDED_W}px`);
     return () => void root.style.removeProperty('--side-w');
-  }, [open]);
-  return open ? <Expanded /> : <Folded />;
+  }, [open, next]);
+  // the Next look has its own expanded rail; folded stays Classic's strip
+  return open ? next ? <NextSidebar /> : <Expanded /> : <Folded />;
 }
 
 function Expanded() {
@@ -204,7 +211,7 @@ function Folded() {
 }
 
 /** A live meeting's dot, else the next one's countdown. Mounted only while Meetings is on, so off fetches nothing. */
-function MeetingHint() {
+export function MeetingHint() {
   const meeting = useMeetingHint();
   if (meeting.live)
     return (
@@ -229,7 +236,7 @@ function FoldedMeetings({ path, className }: { path: string; className: string }
   );
 }
 
-function FoldButton() {
+export function FoldButton() {
   return (
     <Tooltip content={`Hide the sidebar (${MOD} \\)`} side="bottom">
       <button type="button" aria-label="Hide the sidebar" onClick={() => setRailOpen(false)} className="grid size-7 shrink-0 place-items-center rounded-[7px] text-fg-3 transition-colors duration-[var(--dur-1)] hov:bg-side-hover hov:text-fg">
@@ -250,7 +257,7 @@ function SideButton({ Icon, label, hint, onClick }: { Icon: Icon; label: string;
 }
 
 /** More: the pages without a row of their own, All conversations, then the Advanced fold (open while one of its pages is). */
-function MoreRow({ path }: { path: string }) {
+export function MoreRow({ path }: { path: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [fold, setFold] = useState<boolean>();
@@ -289,17 +296,23 @@ function MoreRow({ path }: { path: string }) {
 // The sessions
 // ---------------------------------------------------------------------------
 
+/** The Next look's changes to the list: chats in a folder (unless pinned) stay out, and the rail draws the filter field itself. */
+export interface NextList {
+  hide: ReadonlySet<string>;
+}
+
 /** The mode's list: Canvas lists files, the others their sessions. */
-export function SideSessions(p: { mode: SideMode; phone?: boolean; onPick?: () => void }) {
+export function SideSessions(p: { mode: SideMode; phone?: boolean; onPick?: () => void; next?: NextList }) {
   return p.mode === 'canvas' ? <SideFiles phone={p.phone} onPick={p.onPick} /> : <ModeSessions {...p} />;
 }
 
 /** The mode's sessions in groups, with Group by (Code) and All conversations. `phone`: the drawer's sizes. */
-function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean; onPick?: () => void }) {
+function ModeSessions({ mode, phone, onPick, next }: { mode: SideMode; phone?: boolean; onPick?: () => void; next?: NextList }) {
   const all = useHub((s) => s.sessions);
   // a chat someone else owns lists under Shared with you, not with your own
   const shared = useHub((s) => s.sharedChats);
-  const sessions = useMemo(() => Object.fromEntries(Object.entries(all).filter(([id]) => !shared[id])), [all, shared]);
+  const hide = next?.hide;
+  const sessions = useMemo(() => Object.fromEntries(Object.entries(all).filter(([id, s]) => !shared[id] && !(hide?.has(id) && !s.pinned))), [all, shared, hide]);
   const projects = useHub((s) => s.projects);
   const devices = useHub((s) => s.devices);
   const approvals = useHub((s) => s.approvals);
@@ -337,7 +350,7 @@ function ModeSessions({ mode, phone, onPick }: { mode: SideMode; phone?: boolean
           </button>
         )}
       </div>
-      {filter !== undefined && <SideFilter value={filter} phone={phone} />}
+      {filter !== undefined && !(next && !phone) && <SideFilter value={filter} phone={phone} />}
       {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} />}
       {groups.length === 0 && !(query && delegated.length) && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
       {groups.map((g) => (
@@ -569,6 +582,8 @@ export function DelegatedGroup({ rows, folded, path, phone, onPick, actions }: {
 }
 
 function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow; active: boolean; phone?: boolean; onPick?: () => void; actions: RowActions }) {
+  // the Next look's phone drawer is denser: 44px rows so more chats fit under the folders
+  const next = useNext();
   return (
     <div className="group/row relative" data-delegated-row="">
       <Link
@@ -581,7 +596,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
         aria-current={active ? 'page' : undefined}
         className={cn(
           'relative flex w-full min-w-0 flex-col justify-center rounded-[8px] px-2.5 text-left transition-colors duration-[var(--dur-1)] focus-visible:-outline-offset-2',
-          phone ? 'min-h-14 py-1.5 text-[15px]' : 'min-h-11 py-1 text-[13.5px] group-hover/row:pr-8 group-focus-within/row:pr-8',
+          phone ? (next ? 'min-h-11 py-1 text-[15px]' : 'min-h-14 py-1.5 text-[15px]') : 'min-h-11 py-1 text-[13.5px] group-hover/row:pr-8 group-focus-within/row:pr-8',
           active ? ROW_ON : ROW_IDLE,
         )}
       >
@@ -624,9 +639,12 @@ export interface RowActions {
   dialogs: ReactNode;
 }
 
-function useRowActions(): RowActions {
+export function useRowActions(): RowActions {
   const anchor = useRef<HTMLElement | null>(null);
   const [id, setId] = useState<string>();
+  // Next look: Move to folder, for the owner only (useNext is false for everyone else)
+  const next = useNext();
+  const [moving, setMoving] = useState<string>();
   const [rename, setRename] = useState<Session>();
   const [title, setTitle] = useState('');
   const [del, setDel] = useState<Session>();
@@ -650,6 +668,7 @@ function useRowActions(): RowActions {
           }),
         },
         ...(delegated ? [] : [{ label: session.pinned ? 'Unpin' : 'Pin', onSelect: () => void patch(session, { pinned: !session.pinned }) }]),
+        ...(next ? [{ label: 'Move to folder…', onSelect: later(() => setMoving(session.id)) }] : []),
         { label: 'Archive', onSelect: () => void patch(session, { archived: true }) },
         { separator: true, label: '' },
         { label: 'Delete', danger: true, onSelect: later(() => setDel(session)) },
@@ -665,6 +684,7 @@ function useRowActions(): RowActions {
       <Popover anchor={anchor as RefObject<HTMLElement | null>} open={!!session} onClose={() => setId(undefined)} placement="bottom-end" width={200} label="Session actions" sheetTitle={session?.title}>
         <MenuList items={items} onDone={() => setId(undefined)} label="Session actions" />
       </Popover>
+      {next && <MoveToFolder sessionId={moving} anchor={anchor as RefObject<HTMLElement | null>} open={!!moving} onClose={() => setMoving(undefined)} />}
       <Dialog
         open={!!rename}
         onClose={() => setRename(undefined)}

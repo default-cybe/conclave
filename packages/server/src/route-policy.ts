@@ -176,6 +176,15 @@ export const ROUTE_POLICY: Record<string, Rule> = {
 
   // ----- folders across devices -----
   'POST /api/projects/identify': 'self',
+  // chat folders (routes-folders.ts): the handler answers 404 unless the caller is the owner with ui.next on
+  'GET /api/chat-folders': 'self',
+  'POST /api/chat-folders': 'self',
+  'PUT /api/chat-folders/order': 'self',
+  'PATCH /api/chat-folders/:id': 'self',
+  'DELETE /api/chat-folders/:id': 'self',
+  'PUT /api/chat-folders/items/:sessionId': 'self',
+  // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
+  'GET /api/next/model-speed': 'self',
   'GET /api/projects': 'self',
   // the route checks the device is the caller's own (scope.ts ownDevice)
   'POST /api/projects': 'self',

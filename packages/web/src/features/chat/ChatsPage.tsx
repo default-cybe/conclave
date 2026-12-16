@@ -19,6 +19,8 @@ import { PhoneChats } from './PhoneChats';
 import { ImportSheet } from '@/features/import/ImportSheet';
 import { openImportSheet } from '@/features/import/store';
 import { PreviewDock, usePreviewOpen } from '@/features/preview/PreviewPane';
+import { useNext } from '@/lib/next';
+import { FolderPage } from '@/features/next/side/FolderPage';
 
 const SHEET_KEY = 'conclave.chat.details';
 
@@ -74,6 +76,10 @@ export function ChatsPage() {
   useEffect(() => () => useUi.getState().set({ drawerOpen: false }), []);
 
   const missing = useMissingSession(id);
+  // Next look: a chat folder's full list (/sessions?folder=<id>)
+  const next = useNext();
+  const folder = next && !id ? new URLSearchParams(search).get('folder') : null;
+  if (folder) return <FolderPage id={folder} />;
 
   if (bp === 'phone') {
     // Code on a phone: agent sessions on your devices

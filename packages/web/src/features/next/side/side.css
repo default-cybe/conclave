@@ -1,0 +1,137 @@
+/* Next look side panel and folders (r5 DESIGN.md §3-4). Only Next components
+   render these classes, so Classic is untouched. Rows: 32 desktop, 44 phone;
+   radius 8; selection = sel fill + 600 + accent glyph, never a bar or outline. */
+
+.nx-brand { display: flex; min-width: 0; align-items: center; gap: 8px; border-radius: 6px; color: var(--fg); }
+.nx-wordmark { font-family: Georgia, 'Times New Roman', serif; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; }
+
+.nx-nav {
+  position: relative; display: flex; height: 32px; width: 100%; min-width: 0; align-items: center; gap: 10px;
+  border-radius: 8px; padding: 0 10px; text-align: left; font-size: 13.5px; line-height: 20px; font-weight: 450;
+  color: var(--fg-2); transition: background-color var(--dur-1) var(--nx-std), color var(--dur-1) var(--nx-std);
+}
+@media (hover: hover) { .nx-nav:hover { background: var(--side-hover); color: var(--fg); } }
+.nx-nav.nx-on, .nx-nav[aria-current='page'] { background: var(--side-active); color: var(--fg); font-weight: 600; }
+.nx-nav.nx-on > svg:first-child, .nx-nav[aria-current='page'] > svg:first-child { color: var(--signal); }
+.nx-search { font-weight: 450; }
+.nx-search input { min-width: 0; flex: 1; background: transparent; outline: none; color: var(--fg); font-size: 13.5px; }
+.nx-search input::placeholder { color: var(--fg-3); }
+
+/* the Classic list rows under Next: accent glyph on the selected row only, same geometry */
+.nx-list { min-height: 24px; }
+
+/* ---- section heads ---------------------------------------------------- */
+.nx-side-head { display: flex; height: 24px; align-items: center; justify-content: space-between; padding: 0 4px 0 10px; }
+.nx-side-head h2 { margin: 0; font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--fg-3); }
+.nx-head-btn { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 6px; color: var(--fg-3); transition: background-color var(--dur-1), color var(--dur-1); }
+@media (hover: hover) { .nx-head-btn:hover { background: var(--side-hover); color: var(--fg); } }
+.nx-side-hint { margin: 0; padding: 4px 10px 6px; font-size: 12.5px; line-height: 18px; color: var(--fg-3); text-wrap: pretty; }
+.nx-folders { margin-bottom: 12px; }
+
+/* ---- folder rows ------------------------------------------------------- */
+.nx-folder { position: relative; }
+.nx-frow {
+  position: relative; display: flex; height: 32px; align-items: center; border-radius: 8px; padding-right: 4px;
+  font-size: 13.5px; color: var(--fg-2); transition: background-color var(--dur-1) var(--nx-std);
+}
+@media (hover: hover) { .nx-frow:hover { background: var(--side-hover); color: var(--fg); } }
+.nx-frow[data-open] { color: var(--fg); }
+.nx-ftoggle { display: flex; min-width: 0; flex: 1; align-self: stretch; align-items: center; gap: 6px; padding-left: 6px; text-align: left; }
+.nx-ftoggle input, .nx-frow[data-editing] input { min-width: 0; flex: 1; background: transparent; outline: none; color: var(--fg); font-size: 13.5px; }
+.nx-frow[data-editing] { gap: 6px; padding-left: 6px; background: var(--side-active); }
+.nx-caret { width: 12px; color: var(--fg-4); }
+.nx-chevron { transition: transform 180ms var(--nx-std); }
+.nx-frow[data-open] .nx-chevron { transform: rotate(90deg); }
+.nx-count { min-width: 20px; padding-right: 6px; text-align: right; font-size: 12px; color: var(--fg-4); }
+.nx-row-menu {
+  display: none; width: 24px; height: 24px; place-items: center; border-radius: 6px; color: var(--fg-3);
+}
+.nx-row-menu:hover { background: var(--side-active); color: var(--fg); }
+/* the count gives way to the menu on hover or focus; alerts never sit here */
+@media (hover: hover) { .nx-frow:hover .nx-count { display: none; } .nx-frow:hover .nx-row-menu { display: grid; } }
+.nx-frow:focus-within .nx-count { display: none; }
+.nx-frow:focus-within .nx-row-menu, .nx-row-menu[aria-expanded='true'] { display: grid; }
+@media (pointer: coarse) { .nx-row-menu { display: grid; } .nx-count { display: none; } }
+
+/* drop: a chat over a folder rings it in the folder's colour; a folder shows a 2px insertion rule */
+.nx-folder[data-over='chat'] > .nx-frow { background: var(--side-active); box-shadow: inset 0 0 0 1px var(--fc); }
+.nx-folder[data-over='before']::before, .nx-folder[data-over='after']::after {
+  content: ''; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--signal); z-index: 1;
+}
+.nx-folder[data-over='before']::before { top: -1px; }
+.nx-folder[data-over='after']::after { bottom: -1px; }
+.nx-frow[draggable='true'] { cursor: default; }
+.nx-frow[draggable='true']:active { cursor: grabbing; }
+
+/* a chat just landed: the glyph turns 12deg to 0 once (File motion) */
+.nx-landed { animation: nx-land 240ms var(--nx-std); }
+@keyframes nx-land { from { transform: rotate(12deg) scale(1.08); } }
+
+/* children: 28px, indented under the glyph, newest first */
+.nx-child {
+  display: flex; height: 28px; align-items: center; gap: 8px; border-radius: 8px; padding: 0 8px 0 30px;
+  font-size: 13px; color: var(--fg-2); transition: background-color var(--dur-1) var(--nx-std), color var(--dur-1);
+}
+@media (hover: hover) { .nx-child:hover { background: var(--side-hover); color: var(--fg); } }
+.nx-child.nx-on { background: var(--side-active); color: var(--fg); font-weight: 600; }
+.nx-viewall { color: var(--fg-3); font-size: 12.5px; }
+.nx-child-hint { padding-left: 30px; }
+
+/* colour and icon picker: six dots and the glyphs, in one quiet line */
+.nx-look-wrap { display: flex; align-items: center; gap: 8px; padding: 2px 4px 6px 28px; }
+.nx-look { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
+.nx-new .nx-look { padding: 2px 4px 6px 28px; }
+.nx-swatch { width: 16px; height: 16px; border-radius: 999px; background: var(--fc); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--fc), black 12%); }
+.nx-swatch[aria-checked='true'] { outline: 2px solid var(--fc); outline-offset: 2px; }
+.nx-glyph-pick { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 6px; color: var(--fg-3); }
+.nx-glyph-pick:hover { background: var(--side-hover); color: var(--fg); }
+.nx-glyph-pick[aria-checked='true'] { background: var(--side-active); color: var(--fg); }
+.nx-look-done { margin-left: auto; font-size: 12.5px; color: var(--fg-3); }
+.nx-look-done:hover { color: var(--fg); }
+
+/* inline delete confirm: one line, the danger word in fault */
+.nx-confirm { display: flex; min-height: 32px; align-items: center; gap: 8px; border-radius: 8px; padding: 4px 6px 4px 10px; background: var(--side-active); font-size: 12.5px; line-height: 17px; color: var(--fg-2); }
+.nx-confirm-go { font-weight: 600; color: var(--fault); }
+.nx-confirm-no { color: var(--fg-3); }
+
+/* Move to folder: the find field on top of the menu */
+.nx-move { padding: 4px 4px 2px; }
+.nx-move input { width: 100%; height: 30px; border-radius: 6px; padding: 0 8px; background: var(--bg-sunk); color: var(--fg); font-size: 13px; outline: none; }
+.nx-move input:focus-visible { box-shadow: 0 0 0 2px var(--signal); }
+.nx-slot-item { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; border-radius: 6px; padding: 0 8px; font-size: 13.5px; color: var(--fg); }
+.nx-slot-item:hover { background: var(--bg-hover); }
+/* phone: the chat sheet's rows (ConversationSheet Action: 48px, 16px) */
+@media (max-width: 767px) { .nx-slot-item { height: 48px; border-radius: 10px; font-size: 16px; } .nx-slot-item > svg { display: none; } }
+
+/* Assistant history (chat.header.history) */
+.nx-hist-btn { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 7px; color: var(--fg-3); }
+.nx-hist-btn:hover { background: var(--bg-hover); color: var(--fg); }
+
+/* the folder page (/sessions?folder=) */
+.nx-fpage-row { display: flex; height: 36px; align-items: center; gap: 12px; border-radius: 8px; padding: 0 12px; font-size: 14px; color: var(--fg); }
+.nx-fpage-row:hover { background: var(--bg-hover); }
+
+/* phone drawer: 44px rows, no drag */
+.nx-folders[data-phone] .nx-frow { height: 44px; font-size: 15px; }
+.nx-folders[data-phone] .nx-child { height: 44px; font-size: 15px; }
+.nx-folders[data-phone] .nx-side-head { height: 40px; }
+.nx-folders[data-phone] .nx-side-head h2 { font-size: 13px; }
+
+/* short windows: tighter rows */
+@media (max-height: 800px) and (pointer: fine) {
+  .nx-nav, .nx-frow { height: 28px; font-size: 13px; }
+  .nx-folders { margin-bottom: 6px; }
+}
+
+:root[data-motion='reduce'] :is(.nx-landed, .nx-chevron) { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) :is(.nx-landed, .nx-chevron) { animation: none !important; transition: none !important; }
+}
+
+/* phone: the New folder button and the colour dots get real tap targets */
+.nx-folders[data-phone] .nx-head-btn { width: 44px; height: 44px; }
+@media (pointer: coarse) {
+  .nx-swatch { position: relative; width: 24px; height: 24px; }
+  .nx-swatch::after { content: ''; position: absolute; inset: -10px; }
+  .nx-glyph-pick { width: 32px; height: 32px; }
+}

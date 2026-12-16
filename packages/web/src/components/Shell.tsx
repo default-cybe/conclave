@@ -11,6 +11,7 @@
  * a session draws its own bar, whose title opens its sheet; its composer
  * sits at the bottom, on the keyboard while it is open.
  */
+import { NextRoot } from '@/lib/next/root';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { cn } from '@/lib/text';
@@ -100,6 +101,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <CommandPalette />
       <ShortcutsSheet />
       <NewChatSheet />
+      <NextRoot />
     </div>
   );
 }
