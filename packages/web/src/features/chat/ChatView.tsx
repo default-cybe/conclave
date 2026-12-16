@@ -61,6 +61,9 @@ import { DelegatedLine, FromLink, moveToMainList, MOVE_TO_MAIN, useDelegatedFrom
 import { useHubCopy } from './HubCopy';
 import { addToSplit, saveSplit, shownSplit } from './split';
 import { IncognitoMark } from '@/features/conversation/incognito';
+import { Slot, useNext } from '@/lib/next';
+import { NextLiveSpeed } from '@/features/next/chat/Speed';
+import '@/features/next/chat/register';
 
 export function ChatView({ session, column }: { session: Session; /** Shown as a column of Side by side. */ column?: { onRemove: () => void } }) {
   const todos = useHub((s) => s.todos[session.id]);
@@ -274,6 +277,8 @@ function ChatHeader({ session }: { session: Session }) {
   const wide = useIsWide();
   const contextOpen = useUi((s) => s.contextOpen);
   const drawerOpen = useUi((s) => s.drawerOpen);
+  // the Next look: limits, history and live tok/s in the header; its pet lives in the side panel, so none here
+  const next = useNext();
 
   // Stop lives on the composer: its Send button folds into Stop while a turn runs (spec 1.4)
   return (
@@ -293,12 +298,15 @@ function ChatHeader({ session }: { session: Session }) {
             {MOVE_TO_MAIN}
           </Button>
         )}
+        {next && <Slot name="chat.header.limits" session={session} />}
         <div className="flex shrink-0 items-center gap-1.5 text-[13px]">
           {/* the pet says what the word says: waiting on you, asleep until the reset, failed (CHAT-AND-MOTION 1.11) */}
-          {sessionPet(session.status) && <Pet state={sessionPet(session.status)} size={24} className="-my-1 text-fg-2" />}
+          {!next && sessionPet(session.status) && <Pet state={sessionPet(session.status)} size={24} className="-my-1 text-fg-2" />}
           <HeaderState session={session} />
+          {next && <NextLiveSpeed session={session} className="text-[12px]" />}
         </div>
         <div className="-mr-2 flex shrink-0 items-center gap-0.5">
+          <Slot name="chat.header.history" session={session} />
           <PeopleControl session={session} />
           <SessionMenu session={session} />
           <IconButton label={wide ? (contextOpen ? 'Hide details' : 'Show details') : 'Details'} active={wide ? contextOpen : drawerOpen} onClick={toggleContext}>
@@ -423,6 +431,8 @@ function SessionMenu({ session }: { session: Session }) {
             { label: 'Delete', danger: true, onSelect: later(() => setDel(true)) },
           ]}
         />
+        {/* the Next look: Move to folder, Hide pet (registered by the side panel area) */}
+        <Slot name="chat.menu.items" session={session} onDone={() => setMenu(false)} />
       </Popover>
       <Popover anchor={ref} open={!!pick} onClose={() => setPick(null)} placement="bottom-end" width={380} label="Second opinion from" sheetTitle="Second opinion from">
         <p className="shrink-0 px-3 pt-2.5 text-[12px] text-fg-3 phone:hidden">Ask for a second opinion on the last reply from</p>

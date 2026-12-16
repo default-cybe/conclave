@@ -134,7 +134,7 @@ export function openModelPicker(): void {
   document.querySelector<HTMLElement>('[data-chip="model"]')?.click();
 }
 
-const vendorMark = (vendor: string) => (vendor === 'gemini' ? 'google' : vendor);
+export const vendorMark = (vendor: string) => (vendor === 'gemini' ? 'google' : vendor);
 
 /** The chips: one mini meter per family in use, or on phones the most urgent one and "+N". A tap opens every plan. */
 export function PlanChips({ session, model }: { session?: Session; model?: string }) {
@@ -244,7 +244,7 @@ export function PlanSection({ session, model, fallback }: { session?: Session; m
 const ROLE: Record<PlanUse['role'], string> = { chat: 'this chat', agent: 'agent', next: 'next in line' };
 
 /** The chips' popover (a sheet on phones): a block per family, the chat's model first with its plan in full, then Switch model and All limits. */
-function ChatLimits({ fams, session, model, onClose }: { fams: ChatFamily[]; session?: Session; model?: string; onClose: () => void }) {
+export function ChatLimits({ fams, session, model, onClose }: { fams: ChatFamily[]; session?: Session; model?: string; onClose: () => void }) {
   const config = useHub((s) => s.config);
   const route = limitFallbackRoute(config?.models as Parameters<typeof limitFallbackRoute>[0]);
   const fallback = route.kind === 'usage' ? route.models[0] : undefined;

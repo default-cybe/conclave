@@ -41,3 +41,51 @@ export function turnSpeed(messages: Message[]): TurnSpeed | undefined {
   const rate = tokens / (genMs / 1000);
   return { rate, tokens, genMs, ttftMs, detail: `${tokens} output tokens in ${secs(genMs)} s, first token after ${secs(ttftMs)} s` };
 }
+
+/** "42.6 tok/s": one decimal (the Next look's live and average figures), or "" below 1 tok/s. */
+export function rateWords1(rate: number): string {
+  return Number.isFinite(rate) && rate >= 1 ? `${rate.toFixed(1)} tok/s` : '';
+}
+
+/** A log's replies: the assistant messages between two of your messages, each list one reply. */
+export function replyTurns(messages: readonly Message[]): Message[][] {
+  const out: Message[][] = [];
+  let cur: Message[] = [];
+  for (const m of messages) {
+    // a tool result rides in a user message: it is part of the reply, not a new prompt
+    if (m.role === 'user' && m.content.some((b) => b.type !== 'tool_result')) {
+      if (cur.length) out.push(cur);
+      cur = [];
+    } else if (m.role === 'assistant' && m.kind !== 'aside' && !m.group) cur.push(m);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+export interface AverageSpeed {
+  rate: number;
+  /** Replies that had a measured speed. */
+  n: number;
+  tokens: number;
+  genMs: number;
+}
+
+/**
+ * The average over finished replies as a ratio of sums (all their output
+ * tokens over all their generation time), never a mean of rates, so one short
+ * fast reply does not pull it up. `model` keeps only that model's replies.
+ */
+export function averageSpeed(turns: readonly Message[][], model?: string): AverageSpeed | undefined {
+  let tokens = 0;
+  let genMs = 0;
+  let n = 0;
+  for (const t of turns) {
+    if (model && (t[0]?.model ?? undefined) !== model) continue;
+    const s = turnSpeed(t);
+    if (!s) continue;
+    tokens += s.tokens;
+    genMs += s.genMs;
+    n++;
+  }
+  return n ? { rate: tokens / (genMs / 1000), n, tokens, genMs } : undefined;
+}

@@ -52,6 +52,8 @@ import { Chevron, GROUP_BODY, RESULT, ROW, ROW_BTN, RunningTime, verbClass } fro
 import { subagentOf, type Subagent } from './liveTasks';
 import { FanOutCard } from './FanOutCard';
 import { TASK_TOOLS, taskToolWords } from './fanOut';
+import { useNext } from '@/lib/next';
+import { ProgressRow } from '@/features/next/chat/ProgressRow';
 
 export interface ToolItem {
   tool: ToolUseBlock;
@@ -558,6 +560,7 @@ export function ToolRow({ item, sessionId, depth = 0, pictures }: { item: ToolIt
   const lines = lineCount(output);
 
   const cwd = useHub((s) => s.sessions[sessionId]?.cwd);
+  const next = useNext();
 
   const expandable =
     (info.kind === 'edit' && files.length > 0) ||
@@ -620,6 +623,8 @@ export function ToolRow({ item, sessionId, depth = 0, pictures }: { item: ToolIt
         <div className={ROW}>{head}</div>
       )}
 
+      {/* the Next look: an explicit n / m in the output becomes a progress row above the tail (#571) */}
+      {next && status === 'running' && info.kind === 'bash' && output && <ProgressRow output={output} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
       {status === 'running' && info.kind === 'bash' && output && <Terminal output={tail(output, 8)} className="mb-2" />}
 
       {longBash && (

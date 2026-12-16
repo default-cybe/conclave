@@ -25,6 +25,8 @@ import { askFromInbox, askFromLine, askHome } from '@/lib/asks';
 import { Button } from '../ui/Button';
 import { Checkbox, Input } from '../ui/Field';
 import { ModelName } from '../logo';
+import { useNext } from '@/lib/next';
+import { NextQuestion } from '@/features/next/chat/Question';
 
 /** A desktop option row: full width, hover and keyboard focus show it. */
 const ROW = 'w-full rounded-[var(--r-1)] px-3 py-2 text-left transition-colors duration-[var(--dur-1)] hov:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-signal disabled:cursor-default disabled:opacity-60';
@@ -42,6 +44,24 @@ export function QuestionCard({
   here?: string;
   className?: string;
   /** Overrides the session title line. */
+  title?: string;
+}) {
+  // the Next look (owner only): round 2's stepped card, same answers (features/next/chat/Question.tsx)
+  if (useNext()) return <NextQuestion question={req} inSession={inSession} here={here} className={className} title={title} />;
+  return <ClassicQuestion question={req} inSession={inSession} here={here} className={className} title={title} />;
+}
+
+function ClassicQuestion({
+  question: req,
+  inSession,
+  here,
+  className,
+  title,
+}: {
+  question: QuestionRequest;
+  inSession?: boolean;
+  here?: string;
+  className?: string;
   title?: string;
 }) {
   const mobile = useIsMobile();
