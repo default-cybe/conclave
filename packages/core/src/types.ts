@@ -947,6 +947,8 @@ export type EngineEvent =
   | { type: 'import.offer'; accountId: string; device: string; offer?: import('./client/import').ImportOffer }
   // ----- folders across devices (projects/**) -----
   | { type: 'project.updated'; project: import('./client/projects').ProjectDto }
+  /** Chat folders of one account changed (folders/store.ts); the fresh list. Only that account's sockets get it. */
+  | { type: 'chatfolders.updated'; accountId: string; folders: import('./client/folders').ChatFolder[] }
   | {
       type: 'session.moved';
       sessionId: string;

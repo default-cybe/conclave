@@ -4,6 +4,7 @@
  * chats. The tables are made here with CREATE TABLE IF NOT EXISTS, as
  * projects/store.ts does, so no shared migration index is needed.
  */
+import type { ChatFolder, ChatFolderPatch } from '../client/folders';
 import type { Db } from '../storage/db';
 import { newId } from '../util/ids';
 
@@ -28,26 +29,13 @@ CREATE TABLE IF NOT EXISTS chat_folder_items (
 CREATE INDEX IF NOT EXISTS chat_folder_items_folder ON chat_folder_items(folder_id);
 `;
 
-export interface ChatFolder {
-  id: string;
-  name: string;
-  color?: string;
-  icon?: string;
-  position: number;
-  createdAt: number;
-  updatedAt: number;
-  /** Session ids in this folder, newest added first. */
-  sessions: string[];
-}
-
-export interface ChatFolderPatch {
-  name?: string;
-  color?: string | null;
-  icon?: string | null;
-}
+export type { ChatFolder, ChatFolderPatch };
 
 export const FOLDER_COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'red', 'pink', 'gray'] as const;
 export const FOLDER_ICONS = ['folder', 'star', 'code', 'shield', 'book', 'flask', 'home', 'briefcase', 'image', 'music'] as const;
+
+/** Most folders one account may have. */
+export const FOLDER_LIMIT = 200;
 
 type Row = Record<string, any>;
 
@@ -76,6 +64,8 @@ export class ChatFolderStore {
   }
 
   create(accountId: string, input: { name: string; color?: string; icon?: string }, now = Date.now()): ChatFolder {
+    const n = this.db.query('SELECT COUNT(*) AS n FROM chat_folders WHERE account_id = ?').get(accountId) as Row | null;
+    if ((n?.n ?? 0) >= FOLDER_LIMIT) throw new Error(`At most ${FOLDER_LIMIT} folders`);
     const id = newId('cf');
     const max = this.db.query('SELECT MAX(position) AS m FROM chat_folders WHERE account_id = ?').get(accountId) as Row | null;
     this.db
@@ -95,8 +85,10 @@ export class ChatFolderStore {
 
   /** Delete the folder only: its chats stay, unfiled. */
   remove(accountId: string, id: string): boolean {
-    this.db.query('DELETE FROM chat_folder_items WHERE folder_id = ? AND account_id = ?').run(id, accountId);
-    return this.db.query('DELETE FROM chat_folders WHERE id = ? AND account_id = ?').run(id, accountId).changes > 0;
+    return this.db.transaction(() => {
+      this.db.query('DELETE FROM chat_folder_items WHERE folder_id = ? AND account_id = ?').run(id, accountId);
+      return this.db.query('DELETE FROM chat_folders WHERE id = ? AND account_id = ?').run(id, accountId).changes > 0;
+    })();
   }
 
   /** New order: ids not named keep their place after the named ones. */
@@ -110,7 +102,10 @@ export class ChatFolderStore {
 
   /** Put a chat in a folder (moving it out of any other), or out of every folder with null. */
   file(accountId: string, sessionId: string, folderId: string | null, now = Date.now()): void {
-    this.db.query('DELETE FROM chat_folder_items WHERE session_id = ? AND account_id = ?').run(sessionId, accountId);
-    if (folderId) this.db.query('INSERT INTO chat_folder_items (session_id, folder_id, account_id, added_at) VALUES (?,?,?,?)').run(sessionId, folderId, accountId, now);
+    // one transaction: a failed insert never leaves the chat out of its old folder
+    this.db.transaction(() => {
+      this.db.query('DELETE FROM chat_folder_items WHERE session_id = ? AND account_id = ?').run(sessionId, accountId);
+      if (folderId) this.db.query('INSERT INTO chat_folder_items (session_id, folder_id, account_id, added_at) VALUES (?,?,?,?)').run(sessionId, folderId, accountId, now);
+    })();
   }
 }

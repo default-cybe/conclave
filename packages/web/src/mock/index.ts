@@ -25,6 +25,7 @@ import { registerOAuth } from './oauth';
 import { registerDiscover } from './discover';
 import { registerRoutinesSuggest } from './routines-suggest';
 import { registerAssistant } from './assistant';
+import { registerNextFolders } from './next-folders';
 import { registerPim } from './pim';
 import { registerProjects } from './projects';
 import { registerImport } from './import';
@@ -619,6 +620,8 @@ on('PUT', '/api/me/secrets', ({ body }) => {
   if (body?.value) memberSecrets.unshift({ name: key, prefix: String(body.value).length > 8 ? String(body.value).slice(0, 4) : undefined, setAt: Date.now() });
   return { ok: true };
 });
+// chat folders for the Next look (owner with ?next=1 only, 404 otherwise)
+registerNextFolders(ctx, NEXT_GRANTED);
 on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
 // account management: People with pictures, usage, devices and a disabled member
 const mockUsage = (w: number, m: number) => ({ week: { from: Date.now() - 3 * 86_400_000, tokens: w * 1000, costUsd: w / 40 }, month: { from: Date.now() - 20 * 86_400_000, tokens: m * 1000, costUsd: m / 40 } });

@@ -62,4 +62,57 @@ describe('chat folders', () => {
     expect(hub.engine.repos.sessions.get('ses_a')).toBeDefined();
     expect((await (await hub.api('/api/chat-folders')).json()).map((f: { id: string }) => f.id)).toEqual([a.id]);
   });
+
+  test('every write emits chatfolders.updated for the owner account only', async () => {
+    const hub = startHub({}, { ui: { theme: 'system', next: true } });
+    hubs.push(hub);
+    hub.engine.repos.sessions.insert(chat('ses_e'));
+    const seen: Array<{ type: string; accountId?: string; folders?: Array<{ id: string; sessions: string[] }> }> = [];
+    const off = hub.engine.bus.on((e) => {
+      const ev = ('event' in e ? e.event : e) as (typeof seen)[number];
+      if (ev.type === 'chatfolders.updated') seen.push(ev);
+    });
+    const f = await (await hub.api('/api/chat-folders', { method: 'POST', json: { name: 'Uni' } })).json();
+    await hub.api(`/api/chat-folders/${f.id}`, { method: 'PATCH', json: { name: 'CMU' } });
+    await hub.api('/api/chat-folders/items/ses_e', { method: 'PUT', json: { folderId: f.id } });
+    await hub.api('/api/chat-folders/order', { method: 'PUT', json: { ids: [f.id] } });
+    await hub.api(`/api/chat-folders/${f.id}`, { method: 'DELETE' });
+    off();
+    expect(seen.length).toBe(5);
+    expect(seen.every((e) => typeof e.accountId === 'string' && e.accountId.length > 0)).toBe(true);
+    expect(seen[2].folders?.[0].sessions).toEqual(['ses_e']);
+    expect(seen[4].folders).toEqual([]);
+    // a GET writes nothing and says nothing
+    await hub.api('/api/chat-folders');
+    expect(seen.length).toBe(5);
+  });
+
+  test("another account's chat, a missing folder and a bad body are refused", async () => {
+    const hub = startHub({}, { ui: { theme: 'system', next: true } });
+    hubs.push(hub);
+    hub.engine.repos.sessions.insert({ ...chat('ses_theirs'), accountId: 'acc_someone' });
+    hub.engine.repos.sessions.insert(chat('ses_mine'));
+    const f = await (await hub.api('/api/chat-folders', { method: 'POST', json: { name: 'Mine' } })).json();
+    expect((await hub.api('/api/chat-folders/items/ses_theirs', { method: 'PUT', json: { folderId: f.id } })).status).toBe(404);
+    expect((await hub.api('/api/chat-folders/items/ses_mine', { method: 'PUT', json: { folderId: 'cf_nope' } })).status).toBe(404);
+    expect((await hub.api('/api/chat-folders/items/ses_mine', { method: 'PUT', json: {} })).status).toBe(400);
+    expect((await hub.api('/api/chat-folders/cf_nope', { method: 'PATCH', json: { name: 'x' } })).status).toBe(404);
+    expect((await hub.api('/api/chat-folders/cf_nope', { method: 'DELETE' })).status).toBe(404);
+    expect((await hub.api('/api/chat-folders', { method: 'POST', json: { name: 'x'.repeat(61) } })).status).toBe(400);
+    expect((await hub.api('/api/chat-folders/order', { method: 'PUT', json: { ids: [1] } })).status).toBe(400);
+  });
+
+  test('every route answers 404 to an owner without ui.next', async () => {
+    const hub = startHub();
+    hubs.push(hub);
+    const calls: Array<[string, string, unknown?]> = [
+      ['GET', '/api/chat-folders'],
+      ['POST', '/api/chat-folders', { name: 'x' }],
+      ['PUT', '/api/chat-folders/order', { ids: [] }],
+      ['PATCH', '/api/chat-folders/cf_x', { name: 'x' }],
+      ['DELETE', '/api/chat-folders/cf_x'],
+      ['PUT', '/api/chat-folders/items/ses_x', { folderId: null }],
+    ];
+    for (const [method, path, json] of calls) expect((await hub.api(path, { method, ...(json ? { json } : {}) })).status).toBe(404);
+  });
 });

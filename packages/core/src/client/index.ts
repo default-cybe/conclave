@@ -2237,6 +2237,14 @@ export class ConclaveClient {
   assistantSettings = () => this.request<AssistantSettingsDto>('GET', '/api/assistant');
   /** The account's one assistant thread (meta.home), made the first time; the same session as GET /api/sessions/:id. */
   assistantHome = () => this.request<Session>('GET', '/api/assistant/home');
+  // chat folders (folders/store.ts): the hub owner with ui.next only, 404 for everyone else
+  chatFolders = () => this.request<import('./folders').ChatFolder[]>('GET', '/api/chat-folders');
+  createChatFolder = (input: { name: string; color?: string; icon?: string }) => this.request<import('./folders').ChatFolder>('POST', '/api/chat-folders', input);
+  patchChatFolder = (id: string, patch: import('./folders').ChatFolderPatch) => this.request<import('./folders').ChatFolder>('PATCH', `/api/chat-folders/${encodeURIComponent(id)}`, patch);
+  orderChatFolders = (ids: string[]) => this.request<import('./folders').ChatFolder[]>('PUT', '/api/chat-folders/order', { ids });
+  deleteChatFolder = (id: string) => this.request<{ ok: true }>('DELETE', `/api/chat-folders/${encodeURIComponent(id)}`);
+  /** Put a chat in a folder (out of any other), or in none with null. */
+  fileChat = (sessionId: string, folderId: string | null) => this.request<import('./folders').ChatFolder[]>('PUT', `/api/chat-folders/items/${encodeURIComponent(sessionId)}`, { folderId });
   setAssistantPrefs = (patch: PrefsPatch) => this.request<AssistantSettingsDto>('PATCH', '/api/assistant/prefs', patch);
   setHeartbeat = (input: { enabled?: boolean; checklist?: string }) => this.request<AssistantSettingsDto>('PUT', '/api/assistant/heartbeat', input);
   setReflection = (input: { enabled?: boolean }) => this.request<AssistantSettingsDto>('PUT', '/api/assistant/reflection', input);
