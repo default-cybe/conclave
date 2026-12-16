@@ -169,6 +169,13 @@ final class HubModel {
 
     /// The person, the hub's ui.name and version, for the account row and its menu.
     func loadAccount() async {
+        await readAccount()
+        // outside readAccount's async lets: another await in that scope made the runtime abort in
+        // swift_task_dealloc when they finished (Xcode 16.4, iPad simulator, PR #578)
+        if let me, Me.nextAllowed(me) { await loadFolders() } else { folders = [] }
+    }
+
+    private func readAccount() async {
         async let m = try? client.me()
         async let u = try? client.uiName()
         async let i = try? client.info()
@@ -182,7 +189,6 @@ final class HubModel {
         if let me {
             self.me = me
             NextLook.shared.hydrate(me, from: self)
-            if Me.nextAllowed(me) { await loadFolders() } else { folders = [] }
         }
         if let ui { uiName = ui }
         if let info { self.info = info }
