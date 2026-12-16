@@ -23,6 +23,7 @@ import dev.conclave.client.update.UpdatePrompt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,7 +54,7 @@ sealed interface UpdateState {
 
     data class Downloading(val version: String, val percent: Int) : UpdateState
 
-    /** Downloaded and checked: Android installs it, without a tap once it can (canInstallSilently), else the person taps Install. */
+    /** Downloaded and checked: Android installs it, by itself once the app is away (installsBySelf), else the person taps Install. */
     data class Ready(val version: String, val file: File) : UpdateState
 
     data class Failed(val version: String, val why: String, val apk: UpdateArtifact?) : UpdateState
@@ -96,7 +97,13 @@ val UpdateState.waiting: String?
  * asks (Skip this version, Don't show at startup) is in the settings store
  * (data/SettingsStore.kt, client UpdatePrompt).
  */
-class AppUpdater(private val context: Context, private val scope: CoroutineScope, private val visible: StateFlow<Boolean>) {
+class AppUpdater(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val visible: StateFlow<Boolean>,
+    /** The version the person skipped (Skip this version), from the settings store. */
+    private val skipped: suspend () -> String?,
+) {
     private val key = Minisign.readKey(BuildConfig.UPDATE_KEY)
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
@@ -174,7 +181,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             if (ok && _state.value == a) {
                 prefs.edit().putString(READY_SHA, a.apk.sha256).apply()
                 _state.value = UpdateState.Ready(a.version, file)
-                if (canInstallSilently(a.version)) installWhenAway(file)
+                if (installsBySelf(a.version, skipped())) installWhenAway(file)
                 // only in front: the process may start in the background, where Android blocks the installer
                 if (visible.value) resumeIfPending()
             }
@@ -182,15 +189,19 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     /** Android 12+ installs [version] without a tap (client UpdatePrompt.silentInstall). */
-    fun canInstallSilently(version: String): Boolean =
+    private fun canInstallSilently(version: String): Boolean =
         UpdatePrompt.silentInstall(Build.VERSION.SDK_INT, context.packageManager.canRequestPackageInstalls(), prefs.getString(SESSION_FAILED, null) == version)
 
-    /** A new version offered when it installs without a tap: download and install it without asking, unless [skipped]. */
-    suspend fun installIfSilent(skipped: String?) {
+    /** [version] installs by itself once the app is away: silent, not [skipped], not started by itself before (client UpdatePrompt.installsBySelf). */
+    fun installsBySelf(version: String, skipped: String?): Boolean =
+        UpdatePrompt.installsBySelf(canInstallSilently(version), version, skipped, prefs.getString(AUTO_COMMITTED, null))
+
+    /** A new version offered when it installs by itself: download it without asking. */
+    suspend fun installIfSilent() {
         // a download checked earlier is used, not fetched again
         restoring?.join()
         val a = _state.value as? UpdateState.Available ?: return
-        if (canInstallSilently(a.version) && !UpdatePrompt.isSkipped(a.version, skipped)) install(a.version, a.apk)
+        if (installsBySelf(a.version, skipped())) install(a.version, a.apk)
     }
 
     /** What a manifest offers this build; Idle (or Off without a key) when it is up to date or there is none. */
@@ -213,7 +224,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                 withContext(Dispatchers.IO) { AppUpdates.verify(file.inputStream(), apk, k, TinkEd25519) }
                 prefs.edit().putString(READY_VERSION, version).putString(READY_FILE, file.path).putString(READY_SHA, apk.sha256).apply()
                 _state.value = UpdateState.Ready(version, file)
-                if (canInstallSilently(version)) installWhenAway(file) else openInstaller(file)
+                if (installsBySelf(version, skipped())) installWhenAway(file) else openInstaller(file)
             } catch (e: SignatureException) {
                 _state.value = UpdateState.Failed(version, e.message ?: "The download did not check out.", apk)
             } catch (e: Exception) {
@@ -285,7 +296,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
      * The update restarts the app: it installs once the app left the screen
      * and stayed away AWAY_MS (a camera, file picker or sign-in comes back
      * sooner and starts the clock over). Never in a process that started in
-     * the background and was not shown.
+     * the background and was not shown. One per version (AUTO_COMMITTED).
      */
     private fun installWhenAway(file: File) {
         away?.cancel()
@@ -294,8 +305,13 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             hiddenSince.collectLatest { at ->
                 val wait = UpdatePrompt.awayWait(at, SystemClock.elapsedRealtime()) ?: return@collectLatest
                 delay(wait)
-                if (_state.value is UpdateState.Ready) withContext(Dispatchers.IO) { commit(file) }
+                // no suspension from here to the claim: coming back now cannot start a second wait
                 self.cancel()
+                val r = _state.value as? UpdateState.Ready ?: return@collectLatest
+                if (prefs.getString(AUTO_COMMITTED, null) == r.version) return@collectLatest
+                prefs.edit().putString(AUTO_COMMITTED, r.version).apply()
+                // coming back during the write does not cut the session short
+                withContext(NonCancellable + Dispatchers.IO) { commit(file) }
             }
         }
     }
@@ -423,7 +439,15 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         openConfirm()
         val r = _state.value as? UpdateState.Ready ?: return
         val pending = prefs.getBoolean(PENDING, false)
-        if (UpdatePrompt.resumeInstall(pending, r.file.exists(), context.packageManager.canRequestPackageInstalls())) openInstaller(r.file)
+        // a tap remembered from before the permission: installs by itself once away, never while the app opens
+        when (UpdatePrompt.resume(pending, r.file.exists(), context.packageManager.canRequestPackageInstalls(), installsBySelf(r.version, null))) {
+            UpdatePrompt.Resume.Nothing -> Unit
+            UpdatePrompt.Resume.WaitAway -> {
+                clearPending()
+                installWhenAway(r.file)
+            }
+            UpdatePrompt.Resume.Installer -> openInstaller(r.file)
+        }
     }
 
     /** No install waits any more (Skip this version). */
@@ -440,5 +464,6 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         private const val SESSION_FAILED = "sessionFailedVersion"
         private const val READY_SHA = "readySha256"
         private const val SESSION_ID = "sessionId"
+        private const val AUTO_COMMITTED = "autoCommittedVersion"
     }
 }

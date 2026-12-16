@@ -71,6 +71,29 @@ class UpdatePromptTest {
     }
 
     @Test
+    fun anUpdateInstallsByItselfOncePerVersionAndNeverWhenSkipped() {
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = null, autoCommitted = null))
+        assertFalse(UpdatePrompt.installsBySelf(silent = false, version = "0.9.3", skipped = null, autoCommitted = null))
+        // Skip this version (or an older skipped one that is not newer)
+        assertFalse(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = "0.9.3", autoCommitted = null))
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = "0.9.2", autoCommitted = null))
+        // it already started once for this version (a no on the confirm screen, a restart): Install now asks
+        assertFalse(UpdatePrompt.installsBySelf(silent = true, version = "0.9.3", skipped = null, autoCommitted = "0.9.3"))
+        // a newer version gets its own one
+        assertTrue(UpdatePrompt.installsBySelf(silent = true, version = "0.9.4", skipped = null, autoCommitted = "0.9.3"))
+    }
+
+    @Test
+    fun aResumedInstallWaitsForTheAppToBeAwayWhenItInstallsByItself() {
+        // allowed while away: never commits while the app opens
+        assertEquals(UpdatePrompt.Resume.WaitAway, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = true, bySelf = true))
+        assertEquals(UpdatePrompt.Resume.Installer, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = true, bySelf = false))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = false, fileExists = true, canInstall = true, bySelf = true))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = true, fileExists = true, canInstall = false, bySelf = false))
+        assertEquals(UpdatePrompt.Resume.Nothing, UpdatePrompt.resume(pending = true, fileExists = false, canInstall = true, bySelf = true))
+    }
+
+    @Test
     fun theSilentInstallWaitsForFiveMinutesAwayAfterTheAppWasInSight() {
         val m = UpdatePrompt.AWAY_MS
         // a start in the background (restore in Application.onCreate): never, until shown and left

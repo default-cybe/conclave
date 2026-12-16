@@ -46,6 +46,31 @@ object UpdatePrompt {
     fun silentInstall(sdk: Int, canInstall: Boolean, failedBefore: Boolean): Boolean =
         sdk >= 31 && canInstall && !failedBefore
 
+    /**
+     * [version] waits to install by itself once the app is away: it can
+     * ([silent], silentInstall), it is not [skipped], and no install started
+     * by itself for it yet ([autoCommitted]): one per version, so after a no
+     * on Android's confirm screen it asks with Install now instead.
+     */
+    fun installsBySelf(silent: Boolean, version: String, skipped: String?, autoCommitted: String?): Boolean =
+        silent && autoCommitted != version && !isSkipped(version, skipped)
+
+    /** What the app does when it comes back with a checked APK (resume). */
+    enum class Resume {
+        Nothing,
+        /** Installs by itself once the app is away, never while it opens. */
+        WaitAway,
+        /** The system installer (or Android's session) now. */
+        Installer,
+    }
+
+    /** An install that waited for the install permission ([resumeInstall]) goes on: by itself when [bySelf] (installsBySelf), else now. */
+    fun resume(pending: Boolean, fileExists: Boolean, canInstall: Boolean, bySelf: Boolean): Resume = when {
+        !resumeInstall(pending, fileExists, canInstall) -> Resume.Nothing
+        bySelf -> Resume.WaitAway
+        else -> Resume.Installer
+    }
+
     /** How long the app stays out of sight before an update installs without a tap; a camera, file picker or sign-in comes back sooner. */
     const val AWAY_MS = 5 * 60_000L
 
