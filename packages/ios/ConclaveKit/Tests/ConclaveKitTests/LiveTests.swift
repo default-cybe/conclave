@@ -112,6 +112,37 @@ struct LiveTests {
         #expect(t.sentFrames[1] == [#"{"type":"since","seq":5}"#, #"{"type":"presence","active":true}"#])
     }
 
+    @Test func subscribesToTheChatsOnScreenAfterEachConnectAndOnChange() async throws {
+        let t = ScriptedTransport([.frames([#"{"type":"hello","seq":5}"#]), .frames([#"{"type":"hello","seq":5}"#, ev(6)])])
+        let c = ConclaveClient(baseURL: "http://localhost:7777", token: "t")
+        let sub = LiveSubscription(["s1"])
+        _ = await collect(c.live(backoff: { _ in 1 }, transport: t, subscription: sub)) { if case .event = $0 { true } else { false } }
+        #expect(t.sentFrames[0] == [#"{"type":"subscribe","sessions":["s1"]}"#])
+        #expect(t.sentFrames[1] == [#"{"type":"since","seq":5}"#, #"{"type":"subscribe","sessions":["s1"]}"#])
+        #expect(LiveSubscription.frame([]) == #"{"type":"subscribe","sessions":[]}"#)
+        #expect(LiveSubscription.frame(nil) == #"{"type":"subscribe","sessions":null}"#)
+    }
+
+    @Test func aSubscriptionChangeGoesOutOnTheOpenSocket() async throws {
+        let sent = Sent()
+        let conn = ScriptedTransport.Conn(frames: [], hold: true) { sent.add($0) }
+        // nil (every session) is the hub's default: nothing to send on connect
+        let sub = LiveSubscription()
+        await sub.attach(conn)
+        #expect(sent.all.isEmpty)
+        await sub.set(["s1"])
+        await sub.set(["s1"])
+        await sub.set(nil)
+        #expect(sent.all == [#"{"type":"subscribe","sessions":["s1"]}"#, #"{"type":"subscribe","sessions":null}"#])
+    }
+
+    private final class Sent: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [String] = []
+        func add(_ s: String) { lock.withLock { list.append(s) } }
+        var all: [String] { lock.withLock { list } }
+    }
+
     @Test func aRestartedHubMeansResync() async throws {
         let t = ScriptedTransport([
             .frames([#"{"type":"hello","seq":30}"#, ev(31)]),

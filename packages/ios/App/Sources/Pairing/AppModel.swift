@@ -35,6 +35,19 @@ final class AppModel {
     var inviteLink = ""
     var inviting = false
 
+    /// The windows in front (iPad has several, one shared hub): the socket stops once none is.
+    @ObservationIgnored private var scenes = ForegroundScenes()
+
+    /// A window came to the front or went to the background (or closed).
+    func scene(_ id: UUID, foreground: Bool) {
+        if scenes.set(id, foreground: foreground) {
+            if foreground { hub?.start() }
+        } else {
+            hub?.stop()
+        }
+        if !foreground { AppLogs.flush() }
+    }
+
     private let store: PairingStore
     private let session: URLSession
     private let transport: any LiveTransport

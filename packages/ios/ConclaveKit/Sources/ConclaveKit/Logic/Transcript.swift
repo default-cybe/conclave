@@ -230,7 +230,8 @@ public enum TranscriptReducer {
 
     /// Append streamed text to block [index] of the right message.
     private static func applyDelta(_ t: Transcript, _ d: MessageDelta) -> Transcript {
-        let idx = t.messages.firstIndex { $0.id == d.messageId }
+        // from the newest: the streaming reply is nearly always the last one (ids are unique)
+        let idx = t.messages.lastIndex { $0.id == d.messageId }
         // a delta for a message not seen yet starts a placeholder at the end
         var m = idx.map { t.messages[$0] }
             ?? Message(id: d.messageId, sessionId: d.sessionId, seq: t.lastSeq + 1, role: .assistant, kind: .normal, createdAt: nowMs())

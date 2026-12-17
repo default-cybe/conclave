@@ -87,6 +87,8 @@ struct RootView: View {
     var chat: String?
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    /// This window, for AppModel.scene.
+    @State private var scene = UUID()
 
     var body: some View {
         Group {
@@ -104,10 +106,12 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.newSignIn != nil }, set: { if !$0 { model.newSignIn = nil } })) {
             FingerprintSheet(fingerprint: model.newSignIn ?? "", hubName: model.pairing?.hubName) { model.newSignIn = nil }
         }
-        // the socket runs while the app is on screen: that is the hub's presence signal
+        // the socket runs while the app is on screen: that is the hub's presence signal. It stops once
+        // no window is in front: one iPad window going to the background leaves the others live
         .onChange(of: phase, initial: true) { _, now in
-            if now == .active { model.hub?.start() } else if now == .background { model.hub?.stop(); AppLogs.flush() }
+            if now == .active { model.scene(scene, foreground: true) } else if now == .background { model.scene(scene, foreground: false) }
         }
+        .onDisappear { model.scene(scene, foreground: false) }
         .onChange(of: model.hub.map(ObjectIdentifier.init)) { if phase == .active { model.hub?.start() } }
     }
 }

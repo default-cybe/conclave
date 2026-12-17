@@ -44,6 +44,33 @@ public struct LiveRefused: Error, Sendable {
     }
 }
 
+/// The sessions whose live text (message.delta, tool.progress) the socket asks for with
+/// {"type":"subscribe","sessions":[...]}; every other event still comes for all of them. Nil: all of them.
+/// Sent after each connect and on each change. A hub from before subscribe ignores the frame.
+public actor LiveSubscription {
+    private var sessions: [String]?
+    private var conn: (any LiveConnection)?
+
+    public init(_ sessions: [String]? = nil) { self.sessions = sessions }
+
+    public func set(_ s: [String]?) async {
+        guard s != sessions else { return }
+        sessions = s
+        if let conn { try? await conn.send(Self.frame(s)) }
+    }
+
+    func attach(_ c: (any LiveConnection)?) async {
+        conn = c
+        if let c, sessions != nil { try? await c.send(Self.frame(sessions)) }
+    }
+
+    static func frame(_ s: [String]?) -> String {
+        guard let s else { return #"{"type":"subscribe","sessions":null}"# }
+        let data = (try? JSONEncoder().encode(s)) ?? Data("[]".utf8)
+        return #"{"type":"subscribe","sessions":"# + String(decoding: data, as: UTF8.self) + "}"
+    }
+}
+
 public struct URLSessionLiveTransport: LiveTransport {
     let session: URLSession
 
@@ -109,20 +136,21 @@ extension ConclaveClient {
     /// from a lower seq restarted: that is a resync. Pings every `pingInterval`. Stop by ending the iteration.
     /// With `presence` (the app is on screen) it sends {"type":"presence","active":true} after each
     /// connect and in place of each ping: the hub keeps notifications quiet while the app is in use.
+    /// `subscription`: the sessions whose live text it asks for.
     public func live(
         startSeq: Int64 = 0, pingInterval: Duration = .seconds(25), presence: Bool = false,
         backoff: @escaping @Sendable (Int) -> Int64 = ConclaveClient.defaultBackoff,
-        transport: any LiveTransport = URLSessionLiveTransport()
+        transport: any LiveTransport = URLSessionLiveTransport(), subscription: LiveSubscription? = nil
     ) -> AsyncStream<LiveEvent> {
         AsyncStream(bufferingPolicy: .unbounded) { out in
-            let task = Task { await self.runLive(startSeq, pingInterval, presence, backoff, transport, out) }
+            let task = Task { await self.runLive(startSeq, pingInterval, presence, backoff, transport, subscription, out) }
             out.onTermination = { _ in task.cancel() }
         }
     }
 
     private func runLive(
         _ startSeq: Int64, _ pingInterval: Duration, _ presence: Bool, _ backoff: @Sendable (Int) -> Int64,
-        _ transport: any LiveTransport, _ out: AsyncStream<LiveEvent>.Continuation
+        _ transport: any LiveTransport, _ subscription: LiveSubscription?, _ out: AsyncStream<LiveEvent>.Continuation
     ) async {
         var lastSeq = startSeq
         var attempt = 0
@@ -184,6 +212,7 @@ extension ConclaveClient {
                     if lastSeq > 0 { try await conn.send(#"{"type":"since","seq":\#(lastSeq)}"#) }
                     let ping = presence ? Self.presenceFrame : #"{"type":"ping"}"#
                     if presence { try await conn.send(ping) }
+                    await subscription?.attach(conn)
                     let pinger = Task {
                         while true {
                             guard (try? await Task.sleep(for: pingInterval)) != nil else { return }
@@ -202,6 +231,7 @@ extension ConclaveClient {
             } catch let e as LiveRefused {
                 refusal = e
             } catch {}
+            await subscription?.attach(nil)
             if Task.isCancelled { break }
             out.yield(.status(.closed))
             let ms = refusal.map { refused($0.status, $0.message, $0.retryAfterSeconds) } ?? nextBackoff()

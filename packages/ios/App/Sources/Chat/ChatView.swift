@@ -204,11 +204,15 @@ struct ChatView: View {
         .task(id: "\(chat.sessionId)|\(usedBrowser)") {
             await BrowserLiveLine.poll(chat.client, chat.sessionId, used: usedBrowser, into: $browser)
         }
-        // subagents and runs read again when one starts, works or ends
-        .task(id: "\(chat.sessionId)|\(hub.childTick)|\(hub.workflowTick)") {
+        // subagents read again when one of this chat's starts, works or ends
+        .task(id: "\(chat.sessionId)|\(hub.childTicks[chat.sessionId] ?? 0)") {
             if let c = try? await chat.client.children(chat.sessionId) { children = c }
-            if let r = try? await chat.client.workflowRuns(sessionId: chat.sessionId, limit: 20) { runs = r }
         }
+        // runs read again on events of this chat's runs, or of a run not known yet
+        .task(id: "\(chat.sessionId)|\(hub.runTicks[chat.sessionId] ?? 0)|\(hub.unscopedRunTick)") {
+            if let r = try? await chat.client.workflowRuns(sessionId: chat.sessionId, limit: 20) { runs = r; hub.learn(r) }
+        }
+        .showsLive(hub, chat.sessionId)
         .task {
             await chat.loadIfNeeded()
             // a search hit: page back to its message, then bring it into view

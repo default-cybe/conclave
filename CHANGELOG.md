@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- The iPhone and iPad app now shows replies and approvals that came while it was in the background. On iPad, one window going to the background no longer stops live updates in the others. A failed Allow or Deny on a banner opens the chat instead of looking done, and a failed refresh no longer empties the Inbox. The app also downloads less while several chats run: it only streams the chats on screen.
 
 ## [0.4.147] - 2026-12-17
 

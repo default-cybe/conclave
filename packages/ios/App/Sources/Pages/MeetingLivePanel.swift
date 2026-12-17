@@ -27,6 +27,8 @@ struct MeetingLivePanel: View {
             .padding(14)
         }
         .task(id: meeting.id) { await poll() }
+        // the answers stream into the meeting session's chat: its live text comes while this shows
+        .showsLive(hub, meeting.sessionId.isEmpty ? nil : meeting.sessionId)
         .onDisappear { if phase == .listening { Task { await listener?.pause() } } }
     }
 

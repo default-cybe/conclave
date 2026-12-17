@@ -110,17 +110,36 @@ final class ChatModel {
         }
     }
 
-    func loadIfNeeded() async {
-        guard !loaded else { return }
-        await reload()
+    /// What it missed while off screen (HubModel.refresh, HubModel.show), read when it opens next.
+    @ObservationIgnored private(set) var owed: ChatRefresh?
+
+    func owe(_ r: ChatRefresh) {
+        guard loaded else { return }
+        owed = ChatRefresh.owed(owed, r)
     }
 
-    func reload() async {
+    /// Nothing unsent and nothing waiting to open: safe to let go and read again later.
+    var clean: Bool {
+        draft.isEmpty && files.isEmpty && outgoing == nil && transcript.sending.isEmpty && focus == nil && sheet == nil && !previewOpen
+    }
+
+    func loadIfNeeded() async {
+        guard loaded else { return await reload() }
+        switch owed {
+        case .reload: await reload()
+        case .catchUp: await catchUp()
+        case nil: break
+        }
+    }
+
+    /// The newest page over everything. `asks`: the hub's approvals and questions, read once for every chat.
+    func reload(asks: ([ApprovalRequest], [QuestionRequest])? = nil) async {
+        owed = nil
         do {
             let page = try await client.messages(sessionId, limit: TranscriptReducer.page, trim: true)
             transcript = TranscriptReducer.loaded(Transcript(sessionId: sessionId), page, paged: true)
             error = nil
-            await loadWaiting()
+            await loadWaiting(asks: asks)
         } catch {
             self.error = error.localizedDescription
         }
@@ -164,6 +183,8 @@ final class ChatModel {
     /// After a reconnect: what came while the socket was down.
     func catchUp() async {
         guard loaded else { return }
+        if owed == .reload { return await reload() }
+        owed = nil
         // nothing held yet: the newest page, never the whole chat
         guard let after = TranscriptReducer.reloadAfter(transcript) else { return await reload() }
         guard let fetched = try? await client.messages(sessionId, afterSeq: after, trim: true) else { return }

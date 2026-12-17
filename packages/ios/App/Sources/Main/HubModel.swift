@@ -24,8 +24,12 @@ final class HubModel {
     private(set) var offers: [ImportOffer] = []
     /// The sidebar's Inbox count, as the web's useInboxCount.
     var inboxCount: Int { InboxFilter.waiting(approvals: approvals.count, questions: questions.count, alerts: alerts.count, offers: offers.count, friends: friendRows) }
-    /// Bumps when a session under another changes (a subagent starts, runs, ends): the Tasks pane reads again.
-    private(set) var childTick = 0
+    /// Bumps per parent when a session under it changes (a subagent starts, runs, ends): that chat's Tasks pane reads again.
+    private(set) var childTicks: [String: Int] = [:]
+    /// Bumps per session on a workflow.* event of a run it started: that chat's runs read again.
+    private(set) var runTicks: [String: Int] = [:]
+    /// Bumps on a workflow.* event of a run not known yet: every open chat's runs read again.
+    private(set) var unscopedRunTick = 0
     /// Bumps on device.updated and device.deleted: the Devices page reads again.
     private(set) var deviceTick = 0
     /// Bumps on every workflow.* event (run, phase, agent, log, progress): an open run reads again.
@@ -61,7 +65,15 @@ final class HubModel {
 
     private let transport: any LiveTransport
     private var chats: [String: ChatModel] = [:]
+    /// Chats from least to most recently used: clean ones past LiveSync.keepClean are let go.
+    @ObservationIgnored private var used: [String] = []
     private var live: Task<Void, Never>?
+    /// The last hub seq applied: a socket after the background replays from it.
+    @ObservationIgnored private var cursor = LiveCursor()
+    /// The chats on screen in a window in front, by the view that shows each (ShowsLive).
+    @ObservationIgnored private var shown: [UUID: String] = [:]
+    private let subscription = LiveSubscription()
+    @ObservationIgnored private var scopes = WorkflowScopes()
 
     /// Chat folders (Next look, owner only): read once /api/me opened Next, kept by chatfolders.updated.
     private(set) var folders: [ChatFolder] = []
@@ -256,27 +268,30 @@ final class HubModel {
     var split: [String] { Split.shown(me?.preferences.splitView, sessions) }
 
     func loadAsks() async {
-        approvals = (try? await client.approvals()) ?? []
-        questions = (try? await client.questions()) ?? []
-        alerts = (try? await client.alerts()) ?? []
+        // a read that failed keeps the last list: an empty Inbox would hide what still waits
+        if let a = try? await client.approvals() { approvals = a }
+        if let q = try? await client.questions() { questions = q }
+        if let a = try? await client.alerts() { alerts = a }
         waiting = Set(approvals.map { Asks.home($0) } + questions.map { Asks.home($0) })
     }
 
     private func listen() async {
-        var opened = false
-        for await e in client.live(presence: true, transport: transport) {
+        await subscription.set(visibleIds)
+        for await e in client.live(startSeq: cursor.seq, presence: true, transport: transport, subscription: subscription) {
             switch e {
             case .status(let s):
                 if s != connection { ClientLogs.log(s == .closed ? "warn" : "info", "socket.\(s)") }
                 connection = s
-                // a reconnect: what came while the socket was down
-                if s == .open, opened { for c in chats.values { await c.catchUp() } }
-                if s == .open { opened = true }
+                // a reconnect, or back from the background: what came while the socket was down
+                if s == .open, cursor.seq > 0 { await refresh(.catchUp) }
             case .resync:
                 await load()
-                for c in chats.values { await c.reload() }
+                await refresh(.reload)
             case .event(let env):
                 apply(env.event)
+                if env.type.hasPrefix("workflow.") {
+                    if let s = scopes.session(env) { runTicks[s, default: 0] += 1 } else { unscopedRunTick += 1 }
+                }
             case .rejected:
                 ClientLogs.log("warn", "socket.rejected")
                 connection = .closed
@@ -284,21 +299,52 @@ final class HubModel {
                 // not your hub reaches AppModel through the identity guard
                 break
             }
+            cursor.note(e)
         }
     }
+
+    /// The chats on screen read now (asks once for all of them); the others when they open next.
+    private func refresh(_ need: ChatRefresh) async {
+        let plan = LiveSync.plan(held: chats.keys, visible: Set(shown.values))
+        for id in plan.later { chats[id]?.owe(need) }
+        for id in plan.now {
+            guard let c = chats[id] else { continue }
+            if need == .reload { await c.reload(asks: (approvals, questions)) } else { await c.catchUp() }
+        }
+    }
+
+    private var visibleIds: [String] { Set(shown.values).sorted() }
+
+    /// A view showing chat `id` (nil: no longer) in a window in front: the socket asks for its live
+    /// text, and its banners stay quiet. A chat that leaves the screen misses live text: it reads its
+    /// tail again when it opens next.
+    func show(_ view: UUID, _ id: String?) {
+        let before = Set(shown.values)
+        shown[view] = id
+        let now = Set(shown.values)
+        guard now != before else { return }
+        for gone in before.subtracting(now) { chats[gone]?.owe(.catchUp) }
+        // back on screen without opening again (its window came to the front): read what it missed
+        for back in now.subtracting(before) { if let c = chats[back], c.owed != nil { Task { await c.loadIfNeeded() } } }
+        let ids = visibleIds
+        Task { await subscription.set(ids) }
+    }
+
+    /// Runs a chat listed: their workflow events reach only that chat.
+    func learn(_ runs: [WorkflowRun]) { scopes.learn(runs) }
 
     func apply(_ e: EngineEvent) {
         // a failed turn posts once, when the status turns to error, not on each later update
         let againError: Bool = if case .sessionUpdated(let s) = e { s.status == .error && session(s.id)?.status == .error } else { false }
         if !againError {
-            DeviceNotices.shared.post(e) { [weak self] id in self?.session(id).map(Panel.title).flatMap { $0.isEmpty ? nil : $0 } ?? "Conclave" }
+            DeviceNotices.shared.post(e, shown: Set(shown.values)) { [weak self] id in self?.session(id).map(Panel.title).flatMap { $0.isEmpty ? nil : $0 } ?? "Conclave" }
         }
         switch e {
         case .sessionCreated(let s), .sessionUpdated(let s):
             // a seat is your turn in someone else's chat: kept by the chat's id, out of the list
             if let chatId = SharedChats.seatChat(s) { seats[chatId] = s; break }
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else if s.parentId == nil || Delegated.isDelegated(s) { sessions.append(s) }
-            if s.parentId != nil { childTick += 1 }
+            if let p = s.parentId { childTicks[p, default: 0] += 1 }
         case .sessionDeleted(let id):
             sessions.removeAll { $0.id == id }
         case .approvalRequested(let a):
@@ -337,7 +383,7 @@ final class HubModel {
         default:
             break
         }
-        for c in chats.values { c.apply(e) }
+        if let id = e.chatKey { chats[id]?.apply(e) } else { for c in chats.values { c.apply(e) } }
     }
 
     /// Stop, Keep waiting or Dismiss; the alert leaves the Inbox.
@@ -351,9 +397,16 @@ final class HubModel {
     }
 
     func chat(_ id: String) -> ChatModel {
+        if used.last != id { used.removeAll { $0 == id }; used.append(id) }
         if let c = chats[id] { return c }
         let c = ChatModel(sessionId: id, client: client)
         chats[id] = c
+        // a chat never comes back for good: clean ones off screen are let go past a few
+        let pinned = Set(shown.values).union(chats.filter { !$0.value.clean }.keys).union([id])
+        for old in LiveSync.evict(used, pinned: pinned) {
+            chats[old] = nil
+            used.removeAll { $0 == old }
+        }
         return c
     }
 
@@ -493,4 +546,24 @@ final class HubModel {
             return nil
         }
     }
+}
+
+/// Tells the hub which chat a view shows while its window is in front (HubModel.show).
+private struct ShowsLive: ViewModifier {
+    let hub: HubModel
+    let id: String?
+    @Environment(\.scenePhase) private var phase
+    @State private var view = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { hub.show(view, phase == .background ? nil : id) }
+            .onChange(of: "\(id ?? "")|\(phase == .background)") { hub.show(view, phase == .background ? nil : id) }
+            .onDisappear { hub.show(view, nil) }
+    }
+}
+
+extension View {
+    /// This view shows chat `id`: its live text comes, and no banner for it while its window is in front.
+    func showsLive(_ hub: HubModel, _ id: String?) -> some View { modifier(ShowsLive(hub: hub, id: id)) }
 }

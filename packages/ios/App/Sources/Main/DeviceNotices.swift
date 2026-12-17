@@ -12,12 +12,11 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     static let shared = DeviceNotices()
     static let key = "notify.device"
 
-    /// The chat a tapped banner asks to open; MainSplitView reads it.
+    /// The chat a tapped banner asks to open; the window in front sets it (MainSplitView).
     var onOpen: ((String) -> Void)?
-    /// The chat on screen: nothing is posted for it.
-    var visible: String?
-    /// Answers an approval from its banner's Allow or Deny (MainSplitView sets it with the hub's client).
-    var resolve: ((String, ApprovalResponse) async -> Void)?
+    /// Answers an approval from its banner's Allow or Deny (MainSplitView sets it with the hub's client);
+    /// whether the hub took it.
+    var resolve: ((String, ApprovalResponse) async -> Bool)?
 
     var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
 
@@ -47,11 +46,11 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
         return true
     }
 
-    /// False when no hub is open yet to answer it; the chat opens instead.
+    /// False when no hub is open yet to answer it, or the hub did not take it: the chat opens instead,
+    /// where the approval still waits.
     private func answer(_ id: String, _ r: ApprovalResponse) async -> Bool {
         guard let resolve else { return false }
-        await resolve(id, r)
-        return true
+        return await resolve(id, r)
     }
 
     /// Ask iOS once; false when the owner said no (Settings then says where to change it).
@@ -59,8 +58,9 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    func post(_ e: EngineEvent, title: (String) -> String) {
-        guard enabled, let (sid, body, id) = Self.words(e), sid != visible else { return }
+    /// `shown`: the chats on screen in a window in front; nothing is posted for them.
+    func post(_ e: EngineEvent, shown: Set<String>, title: (String) -> String) {
+        guard enabled, let (sid, body, id) = Self.words(e), !shown.contains(sid) else { return }
         let c = UNMutableNotificationContent()
         c.title = title(sid)
         c.body = body

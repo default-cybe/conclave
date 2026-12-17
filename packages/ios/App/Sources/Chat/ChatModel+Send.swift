@@ -266,14 +266,15 @@ extension ChatModel {
     }
 
     /// Approvals, questions and the queue waiting here when the chat opens; later ones come as events.
-    func loadWaiting() async {
+    /// `asks`: the hub's lists, already read for every chat; nil reads them here.
+    func loadWaiting(asks: ([ApprovalRequest], [QuestionRequest])? = nil) async {
         let version = transcript.queueVersion
         let asked = nowMs()
         if let list = try? await client.queue(sessionId) {
             transcript = TranscriptReducer.loadedQueue(transcript, list, askedAt: asked, version: version)
         }
         if let todos = try? await client.todos(sessionId) { transcript.todos = todos }
-        if let a = try? await client.approvals() { transcript.approvals = Asks.of(a, sessionId) }
-        if let q = try? await client.questions() { transcript.questions = Asks.of(q, sessionId) }
+        if let a = asks?.0 { transcript.approvals = Asks.of(a, sessionId) } else if let a = try? await client.approvals() { transcript.approvals = Asks.of(a, sessionId) }
+        if let q = asks?.1 { transcript.questions = Asks.of(q, sessionId) } else if let q = try? await client.questions() { transcript.questions = Asks.of(q, sessionId) }
     }
 }
