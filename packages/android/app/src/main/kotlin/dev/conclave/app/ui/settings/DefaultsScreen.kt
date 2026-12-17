@@ -35,6 +35,7 @@ import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.logic.HubDefaults
 import dev.conclave.client.logic.LimitField
 import dev.conclave.client.model.MePatch
@@ -70,22 +71,46 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
     var picking by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf<String?>(null) }
     var limit by remember { mutableStateOf<Pair<String, LimitField>?>(null) }
+    // the Hidden models text while its dialog is open
+    var hiddenText by remember { mutableStateOf<String?>(null) }
+    // the hub's list when the dialog opened, and whether another device changed it since
+    var hiddenStart by remember { mutableStateOf(emptyList<String>()) }
+    var hiddenStale by remember { mutableStateOf(false) }
 
     fun say(t: String) {
         scope.launch { snackbar.showSnackbar(t) }
     }
 
-    /** The owner's: one config value (null clears it), then the config again, as the hub kept it. */
-    fun setHub(value: JsonElement, vararg keys: String) {
+    fun failText(e: Exception, newer: Boolean) =
+        if (newer && e is ConclaveApiException && e.status == 400) "This hub did not take it. An older hub may not have this setting; update the hub. ${errorText(e)}" else errorText(e)
+
+    /** The owner's: a config patch, then the config again, as the hub kept it. [newer]: an older hub may refuse the field. */
+    fun saveHub(patch: JsonObject, newer: Boolean = false) {
         scope.launch {
             try {
-                hub.api { it.updateConfig(patchAt(value, *keys)) }
+                hub.api { it.updateConfig(patch) }
                 cfg = hub.api { it.config() }.config
             } catch (e: Exception) {
-                say(errorText(e))
+                say(failText(e, newer))
             }
         }
     }
+
+    /** Hidden models: the dialog closes only once the hub took the list; on a conflict or an error the text stays. */
+    fun saveHidden(text: String) {
+        scope.launch {
+            try {
+                val saved = hub.api { api -> HubDefaults.saveHidden(hiddenStart, text, read = { api.config().config }, write = { api.updateConfig(it) }) }
+                cfg = hub.api { it.config() }.config
+                if (saved) hiddenText = null else hiddenStale = true
+            } catch (e: Exception) {
+                say(failText(e, newer = true))
+            }
+        }
+    }
+
+    /** The owner's: one config value (null clears it). */
+    fun setHub(value: JsonElement, vararg keys: String) = saveHub(patchAt(value, *keys))
 
     /** A member's own: an empty string clears a default. */
     fun setMe(patch: MePatch) {
@@ -143,6 +168,23 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                         val words = HubDefaults.LIMIT_FIELDS.joinToString(", ") { f -> HubDefaults.limitText(k.path("limits", kind, f.id)).ifEmpty { "no limit" }.let { v -> "${f.label} $v" } }
                         NavRow(label, words, onClick = { limit = kind to HubDefaults.LIMIT_FIELDS[0] })
                     }
+
+                    Group("Prompt cache")
+                    Note("Keep the cache for. ${HubDefaults.CACHE_HELP}")
+                    Segmented(
+                        value = HubDefaults.cacheTtl(k),
+                        options = HubDefaults.CACHE_TTLS,
+                        onChange = { saveHub(HubDefaults.cachePatch(it), newer = true) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    )
+
+                    Group("Hidden models")
+                    val hidden = HubDefaults.hidden(k)
+                    NavRow("Hidden models", if (hidden.isEmpty()) "None. Pickers show every model." else hidden.joinToString(", "), onClick = {
+                        hiddenStart = hidden
+                        hiddenStale = false
+                        hiddenText = hidden.joinToString("\n")
+                    })
                 } else {
                     Group("New sessions", first = true)
                     Note("Left empty, the hub's default. Only models you can use are offered.")
@@ -175,7 +217,7 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                 ToggleRow("Past session summaries", "Recall may bring back what earlier sessions did.", flag("recallEpisodes", false)) { setFlag("recallEpisodes", it) }
                 ToggleRow("Save what sessions learn", "After a turn, new facts about you are saved as notes.", flag("autoExtract", true)) { setFlag("autoExtract", it) }
             }
-            if (!memoryOnly && isOwner) Note("Hidden models and the prompt cache are in the web app: Settings, Defaults. The fallback lists are in Settings.")
+            if (!memoryOnly && isOwner) Note("The fallback lists are in Settings.")
         }
     }
 
@@ -243,6 +285,44 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                 }
             },
             confirmButton = { TextButton(onClick = { choosing = null }) { Text("Close") } },
+        )
+    }
+
+    hiddenText?.let { text ->
+        val saved = HubDefaults.hidden(cfg).joinToString("\n")
+        AlertDialog(
+            onDismissRequest = { hiddenText = null },
+            title = { Text("Hidden models") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("One model or pattern per line, * matches anything (cliproxy/glm-*). Pickers leave them out and no tier, fallback, agent or workflow uses them.", style = ConclaveType.meta, color = c.fg3)
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { hiddenText = it },
+                        placeholder = { Text("cliproxy/glm-*") },
+                        minLines = 2,
+                        maxLines = 8,
+                        textStyle = CodeStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (hiddenStale) Text("Another device changed the hidden models since this opened, so nothing was saved. Your text is kept; Reload shows the hub's list.", style = ConclaveType.meta, color = c.warn)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !hiddenStale && HubDefaults.hiddenList(text).joinToString("\n") != saved, onClick = { saveHidden(text) }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (hiddenStale) {
+                        TextButton(onClick = {
+                            hiddenStart = HubDefaults.hidden(cfg)
+                            hiddenStale = false
+                            hiddenText = saved
+                        }) { Text("Reload") }
+                    }
+                    TextButton(onClick = { hiddenText = null }) { Text("Cancel") }
+                }
+            },
         )
     }
 
