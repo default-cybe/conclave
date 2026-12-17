@@ -32,6 +32,7 @@ import dev.conclave.client.undoImport
 import dev.conclave.client.answerMemoryReview
 import dev.conclave.client.memoryReview
 import dev.conclave.client.model.MemoryReviewItem
+import dev.conclave.client.logic.missingRoute
 import kotlinx.coroutines.CancellationException
 import okhttp3.RequestBody
 import kotlinx.coroutines.Job
@@ -90,15 +91,30 @@ class ImportViewModel(hub: HubRepository) : HubViewModel(hub) {
     /** Memories learned from one past chat only, waiting for Accept or Reject (web import/Review.tsx). */
     val review = MutableStateFlow<List<MemoryReviewItem>>(emptyList())
     val answering = MutableStateFlow(false)
+    /** Why the queue did not load, with Retry; null when it did. */
+    val reviewError = MutableStateFlow<String?>(null)
+    private var reviewSeq = 0
 
     fun loadReview() {
+        val n = ++reviewSeq
         viewModelScope.launch {
-            // a hub from before the queue has none: the section stays away
-            runCatching { hub.api { it.memoryReview() } }.onSuccess { review.value = it }
+            try {
+                val list = hub.api { it.memoryReview() }
+                // an older load that answers late does not bring back what was answered since
+                if (n == reviewSeq) {
+                    review.value = list
+                    reviewError.value = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // a hub from before the queue has none: the section stays away
+                if (n == reviewSeq && !missingRoute(e)) reviewError.value = errorText(e)
+            }
         }
     }
 
-    /** Accept all or Reject all of [ids]; the list reloads after. */
+    /** Accept all or Reject all of [ids], the ones the owner saw; the list reloads after, so more past the hub's 200 show up. */
     fun answerReview(ids: List<String>, accept: Boolean) {
         answering.value = true
         action {
@@ -108,6 +124,7 @@ class ImportViewModel(hub: HubRepository) : HubViewModel(hub) {
                 review.update { list -> list.filterNot { it.memory.id in ids } }
             } finally {
                 answering.value = false
+                loadReview()
             }
         }
     }

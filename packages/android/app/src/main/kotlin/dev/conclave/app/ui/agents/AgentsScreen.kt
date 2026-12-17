@@ -29,11 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import dev.conclave.app.ui.common.ConfirmDialog
-import dev.conclave.client.agentsJson
 import dev.conclave.client.logic.AgentEdit
 import dev.conclave.client.model.AgentDef
-import dev.conclave.client.saveAgentDef
-import kotlinx.serialization.json.JsonPrimitive
+import dev.conclave.client.saveAgentFrom
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,10 +73,13 @@ class AgentsViewModel(hub: HubRepository) : HubViewModel(hub) {
         onCreated(s.id)
     }
 
-    /** [from]: the agent it was made from, whose fields this app does not know are kept. */
-    fun save(def: AgentDef, from: String, onSaved: (String) -> Unit) = action {
-        val raw = hub.api { it.agentsJson() }.firstOrNull { (it["name"] as? JsonPrimitive)?.content == from }
-        val saved = hub.api { it.saveAgentDef(def, AgentEdit.scope(def), raw) }
+    /**
+     * [from]: the agent it was made from, whose fields this app does not know are kept. A new one
+     * ([isNew]) never overwrites a name taken on the hub meanwhile, except the read-only [replaces].
+     * [onSaved] runs only when the save went through, so a failed one keeps the draft open.
+     */
+    fun save(def: AgentDef, from: String, isNew: Boolean, replaces: String?, onSaved: (String) -> Unit) = action {
+        val saved = hub.api { it.saveAgentFrom(def, from, isNew, replaces) }
         hub.agents.value = hub.api { it.agents() }
         say("Saved ${saved.name}.")
         onSaved(saved.name)
@@ -103,8 +104,7 @@ fun AgentsScreen(onBack: () -> Unit, onOpenAgent: (String) -> Unit) {
     var creating by remember { mutableStateOf(false) }
     if (creating) {
         AgentEditorSheet(BLANK_AGENT, isNew = true, taken = agents.map { it.name }, replaces = null, onDismiss = { creating = false }, onSave = { d ->
-            creating = false
-            vm.save(d, d.name, onOpenAgent)
+            vm.save(d, d.name, isNew = true, replaces = null) { n -> creating = false; onOpenAgent(n) }
         })
     }
 
@@ -168,9 +168,9 @@ fun AgentDetailScreen(name: String, onBack: () -> Unit, onOpenChat: (String) -> 
     var copying by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     editing?.let { d ->
-        AgentEditorSheet(d, isNew = copying, taken = agents.map { it.name }, replaces = name.takeIf { copying && readOnly }, onDismiss = { editing = null }, onSave = { saved ->
-            editing = null
-            vm.save(saved, name) { n -> if (n != name) onOpenAgent(n) }
+        val replaces = name.takeIf { copying && readOnly }
+        AgentEditorSheet(d, isNew = copying, taken = agents.map { it.name }, replaces = replaces, onDismiss = { editing = null }, onSave = { saved ->
+            vm.save(saved, name, isNew = copying, replaces = replaces) { n -> editing = null; if (n != name) onOpenAgent(n) }
         })
     }
     if (deleting) {

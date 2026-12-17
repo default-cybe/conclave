@@ -622,7 +622,13 @@ fun ChatThreadScreen(
             },
         )
     }
-    if (people && s != null) PeopleSheet(s.id, onDismiss = { people = false })
+    if (people && s != null) {
+        // the first invite brings Just talk, the last one gone takes it (and its switch) away
+        PeopleSheet(s.id, onDismiss = { people = false }, onPeople = { rows ->
+            vm.shared.value = dev.conclave.client.logic.PendingQueue.isShared(rows)
+            vm.justTalk.value = dev.conclave.client.logic.ChatPeople.justTalk(rows, vm.justTalk.value)
+        })
+    }
     if (sendingToFriend && s != null) {
         SendToFriendSheet(sessionId = s.id, title = s.title, chat = true, onDismiss = { sendingToFriend = false }, onOpenFriend = onOpenFriend)
     }

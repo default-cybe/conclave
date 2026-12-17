@@ -55,6 +55,9 @@ fun FilesScreen(device: String, onBack: () -> Unit) {
     val d = devices.firstOrNull { it.id == device }
     val c = Conclave.colors
     var path by remember(device) { mutableStateOf<String?>(null) }
+    var home by remember(device) { mutableStateOf<String?>(null) }
+    val roots = d?.roots.orEmpty()
+    val starts = DeviceFiles.starts(roots, home)
     var entries by remember { mutableStateOf<List<FileEntry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf<FileEntry?>(null) }
@@ -63,9 +66,12 @@ fun FilesScreen(device: String, onBack: () -> Unit) {
 
     LaunchedEffect(device, path, retry, offLimits) {
         if (offLimits) return@LaunchedEffect
+        // the last folder's entries never show under the next one's path
+        entries = null
         try {
-            // the device does not expand "~": ask it where home is first
-            val at = path ?: d?.roots?.firstOrNull() ?: hub.api { it.folderCheck(device, "~") }.path
+            // the device does not expand "~" (a root like ~/code too): ask it where home is first
+            if (home == null && (roots.isEmpty() || roots.any { it.startsWith("~") })) home = hub.api { it.folderCheck(device, "~") }.path
+            val at = path ?: DeviceFiles.starts(roots, home).first()
             if (path == null) path = at
             entries = DeviceFiles.sorted(hub.api { it.browse(device, at) })
             error = null
@@ -85,6 +91,15 @@ fun FilesScreen(device: String, onBack: () -> Unit) {
             }
             error?.let { item { ErrorBanner(it, onRetry = { retry++ }) } }
             val at = path
+            // more than one root: each is a way in (web FilesView lists them at the top)
+            if (starts.size > 1) item {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                    starts.forEach { r ->
+                        val here = at != null && (at == r || at.startsWith(r.trimEnd('/') + "/"))
+                        TextButton(onClick = { path = r }) { Text(r, style = CodeStyle, color = if (here) c.fg else c.fg3) }
+                    }
+                }
+            }
             if (at != null) {
                 item { Text(at, style = CodeStyle, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 DeviceFiles.parent(at)?.let { up -> item { FileRow("../", null, enabled = true) { path = up } } }

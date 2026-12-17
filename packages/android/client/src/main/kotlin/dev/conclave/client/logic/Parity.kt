@@ -6,6 +6,7 @@ import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.ChatParticipant
 import dev.conclave.client.model.Contact
 import dev.conclave.client.model.FileEntry
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -39,6 +40,16 @@ object AgentEdit {
     }
 
     /**
+     * [nameError] against the hub's list as it is now ([fresh], GET /api/agents raw): a name made
+     * elsewhere since the last refresh is taken too, and [replaces] only frees a name that is still read only.
+     */
+    fun freshNameError(name: String, fresh: List<JsonObject>, replaces: String? = null): String? {
+        val str = { o: JsonObject, k: String -> (o[k] as? JsonPrimitive)?.content }
+        val ro = replaces?.takeIf { r -> fresh.any { str(it, "name") == r && readOnly(str(it, "source").orEmpty()) } }
+        return nameError(name, fresh.mapNotNull { str(it, "name") }, ro)
+    }
+
+    /**
      * The PUT /api/agents/:name body: [raw] (the agent as the hub sent it) keeps
      * the fields this app does not know, the edited [def] goes over it, where its
      * file is (source, path, plugin) is left out, and [scope] says where it goes.
@@ -48,7 +59,8 @@ object AgentEdit {
         val known = (0 until d.elementsCount).map { d.getElementName(it) }.toSet()
         val edited = ConclaveJson.encodeToJsonElement(AgentDef.serializer(), def) as JsonObject
         val unknown = raw.orEmpty().filterKeys { it !in known && it != "scope" }
-        return JsonObject(unknown + edited - "source" - "path" - "plugin" + ("scope" to JsonPrimitive(scope)))
+        // the hub merges over the saved agent: a cleared Tools has to say so, or the old list comes back
+        return JsonObject(unknown + edited - "source" - "path" - "plugin" + ("tools" to (edited["tools"] ?: JsonNull)) + ("scope" to JsonPrimitive(scope)))
     }
 }
 
@@ -66,6 +78,10 @@ object DeviceFiles {
     fun sorted(list: List<FileEntry>): List<FileEntry> = list.sortedWith(compareByDescending<FileEntry> { isFolder(it) }.thenBy { it.name.lowercase() })
 
     /** The folder above [path]; null at the top. */
+    /** Where browsing can start: every root, "~" turned into [home]; no roots, the home. */
+    fun starts(roots: List<String>, home: String?): List<String> =
+        roots.map { Locations.expandTilde(it, home) }.ifEmpty { listOfNotNull(home) }
+
     fun parent(path: String): String? {
         val p = path.trimEnd('/')
         val i = p.lastIndexOf('/')
@@ -87,6 +103,13 @@ object ChatPeople {
 
     /** A contact already in the chat, or invited, is not picked twice. */
     fun taken(c: Contact, rows: List<ChatParticipant>): ChatParticipant? = rows.firstOrNull { "account:${it.accountId}" == c.party }
+
+    /** Who can be invited: accounts on this hub not already in; the hub refuses a friend: party for now. */
+    fun invitable(contacts: List<Contact>, rows: List<ChatParticipant>): List<Contact> =
+        contacts.filter { it.party.startsWith("account:") && taken(it, rows) == null }
+
+    /** Just talk after the people changed: it stays on only while someone else is still in or invited. */
+    fun justTalk(rows: List<ChatParticipant>, on: Boolean): Boolean = on && PendingQueue.isShared(rows)
 
     fun role(access: String): String = if (access == "viewer") "Viewer" else "Participant"
 

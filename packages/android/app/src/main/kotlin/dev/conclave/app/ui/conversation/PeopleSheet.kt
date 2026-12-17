@@ -48,9 +48,10 @@ import kotlinx.coroutines.launch
  * Chat/PeopleViews.swift): who is in it or invited; the owner invites someone
  * (viewer or participant, joined-only history by default), changes access or
  * history, cancels an invite or removes someone. The hub checks every change.
+ * [onPeople]: the rows after each load, so the chat's composer follows (Just talk).
  */
 @Composable
-fun PeopleSheet(chatId: String, onDismiss: () -> Unit) {
+fun PeopleSheet(chatId: String, onDismiss: () -> Unit, onPeople: (List<ChatParticipant>) -> Unit = {}) {
     val hub = LocalAppContainer.current.hub
     val me by hub.me.collectAsStateWithLifecycle()
     val c = Conclave.colors
@@ -67,7 +68,7 @@ fun PeopleSheet(chatId: String, onDismiss: () -> Unit) {
         scope.launch {
             try {
                 block()
-                rows = hub.api { it.chatParticipants(chatId) }
+                rows = hub.api { it.chatParticipants(chatId) }.also(onPeople)
                 error = null
             } catch (e: CancellationException) {
                 throw e
@@ -110,7 +111,7 @@ fun PeopleSheet(chatId: String, onDismiss: () -> Unit) {
                     }
                 }
             }
-            val free = contacts.filter { ChatPeople.taken(it, shown) == null }
+            val free = ChatPeople.invitable(contacts, shown)
             if (owner && free.isNotEmpty()) {
                 Text("Invite", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,7 +122,8 @@ fun PeopleSheet(chatId: String, onDismiss: () -> Unit) {
                 free.forEach { ct ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(ct.name, style = ConclaveType.body, color = c.fg, modifier = Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = { run { hub.api { it.inviteChatParticipant(chatId, ct.party, access, history) } } }) { Text("Invite") }
+                        // each invite asks again: earlier messages go back to off once one went out
+                        TextButton(enabled = !busy, onClick = { run { hub.api { it.inviteChatParticipant(chatId, ct.party, access, history) }; history = "joined" } }) { Text("Invite") }
                     }
                 }
             }

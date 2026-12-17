@@ -85,6 +85,43 @@ class ParityTest {
         assertEquals(JsonPrimitive("user"), body["scope"])
     }
 
+    // New/Copy check the hub's list as it is now: a name made elsewhere since the refresh is never overwritten
+    @Test
+    fun newAgentNeverOverwritesOneMadeElsewhere() = runBlocking {
+        val c = client()
+        server.enqueue(MockResponse(body = """[{"name":"mine","source":"user","prompt":"theirs"}]"""))
+        val e = assertFailsWith<IllegalArgumentException> { c.saveAgentFrom(AgentDef(name = "mine"), "mine", isNew = true) }
+        assertEquals("There is already an agent called mine.", e.message)
+        assertEquals("GET", server.takeRequest().method)
+        assertEquals(1, server.requestCount)
+
+        // a copy of a read-only agent may take its name on purpose
+        server.enqueue(MockResponse(body = """[{"name":"planner","source":"builtin"}]"""))
+        server.enqueue(MockResponse(body = """{"name":"planner","source":"user"}"""))
+        c.saveAgentFrom(AgentDef(name = "planner", source = "user"), "planner", isNew = true, replaces = "planner")
+        server.takeRequest()
+        assertEquals("PUT", server.takeRequest().method)
+
+        // but not once someone made an own agent under that name
+        server.enqueue(MockResponse(body = """[{"name":"planner","source":"user"}]"""))
+        assertFailsWith<IllegalArgumentException> { c.saveAgentFrom(AgentDef(name = "planner", source = "user"), "planner", isNew = true, replaces = "planner") }
+    }
+
+    // A cleared Tools says so: the hub merges over the saved agent, so a missing field would bring the old list back
+    @Test
+    fun clearingToolsReachesTheHub() = runBlocking {
+        val c = client()
+        server.enqueue(MockResponse(body = "[$reviewer]"))
+        server.enqueue(MockResponse(body = reviewer))
+        val def = ConclaveJson.decodeFromJsonElement(AgentDef.serializer(), obj(reviewer))
+        c.saveAgentFrom(def.copy(tools = null), "reviewer", isNew = false)
+        server.takeRequest()
+        val body = obj(server.takeRequest().body!!.utf8())
+        assertEquals(kotlinx.serialization.json.JsonNull, body["tools"])
+        // an untouched list goes back as it was
+        assertEquals(Json.parseToJsonElement("""["Read"]"""), AgentEdit.body(def, "project")["tools"])
+    }
+
     @Test
     fun deletingAnAgent() = runBlocking {
         server.enqueue(MockResponse(body = """{"ok":true}"""))
@@ -164,6 +201,18 @@ class ParityTest {
         assertEquals("Invited as participant, not joined yet", ChatPeople.line(rows[1]))
         assertEquals("bo", ChatPeople.taken(Contact("account:bo"), rows)?.accountId)
         assertNull(ChatPeople.taken(Contact("account:dee"), rows))
+        // the hub refuses friend: parties, and someone already in is not offered again
+        val contacts = listOf(Contact("account:bo"), Contact("account:dee"), Contact("friend:f1"))
+        assertEquals(listOf("account:dee"), ChatPeople.invitable(contacts, ChatPeople.shown(rows)).map { it.party })
+    }
+
+    // Just talk follows the people: on stays on while someone is in, goes off when the last one leaves
+    @Test
+    fun justTalkFollowsPeople() {
+        val gone = listOf(ChatParticipant("ana", state = "removed"))
+        assertFalse(ChatPeople.justTalk(gone, on = true))
+        assertTrue(ChatPeople.justTalk(listOf(ChatParticipant("ana", state = "invited")), on = true))
+        assertFalse(ChatPeople.justTalk(listOf(ChatParticipant("ana")), on = false))
     }
 
     @Test
@@ -217,5 +266,8 @@ class ParityTest {
         assertEquals("/", DeviceFiles.parent("/h"))
         assertNull(DeviceFiles.parent("/"))
         assertEquals("~", DeviceFiles.parent("~/code"))
+        // every root is a way in, home-relative ones expanded; no roots, the home
+        assertEquals(listOf("/home/kai/code", "/srv"), DeviceFiles.starts(listOf("~/code", "/srv"), "/home/kai"))
+        assertEquals(listOf("/home/kai"), DeviceFiles.starts(emptyList(), "/home/kai"))
     }
 }

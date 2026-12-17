@@ -9,6 +9,7 @@ import dev.conclave.client.model.MemoryReviewItem
 import dev.conclave.client.model.MemoryReviewResult
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -24,6 +25,16 @@ suspend fun ConclaveClient.agentsJson(): List<JsonObject> = get(p("api", "agents
 /** PUT /api/agents/:name with [AgentEdit.body]: [raw] is the agent it started from (the one copied, for a copy). */
 suspend fun ConclaveClient.saveAgentDef(def: AgentDef, scope: String, raw: JsonObject? = null): AgentDef =
     sendJson("PUT", p("api", "agents", def.name), AgentEdit.body(def, scope, raw), AgentDef.serializer())
+
+/**
+ * The editor's Save: reads the hub's agents now, refuses a new one ([isNew]) whose name is taken there
+ * (unless it is the read-only [replaces]), then PUTs over [from], the agent it was made from.
+ */
+suspend fun ConclaveClient.saveAgentFrom(def: AgentDef, from: String, isNew: Boolean, replaces: String? = null): AgentDef {
+    val fresh = agentsJson()
+    if (isNew) AgentEdit.freshNameError(def.name, fresh, replaces)?.let { throw IllegalArgumentException(it) }
+    return saveAgentDef(def, AgentEdit.scope(def), fresh.firstOrNull { (it["name"] as? JsonPrimitive)?.content == from })
+}
 
 /** Memories learned from one past chat only; agents do not see them until accepted. */
 suspend fun ConclaveClient.memoryReview(): List<MemoryReviewItem> = get(p("api", "memory", "review"), ListSerializer(MemoryReviewItem.serializer()))
