@@ -69,6 +69,8 @@ export interface Worktree {
   branch: string;
   base: string;
   root: string;
+  /** An earlier attempt's commits, kept on this branch when the call's own branch started over. */
+  kept?: string;
 }
 
 /** Why a worktree could not be made or merged; status is the HTTP status a hub route answers with. */
@@ -150,9 +152,16 @@ export function worktreeBranch(runId: string, seq: number): string {
 export async function createWorktree(machine: Machine, opts: { home: string; root: string; base: string; runId: string; seq: number }): Promise<Worktree> {
   const path = worktreePath(opts.home, opts.root, opts.runId, opts.seq);
   const branch = worktreeBranch(opts.runId, opts.seq);
-  // a branch left from an earlier attempt of the same call goes first
+  // a branch left from an earlier attempt of the same call goes first; commits only it has move to a branch of their own
+  const old = await branchCommit(machine, opts.root, branch);
+  let kept: string | undefined;
+  if (old && old !== opts.base && !(await git(machine, opts.root, `merge-base --is-ancestor ${shq(old)} ${shq(opts.base)}`)).ok) {
+    kept = `${branch}-${old.slice(0, 8)}`;
+    const r = await git(machine, opts.root, `branch -f ${shq(kept)} ${shq(old)}`);
+    if (!r.ok) throw new WorktreeError(`could not keep the earlier attempt's commit ${old} on ${kept}: ${r.err || r.out}`);
+  }
   await addWorktree(machine, { root: opts.root, path, branch, base: opts.base, replace: true });
-  return { path, branch, base: opts.base, root: opts.root };
+  return { path, branch, base: opts.base, root: opts.root, ...(kept ? { kept } : {}) };
 }
 
 /** Clean up after the call: remove when untouched, else commit what is left and keep the branch. */

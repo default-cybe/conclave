@@ -34,7 +34,7 @@ final class HubModel {
     private(set) var memoryTick = 0
     /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
     private(set) var taskTick = 0
-    /// Bumps on meeting.* events: a meeting's prep reads its state again.
+    /// Bumps on meeting.updated and meeting.prep: a meeting's prep reads its state again (not on each line heard).
     private(set) var meetingTick = 0
     /// A shared project the Friends page opens next (from a project group's Share with friends).
     var openSharedProject: String?
@@ -320,7 +320,7 @@ final class HubModel {
             taskTick += 1
         case .taskDeleted:
             taskTick += 1
-        case .other(let type) where type.hasPrefix("meeting."):
+        case .other(let type) where MeetingWords.touchesPrep(type):
             meetingTick += 1
         case .other(let type) where type == "chatfolders.updated":
             Task { await loadFolders() }

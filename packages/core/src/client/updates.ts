@@ -70,6 +70,8 @@ export interface UpdateStatusDto {
   auto: { on: boolean; window: UpdateWindow; hours: string };
   /** "Update when idle" was asked for this version: it installs once nothing runs. */
   whenIdle?: string;
+  /** Nothing an update's restart would cut runs on the hub (engine.isIdle): the desktop app asks before it updates and stops its hub. */
+  idle?: boolean;
   /** The update running now, or the last one. */
   job?: UpdateJobDto;
 }
@@ -78,7 +80,7 @@ export type UpdateWindow = 'idle' | 'night';
 
 /** Work an update's restart would cut (engine.busyWork): the 409 of Update lists it. */
 export interface BusyWorkDto {
-  kind: 'session' | 'task' | 'queued' | 'workflow' | 'routine';
+  kind: 'session' | 'task' | 'queued' | 'workflow' | 'routine' | 'meeting' | 'write';
   id: string;
   name: string;
   device?: string;
