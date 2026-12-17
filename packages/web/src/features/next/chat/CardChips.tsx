@@ -1,14 +1,15 @@
 /**
- * The Next composer card (r7 DESIGN.md §3, round 2's composer): the folder
- * and mode chips above it on a new conversation, the action row inside it
- * (+, the model chip, the permission, options, then aside, mic, ring and
- * Send), and the line under it (the usage summary and the place chips).
+ * The Next composer card (r8 DESIGN.md §3): inside the card only +, the
+ * model chip, Steer while a turn runs, the mic and Send. The slim row under
+ * it holds the permission (Edits), the usage line and the context ring at
+ * the left, the rest and Options last at the right. Above the card, one
+ * plain context line shows only when the mode is not the default.
  * Behaviour comes from the composers; this file is only the layout and
- * the two start chips.
+ * the start chips.
  */
-import { useEffect, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
-import { Folder, ShieldAlert, ShieldHalf } from 'lucide-react';
+import { Folder, ShieldAlert, ShieldHalf, X } from 'lucide-react';
 import type { PermissionMode } from '@conclave/core/types';
 import { SelectMenu } from '@/components/ui/Select';
 import { Rim, type RimState } from '@/components/motion';
@@ -18,11 +19,64 @@ import { MODE_ICONS, MORE_MODES, openNew, useCurrentMode } from '@/features/home
 import { useShownModes } from '@/features/home/modes';
 import { START_MODES, type StartMode } from '@/features/home/start';
 import { useFolders, wireFolders } from '@/features/next/side/folders';
+import type { MenuItem } from '@/components/ui/Overlay';
+import { actionOf, SlotActions, useOverflow, useSlot, type SlotCtx, type SlotName } from '@/lib/next/theme';
+
+/**
+ * One composer slot rendered from the theme pack (r8 DESIGN.md 4.6): a widget id
+ * draws from the composer's own map `w` (a falsy entry draws nothing), any other
+ * id is its registered action. The bottom right also lists composer actions the
+ * pack placed nowhere, before Options, so nothing becomes unreachable.
+ */
+export function Fill({ slot, ctx, w }: { slot: SlotName; ctx: SlotCtx; w: Record<string, ReactNode> }) {
+  const ids = useSlot(slot, ctx);
+  // only actions that name the composer as home: one without a home would land in every surface's overflow
+  const spare = useOverflow('composer.bottom.right', ctx)
+    .filter((a) => a.home === 'composer.bottom.right')
+    .map((a) => a.id);
+  const all = slot !== 'composer.bottom.right' || !spare.length ? ids : [...ids.filter((id) => id !== 'options'), ...spare, ...(ids.includes('options') ? ['options'] : [])];
+  return all.map((id) => (id in w ? <Fragment key={id}>{w[id]}</Fragment> : <SlotActions key={id} slot={slot} ctx={ctx} as="bar" ids={[id]} />));
+}
+
+/** composer.plus as menu rows: each registered action the pack lists (attach files stays first, built in). */
+export function usePlusItems(ctx: SlotCtx): MenuItem[] {
+  const ids = useSlot('composer.plus', ctx);
+  const spare = useOverflow('composer.plus', ctx).filter((a) => a.home === 'composer.plus');
+  return [...ids, ...spare.map((a) => a.id)].flatMap((id) => {
+    const a = actionOf(id);
+    return a ? [{ label: a.label, onSelect: () => a.run(ctx) }] : [];
+  });
+}
 
 const MORE = '__more';
 const NONE = '__none';
 
-/** The chips over the card: where it is saved and what kind of conversation it starts. */
+/** One plain line over the card when a new conversation does not start as a chat: "Starts a Code session" with × back to Chat. */
+export function NextScope() {
+  const [, navigate] = useLocation();
+  const mode = useCurrentMode();
+  const words = scopeWords(mode);
+  if (!words) return null;
+  const Icon = MODE_ICONS[mode];
+  return (
+    <div data-nx-scope="" className="mb-1 flex h-7 min-w-0 items-center gap-1.5 px-1 text-[13px] text-fg-3">
+      <Icon className="size-[15px] shrink-0" strokeWidth={1.75} aria-hidden />
+      <span className="min-w-0 truncate">{words}</span>
+      <button type="button" aria-label="Start a chat instead" title="Start a chat instead" onClick={() => openNew('chat', navigate)} className="nx-press relative grid size-6 shrink-0 place-items-center rounded-[6px] text-fg-4 after:absolute after:-inset-2 hov:bg-hover hov:text-fg">
+        <X className="size-[14px]" strokeWidth={1.75} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** The scope line's words; null for Chat, the default, so the line stays away. */
+export function scopeWords(mode: StartMode): string | null {
+  if (mode === 'chat') return null;
+  const label = START_MODES.find((m) => m.value === mode)?.label ?? mode;
+  return mode === 'assistant' ? 'Asks your Assistant' : `Starts a ${label} session`;
+}
+
+/** The chips over the card: where it is saved and what kind of conversation it starts. (v2; a pack may bring them back.) */
 export function NextUpper({ children }: { children: ReactNode }) {
   return (
     <div data-nx-upper="" className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
@@ -77,9 +131,12 @@ export function NextChatFolderChip({ value, onChange }: { value: string | null; 
       face={
         <span className="flex min-w-0 items-center gap-2">
           <Folder className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
-          <span data-nx-label="" className="truncate">
-            {cur?.name ?? 'No folder'}
-          </span>
+          {/* r8: no "No folder" words under the card; the icon alone until a folder is picked */}
+          {cur && (
+            <span data-nx-label="" className="truncate">
+              {cur.name}
+            </span>
+          )}
         </span>
       }
       options={[{ value: NONE, label: 'No folder', detail: 'It stays under Recent' }, ...list.map((f) => ({ value: f.id, label: f.name }))]}
@@ -104,7 +161,7 @@ export function NextPermission({ value, onChange }: { value: PermissionMode; onC
       className={cn(bypass && 'bg-[color-mix(in_oklab,var(--fault)_14%,transparent)] text-fault hov:text-fault aria-expanded:text-fault')}
       face={
         <span className="flex items-center gap-1.5">
-          <Icon className="size-[17px] shrink-0" strokeWidth={1.75} aria-hidden />
+          <Icon className="size-[15px] shrink-0" strokeWidth={1.75} aria-hidden />
           <span data-nx-label="">{PERMISSION_SHORT[value]}</span>
         </span>
       }
@@ -119,24 +176,24 @@ export function NextCard({ rim, drag, top, field, row }: { rim: RimState; drag?:
   return (
     <div
       data-nx-composer=""
-      className={cn('relative rounded-[20px] border-[1.5px] bg-raise transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-fg-2', drag ? 'border-signal' : 'border-rule')}
+      className={cn('relative rounded-[14px] border bg-raise transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-fg-3', drag ? 'border-signal' : 'border-rule-2')}
     >
       <Rim state={rim === 'waiting' ? 'idle' : rim} />
       {top}
       {field}
-      <div data-nx-row="" className="flex min-w-0 items-center gap-0.5 px-2 pt-0.5 pb-2 phone:px-1.5 phone:pb-1.5">
+      <div data-nx-row="" className="flex min-w-0 items-center gap-0.5 px-1 pt-0.5 pb-1">
         {row}
       </div>
     </div>
   );
 }
 
-/** The line under the card: the usage summary at the left, the rest at the right. */
+/** The line under the card: Edits, usage and the ring at the left; the rest with Options last at the right. */
 export function NextUnder({ left, right }: { left?: ReactNode; right?: ReactNode }) {
   if (!left && !right) return null;
   return (
-    <div data-nx-under="" className="mt-1.5 flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 phone:min-h-9">
-      <div className="flex min-w-0 flex-1 items-center">{left}</div>
+    <div data-nx-under="" className="mt-1 flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-0.5 phone:min-h-9">
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">{left}</div>
       <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-0.5">{right}</div>
     </div>
   );
