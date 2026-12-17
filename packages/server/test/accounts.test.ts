@@ -413,7 +413,30 @@ describe('accounts on the hub', () => {
     // the count still comes from the usage read; the ids from the last list do not stay
     const r = await until(async () => ((r) => (r && !r.credits ? r : undefined))(await credits()), 8000, 'the old ids gone');
     expect(r.available).toBe(2);
+    // a stale page still names c1: it cannot be checked against a list, so nothing is sent
+    const consumes = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume')).length;
+    const before = consumes();
+    expect((await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: { creditId: 'c1' } })).status).toBe(409);
+    expect(consumes()).toBe(before);
     const { reset_credits: _c, reset_list_status: _s, ...rest } = read(file);
+    write(file, rest);
+  });
+
+  test('an attempt kept from before the upgrade (no full) survives a clear read: the retry sends its id', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const legacy = { id: '0b8f1c1e-6d2a-4f7b-9a43-2c5e8d1f0a77', creditId: '', at: Date.now() - 60_000, wasFull: true };
+    hub.engine.repos.kv.set('cliproxy.redeem', { [file]: legacy });
+    // the read shows 25% and 40%: under the old rule that settled it
+    await api('/api/accounts/refresh', { method: 'POST' });
+    expect(hub.engine.repos.kv.get<Record<string, unknown>>('cliproxy.redeem', {})[file]).toEqual(legacy);
+    write(file, { ...read(file), reset_code: 'already_redeemed' });
+    await api(`/api/accounts/${encodeURIComponent(id)}/reset`, { method: 'POST', json: {} });
+    const sent = mgmtCalls().filter((c) => c.path === 'api-call' && c.url.endsWith('/consume')).at(-1)!;
+    expect(JSON.parse(sent.data).redeem_request_id).toBe(legacy.id);
+    // the answer settles it
+    expect(hub.engine.repos.kv.get<Record<string, unknown>>('cliproxy.redeem', {})[file]).toBeUndefined();
+    const { reset_code: _a, ...rest } = read(file);
     write(file, rest);
   });
 
@@ -1255,6 +1278,30 @@ describe('one cooldown authority: long blocks parked in CLIProxyAPI as disabled'
     const r = await hub.api('/api/accounts/codex-redeem@example.test/reset', { method: 'POST', body: JSON.stringify({}), headers: { 'content-type': 'application/json' } });
     expect(r.status).toBe(200);
     await until(() => read(name).disabled === false && !(name in parked()), 8000, 'enabled after the reset');
+  }, 30_000);
+
+  test('already_redeemed on a full plan whose next read fails keeps it blocked; a read with room unblocks it', async () => {
+    const name = 'codex-dup@example.test.json';
+    const state = async () => ((await (await hub.api('/api/accounts')).json()) as AccountsStatus).accounts.find((a) => a.id === 'codex-dup@example.test')?.state;
+    write(name, { type: 'codex', email: 'dup@example.test', plan_type: 'pro', ...usageAt(100), reset_code: 'already_redeemed' });
+    await until(async () => !!(await state()), 8000, 'listed');
+    await hub.api('/api/accounts/refresh', { method: 'POST' });
+    await until(() => read(name).disabled === true && name in parked(), 8000, 'the full window parked');
+    const cooldowns = () => mgmtCalls().filter((c) => c.path === 'cooldown-reset' && c.name === name).length;
+    const before = cooldowns();
+    // an earlier try went through, but the plan may be full again: the read after it fails
+    write(name, { ...read(name), usage_status: 500 });
+    const r = await hub.api('/api/accounts/codex-dup@example.test/reset', { method: 'POST', body: JSON.stringify({}), headers: { 'content-type': 'application/json' } });
+    expect(r.status).toBe(200);
+    // CLIProxyAPI's cooldown stays: nothing showed room
+    expect(cooldowns()).toBe(before);
+    expect(await state()).toBe('limited');
+    await until(() => read(name).disabled === true && name in parked(), 8000, 'parked again');
+    // a read with room: unblocked
+    write(name, { ...read(name), ...usageAt(0), usage_status: undefined });
+    await hub.api('/api/accounts/codex-dup@example.test/reset', { method: 'POST', body: JSON.stringify({}), headers: { 'content-type': 'application/json' } });
+    expect(cooldowns()).toBe(before + 1);
+    await until(async () => read(name).disabled === false && !(name in parked()) && (await state()) !== 'limited', 8000, 'enabled after a read with room');
   }, 30_000);
 
   test('a full window in response headers never parks while the usage read shows room (the andrew case)', async () => {

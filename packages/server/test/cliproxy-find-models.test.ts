@@ -205,6 +205,30 @@ test('the next run probes the ids the last one had no room for first', async () 
   }
 });
 
+test('a plan-only model that enters the catalog on the same account and version is probed again at once', async () => {
+  const lists: Record<string, string[] | Error> = { 'a.json': ['gpt-6.3'] };
+  const probes: Record<string, { status: number; text: string }> = { 'gpt-7': { status: 400, text: '{"error":"unknown provider for model gpt-7"}' } };
+  const { engine, m, probed } = setup(lists, probes);
+  try {
+    await m.discover(true);
+    // only the plan's own list names it: a gap
+    const own = () => ((m as any).cred('a.json').own = [{ id: 'gpt-7' }]);
+    own();
+    (m as any).refreshModels = async () => own();
+    expect((await m.discover(false)).findings.find((f) => f.id === 'gpt-7')).toMatchObject({ probe: 'catalog_gap', probedOn: 'a.json@8.1.23' });
+    // the catalog now lists it (no new CLIProxyAPI): the timer probes it now, not in a day
+    lists['a.json'] = ['gpt-6.3', 'gpt-7'];
+    (m as any).cred('a.json').models = [{ id: 'gpt-6.3' }, { id: 'gpt-7' }];
+    delete probes['gpt-7'];
+    probed.length = 0;
+    expect((await m.discover(false)).findings.find((f) => f.id === 'gpt-7')).toMatchObject({ probe: 'ok' });
+    expect(probed).toEqual(['a.json gpt-7']);
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
 const GAP = { status: 400, text: '{"error":"unknown provider"}' };
 
 test('research: at most 3 gaps a run; a GitHub failure keeps the last research; a 403 backs off', async () => {

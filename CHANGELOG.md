@@ -12,7 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
-- A saved ChatGPT reset is no longer used by itself because the code review limit is full, and a partial usage read no longer forgets a reset that is still being checked. A failed read of the saved reset list no longer offers old resets. Finding new models no longer re-tests the same models every few hours, and a member's subscription proxy now waits for running replies before it restarts on a new version.
+- A saved ChatGPT reset is no longer used by itself because the code review limit is full, and a partial usage read no longer forgets a reset that is still being checked. A failed read of the saved reset list no longer offers old resets. Finding new models no longer re-tests the same models every few hours, and a member's subscription proxy now waits for running replies before it restarts on a new version, trying again later instead of cutting a long reply. A saved reset is no longer used by itself at 99.96% usage, on a guessed full window, or without a fresh list of saved resets, and "already used" lifts a block only after a fresh read shows room.
 
 ## [0.4.146] - 2026-12-17
 

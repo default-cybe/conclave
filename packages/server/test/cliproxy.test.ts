@@ -1597,7 +1597,7 @@ describe("a member's own plans", () => {
   beforeAll(async () => {
     const pins = [await publish(rel, { version: '8.0.31' })];
     // the owner's own CLIProxyAPI stays off: a member's runs anyway
-    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, drainMs: 10_000 } });
+    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, drainMs: 1_500 } });
     hub.engine.bus.on((e) => {
       if (e.type === 'subscriptions.updated' || e.type === 'accounts.updated') events.push({ type: e.type, accountId: e.accountId });
     });
@@ -1687,6 +1687,25 @@ describe("a member's own plans", () => {
     await restart;
     expect(runs()).toBe(n + 1);
     await until(async () => (await mine()).state === 'on', 20_000, 'her CLIProxyAPI on again');
+  }, 30_000);
+
+  test('an update and its rollback while her answer streams past the wait: no restart cuts it, one runs when it ends', async () => {
+    const base = hub.engine.access.plans!.entry(alice.id)!.config.baseUrl!;
+    const key = hub.engine.accountSecrets.hubValue(alice.id, 'cliproxy.clientKey');
+    const open = await httpRequest(`${base}/models`, { headers: { authorization: `Bearer ${key}` } }, { provider: 'cliproxy' });
+    const runs = () => fake.starts.filter((s) => s.cmd.includes('-config')).length;
+    const n = runs();
+    const ctx = hub.running.conclave.ctx;
+    // both drains (1.5 s each) run out while the answer is open: each waits, none restarts
+    await Promise.all([ctx.cliproxy.restartMembers!(), ctx.cliproxy.restartMembers!()]);
+    expect(runs()).toBe(n);
+    await open.text();
+    await until(() => runs() === n + 1, 10_000, 'the restart once her answer ended');
+    await until(async () => (await mine()).state === 'on', 20_000, 'her CLIProxyAPI on again');
+    // a call after it gets through
+    expect((await httpRequest(`${base}/models`, { headers: { authorization: `Bearer ${key}` } }, { provider: 'cliproxy' })).status).toBe(200);
+    await Bun.sleep(1_500);
+    expect(runs()).toBe(n + 1);
   }, 30_000);
 
   test('signing out her last plan while she signs in to another keeps hers running', async () => {

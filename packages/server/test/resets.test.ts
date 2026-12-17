@@ -61,7 +61,7 @@ describe('the redeem id', () => {
   });
 
   test('pending clears only on a fresh read with no full window', () => {
-    const p = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true };
+    const p = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true, full: ['5h'] };
     expect(pendingSettled(p, [{ name: '5h', usedPercent: 0, observedAt: 2_000 }, { name: '7d', usedPercent: 10, observedAt: 2_000 }])).toBe(true);
     // not full when sent: a read under 100% proves nothing
     expect(pendingSettled({ ...p, wasFull: undefined }, [{ name: '5h', usedPercent: 0, observedAt: 2_000 }])).toBe(false);
@@ -83,6 +83,16 @@ describe('the redeem id', () => {
     const week = { ...p, full: ['7d'] };
     expect(pendingSettled(week, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 } } }))).toBe(false);
     expect(pendingSettled(week, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 }, secondary_window: { used_percent: 3, limit_window_seconds: 604_800 } } }))).toBe(true);
+  });
+
+  test('an attempt saved before the hub kept which window was full is settled only by a consume answer, never by a read', () => {
+    // kv after an upgrade: wasFull, no full
+    const legacy = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true };
+    const fresh = (json: Record<string, unknown>) => mapWhamUsage(json, 2_000).windows.map((w) => annotateWindow(w, { source: 'oauth', observedAt: 2_000 }));
+    expect(pendingSettled(legacy, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 } } }))).toBe(false);
+    expect(pendingSettled(legacy, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 }, secondary_window: { used_percent: 3, limit_window_seconds: 604_800 } } }))).toBe(false);
+    // so the retry sends the same id
+    expect(redeemFor(legacy, 'c2', 3_000, uuid).entry.id).toBe(UUID);
   });
 });
 
@@ -153,6 +163,24 @@ describe('review fixes', () => {
     expect(r.why).toBe('a frees up within 2 hours');
     // review alone full: the plan is not blocked by a usage window
     expect(autoPick(autoInputs([acct({ windows: [review] })], ['a.json'], {}), now).pick).toBeUndefined();
+  });
+
+  test('auto spends only on a window ChatGPT reported full: not 99.96% rounded up, not one inferred from limit_reached', () => {
+    const read = (json: Record<string, unknown>) => mapWhamUsage(json, now - 60_000).windows.map((w) => annotateWindow(w, { source: 'oauth', observedAt: now - 60_000 }));
+    const week = { limit_window_seconds: 604_800, reset_after_seconds: 2 * 86_400 };
+    const nearly = read({ rate_limit: { primary_window: { used_percent: 99.96, ...week } } });
+    expect(nearly[0].usedPercent).toBeLessThan(100);
+    expect(autoPick(autoInputs([acct({ windows: nearly })], ['a.json'], {}), now).pick).toBeUndefined();
+    // the plan is refused, but which window is full is not said: both are guessed
+    const guessed = read({ rate_limit: { limit_reached: true, primary_window: { limit_window_seconds: 18_000, reset_after_seconds: 3_600 }, secondary_window: week } });
+    expect(guessed.map((w) => [w.usedPercent, w.inferred])).toEqual([[100, true], [100, true]]);
+    expect(autoPick(autoInputs([acct({ windows: guessed })], ['a.json'], {}), now).pick).toBeUndefined();
+    // reported full: spent
+    expect(autoPick(autoInputs([acct({ windows: read({ rate_limit: { primary_window: { used_percent: 100, ...week } } }) })], ['a.json'], {}), now).pick).toEqual({ id: 'a', creditId: 'c1' });
+  });
+
+  test('no fresh list of saved resets (its read failed): auto spends nothing, even with a count', () => {
+    expect(autoPick(autoInputs([acct({ resets: { how: 'api', available: 2 } })], ['a.json'], {}), now).pick).toBeUndefined();
   });
 
   test('after an auto use, none again within 15 minutes even with a newer read', () => {
