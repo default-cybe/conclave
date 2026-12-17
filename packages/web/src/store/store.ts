@@ -513,6 +513,14 @@ export async function loadOlder(sessionId: string): Promise<void> {
 const filling = new Map<string, Promise<void>>();
 const trimmedOf = (m: Message | undefined) => m?.meta?.trimmed as Array<{ index: number; bytes: number }> | undefined;
 
+/** A trimmed block read back whole: the same type as the cut one, with its text or its file's data. */
+export function wholeBlock(cut: ContentBlock | undefined, b: ContentBlock | undefined): b is ContentBlock {
+  if (!b || b.type !== cut?.type) return false;
+  if (b.type === 'text') return typeof b.text === 'string';
+  if (b.type === 'image' || b.type === 'document') return typeof b.data === 'string' && b.data.length > 0;
+  return true;
+}
+
 /**
  * Blocks over 100 KB come light in a transcript page (core session/trim.ts, meta.trimmed): fetch those of the
  * messages `ids` in full, one at a time, and lay them in, so screenshots and files show as before while no single
@@ -538,8 +546,8 @@ async function fillBlock(sessionId: string, id: string, index: number): Promise<
   const block = await api()
     .messageBlock(sessionId, id, index)
     .catch(() => undefined);
-  // the hub did not answer: keep the mark, so the next time it shows fetches it again and a cut block never passes as whole
-  if (!block) return;
+  // the hub did not answer, or answered without the text or file: keep the mark, so the next time it shows fetches it again and a cut block never passes as whole
+  if (!wholeBlock(get().messages[sessionId]?.find((x) => x.id === id)?.content[index], block)) return;
   set((s) => {
     const list = s.messages[sessionId];
     const i = list?.findIndex((x) => x.id === id) ?? -1;
@@ -551,17 +559,6 @@ async function fillBlock(sessionId: string, id: string, index: number): Promise<
     next[i] = { ...cur, content, meta: { ...cur.meta, trimmed: trimmed.length ? trimmed : undefined } };
     return { messages: { ...s.messages, [sessionId]: next } };
   });
-}
-
-/**
- * Message `id` with every block cut from its page laid in, for Edit and Retry: they rewind the original away, so a
- * file it carried must be whole first. Undefined (with a toast) when one did not load.
- */
-export async function wholeMessage(sessionId: string, id: string): Promise<Message | undefined> {
-  await fillTrimmed(sessionId, [id]);
-  const m = get().messages[sessionId]?.find((x) => x.id === id);
-  if (m && !trimmedOf(m)?.length) return m;
-  toast({ title: 'This message did not load in full. Check that the hub is reachable, then try again.', level: 'error' });
 }
 
 /**
@@ -1245,9 +1242,14 @@ export function removeKey<K extends 'sessions' | 'tasks' | 'routines' | 'memorie
 // Events
 // ---------------------------------------------------------------------------
 
-function upsertMessage(list: Message[] | undefined, m: Message): Message[] {
+/** Where a message is in the list, -1 if not: a streamed chunk is nearly always for the last one, so look there first. */
+function indexOfMessage(list: Message[], id: string): number {
+  return list[list.length - 1]?.id === id ? list.length - 1 : list.findIndex((x) => x.id === id);
+}
+
+function upsertMessage(list: Message[] | undefined, m: Message, at?: number): Message[] {
   const arr = list ? [...list] : [];
-  const i = arr.findIndex((x) => x.id === m.id);
+  const i = at ?? indexOfMessage(arr, m.id);
   if (i >= 0) arr[i] = m;
   else {
     arr.push(m);
@@ -1366,7 +1368,8 @@ export function applyEvent(e: EngineEventEnvelope) {
     }
     case 'message.delta': {
       const list = s.messages[e.sessionId] ?? [];
-      const found = list.find((x) => x.id === e.messageId);
+      const at = indexOfMessage(list, e.messageId);
+      const found = at >= 0 ? list[at] : undefined;
       // the same object while it already streams, so a chunk does not redraw every reply that reads it
       const streaming = s.streaming[e.messageId] ? s.streaming : { ...s.streaming, [e.messageId]: true as const };
       // a tool call's input streams as partial JSON: its block shows once tool.started brings the whole input
@@ -1387,7 +1390,7 @@ export function applyEvent(e: EngineEventEnvelope) {
       };
       if (!found) startedDuringLoad.get(e.sessionId)?.add(e.messageId);
       const next = e.kind === 'tool_input' ? m : applyDelta(m, e.index, e.kind, e.text);
-      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next)) }, streaming });
+      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next, at)) }, streaming });
       break;
     }
     case 'tool.started': {

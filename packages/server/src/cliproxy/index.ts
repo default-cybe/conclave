@@ -54,7 +54,7 @@ import { parseRateLimitHeaders } from '@conclave/core/providers/errors.ts';
 import { ensureAccounts } from '@conclave/core/accounts/attached.ts';
 import { AccountsError, type AccountsService, type CliproxyCredentialFacts } from '@conclave/core/accounts/service.ts';
 import { prefixProblem } from '@conclave/core/accounts/prefix.ts';
-import { annotateWindow, mergeWindows } from '@conclave/core/accounts/windows.ts';
+import { annotateWindow, governing, mergeWindows } from '@conclave/core/accounts/windows.ts';
 import { mapClaudeOAuthUsage, mapClaudeProfile } from '@conclave/core/usage/readers/claude-oauth.ts';
 import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@conclave/core/usage/readers/antigravity.ts';
@@ -95,7 +95,7 @@ import {
   type Pin,
 } from './release';
 import { CliRunner, RunnerError, defaultSpawn, runHelp, type CliSpawner } from './runner';
-import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, MAX_RESEARCH, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
+import { DISCOVER_MS, KV_DISCOVERY, KV_SNAPSHOT, MAX_PROBES, MAX_RESEARCH, PROBE_BACKOFF_MS, RESEARCH_MODEL, RESEARCH_SYSTEM, classifyProbe, diffSnapshot, parseResearch, researchPrompt, ruleVerdict, searchGithub, settled, type ModelSnapshot } from './discover';
 
 const log = logger('cliproxy');
 
@@ -391,6 +391,9 @@ export class CliproxyManager {
   private binary?: BinaryInfo;
   private version?: string;
   private restartTimer?: ReturnType<typeof setTimeout>;
+  /** A member's restart on the owner's new program: one at a time, and its retry while answers stream. */
+  private programRun: Promise<void> = Promise.resolve();
+  private programRetry?: ReturnType<typeof setTimeout>;
   private restartAttempt = 0;
   private startedAt = 0;
   private syncTimer?: ReturnType<typeof setInterval>;
@@ -612,6 +615,7 @@ export class CliproxyManager {
     this.offConfig?.();
     for (const off of this.offAccounts) off();
     if (this.restartTimer) clearTimeout(this.restartTimer);
+    if (this.programRetry) clearTimeout(this.programRetry);
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.credTimer) clearInterval(this.credTimer);
     if (this.hitTimer) clearTimeout(this.hitTimer);
@@ -844,7 +848,8 @@ export class CliproxyManager {
     }
     if (this.root) setFetchGate(this.root, undefined);
     this.root = `http://127.0.0.1:${port}`;
-    if (this.updater) setFetchGate(this.root, this.gate.fetch);
+    // a member's too: its restart on a new program waits for its answers in flight (restartProgram)
+    setFetchGate(this.root, this.gate.fetch);
     this.mgmt = new Management(this.root, keys.mgmt, this.f);
     this.mgmtNote = undefined;
     this.startedAt = Date.now();
@@ -905,13 +910,34 @@ export class CliproxyManager {
     }, wait);
   }
 
-  /** A member's: the owner's program changed (an update passed its watch, or went back). Start again on it. */
-  async restartProgram(): Promise<void> {
+  /** A member's: the owner's program changed (an update passed its watch, or went back). Start again on it, one restart at a time. */
+  restartProgram(): Promise<void> {
+    const run = this.programRun.then(() => this.doRestartProgram());
+    this.programRun = run.catch(() => undefined);
+    return run;
+  }
+
+  private async doRestartProgram(): Promise<void> {
+    if (this.programRetry) clearTimeout(this.programRetry);
+    this.programRetry = undefined;
     if (!this.attached || this.closing || this.mode() !== 'builtin' || this.cfg().binary) return;
-    this.gen++;
-    await Promise.all([this.stopRunner(), this.startRun]);
-    this.binary = undefined;
-    await this.start();
+    // as the owner's update: answers still streaming finish first; a busy one waits and tries again, the other members go on
+    if (!(await this.gate.drain(this.opts.drainMs ?? 600_000))) {
+      log.warn(`a member's CLIProxyAPI waits to restart: ${this.gate.active} still running`);
+      this.programRetry = setTimeout(() => void this.restartProgram().catch((err) => log.warn(`a member's CLIProxyAPI did not restart: ${(err as Error).message}`)), 1_000);
+      (this.programRetry as { unref?: () => void }).unref?.();
+      return;
+    }
+    // new calls wait for the restart
+    this.gate.hold(this.opts.holdMs ?? 15_000);
+    try {
+      this.gen++;
+      await Promise.all([this.stopRunner(), this.startRun]);
+      this.binary = undefined;
+      await this.start();
+    } finally {
+      this.gate.release();
+    }
   }
 
   private async stopRunner(): Promise<void> {
@@ -1627,14 +1653,15 @@ export class CliproxyManager {
     const r = (s.resets ??= {});
     const available = availableResets(usage);
     r.available = available;
+    // no count: the old ids are not offered any more
     if (!available) {
-      if (available === 0) r.credits = [];
+      r.credits = available === 0 ? [] : undefined;
       return;
     }
     const l = await mgmt.usageCall('codex-reset-credits', c.authIndex!, { chatgptAccountId: c.chatgptAccountId }).catch(() => undefined);
     const parsed = l && l.status >= 200 && l.status < 300 ? parseResetCredits(l.json) : undefined;
-    // a failed list keeps the count: a use then names no credit and ChatGPT picks one
-    if (parsed) r.credits = parsed.credits;
+    // a failed list keeps the count but drops the old ids: a use then names no credit and ChatGPT picks one
+    r.credits = parsed?.credits;
   }
 
   /** Attempts with no confirmed answer yet, by credential (kv, so a restart keeps them). */
@@ -1706,10 +1733,12 @@ export class CliproxyManager {
     const kv = this.engine.repos.kv;
     const saved = kv.get<Record<string, RedeemEntry>>(KV_REDEEM, {});
     // a pending attempt goes again unchanged: its credit may be spent and gone from the list
-    if (!saved[c.name] && creditId && r.credits && !r.credits.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
+    // no fresh list (its read failed): a named credit cannot be checked, so it is not sent
+    if (!saved[c.name] && creditId && !r.credits?.some((x) => x.id === creditId)) throw new HttpError(409, 'That saved reset is not in the last list. Refresh and try again.');
     const fresh = redeemFor(saved[c.name], creditId ?? r.credits?.[0]?.id ?? '', Date.now(), randomUUID);
     const { reused } = fresh;
-    const entry = reused ? fresh.entry : { ...fresh.entry, ...(s.windows.some((w) => (w.usedPercent ?? 0) >= 100) ? { wasFull: true } : {}) };
+    const full = governing(s.windows).filter((w) => (w.usedPercent ?? 0) >= 100).map((w) => w.name);
+    const entry = reused ? fresh.entry : { ...fresh.entry, ...(full.length ? { wasFull: true, full } : {}) };
     const credit = entry.creditId || undefined;
     kv.set(KV_REDEEM, { ...saved, [c.name]: entry });
     let code: string | undefined;
@@ -1733,12 +1762,18 @@ export class CliproxyManager {
     this.audit('accounts.reset', `${label}: ${code ?? `failed, ${why}`}${reused ? ', same redeem id as the last try' : ''}${opts.auto ? ', used by itself: every ChatGPT plan was blocked 2 hours or more' : ''}`, opts.actor ?? 'hub');
     const words: Record<string, string> = { reset: 'Saved reset used: its limits are reset.', nothing_to_reset: 'Nothing to reset: no saved reset was spent.', no_credit: 'No saved reset left.', already_redeemed: 'That saved reset was already used.' };
     this.engine.notifyEvent?.('limitReset', { title: `${label}: ${opts.auto ? 'saved reset used by itself' : 'saved reset'}`, body: code ? words[code] : r.error!, level: code === 'reset' ? 'info' : 'warning', link: '/settings/accounts' });
-    if (code === 'reset' || code === 'already_redeemed') {
+    const unblock = async () => {
       this.accountService.clearBlock(id);
       await mgmt.resetCooldown(c.authIndex!).catch(() => undefined);
+    };
+    if (code === 'reset' || code === 'already_redeemed') {
+      // already_redeemed says an earlier try went through, not that the plan has room now: only a fresh read below unblocks it
+      if (code === 'reset') {
+        await unblock();
+        // the full windows are reset: kept until the read below, they would park the plan again
+        s.windows = s.windows.filter((w) => (w.usedPercent ?? 0) < 100);
+      }
       s.backoff = 0;
-      // the full windows are reset: kept until the read below, they would park the plan again
-      s.windows = s.windows.filter((w) => (w.usedPercent ?? 0) < 100);
       // as Try now: a parked plan is enabled before the read (a disabled one is not read); a window still full parks it again
       await this.parkSerial(async () => {
         if (!(c.name in this.parked())) return;
@@ -1746,9 +1781,12 @@ export class CliproxyManager {
       });
     }
     // read it again: the windows, the count and the list
+    const readAt = Date.now();
     if (this.usageRun) await this.usageRun;
     await this.readCredentials().catch(() => undefined);
     await this.refreshUsage({ due: true, only: c.name });
+    const plan = governing(this.cred(c.name).windows);
+    if (code === 'already_redeemed' && plan.length && plan.every((w) => (w.observedAt ?? 0) >= readAt && typeof w.usedPercent === 'number' && w.usedPercent < 100)) await unblock();
     return code ?? 'failed';
   }
 
@@ -2010,6 +2048,8 @@ export class CliproxyManager {
       return c.disabled ? [] : (s?.own ?? []).filter((m) => !m.hidden && !RETIRED_ALIASES[m.id] && !listed.has(m.id)).map((m) => m.id);
     });
     const ids = [...new Set([...added, ...unknown, ...[...old.values()].filter((f) => !settled(f)).map((f) => f.id)])];
+    // never probed first, then the longest ago: the same early ids cannot take every probe
+    ids.sort((a, b) => (old.get(a)?.probedAt ?? 0) - (old.get(b)?.probedAt ?? 0));
     // 3. probe: one 1-token credentials/verify per id, on a healthy account that lists it; a suspect account is never probed
     const suspect = (c: RawCredential) => !!(c.disabled || c.unavailable || c.status === 'error' || (c.nextRetryAfter ?? 0) > now || this.marks().has(c.name));
     const findings: ModelFinding[] = [];
@@ -2018,14 +2058,22 @@ export class CliproxyManager {
       const prev = old.get(id);
       const lists = this.raw.filter((c) => [...(this.creds.get(c.name)?.models ?? []), ...(this.creds.get(c.name)?.own ?? [])].some((m) => m.id === id));
       const c = lists.find((x) => !suspect(x));
-      const base = { id, vendor: c ? this.sectionOf(c) : lists[0] ? this.sectionOf(lists[0]) : prev?.vendor ?? '', firstSeen: prev?.firstSeen ?? now, checkedAt: now, ...(prev?.waiting ? { waiting: true } : {}) };
+      const base = { id, vendor: c ? this.sectionOf(c) : lists[0] ? this.sectionOf(lists[0]) : prev?.vendor ?? '', firstSeen: prev?.firstSeen ?? now, checkedAt: now, ...(prev?.probedAt ? { probedAt: prev.probedAt, probedOn: prev.probedOn } : {}), ...(prev?.waiting ? { waiting: true } : {}) };
       if (!lists.length) continue; // no plan lists it any more
       if (!c) {
         findings.push({ ...base, probe: 'error', note: 'Not probed: every account that lists it is unhealthy or limited.' });
         continue;
       }
+      const on = `${c.name}@${this.version ?? this.binary?.version ?? ''}`;
+      // the timer leaves an unchanged answer on the same account and CLIProxyAPI alone: settled stands, a gap waits a day; the button probes, and so does a model new in the catalog
+      const unchanged = !manual && prev && !prev.waiting && !added.includes(id) && prev.probedOn === on && (settled(prev) || ((prev.probe === 'catalog_gap' || prev.probe === 'needs_newer_cpa') && now - (prev.probedAt ?? 0) < PROBE_BACKOFF_MS));
+      if (unchanged) {
+        findings.push(prev);
+        continue;
+      }
       if (probes >= MAX_PROBES) {
-        findings.push({ ...base, account: c.label || c.provider, probe: prev?.probe ?? 'error', note: 'Not probed yet: the run probes at most 10 models.' });
+        // a model new in the catalog stays to be probed, even when an old answer was settled
+        findings.push({ ...base, account: c.label || c.provider, probe: added.includes(id) && settled(prev) ? 'error' : prev?.probe ?? 'error', note: 'Not probed yet: the run probes at most 10 models.' });
         continue;
       }
       probes++;
@@ -2040,7 +2088,7 @@ export class CliproxyManager {
       }
       // a plan refused it: the pickers grey it out (the plan's own list may still name it)
       if (probe === 'not_on_plan') this.notEntitled(c.name, id);
-      findings.push({ ...base, account: c.label || c.provider, probe, ...(note ? { note } : {}), ...(prev?.research && prev.probe === probe ? { research: prev.research } : {}) });
+      findings.push({ ...base, account: c.label || c.provider, probe, probedAt: now, probedOn: on, ...(note ? { note } : {}), ...(prev?.research && prev.probe === probe ? { research: prev.research } : {}) });
     }
     // settled findings from earlier runs stay a week
     for (const f of old.values()) if (settled(f) && !findings.some((x) => x.id === f.id) && now - f.checkedAt < 7 * DAY_MS) findings.push(f);

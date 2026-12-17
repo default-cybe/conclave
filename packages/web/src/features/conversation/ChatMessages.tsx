@@ -26,7 +26,7 @@ import { PendingMessage, QueuedBubble, UserMessage } from './UserMessage';
 import { asideTargets, patchPending, rememberAside, setAsking, setPending, setScrolled, useChatUi, type Pending } from './state';
 import { KeepPlace, keepHeights, useAnchoring, whenIdle } from '@/features/chat/MessageList';
 import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, type Direction, type Span } from '@/features/chat/window';
-import { buildUnits, livePhase, replyEnded, rowIndexOf, type Unit } from './units';
+import { buildUnits, livePhase, replyEnded, replyRuns, rowIndexOf, type Unit } from './units';
 
 const EMPTY: Message[] = [];
 /** When this tab first saw each turn start: counters use the client clock, never the hub's. */
@@ -77,7 +77,7 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
   const loaded = useHub((s) => !!s.messagesLoaded[chatId]);
   const loadFailed = useHub((s) => !!s.messagesFailed[chatId]);
   const streamingAll = useHub((s) => s.streaming);
-  const tools = useHub((s) => s.tools);
+  const tools = useHub(replyRuns);
   const pending = useChatUi((s) => s.pending[chatId]);
   // what you sent while a reply runs, at the end until its turn takes it (store/queue.ts)
   const queued = useQueue(chatId);

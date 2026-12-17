@@ -21,6 +21,7 @@ import { useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { compact, durationShort } from '@/lib/format';
 import { modelName } from '@/lib/models';
+import { tokensIn } from '@/features/usage/value';
 import type { CallOverflow } from '@conclave/core/client';
 import { overflowWords } from '@/features/workflows/words';
 import { thoughtTime } from '@/lib/toolLine';
@@ -119,7 +120,7 @@ export function useLineInfo(sub: Subagent, news: ChildNews | undefined, state: L
   // its session's tokens and bill, as the composer's status line says them: one string, so other events do not draw the line again
   const used = useHub((s) => {
     const st = sub.childId ? s.sessions[sub.childId]?.stats : undefined;
-    const tokens = st ? st.inputTokens + st.cacheReadTokens + st.outputTokens : 0;
+    const tokens = st ? tokensIn(st) + st.outputTokens : 0;
     return st && tokens ? `${compact(tokens)} tokens, ${callCostWord(st.costUsd, tokens, model)}` : '';
   });
   // #419: a Task child that started on another family says where and why (child meta.overflow), as a workflow call does

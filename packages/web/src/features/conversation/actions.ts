@@ -6,10 +6,10 @@
 import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub, wholeMessage } from '@/store/store';
+import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub, wholeBlock } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
-import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
+import { DEFAULTS_EVENT, movePending, patchPending, putBack, saveDefaults, setLeaving, setPending, type Pending } from './state';
 import { timeGroup } from './units';
 
 export type Navigate = (to: string, opts?: { replace?: boolean }) => void;
@@ -89,12 +89,49 @@ export function attachmentsOf(m: Message): Attachment[] {
 }
 
 /**
+ * The message with every block its transcript page trimmed (meta.trimmed, core session/trim.ts) read in full,
+ * so Edit and Retry send its whole text and files again. Undefined, with a toast, when one could not be read:
+ * then nothing may be rewound, or the resend would lose it.
+ */
+export async function wholeMessage(sessionId: string, m: Message): Promise<Message | undefined> {
+  // the store's copy may be filled already (store.ts fillTrimmed)
+  const cur = useHub.getState().messages[sessionId]?.find((x) => x.id === m.id) ?? m;
+  const trimmed = (cur.meta?.trimmed as Array<{ index: number }> | undefined) ?? [];
+  if (!trimmed.length) return cur;
+  const content = [...cur.content];
+  try {
+    // one at a time, as fillTrimmed: no single answer carries them all
+    for (const t of trimmed) {
+      const b = await api().messageBlock(sessionId, cur.id, t.index);
+      // an answer without the text or the file is no better than none
+      if (!wholeBlock(cur.content[t.index], b)) throw new Error('incomplete block');
+      content[t.index] = b;
+    }
+  } catch {
+    toast({ title: "Could not load this message's files. Nothing was changed.", level: 'error' });
+    return undefined;
+  }
+  return { ...cur, content, meta: { ...cur.meta, trimmed: undefined } };
+}
+
+/**
  * The first message of a new chat: one call makes the chat and sends it, then the URL becomes /chat/:id.
  * Sent from somewhere else (Home), the Chat page opens at once with your message and the Thinking mark,
  * so the reply never starts on an empty page; /chat then becomes /chat/:id in place, and Back goes home.
  * Left before the hub answered, the chat still starts and waits in the list.
  */
-export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean; /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean }, navigate: Navigate): Promise<boolean> {
+export async function startChat(
+  out: Outgoing,
+  opts: {
+    model?: string;
+    chat: Partial<ChatSettings>;
+    incognito?: boolean;
+    /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean;
+    /** The chat was made but its first message (files or a command) did not go: the text and files go back there. */
+    onUndelivered?: (chatId: string) => void;
+  },
+  navigate: Navigate,
+): Promise<boolean> {
   setPending('new', pendingFor(out, []));
   if (window.location.pathname !== '/chat') navigate('/chat');
   const withFiles = out.attachments.length > 0;
@@ -112,9 +149,17 @@ export async function startChat(out: Outgoing, opts: { model?: string; chat: Par
     // an output is the hub saying why it did not run: no turn, so no pending bubble
     if (!r || r.output) setPending(s.id, undefined);
     if (r?.output) toast({ title: out.text.split(/\s/)[0], body: r.output, level: 'info' });
+    if (!r || r.output) {
+      opts.onUndelivered?.(s.id);
+      return false;
+    }
   } else if (withFiles) {
     const r = await sendChosen(s.id, { text: out.text, attachments: out.attachments }, () => setPending(s.id, undefined));
-    if (!r) setPending(s.id, undefined);
+    if (!r) {
+      setPending(s.id, undefined);
+      opts.onUndelivered?.(s.id);
+      return false;
+    }
   }
   return true;
 }
@@ -203,6 +248,9 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   const s = await attempt(() => api().rewind(session.id, from.seq - 1));
   if (!s) {
     setPending(session.id, undefined);
+    // the answer may be lost after the hub rewound: when the message is gone there, its new text and files wait in the composer
+    await loadMessages(session.id, true, from);
+    if (!useHub.getState().messages[session.id]?.some((m) => m.id === from.id)) putBack(session.id, out.text, out.attachments);
     return false;
   }
   keepSession(s);
@@ -210,39 +258,52 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   const r = await attempt(() => api().send(session.id, { text: out.text, attachments: out.attachments.length ? out.attachments : undefined }));
   if (!r) {
     setPending(session.id, undefined);
-    // the old message is already gone from the hub: its new text waits in the composer to send again
-    setRestore(session.id, out.text);
+    // the old message is already gone from the hub: its new text and files wait in the composer to send again
+    putBack(session.id, out.text, out.attachments);
     return false;
   }
   return true;
 }
 
-/** Retry a reply: send the message that asked for it again. */
-export async function retryFrom(session: Session, user: Message) {
-  // a file cut from the page loads first: the rewind drops the original
-  const m = await wholeMessage(session.id, user.id);
-  if (!m) return false;
-  return replaceFrom(session, m, { text: msgText(m), attachments: attachmentsOf(m) });
+/**
+ * Retry a reply: send the message that asked for it again, with `model` when given. Nothing is rewound
+ * until the message's files are read in full and the chat is on that model.
+ */
+export async function retryFrom(session: Session, user: Message, model?: string): Promise<boolean> {
+  const full = await wholeMessage(session.id, user);
+  if (!full) return false;
+  if (model && model !== session.model) {
+    // patchChat toasts the hub's refusal
+    const s = await patchChat(session.id, { model });
+    if (!s) return false;
+    if (s.model !== model) {
+      toast({ title: `The chat did not switch to ${model}. Nothing was changed.`, level: 'error' });
+      return false;
+    }
+    session = s;
+  }
+  return replaceFrom(session, full, { text: msgText(full), attachments: attachmentsOf(full) });
 }
 
 /**
  * Branch: a new chat with everything up to `fromSeq`, named "<title>, branch".
- * It opens the branch, or with `stay` keeps you here (Branch before an edit).
+ * It opens the branch, or with `stay` keeps you here (Branch before an edit). False when the hub made no branch.
  */
-export async function branchChat(session: Session, fromSeq: number | undefined, navigate: Navigate, opts: { stay?: boolean } = {}) {
+export async function branchChat(session: Session, fromSeq: number | undefined, navigate: Navigate, opts: { stay?: boolean } = {}): Promise<boolean> {
   const fork = await attempt(() => api().forkSession(session.id, fromSeq));
-  if (!fork) return;
+  if (!fork) return false;
   keepSession(fork);
   const title = `${session.title}, branch`;
   const named = await attempt(() => api().updateSession(fork.id, { title }));
   if (named) keepSession(named);
   if (opts.stay) {
     toast({ title: `Branched. The old replies are in ${title}.`, level: 'info', action: { label: 'Open', run: () => navigate(`/chat/${fork.id}`) } });
-    return;
+    return true;
   }
   navigate(`/chat/${fork.id}`);
   const where = timeGroup(session.updatedAt).label;
   toast({ title: `Branched. The original is in ${where}.`, level: 'info', action: { label: 'Open', run: () => navigate(`/chat/${session.id}`) } });
+  return true;
 }
 
 export async function patchChat(id: string, patch: Parameters<ReturnType<typeof api>['updateSession']>[1]) {
