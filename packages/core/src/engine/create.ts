@@ -432,6 +432,7 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
     };
   };
   const pim = new PimService(pimHost(OWNER_ID));
+  pim.store.recoverInterrupted();
   attachPim(engine, pim, (acct) => new PimService(pimHost(acct)));
   // retention: proposals go 30 days after they are decided, swept at start (PimStore) and by a daily job
   engine.scheduler.handle(PROPOSALS_PRUNE_JOB, async () => {
