@@ -318,6 +318,8 @@ export class SwapGate {
 
   /** New calls wait until release(), at most `ms`. */
   hold(ms: number): void {
+    // a hold over a hold: the calls waiting on the first wake and wait on this one, never on a promise nobody resolves
+    this.held?.release();
     let release!: () => void;
     const done = new Promise<void>((r) => (release = r));
     const timer = setTimeout(() => this.release(), ms);

@@ -10,6 +10,7 @@ import { BERLIN_VTIMEZONE, ics } from '../calendar/fixtures';
 import { expand } from '../../src/calendar/ical';
 import { CalendarEventTool } from '../../src/tools/calendar';
 import { PimService, PimStore } from '../../src/pim';
+import type { ProposalPayload } from '../../src/pim/store';
 import { CaldavClient } from '../../src/calendar/caldav';
 
 const NOW = Date.parse('2026-10-21T08:00:00Z'); // Wednesday 10:00 in Berlin
@@ -294,11 +295,32 @@ describe('writing behind approval', () => {
     // the hub claimed it and stopped before the write finished (a crash, a restart)
     expect(pim.store.claim(p.id)).toBe(true);
     const again = new PimService({ db, kv: repos.kv, secret: () => undefined, setSecret: () => undefined, zone: () => 'Europe/Berlin', now: () => NOW });
+    again.store.recoverInterrupted(); // hub start (create.ts)
     const after = again.proposals({ status: 'all' }).find((x) => x.id === p.id)!;
     expect(after.status).toBe('failed');
     expect(after.error).toContain('Check the calendar');
     expect((await again.approve(p.id)).status).toBe('failed');
     expect(dav!.requests.some((r) => r.method === 'PUT')).toBe(false);
+  });
+
+  test("opening a member's calendar mid-run leaves the owner's write in progress alone", async () => {
+    const { pim, db, repos } = await setup();
+    const p = await pim.proposeEvent({ action: 'create', calendar: 'Personal', event: { title: 'Run', start: '2026-10-22T07:00', end: '2026-10-22T07:45' } }, 'ses_1');
+    expect(pim.store.claim(p.id)).toBe(true);
+    // a member's store is made on first use while the owner's write is going
+    new PimStore(db, repos.kv, () => NOW, 'acct_member');
+    expect(pim.store.proposal(p.id)!.status as string).toBe('applying');
+  });
+
+  test("hub start recovers a member's interrupted write without opening the member's store", async () => {
+    const { db, repos } = await setup();
+    const member = new PimStore(db, repos.kv, () => NOW, 'acct_member');
+    const p = member.addProposal({ kind: 'event', payload: { dto: { kind: 'event', summary: 'Run' } } as unknown as ProposalPayload });
+    expect(member.claim(p.id)).toBe(true);
+    // the hub stopped; at start only the owner's store is made
+    new PimService({ db, kv: repos.kv, secret: () => undefined, setSecret: () => undefined, zone: () => 'Europe/Berlin', now: () => NOW }).store.recoverInterrupted();
+    expect(member.proposal(p.id)).toMatchObject({ status: 'failed' });
+    expect(member.proposal(p.id)!.error).toContain('Check the calendar');
   });
 
   test('a change keeps the fields it does not name', async () => {

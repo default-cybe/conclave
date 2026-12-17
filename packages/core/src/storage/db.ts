@@ -401,6 +401,8 @@ export function openDb(file: string): Db {
   migrate(db);
   // accounts (docs/design/ACCOUNTS.md 9): every owned table gets account_id, every old row is the owner's
   migratePeople(db, Date.now(), newDb);
+  // one person's usage by time (people/access.ts usageSummary, budgets); usage_account is (account, ts), the plan column, from migration 7
+  db.exec('CREATE INDEX IF NOT EXISTS usage_person_ts ON usage(account_id, ts)');
   migrateSharedChats(db);
   // what a call is worth at API prices, kept from the day it is recorded (usage/value.ts); older rows have none
   ensureColumn(db, 'usage', 'api_value_usd', 'REAL');
