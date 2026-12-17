@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Several background fixes on the hub: opening a member's calendar no longer marks the owner's calendar change in progress as failed; a routine precheck now notices changes past its first 2000 characters and tries again after a failed run; catching up after a reconnect stops and reloads instead of piling up on a slow connection; following the logs no longer skips lines when more than 1000 arrive at once; a quick agent command no longer waits behind a test suite that is itself waiting its turn.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed
