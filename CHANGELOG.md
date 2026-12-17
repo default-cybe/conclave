@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Memory learns from each chat once at a time and never loses its place, treats recalled notes and hook text as the hub's words rather than yours, and stops repeating the same remembered facts every turn until they change or the chat is compacted.
 - A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
 - When the model cannot read one picture in a chat, Conclave no longer deletes a different, good picture: it removes only the one the model named, or answers that turn without pictures and keeps them all. For models without vision, a picture whose description failed or did not fit in one request is described again on a later message instead of staying unreadable for good.
 - The attachment list now shows a picture the model could not read as not sent, and the step-limit report of such a turn no longer fails on it. Copies of a broken picture leave together. For models without vision, a blank description is retried, older chats with a failed description recover, and a picture already described before a compaction is not described again.

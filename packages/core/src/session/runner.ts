@@ -4,6 +4,7 @@ import type {
   AttachmentReceipt,
   ContentBlock,
   ImageBlock,
+  MemoryHit,
   Message,
   QueuedMessage,
   Session,
@@ -94,6 +95,32 @@ const MAX_EMPTY_RETRIES = 1;
 /** Compactions in one turn (a long tool loop can fill the window more than once). */
 const MAX_COMPACTIONS_PER_TURN = 3;
 
+/** A recalled memory's key in meta.recalledShown: an edit changes its text, an external note has no stable revision. */
+const shownKey = (h: MemoryHit) => `${h.id}@${partHash(h.content)}`;
+
+/** Ids seen in meta.recalledShown of these messages. */
+const shownIn = (msgs: Message[]) => new Set(msgs.flatMap((m) => (Array.isArray(m.meta?.recalledShown) ? (m.meta.recalledShown as string[]) : [])));
+
+/**
+ * The recall reminder: whole entries in rank order while they fit the budget;
+ * only those count as shown. When not even the first fits, it goes cut and counts as not shown.
+ */
+function recallText(hits: MemoryHit[], budget: number): { text: string; shown: MemoryHit[] } {
+  const head = 'Relevant memories (from earlier sessions; may be outdated):\n';
+  const lines = hits.map((h) => `- [${h.id}] ${h.content}`);
+  const shown: MemoryHit[] = [];
+  let text = head.trimEnd();
+  hits.forEach((h, i) => {
+    if (text.length + 1 + lines[i].length <= budget) {
+      text += `\n${lines[i]}`;
+      shown.push(h);
+    }
+  });
+  if (shown.length) return { text, shown };
+  text = `${head}${lines.join('\n')}`;
+  return { text: `${text.slice(0, budget)}\n[cut by Conclave: ${text.length - budget} chars over budget]`, shown };
+}
+
 export const NOT_RUN_MAX_TOKENS =
   'Not run: your reply hit the output token limit before this call was complete. Send it again in smaller parts, for example a short Write followed by Edit calls.';
 export const NOT_RUN_REFUSAL = 'Not run: your reply ended with a refusal, so its tool calls were dropped.';
@@ -157,7 +184,9 @@ function startTurn(engine: Engine, sessionId: string, model: string, startedAt: 
 function endTurn(engine: Engine, turnId: string, sessionId: string, userSeq: number, startedAt: number, outcome: string): number | undefined {
   try {
     let tools = 0;
-    for (const m of engine.turnMessages(sessionId).filter((m) => m.seq > userSeq)) if (m.role === 'assistant') tools += m.content.filter((b) => b.type === 'tool_use').length;
+    // only this turn's rows; a shared chat reads through its seat (people/seat-turns.ts)
+    const after = engine.sharedTurns.shared(sessionId) ? engine.turnMessages(sessionId).filter((m) => m.seq > userSeq) : engine.repos.messages.list(sessionId, { afterSeq: userSeq });
+    for (const m of after) if (m.role === 'assistant') tools += m.content.filter((b) => b.type === 'tool_use').length;
     engine.repos.turns.end(turnId, { tools, outcome, account: engine.repos.usage.lastAccount(sessionId, startedAt) });
     return tools;
   } catch (err) {
@@ -341,6 +370,8 @@ export class SessionRunner {
   private noteTimer?: ReturnType<typeof setTimeout>;
   /** Set by abort(): pending notes wait for the next turn instead of starting one. */
   private notesHeld = false;
+  /** This turn's recalled memories left out as shown earlier, and the user message they belong to: a compaction or a fresh harness session can drop that earlier message. */
+  private recallHeld?: { id: string; hits: MemoryHit[] };
   /** agentLoop calls in progress (subagents run the loop without drain), so abort() reaches them too. */
   private activeLoops = new Set<AbortController>();
   /** Notes that arrive within this window of each other start one turn. */
@@ -489,6 +520,25 @@ export class SessionRunner {
       return { mediaType: a.mediaType, ...(name ? { name } : {}) };
     });
     return { id, text: input.text, at: Date.now(), whenBusy, ...(attachments.length ? { attachments } : {}) };
+  }
+
+  /** After a compaction: the held-back memories the active history no longer shows join this turn's message. */
+  private reshowRecall(): void {
+    const held = this.recallHeld;
+    const m = held && this.engine.repos.messages.get(held.id);
+    if (!held || !m) return;
+    const seen = shownIn(activeMessages(this.engine.sharedTurns.shared(this.id) ? this.engine.turnMessages(this.id) : activeStored(this.engine.repos.messages, this.id)));
+    const hits = held.hits.filter((h) => !seen.has(shownKey(h)));
+    if (!hits.length) return;
+    const r = recallText(hits, memoryRecallBudget(this.engine));
+    const list = (k: string) => (Array.isArray(m.meta?.[k]) ? (m.meta[k] as string[]) : []);
+    this.engine.updateMessage(m.id, { content: [...m.content, reminder(r.text)], meta: { ...m.meta, recalled: [...list('recalled'), ...hits.map((h) => h.id)], recalledShown: [...list('recalledShown'), ...r.shown.map(shownKey)] } });
+    this.recallHeld = { id: m.id, hits: held.hits.filter((h) => !hits.includes(h)) };
+  }
+
+  /** The held-back memories as a reminder, for a harness session that starts fresh without the earlier messages' reminders (session/harness.ts). */
+  heldRecall(): ContentBlock[] {
+    return this.recallHeld?.hits.length ? [reminder(recallText(this.recallHeld.hits, memoryRecallBudget(this.engine)).text)] : [];
   }
 
   /** Send a message Stop held: it runs in its place in the queue. False when it is not waiting. */
@@ -993,20 +1043,28 @@ export class SessionRunner {
     // a member's own memory switches over the hub's (engine.memorySettings)
     const memory = engine.memorySettings(engine.accountOf(session));
     let recalled: string[] = [];
+    let recalledShown: string[] = [];
+    let held: MemoryHit[] = [];
+    this.recallHeld = undefined;
     if (memory.enabled && memory.autoInject && agent.memory !== 'none' && engine.usesMemory(session) && q.input.text.length > 3) {
       const started = Date.now();
       try {
         // project notes follow the project across devices (projects/service.ts memoryKeys)
         // the session's account's memory only: recall never crosses accounts
-        const hits = await engine.memoryFor(engine.accountOf(session)).recall(q.input.text, { project: engine.memoryProject(session), agent: agent.name, limit: memory.injectLimit });
+        let hits = await engine.memoryFor(engine.accountOf(session)).recall(q.input.text, { project: engine.memoryProject(session), agent: agent.name, limit: memory.injectLimit });
         let chars = 0;
         if (hits.length) {
-          recalled = hits.map((h) => h.id);
-          let text = `Relevant memories (from earlier sessions; may be outdated):\n${hits.map((h) => `- [${h.id}] ${h.content}`).join('\n')}`;
-          const budget = memoryRecallBudget(engine);
-          if (text.length > budget) text = `${text.slice(0, budget)}\n[cut by Conclave: ${text.length - budget} chars over budget]`;
-          chars = text.length;
-          content.push(reminder(text));
+          // a memory shown whole earlier in the active history, unedited since, is still in front of the model; a compaction or an edit shows it again
+          const seen = shownIn(activeMessages(engine.sharedTurns.shared(this.id) ? engine.turnMessages(this.id) : activeStored(engine.repos.messages, this.id)));
+          held = hits.filter((h) => seen.has(shownKey(h)));
+          hits = hits.filter((h) => !seen.has(shownKey(h)));
+        }
+        if (hits.length) {
+          const r = recallText(hits, memoryRecallBudget(engine));
+          recalled = (r.shown.length ? r.shown : hits).map((h) => h.id);
+          recalledShown = r.shown.map(shownKey);
+          chars = r.text.length;
+          content.push(reminder(r.text));
         }
         // shown in Extensions > Hooks > Built in, priced like any hook that adds context
         engine.hookRunner?.record({ event: 'UserPromptSubmit', type: 'function', label: 'memory-recall', durationMs: Date.now() - started, result: hits.length ? 'context' : 'noop', ...(chars ? { contextChars: chars, stdout: `${hits.length} memories` } : {}) }, this.id);
@@ -1028,6 +1086,7 @@ export class SessionRunner {
       userMeta.whenBusy = 'queue';
     }
     if (recalled.length) userMeta.recalled = recalled;
+    if (recalledShown.length) userMeta.recalledShown = recalledShown;
     if (receipts.length) userMeta.attachments = receipts;
     // notes from background subagents that finished while the session was idle (a retry has no message to carry them)
     const retry = q.refusal;
@@ -1063,6 +1122,7 @@ export class SessionRunner {
       : q.pending && this.starting === q
         ? this.addStarted(q, add)
         : add();
+    if (held.length && 'id' in userMsg) this.recallHeld = { id: userMsg.id, hits: held };
     // named here from the prompt before the agent works; the title model runs alongside, the turn does not wait (engine.generateTitle)
     if (isFirstTurn && !retry && !session.meta?.seat) void engine.generateTitle(this.id);
 
@@ -1410,6 +1470,7 @@ export class SessionRunner {
         if (did) {
           compactions++;
           estimateBeforeCompaction = estimate;
+          this.reshowRecall();
           this.markSessionStart('compact');
           guard.armAfterCompaction();
           continue;
@@ -1494,6 +1555,7 @@ export class SessionRunner {
             if (await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined)) {
               compactions++;
               estimateBeforeCompaction = estimate;
+              this.reshowRecall();
               this.markSessionStart('compact');
               guard.armAfterCompaction();
               continue;
