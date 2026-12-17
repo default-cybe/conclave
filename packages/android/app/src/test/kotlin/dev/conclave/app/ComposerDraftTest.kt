@@ -31,10 +31,10 @@ class ComposerDraftTest {
     }
 
     /** Opens the composer for chat "s1", types [typed] and attaches a file, then waits past the 300 ms save pause. */
-    private fun type(incognito: Boolean?, typed: String): Pair<MutableStateFlow<String>, ComposerDraft> = runBlocking {
+    private fun type(privacy: MutableStateFlow<Boolean?>, typed: String): Pair<MutableStateFlow<String>, ComposerDraft> = runBlocking {
         val text = MutableStateFlow("")
         val files = MutableStateFlow<List<Attachment>>(emptyList())
-        val d = ComposerDraft(scope, store, "s1", text, files, { incognito }) {}
+        val d = ComposerDraft(scope, store, "s1", text, files, privacy) {}
         withTimeout(5_000) { d.ready.first { it } }
         text.value = typed
         files.value = listOf(pic)
@@ -46,7 +46,7 @@ class ComposerDraftTest {
 
     @Test
     fun anIncognitoDraftIsNeverWritten() {
-        type(incognito = true, typed = "private words")
+        type(MutableStateFlow(true), typed = "private words")
         assertEquals("", store.text("s1"))
         assertEquals(emptyList(), store.files("s1"))
         assertEquals(emptyList(), dir.listFiles().orEmpty().toList())
@@ -55,11 +55,12 @@ class ComposerDraftTest {
     @Test
     fun anOlderCopyOfAnIncognitoDraftIsReadThenRemoved() {
         store.saveText("s1", "kept before")
-        val (text, _) = runBlocking {
+        val text = runBlocking {
             val text = MutableStateFlow("")
-            val d = ComposerDraft(scope, store, "s1", text, MutableStateFlow(emptyList()), { true }) {}
+            val d = ComposerDraft(scope, store, "s1", text, MutableStateFlow(emptyList()), MutableStateFlow(true)) {}
             withTimeout(5_000) { d.ready.first { it } }
-            text to d
+            delay(200)
+            text
         }
         // still in the box for this visit, gone from the disk
         assertEquals("kept before", text.value)
@@ -68,14 +69,44 @@ class ComposerDraftTest {
 
     @Test
     fun notKnownYetStaysInMemory() {
-        type(incognito = null, typed = "too early")
+        type(MutableStateFlow(null), typed = "too early")
+        assertEquals("", store.text("s1"))
+        assertEquals(emptyList(), store.files("s1"))
+    }
+
+    // the chat's metadata lands after the composer opened: no further edit is needed either way
+    @Test
+    fun provingIncognitoLaterRemovesTheOlderCopyAtOnce() {
+        store.saveText("s1", "kept before")
+        store.saveFiles("s1", listOf(pic))
+        val privacy = MutableStateFlow<Boolean?>(null)
+        runBlocking {
+            val d = ComposerDraft(scope, store, "s1", MutableStateFlow(""), MutableStateFlow(emptyList()), privacy) {}
+            withTimeout(5_000) { d.ready.first { it } }
+            assertEquals("kept before", store.text("s1"))
+            privacy.value = true
+            delay(300)
+        }
         assertEquals("", store.text("s1"))
         assertEquals(emptyList(), store.files("s1"))
     }
 
     @Test
+    fun provingOrdinaryLaterSavesWhatWaitedInMemory() {
+        val privacy = MutableStateFlow<Boolean?>(null)
+        type(privacy, typed = "early words")
+        assertEquals("", store.text("s1"))
+        runBlocking {
+            privacy.value = false
+            delay(300)
+        }
+        assertEquals("early words", store.text("s1"))
+        assertEquals(listOf(pic), store.files("s1"))
+    }
+
+    @Test
     fun anOrdinaryDraftIsStillKept() {
-        type(incognito = false, typed = "half a thought")
+        type(MutableStateFlow(false), typed = "half a thought")
         assertEquals("half a thought", store.text("s1"))
         assertEquals(listOf(pic), store.files("s1"))
     }

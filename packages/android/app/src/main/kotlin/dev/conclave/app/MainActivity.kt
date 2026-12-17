@@ -67,6 +67,21 @@ object AppLock {
         BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED, BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> Step.SET_SCREEN_LOCK
         else -> Step.RETRY
     }
+
+    /** True when the prompt can show. When it cannot, the app stays locked and the lock screen says why ([blocked]) and offers Try again. */
+    fun check(can: Int): Boolean {
+        val s = step(can)
+        blocked.value = s.takeIf { it != Step.PROMPT }
+        return s == Step.PROMPT
+    }
+
+    /**
+     * A notification's Approve or Deny goes to the hub from outside the app only
+     * while the app would open without a prompt ([lockOn] off, or unlocked and not
+     * away past [RELOCK_AFTER_MS]). Otherwise, a cold process too, the app decides.
+     */
+    fun mayDecide(lockOn: Boolean, visible: Boolean, now: Long): Boolean =
+        !lockOn || (unlocked.value && (visible || now - backgroundedAt <= RELOCK_AFTER_MS))
 }
 
 // The scrims enableEdgeToEdge uses by default for three button navigation.
@@ -233,10 +248,7 @@ class MainActivity : FragmentActivity() {
     /** Biometric or device credential prompt for the app lock. */
     fun authenticate() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        val step = AppLock.step(BiometricManager.from(this).canAuthenticate(authenticators))
-        // the prompt cannot show: the app stays locked, the lock screen says why and offers Try again
-        AppLock.blocked.value = step.takeIf { it != AppLock.Step.PROMPT }
-        if (step != AppLock.Step.PROMPT) return
+        if (!AppLock.check(BiometricManager.from(this).canAuthenticate(authenticators))) return
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),

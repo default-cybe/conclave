@@ -48,7 +48,38 @@ object SharedSessions {
 
     /** The main list landed before the imported and delegated groups: those keep what they showed until their own reload. */
     fun mainFirst(top: List<Session>, previous: List<Session>, shared: Set<String>): List<Session> =
-        merge(top + previous.filter { "delegated" in it.tags || Imported.inImported(it) }, previous, shared)
+        merge(top + previous.filter(::grouped), previous, shared)
+
+    /** Then the imported and delegated groups land: only they are replaced, so a chat made or deleted live meanwhile stays as it is. */
+    fun groupsLanded(groups: List<Session>, current: List<Session>): List<Session> {
+        val ids = groups.map { it.id }.toSet()
+        return current.filterNot { grouped(it) || it.id in ids } + groups
+    }
+
+    private fun grouped(s: Session) = "delegated" in s.tags || Imported.inImported(s)
+}
+
+/**
+ * Which sign in is in use (HubRepository): a reply for an older one is dropped.
+ * The check and the write run as one step against a switch, so a late reply
+ * can never land after the switch cleared the lists.
+ */
+class SignInGate {
+    @Volatile
+    var current = 0
+        private set
+
+    /** A sign in, sign out or account switch: replies for the one before are refused from now on. */
+    @Synchronized
+    fun next(): Int = ++current
+
+    /** Runs [write] only while [g] is still the sign in in use; false when it was dropped. */
+    @Synchronized
+    fun publish(g: Int, write: () -> Unit): Boolean {
+        if (g != current) return false
+        write()
+        return true
+    }
 }
 
 /** A message search hit opens its chat at that message: the ids each row of the list shows. */

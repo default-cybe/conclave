@@ -173,10 +173,10 @@ class ChatThreadViewModel(
     /** Kept on disk too ([ComposerDraft]), so they survive Android closing the app. */
     val draft = MutableStateFlow("")
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
-    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments, { _session.value?.isIncognito }) { say(it) }
+    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments, _session.map { it?.isIncognito }) { say(it) }
 
     /** Comments on diff lines, in the tray over the composer (LineComments.kt). */
-    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId)
+    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId, incognito = _session.map { it?.isIncognito })
 
     /** Send to agent: the tray's comments as one message, queued while a turn runs. */
     fun sendComments(busy: Boolean) {

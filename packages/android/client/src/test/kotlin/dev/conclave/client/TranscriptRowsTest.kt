@@ -238,6 +238,38 @@ class TranscriptRowsTest {
         assertEquals(emptyList(), store.comments("s1"))
     }
 
+    // the chat's privacy lands after the tray opened: an incognito chat's comments never reach the disk, an ordinary one's do
+    @Test
+    fun anIncognitoChatsCommentsStayInMemory() = runTest {
+        val store = DraftStore(Files.createTempDirectory("secret").toFile())
+        store.saveComments("s1", listOf(LineComments.on("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+x", newNo = 1)), "older", id = "old")!!))
+        val privacy = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+        val tray = SessionComments(backgroundScope, store, "s1", StandardTestDispatcher(testScheduler), privacy)
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+y", newNo = 2)), "private")
+        advanceUntilIdle()
+        assertEquals(listOf("older"), store.comments("s1").map { it.text })
+        privacy.value = true
+        advanceUntilIdle()
+        assertEquals(emptyList(), store.comments("s1"))
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+z", newNo = 3)), "more")
+        advanceUntilIdle()
+        assertEquals(emptyList(), store.comments("s1"))
+        assertEquals(listOf("older", "private", "more"), tray.list.value.map { it.text })
+    }
+
+    @Test
+    fun anOrdinaryChatsEarlyCommentIsSavedOnceKnown() = runTest {
+        val store = DraftStore(Files.createTempDirectory("plain").toFile())
+        val privacy = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+        val tray = SessionComments(backgroundScope, store, "s1", StandardTestDispatcher(testScheduler), privacy)
+        tray.add("a.ts", listOf(DiffLine(DiffLine.Kind.ADD, "+y", newNo = 2)), "early")
+        advanceUntilIdle()
+        assertEquals(emptyList(), store.comments("s1"))
+        privacy.value = false
+        advanceUntilIdle()
+        assertEquals(listOf("early"), store.comments("s1").map { it.text })
+    }
+
     @Test
     fun aFindingNoticeReadsAsACard() {
         val meta = Json.parseToJsonElement(
