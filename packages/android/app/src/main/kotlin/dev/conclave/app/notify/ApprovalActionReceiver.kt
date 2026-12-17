@@ -3,6 +3,8 @@ package dev.conclave.app.notify
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import dev.conclave.app.AppLock
 import dev.conclave.app.container
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.ApprovalResponse
@@ -13,6 +15,7 @@ import kotlinx.coroutines.withTimeout
  * Handles Approve and Deny on an approval notification: calls
  * POST /api/approvals/:id with the stored token ({"decision":"allow","scope":"once"}
  * or {"decision":"deny"}), then says how it went on the notification.
+ * With the app lock on, only while the app is unlocked ([AppLock.mayDecide]).
  */
 class ApprovalActionReceiver : BroadcastReceiver() {
 
@@ -26,6 +29,11 @@ class ApprovalActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         container.appScope.launch {
             try {
+                // the app lock covers these buttons too: locked, the decision is made in the app after unlocking
+                if (!AppLock.mayDecide(container.settings.current().biometricLock, container.hub.visible.value, SystemClock.elapsedRealtime())) {
+                    Notifications.showApprovalOutcome(appContext, notificationId, "Conclave is locked. Open the app to decide.")
+                    return@launch
+                }
                 withTimeout(9_000) {
                     val client = container.hub.awaitClient() ?: error("Not paired")
                     val response = if (decision == DECISION_ALLOW) ApprovalResponse.allowOnce() else ApprovalResponse.deny()
