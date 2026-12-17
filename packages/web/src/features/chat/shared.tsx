@@ -8,7 +8,7 @@
  * Decline for invites. The composer's "Just talk" toggle posts a plain human
  * message without starting the sender's AI turn.
  */
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { Session } from '@conclave/core/types';
 import type { ChatParticipantDto, Contact } from '@conclave/core/client';
@@ -55,26 +55,55 @@ export function useSharedChat(session: Session | undefined) {
   return { shared, mine, seat };
 }
 
-/** Tell every useParticipants on this chat to fetch again (an invite from the chat menu shows the header pill at once). */
-const PEOPLE_EVENT = 'conclave:chat-people';
-export function peopleChanged(sessionId: string) {
-  window.dispatchEvent(new CustomEvent(PEOPLE_EVENT, { detail: sessionId }));
+/**
+ * Each chat's people, one copy for every view of it (header, composer, sheet), so they never disagree.
+ * `n` numbers the asks: only the newest answer lands. Kept per client: another sign-in (/connect) never sees
+ * this one's rows or shares its fetch.
+ */
+type People = Map<string, { rows?: ChatParticipantDto[]; asking?: Promise<void>; n: number }>;
+const peopleByClient = new WeakMap<object, People>();
+const peopleWatchers = new Set<() => void>();
+
+function peopleNow(): People {
+  const c = api();
+  let m = peopleByClient.get(c);
+  if (!m) peopleByClient.set(c, (m = new Map()));
+  return m;
 }
+
+/** Fetch a chat's people; views that ask while a fetch runs share it, `fresh` starts a new one (the people changed). */
+function askPeople(sessionId: string, fresh: boolean): Promise<void> {
+  const people = peopleNow();
+  let p = people.get(sessionId);
+  if (!p) people.set(sessionId, (p = { n: 0 }));
+  if (p.asking && !fresh) return p.asking;
+  const entry = p;
+  const n = ++entry.n;
+  const asking = attempt(() => api().chatParticipants(sessionId)).then((r) => {
+    if (!r || n !== entry.n) return;
+    entry.rows = r;
+    for (const f of peopleWatchers) f();
+  });
+  entry.asking = asking.finally(() => {
+    if (n === entry.n) entry.asking = undefined;
+  });
+  return entry.asking;
+}
+
+/** Fetch this chat's people again for every view (an invite from the chat menu shows the header pill at once). */
+export function peopleChanged(sessionId: string) {
+  if (peopleNow().has(sessionId)) void askPeople(sessionId, true);
+}
+
+const watchPeople = (f: () => void) => (peopleWatchers.add(f), () => void peopleWatchers.delete(f));
 
 /** The chat's people, fetched on open (GET /api/sessions/:id/participants). */
 export function useParticipants(sessionId: string, enabled: boolean) {
-  const [rows, setRows] = useState<ChatParticipantDto[] | undefined>(undefined);
-  const load = () => {
-    if (!enabled) return;
-    void attempt(() => api().chatParticipants(sessionId)).then((r) => r && setRows(r));
-  };
-  useEffect(load, [sessionId, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useSyncExternalStore(watchPeople, () => (enabled ? peopleNow().get(sessionId)?.rows : undefined));
   useEffect(() => {
-    const on = (e: Event) => (e as CustomEvent<string>).detail === sessionId && load();
-    window.addEventListener(PEOPLE_EVENT, on);
-    return () => window.removeEventListener(PEOPLE_EVENT, on);
-  }, [sessionId, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { rows, reload: load };
+    if (enabled) void askPeople(sessionId, false);
+  }, [sessionId, enabled]);
+  return { rows, reload: () => enabled && peopleChanged(sessionId) };
 }
 
 const ROLE_WORDS = { viewer: 'Viewer', participant: 'Participant' } as const;
@@ -114,7 +143,7 @@ export function PeopleControl({ session }: { session: Session }) {
   const mine = shown.some((r) => r.accountId === meId && r.state === 'active');
   return (
     <>
-      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => (reload(), void reloadSharedChats())} />
+      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => void reloadSharedChats()} />
       {/* the avatars need more room than an icon button: a quiet pill with them and the count */}
       <button
         ref={ref}
@@ -151,7 +180,7 @@ export function PeopleSheet({ session, open, onClose }: { session: Session; open
       <Sheet open={open} onClose={onClose} title="People in this chat">
         {open && <PeopleList session={session} rows={shown} meId={meId} mine={mine} onChanged={reload} onAdd={() => (onClose(), setAdd(true))} />}
       </Sheet>
-      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => (reload(), void reloadSharedChats())} />
+      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => void reloadSharedChats()} />
     </>
   );
 }

@@ -21,28 +21,36 @@ export async function loadProjectInstructions(machine: Machine, cwd: string, con
   const out: InstructionFile[] = [];
   const seen = new Set<string>();
   const home = await machineHome(machine);
+  // each file is read once per load, even when an import and a folder rule both name it
+  const reads = new Map<string, Promise<string | undefined>>();
+  const read = (path: string): Promise<string | undefined> => {
+    let hit = reads.get(path);
+    if (!hit) reads.set(path, (hit = readIfFile(machine, path)));
+    return hit;
+  };
 
   const add = async (path: string): Promise<void> => {
     if (seen.has(path)) return;
     seen.add(path);
-    const content = await readIfFile(machine, path);
-    if (content === undefined) return;
+    const content = await read(path);
+    if (content === undefined || isDuplicate(out, path, content)) return;
     out.push({ path, content });
-    await resolveImports(machine, path, content, seen, out, 1);
+    await resolveImports(read, path, content, seen, out, 1);
   };
 
   /** Codex rule: in each folder take the first of AGENTS.override.md and AGENTS.md. */
   const addFirst = async (...paths: string[]): Promise<void> => {
     for (const p of paths) {
-      if (await readIfFile(machine, p) !== undefined) return add(p);
+      if ((await read(p)) !== undefined) return add(p);
     }
   };
 
   /** Claude Code `.claude/rules/**\/*.md`. Rules with `paths:` load when a matching file is touched (loadScopedInstructions), so they are skipped here. */
   const addRules = async (dir: string): Promise<void> => {
     for (const file of await listMarkdown(machine, dir)) {
-      const content = await readIfFile(machine, file);
-      if (content === undefined || seen.has(file)) continue;
+      if (seen.has(file)) continue;
+      const content = await read(file);
+      if (content === undefined) continue;
       const { data } = parseFrontmatter<Record<string, unknown>>(content);
       if (data.paths !== undefined && data.paths !== null && data.paths !== '') continue;
       await add(file);
@@ -134,11 +142,12 @@ export async function loadScopedInstructions(
       }
       const found: InstructionFile[] = [];
       const names = ['CONCLAVE.md'];
-      if (config.compat.agentsMd) names.push((await readIfFile(machine, join(d, 'AGENTS.override.md'))) !== undefined ? 'AGENTS.override.md' : 'AGENTS.md');
+      const override = config.compat.agentsMd ? await readIfFile(machine, join(d, 'AGENTS.override.md')) : undefined;
+      if (config.compat.agentsMd) names.push(override !== undefined ? 'AGENTS.override.md' : 'AGENTS.md');
       if (config.compat.gemini) names.push('GEMINI.md');
       if (config.compat.claudeCode) names.push('CLAUDE.md');
       for (const n of names) {
-        const content = await readIfFile(machine, join(d, n));
+        const content = n === 'AGENTS.override.md' ? override : await readIfFile(machine, join(d, n));
         if (content?.trim()) found.push({ path: join(d, n), content });
       }
       cache?.set(d, found);
@@ -203,8 +212,18 @@ function dirsRootToCwd(cwd: string, home?: string): string[] {
   return chain.reverse();
 }
 
+/**
+ * The same text under another name in the same folder (CLAUDE.md linked to AGENTS.md) is already in: sent once, whole.
+ * Only the same folder: a child folder's copy keeps its own relative imports and its place in the order.
+ */
+function isDuplicate(out: InstructionFile[], path: string, content: string): boolean {
+  const text = content.trim();
+  const dir = dirname(path);
+  return out.some((f) => dirname(f.path) === dir && f.content.trim() === text);
+}
+
 async function resolveImports(
-  machine: Machine,
+  read: (path: string) => Promise<string | undefined>,
   fromPath: string,
   content: string,
   seen: Set<string>,
@@ -223,9 +242,9 @@ async function resolveImports(
   for (const path of imports) {
     if (seen.has(path)) continue;
     seen.add(path);
-    const imported = await readIfFile(machine, path);
-    if (imported === undefined) continue;
+    const imported = await read(path);
+    if (imported === undefined || isDuplicate(out, path, imported)) continue;
     out.push({ path, content: imported });
-    await resolveImports(machine, path, imported, seen, out, depth + 1);
+    await resolveImports(read, path, imported, seen, out, depth + 1);
   }
 }

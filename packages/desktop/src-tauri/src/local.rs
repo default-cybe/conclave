@@ -1162,7 +1162,7 @@ fn binary(hub: &Hub, setup: &Setup, host: &dyn Host) -> Result<(PathBuf, String,
 }
 
 /// The keys of this user's homes, to tell its hubs from anything else on a port.
-fn keys(setup: &Setup) -> Vec<(Owner, Vec<u8>)> {
+pub fn keys(setup: &Setup) -> Vec<(Owner, Vec<u8>)> {
     let mut out = Vec::new();
     if let Some(k) = home_key(&setup.layout.home()) {
         out.push((Owner::App, k));

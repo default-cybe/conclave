@@ -130,7 +130,8 @@ describe('the platform card in requests', () => {
     // +350 for the identity lines at the top of BASE.md (who Conclave is and who made it)
     // +50 for the Environment's Shell line (the device's OS and shell, so Windows gets Windows commands)
     // +270 for the mermaid line in coder.md (diagrams drawn in chat)
-    expect(sys.length).toBeLessThan(14_570);
+    // +150 for Delegate's device roster, moved here from the tool description so the cached tools hold
+    expect(sys.length).toBeLessThan(14_720);
 
     const assistant = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'assistant' });
     await t.run(assistant.id, 'my day');

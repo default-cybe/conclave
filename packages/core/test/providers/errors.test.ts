@@ -12,7 +12,7 @@ import {
   parseRetryAfter,
   parseTextResetTime,
 } from '../../src/providers/errors';
-import { httpRequest, postJson } from '../../src/providers/http';
+import { httpRequest, openStream, postJson } from '../../src/providers/http';
 
 const NOW = Date.parse('2026-10-16T08:00:00Z');
 const body = (o: unknown) => JSON.stringify(o);
@@ -253,11 +253,39 @@ describe('httpRequest timeout', () => {
   });
 });
 
+describe('openStream', () => {
+  test('a body the caller already serialized is sent as it is, not encoded twice', async () => {
+    let sent: unknown;
+    const fetch = async (_: string | URL | Request, init?: RequestInit) => {
+      sent = init?.body;
+      return new Response('', { headers: { 'content-type': 'text/event-stream' } });
+    };
+    await openStream('http://x/v1', {}, '{"a":1}', { provider: 'p', fetch });
+    expect(sent).toBe('{"a":1}');
+    await openStream('http://x/v1', {}, { a: 1 }, { provider: 'p', fetch });
+    expect(sent).toBe('{"a":1}');
+  });
+});
+
 describe('classifyStreamError', () => {
   test('maps mid-stream error types', () => {
     expect(classifyStreamError('anthropic', { type: 'overloaded_error', message: 'Overloaded' }).kind).toBe('overloaded');
     expect(classifyStreamError('openai', { code: 'rate_limit_exceeded', message: 'slow' }).kind).toBe('rate_limit');
     expect(classifyStreamError('openai', { code: 'server_error', message: 'oops' }).kind).toBe('server');
+  });
+
+  test('a permanent code under the generic Responses envelope is a 400, never retried', () => {
+    const e = classifyStreamError('openai', { type: 'error', code: 'unsupported_parameter', message: 'Unsupported parameter: x' });
+    expect(e.status).toBe(400);
+    expect(e.kind).toBe('bad_request');
+    expect(e.retryable).toBe(false);
+    for (const code of ['missing_required_parameter', 'invalid_type', 'unknown_parameter']) {
+      const v = classifyStreamError('openai', { type: 'error', code, message: 'bad request' });
+      expect([code, v.status, v.retryable]).toEqual([code, 400, false]);
+    }
+    expect(classifyStreamError('openai', { type: 'error', code: 'context_length_exceeded', message: 'too long' }).kind).toBe('context_length');
+    // a code nobody documents still falls back to a retryable 500
+    expect(classifyStreamError('openai', { type: 'error', code: 'mystery', message: 'huh' }).retryable).toBe(true);
   });
 
   test('plan and quota limits mid-stream are limits, not server errors', () => {

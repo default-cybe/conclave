@@ -42,11 +42,11 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context, appScope)
     val tokens = SecureTokenStore(context)
     val network = NetworkMonitor(context)
-    val hub = HubRepository(appScope, settings, tokens, network.online, network.changes, File(context.cacheDir, "packs"))
+    /** Each chat's unsent composer text and files, until sent, the chat is deleted, or sign out; a folder per sign in (the hub picks it). */
+    val drafts = DraftStore(File(context.filesDir, "drafts"))
+    val hub = HubRepository(appScope, settings, tokens, network.online, network.changes, File(context.cacheDir, "packs"), drafts)
     /** The app's own updates from the public releases (update/AppUpdater.kt). */
     val updates = AppUpdater(context, appScope, hub.visible) { settings.current().updateSkipped }
-    /** Each chat's unsent composer text and files, until sent, the chat is deleted, or sign out. */
-    val drafts = DraftStore(File(context.filesDir, "drafts"))
 
     init {
         // shortcut: a chat deleted while this phone was offline keeps its draft file, sign out clears it
@@ -92,8 +92,9 @@ class ConclaveApp : Application() {
     /** Forgets the hub: the background connection, the addresses and the encrypted token. */
     suspend fun signOut() {
         setLiveService(false)
-        container.hub.unpair()
+        // before unpair: only the account signing out loses its drafts
         withContext(Dispatchers.IO) { container.drafts.clearAll() }
+        container.hub.unpair()
     }
 
     /**

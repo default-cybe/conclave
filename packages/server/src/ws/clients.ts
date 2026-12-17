@@ -29,6 +29,8 @@ export interface ClientSocketData {
 /** Drop high-volume deltas for a socket once this much is queued, close it past the hard cap. */
 const SOFT_BUFFER = 4 * 1024 * 1024;
 const HARD_BUFFER = 32 * 1024 * 1024;
+/** A since replay stops here, well below Bun's 16 MiB backpressureLimit (past it send() drops the frame), leaving room for the resync. */
+const REPLAY_BUFFER = 8 * 1024 * 1024;
 
 function isLive(e: EngineEventEnvelope): e is Extract<EngineEventEnvelope, { type: 'message.delta' | 'tool.progress' }> {
   return e.type === 'message.delta' || e.type === 'tool.progress';
@@ -122,8 +124,20 @@ export class ClientHub {
           ws.send(JSON.stringify({ type: 'resync', seq: this.engine.bus.currentSeq }));
           return;
         }
-        // the replay is filtered the same way as the live stream
-        for (const e of events) this.replayTo(ws, e);
+        // the replay is filtered the same way as the live stream, and stops at a byte cap: past it the app reloads instead.
+        // A dropped frame (send() 0) would leave a silent gap, so the socket closes and reconnects with since
+        for (const e of events) {
+          const frame = this.frameFor(ws, e);
+          if (!frame) continue;
+          if (ws.getBufferedAmount() + Buffer.byteLength(frame) > REPLAY_BUFFER) {
+            if (ws.send(JSON.stringify({ type: 'resync', seq: this.engine.bus.currentSeq })) === 0) ws.close(1013, 'too slow');
+            return;
+          }
+          if (ws.send(frame) === 0) {
+            ws.close(1013, 'too slow');
+            return;
+          }
+        }
         return;
       }
       case 'map': {
@@ -195,12 +209,6 @@ export class ClientHub {
     if (!sharedEventSession(e)) return undefined;
     const shaped = sharedChatEventView(this.engine.repos.db, e, account);
     return shaped ? JSON.stringify(shaped) : undefined;
-  }
-
-  /** One replayed event, under the same rules as the live stream. */
-  private replayTo(ws: ServerWebSocket<ClientSocketData>, e: EngineEventEnvelope): void {
-    const frame = this.frameFor(ws, e);
-    if (frame) ws.send(frame);
   }
 
   broadcast(e: EngineEventEnvelope): void {

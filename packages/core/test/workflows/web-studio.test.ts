@@ -20,6 +20,7 @@ const done = (): Step => [{ text: 'done' }];
 const RUBRIC = ['First glance', 'Signature', 'Typography', 'Composition', 'Colour', 'Media', 'Motion', 'Mobile', 'Copy', 'Polish'];
 const scores = (list: number[]) => ({ scores: RUBRIC.map((area, i) => ({ area, score: list[i], why: area + ' reads ' + list[i], fix: 'set ' + area + ' to a value' })) });
 let captures = 0;
+let readTools: string[] | undefined;
 let pickOption = 'Option 1';
 let offAsk: () => void = () => {};
 
@@ -79,7 +80,7 @@ function project() {
 /** The scripted agents; judge and lens answers come from the arguments. */
 function script(opts: { judge: number[][]; roundA: Array<Record<string, unknown>>; roundB?: Array<Record<string, unknown>> }) {
   let judged = 0;
-  answers.push(['Write the design read', so({ read: 'Reading this as: a portfolio for hiring managers, with a calm precise language', dials: { variance: 6, motion: 5, density: 4 }, signature: 'an ASCII koi that follows the pointer', supports: ['mono type'] })]);
+  answers.push(['Write the design read', (body) => ((readTools ??= (body.tools ?? []).map((x) => x.name)), so({ read: 'Reading this as: a portfolio for hiring managers, with a calm precise language', dials: { variance: 6, motion: 5, density: 4 }, signature: 'an ASCII koi that follows the pointer', supports: ['mono type'] })(body))]);
   answers.push(['Find references for one lane', so({ sources: [{ url: 'https://ref.example/a', technique: 'a 12 column grid' }] })]);
   answers.push(['Write the spec for this site', so({ summary: 'One page, four sections.', modules: [{ name: 'koi', does: 'the ASCII koi', signature: true }, { name: 'work', does: 'the project list' }] })]);
   answers.push(['Build one prototype of the signature idea', so({ page: 'index.html', screenshots: ['/tmp/proto.png'] })]);
@@ -128,6 +129,8 @@ return await lib.ledger.write('.', [{ finding: 'Hero needs a gradient', severity
     type R = { passed: boolean; picked: { option: number }; url: string; stopServer: string; look: { passed: boolean; rounds: Array<{ avg: number; min: number; passed: boolean; weakest: Array<{ area: string }> }> }; checks: Array<{ command: string; ok: boolean; tail: string }>; validation: { roundA: Array<{ title: string }>; cleanA: boolean; roundB: Array<{ title: string }> | null }; ledgerRound: number };
     const r = run.result as R;
 
+    // the design read only reads: its own tool list, not the profile's, even with the folder set
+    expect(readTools!.sort()).toEqual(['Glob', 'Grep', 'LS', 'Read', 'Skill', 'StructuredOutput', 'WebFetch']);
     // the spec was approved before any prototype or module ran
     expect(t.approvals.slice(approvalsBefore).some((a) => a.includes('approve the plan') && a.includes('Modules:'))).toBe(true);
     const calls = svc.store.calls(run.id);

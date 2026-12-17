@@ -23,7 +23,7 @@ pub mod vad;
 pub mod wire;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -94,6 +94,24 @@ struct Draining {
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
 static DRAINING: Mutex<Option<Draining>> = Mutex::new(None);
+/// meeting-up threads still running: a stopped meeting sends its last segments and its end after RUN is cleared.
+static UPLOADING: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one meeting-up thread in UPLOADING until it is dropped (also when the thread panics or never starts).
+struct Uploading;
+
+impl Uploading {
+    fn new() -> Self {
+        UPLOADING.fetch_add(1, Ordering::SeqCst);
+        Uploading
+    }
+}
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        UPLOADING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 static OPEN_ID: Mutex<Option<String>> = Mutex::new(None);
 static STT: Mutex<Option<SttStatus>> = Mutex::new(None);
 /// Who transcribes ("assemblyai", "deepgram", "local") and why it fell back, if it did.
@@ -156,8 +174,10 @@ pub fn status() -> DesktopMeetingStatus {
     }
 }
 
+/// A meeting is being captured, also while paused, or a stopped one still sends its last
+/// segments and its end: an app update waits for it (UpdateHost::idle).
 pub fn is_live() -> bool {
-    RUN.lock().unwrap().is_some()
+    RUN.lock().unwrap().is_some() || UPLOADING.load(Ordering::SeqCst) > 0
 }
 
 // ---- the overlay window (7.2, 7.3) ----
@@ -469,8 +489,9 @@ pub fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     };
     let hub = Arc::new(upload::Hub::new(base, token, client_id, id.to_string(), run.t0));
     {
-        let (up, stop, hub, app) = (run.up.clone(), run.stop.clone(), hub.clone(), app.clone());
+        let (up, stop, hub, app, uploading) = (run.up.clone(), run.stop.clone(), hub.clone(), app.clone(), Uploading::new());
         spawn("meeting-up", move || {
+            let _uploading = uploading;
             // every other holder of `hub` is a speech to text thread (Pipeline): once they are gone, so are the last words
             upload::run(&hub, &up, &stop, upload::DRAIN, || Arc::strong_count(&hub) > 1);
             uploads_done(&app, &up);
@@ -1177,6 +1198,22 @@ mod tests {
         assert_eq!(wait_sent(&up, Duration::from_millis(100), || panic!("still running")), 1);
         let up = backlog(3);
         assert_eq!(wait_sent(&up, Duration::from_millis(100), || panic!("still running")), 3);
+    }
+
+    #[test]
+    fn a_captured_meeting_holds_app_updates_also_while_paused() {
+        use super::{is_live, Run, RUN};
+        use std::sync::{atomic::AtomicBool, Arc};
+        assert!(!is_live());
+        let paused = Arc::new(AtomicBool::new(true));
+        *RUN.lock().unwrap() = Some(Run { id: "m1".into(), stop: Default::default(), paused, mic: Default::default(), sys: Default::default(), stt: Default::default(), up: Default::default(), t0: 0 });
+        let uploading = super::Uploading::new();
+        assert!(is_live());
+        // stopped: RUN is cleared, but meeting-up still sends the last segments and the end
+        RUN.lock().unwrap().take();
+        assert!(is_live());
+        drop(uploading);
+        assert!(!is_live());
     }
 
     #[test]
