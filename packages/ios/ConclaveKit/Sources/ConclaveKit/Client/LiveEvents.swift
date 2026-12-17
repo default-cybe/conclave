@@ -50,6 +50,8 @@ public struct LiveRefused: Error, Sendable {
 public actor LiveSubscription {
     private var sessions: [String]?
     private var conn: (any LiveConnection)?
+    /// Bumps per attach: a socket that ends late detaches only itself, never a newer one.
+    private var generation = 0
 
     public init(_ sessions: [String]? = nil) { self.sessions = sessions }
 
@@ -59,9 +61,17 @@ public actor LiveSubscription {
         if let conn { try? await conn.send(Self.frame(s)) }
     }
 
-    func attach(_ c: (any LiveConnection)?) async {
+    @discardableResult func attach(_ c: any LiveConnection) async -> Int {
+        generation += 1
+        let mine = generation
         conn = c
-        if let c, sessions != nil { try? await c.send(Self.frame(sessions)) }
+        if sessions != nil { try? await c.send(Self.frame(sessions)) }
+        return mine
+    }
+
+    /// The socket of attach `generation` ended; a newer one stays attached.
+    func detach(_ generation: Int) {
+        if generation == self.generation { conn = nil }
     }
 
     static func frame(_ s: [String]?) -> String {
@@ -138,7 +148,7 @@ extension ConclaveClient {
     /// connect and in place of each ping: the hub keeps notifications quiet while the app is in use.
     /// `subscription`: the sessions whose live text it asks for.
     public func live(
-        startSeq: Int64 = 0, pingInterval: Duration = .seconds(25), presence: Bool = false,
+        startSeq: Int64? = nil, pingInterval: Duration = .seconds(25), presence: Bool = false,
         backoff: @escaping @Sendable (Int) -> Int64 = ConclaveClient.defaultBackoff,
         transport: any LiveTransport = URLSessionLiveTransport(), subscription: LiveSubscription? = nil
     ) -> AsyncStream<LiveEvent> {
@@ -149,7 +159,7 @@ extension ConclaveClient {
     }
 
     private func runLive(
-        _ startSeq: Int64, _ pingInterval: Duration, _ presence: Bool, _ backoff: @Sendable (Int) -> Int64,
+        _ startSeq: Int64?, _ pingInterval: Duration, _ presence: Bool, _ backoff: @Sendable (Int) -> Int64,
         _ transport: any LiveTransport, _ subscription: LiveSubscription?, _ out: AsyncStream<LiveEvent>.Continuation
     ) async {
         var lastSeq = startSeq
@@ -201,6 +211,7 @@ extension ConclaveClient {
             if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
 
             var refusal: LiveRefused?
+            var attached: Int?
             do {
                 let conn = try await transport.connect(req)
                 try await withTaskCancellationHandler {
@@ -209,10 +220,11 @@ extension ConclaveClient {
                     attempt = 0
                     refusals = 0
                     out.yield(.status(.open))
-                    if lastSeq > 0 { try await conn.send(#"{"type":"since","seq":\#(lastSeq)}"#) }
+                    // a known seq, 0 too, replays; nil (never connected) starts at the hub's seq
+                    if let lastSeq { try await conn.send(#"{"type":"since","seq":\#(lastSeq)}"#) }
                     let ping = presence ? Self.presenceFrame : #"{"type":"ping"}"#
                     if presence { try await conn.send(ping) }
-                    await subscription?.attach(conn)
+                    attached = await subscription?.attach(conn)
                     let pinger = Task {
                         while true {
                             guard (try? await Task.sleep(for: pingInterval)) != nil else { return }
@@ -231,7 +243,7 @@ extension ConclaveClient {
             } catch let e as LiveRefused {
                 refusal = e
             } catch {}
-            await subscription?.attach(nil)
+            if let attached { await subscription?.detach(attached) }
             if Task.isCancelled { break }
             out.yield(.status(.closed))
             let ms = refusal.map { refused($0.status, $0.message, $0.retryAfterSeconds) } ?? nextBackoff()
@@ -242,14 +254,14 @@ extension ConclaveClient {
 
     static let presenceFrame = #"{"type":"presence","active":true}"#
 
-    static func handle(_ frame: Frame, _ lastSeq: inout Int64, _ out: AsyncStream<LiveEvent>.Continuation) {
+    static func handle(_ frame: Frame, _ lastSeq: inout Int64?, _ out: AsyncStream<LiveEvent>.Continuation) {
         switch frame {
         case .hello(let seq):
             // the hub restarted and counts from 0 again: replay cannot cover the gap
-            if seq < lastSeq {
+            if let last = lastSeq, seq < last {
                 lastSeq = seq
                 out.yield(.resync(seq: seq))
-            } else if lastSeq == 0 {
+            } else if lastSeq == nil {
                 lastSeq = seq
             }
             out.yield(.hello(seq: seq))
@@ -257,7 +269,7 @@ extension ConclaveClient {
             lastSeq = seq
             out.yield(.resync(seq: seq))
         case .event(let env):
-            lastSeq = max(lastSeq, env.seq)
+            lastSeq = max(lastSeq ?? 0, env.seq)
             out.yield(.event(env))
         case .pong, .malformed:
             break

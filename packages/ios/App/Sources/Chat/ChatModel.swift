@@ -118,9 +118,13 @@ final class ChatModel {
         owed = ChatRefresh.owed(owed, r)
     }
 
+    /// Edits, retries and unqueues on their way: each may put words back in the box when it ends.
+    @ObservationIgnored var holds = 0
+
     /// Nothing unsent and nothing waiting to open: safe to let go and read again later.
     var clean: Bool {
         draft.isEmpty && files.isEmpty && outgoing == nil && transcript.sending.isEmpty && focus == nil && sheet == nil && !previewOpen
+            && holds == 0 && btws.isEmpty
     }
 
     func loadIfNeeded() async {
@@ -134,6 +138,7 @@ final class ChatModel {
 
     /// The newest page over everything. `asks`: the hub's approvals and questions, read once for every chat.
     func reload(asks: ([ApprovalRequest], [QuestionRequest])? = nil) async {
+        // cleared first: one owed while this reads stays owed
         owed = nil
         do {
             let page = try await client.messages(sessionId, limit: TranscriptReducer.page, trim: true)
@@ -142,6 +147,8 @@ final class ChatModel {
             await loadWaiting(asks: asks)
         } catch {
             self.error = error.localizedDescription
+            // still owed: the next open or reconnect reads it all again, not only the tail
+            owed = .reload
         }
         loaded = true
     }
@@ -187,7 +194,10 @@ final class ChatModel {
         owed = nil
         // nothing held yet: the newest page, never the whole chat
         guard let after = TranscriptReducer.reloadAfter(transcript) else { return await reload() }
-        guard let fetched = try? await client.messages(sessionId, afterSeq: after, trim: true) else { return }
+        guard let fetched = try? await client.messages(sessionId, afterSeq: after, trim: true) else {
+            owed = ChatRefresh.owed(owed, .catchUp)
+            return
+        }
         transcript = TranscriptReducer.merge(transcript, fetched)
     }
 

@@ -203,8 +203,10 @@ public enum Frame: Sendable, Hashable {
         case "message.updated": return .messageUpdated(try need(f.message))
         case "message.deleted": return .messageDeleted(sessionId: try need(f.sessionId), messageId: try need(f.messageId))
         case "message.delta":
+            // absent: the defaults; there but of the wrong shape: the body is refused, never block 0
             return .messageDelta(MessageDelta(sessionId: try need(f.sessionId), messageId: try need(f.messageId),
-                                              index: f.index?.value ?? 0, kind: f.kind?.value ?? .text, text: f.text ?? ""))
+                                              index: try f.index.map { try need($0.value) } ?? 0,
+                                              kind: try f.kind.map { try need($0.value) } ?? .text, text: f.text ?? ""))
         case "tool.started":
             return .toolStarted(sessionId: try need(f.sessionId), messageId: f.messageId ?? "", toolUseId: try need(f.toolUseId), name: f.name ?? "", input: f.input ?? [:])
         case "tool.progress": return .toolProgress(sessionId: try need(f.sessionId), toolUseId: try need(f.toolUseId), text: f.text ?? "")

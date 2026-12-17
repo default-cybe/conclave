@@ -31,6 +31,54 @@ struct LiveSyncTests {
         #expect(c.seq == 3)
     }
 
+    @Test func zeroIsAKnownSeqNotNeverConnected() {
+        var c = LiveCursor()
+        #expect(c.seq == nil)
+        // a hub with no events yet says hello 0: the next socket replays from 0
+        c.note(.hello(seq: 0))
+        #expect(c.seq == 0)
+        c.note(.hello(seq: 7))
+        #expect(c.seq == 0)
+    }
+
+    @Test func aStreamedReplyKeepsItsTextOverTheHubsEmptyRow() {
+        var t = TranscriptReducer.apply(Transcript(sessionId: "s1"), .messageDelta(MessageDelta(sessionId: "s1", messageId: "m1", text: "Half")))
+        // the tail read: the hub's row for a running reply has no content until it ends
+        t = TranscriptReducer.merge(t, [Message(id: "m1", sessionId: "s1", seq: 4, role: .assistant)])
+        #expect(t.messages.count == 1)
+        #expect(t.messages[0].content == [.text("Half")])
+        #expect(t.messages[0].seq == 4)
+        // deltas after the read go on from there
+        t = TranscriptReducer.apply(t, .messageDelta(MessageDelta(sessionId: "s1", messageId: "m1", text: " more")))
+        #expect(t.messages[0].content == [.text("Half more")])
+        // the ended row replaces it
+        t = TranscriptReducer.merge(t, [Message(id: "m1", sessionId: "s1", seq: 4, role: .assistant, content: [.text("Done")], stopReason: "end_turn")])
+        #expect(t.messages[0].content == [.text("Done")])
+    }
+
+    @Test func aBannerTapGoesToTheWindowStillInFrontOrWaitsForOne() {
+        var r = SceneRoutes<String>()
+        let a = UUID(), b = UUID()
+        // cold launch: no window yet, the tap waits
+        let cold = r.open("s1")
+        #expect(cold == nil)
+        #expect(r.pending == "s1")
+        let waited = r.add(a, "A")
+        #expect(waited == "s1")
+        #expect(r.pending == nil)
+        let none = r.add(b, "B")
+        #expect(none == nil)
+        let last = r.open("s2")
+        #expect(last == "B")
+        // B closed while A stayed in front: A takes taps, not the closed window
+        r.remove(b)
+        let stays = r.open("s3")
+        #expect(stays == "A")
+        r.remove(a)
+        let gone = r.open("s4")
+        #expect(gone == nil)
+    }
+
     @Test func aReloadCoversACatchUp() {
         #expect(ChatRefresh.owed(nil, .catchUp) == .catchUp)
         #expect(ChatRefresh.owed(.catchUp, .reload) == .reload)
@@ -100,5 +148,13 @@ struct LiveSyncTests {
         let d = try #require(envelope(#"{"type":"message.delta","seq":10,"ts":1,"sessionId":"s","messageId":"m","text":"a","run":"x","runId":5}"#))
         #expect(d.event == .messageDelta(MessageDelta(sessionId: "s", messageId: "m", text: "a")))
         #expect(d.runId == nil)
+        // a delta's index or kind of the wrong shape refuses the body instead of writing to block 0
+        let bad = try #require(envelope(#"{"type":"message.delta","seq":11,"ts":1,"sessionId":"s","messageId":"m","index":"2","text":"a"}"#))
+        #expect(bad.event == .other(type: "message.delta"))
+        #expect(bad.seq == 11)
+        let badKind = try #require(envelope(#"{"type":"message.delta","seq":12,"ts":1,"sessionId":"s","messageId":"m","kind":5,"text":"a"}"#))
+        #expect(badKind.event == .other(type: "message.delta"))
+        let ok = try #require(envelope(#"{"type":"message.delta","seq":13,"ts":1,"sessionId":"s","messageId":"m","index":2,"kind":"thinking","text":"a"}"#))
+        #expect(ok.event == .messageDelta(MessageDelta(sessionId: "s", messageId: "m", index: 2, kind: .thinking, text: "a")))
     }
 }

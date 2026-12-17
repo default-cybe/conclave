@@ -136,6 +136,32 @@ struct LiveTests {
         #expect(sent.all == [#"{"type":"subscribe","sessions":["s1"]}"#, #"{"type":"subscribe","sessions":null}"#])
     }
 
+    @Test func anOldSocketEndingLateLeavesTheNewOneAttached() async throws {
+        let old = Sent(), new = Sent()
+        let sub = LiveSubscription()
+        let a = await sub.attach(ScriptedTransport.Conn(frames: [], hold: true) { old.add($0) })
+        await sub.attach(ScriptedTransport.Conn(frames: [], hold: true) { new.add($0) })
+        // stop then start: the first socket's cleanup runs after the second attached
+        await sub.detach(a)
+        await sub.set(["s1"])
+        #expect(new.all == [#"{"type":"subscribe","sessions":["s1"]}"#])
+        #expect(old.all.isEmpty)
+    }
+
+    @Test func aHubAtSeqZeroStillReplaysAfterADrop() async throws {
+        // a hub with no events yet: what came while the socket was down is asked for from 0
+        let t = ScriptedTransport([.frames([#"{"type":"hello","seq":0}"#]), .frames([#"{"type":"hello","seq":2}"#, ev(1), ev(2)])])
+        let c = ConclaveClient(baseURL: "http://localhost:7777", token: "t")
+        let events = await collect(c.live(backoff: { _ in 1 }, transport: t)) { if case .event(let e) = $0 { e.seq == 2 } else { false } }
+        #expect(t.sentFrames[0].isEmpty)
+        #expect(t.sentFrames[1] == [#"{"type":"since","seq":0}"#])
+        #expect(seqs(events) == [1, 2])
+        // a cursor of 0 kept across the background replays from 0 too
+        let t2 = ScriptedTransport([.frames([#"{"type":"hello","seq":1}"#, ev(1)])])
+        _ = await collect(c.live(startSeq: 0, backoff: { _ in 1 }, transport: t2)) { if case .event = $0 { true } else { false } }
+        #expect(t2.sentFrames[0] == [#"{"type":"since","seq":0}"#])
+    }
+
     private final class Sent: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [String] = []

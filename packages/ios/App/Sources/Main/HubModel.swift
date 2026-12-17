@@ -30,6 +30,8 @@ final class HubModel {
     private(set) var runTicks: [String: Int] = [:]
     /// Bumps on a workflow.* event of a run not known yet: every open chat's runs read again.
     private(set) var unscopedRunTick = 0
+    /// Bumps on a resync: the hub could not replay what was missed, so every open subagent and run list reads again.
+    private(set) var syncTick = 0
     /// Bumps on device.updated and device.deleted: the Devices page reads again.
     private(set) var deviceTick = 0
     /// Bumps on every workflow.* event (run, phase, agent, log, progress): an open run reads again.
@@ -74,6 +76,9 @@ final class HubModel {
     @ObservationIgnored private var shown: [UUID: String] = [:]
     private let subscription = LiveSubscription()
     @ObservationIgnored private var scopes = WorkflowScopes()
+    /// loadAsks: bumped per call and per ask that arrives; a read that saw it change reads again.
+    @ObservationIgnored private var asksEpoch = 0
+    @ObservationIgnored private var asksReading = false
 
     /// Chat folders (Next look, owner only): read once /api/me opened Next, kept by chatfolders.updated.
     private(set) var folders: [ChatFolder] = []
@@ -268,11 +273,25 @@ final class HubModel {
     var split: [String] { Split.shown(me?.preferences.splitView, sessions) }
 
     func loadAsks() async {
-        // a read that failed keeps the last list: an empty Inbox would hide what still waits
-        if let a = try? await client.approvals() { approvals = a }
-        if let q = try? await client.questions() { questions = q }
-        if let a = try? await client.alerts() { alerts = a }
-        waiting = Set(approvals.map { Asks.home($0) } + questions.map { Asks.home($0) })
+        // one read at a time: a call or an ask while it reads makes it read again, so a late answer
+        // never hides a newer ask (an answer and its socket echo both ask for a read)
+        asksEpoch += 1
+        guard !asksReading else { return }
+        asksReading = true
+        defer { asksReading = false }
+        var read = -1
+        while read != asksEpoch {
+            read = asksEpoch
+            let a = try? await client.approvals()
+            let q = try? await client.questions()
+            let al = try? await client.alerts()
+            guard read == asksEpoch else { continue }
+            // a read that failed keeps the last list: an empty Inbox would hide what still waits
+            if let a { approvals = a }
+            if let q { questions = q }
+            if let al { alerts = al }
+            waiting = Set(approvals.map { Asks.home($0) } + questions.map { Asks.home($0) })
+        }
     }
 
     private func listen() async {
@@ -283,10 +302,14 @@ final class HubModel {
                 if s != connection { ClientLogs.log(s == .closed ? "warn" : "info", "socket.\(s)") }
                 connection = s
                 // a reconnect, or back from the background: what came while the socket was down
-                if s == .open, cursor.seq > 0 { await refresh(.catchUp) }
+                if s == .open, cursor.seq != nil { await refresh(.catchUp) }
             case .resync:
                 await load()
                 await refresh(.reload)
+                syncTick += 1
+            case .hello where cursor.seq == nil:
+                // the first socket: an ask that came between the launch's read and this hello is in no replay
+                await loadAsks()
             case .event(let env):
                 apply(env.event)
                 if env.type.hasPrefix("workflow.") {
@@ -324,10 +347,14 @@ final class HubModel {
         let now = Set(shown.values)
         guard now != before else { return }
         for gone in before.subtracting(now) { chats[gone]?.owe(.catchUp) }
-        // back on screen without opening again (its window came to the front): read what it missed
-        for back in now.subtracting(before) { if let c = chats[back], c.owed != nil { Task { await c.loadIfNeeded() } } }
+        // back on screen without opening again (its window came to the front): read what it missed,
+        // once its live text is asked for, so nothing streams between the read and the subscribe
+        let back = now.subtracting(before).compactMap { chats[$0] }.filter { $0.owed != nil }
         let ids = visibleIds
-        Task { await subscription.set(ids) }
+        Task {
+            await subscription.set(ids)
+            for c in back { await c.loadIfNeeded() }
+        }
     }
 
     /// Runs a chat listed: their workflow events reach only that chat.
@@ -348,9 +375,11 @@ final class HubModel {
         case .sessionDeleted(let id):
             sessions.removeAll { $0.id == id }
         case .approvalRequested(let a):
+            asksEpoch += 1
             waiting.insert(Asks.home(a))
             if !approvals.contains(where: { $0.id == a.id }) { approvals.append(a) }
         case .questionAsked(let q):
+            asksEpoch += 1
             waiting.insert(Asks.home(q))
             if !questions.contains(where: { $0.id == q.id }) { questions.append(q) }
         case .other(let type) where type == "memory.updated" || type == "memory.deleted":

@@ -3,18 +3,19 @@ import Foundation
 /// The last hub seq the app applied. It outlives a socket: back from the background, the next socket
 /// asks for what came after it ({"type":"since"}) instead of starting at the hub's seq now.
 public struct LiveCursor: Sendable, Hashable {
-    public private(set) var seq: Int64 = 0
+    /// Nil until the first hello: 0 is a real seq (a hub with no events yet), not "never connected".
+    public private(set) var seq: Int64?
 
-    public init(seq: Int64 = 0) { self.seq = seq }
+    public init(seq: Int64? = nil) { self.seq = seq }
 
     /// After `e` was handled.
     public mutating func note(_ e: LiveEvent) {
         switch e {
-        case .event(let env): seq = max(seq, env.seq)
+        case .event(let env): seq = max(seq ?? 0, env.seq)
         // everything was read again up to here (a restarted hub counts lower)
         case .resync(let s): seq = s
         // the first socket: the snapshot just read stands for what came before
-        case .hello(let s) where seq == 0: seq = s
+        case .hello(let s) where seq == nil: seq = s
         default: break
         }
     }
@@ -66,6 +67,36 @@ public struct WorkflowScopes: Sendable {
         guard let id = env.runId else { return nil }
         if let s = env.runSession { sessions[id] = s }
         return sessions[id]
+    }
+}
+
+/// Where a tapped banner goes (iPad has several windows): the window most recently in front that is
+/// still in front or inactive. A window that went to the background or closed takes none. A tap before
+/// any window is ready waits, and the next window to come to the front opens it.
+public struct SceneRoutes<Route> {
+    private var routes: [(id: UUID, route: Route)] = []
+    /// The chat a tap asked for while no window could open it.
+    public private(set) var pending: String?
+
+    public init() {}
+
+    public var current: Route? { routes.last?.route }
+
+    /// Window `id` is in front with `route`; the chat waiting for a window, to open now.
+    public mutating func add(_ id: UUID, _ route: Route) -> String? {
+        routes.removeAll { $0.id == id }
+        routes.append((id, route))
+        defer { pending = nil }
+        return pending
+    }
+
+    public mutating func remove(_ id: UUID) { routes.removeAll { $0.id == id } }
+
+    /// The route to open `chat` with; nil keeps it for the next window.
+    public mutating func open(_ chat: String) -> Route? {
+        if let r = current { return r }
+        pending = chat
+        return nil
     }
 }
 

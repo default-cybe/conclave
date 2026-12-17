@@ -266,7 +266,7 @@ struct TasksPane: View {
             }
             .padding(8).padding(.top, 6)
         }
-        .task(id: "\(sessionId)-\(hub.childTicks[sessionId] ?? 0)") {
+        .task(id: "\(sessionId)-\(hub.childTicks[sessionId] ?? 0)-\(hub.syncTick)") {
             children = (try? await hub.client.children(sessionId)) ?? children ?? []
             hubShells = (try? await hub.client.shells(sessionId)) ?? hubShells
         }

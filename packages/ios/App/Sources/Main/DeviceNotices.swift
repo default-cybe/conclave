@@ -12,11 +12,22 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     static let shared = DeviceNotices()
     static let key = "notify.device"
 
-    /// The chat a tapped banner asks to open; the window in front sets it (MainSplitView).
-    var onOpen: ((String) -> Void)?
-    /// Answers an approval from its banner's Allow or Deny (MainSplitView sets it with the hub's client);
-    /// whether the hub took it.
-    var resolve: ((String, ApprovalResponse) async -> Bool)?
+    /// Per window in front (MainSplitView): `open` opens the chat a tapped banner names; `resolve` answers
+    /// an approval from its banner's Allow or Deny with the hub's client, and says whether the hub took it.
+    struct Route {
+        let open: (String) -> Void
+        let resolve: (String, ApprovalResponse) async -> Bool
+    }
+
+    private var routes = SceneRoutes<Route>()
+
+    /// Window `id` came to the front; a banner tapped before any window was ready opens now.
+    func route(_ id: UUID, open: @escaping (String) -> Void, resolve: @escaping (String, ApprovalResponse) async -> Bool) {
+        if let waiting = routes.add(id, Route(open: open, resolve: resolve)) { open(waiting) }
+    }
+
+    /// Window `id` went to the background or closed: its taps go to another window.
+    func unroute(_ id: UUID) { routes.remove(id) }
 
     var enabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
 
@@ -49,7 +60,7 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
     /// False when no hub is open yet to answer it, or the hub did not take it: the chat opens instead,
     /// where the approval still waits.
     private func answer(_ id: String, _ r: ApprovalResponse) async -> Bool {
-        guard let resolve else { return false }
+        guard let resolve = routes.current?.resolve else { return false }
         return await resolve(id, r)
     }
 
@@ -99,6 +110,6 @@ final class DeviceNotices: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         guard let sid = info["session"] as? String else { return }
-        await MainActor.run { onOpen?(sid) }
+        await MainActor.run { routes.open(sid)?.open(sid) }
     }
 }

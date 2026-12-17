@@ -205,11 +205,11 @@ struct ChatView: View {
             await BrowserLiveLine.poll(chat.client, chat.sessionId, used: usedBrowser, into: $browser)
         }
         // subagents read again when one of this chat's starts, works or ends
-        .task(id: "\(chat.sessionId)|\(hub.childTicks[chat.sessionId] ?? 0)") {
+        .task(id: "\(chat.sessionId)|\(hub.childTicks[chat.sessionId] ?? 0)|\(hub.syncTick)") {
             if let c = try? await chat.client.children(chat.sessionId) { children = c }
         }
         // runs read again on events of this chat's runs, or of a run not known yet
-        .task(id: "\(chat.sessionId)|\(hub.runTicks[chat.sessionId] ?? 0)|\(hub.unscopedRunTick)") {
+        .task(id: "\(chat.sessionId)|\(hub.runTicks[chat.sessionId] ?? 0)|\(hub.unscopedRunTick)|\(hub.syncTick)") {
             if let r = try? await chat.client.workflowRuns(sessionId: chat.sessionId, limit: 20) { runs = r; hub.learn(r) }
         }
         .showsLive(hub, chat.sessionId)

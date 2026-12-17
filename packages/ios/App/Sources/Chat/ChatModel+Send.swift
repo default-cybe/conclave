@@ -162,6 +162,8 @@ extension ChatModel {
     /// Retry: the hub drops `user` and what came after it, and its words and files go again (Android retryFrom).
     func retry(_ user: Message, busy: Bool) async {
         if let why = SessionActions.retryRefusal(transcript.messages) { sendError = why; return }
+        holds += 1
+        defer { holds -= 1 }
         let text = user.content.visibleText
         // before the rewind: a file a trimmed page left out is read from the message the rewind drops
         let files = await attachments(of: user)
@@ -179,6 +181,9 @@ extension ChatModel {
 
     /// Edit: the hub drops `user` and what came after it, and its words and files come back to the composer (the web's Turn.tsx edit).
     func edit(_ user: Message, busy: Bool) async {
+        // kept in memory until the words are back in the box (HubModel.chat lets clean chats go)
+        holds += 1
+        defer { holds -= 1 }
         let text = user.content.visibleText
         let files = await attachments(of: user)
         guard await rewind(before: user, busy: busy) else { return }
@@ -224,6 +229,8 @@ extension ChatModel {
 
     /// Takes a waiting message off; [edit] puts its words back in the composer.
     func unqueue(_ item: QueuedMessage, edit: Bool) async {
+        holds += 1
+        defer { holds -= 1 }
         transcript = TranscriptReducer.removed(transcript, item.id)
         do {
             try await client.unqueue(sessionId, pendingId: item.id)

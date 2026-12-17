@@ -68,6 +68,9 @@ public enum TranscriptReducer {
         for m in fetched {
             if !m.sessionId.isEmpty && m.sessionId != t.sessionId { continue }
             if m.stopReason == nil && byId[m.id]?.stopReason != nil { continue }
+            var m = m
+            // the hub keeps a running reply's row empty until it ends: the text streamed here stays
+            if m.stopReason == nil, m.content.isEmpty, m.role == .assistant, let held = byId[m.id] { m.content = held.content }
             if byId.updateValue(m, forKey: m.id) == nil { order.append(m.id) }
         }
         var out = t
