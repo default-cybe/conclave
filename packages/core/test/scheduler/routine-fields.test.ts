@@ -180,4 +180,26 @@ describe('routine fields from ECOSYSTEM.md 2.3', () => {
     expect(seen.length).toBe(before);
     expect(seen[0]).toBe('Disk health: git log -1 --format=%h');
   });
+
+  test('precheck compares the full output, and a failed run is tried again', async () => {
+    let out = 'x'.repeat(2500) + 'a';
+    let fail = false;
+    const { routines } = mk({
+      run: async () => (fail ? { sessionId: 's', error: 'model down' } : { sessionId: 's', summary: 'ok' }),
+      precheck: async () => ({ output: out, exitCode: 0 }),
+    });
+    const r = routines.create({ ...base, precheck: 'list' });
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    // differs only past the 2000 characters kept on the run
+    out = 'x'.repeat(2500) + 'b';
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+    // new output, but the run fails: the same output runs again next time
+    out = 'new';
+    fail = true;
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('error');
+    fail = false;
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+  });
 });

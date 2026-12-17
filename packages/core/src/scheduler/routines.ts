@@ -1,5 +1,5 @@
 import { OWNER_ID, currentAccount, runAs } from '../people/context';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Repos } from '../storage/repos';
 import type { EventBus } from '../util/bus';
 import type { Routine, RoutineRun } from '../types';
@@ -35,7 +35,7 @@ export type RoutineRunner = (
 export type PrecheckRunner = (routine: Routine, command: string) => Promise<{ output: string; exitCode: number | null; timedOut?: boolean; skipReason?: string; context?: string }>;
 
 export interface RoutinesOptions {
-  repos: Pick<Repos, 'routines' | 'jobs'> & Partial<Pick<Repos, 'devices'>>;
+  repos: Pick<Repos, 'routines' | 'jobs' | 'kv'> & Partial<Pick<Repos, 'devices'>>;
   bus: EventBus;
   scheduler: Scheduler;
   run: RoutineRunner;
@@ -48,6 +48,15 @@ export interface RoutinesOptions {
 
 const NOTIFY = new Set<Routine['notify']>(['always', 'on_error', 'on_attention', 'never']);
 const PRECHECK_KEEP = 2000;
+
+/** kv key: hash of the full precheck output of the routine's last run that went ahead and finished ok. */
+function precheckKey(id: string): string {
+  return `routine.precheck.${id}`;
+}
+
+function hashText(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
 
 /**
  * The status contract (ECOSYSTEM.md 5.3 item 9): a reply whose first line is
@@ -326,6 +335,7 @@ export class Routines implements RoutineService {
     const r = this.repos.routines.get(id);
     this.scheduler.cancel(jobKey(id));
     this.repos.routines.delete(id);
+    this.repos.kv.delete(precheckKey(id));
     this.bus.emit({ type: 'routine.deleted', routineId: id, accountId: r?.accountId ?? OWNER_ID });
   }
 
@@ -444,27 +454,31 @@ export class Routines implements RoutineService {
 
   /**
    * Run the precheck. The run is skipped when it prints nothing, or the same
-   * text it printed before the last run that went ahead. A precheck that
-   * fails or times out does not skip the run; its error goes on the run.
+   * text it printed before the last run that went ahead and finished ok (the
+   * full text, by hash). A precheck that fails or times out does not skip
+   * the run; its error goes on the run.
    */
-  private async precheck(r: Routine): Promise<{ skip: boolean; output: string; reason?: string; context?: string }> {
+  private async precheck(r: Routine): Promise<{ skip: boolean; output: string; hash?: string; reason?: string; context?: string }> {
     let res: Awaited<ReturnType<PrecheckRunner>>;
+    const went = (full: string) => ({ output: full.slice(0, PRECHECK_KEEP), hash: hashText(full) });
     try {
       res = await this.precheckRunner!(r, r.precheck!);
     } catch (err) {
-      return { skip: false, output: `precheck failed: ${(err as Error)?.message ?? String(err)}`.slice(0, PRECHECK_KEEP) };
+      return { skip: false, ...went(`precheck failed: ${(err as Error)?.message ?? String(err)}`) };
     }
-    const output = (res.output ?? '').trim().slice(0, PRECHECK_KEEP);
+    const full = (res.output ?? '').trim();
+    const output = full.slice(0, PRECHECK_KEEP);
     if (res.skipReason) return { skip: true, output, reason: res.skipReason };
-    if (res.context && output) {
-      const last = this.repos.routines.runs(r.id, 50).find((x) => (x.status === 'ok' || x.status === 'error') && x.precheckOutput !== undefined);
-      return { skip: last?.precheckOutput === output, output, context: res.context };
+    const same = (hash: string) => this.repos.kv.get<string | undefined>(precheckKey(r.id), undefined) === hash;
+    if (res.context && full) {
+      const hash = hashText(full);
+      return { skip: same(hash), output, hash, context: res.context };
     }
-    if (res.timedOut) return { skip: false, output: `precheck timed out${output ? `: ${output}` : ''}`.slice(0, PRECHECK_KEEP) };
-    if (res.exitCode !== 0 && res.exitCode !== null) return { skip: false, output: `precheck exited ${res.exitCode}${output ? `: ${output}` : ''}`.slice(0, PRECHECK_KEEP) };
-    if (!output) return { skip: true, output };
-    const last = this.repos.routines.runs(r.id, 50).find((x) => (x.status === 'ok' || x.status === 'error') && x.precheckOutput !== undefined);
-    return { skip: last?.precheckOutput === output, output };
+    if (res.timedOut) return { skip: false, ...went(`precheck timed out${full ? `: ${full}` : ''}`) };
+    if (res.exitCode !== 0 && res.exitCode !== null) return { skip: false, ...went(`precheck exited ${res.exitCode}${full ? `: ${full}` : ''}`) };
+    if (!full) return { skip: true, output };
+    const hash = hashText(full);
+    return { skip: same(hash), output, hash };
   }
 
   async runNow(id: string, trigger: RoutineRun['trigger'] = 'manual', extra?: string, opts: RunNowOptions = {}): Promise<RoutineRun> {
@@ -491,6 +505,7 @@ export class Routines implements RoutineService {
     try {
       // the owner pressed Run now: skip the precheck and run the model
       let precheckOutput: string | undefined;
+      let precheckHash: string | undefined;
       let context: string | undefined;
       if (r.precheck && trigger !== 'manual' && this.precheckRunner) {
         const pre = await this.precheck(r);
@@ -501,6 +516,7 @@ export class Routines implements RoutineService {
           return done(skipped);
         }
         precheckOutput = pre.output;
+        precheckHash = pre.hash;
         context = pre.context;
       }
       // Run now skips a built-in precheck's test but still hands the run its data
@@ -508,7 +524,10 @@ export class Routines implements RoutineService {
         const res = await this.precheckRunner(r, r.precheck).catch(() => undefined);
         context = res?.context;
       }
-      return done(await this.execute(r, trigger, extra, precheckOutput, start, context));
+      const run = await this.execute(r, trigger, extra, precheckOutput, start, context);
+      // only a run that finished ok marks this output handled: a failed one is tried again next time
+      if (precheckHash && run.status === 'ok') this.repos.kv.set(precheckKey(id), precheckHash);
+      return done(run);
     } finally {
       this.inflight.delete(id);
     }
