@@ -59,6 +59,26 @@ describe('loadProjectInstructions', () => {
     expect(contents).not.toContain('user claude');
     expect(contents).not.toContain('user agents');
   });
+
+  test('each file is read once, and the same text under two names goes in once, whole', async () => {
+    const home = tempDir();
+    dirs.push(home);
+    const machine = new FakeMachine({ home });
+    const reads: string[] = [];
+    const readText = machine.readText.bind(machine);
+    machine.readText = (p: string) => (reads.push(p), readText(p));
+    const project = join(home, 'project');
+    const long = `use tabs\n${'x'.repeat(50_000)}`;
+    write(join(project, 'AGENTS.md'), long);
+    write(join(project, 'CLAUDE.md'), long);
+    write(join(project, '.claude', 'rules', 'style.md'), 'rule body');
+
+    const files = await loadProjectInstructions(machine, project, { ...DEFAULT_CONFIG });
+    expect(files.map((f) => f.path)).toEqual([join(project, 'AGENTS.md'), join(project, '.claude', 'rules', 'style.md')]);
+    expect(files[0].content).toBe(long);
+    expect(reads.filter((p) => p === join(project, 'AGENTS.md'))).toHaveLength(1);
+    expect(reads.filter((p) => p === join(project, '.claude', 'rules', 'style.md'))).toHaveLength(1);
+  });
 });
 
 describe('scoped instructions (item 11)', () => {

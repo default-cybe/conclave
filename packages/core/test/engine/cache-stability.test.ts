@@ -65,4 +65,37 @@ describe('cache-stable requests', () => {
       await t.close();
     }
   }, 30_000);
+
+  test('prompt caching off: no cache_control anywhere in the request', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'one' }], [{ text: 'two' }]], overrides: { context: { promptCaching: false } } as never });
+    try {
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      await t.run(s.id, 'first');
+      await t.run(s.id, 'second');
+      expect(t.requests).toHaveLength(2);
+      for (const r of t.requests) expect(r).not.toContain('cache_control');
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('the periodic todo reminder sends the full list once, then a one-line cue while it is unchanged', async () => {
+    const todo: Block = { tool: 'TodoWrite', input: { todos: [{ content: 'fix export', status: 'in_progress', activeForm: 'Fixing export' }] } };
+    // a different file each step, so the loop guard does not stop the turn
+    const inputs = Array.from({ length: 12 }, () => ({ file_path: '' }));
+    const t = await startTestEngine({ script: [[todo], ...inputs.map((input) => [{ tool: 'Read', input }]), [{ text: 'done' }]] });
+    try {
+      inputs.forEach((input, i) => {
+        input.file_path = join(t.cwd, `f${i}.txt`);
+        writeFileSync(input.file_path, `file ${i}\n`);
+      });
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      await t.run(s.id, 'go');
+      const last = t.requests.at(-1)!;
+      expect(last.match(/Current todo list:/g)).toHaveLength(1);
+      expect(last).toContain('The todo list has not changed since the last reminder.');
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
 });

@@ -360,6 +360,21 @@ describe('device names and the list', () => {
     expect(text).toContain('Offline now, so nothing runs there: MacBook Air.');
   });
 
+  test('a device coming online changes the device list at the end of the system prompt, never the Delegate description', async () => {
+    t = await startTestEngine({ script: [[{ text: 'one' }], [{ text: 'two' }]] });
+    const chat = await t.engine.createSession({ kind: 'chat' });
+    await t.run(chat.id, 'hi');
+    madx(t);
+    await t.run(chat.id, 'again');
+    const bodies = t.requests.map((r) => JSON.parse(r) as { tools: Array<{ name: string; description: string }>; system: Array<{ text: string }> });
+    const delegate = (i: number) => bodies[i].tools.find((x) => x.name === 'Delegate')!.description;
+    expect(delegate(1)).toBe(delegate(0));
+    expect(delegate(0)).not.toContain('Devices online now');
+    expect(bodies[0].system.at(-1)!.text).not.toContain('MadX Arch');
+    expect(bodies[1].system.at(-1)!.text).toStartWith('# Devices for Delegate');
+    expect(bodies[1].system.at(-1)!.text).toContain('- MadX Arch');
+  });
+
   test('the title is the description, else the first line of the brief, cut at 60', () => {
     expect(delegateTitle({ description: ' Find names ', prompt: 'x' })).toBe('Find names');
     expect(delegateTitle({ prompt: '\nList the names in ~/capstone.\nReturn a list.' })).toBe('List the names in ~/capstone.');

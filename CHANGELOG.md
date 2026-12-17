@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
+- Turning prompt caching off now really stops cache requests to Claude. A device coming online or going offline no longer changes the tool list sent to the model, so the cached tools and most of the system prompt are kept. Workflow steps and instruction files linked under two names are no longer sent twice, and the periodic todo reminder no longer repeats an unchanged list in full.
 
 ## [0.4.146] - 2026-12-17
 

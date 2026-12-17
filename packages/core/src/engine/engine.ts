@@ -127,7 +127,7 @@ import { toolSearchFor } from '../tools/tool-search';
 import { TASK_TOOLS } from '../tools/background-tasks';
 import { shellRegistry, type ShellInfo } from '../tools/shells';
 import { BackgroundTasks } from './background';
-import { delegateRefusal, moveToMainList } from './delegate';
+import { delegateCatalog, delegateRefusal, moveToMainList } from './delegate';
 import { delegateMark, isDelegated, movedToMain } from '../session/delegated';
 import { continuedPatch, inImported } from '../session/imported';
 import { FILE_WRITE_TOOLS } from './subagent';
@@ -2794,6 +2794,7 @@ export class Engine implements EngineApi {
       subagents: this.subagents(session),
       date: new Date().toISOString().slice(0, 10),
       ...(conclave ? { conclave } : {}),
+      ...(toolNames.includes('Delegate') ? { delegateDevices: delegateCatalog(this, session) } : {}),
       // Same model for all work (session/model-pin.ts): one line in the prompt
       ...(pin ? { modelPin: pin } : {}),
       // a session on the hub without a project folder saves the owner's files here (files/share.ts)

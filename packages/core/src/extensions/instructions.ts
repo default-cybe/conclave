@@ -22,11 +22,12 @@ export async function loadProjectInstructions(machine: Machine, cwd: string, con
   const seen = new Set<string>();
   const home = await machineHome(machine);
 
-  const add = async (path: string): Promise<void> => {
+  /** known: the text the caller already read, so the file is not read twice. */
+  const add = async (path: string, known?: string): Promise<void> => {
     if (seen.has(path)) return;
     seen.add(path);
-    const content = await readIfFile(machine, path);
-    if (content === undefined) return;
+    const content = known ?? (await readIfFile(machine, path));
+    if (content === undefined || isDuplicate(out, content)) return;
     out.push({ path, content });
     await resolveImports(machine, path, content, seen, out, 1);
   };
@@ -34,18 +35,20 @@ export async function loadProjectInstructions(machine: Machine, cwd: string, con
   /** Codex rule: in each folder take the first of AGENTS.override.md and AGENTS.md. */
   const addFirst = async (...paths: string[]): Promise<void> => {
     for (const p of paths) {
-      if (await readIfFile(machine, p) !== undefined) return add(p);
+      const content = await readIfFile(machine, p);
+      if (content !== undefined) return add(p, content);
     }
   };
 
   /** Claude Code `.claude/rules/**\/*.md`. Rules with `paths:` load when a matching file is touched (loadScopedInstructions), so they are skipped here. */
   const addRules = async (dir: string): Promise<void> => {
     for (const file of await listMarkdown(machine, dir)) {
+      if (seen.has(file)) continue;
       const content = await readIfFile(machine, file);
-      if (content === undefined || seen.has(file)) continue;
+      if (content === undefined) continue;
       const { data } = parseFrontmatter<Record<string, unknown>>(content);
       if (data.paths !== undefined && data.paths !== null && data.paths !== '') continue;
-      await add(file);
+      await add(file, content);
     }
   };
 
@@ -203,6 +206,12 @@ function dirsRootToCwd(cwd: string, home?: string): string[] {
   return chain.reverse();
 }
 
+/** The same text under another name (CLAUDE.md linked to AGENTS.md) is already in: sent once, whole. */
+function isDuplicate(out: InstructionFile[], content: string): boolean {
+  const text = content.trim();
+  return out.some((f) => f.content.trim() === text);
+}
+
 async function resolveImports(
   machine: Machine,
   fromPath: string,
@@ -224,7 +233,7 @@ async function resolveImports(
     if (seen.has(path)) continue;
     seen.add(path);
     const imported = await readIfFile(machine, path);
-    if (imported === undefined) continue;
+    if (imported === undefined || isDuplicate(out, imported)) continue;
     out.push({ path, content: imported });
     await resolveImports(machine, path, imported, seen, out, depth + 1);
   }

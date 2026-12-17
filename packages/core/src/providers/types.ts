@@ -115,6 +115,8 @@ export interface ChatRequest {
   session?: string;
   /** Prompt cache lifetime hint. */
   cacheTtl?: '5m' | '1h';
+  /** false: context.promptCaching is off, so no explicit cache markers go on the wire. Absent means on. */
+  promptCache?: boolean;
   /** Stop generating at any of these strings (not sent by the Responses API). */
   stopSequences?: string[];
   /** Access programs for a ChatGPT plan model (providers/access-programs.ts), sent as access_programs on the Responses wire. */

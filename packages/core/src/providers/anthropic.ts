@@ -474,7 +474,9 @@ export class AnthropicProvider extends BaseProvider {
     // a 1h entry may not follow a 5m one. The ttl is sent explicitly to Claude models only (a gateway may
     // otherwise pick 1h for us); other models on this wire format get the plain marker.
     const ttl = req.cacheTtl && claude ? req.cacheTtl : undefined;
-    for (const b of breakpoints.slice(Math.max(0, breakpoints.length - MAX_CACHE_BREAKPOINTS))) {
+    // caching off: no marker anywhere (tools, system or messages)
+    const kept = req.promptCache === false ? [] : breakpoints.slice(Math.max(0, breakpoints.length - MAX_CACHE_BREAKPOINTS));
+    for (const b of kept) {
       b.cache_control = ttl ? { type: 'ephemeral', ttl } : { type: 'ephemeral' };
     }
 
