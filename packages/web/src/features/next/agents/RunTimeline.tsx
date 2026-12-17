@@ -10,6 +10,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkflowCall, WorkflowRunDetail } from '@conclave/core/client';
 import { AgentGlyph, glyphState } from '@/components/motion';
+import { api } from '@/lib/api';
+import { attempt } from '@/store/store';
 import { compact, durationShort, hhmm, usd } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { agentDoing } from '@/lib/toolLine';
@@ -73,6 +75,7 @@ export function RunTimeline({ detail, progress, selected, onOpen, look, onLook }
             </button>
           ))}
         </div>
+        {!live && counts.failed > 0 && <RetryFailed runId={run.id} seqs={calls.filter((c) => c.state === 'failed').map((c) => c.seq)} />}
         <input type="search" className="nx-tl-search ml-auto phone:ml-0" placeholder="Find a worker" aria-label="Find a worker" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="nx-tl-head" aria-hidden>
@@ -122,6 +125,25 @@ export function RunTimeline({ detail, progress, selected, onOpen, look, onLook }
       })}
       {shown === 0 && <p className="nx-tl-empty">{calls.length ? 'No worker matches.' : 'No agents yet.'}</p>}
     </section>
+  );
+}
+
+/** "Retry failed (2)": runs only the failed calls again; the others replay from the journal (POST /api/workflows/runs/:id/rerun { seqs }). */
+function RetryFailed({ runId, seqs }: { runId: string; seqs: number[] }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="nx-tl-tab nx-press"
+      disabled={busy}
+      title="Run only the failed steps again; finished steps are reused"
+      onClick={() => {
+        setBusy(true);
+        void attempt(() => api().rerunWorkflow(runId, { seqs }), seqs.length === 1 ? 'Running the failed step again.' : `Running ${seqs.length} failed steps again.`).finally(() => setBusy(false));
+      }}
+    >
+      Retry failed <span className="num text-fault">{seqs.length}</span>
+    </button>
   );
 }
 

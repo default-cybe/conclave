@@ -42,7 +42,7 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context, appScope)
     val tokens = SecureTokenStore(context)
     val network = NetworkMonitor(context)
-    val hub = HubRepository(appScope, settings, tokens, network.online, network.changes)
+    val hub = HubRepository(appScope, settings, tokens, network.online, network.changes, File(context.cacheDir, "packs"))
     /** The app's own updates from the public releases (update/AppUpdater.kt). */
     val updates = AppUpdater(context, appScope, hub.visible) { settings.current().updateSkipped }
     /** Each chat's unsent composer text and files, until sent, the chat is deleted, or sign out. */

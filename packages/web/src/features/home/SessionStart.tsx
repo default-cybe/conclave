@@ -336,9 +336,8 @@ export function useSessionTarget(kind: SessionKind = 'code'): ComposerTarget {
   );
 
   const permission = <PermissionPicker look="text" value={permissionMode} onChange={(m) => update({ ...picks, permissionMode: m })} className="h-[24px] text-[12px]" />;
-  const left = (
+  const place = (
     <>
-      {permission}
       {code &&
         (repo || wantRepo ? (
           <>
@@ -351,6 +350,12 @@ export function useSessionTarget(kind: SessionKind = 'code'): ComposerTarget {
         ))}
     </>
   );
+  const left = (
+    <>
+      {permission}
+      {place}
+    </>
+  );
 
   const field = {
     device: <DeviceFolderPicker look="field" device={setup.device} cwd={setup.cwd} onDevice={pickDevice} onCwd={repo ? undefined : pickCwd} showCwd={!repo} />,
@@ -361,6 +366,7 @@ export function useSessionTarget(kind: SessionKind = 'code'): ComposerTarget {
 
   return {
     left,
+    place,
     model: setup.model,
     // Code may run on Claude Code or Codex when the owner turned them on as engines (Settings, Providers)
     harnesses: code,

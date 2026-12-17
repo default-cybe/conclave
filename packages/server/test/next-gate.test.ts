@@ -40,6 +40,11 @@ test('the owner with ui.next reads and saves Next prefs; a member sees none of i
   expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { extra: 1 } } })).status).toBe(400);
   me = await (await hub.api('/api/me')).json();
   expect(me.preferences.next).toMatchObject({ look: 'next', theme: 'lichen', adaptive: true });
+  // a pin saves only pinnedModels: the Next look stays
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { pinnedModels: ['anthropic/claude-opus-5-5'] } })).status).toBe(200);
+  me = await (await hub.api('/api/me')).json();
+  expect(me.next).toBe(true);
+  expect(me.preferences.next).toMatchObject({ look: 'next', theme: 'lichen' });
 
   const bob = await memberToken(hub);
   const bobMe = await (await hub.api('/api/me', { token: bob })).json();
@@ -49,6 +54,10 @@ test('the owner with ui.next reads and saves Next prefs; a member sees none of i
   expect(JSON.stringify(cfg)).not.toContain('"next"');
   expect((await hub.api('/api/me', { method: 'PATCH', token: bob, json: { next: { look: 'next' } } })).status).toBe(400);
   expect((await hub.api('/api/chat-folders', { token: bob })).status).toBe(404);
+  for (const p of ['/api/next/themes', '/api/next/themes/schema', '/api/next/themes/magenta', '/api/next/themes/magenta/files/theme.json']) expect((await hub.api(p, { token: bob })).status).toBe(404);
+  expect((await hub.api('/api/next/themes/kai', { method: 'PUT', token: bob, json: { theme: { schema: 1, id: 'kai', name: 'K' } } })).status).toBe(404);
+  for (const [m, p] of [['PATCH', '/api/next/themes/kai'], ['DELETE', '/api/next/themes/kai'], ['POST', '/api/next/themes/import'], ['POST', '/api/next/themes/validate'], ['GET', '/api/next/themes/reference'], ['GET', '/api/next/themes/magenta/export']])
+    expect((await hub.api(p, { method: m, token: bob, json: m === 'GET' || m === 'DELETE' ? undefined : { theme: { schema: 1, id: 'kai', name: 'K' } } })).status).toBe(404);
 });
 
 test('a ui-next file in the hub home opens Next to the owner only', async () => {

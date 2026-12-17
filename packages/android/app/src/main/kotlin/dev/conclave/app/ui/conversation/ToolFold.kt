@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -475,7 +476,32 @@ private fun StepRow(s: ToolStep, use: ToolUseBlock, onClick: () -> Unit) {
     }
     // a command that runs: its last 8 lines, live
     val out = work.output[use.id]
+    // the Next look: an explicit n / m in the output becomes a progress row above the tail (#571, web ProgressRow)
+    if (s.running && use.name == "Bash" && !out.isNullOrBlank() && dev.conclave.app.ui.theme.LocalNext.current != null) ProgressLine(out, use.input.string("command"))
     if (s.running && use.name == "Bash" && !out.isNullOrBlank()) CodeBox(ToolLines.tail(out, 8), maxLines = 8, modifier = Modifier.padding(bottom = 8.dp))
+    }
+}
+
+/** "Downloading  318 MB / 640 MB  49%" with a 2dp bar along the bottom; nothing unless the output states a total. */
+@Composable
+private fun ProgressLine(output: String, command: String?) {
+    val p = remember(output) { dev.conclave.client.logic.Progress.parse(output) } ?: return
+    val c = Conclave.colors
+    val pct = dev.conclave.client.logic.Progress.percent(p)
+    val amount = dev.conclave.client.logic.Progress.amount(p)
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.padding(bottom = 8.dp).fillMaxWidth().heightIn(min = 44.dp).clip(shape).border(1.dp, c.rule, shape).background(c.bgRaise)
+            .semantics { contentDescription = "${dev.conclave.client.logic.Progress.verb(command)}, $amount, $pct percent" },
+    ) {
+        Row(Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(dev.conclave.client.logic.Progress.verb(command), style = ConclaveType.meta, color = c.signal, maxLines = 1)
+            Spacer(Modifier.width(12.dp))
+            Text(amount, style = ConclaveType.metaNum, color = c.fg, maxLines = 1, modifier = Modifier.weight(1f))
+            Text("$pct%", style = ConclaveType.metaNum, color = c.fg3, maxLines = 1)
+        }
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(c.rule))
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(pct / 100f).height(2.dp).background(c.signal))
     }
 }
 
