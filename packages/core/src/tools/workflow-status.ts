@@ -55,7 +55,7 @@ export function statusText(v: WorkflowStatusView): string {
 
   const c = v.counts;
   const states = (['running', 'queued', 'parked', 'done', 'cached', 'failed', 'skipped'] as const).filter((k) => c[k] > 0).map((k) => `${c[k]} ${k}`);
-  const budget = v.budget ? ` Budget: ${[v.budget.tokens ? `${v.budget.tokens} output tokens` : '', v.budget.costUsd ? `$${v.budget.costUsd}` : ''].filter(Boolean).join(', ')}.` : '';
+  const budget = v.budget ? ` Budget: ${[v.budget.tokens ? `${v.budget.tokens} output tokens` : '', v.budget.inputTokens ? `${v.budget.inputTokens} input tokens` : '', v.budget.calls ? `${v.budget.calls} agent calls` : '', v.budget.costUsd ? `$${v.budget.costUsd}` : ''].filter(Boolean).join(', ')}.` : '';
   lines.push(`Agents: ${c.agents}${states.length ? ` (${states.join(', ')})` : ''}. Tokens: ${v.tokens.input} in, ${v.tokens.output} out; $${v.costUsd.toFixed(2)}.${budget}`);
 
   if (v.phases.length) {
