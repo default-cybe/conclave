@@ -124,8 +124,13 @@ test('a run probes only new ids, classifies them, researches the gap, and notifi
     expect(engine.repos.kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null)!.accounts['b.json']).toEqual(['gpt-6.3']);
     const notes = engine.calls.filter((c) => c.method === 'notifyEvent').map((c) => (c.args[1] as { title: string }).title);
     expect(notes).toContain('New model ready: gpt-6.6');
-    // settled ids are not probed again
+    // settled ids are not probed again; the timer leaves the unchanged gap on the same account and version alone
     probed.length = 0;
+    await m.discover(false);
+    expect(probed).toEqual([]);
+    expect((await m.discover(false)).findings.find((f) => f.id === 'gpt-6.4')).toMatchObject({ probe: 'catalog_gap', probedOn: 'a.json@8.1.23' });
+    // a new CLIProxyAPI: the gap is probed again
+    (m as any).version = '8.1.24';
     await m.discover(false);
     expect(probed).toEqual(['a.json gpt-6.4']);
     // the gap is told once, not again on the next run (health watch)
@@ -176,6 +181,24 @@ test('an empty model list counts as a failed read, not every model gone', async 
     const d = await m.discover(true);
     expect(d.gone).toEqual([]);
     expect(engine.repos.kv.get<ModelSnapshot | null>(KV_SNAPSHOT, null)!.accounts['a.json']).toEqual(['gpt-6.3', 'gpt-6.4']);
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test('the next run probes the ids the last one had no room for first', async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `m${String(i + 1).padStart(2, '0')}`);
+  const lists: Record<string, string[] | Error> = { 'a.json': ['seed'] };
+  const { engine, m, probed } = setup(lists, Object.fromEntries(ids.map((id) => [id, { status: 500, text: '' }])));
+  try {
+    await m.discover(true);
+    lists['a.json'] = ['seed', ...ids];
+    await m.discover(false);
+    expect(probed).toEqual(ids.slice(0, 10).map((id) => `a.json ${id}`));
+    probed.length = 0;
+    await m.discover(false);
+    expect(probed.slice(0, 2)).toEqual(['a.json m11', 'a.json m12']);
   } finally {
     await m.close();
     engine.cleanup();

@@ -401,6 +401,22 @@ describe('accounts on the hub', () => {
     write(file, rest);
   });
 
+  test('a failed read of the saved reset list drops the old ids: none is offered or used from an old list', async () => {
+    const id = 'codex-me@example.test';
+    const file = 'codex-me@example.test.json';
+    const credits = async () => (await status()).accounts.find((a) => a.id === id)?.resets;
+    write(file, { ...read(file), reset_credits: ['c1', 'c2'] });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    await until(async () => (await credits())?.credits?.length === 2, 8000, 'the list of two');
+    write(file, { ...read(file), reset_list_status: 500 });
+    await api('/api/accounts/refresh', { method: 'POST' });
+    // the count still comes from the usage read; the ids from the last list do not stay
+    const r = await until(async () => ((r) => (r && !r.credits ? r : undefined))(await credits()), 8000, 'the old ids gone');
+    expect(r.available).toBe(2);
+    const { reset_credits: _c, reset_list_status: _s, ...rest } = read(file);
+    write(file, rest);
+  });
+
   test('auto: the owner switch off spends nothing; on, a plan full for 3 days spends one by itself, with an audit line', async () => {
     const id = 'codex-me@example.test';
     const file = 'codex-me@example.test.json';

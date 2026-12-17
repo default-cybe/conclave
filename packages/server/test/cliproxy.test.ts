@@ -1597,7 +1597,7 @@ describe("a member's own plans", () => {
   beforeAll(async () => {
     const pins = [await publish(rel, { version: '8.0.31' })];
     // the owner's own CLIProxyAPI stays off: a member's runs anyway
-    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000 } });
+    hub = startHub({ cliproxy: { spawn: fake.spawn, pins, releaseBase: rel.url, platform: 'linux', arch: 'x64', backoffMs: [50, 100, 200], readyTimeoutMs: 15_000, drainMs: 10_000 } });
     hub.engine.bus.on((e) => {
       if (e.type === 'subscriptions.updated' || e.type === 'accounts.updated') events.push({ type: e.type, accountId: e.accountId });
     });
@@ -1672,6 +1672,21 @@ describe("a member's own plans", () => {
     expect(people.body.find((p: { id: string }) => p.id === alice.id).ownPlans).toBe(1);
     // her events go to her only
     expect(events.filter((e) => e.accountId === alice.id).length).toBeGreaterThan(0);
+  }, 30_000);
+
+  test('a restart on the owner\'s new program waits for her answer still streaming', async () => {
+    const base = hub.engine.access.plans!.entry(alice.id)!.config.baseUrl!;
+    const key = hub.engine.accountSecrets.hubValue(alice.id, 'cliproxy.clientKey');
+    const open = await httpRequest(`${base}/models`, { headers: { authorization: `Bearer ${key}` } }, { provider: 'cliproxy' });
+    const runs = () => fake.starts.filter((s) => s.cmd.includes('-config')).length;
+    const n = runs();
+    const restart = hub.running.conclave.ctx.cliproxy.restartMembers!();
+    await Bun.sleep(500);
+    expect(runs()).toBe(n);
+    await open.text();
+    await restart;
+    expect(runs()).toBe(n + 1);
+    await until(async () => (await mine()).state === 'on', 20_000, 'her CLIProxyAPI on again');
   }, 30_000);
 
   test('signing out her last plan while she signs in to another keeps hers running', async () => {

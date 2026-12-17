@@ -7,6 +7,8 @@ import { describe, expect, test } from 'bun:test';
 import type { AccountDto } from '@conclave/core/client/accounts.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { autoInputs, AUTO_MIN_BLOCK_MS, AUTO_STALE_MS, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type AutoInput } from '@conclave/core/accounts/resets.ts';
+import { annotateWindow } from '@conclave/core/accounts/windows.ts';
+import { mapWhamUsage } from '@conclave/core/usage/readers/codex-usage.ts';
 import { Management, USAGE_CALLS, assertAllowedCall, resetConsumeBody } from '../src/cliproxy/management';
 
 const UUID = '0b8f1c1e-6d2a-4f7b-9a43-2c5e8d1f0a77';
@@ -60,12 +62,27 @@ describe('the redeem id', () => {
 
   test('pending clears only on a fresh read with no full window', () => {
     const p = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true };
-    expect(pendingSettled(p, [{ usedPercent: 0, observedAt: 2_000 }, { usedPercent: 10, observedAt: 2_000 }])).toBe(true);
+    expect(pendingSettled(p, [{ name: '5h', usedPercent: 0, observedAt: 2_000 }, { name: '7d', usedPercent: 10, observedAt: 2_000 }])).toBe(true);
     // not full when sent: a read under 100% proves nothing
-    expect(pendingSettled({ ...p, wasFull: undefined }, [{ usedPercent: 0, observedAt: 2_000 }])).toBe(false);
-    expect(pendingSettled(p, [{ usedPercent: 100, observedAt: 2_000 }])).toBe(false);
-    expect(pendingSettled(p, [{ usedPercent: 0, observedAt: 900 }])).toBe(false);
+    expect(pendingSettled({ ...p, wasFull: undefined }, [{ name: '5h', usedPercent: 0, observedAt: 2_000 }])).toBe(false);
+    expect(pendingSettled(p, [{ name: '5h', usedPercent: 100, observedAt: 2_000 }])).toBe(false);
+    expect(pendingSettled(p, [{ name: '5h', usedPercent: 0, observedAt: 900 }])).toBe(false);
     expect(pendingSettled(p, [])).toBe(false);
+  });
+
+  test('an incomplete read keeps the pending attempt: credits only, no number, or a full window missing', () => {
+    const p = { id: UUID, creditId: 'c1', at: 1_000, wasFull: true };
+    const fresh = (json: Record<string, unknown>) => mapWhamUsage(json, 2_000).windows.map((w) => annotateWindow(w, { source: 'oauth', observedAt: 2_000 }));
+    // wham/usage answered with the credits only
+    expect(pendingSettled(p, fresh({ credits: { unlimited: true } }))).toBe(false);
+    // a window with a reset time and no number
+    expect(pendingSettled(p, fresh({ rate_limit: { primary_window: { reset_after_seconds: 60 } } }))).toBe(false);
+    // only code review is clear: it limits no model
+    expect(pendingSettled(p, fresh({ code_review_rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 } } }))).toBe(false);
+    // the weekly window was the full one; a read with only the 5h window proves nothing
+    const week = { ...p, full: ['7d'] };
+    expect(pendingSettled(week, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 } } }))).toBe(false);
+    expect(pendingSettled(week, fresh({ rate_limit: { primary_window: { used_percent: 0, limit_window_seconds: 18_000 }, secondary_window: { used_percent: 3, limit_window_seconds: 604_800 } } }))).toBe(true);
   });
 });
 
@@ -125,6 +142,17 @@ describe('review fixes', () => {
 
   test('a plan with a pending attempt is never picked by auto', () => {
     expect(autoPick(autoInputs([acct()], ['a.json'], { 'a.json': { id: UUID, creditId: 'c1', at: now } }), now).pick).toBeUndefined();
+  });
+
+  test('a full code review window never makes a block: a 5h window free in 5 minutes spends nothing', () => {
+    const fiveH = fullWeek({ name: '5h', kind: 'session', resetsAt: now + 5 * 60_000 });
+    const review = fullWeek({ name: '5h code review', kind: 'session', resetsAt: now + 24 * 3600_000 });
+    const credits = { name: 'codex credits', remaining: 0, source: 'oauth' as const, observedAt: now - 60_000 };
+    const r = autoPick(autoInputs([acct({ windows: [fiveH, review, credits] })], ['a.json'], {}), now);
+    expect(r.pick).toBeUndefined();
+    expect(r.why).toBe('a frees up within 2 hours');
+    // review alone full: the plan is not blocked by a usage window
+    expect(autoPick(autoInputs([acct({ windows: [review] })], ['a.json'], {}), now).pick).toBeUndefined();
   });
 
   test('after an auto use, none again within 15 minutes even with a newer read', () => {
