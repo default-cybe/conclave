@@ -403,7 +403,7 @@ val SourceSans3 = FontFamily(
  * figure (r8 DESIGN.md 2.2), everything else at Classic's size.
  */
 @Immutable
-class TypeSet(family: FontFamily = MonaSans, next: Boolean = false, steps: Map<String, TypeStep> = emptyMap()) {
+class TypeSet(private val family: FontFamily = MonaSans, private val next: Boolean = false, private val steps: Map<String, TypeStep> = emptyMap()) {
     private fun style(size: Float, lineHeight: Float, weight: FontWeight, tracking: TextUnit = 0.em, numbers: Boolean = false) =
         TextStyle(
             fontFamily = family,

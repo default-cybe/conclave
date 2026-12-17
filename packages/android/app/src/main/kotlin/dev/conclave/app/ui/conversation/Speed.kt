@@ -97,8 +97,8 @@ fun TurnSpeedText(messages: List<Message>, tint: Color) {
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Text(speed.detail, style = ConclaveType.meta, color = Conclave.colors.fg2, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-            // the chat's average (web features/next/chat/Speed.tsx): all its replies' output tokens over their generation time
-            val all = LocalChatMessages.current
+            // the chat's average under the Next look (web features/next/chat/Speed.tsx): all its replies' output tokens over their generation time
+            val all = if (dev.conclave.app.ui.theme.LocalNext.current != null) LocalChatMessages.current else emptyList()
             val chat = remember(all) { Speed.turn(all) }?.let { Speed.rateWords(it.rate) }.orEmpty()
             if (chat.isNotEmpty()) Text("This chat: $chat on average", style = ConclaveType.metaNum, color = Conclave.colors.fg2, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         }
