@@ -76,7 +76,7 @@ describe('step budget', () => {
   test('a provider that rejects the tool choice gets one retry without tools', async () => {
     const t = await startTestEngine({
       script: [[read]],
-      route: (body) => (body.tool_choice ? 400 : undefined),
+      route: (body) => (body.tool_choice ? { status: 400, error: 'tool_choice none is not supported' } : undefined),
       chore: (_body, text) => (text.includes('You reached the step limit') ? [{ text: 'Wrap-up without tools.' }] : undefined),
       overrides: { limits: { maxSteps: 2, maxRetries: 0 } } as never,
     });

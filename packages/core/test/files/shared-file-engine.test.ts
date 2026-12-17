@@ -9,8 +9,10 @@
 import { expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { QuestionRequest } from '../../src/types';
+import type { Device, QuestionRequest } from '../../src/types';
+import { checkShareable } from '../../src/files/share';
 import { startTestEngine, until } from '../engine/harness';
+import { FakeMachine } from '../machine/fake-machine';
 
 test('a shared file downloads while another call in its step waits for the owner', async () => {
   const ask = { questions: [{ question: 'Ship it?', header: 'Ship', multiSelect: false, options: [{ label: 'Yes', description: 'ship' }, { label: 'No', description: 'wait' }] }] };
@@ -37,6 +39,26 @@ test('a shared file downloads while another call in its step waits for the owner
     expect((await t.engine.sharedFile(s.id, shareId)).size).toBe(4);
   } finally {
     off();
+    await t.close();
+  }
+}, 30_000);
+
+test("a chat's job delegated to a Windows device: its Windows folder is a share root, read from that device", async () => {
+  const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+  try {
+    const pc = new FakeMachine('dev_pc', 'BINARY-101');
+    t.engine.repos.devices.insert({ id: pc.id, name: pc.name, tokenHash: 'test' });
+    t.engine.devices.attach({ ...t.engine.repos.devices.get(pc.id)!, online: true, info: await pc.info() } as Device, pc);
+    const job = 'C:\\Users\\nihir\\kites_work';
+    pc.dirs.add(job);
+    pc.files.set(`${job}\\kites.png`, new TextEncoder().encode('png!'));
+    const chat = await t.engine.createSession({ title: 'Chat', kind: 'chat' });
+    await t.engine.createSession({ title: 'job', parentId: chat.id, device: pc.id, cwd: job });
+    const roots = t.engine.shareRoots(chat);
+    expect(roots.find((r) => r.device === pc.id)?.dir).toBe(job);
+    const r = await checkShareable('C:/Users/nihir/kites_work/kites.png', roots, t.engine.config.paths.home);
+    expect(r).toMatchObject({ ok: true, file: { device: pc.id, name: 'kites.png', size: 4 } });
+  } finally {
     await t.close();
   }
 }, 30_000);
