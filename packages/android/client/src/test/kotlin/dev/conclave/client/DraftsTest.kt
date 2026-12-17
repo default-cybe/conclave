@@ -79,6 +79,40 @@ class DraftsTest {
         assertTrue(!dir.exists() || dir.listFiles()!!.isEmpty())
     }
 
+    // two accounts on this phone with the same chat id (one hub, a shared chat): each keeps its own draft
+    @Test
+    fun eachAccountKeepsItsOwnDraftsAndSignOutClearsOnlyItsOwn() {
+        val d = DraftStore(dir)
+        d.use("token-a")
+        d.saveText("s1", "from A")
+        d.saveComments("s1", listOf(dev.conclave.client.logic.LineComments.on("a.ts", listOf(dev.conclave.client.logic.DiffLine(dev.conclave.client.logic.DiffLine.Kind.ADD, "+x", newNo = 1)), "A's note", id = "c")!!))
+        val lateA = d.generation
+        d.use("token-b")
+        assertEquals("", d.text("s1"))
+        assertEquals(emptyList(), d.comments("s1"))
+        // A's screen flushing late, after the switch to B
+        d.saveText("s1", "late from A", lateA)
+        assertEquals("", d.text("s1"))
+        d.saveText("s1", "from B")
+        d.clear("s1")
+        d.clearAll()
+        d.use("token-a")
+        assertEquals("from A", d.text("s1"))
+        assertEquals(listOf("A's note"), d.comments("s1").map { it.text })
+        // no token in a folder name
+        assertTrue(dir.walk().none { "token" in it.name })
+    }
+
+    @Test
+    fun draftsFromBeforeFoldersPerAccountGoToTheFirstOneInUse() {
+        DraftStore(dir).saveText("s1", "kept over the update")
+        val d = DraftStore(dir)
+        d.use("token-a")
+        assertEquals("kept over the update", d.text("s1"))
+        d.use("token-b")
+        assertEquals("", d.text("s1"))
+    }
+
     @Test
     fun anOddSessionIdStaysInTheFolderAndABrokenFileIsNoDraft() {
         val d = DraftStore(dir)

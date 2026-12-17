@@ -11,7 +11,7 @@ import { afterToolResult, countRequests, lastUserText, reopen, runScript, svcOf,
 import { tempDir, cleanup } from '../extensions/_helpers';
 
 let t: TestEngine;
-const answers = new Map<string, (body: RequestBody) => Step | number | undefined>();
+const answers = new Map<string, (body: RequestBody) => Step | number | { status: number; error?: string } | undefined>();
 
 beforeAll(async () => {
   t = await startTestEngine({
@@ -168,7 +168,7 @@ return await agent('write a note', { isolation: 'worktree' })`;
 test('a usage limit parks the call; the run waits and goes on when the limit resets', async () => {
   let limited = true;
   answers.set('say limited', (body) => {
-    if (limited) return 429;
+    if (limited) return { status: 429, error: 'usage limit reached, try again in 30m' };
     return lastUserText(body).includes('usage limit has reset') ? [{ text: 'limited-done' }] : [{ text: 'limited-done' }];
   });
   const svc = svcOf(t.engine);
@@ -183,6 +183,230 @@ test('a usage limit parks the call; the run waits and goes on when the limit res
   expect(done.status).toBe('done');
   expect(done.result).toBe('limited-done');
 });
+
+test('a usage limit the engine does not resume itself fails the call instead of parking it', async () => {
+  // no reset time known: the session stops (session/limits.ts), so the workflow must not invent one
+  answers.set('say noreset', () => 429);
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const run = await svc.startRun({ script: `export const meta = { name: 'noreset', description: 'x' }\nreturn await agent('say noreset')`, sessionId: s.id });
+  const done = await svc.wait(run.id);
+  expect(done.result).toBeNull();
+  const call = svc.store.calls(run.id)[0];
+  expect(call.state).toBe('failed');
+  expect(call.error).toContain('no automatic resume');
+  expect(t.engine.repos.jobs.pending('workflow.resume').some((j) => (j.payload as { runId?: string }).runId === run.id)).toBe(false);
+});
+
+test('calls parked to different resets wake each at its own time', async () => {
+  let open = false;
+  answers.set('say soon', () => (open ? [{ text: 'soon' }] : { status: 429, error: 'usage limit reached, try again in 10m' }));
+  answers.set('say later', () => (open ? [{ text: 'later' }] : { status: 429, error: 'usage limit reached, try again in 3h' }));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const run = await svc.startRun({ script: `export const meta = { name: 'two-resets', description: 'x' }\nreturn await Promise.all([agent('say soon'), agent('say later')])`, sessionId: s.id });
+  const live = svc.live.get(run.id)!;
+  expect(await until(() => live.calls.get(1)?.state === 'parked' && live.calls.get(2)?.state === 'parked', 10_000)).toBe(true);
+  const job = () => t.engine.repos.jobs.pending('workflow.resume').find((j) => (j.payload as { runId?: string }).runId === run.id);
+  // one job, at the earlier reset
+  const soonAt = job()!.runAt;
+  expect(soonAt - Date.now()).toBeLessThan(11 * 60_000);
+  open = true;
+  // the job fires at the earlier reset: only that call runs, the job comes back for the other
+  const realNow = Date.now;
+  Date.now = () => soonAt;
+  try {
+    void (svc as unknown as { onResumeJob(id: string): Promise<void> }).onResumeJob(run.id);
+  } finally {
+    Date.now = realNow;
+  }
+  expect(await until(() => live.calls.get(1)?.state === 'done', 10_000)).toBe(true);
+  expect(live.calls.get(2)!.state).toBe('parked');
+  expect(live.row.status).toBe('waiting_reset');
+  expect(job()!.runAt - Date.now()).toBeGreaterThan(2 * 3600_000);
+  await svc.resume(run.id);
+  const done = await svc.wait(run.id);
+  expect(done.result).toEqual(['soon', 'later']);
+});
+
+test('a Pause while a call waits for its reset holds the call after the reset', async () => {
+  let open = false;
+  answers.set('say pausedreset', () => (open ? [{ text: 'pausedreset' }] : { status: 429, error: 'usage limit reached, try again in 10m' }));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const run = await svc.startRun({ script: `export const meta = { name: 'pause-reset', description: 'x' }\nreturn await agent('say pausedreset')`, sessionId: s.id });
+  const live = svc.live.get(run.id)!;
+  expect(await until(() => live.calls.get(1)?.state === 'parked', 10_000)).toBe(true);
+  svc.pause(run.id);
+  open = true;
+  const asked = () => t.requests.filter((x) => x.includes('say pausedreset')).length;
+  const before = asked();
+  const hubBefore = svc.hubSemaphore.inUse;
+  // the reset job fires while the run is paused
+  const realNow = Date.now;
+  Date.now = () => realNow() + 3600_000;
+  try {
+    void (svc as unknown as { onResumeJob(id: string): Promise<void> }).onResumeJob(run.id);
+  } finally {
+    Date.now = realNow;
+  }
+  await Bun.sleep(600);
+  expect(asked()).toBe(before);
+  expect(live.calls.get(1)!.state).toBe('parked');
+  // a paused call holds no hub slot, so it blocks no other run
+  expect(svc.hubSemaphore.inUse).toBe(hubBefore);
+  await svc.resume(run.id);
+  const done = await svc.wait(run.id);
+  expect(done.result).toBe('pausedreset');
+});
+
+test('a refused child is a failed call that a resume runs again, not a cached answer', async () => {
+  let refuse = true;
+  answers.set('say refused', () => (refuse ? { blocks: [{ text: 'partial' }], stop: 'refusal' } : [{ text: 'whole' }]));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const script = `export const meta = { name: 'refuse', description: 'x' }\nreturn await agent('say refused')`;
+  const r1 = await svc.wait((await svc.startRun({ script, sessionId: s.id })).id);
+  // a failed call is null to the script; the journal keeps the partial text and does not call it a success
+  expect(r1.result).toBeNull();
+  const call = svc.store.calls(r1.id)[0];
+  expect(call.state).toBe('failed');
+  expect(call.error).toBe('incomplete: refusal');
+  expect(String(call.result)).toContain('partial');
+  refuse = false;
+  const again = await countRequests(t, async () => svc.wait((await svc.startRun({ script, sessionId: s.id, resumeFromRunId: r1.id })).id));
+  expect(again.requests).toBeGreaterThan(0);
+  expect(again.value.result).toBe('whole');
+  expect(svc.store.calls(again.value.id)[0].state).toBe('done');
+});
+
+test("a child stopped by its call's maxSteps is a failed call; one that gave a valid StructuredOutput is done", async () => {
+  let n = 0;
+  answers.set('busy capped', () => [{ tool: 'Bash', input: { command: `echo ${n++}`, description: 'x' } }]);
+  answers.set('quick shaped', () => [{ tool: 'StructuredOutput', input: { a: 'x' } }]);
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const script = `export const meta = { name: 'capped', description: 'x' }
+return [await agent('busy capped', { conclave: { maxSteps: 1 } }), await agent('quick shaped', { conclave: { maxSteps: 1 }, schema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } })]`;
+  const r1 = await svc.wait((await svc.startRun({ script, sessionId: s.id })).id);
+  expect(r1.result).toEqual([null, { a: 'x' }]);
+  const [capped, shaped] = svc.store.calls(r1.id);
+  expect(capped.state).toBe('failed');
+  expect(capped.error).toBe('incomplete: step_limit');
+  expect(shaped.state).toBe('done');
+  // a resume runs the capped call again and replays the finished one
+  const again = await svc.wait((await svc.startRun({ script, sessionId: s.id, resumeFromRunId: r1.id })).id);
+  expect(svc.store.calls(again.id).map((c) => c.state)).toEqual(['failed', 'cached']);
+});
+
+test('a refused child with a schema fails without a repair turn', async () => {
+  answers.set('refuse shaped', () => ({ blocks: [{ text: 'no' }], stop: 'refusal' }));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const script = `export const meta = { name: 'refuse-shaped', description: 'x' }\nreturn await agent('refuse shaped', { schema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } })`;
+  const r = await svc.wait((await svc.startRun({ script, sessionId: s.id })).id);
+  expect(r.result).toBeNull();
+  expect(svc.store.calls(r.id)[0].error).toBe('incomplete: refusal');
+  expect(t.requests.filter((x) => x.includes('refuse shaped')).length).toBe(1);
+});
+
+test('calls parked on usage limits keep their own resets across a hub restart', async () => {
+  answers.set('say rsoon', () => ({ status: 429, error: 'usage limit reached, try again in 10m' }));
+  answers.set('say rlater', () => ({ status: 429, error: 'usage limit reached, try again in 3h' }));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const run = await svc.startRun({ script: `export const meta = { name: 'restart-resets', description: 'x' }\nreturn await Promise.all([agent('say rsoon'), agent('say rlater')])`, sessionId: s.id });
+  const live = svc.live.get(run.id)!;
+  expect(await until(() => live.calls.get(1)?.state === 'parked' && live.calls.get(2)?.state === 'parked', 10_000)).toBe(true);
+  const resets = [live.calls.get(1)!.parkedUntil!, live.calls.get(2)!.parkedUntil!];
+  expect(resets[1] - resets[0]).toBeGreaterThan(2 * 3600_000);
+  await t.engine.shutdown();
+  const asked = () => t.requests.filter((x) => x.includes('say rsoon') || x.includes('say rlater')).length;
+  const before = asked();
+  const e2 = await reopen(t);
+  try {
+    const svc2 = svcOf(e2);
+    // the run resumes at boot, and each call waits again for its own reset instead of asking now
+    expect(await until(() => svc2.live.get(run.id)?.calls.get(2)?.state === 'parked', 10_000)).toBe(true);
+    const live2 = svc2.live.get(run.id)!;
+    expect(await until(() => live2.calls.get(1)?.state === 'parked', 10_000)).toBe(true);
+    expect([live2.calls.get(1)!.parkedUntil, live2.calls.get(2)!.parkedUntil]).toEqual(resets);
+    expect(asked()).toBe(before);
+    expect(svc2.store.getRun(run.id)!.status).toBe('waiting_reset');
+  } finally {
+    await e2.shutdown();
+    t.engine = await reopen(t);
+  }
+}, 30_000);
+
+test('a StructuredOutput repair turn gets a short step cap, not a new full loop', async () => {
+  let n = 0;
+  answers.set('loopy repair', (body) => (lastUserText(body).includes('StructuredOutput') ? [{ tool: 'Bash', input: { command: `echo ${n++}`, description: 'x' } }] : [{ text: 'no tool call' }]));
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const script = `export const meta = { name: 'repair', description: 'x' }\nreturn await agent('loopy repair', { schema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } })`;
+  const r = await countRequests(t, async () => svc.wait((await svc.startRun({ script, sessionId: s.id })).id));
+  expect(r.value.result).toBeNull();
+  // the first turn, then 4 repairs of at most 3 model calls each (plus the final-answer turn a cap allows)
+  expect(t.requests.filter((x) => x.includes('loopy repair')).length).toBeLessThanOrEqual(1 + 4 * 4);
+}, 30_000);
+
+test('a StructuredOutput repair offers only that tool, also after a usage limit cut it', async () => {
+  let n = 0;
+  let limited = true;
+  const offered: string[][] = [];
+  answers.set('parked repair', (body) => {
+    if (n++ === 0) return [{ text: 'no tool call' }];
+    offered.push((body.tools ?? []).map((x) => x.name));
+    if (limited) return { status: 429, error: 'usage limit reached, try again in 10m' };
+    return [{ tool: 'StructuredOutput', input: { a: 'x' } }];
+  });
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const script = `export const meta = { name: 'parked-repair', description: 'x' }\nreturn await agent('parked repair', { schema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } })`;
+  const run = await svc.startRun({ script, sessionId: s.id });
+  expect(await until(() => svc.live.get(run.id)?.calls.get(1)?.state === 'parked', 10_000)).toBe(true);
+  limited = false;
+  await svc.resume(run.id);
+  const done = await svc.wait(run.id);
+  expect(done.result).toEqual({ a: 'x' });
+  expect(offered.length).toBe(2);
+  for (const tools of offered) expect(tools).toEqual(['StructuredOutput']);
+}, 30_000);
+
+test('nine worktree calls with eight worktrees finish after their usage limits reset', async () => {
+  const repo = tempDir('conclave-wf-repo9-');
+  const home = tempDir('conclave-wf-home9-');
+  const cfg = t.engine.config.get();
+  try {
+    const git = (cmd: string) => Bun.spawnSync(['bash', '-c', `git -c user.name=t -c user.email=t@t ${cmd}`], { cwd: repo });
+    git('init -q -b main');
+    writeFileSync(join(repo, 'README.md'), 'hello\n');
+    git('add -A');
+    git('commit -q -m init');
+    (t.engine as unknown as { homeCache: Map<string, string> }).homeCache.set('local', home);
+    // one call at a time: the ninth call must not hold the run's only slot while it waits for a worktree
+    t.engine.config.update({ workflows: { ...(cfg.workflows ?? {}), concurrency: 1 } } as never);
+    let limited = true;
+    answers.set('iso call', (body) => (limited ? { status: 429, error: 'usage limit reached, try again in 10m' } : [{ text: `ok ${/iso call (\d+)/.exec(firstUserText(body))?.[1]}` }]));
+    const svc = svcOf(t.engine);
+    const s = await t.engine.createSession({ cwd: repo });
+    const script = `export const meta = { name: 'nine', description: 'x' }\nreturn await Promise.all([1,2,3,4,5,6,7,8,9].map((i) => agent('iso call ' + i, { isolation: 'worktree' })))`;
+    const run = await svc.startRun({ script, sessionId: s.id });
+    const live = svc.live.get(run.id)!;
+    const parked = () => [...live.calls.values()].filter((c) => c.state === 'parked').length;
+    expect(await until(() => parked() === 8 && live.calls.size === 9, 20_000)).toBe(true);
+    await Bun.sleep(200);
+    limited = false;
+    await svc.resume(run.id);
+    expect(await until(() => svc.store.getRun(run.id)?.status === 'done', 20_000)).toBe(true);
+    expect((svc.store.getRun(run.id)!.result as string[]).length).toBe(9);
+  } finally {
+    t.engine.config.update({ workflows: cfg.workflows } as never);
+    (t.engine as unknown as { homeCache: Map<string, string> }).homeCache.delete('local');
+    cleanup(repo, home);
+  }
+}, 60_000);
 
 test('stop aborts in-flight children; skip makes a call null', async () => {
   answers.set('very slow', () => ({ blocks: [{ text: 'late' }], delayMs: 5000 }));

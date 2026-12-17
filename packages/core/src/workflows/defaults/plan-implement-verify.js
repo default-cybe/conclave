@@ -41,6 +41,7 @@ const amb = await agent(
     label: 'ambiguity',
     phase: 'Clarify',
     model: 'fast',
+    conclave: { tools: [] },
     schema: { type: 'object', properties: { questions: { type: 'array', items: { type: 'object', properties: { q: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } }, required: ['q', 'options'] } } }, required: ['questions'] },
   },
 )

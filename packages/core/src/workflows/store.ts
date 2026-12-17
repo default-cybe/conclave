@@ -266,9 +266,11 @@ export interface CallRow {
   modelSource?: ModelSource;
   overflow?: CallOverflow;
   queueMs?: number;
+  /** A call parked on a usage limit: its reset, so a restart waits for it too (extra column). */
+  parkedUntil?: number;
 }
 
-const EXTRA_KEYS = ['askedModel', 'modelSource', 'overflow', 'queueMs'] as const;
+const EXTRA_KEYS = ['askedModel', 'modelSource', 'overflow', 'queueMs', 'parkedUntil'] as const;
 
 /** The #419 fields as JSON for the extra column, or null when none is set. */
 function extraJson(c: CallRow): string | null {

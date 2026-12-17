@@ -62,6 +62,20 @@ const server = mockServer((req, body) => {
       429,
     );
   }
+  if (lastText.includes('toolstart')) {
+    // a function call, then a clean EOF with no finishReason
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'Read', args: { path: 'a.ts' } } }] } }] } }]);
+  }
+  if (lastText.includes('textcut')) {
+    // text, then a clean EOF with no finishReason
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ text: 'half an ans' }] } }] } }]);
+  }
+  if (lastText.includes('noargs')) {
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Read', args: {} } }] }, finishReason: 'STOP' }] } }]);
+  }
+  if (lastText.includes('malformed')) {
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'MALFORMED_FUNCTION_CALL', finishMessage: 'Malformed function call: Read(' }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 2 } } }]);
+  }
   if (lastText.includes('signed text')) {
     return sseResponse([
       { data: { candidates: [{ content: { parts: [{ text: 'Answer ', thoughtSignature: 'SIG_T' }] } }] } },
@@ -167,6 +181,29 @@ describe('GeminiProvider streaming', () => {
     ]);
   });
 
+  test('a function call cut by a clean EOF before finishReason is a network error, never a tool_use', async () => {
+    const err = await expectReject(collect(provider().stream(ask('toolstart'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before finishReason is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(ask('textcut'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty args still runs', async () => {
+    const done = doneOf(await collect(provider().stream(ask('noargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'c1', name: 'Read', input: {} }]);
+  });
+
+  test('MALFORMED_FUNCTION_CALL ends as an error with the vendor reason and keeps usage', async () => {
+    const done = doneOf(await collect(provider().stream(ask('malformed'))));
+    expect(done.stopReason).toBe('error');
+    expect(done.stopDetail).toBe('MALFORMED_FUNCTION_CALL: Malformed function call: Read(');
+    expect(done.usage).toMatchObject({ inputTokens: 9, outputTokens: 2 });
+  });
+
   test('429 RetryInfo', async () => {
     const err = await expectReject(collect(provider().stream(ask('limit'))));
     expect(err.kind).toBe('rate_limit');
@@ -247,7 +284,7 @@ describe('Gemini helpers', () => {
     });
   });
 
-  test('thinking off on Gemini 3 asks for the least thinking the model takes; 2.5 and no thinking field are unchanged', () => {
+  test('thinking off on Gemini 3 asks for the least thinking the model takes; 2.5 Pro and no thinking field are unchanged', () => {
     const off = { ...ask('x'), thinking: { off: true } } as ChatRequest;
     const cfg = (id: string, r: ChatRequest = off) => geminiThinkingConfig(id, r, lookupModel('g', id));
     expect(cfg('gemini-3.1-flash-lite')).toEqual({ thinkingLevel: 'minimal' });
@@ -256,7 +293,8 @@ describe('Gemini helpers', () => {
     expect(cfg('gemini-3.1-pro-preview')).toEqual({ thinkingLevel: 'low' });
     // 3.8 Flash refuses minimal with a 400
     expect(cfg('gemini-3.8-flash')).toEqual({ thinkingLevel: 'low' });
-    expect(cfg('gemini-2.5-flash')).toEqual({ includeThoughts: true });
+    // 2.5 Flash turns off with a zero budget (gemini-thinking.test.ts); Pro cannot
+    expect(cfg('gemini-2.5-pro')).toEqual({ includeThoughts: true });
     expect(cfg('gemini-3.1-flash-lite', ask('x'))).toEqual({ includeThoughts: true });
   });
 
