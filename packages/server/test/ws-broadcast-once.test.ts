@@ -111,3 +111,28 @@ test('one stringify per account view; owner and member sockets get their own exa
     clients.dispose();
   }
 });
+
+test('a since replay stops at the byte cap and asks for a resync', () => {
+  const clients = new ClientHub(hub.engine);
+  try {
+    const s = fakeSocket(undefined, null);
+    let buffered = 0;
+    s.ws.getBufferedAmount = () => buffered;
+    s.ws.send = ((f: string) => {
+      s.sent.push(f);
+      buffered += 20 * 1024 * 1024;
+      return 0;
+    }) as typeof s.ws.send;
+    clients.open(s.ws);
+    const start = hub.engine.bus.currentSeq;
+    for (let i = 0; i < 5; i++) hub.engine.bus.emit({ type: 'routine.deleted', routineId: `rt_${i}`, accountId: 'owner' });
+    s.sent.length = 0;
+    buffered = 0;
+    clients.message(s.ws, JSON.stringify({ type: 'since', seq: start }));
+    // two frames fill past 32 MB, then the resync instead of the rest
+    expect(s.sent).toHaveLength(3);
+    expect(JSON.parse(s.sent[2]).type).toBe('resync');
+  } finally {
+    clients.dispose();
+  }
+});

@@ -122,8 +122,14 @@ export class ClientHub {
           ws.send(JSON.stringify({ type: 'resync', seq: this.engine.bus.currentSeq }));
           return;
         }
-        // the replay is filtered the same way as the live stream
-        for (const e of events) this.replayTo(ws, e);
+        // the replay is filtered the same way as the live stream, and stops at the same byte cap: past it the app reloads instead
+        for (const e of events) {
+          if (ws.getBufferedAmount() > HARD_BUFFER) {
+            ws.send(JSON.stringify({ type: 'resync', seq: this.engine.bus.currentSeq }));
+            return;
+          }
+          this.replayTo(ws, e);
+        }
         return;
       }
       case 'map': {
