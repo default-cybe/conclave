@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { SqliteMemory } from '../../src/memory/store';
 import type { ExternalMemory, ExternalNote } from '../../src/memory/external';
 import { KvRepo } from '../../src/storage/repos';
+import { renderTranscript, userText } from '../../src/memory/text';
+import { reminder } from '../../src/session/transcript';
+import type { Message } from '../../src/types';
 import { fakeEmbed, msg, setup } from './helpers';
 
 let env: ReturnType<typeof setup>;
@@ -193,6 +196,40 @@ describe('extract', () => {
     await mem.extract('s1', [...messages, msg('user', 'I switched my editor to Helix for good.', 's1', 3)], {});
     expect(calls.at(-1)?.prompt).toContain('Helix');
     expect(calls.at(-1)?.prompt).not.toContain('moved ntfy');
+  });
+
+  test('two extractions of one session at once: one model call, the second waits and finds nothing new', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { mem, calls } = mk({ complete: async () => (await gate, '{"add":[],"update":[]}') });
+    const messages = [msg('user', 'I moved ntfy to the infra LXC last week for good.', 's9', 1), msg('assistant', 'Noted, ntfy now runs on the infra LXC.', 's9', 2)];
+    const a = mem.extract('s9', messages, {});
+    const b = mem.extract('s9', messages, {});
+    release();
+    await Promise.all([a, b]);
+    expect(calls.length).toBe(1);
+    expect(new KvRepo(env.db).get('memory.extract.s9', 0)).toBe(2);
+  });
+
+  test('a slow older extraction never moves the offset back', async () => {
+    const { mem, calls } = mk({ complete: async (o) => (await new Promise((r) => setTimeout(r, o.prompt.includes('Helix') ? 1 : 30)), '{"add":[],"update":[]}') });
+    const first = [msg('user', 'I moved ntfy to the infra LXC last week for good.', 's8', 1), msg('assistant', 'Noted, ntfy now runs on the infra LXC.', 's8', 2)];
+    const longer = [...first, msg('user', 'I switched my editor to Helix for good, no more vim.', 's8', 3)];
+    await Promise.all([mem.extract('s8', first, {}), mem.extract('s8', longer, {})]);
+    expect(new KvRepo(env.db).get('memory.extract.s8', 0)).toBe(3);
+    // the follow-up sent only the part the first run had not
+    expect(calls.length).toBe(2);
+    expect(calls[1].prompt).toContain('Helix');
+    expect(calls[1].prompt).not.toContain('moved ntfy');
+  });
+
+  test('system reminders are not user speech: not in the transcript, not in the ranking seed', () => {
+    const only: Message = { ...msg('user', 'x', 's7', 1), content: [reminder('Relevant memories (from earlier sessions; may be outdated):\n- [mem_1] The owner lives in Berlin')] };
+    expect(renderTranscript([only])).toBe('');
+    expect(userText([only])).toBe('');
+    const mixed: Message = { ...only, content: [{ type: 'text', text: 'Actually I moved to Munich.' }, ...only.content] };
+    expect(renderTranscript([mixed])).toBe('User: Actually I moved to Munich.');
+    expect(userText([mixed])).toBe('Actually I moved to Munich.');
   });
 
   test('non JSON replies are ignored', async () => {

@@ -157,7 +157,9 @@ function startTurn(engine: Engine, sessionId: string, model: string, startedAt: 
 function endTurn(engine: Engine, turnId: string, sessionId: string, userSeq: number, startedAt: number, outcome: string): number | undefined {
   try {
     let tools = 0;
-    for (const m of engine.turnMessages(sessionId).filter((m) => m.seq > userSeq)) if (m.role === 'assistant') tools += m.content.filter((b) => b.type === 'tool_use').length;
+    // only this turn's rows; a shared chat reads through its seat (people/seat-turns.ts)
+    const after = engine.sharedTurns.shared(sessionId) ? engine.turnMessages(sessionId).filter((m) => m.seq > userSeq) : engine.repos.messages.list(sessionId, { afterSeq: userSeq });
+    for (const m of after) if (m.role === 'assistant') tools += m.content.filter((b) => b.type === 'tool_use').length;
     engine.repos.turns.end(turnId, { tools, outcome, account: engine.repos.usage.lastAccount(sessionId, startedAt) });
     return tools;
   } catch (err) {
@@ -876,18 +878,30 @@ export class SessionRunner {
     // a member's own memory switches over the hub's (engine.memorySettings)
     const memory = engine.memorySettings(engine.accountOf(session));
     let recalled: string[] = [];
+    let recalledShown: string[] = [];
     if (memory.enabled && memory.autoInject && agent.memory !== 'none' && engine.usesMemory(session) && q.input.text.length > 3) {
       const started = Date.now();
       try {
         // project notes follow the project across devices (projects/service.ts memoryKeys)
         // the session's account's memory only: recall never crosses accounts
-        const hits = await engine.memoryFor(engine.accountOf(session)).recall(q.input.text, { project: engine.memoryProject(session), agent: agent.name, limit: memory.injectLimit });
+        let hits = await engine.memoryFor(engine.accountOf(session)).recall(q.input.text, { project: engine.memoryProject(session), agent: agent.name, limit: memory.injectLimit });
         let chars = 0;
         if (hits.length) {
+          // a memory shown whole earlier in the active history, unedited since, is still in front of the model; a compaction or an edit shows it again
+          const active = activeMessages(engine.sharedTurns.shared(this.id) ? engine.turnMessages(this.id) : activeStored(engine.repos.messages, this.id));
+          const seen = new Set(active.flatMap((m) => (Array.isArray(m.meta?.recalledShown) ? (m.meta.recalledShown as string[]) : [])));
+          hits = hits.filter((h) => !seen.has(`${h.id}@${h.updatedAt}`));
+        }
+        if (hits.length) {
           recalled = hits.map((h) => h.id);
-          let text = `Relevant memories (from earlier sessions; may be outdated):\n${hits.map((h) => `- [${h.id}] ${h.content}`).join('\n')}`;
+          const head = 'Relevant memories (from earlier sessions; may be outdated):\n';
+          const lines = hits.map((h) => `- [${h.id}] ${h.content}`);
+          let text = `${head}${lines.join('\n')}`;
           const budget = memoryRecallBudget(engine);
           if (text.length > budget) text = `${text.slice(0, budget)}\n[cut by Conclave: ${text.length - budget} chars over budget]`;
+          // only entries that fit the budget whole count as shown
+          let end = head.length;
+          recalledShown = hits.filter((_, i) => (end += lines[i].length + (i ? 1 : 0)) <= budget).map((h) => `${h.id}@${h.updatedAt}`);
           chars = text.length;
           content.push(reminder(text));
         }
@@ -911,6 +925,7 @@ export class SessionRunner {
       userMeta.whenBusy = 'queue';
     }
     if (recalled.length) userMeta.recalled = recalled;
+    if (recalledShown.length) userMeta.recalledShown = recalledShown;
     if (receipts.length) userMeta.attachments = receipts;
     // notes from background subagents that finished while the session was idle (a retry has no message to carry them)
     const retry = q.refusal;

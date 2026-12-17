@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Memory learns from each chat once at a time and never loses its place, treats recalled notes and hook text as the hub's words rather than yours, and stops repeating the same remembered facts every turn until they change or the chat is compacted.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed
