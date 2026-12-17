@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
 import { attempt, upsertSession, useHub } from '@/store/store';
 import { useIsMobile } from '@/lib/hooks';
 import { compact, hhmm, plural, relTime, shortPath, usd } from '@/lib/format';
-import { worth, worthLine } from '@/features/usage/value';
+import { tokensIn, worth, worthLine } from '@/features/usage/value';
 import { harnessId, modelName } from '@/lib/models';
 import { cn } from '@/lib/text';
 import { deviceName, projectGroupOf } from '@/lib/grouping';
@@ -371,7 +371,7 @@ function CostSheet({ session }: { session: Session }) {
   const info = models.flatMap((g) => g.models).find((m) => m.ref === session.model);
   const local = /^(ollama|lmstudio|llamacpp|local)\//.test(session.model);
   const costWord = st.costUsd ? usd(st.costUsd) : local ? 'local' : harnessId(session.model) || !info || (info.inputPrice === 0 && info.outputPrice === 0) ? 'plan' : usd(0);
-  const base = st.inputTokens + st.cacheReadTokens;
+  const base = tokensIn(st);
   const cachePct = base ? Math.round((st.cacheReadTokens / base) * 100) : 0;
   const byModel = useMemo(() => {
     const out = new Map<string, { input: number; output: number; cost: number; value: number; replies: number }>();
@@ -392,7 +392,7 @@ function CostSheet({ session }: { session: Session }) {
     <div className="space-y-6">
       <StatGroup>
         <Stat value={costWord} label="Cost" delta={worthLine(st)} />
-        <Stat value={compact(st.inputTokens + st.cacheReadTokens)} label="Tokens in" />
+        <Stat value={compact(tokensIn(st))} label="Tokens in" />
         <Stat value={compact(st.outputTokens)} label="Tokens out" />
         <Stat value={`${cachePct}%`} label="From cache" />
       </StatGroup>
