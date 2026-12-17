@@ -5,7 +5,7 @@
  *   bun test packages/desktop/test
  */
 import { expect, test } from 'bun:test';
-import { afterOpenFailed, retryDelay } from '../src/start.js';
+import { afterOpenFailed, pairLink, retryDelay, shareByDefault } from '../src/start.js';
 
 const saved = { hubUrl: 'https://hub.example.com/', hasToken: true };
 
@@ -25,4 +25,26 @@ test('no saved hub or no token shows the sign-in form', () => {
 
 test('backoff: 1, 2, 4, 8 s, then every 15 s', () => {
   expect([0, 1, 2, 3, 4, 5, 50].map(retryDelay)).toEqual([1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]);
+});
+
+test('a hub not paired yet starts with "Let the hub use this computer" off', () => {
+  const s = { hubUrl: 'https://hub.example.com', runHub: false, computer: true };
+  expect(shareByDefault(s, 'connect', 'https://other.example.com')).toBe(false);
+  expect(shareByDefault({ hubUrl: null, runHub: false }, 'connect', 'http://127.0.0.1:7717')).toBe(false);
+  // the hub the app uses keeps the owner's choice, however the address is typed
+  expect(shareByDefault(s, 'connect', 'HTTPS://hub.example.com/')).toBe(true);
+  expect(shareByDefault({ ...s, computer: undefined }, 'connect', 'https://hub.example.com')).toBe(true);
+  expect(shareByDefault({ ...s, computer: false }, 'connect', 'https://hub.example.com')).toBe(false);
+  // a hub here stays on by default; another hub while one runs here is new
+  expect(shareByDefault({ runHub: true, hubUrl: 'http://127.0.0.1:7717' }, 'local', '')).toBe(true);
+  expect(shareByDefault({ runHub: true, hubUrl: 'http://127.0.0.1:7717', computer: true }, 'connect', 'http://127.0.0.1:7717')).toBe(false);
+});
+
+test('a pairing link connects by itself only with the hub fingerprint', () => {
+  const p = (q) => new URLSearchParams(q);
+  expect(pairLink(p('setup=1&hub=https://h.example&code=AB12&fp=70eb&auto=1'))).toBe('connect');
+  expect(pairLink(p('setup=1&hub=https://h.example&code=AB12&fp=&auto=1'))).toBe('ask');
+  expect(pairLink(p('setup=1&hub=https://h.example&code=AB12&auto=1'))).toBe('ask');
+  expect(pairLink(p('setup=1&hub=https://h.example&code=&fp=70eb&auto=1'))).toBe(null);
+  expect(pairLink(p('setup=1'))).toBe(null);
 });

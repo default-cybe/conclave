@@ -853,14 +853,16 @@ fn get_settings(app: AppHandle) -> SettingsView {
 /// Check the hub, trade a pairing code for a token if one was given, save, load the hub.
 /// `alts` are the other addresses from a pairing link, tried in order when the first does not answer.
 /// `open: false` saves without loading the hub, so the page can turn the daemon on first.
+/// `fp`, the pairing link's fingerprint: the address must prove that key before the code goes there.
+/// A hub this computer runs stops only once the new one answered and took the code.
 #[tauri::command]
-async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Option<Vec<String>>, open: Option<bool>) -> Result<(), String> {
+async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Option<Vec<String>>, open: Option<bool>, fp: Option<String>) -> Result<(), String> {
     let first = hub::normalize(&hub_url)?;
     let credential = credential.trim().to_string();
+    let fp = fp.filter(|f| !f.trim().is_empty());
     // a password login still waiting on its fingerprint is not kept
     drop_pending_login(&app);
     let previous = state(&app).settings.lock().unwrap().clone();
-    leave_local_hub(&app).await?;
     let alts: Vec<Url> = alts.unwrap_or_default().iter().filter_map(|u| hub::normalize(u).ok()).collect();
     let (base, token, addresses) = tauri::async_runtime::spawn_blocking(move || -> Result<(Url, Option<String>, Vec<String>), String> {
         // the first address that answers; the error names the first one
@@ -868,6 +870,9 @@ async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Opti
             Ok(()) => first,
             Err(e) => alts.into_iter().find(|u| hub::health(u).is_ok()).ok_or(e)?,
         };
+        if let Some(fp) = &fp {
+            hub::prove_fingerprint(&base, fp)?;
+        }
         if credential.is_empty() {
             // Reconnecting to the same hub keeps the saved token and addresses.
             let same_hub = previous.hub_url.as_deref() == Some(base.as_str());
@@ -883,6 +888,7 @@ async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Opti
     })
     .await
     .map_err(|e| e.to_string())??;
+    leave_local_hub(&app).await?;
     use_hub(&app, base, token, addresses, open.unwrap_or(true))
 }
 
@@ -1865,7 +1871,7 @@ fn quit(app: &AppHandle) {
 // Deep links, tray, startup
 // ---------------------------------------------------------------------------
 
-/// conclave://pair?url=<hub>&code=<code>&alt=<other address> (the hub's pairing QR), conclave://new, conclave://open.
+/// conclave://pair?url=<hub>&code=<code>&fp=<fingerprint>&alt=<other address> (the hub's pairing QR), conclave://new, conclave://open.
 fn handle_deep_link(app: &AppHandle, url: &Url) {
     let action = url.host_str().unwrap_or_else(|| url.path().trim_matches('/'));
     match action {
@@ -1875,7 +1881,9 @@ fn handle_deep_link(app: &AppHandle, url: &Url) {
             let code = get("code").unwrap_or_default();
             // the hub's other addresses, tried in order when the first does not answer
             let alts: Vec<String> = url.query_pairs().filter(|(k, _)| k == "alt").map(|(_, v)| v.into_owned()).collect();
-            let mut pairs = vec![("hub", hub.as_str()), ("code", code.as_str()), ("auto", "1")];
+            // the hub's key fingerprint: connect checks the address against it before the code goes there
+            let fp = get("fp").unwrap_or_default();
+            let mut pairs = vec![("hub", hub.as_str()), ("code", code.as_str()), ("fp", fp.as_str()), ("auto", "1")];
             pairs.extend(alts.iter().map(|a| ("alt", a.as_str())));
             show_setup(app, &pairs);
         }
@@ -2326,6 +2334,23 @@ mod tests {
         assert_eq!(folder_text(Some(FilePath::Path(p.clone()))), Ok(Some(p.to_string_lossy().into_owned())));
         // a URL that is not a local file has no path to hand over
         assert!(folder_text(Some(FilePath::Url(Url::parse("https://example.com/x").unwrap()))).is_err());
+    }
+
+    #[test]
+    fn connecting_elsewhere_stops_the_hub_here_only_after_the_new_one_took_the_code() {
+        let main = include_str!("main.rs");
+        let connect = &main[main.find("async fn connect(").unwrap()..main.find("async fn leave_local_hub").unwrap()];
+        let proof = connect.find("hub::prove_fingerprint(&base, fp)?").unwrap();
+        let paired = connect.find("hub::pair(&base, &credential)?").unwrap();
+        let checked = connect.find("hub::check_token(&base, &credential)?").unwrap();
+        let leave = connect.find("leave_local_hub(&app).await?").unwrap();
+        let saved = connect.find("use_hub(&app,").unwrap();
+        // the fingerprint before the code is sent; every check before the hub here stops; then save
+        assert!(proof < paired && paired < leave && checked < leave && leave < saved);
+        assert_eq!(connect.matches("leave_local_hub(").count(), 1);
+        // the pairing link hands its fingerprint to the setup page
+        let link = &main[main.find("fn handle_deep_link").unwrap()..main.find("fn build_tray").unwrap()];
+        assert!(link.contains("(\"fp\", fp.as_str())"));
     }
 
     #[test]
