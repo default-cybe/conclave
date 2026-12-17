@@ -36,6 +36,8 @@ struct MemoryImportView: View {
     @State private var uploading = false
     /// To review (web features/import/Review.tsx): memories learned from one chat only, waiting for Accept or Reject.
     @State private var review: [MemoryReviewItem] = []
+    /// Reject all asked to confirm: the ids shown when it was tapped (rejecting deletes them).
+    @State private var rejecting: [String]?
 
     var body: some View {
         Page(title: "Import past chats", sub: "From Claude Code, Codex and Gemini CLI on your computers") {
@@ -74,11 +76,16 @@ struct MemoryImportView: View {
             while batches.batches.contains(where: ImportWords.running), !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 if let b = try? await hub.client.importBatches() { batches = b }
+                // learning adds memories to review as it goes
+                await loadReview()
             }
         }
         .confirmationDialog("Undo this import?", isPresented: Binding(get: { undoing != nil }, set: { if !$0 { undoing = nil } }), titleVisibility: .visible, presenting: undoing) { b in
             Button("Undo", role: .destructive) { Task { await act(b, "undo") } }
         } message: { _ in Text("The chats it copied and the memories it added go. Chats you kept going in, and memories you edited, stay.") }
+        .confirmationDialog(ImportWords.rejectAll(rejecting?.count ?? 0), isPresented: Binding(get: { rejecting != nil }, set: { if !$0 { rejecting = nil } }), titleVisibility: .visible, presenting: rejecting) { ids in
+            Button("Reject", role: .destructive) { Task { await answer([], ids) } }
+        } message: { _ in Text("They are deleted. This cannot be undone.") }
     }
 
     /// A CLI that deletes old chats (web PastChats risky notice): Keep 10 years sets it on the device.
@@ -291,7 +298,7 @@ struct MemoryImportView: View {
                 HStack(spacing: 8) {
                     Button("Accept all") { Task { await answer(review.map(\.id), []) } }.buttonStyle(CVButton(look: .outline, height: 30))
                         .accessibilityIdentifier("review-accept-all")
-                    Button("Reject all") { Task { await answer([], review.map(\.id)) } }.buttonStyle(CVButton(look: .quiet, height: 30))
+                    Button("Reject all") { rejecting = review.map(\.id) }.buttonStyle(CVButton(look: .quiet, height: 30))
                         .accessibilityIdentifier("review-reject-all")
                     Spacer(minLength: 0)
                 }
@@ -323,15 +330,21 @@ struct MemoryImportView: View {
         do {
             let r = try await hub.client.answerMemoryReview(accept: accept, reject: reject)
             review.removeAll { accept.contains($0.id) || reject.contains($0.id) }
-            line = [r.accepted > 0 ? "\(r.accepted) accepted" : nil, r.rejected > 0 ? "\(r.rejected) rejected" : nil].compactMap { $0 }.joined(separator: ", ") + "."
+            line = ImportWords.answered(r, asked: accept.count + reject.count)
+            // the hub lists 200 at a time: the next ones show once these are answered
+            await loadReview()
         } catch {
             line = "Could not save the answer. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
     }
 
+    /// A hub without chat import answers 501 (none to show); a failed read keeps the rows it had.
+    private func loadReview() async {
+        if let r = try? await hub.client.memoryReview() { review = r }
+    }
+
     private func load() async {
-        // a hub without chat import answers 501: no review queue to show
-        review = (try? await hub.client.memoryReview()) ?? []
+        await loadReview()
         do {
             scan = try await hub.client.importScan(device: device)
             error = nil
@@ -378,6 +391,8 @@ struct MemoryImportView: View {
         do {
             if action == "undo" { try await hub.client.undoImport(b.id); line = "Undone." } else { _ = try await hub.client.importBatch(b.id, action) }
             batches = try await hub.client.importBatches()
+            // an undo takes back the memories it learned, those to review too
+            await loadReview()
         } catch {
             line = "Could not \(action) it. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

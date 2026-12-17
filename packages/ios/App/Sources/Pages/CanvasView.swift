@@ -79,7 +79,7 @@ struct CanvasView: View {
         .sheet(isPresented: $picking) { folderSheet }
         // again once the sessions arrive: programs are read through each folder's newest session, and a
         // Canvas opened at launch (run 46180853271) read none
-        .task(id: CanvasWords.folderSessions(hub.sessions).map(\.id)) { await load() }
+        .task(id: CanvasInventory.keys(CanvasWords.folderSessions(hub.sessions))) { await load() }
     }
 
     /// Programs first, by folder, read through each folder's newest Code session (4 folders at once; a
@@ -90,7 +90,10 @@ struct CanvasView: View {
 
     private func load() async {
         do {
-            files = try await Self.files(hub)
+            let got = try await Self.files(hub)
+            // a load the folders replaced while it read must not write over the newer one
+            if Task.isCancelled { return }
+            files = got
             queue = (try? await hub.client.canvasQueue()) ?? []
             error = nil
         } catch {
@@ -108,6 +111,7 @@ extension CanvasView {
         defer { creating = false }
         do {
             let made = try await hub.client.newCanvasProgram(device: device, cwd: cwd)
+            await hub.canvasInventory.invalidate()
             let name = made.view?.name ?? "untitled"
             picking = false
             open = CanvasWords.program(name, sessionId: made.sessionId, cwd: made.cwd)
@@ -315,6 +319,7 @@ private struct CanvasGraphView: View {
         defer { busy = false }
         do {
             _ = try await hub.client.renameFlow(sid, from, to: to)
+            await hub.canvasInventory.invalidate()
             // the file's name is its id: Canvas reads the list again and shows it under the new one
             back()
         } catch {

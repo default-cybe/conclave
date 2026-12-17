@@ -9,8 +9,15 @@ public actor CanvasInventory {
 
     public init() {}
 
+    /// One per folder session with where it reads: a session moved to another folder keeps its id, so
+    /// its last rows and a read in flight count only for the folder they came from.
+    public static func keys(_ folders: [Session]) -> [String] { folders.map { $0.id + "\u{0}" + $0.device + "\u{0}" + $0.cwd } }
+
+    /// After a create or rename: the next call reads again instead of joining a read started before it.
+    public func invalidate() { running = nil }
+
     public func files(_ client: ConclaveClient, folders: [Session], width: Int = 4) async throws -> [CanvasWords.File] {
-        let key = folders.map(\.id)
+        let key = Self.keys(folders)
         if let r = running, r.key == key { return try await r.task.value }
         let task = Task { try await self.read(client, folders, width) }
         running = (key, task)
@@ -23,9 +30,9 @@ public actor CanvasInventory {
         async let runs = client.workflowRuns()
         let got = await Self.each(folders.map(\.id), width: width) { try await client.flows($0) }
         var programs: [CanvasWords.File] = []
-        for s in folders {
-            guard let flows = got[s.id] ?? last[s.id] else { continue }
-            last[s.id] = flows
+        for (s, k) in zip(folders, Self.keys(folders)) {
+            guard let flows = got[s.id] ?? last[k] else { continue }
+            last[k] = flows
             programs += flows.map { CanvasWords.program($0.name, in: s) }
         }
         // one row per id: the lists' ForEach traps on a repeated one (a workflow id from two sources)

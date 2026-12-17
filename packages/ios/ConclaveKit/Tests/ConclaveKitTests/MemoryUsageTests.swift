@@ -174,4 +174,14 @@ struct MemoryUsageTests {
         #expect(post.json == .object(["accept": .array([.string("m1"), .string("m2")]), "reject": .array([.string("m3")])]))
         #expect(r == MemoryReviewAnswer(accepted: 2, rejected: 1))
     }
+
+    // a stale answer (decided on another device) said only "."; Reject all asks with the count
+    @Test func reviewAnswerWords() {
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 2, rejected: 1), asked: 3) == "2 accepted, 1 rejected.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 0), asked: 1) == "Already answered.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 0), asked: 5) == "Already answered: nothing changed.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 3), asked: 5) == "3 rejected, 2 already answered.")
+        #expect(ImportWords.rejectAll(1) == "Reject 1 memory?")
+        #expect(ImportWords.rejectAll(200) == "Reject 200 memories?")
+    }
 }

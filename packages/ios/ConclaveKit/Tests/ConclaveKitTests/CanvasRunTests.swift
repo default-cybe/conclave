@@ -42,12 +42,14 @@ struct CanvasRunTests {
         let gauge = Gauge()
         let got = await CanvasInventory.each((1...10).map { "s\($0)" }, width: 4) { id in
             await gauge.enter()
-            try await Task.sleep(for: .milliseconds(20))
+            // hold each read until 4 are in at once (2 s at most): serial reads never get there
+            let until = Date().addingTimeInterval(2)
+            while await gauge.peak < 4, Date() < until { try await Task.sleep(for: .milliseconds(5)) }
             await gauge.leave()
             if id == "s3" { throw URLError(.badServerResponse) }
             return id
         }
-        #expect(await gauge.peak <= 4)
+        #expect(await gauge.peak == 4)
         #expect(got.count == 9)
         #expect(got["s3"] == nil)
     }
@@ -65,6 +67,7 @@ struct CanvasRunTests {
             switch r.path {
             case "/api/sessions/s1/flows": return fail.on ? .init(status: 500, body: #"{"error":"down"}"#) : .init(body: #"[{"name":"digest"}]"#)
             case "/api/sessions/s2/flows": return .init(body: #"[{"name":"tidy"}]"#)
+            case "/api/sessions/s9/flows": return .init(status: 500, body: #"{"error":"down"}"#)
             default: return .init(body: "[]")
             }
         }
@@ -78,6 +81,45 @@ struct CanvasRunTests {
         // a folder never read before that fails is left out, never an error
         let third = try await inv.files(client, folders: [folder("s1"), folder("s2"), folder("s9")])
         #expect(third.map(\.workflowId) == ["digest", "tidy"])
+    }
+
+    @Test func aMovedSessionDoesNotShowItsOldFoldersRows() async throws {
+        let hub = MockHub()
+        let fail = Flag()
+        hub.dispatch { r in
+            guard r.path == "/api/sessions/s1/flows" else { return .init(body: "[]") }
+            return fail.on ? .init(status: 500, body: #"{"error":"down"}"#) : .init(body: #"[{"name":"digest"}]"#)
+        }
+        let inv = CanvasInventory()
+        let client = hub.client()
+        #expect(try await inv.files(client, folders: [folder("s1")]).map(\.workflowId) == ["digest"])
+        // the same session now in another folder, whose read fails: nothing, not the old folder's programs
+        var moved = folder("s1")
+        moved.cwd = "/code/other"
+        fail.on = true
+        #expect(try await inv.files(client, folders: [moved]).isEmpty)
+        #expect(CanvasInventory.keys([folder("s1")]) != CanvasInventory.keys([moved]))
+    }
+
+    @Test func aReadAfterInvalidateDoesNotJoinTheOlderOne() async throws {
+        let hub = MockHub()
+        let reads = Flag()
+        hub.dispatch { r in
+            guard r.path == "/api/sessions/s1/flows" else { return .init(body: "[]") }
+            reads.count += 1
+            // the read before the rename is slow; the hub answers one request at a time
+            if reads.count == 1 { Thread.sleep(forTimeInterval: 0.5); return .init(body: #"[{"name":"old"}]"#) }
+            return .init(body: #"[{"name":"renamed"}]"#)
+        }
+        let inv = CanvasInventory()
+        let client = hub.client()
+        let a = Task { try await inv.files(client, folders: [folder("s1")]) }
+        while reads.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        await inv.invalidate()
+        let b = try await inv.files(client, folders: [folder("s1")])
+        _ = try await a.value
+        #expect(b.map(\.workflowId) == ["renamed"])
+        #expect(reads.count == 2)
     }
 
     @Test func thePageAndTheSidebarShareOneRead() async throws {
