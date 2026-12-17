@@ -83,6 +83,22 @@ struct DrawerTests {
         #expect(ids(Drawer.groups(sessions, mode: .code, by: .time, now: now, zone: utc)) == ["code"])
     }
 
+    @Test func workflowStepsAndCliRunsStayOutAsOnTheWeb() {
+        var wfTag = code("wfTag", at(22, 9))
+        wfTag.tags = ["workflow"]
+        var wfMeta = code("wfMeta", at(22, 10))
+        wfMeta.meta = ["workflow": ["step": "a"]]
+        // `conclave run "Reply with exactly: ok"`: an agent session on the chat agent, tagged cli-run
+        var cli = Session(id: "cli", title: "Reply with exactly: ok", updatedAt: at(22, 11))
+        cli.agent = "chat"
+        cli.tags = ["cli-run"]
+        var routineChat = chat("routineChat", at(22, 12))
+        routineChat.routineId = "r1"
+        let sessions = [code("code", at(22, 8)), wfTag, wfMeta, cli, chat("chat", at(22, 13)), routineChat]
+        #expect(ids(Drawer.groups(sessions, mode: .code, by: .time, now: now, zone: utc)) == ["code"])
+        #expect(ids(Drawer.groups(sessions, mode: nil, by: .time, now: now, zone: utc)) == ["chat", "code"])
+    }
+
     @Test func theAssistantsHomeComesFirstThenHistory() {
         var home = Session(id: "home", title: "Assistant", updatedAt: at(10, 9))
         home.agent = StartMode.assistantAgent
