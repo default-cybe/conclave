@@ -6,7 +6,7 @@ import { defuseFrameworkTags } from '../session/untrusted';
 import { isHeadless } from '../session/runner';
 import { clampInt, fail, outputBudget, truncateMiddleOut } from './util';
 import { KEEPS, KIND_NAMES, reduceOutput } from './compress';
-import { HEAVY_COMMANDS_DEFAULT, HEAVY_WAIT_NOTE, agentCommandGate, heavyGate, isHeavyCommand } from './heavy-gate';
+import { HEAVY_COMMANDS_DEFAULT, HEAVY_WAIT_NOTE, acquireBoth, agentCommandGate, heavyGate, isHeavyCommand } from './heavy-gate';
 import { agentCommandsDefault } from '../limits/host';
 import { isCmd } from '../machine/local';
 import type { MachineInfo } from '../types';
@@ -235,12 +235,17 @@ function agentCap(ctx: ToolContext): number {
  * then (which also tells the stuck watch the call is alive).
  */
 async function runAgentGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
-  // a suite or build waits for its heavy slot first, so it never holds an agent slot idle that a quick command could use
-  if (gatedHere(input, ctx)) return runGated(input, ctx, () => runInAgentSlot(input, ctx));
-  return runInAgentSlot(input, ctx);
+  if (!gatedHere(input, ctx)) return runInAgentSlot(input, ctx);
+  // an agent's suite or build takes its heavy and agent slots together, so it never holds one idle while it waits for the other
+  if (agentCap(ctx) && !ownerTurn(ctx)) return runInAgentSlot(input, ctx, true);
+  return runGated(input, ctx, () => runInAgentSlot(input, ctx));
 }
 
-async function runInAgentSlot(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
+function ownerTurn(ctx: ToolContext): boolean {
+  return ctx.depth === 0 && !isHeadless(ctx.session, ctx.session.mode, ctx.depth);
+}
+
+async function runInAgentSlot(input: BashInput, ctx: ToolContext, heavy = false): Promise<ToolOutput> {
   const cap = agentCap(ctx);
   const inner = () => runForeground(input, ctx);
   if (!cap) return inner();
@@ -251,17 +256,24 @@ async function runInAgentSlot(input: BashInput, ctx: ToolContext): Promise<ToolO
       /* UI listener errors are not the command's problem */
     }
   };
-  const owner = ctx.depth === 0 && !isHeadless(ctx.session, ctx.session.mode, ctx.depth);
   let release: () => void;
-  if (owner) release = agentCommandGate.hold();
+  let waitedHeavy = false;
+  if (ownerTurn(ctx)) release = agentCommandGate.hold();
   else {
     let tick: ReturnType<typeof setInterval> | undefined;
     const t0 = Date.now();
+    const onWait = (ahead: number) => {
+      say(`${AGENT_WAIT_NOTE} ${ahead ? `${ahead} ahead in line.` : 'Next in line.'}\n`);
+      tick ??= setInterval(() => say(`Still waiting for a command slot (${Math.round((Date.now() - t0) / 1000)} s, ${agentCommandGate.active} of ${cap} in use).\n`), AGENT_WAIT_TICK_MS);
+    };
     try {
-      release = await agentCommandGate.acquire(cap, ctx.signal, (ahead) => {
-        say(`${AGENT_WAIT_NOTE} ${ahead ? `${ahead} ahead in line.` : 'Next in line.'}\n`);
-        tick = setInterval(() => say(`Still waiting for a command slot (${Math.round((Date.now() - t0) / 1000)} s, ${agentCommandGate.active} of ${cap} in use).\n`), AGENT_WAIT_TICK_MS);
-      });
+      release = heavy
+        ? await acquireBoth(heavyGate, ctx.host.config().server.heavyCommands ?? HEAVY_COMMANDS_DEFAULT, agentCommandGate, cap, ctx.signal, (gate, ahead) => {
+            if (gate !== heavyGate) return onWait(ahead);
+            if (!waitedHeavy) say(`${HEAVY_WAIT_NOTE}\n`);
+            waitedHeavy = true;
+          })
+        : await agentCommandGate.acquire(cap, ctx.signal, onWait);
     } catch {
       return { content: `${AGENT_WAIT_NOTE}\n\nThis agent was stopped while it waited, so the command never ran.`, isError: true };
     } finally {
@@ -271,7 +283,8 @@ async function runInAgentSlot(input: BashInput, ctx: ToolContext): Promise<ToolO
   // the slot comes back when the agent is stopped, even if its process ignores the kill
   ctx.signal.addEventListener('abort', release, { once: true });
   try {
-    return await inner();
+    const out = await inner();
+    return waitedHeavy ? { ...out, content: `${HEAVY_WAIT_NOTE}\n${out.content as string}` } : out;
   } finally {
     ctx.signal.removeEventListener('abort', release);
     release();
