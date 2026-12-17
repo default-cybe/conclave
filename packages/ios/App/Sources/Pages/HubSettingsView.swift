@@ -70,6 +70,7 @@ struct HubSettingsSections: View {
             TextRow(label: "Hidden models", help: "One model or pattern per line, * matches anything (cliproxy/glm-*). Pickers leave them out and no tier, fallback, agent or workflow uses them.",
                     placeholder: "cliproxy/glm-*", mono: true, saved: (ConfigPath.value(c, "models.hidden")?.arrayStrings ?? []).joined(separator: "\n")) { text in
                 await set("models.hidden", .array(HiddenModels.list(text).map(JSONValue.string)))
+                await hub.loadModels(force: true)
             }
         }
         CardSection(title: "Per conversation") {
@@ -105,6 +106,24 @@ struct HubSettingsSections: View {
         CardSection(title: "Model calls per turn", note: "A turn that reaches its number wraps up with a final reply and no more tools. An agent's own maxSteps wins over both.") {
             NumberRow(label: "In a chat or session", unit: "calls", help: "Model calls in one of your turns. 1 to 2000.", saved: ConfigPath.value(c, "limits.maxSteps")?.number ?? 250) { await set("limits.maxSteps", .number($0)) }
             NumberRow(label: "In a subagent", unit: "calls", help: "Model calls in one subagent's turn. 1 to 2000.", saved: ConfigPath.value(c, "limits.subagentMaxSteps")?.number ?? 100) { await set("limits.subagentMaxSteps", .number($0)) }
+        }
+        // web settings/workflows.tsx SpeedGroup and BusyGroup: workflows.adaptive and models.overflow.mode
+        let adaptive = ConfigPath.value(c, "workflows.adaptive")?.bool ?? true
+        CardSection(title: "Speed", note: "Each plan pool or key learns how many requests it takes at once: up while it answers, down on a rate limit. Chats always go first.") {
+            toggle(c, "Adaptive limits", "workflows.adaptive", def: true, help: adaptive ? "Limits learned per route, with the hub load guard and overflow." : "Fixed limits: your caps below, else 8 per run, 6 per provider, 16 on the hub.")
+        }
+        CardSection(title: "When a model is busy", note: "Never applies to a model you named or to Same model for all work.") {
+            CardRow(label: "Run tier agents on another family when one is full or out", detail: adaptive ? "An agent asked for fast, smart or deep starts on the same tier elsewhere, never a lower one, and goes back after the reset." : "Off while adaptive limits are off.") {
+                Toggle("Other families when busy", isOn: Binding(get: { adaptive && ConfigPath.value(c, "models.overflow.mode")?.string != "off" },
+                                                                 set: { v in Task { await set("models.overflow.mode", .string(v ? "tier" : "off")) } }))
+                    .labelsHidden().tint(Tone.signal).disabled(!adaptive)
+            }
+            // web BusyGroup: whether overflow may spend API credit, and how long a busy route is waited for
+            if adaptive && ConfigPath.value(c, "models.overflow.mode")?.string != "off" {
+                toggle(c, "Also use pay-per-token keys", "models.overflow.metered", def: false, help: "Off: only plans take overflow. On: an API key may too, within its spend limits.")
+                NumberRow(label: "Wait before switching", unit: "s", help: "A home route with a shorter expected wait keeps the agent. 0 switches at once.",
+                          saved: ConfigPath.value(c, "models.overflow.waitSec")?.number ?? 15) { await set("models.overflow.waitSec", .number($0)) }
+            }
         }
         // web settings/workflows.tsx: the caps on workflow agents (WORKFLOW_LIMITS defaults and maxima)
         CardSection(title: "Workflow agents at once", note: "Only workflow agents count here. Extra calls wait in a queue and still finish. A higher number can hit a plan's rate limits sooner.") {

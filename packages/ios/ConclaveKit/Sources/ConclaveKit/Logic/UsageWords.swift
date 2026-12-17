@@ -16,6 +16,33 @@ public enum UsageRange: Int, Sendable, CaseIterable, Hashable {
     }
 }
 
+/// One range's reads, published together so the totals, the comparison and By chat never mix two ranges.
+public struct UsageRangeData: Sendable, Hashable {
+    public var range: UsageRange
+    public var summary: UsageSummary?
+    public var prev: UsageSummary?
+    public var chats: UsageByChat?
+    public var error: String?
+
+    /// A failed comparison or By chat is left out, never the last range's. A failed summary keeps the
+    /// last one only when it was for this same range (a refresh), and says why.
+    public init(_ range: UsageRange, summary: Result<UsageSummary, any Error>, prev: Result<UsageSummary, any Error>,
+                chats: Result<UsageByChat, any Error>, last: UsageRangeData?) {
+        self.range = range
+        self.prev = try? prev.get()
+        self.chats = try? chats.get()
+        switch summary {
+        case .success(let v): self.summary = v
+        case .failure(let e):
+            self.summary = last?.range == range ? last?.summary : nil
+            error = e.localizedDescription
+        }
+    }
+
+    /// What to show while `range` is picked: nil until that range's own reads arrived.
+    public func shown(for range: UsageRange) -> UsageRangeData? { self.range == range ? self : nil }
+}
+
 /// Numbers and words of the Usage page (Android logic/Format.kt, logic/Home.kt percent, web Meter.tsx windowLabel).
 public enum UsageWords {
     /// "4h 12m", "2m 05s", "45s", "2d 3h"; zero or less is "now".
@@ -158,9 +185,29 @@ public enum UsageWords {
         return c.count >= 10 && c[4] == "-" ? String(c[5..<10]) : key
     }
 
-    /// "120 calls, 1.2M in, 45k out, worth $3.10 at API prices".
+    /// "120 calls, 1.2M in, 45k out, 87% read from cache, worth $3.10 at API prices".
     public static func modelLine(_ b: UsageBucket) -> String {
-        "\(b.calls) calls, \(tokens(b.inputTokens)) in, \(tokens(b.outputTokens)) out" + (ApiValue.worthLine(b.costUsd, b.apiValueUsd).map { ", \($0)" } ?? "")
+        "\(b.calls) calls, \(tokens(b.inputTokens)) in, \(tokens(b.outputTokens)) out" + (cacheShare(b).map { ", \(percent($0)) read from cache" } ?? "")
+            + (ApiValue.worthLine(b.costUsd, b.apiValueUsd).map { ", \($0)" } ?? "")
+    }
+
+    /// A By account row: the bill beside its worth, the calls and its cache read share.
+    public static func accountLine(_ b: UsageBucket) -> String {
+        "\(ApiValue.billedLine(b.costUsd, b.apiValueUsd)), \(b.calls) calls" + (cacheShare(b).map { ", \(percent($0)) read from cache" } ?? "")
+    }
+
+    /// Cache reads over all prompt tokens (web UsagePage cacheRate); nil with no prompt tokens.
+    public static func cacheShare(_ b: UsageBucket) -> Double? {
+        let all = b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens
+        return all > 0 ? Double(b.cacheReadTokens) / Double(all) : nil
+    }
+
+    /// The By model rows (web UsagePage, Android UsageScreen): plan value first, then calls; plans bill $0.
+    public static func modelRows(_ rows: [UsageBucket], limit: Int = 12) -> [UsageBucket] {
+        Array(rows.filter { $0.calls > 0 || $0.costUsd > 0 }.sorted {
+            let a = ApiValue.worth($0.costUsd, $0.apiValueUsd), b = ApiValue.worth($1.costUsd, $1.apiValueUsd)
+            return a != b ? a > b : $0.calls > $1.calls
+        }.prefix(limit))
     }
 }
 

@@ -77,6 +77,8 @@ describe('with a workflow service', () => {
   test('starting a run checks its body', async () => {
     expect((await hub.api('/api/workflows/runs', { method: 'POST', json: {} })).status).toBe(400);
     expect((await hub.api('/api/workflows/runs', { method: 'POST', json: { name: 'x', budget: { tokens: -5 } } })).status).toBe(400);
+    // a fraction under 1 would be cut to 0 and drop the limit
+    for (const k of ['tokens', 'inputTokens', 'calls']) expect((await hub.api('/api/workflows/runs', { method: 'POST', json: { name: 'x', budget: { [k]: 0.5 } } })).status).toBe(400);
     expect((await hub.api('/api/workflows/runs', { method: 'POST', json: { name: 'x', background: 'yes' } })).status).toBe(400);
     expect((await hub.api('/api/workflows/runs', { method: 'POST', json: { name: 'x', device: 'nope' } })).status).toBe(409);
     const ok = await hub.api('/api/workflows/runs', { method: 'POST', json: { name: 'review-changes', args: { base: 'main' }, budget: { tokens: 500000.7, costUsd: 3 }, background: true } });

@@ -15,8 +15,43 @@ struct SwitchChoiceSheet: View {
 
     var body: some View {
         let phone = Metrics(sizeClass).compact
-        let e = step.estimate
         let name = ModelRefs.displayName(step.model)
+        if let e = step.estimate { priced(e, phone: phone, name: name) } else { unknown(phone: phone, name: name) }
+    }
+
+    /// The price check failed: nothing switches on its own. Stay, Full history at an unknown cost, or Retry.
+    private func unknown(phone: Bool, name: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Switch to \(name)").font(.sans(phone ? 17 : 15, .semibold)).foregroundStyle(Tone.fg)
+            Text(SwitchWords.unknownLine).font(.sans(phone ? 14 : 13)).foregroundStyle(Tone.fg3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Stay") { hub.switchStep = nil }
+                    .buttonStyle(CVButton(look: .solid, height: phone ? 44 : 30))
+                Button(busy ? "Switching" : "Full history") {
+                    busy = true
+                    Task { await hub.switchModel(step.sessionId, step.model, brief: false) }
+                }
+                .buttonStyle(CVButton(look: .quiet, height: phone ? 44 : 30))
+                Spacer(minLength: 0)
+                Button("Retry") {
+                    busy = true
+                    hub.switchStep = nil
+                    Task { await hub.pickModel(step.sessionId, step.model) }
+                }
+                .buttonStyle(CVButton(look: .quiet, height: phone ? 44 : 30))
+            }
+            .disabled(busy)
+            .padding(.top, 2)
+            Spacer(minLength: 0)
+        }
+        .padding(phone ? 20 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tone.bg)
+        .accessibilityIdentifier("switch-choice")
+    }
+
+    private func priced(_ e: SwitchEstimate, phone: Bool, name: String) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Switch to \(name)").font(.sans(phone ? 17 : 15, .semibold)).foregroundStyle(Tone.fg)
@@ -33,7 +68,7 @@ struct SwitchChoiceSheet: View {
                 if let s = SwitchWords.suggestion(e, briefPicked: brief) {
                     Text(s).font(.sans(phone ? 13 : 12)).foregroundStyle(Tone.fg3)
                 }
-                buttons(phone, name: name)
+                buttons(e, phone, name: name)
                 Text(SwitchWords.askLine(e, name: name)).font(.sans(phone ? 13 : 12)).foregroundStyle(Tone.fg3)
             }
             .padding(phone ? 20 : 16)
@@ -43,11 +78,11 @@ struct SwitchChoiceSheet: View {
         .accessibilityIdentifier("switch-choice")
     }
 
-    private func buttons(_ phone: Bool, name: String) -> some View {
+    private func buttons(_ e: SwitchEstimate, _ phone: Bool, name: String) -> some View {
         HStack(spacing: 8) {
             Button(busy ? "Switching" : "Switch") {
-                let useBrief = brief && step.estimate.brief != nil
-                if step.estimate.brief != nil { rememberBrief = brief }
+                let useBrief = brief && e.brief != nil
+                if e.brief != nil { rememberBrief = brief }
                 busy = true
                 Task { await hub.switchModel(step.sessionId, step.model, brief: useBrief) }
             }
