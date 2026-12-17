@@ -68,6 +68,14 @@ class MapViewModel(hub: HubRepository, private val settings: SettingsStore) : Hu
                 wasOpen = open
             }
         }
+        // back on screen: no map.delta came while the app was hidden (HubRepository.runLive), so load again
+        viewModelScope.launch {
+            var was = hub.visible.value
+            hub.visible.collect { v ->
+                if (v && !was && replay.value == null) load()
+                was = v
+            }
+        }
     }
 
     fun load() {

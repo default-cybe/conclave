@@ -11,10 +11,14 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Memory learns from each chat once at a time and never loses its place, treats recalled notes and hook text as the hub's words rather than yours, and stops repeating the same remembered facts every turn until they change or the chat is compacted.
 - A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
+- The web app no longer misses an approval or question asked while it opens, keeps the ones it shows when the hub briefly fails to list them, opens before the archive and other lists finish loading, downloads large screenshots and files only when they come on screen, and keeps a chat's messages with Try again (or Retry for earlier messages) when they fail to load.
 - When the model cannot read one picture in a chat, Conclave no longer deletes a different, good picture: it removes only the one the model named, or answers that turn without pictures and keeps them all. For models without vision, a picture whose description failed or did not fit in one request is described again on a later message instead of staying unreadable for good.
+- Ending a meeting in the desktop app no longer loses the last words said before End: the notes are written once they reach the hub. If they cannot be sent within 20 seconds, the overlay says how many are missing and offers Retry or End anyway. Ctrl+Alt+K (Cmd+Alt+K on a Mac) now lets you reach every overlay control with Tab, and Escape gives the focus back.
 - The attachment list now shows a picture the model could not read as not sent, and the step-limit report of such a turn no longer fails on it. Copies of a broken picture leave together. For models without vision, a blank description is retried, older chats with a failed description recover, and a picture already described before a compaction is not described again.
 - Android: you can now create, copy, edit and delete agents, accept or reject memories waiting for review after an import, manage the people in a shared chat, revoke connected apps, and browse a device's files, as on the web and iPad apps.
+- Android: after a dropped connection the open chat shows messages deleted or rewound on another device as gone, the app no longer loses updates when it falls behind, the background connection stops downloading live reply text, a chat only counts as read once its messages show while you are looking at it, a failed reload is retried in full, text streamed during a reload stays, and the Map stops live updates while the app is in the background.
 
 ## [0.4.148] - 2026-12-17
 

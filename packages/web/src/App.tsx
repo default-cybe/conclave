@@ -83,13 +83,19 @@ export function App() {
     useReach.setState({ stranger: undefined });
     stopLive();
     await connectClient(conn);
-    // another hub may be behind this connection: chats shown before are refetched
-    await loadAll({ transcripts: true });
-    startLive();
-    setPhase('ready');
-    // signed in from a forced Connect screen (Sign out, Add account): a reload opens the app, not Connect again
-    const clean = withoutConnectParam(location.pathname, location.search, location.hash);
-    if (clean) history.replaceState(history.state, '', clean);
+    // listen first, then read: an approval or a question asked while the lists load arrives as an event
+    // (a socket that does not open in 3s does not hold the app; it keeps trying, and refetches the asks once it opens)
+    await startLive();
+    // another hub may be behind this connection: chats shown before are refetched; the app opens before the rest loads
+    await loadAll({
+      transcripts: true,
+      ready: () => {
+        setPhase('ready');
+        // signed in from a forced Connect screen (Sign out, Add account): a reload opens the app, not Connect again
+        const clean = withoutConnectParam(location.pathname, location.search, location.hash);
+        if (clean) history.replaceState(history.state, '', clean);
+      },
+    });
   };
 
   /** Not reached: a stranger gets its screen, a refused token the Connect screen, no answer the shell with the offline banner. */

@@ -84,6 +84,8 @@ export async function runHarnessTurn(engine: Engine, runner: SessionRunner, sess
   // It is always sent: the adapter uses it only when it has to open a new harness session.
   const lastUser = [...allMsgs].reverse().find((m) => m.role === 'user' && m.kind === 'normal');
   const promptBlocks: ContentBlock[] = lastUser ? lastUser.content.filter((b) => b.type === 'text' || b.type === 'image') : [{ type: 'text', text: '' }];
+  // a new harness session gets the prior context without its reminders: memories recall held back as already shown go with the prompt
+  if (!resumeId) promptBlocks.push(...runner.heldRecall());
   const priorContext = renderTranscript(allMsgs.slice(0, -1), { maxChars: 40_000, includeTools: false });
 
   const projects = projectsOf(engine);

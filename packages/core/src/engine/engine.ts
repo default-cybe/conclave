@@ -1308,6 +1308,8 @@ export class Engine implements EngineApi {
       }
     }
     this.repos.messages.truncateAfter(id, seq);
+    // the next messages reuse the cut seqs: extraction picks up from the cut, and a run in flight drops what it read
+    this.memoryFor(this.accountOf(s)).rewound?.(id, seq);
     const count = this.repos.messages.list(id).length;
     const next = { ...this.requireSession(id), stats: { ...s.stats, messages: count }, status: 'idle' as SessionStatus, updatedAt: Date.now() };
     this.repos.sessions.update(next);
@@ -2488,14 +2490,15 @@ export class Engine implements EngineApi {
     const s = this.repos.sessions.get(id);
     if (!s) return;
     const memory = this.memorySettings(this.accountOf(s));
+    // a seat turn's transcript holds other people's words as quoted data: extraction and Learnings read only the starter's own words and replies, from one shared read
+    let own: Message[] | undefined;
+    const transcript = () => (own ??= this.turnMessages(id).filter((m) => !quotedOf(m)));
     if (memory.enabled && memory.autoExtract && this.agentFor(s).memory !== 'none' && s.mode !== 'jury' && this.savesMemory(s)) {
-      // a seat turn's transcript holds other people's words as quoted data: extraction learns only from the starter's own words and replies
-      const transcript = this.turnMessages(id).filter((m) => !quotedOf(m));
       void this.memoryFor(this.accountOf(s))
-        .extract(id, transcript, { project: s.cwd, agent: s.agent })
+        .extract(id, transcript(), { project: s.cwd, agent: s.agent })
         .catch((err) => log.debug('memory extract failed', err));
     }
-    this.captureLearnings(s);
+    this.captureLearnings(s, transcript);
     // a push carries the title through the phone vendor's servers: an incognito session sends none
     if (!s.incognito) this.notifyEvent('sessionDone', { title: s.title, body: 'Session finished a turn', level: 'success', sessionId: id, link: `/s/${id}`, thread: this.askOrigin(id).rootSessionId });
     this.retitle(s);
@@ -2507,14 +2510,14 @@ export class Engine implements EngineApi {
    * incognito session, a subagent, a routine run, a meeting or a jury, and
    * only the account's own words (typedBy skips another account's messages).
    */
-  private captureLearnings(s: Session): void {
+  private captureLearnings(s: Session, transcript: () => Message[]): void {
     if (!this.memorySettings(this.accountOf(s)).enabled || s.incognito || s.parentId || s.routineId || s.meta?.subagent || s.meta?.seat) return;
     // "Use only" (chat.memorySave false) reads memory and saves nothing, so it queues nothing to save either
     if (s.kind === 'meeting' || s.mode === 'jury' || !this.savesMemory(s) || this.agentFor(s).memory === 'none') return;
     const svc = assistantFor(this, this.accountOf(s));
     if (!svc) return;
     try {
-      svc.learnings.capture(s.id, this.turnMessages(s.id).filter((m) => !quotedOf(m)), { title: s.title, agent: s.agent, cwd: s.cwd });
+      svc.learnings.capture(s.id, transcript(), { title: s.title, agent: s.agent, cwd: s.cwd });
     } catch (err) {
       log.debug('learning capture failed', err);
     }

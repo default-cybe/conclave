@@ -38,6 +38,9 @@ export interface SqliteMemoryOptions {
 }
 
 type Row = Record<string, any>;
+type ExtractOpts = { project?: string; agent?: string; report?: ExtractReport };
+/** reports: every waiting caller's, each credited by the runs that cover its messages. cut: a rewind dropped the messages of the run in flight. */
+type ExtractSlot = { next?: { messages: Message[]; opts: ExtractOpts }; done?: Promise<MemoryEntry[]>; reports: Set<ExtractReport>; cut?: boolean };
 
 interface ScopeRef {
   scope: MemoryScope;
@@ -201,6 +204,8 @@ export class SqliteMemory implements MemoryService {
   private kv: KvRepo;
   private now: () => number;
   private extractRetryMs: number;
+  /** One extraction per session at a time; calls made meanwhile leave their messages for one follow-up run. */
+  private extracting = new Map<string, ExtractSlot>();
   /** Whose memory this is: every query filters on it, every insert sets it. */
   readonly accountId: string;
   /** The owner's notes did not answer: inOwnNotes does not ask them again until then. */
@@ -1017,7 +1022,49 @@ export class SqliteMemory implements MemoryService {
     return `memory.extract.${sessionId}`;
   }
 
-  async extract(sessionId: string, messages: Message[], opts: { project?: string; agent?: string; report?: ExtractReport }): Promise<MemoryEntry[]> {
+  /** Advance a session's extraction offset; a late or stale run never moves it back. */
+  private advance(sessionId: string, seq: number): void {
+    if (seq > this.kv.get<number>(this.offsetKey(sessionId), -1)) this.kv.set(this.offsetKey(sessionId), seq);
+  }
+
+  /** A rewind kept the session's messages up to seq: the run in flight saves nothing, and the offset goes back to the cut. */
+  rewound(sessionId: string, seq: number): void {
+    const slot = this.extracting.get(sessionId);
+    if (slot) {
+      slot.next = undefined;
+      slot.cut = true;
+    }
+    if (this.kv.get<number>(this.offsetKey(sessionId), -1) > seq) this.kv.set(this.offsetKey(sessionId), seq);
+  }
+
+  extract(sessionId: string, messages: Message[], opts: ExtractOpts): Promise<MemoryEntry[]> {
+    const busy = this.extracting.get(sessionId);
+    if (busy) {
+      // the newest call wins: its messages are the longest transcript, and the follow-up reads the offset afresh
+      busy.next = { messages, opts };
+      if (opts.report) busy.reports.add(opts.report);
+      return busy.done!;
+    }
+    const slot: ExtractSlot = { next: { messages, opts }, reports: new Set(opts.report ? [opts.report] : []) };
+    this.extracting.set(sessionId, slot);
+    slot.done = (async () => {
+      const out: MemoryEntry[] = [];
+      try {
+        while (slot.next) {
+          const job = slot.next;
+          slot.next = undefined;
+          slot.cut = false;
+          out.push(...(await this.extractOnce(sessionId, job.messages, job.opts, slot)));
+        }
+      } finally {
+        this.extracting.delete(sessionId);
+      }
+      return out;
+    })();
+    return slot.done;
+  }
+
+  private async extractOnce(sessionId: string, messages: Message[], opts: ExtractOpts, slot: ExtractSlot): Promise<MemoryEntry[]> {
     if (!this.cfg.enabled) return [];
     const offset = this.kv.get<number>(this.offsetKey(sessionId), -1);
     const fresh = messages.filter((m) => m.seq > offset);
@@ -1026,7 +1073,7 @@ export class SqliteMemory implements MemoryService {
     const transcript = renderTranscript(fresh);
     const hasUser = fresh.some((m) => m.role === 'user' && m.kind === 'normal');
     if (!hasUser || transcript.length < 40) {
-      this.kv.set(this.offsetKey(sessionId), lastSeq);
+      this.advance(sessionId, lastSeq);
       return [];
     }
 
@@ -1058,12 +1105,14 @@ export class SqliteMemory implements MemoryService {
       log.warn(`extraction failed for ${sessionId}: ${(err as Error).message}`);
       return [];
     }
+    // rewound meanwhile: these messages are gone, and the offset stays at the cut
+    if (slot.cut) return [];
     // imported notes belong to their connection: shown as context, never updated
     const parsed = parseExtraction(reply, new Set(related.filter((r) => !isImported(r)).map((r) => r.id)));
     if (!parsed) {
       log.warn(`extraction reply for ${sessionId} was not JSON`);
       // move on anyway so a model that cannot do JSON does not loop on the same messages
-      this.kv.set(this.offsetKey(sessionId), lastSeq);
+      this.advance(sessionId, lastSeq);
       return [];
     }
     if (parsed.dropped) log.info(`dropped ${parsed.dropped} memory item(s) that looked like secrets`);
@@ -1080,7 +1129,7 @@ export class SqliteMemory implements MemoryService {
     const inNotes = new Set(checked.filter((_, i) => known[i]));
     if (inNotes.size) {
       log.info(`${inNotes.size} learned fact(s) from ${sessionId} are already in the owner's notes, not saved again`);
-      if (opts.report) opts.report.inNotes += inNotes.size;
+      for (const r of slot.reports) r.inNotes += inNotes.size;
     }
     for (const a of parsed.add) {
       if (inNotes.has(a)) continue;
@@ -1095,7 +1144,7 @@ export class SqliteMemory implements MemoryService {
         log.warn(`saving extracted memory failed: ${(err as Error).message}`);
       }
     }
-    this.kv.set(this.offsetKey(sessionId), lastSeq);
+    if (!slot.cut) this.advance(sessionId, lastSeq);
     return out;
   }
 

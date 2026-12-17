@@ -17,7 +17,7 @@ import { desktop, ipc } from './desktop';
 import { applyEvent, emptyView, loadDetail, type MeetingView } from './model';
 import type { DesktopMeetingStatus, MeetingEvent } from './wire';
 import { Ready, Setup } from './Setup';
-import { Handle, Live } from './Live';
+import { Handle, Live, type Ending } from './Live';
 import { currentSize, setHover, setLive, setSize, startDock, useDock } from './dock';
 
 export interface Conn {
@@ -238,9 +238,19 @@ function useDesktop() {
   return { status, levels };
 }
 
+/**
+ * Ready before listening, the live screen while it listens, and still the live screen while its
+ * End sends the last words or offers Retry: the capture is off then, but the hub may not have a
+ * word yet (still 'ready'), and the Ready screen would lose the Retry (web-6). Pure, for tests.
+ */
+export function showsReady(status: string, listening: boolean, ending: Ending | undefined): boolean {
+  return (status === 'preparing' || status === 'ready') && !listening && ending === undefined;
+}
+
 function MeetingScreen({ conn, api, meetingId }: { conn: Conn; api: MeetingApi; meetingId: string }) {
   const { view, ws, error } = useMeetingView(conn, api, meetingId);
   const { status, levels } = useDesktop();
+  const ending = useState<Ending>();
   const m = view.meeting;
   if (!m)
     return (
@@ -249,7 +259,7 @@ function MeetingScreen({ conn, api, meetingId }: { conn: Conn; api: MeetingApi; 
       </Panel>
     );
   const listening = !!status?.live && status.meetingId === m.id;
-  if ((m.status === 'preparing' || m.status === 'ready') && !listening)
+  if (showsReady(m.status, listening, ending[0]))
     return (
       <Panel>
         <Ready api={api} view={view} desktop={status} />
@@ -263,7 +273,7 @@ function MeetingScreen({ conn, api, meetingId }: { conn: Conn; api: MeetingApi; 
     );
   return (
     <Panel handle={<Handle levels={levels} paused={status?.live ? status.paused : m.status === 'paused'} failed={status?.stt.state === 'failed'} />}>
-      <Live api={api} view={view} desktop={status} levels={levels} ws={ws} />
+      <Live api={api} view={view} desktop={status} levels={levels} ws={ws} ending={ending} />
     </Panel>
   );
 }

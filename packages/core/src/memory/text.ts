@@ -1,5 +1,6 @@
 import type { ContentBlock, Message } from '../types';
 import { oneLine, truncateMiddle } from '../util/text';
+import { isReminder } from '../session/transcript';
 import { redactSecrets } from './secrets';
 
 const STOPWORDS = new Set(
@@ -155,13 +156,19 @@ function blockText(b: ContentBlock): string {
 
 /**
  * Plain text transcript for the small model. Notices and compaction summaries
- * are skipped, secrets are redacted before anything leaves the hub.
+ * are skipped, and so are system reminders (hook context, recalled memories):
+ * the hub wrote them, not the user. Secrets are redacted before anything leaves the hub.
  */
 export function renderTranscript(messages: Message[], maxChars = 24_000): string {
   const lines: string[] = [];
   for (const m of messages) {
     if (m.kind === 'notice' || m.kind === 'summary') continue;
-    const text = m.content.map(blockText).filter(Boolean).join('\n').trim();
+    const text = m.content
+      .filter((b) => !isReminder(b))
+      .map(blockText)
+      .filter(Boolean)
+      .join('\n')
+      .trim();
     if (!text) continue;
     const who = m.role === 'user' ? (m.kind === 'aside' ? `Aside (${m.author ?? 'other model'})` : 'User') : m.kind === 'aside' ? `Aside (${m.author ?? m.model ?? 'other model'})` : 'Assistant';
     lines.push(`${who}: ${text}`);
@@ -169,12 +176,12 @@ export function renderTranscript(messages: Message[], maxChars = 24_000): string
   return truncateMiddle(redactSecrets(lines.join('\n\n')), maxChars, 'omitted').text;
 }
 
-/** Text the user typed in these messages (for picking related memories). */
+/** Text the user typed in these messages (for picking related memories), without system reminders. */
 export function userText(messages: Message[], maxChars = 2000): string {
   const parts: string[] = [];
   for (const m of messages) {
     if (m.role !== 'user' || m.kind !== 'normal') continue;
-    for (const b of m.content) if (b.type === 'text') parts.push(b.text);
+    for (const b of m.content) if (b.type === 'text' && !isReminder(b)) parts.push(b.text);
   }
   const s = parts.join('\n');
   return s.length > maxChars ? s.slice(-maxChars) : s;

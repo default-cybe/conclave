@@ -34,6 +34,7 @@ import { parseJsonObject } from '../memory/extract';
 import { asFact, orderIn } from '../memory/facts';
 import { containsSecret, redactSecrets } from '../memory/secrets';
 import { quotedOf } from '../session/quoted';
+import { isReminder } from '../session/transcript';
 import { newId } from '../util/ids';
 import { logger } from '../util/log';
 import { HEALTH, TYPED } from './recap';
@@ -161,7 +162,12 @@ export function candidatesFrom(msgs: Message[], o: { afterSeq: number; accountId
       continue;
     }
     if (m.seq <= o.afterSeq || !typedBy(m, o.accountId)) continue;
-    const text = textOf(m);
+    // what they typed, without the reminders the hub added to the same message (hook context, recalled memories)
+    const text = m.content
+      .filter((b): b is { type: 'text'; text: string } => b.type === 'text' && !isReminder(b))
+      .map((b) => b.text)
+      .join('\n')
+      .trim();
     const cue = cueOf(text);
     if (!cue) continue;
     out.push({ sessionId: m.sessionId, seq: m.seq, text: text.slice(0, 600), cue, before, ...(skill ? { skill } : {}), ...o.session, at: o.now });

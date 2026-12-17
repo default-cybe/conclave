@@ -217,13 +217,13 @@ final class ScreenshotTests: XCTestCase {
     /// Settings > Look: Next look, Palette (Classic and five), Adaptive accent.
     @MainActor func testNextSettingsLight() throws { try page("nextsettings", "light", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
     @MainActor func testNextSettingsDark() throws { try page("nextsettings", "dark", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
-    /// Next Home: the lake hero with the device boats, the box on its edge, Pick up.
+    /// Home under the Next look: Classic's Home (greeting, what needs you, the box) in the Next palette.
     /// iPad only: a phone starts on the list (the collapsed split view's sidebar), so Home never shows there.
     @MainActor func testNextHomeLight() throws {
         guard prefix == "ipad" else { throw XCTSkip("a phone starts on the list, not Home") }
-        try page("nexthome", "light", ["-next", "-sideMode", "chat"]) { $0.staticTexts["next-home-live"] }
+        try page("nexthome", "light", ["-next", "-sideMode", "chat"]) { Self.text($0, "Good ") }
     }
-    @MainActor func testNextHomeDark() throws { try page("nexthome", "dark", ["-next", "-sideMode", "chat"]) { $0.staticTexts["next-home-live"] } }
+    @MainActor func testNextHomeDark() throws { try page("nexthome", "dark", ["-next", "-sideMode", "chat"]) { Self.text($0, "Good ") } }
 
     /// Assistant in the mode switch opens its one chat (a1) at once.
     @MainActor func testNextAssistantLight() throws {
