@@ -292,7 +292,7 @@ export class UpdateService {
     const job: UpdateJobDto = { id: randomBytes(6).toString('hex'), version: m.version, from: this.engine.version, phase: 'downloading', startedAt: this.now(), by, done: 0, total: artifact.size };
     this.job = job;
     this.audit(by, 'update.start', `${job.from} -> ${job.version}`);
-    void this.run(job, m, target, key).catch((err) => this.fail(job, err));
+    void this.run(job, m, target, key, !!opts.force).catch((err) => this.fail(job, err));
     return this.status();
   }
 
@@ -300,6 +300,8 @@ export class UpdateService {
     job.phase = 'failed';
     job.message = err instanceof UpdateError || err instanceof HttpError ? (err as Error).message : `The update stopped: ${(err as Error).message}`;
     job.finishedAt = this.now();
+    // "Update when idle" is a one-shot: a failed try does not come back every tick
+    this.engine.repos.kv.delete(WHEN_IDLE_KEY);
     this.audit(job.by, 'update.failed', `${job.from} -> ${job.version}: ${job.message}`);
     this.engine.repos.kv.set('update.audited', job.id);
     this.tell(job);
@@ -318,7 +320,7 @@ export class UpdateService {
     }
   }
 
-  private async run(job: UpdateJobDto, m: UpdateManifest, target: string, key: KeyState): Promise<void> {
+  private async run(job: UpdateJobDto, m: UpdateManifest, target: string, key: KeyState, force = false): Promise<void> {
     const artifact = m.hub[target];
     mkdirSync(this.updatesDir, { recursive: true, mode: 0o755 });
     const final = join(this.updatesDir, artifact.file);
@@ -340,6 +342,15 @@ export class UpdateService {
       throw err;
     }
     renameSync(part, final);
+    // the download can take minutes: work that started meanwhile is not cut (Update anyway still is)
+    if (!force && !this.engine.isIdle()) {
+      this.job = undefined;
+      this.idleTicks = 0;
+      this.triedAuto.delete(m.version);
+      if (job.by !== 'auto') this.engine.repos.kv.set(WHEN_IDLE_KEY, m.version);
+      this.audit(job.by === 'auto' ? 'update' : job.by, 'update.when_idle', `${job.from} -> ${job.version}: work started during the download, installs once nothing runs`);
+      return;
+    }
     const req: UpdateRequest = {
       id: job.id,
       version: m.version,
@@ -359,6 +370,7 @@ export class UpdateService {
     job.message = `Installing Conclave ${m.version}. The hub restarts in a moment.`;
     const start = this.opts.startFinisher ?? startFinisher;
     await start(req, this.install, this.updatesDir);
+    this.engine.repos.kv.delete(WHEN_IDLE_KEY);
     this.followState();
   }
 
@@ -438,9 +450,12 @@ export class UpdateService {
     const failed = this.triedAuto.has(latest.version) || (this.job?.version === latest.version && this.job.phase !== 'done');
     if (!whenIdle && failed) return;
     if (!(whenIdle || idleMode ? this.idleTicks >= 2 : idle)) return;
-    this.engine.repos.kv.delete(WHEN_IDLE_KEY);
+    // the when-idle intent is cleared once the finisher has the update, or when the try fails
     this.triedAuto.add(latest.version);
-    await this.apply(latest.version, 'auto').catch((err) => log.warn('automatic update did not start', { error: (err as Error).message }));
+    await this.apply(latest.version, 'auto').catch((err) => {
+      this.engine.repos.kv.delete(WHEN_IDLE_KEY);
+      log.warn('automatic update did not start', { error: (err as Error).message });
+    });
   }
 
   // -------------------------------------------------------------------------

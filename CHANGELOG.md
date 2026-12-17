@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Hub updates no longer restart the hub when a session starts while the update downloads, and the desktop app no longer updates itself during a meeting; both wait until nothing runs. "Update anyway" still installs at once.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

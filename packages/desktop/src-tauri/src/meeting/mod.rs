@@ -145,6 +145,7 @@ pub fn status() -> DesktopMeetingStatus {
     }
 }
 
+/// A meeting is being captured, also while paused: an app update waits for it (UpdateHost::idle).
 pub fn is_live() -> bool {
     RUN.lock().unwrap().is_some()
 }
@@ -1019,6 +1020,18 @@ fn stop_and_say(app: &AppHandle) {
 mod tests {
     use super::{clamp_height, edge_tab, first_registered, should_emit, with_rec_dot, Hearing, Levels, KEY_CLICK, KEY_CLICK_FALLBACK};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_captured_meeting_holds_app_updates_also_while_paused() {
+        use super::{is_live, Run, RUN};
+        use std::sync::{atomic::AtomicBool, Arc};
+        assert!(!is_live());
+        let paused = Arc::new(AtomicBool::new(true));
+        *RUN.lock().unwrap() = Some(Run { id: "m1".into(), stop: Default::default(), paused, mic: Default::default(), sys: Default::default(), stt: Default::default(), up: Default::default() });
+        assert!(is_live());
+        RUN.lock().unwrap().take();
+        assert!(!is_live());
+    }
 
     #[test]
     fn click_through_falls_back_to_shift_when_the_hotkey_is_taken() {

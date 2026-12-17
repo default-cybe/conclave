@@ -566,22 +566,31 @@ describe('automatic updates', () => {
     releases.publish('0.5.0', buildArchive('0.5.0'));
     const engine = createFakeEngine(config);
     let now = noon;
+    let starts = 0;
+    let onFetch: ((url: string) => void) | undefined;
     const svc = new UpdateService(engine, {
       install: { kind: 'systemd-user', canUpdate: true, dir: tmp('auto'), unit: 'conclave-hub.service', scope: 'user', helper: 'systemd-run' },
       key: KEY,
-      fetch: releases.fetch,
+      fetch: ((input: string | URL | Request, init?: RequestInit) => {
+        onFetch?.(String(input));
+        return releases.fetch(input, init);
+      }) as typeof fetch,
       manifestUrl: releases.manifestUrl,
       updatesDir: join(tmp('auto-home'), 'updates'),
       background: false,
       now: () => now,
       pollMs: 60_000,
-      startFinisher: async () => {},
+      startFinisher: async () => {
+        starts++;
+      },
     });
     const started = () => svc.status().job?.version;
     return {
       engine,
       svc,
       started,
+      starts: () => starts,
+      onFetch: (h: (url: string) => void) => (onFetch = h),
       at: (t: number) => (now = t),
       done: () => {
         svc.dispose();
@@ -670,9 +679,66 @@ describe('automatic updates', () => {
       await a.svc.tick();
       await a.svc.tick();
       expect(a.svc.status().job).toMatchObject({ version: '0.5.0', by: 'auto' });
+      await waitFor(() => a.starts() === 1, 3000, 'handed off');
       expect(a.svc.status().whenIdle).toBeUndefined();
     } finally {
       a.done();
+    }
+  });
+
+  test('work that starts during the download: no restart, the when-idle intent stays, it installs once idle again', async () => {
+    const a = auto({ updates: { auto: false } });
+    try {
+      await a.svc.applyWhenIdle('0.5.0', 'owner');
+      a.onFetch((url) => {
+        if (url.includes(hubArchive(TARGET))) a.engine.busyWork = () => [WORK];
+      });
+      await a.svc.tick();
+      await a.svc.tick();
+      await waitFor(() => !a.svc.status().job, 3000, 'download done');
+      expect(a.starts()).toBe(0);
+      expect(a.svc.status().whenIdle).toBe('0.5.0');
+      a.onFetch(() => {});
+      a.engine.busyWork = () => [];
+      await a.svc.tick();
+      expect(a.started()).toBeUndefined();
+      await a.svc.tick();
+      await waitFor(() => a.starts() === 1, 3000, 'handed off once');
+      expect(a.svc.status().whenIdle).toBeUndefined();
+    } finally {
+      a.done();
+    }
+  });
+
+  test('automatic update: work that starts during the download is not cut; Update anyway still is', async () => {
+    const a = auto();
+    try {
+      a.onFetch((url) => {
+        if (url.includes(hubArchive(TARGET))) a.engine.busyWork = () => [WORK];
+      });
+      await a.svc.tick();
+      await a.svc.tick();
+      await waitFor(() => !a.svc.status().job, 3000, 'download done');
+      expect(a.starts()).toBe(0);
+      // the version is not marked as tried: it installs once idle again
+      a.onFetch(() => {});
+      a.engine.busyWork = () => [];
+      await a.svc.tick();
+      await a.svc.tick();
+      await waitFor(() => a.starts() === 1, 3000, 'handed off once idle');
+    } finally {
+      a.done();
+    }
+    const b = auto({ updates: { auto: false } });
+    try {
+      await b.svc.check();
+      b.onFetch((url) => {
+        if (url.includes(hubArchive(TARGET))) b.engine.busyWork = () => [WORK];
+      });
+      await b.svc.apply('0.5.0', 'owner', { force: true });
+      await waitFor(() => b.starts() === 1, 3000, 'forced handoff');
+    } finally {
+      b.done();
     }
   });
 });
