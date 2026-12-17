@@ -762,8 +762,6 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenToday = { nav.navigate(Routes.TODAY) { launchSingleTop = true } },
                     onOpenUsage = openUsage,
-                    onOpenCanvas = { navigateTop(nav, Routes.CANVAS) },
-                    onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
                 )
             }
             composable(Routes.LOGS) { LogsScreen(onBack = back) }
