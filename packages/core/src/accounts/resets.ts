@@ -12,6 +12,7 @@
  */
 import type { AccountDto, ResetCredit } from '../client/accounts';
 import type { LimitWindow } from '../types';
+import { governing } from './windows';
 
 /** Where the owner uses a reset by hand. Claude: support.claude.com/en/articles/17007452 ("Reset for free" in Settings > Usage). */
 export const RESET_LINKS = {
@@ -80,6 +81,8 @@ export interface RedeemEntry {
   at: number;
   /** A window was full when it was sent: only then can a later read prove the reset happened. */
   wasFull?: boolean;
+  /** The plan windows that were full when it was sent: a read must show each of them again. */
+  full?: string[];
 }
 
 /**
@@ -94,9 +97,18 @@ export function redeemFor(saved: RedeemEntry | undefined, creditId: string, now:
   return { entry: { id: uuid(), creditId, at: now }, reused: false };
 }
 
-/** The plan was full at the attempt, and a fresh read after it shows no full window: the reset went through (or the window reset itself). */
-export function pendingSettled(pending: RedeemEntry, windows: Pick<LimitWindow, 'usedPercent' | 'observedAt'>[]): boolean {
-  return !!pending.wasFull && windows.length > 0 && windows.every((w) => (w.observedAt ?? 0) > pending.at && (w.usedPercent ?? 0) < 100);
+/**
+ * The plan was full at the attempt, and a fresh read after it shows every
+ * plan window (not code review, not credits) with a number under 100: the
+ * reset went through (or the window reset itself). An incomplete read
+ * (credits only, a window missing, no number) proves nothing, and neither
+ * does any read for an attempt saved before `full` (which window was full is
+ * not known): only a consume answer settles that one.
+ */
+export function pendingSettled(pending: RedeemEntry, windows: LimitWindow[]): boolean {
+  const plan = governing(windows);
+  const clear = (w: LimitWindow) => (w.observedAt ?? 0) > pending.at && typeof w.usedPercent === 'number' && w.usedPercent < 100;
+  return !!pending.wasFull && !!pending.full?.length && plan.length > 0 && plan.every(clear) && pending.full.every((n) => plan.some((w) => w.name === n));
 }
 
 /** What autoPick needs of a ChatGPT plan. until: the end of its full usage window, not a block the hub guessed. */
@@ -105,14 +117,16 @@ export type AutoInput = Pick<AccountDto, 'id' | 'enabled' | 'state' | 'until' | 
 /**
  * autoPick's input from the account list. A plan CLIProxyAPI does not list
  * now is unknown; a block counts only from a full window the plan's usage
- * read reported (source oauth), never from a 429 guess (blockedUntil); a plan
- * with a pending attempt offers no credit.
+ * read reported (source oauth) with its own number, never from a 429 guess
+ * (blockedUntil) or a percent inferred from limit_reached; a plan with a
+ * pending attempt, or no fresh list of its saved resets, offers no credit.
  */
 export function autoInputs(accounts: AccountDto[], listed: string[], pending: Record<string, RedeemEntry>): AutoInput[] {
   return accounts
     .filter((a) => a.kind === 'subscription' && a.vendor === 'openai')
     .map((a) => {
-      const full = a.windows.filter((w) => w.source === 'oauth' && (w.usedPercent ?? 0) >= 100 && w.resetsAt);
+      // only windows that limit the plan's models: a full code review window or credits never make a block
+      const full = governing(a.windows).filter((w) => w.source === 'oauth' && !w.inferred && (w.usedPercent ?? 0) >= 100 && w.resetsAt);
       const known = !!a.credential && listed.includes(a.credential);
       const waiting = !!a.credential && !!pending[a.credential];
       return {
@@ -121,7 +135,8 @@ export function autoInputs(accounts: AccountDto[], listed: string[], pending: Re
         state: !known ? 'unknown' : full.length ? a.state : a.state === 'limited' ? 'guessed' : a.state,
         until: full.length ? Math.max(...full.map((w) => w.resetsAt!)) : undefined,
         observedAt: full.length ? Math.min(...full.map((w) => w.observedAt ?? 0)) : undefined,
-        credits: waiting ? [] : (a.resets?.credits ?? (a.resets?.available ? [{ id: '' }] : [])),
+        // only a fresh list: after a failed list read the hub spends nothing by itself
+        credits: waiting ? [] : (a.resets?.credits ?? []),
       } as AutoInput;
     });
 }

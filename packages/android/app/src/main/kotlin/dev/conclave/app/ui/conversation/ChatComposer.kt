@@ -197,6 +197,11 @@ class ComposerModel(
     /** /btw answers over the box, each dismissible (web BtwCards). */
     val btws: List<PendingQueue.BtwCard> = emptyList(),
     val onDismissBtw: (String) -> Unit = {},
+    /** Sends the hub refused while the box held newer typing, each whole over the box: Send again, Edit (into the box) or dismiss. */
+    val unsent: List<PendingQueue.Unsent> = emptyList(),
+    val onResend: (PendingQueue.Unsent) -> Unit = {},
+    val onEditUnsent: (PendingQueue.Unsent) -> Unit = {},
+    val onDropUnsent: (PendingQueue.Unsent) -> Unit = {},
     /** Given in a shared chat: the Just talk switch (send to everyone, no AI reply). */
     val justTalk: Boolean = false,
     val onJustTalk: ((Boolean) -> Unit)? = null,
@@ -462,6 +467,7 @@ fun ChatComposer(
         }
         if (m.headsUp) LimitHeadsUp(listOfNotNull(m.model) + m.planModels, onSwitch = { picking = true })
         BtwCards(m.btws, m.onDismissBtw)
+        UnsentCards(m)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -820,6 +826,31 @@ private fun BtwCards(cards: List<PendingQueue.BtwCard>, onDismiss: (String) -> U
                 }
                 IconButton(onClick = { onDismiss(card.id) }, modifier = Modifier.align(Alignment.TopEnd).offset(x = 36.dp, y = (-6).dp).size(40.dp)) {
                     Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = c.fg3, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Sends the hub refused while you typed the next one: each whole, over the box, never mixed into it until you choose Edit. */
+@Composable
+private fun UnsentCards(m: ComposerModel) {
+    if (m.unsent.isEmpty()) return
+    val c = Conclave.colors
+    Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        m.unsent.forEach { u ->
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.bgRaise).border(1.dp, c.rule, RoundedCornerShape(14.dp)).padding(start = 12.dp, top = 8.dp, bottom = 4.dp, end = 40.dp)) {
+                Column {
+                    val n = u.files.size
+                    Text(if (n == 0) "Not sent" else "Not sent, $n file${if (n == 1) "" else "s"}", style = ConclaveType.meta, color = c.warn)
+                    if (u.text.isNotEmpty()) Text(u.text, style = ConclaveType.chat, color = c.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Row {
+                        RowWord("Send again", "Send this message again", true) { m.onResend(u) }
+                        RowWord("Edit", "Put this message in the box", true) { m.onEditUnsent(u) }
+                    }
+                }
+                IconButton(onClick = { m.onDropUnsent(u) }, modifier = Modifier.align(Alignment.TopEnd).offset(x = 36.dp, y = (-6).dp).size(40.dp)) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Discard this message", tint = c.fg3, modifier = Modifier.size(16.dp))
                 }
             }
         }

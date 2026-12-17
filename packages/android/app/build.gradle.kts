@@ -134,4 +134,8 @@ dependencies {
     implementation(libs.tink.android)
     implementation(libs.markdown.m3)
     implementation(libs.markdown.code)
+
+    // plain JVM tests of the app's own logic (app lock, drafts, account switch); CI runs :app:testDebugUnitTest
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.junit4)
 }

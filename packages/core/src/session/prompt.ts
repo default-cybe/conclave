@@ -39,6 +39,8 @@ export interface PromptParts {
    * so a device coming online changes the end of the prompt only.
    */
   conclave?: { card: string; live?: string };
+  /** Delegate's device roster (engine/delegate.ts delegateCatalog), at the end of the prompt so the tool description stays put when a device comes or goes. */
+  delegateDevices?: string;
   /** The outputs folder (files/share.ts), set for a session on the hub without a project folder that has ShareFile. */
   outputsDir?: string;
   /** Same model for all work: the model hand-offs are pinned to (session/model-pin.ts). */
@@ -224,8 +226,9 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
 
   const modeNote = MODE_NOTES[p.mode];
   if (modeNote) blocks.push({ text: modeNote });
-  // workflows: the Ultra note when the switch is on, the step note in a workflow agent (one cache miss on a toggle)
-  const ultra = ultraNote(p.session) ?? workflowStepNote(p.session);
+  // workflows: the Ultra note when the switch is on, the step note in a workflow agent (one cache miss on a toggle);
+  // the built-in workflow role's own prompt already says what the step note says (a user or project override may not)
+  const ultra = ultraNote(p.session) ?? (p.agent.name === 'workflow' && p.agent.source === 'builtin' ? undefined : workflowStepNote(p.session));
   if (ultra) blocks.push({ text: ultra });
   if (p.modelPin) blocks.push({ text: modelPinNote(p.modelPin) });
 
@@ -250,6 +253,8 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
     blocks.push({ text: skillsSection({ skills: p.skills, budget: p.skillTokens, wanted: p.agent.skills, context }) });
   }
 
+  // both change only when a device comes or goes; the live block stays last
+  if (p.delegateDevices) blocks.push({ text: `# Devices for Delegate${p.delegateDevices}` });
   if (p.conclave?.live) blocks.push({ text: p.conclave.live });
 
   // last block carries the cache breakpoint

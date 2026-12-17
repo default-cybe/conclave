@@ -224,15 +224,21 @@ export class LogReader {
         if (f.day < after.day) continue;
         const from = f.day === after.day ? Math.min(after.offset, f.bytes) : 0;
         const to = Math.min(f.bytes, from + budget);
-        const offset = await forEachLine(f.path, from, to, (text) => {
-          const l = parseLine(text);
-          if (l && matches(l, q)) out.push(reclean(l));
-        });
+        // stop at MAX_TAIL_LINES with the cursor after the last line returned, so the next read gets the rest
+        let offset = from;
+        for await (const { line, next } of readLines(f.path, from, to)) {
+          const l = line ? parseLine(line) : undefined;
+          if (l && matches(l, q)) {
+            if (out.length >= MAX_TAIL_LINES) break;
+            out.push(reclean(l));
+          }
+          offset = next;
+        }
         budget -= offset - from;
         cursor = `${f.day}:${offset}`;
         if (budget <= 0 || offset < f.bytes) break;
       }
-      return { lines: out.slice(-MAX_TAIL_LINES), cursor };
+      return { lines: out, cursor };
     }
     // newest file first, reading back until enough lines match
     const found: LogLine[][] = [];

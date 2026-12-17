@@ -84,12 +84,12 @@ export async function httpRequest<T>(url: string, init: RequestInit, opts: HttpO
   }
 }
 
-/** POST a streaming request and check that an event stream came back. */
+/** POST a streaming request and check that an event stream came back. A string body is JSON the caller already serialized, sent as it is. */
 export async function openStream(url: string, headers: Record<string, string>, body: unknown, opts: HttpOptions): Promise<Response> {
   // Some gateways answer a stream request with a JSON error and status 200: that body is read inside the timeout.
   const { res, text } = await httpRequest(
     url,
-    { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...headers }, body: JSON.stringify(body) },
+    { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) },
     opts,
     async (res) => ({ res, text: (res.headers.get('content-type') ?? '').includes('application/json') ? await res.text().catch(() => '') : undefined }),
   );

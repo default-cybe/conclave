@@ -10,22 +10,21 @@ struct UsageView: View {
     let hub: HubModel
     var open: (String) -> Void = { _ in }
     @State private var range = UsageRange.month
-    @State private var summary: UsageSummary?
+    /// The range's totals, comparison and By chat, read together; shown only while its range is picked.
+    @State private var data: UsageRangeData?
     /// This calendar month, for the savings line whatever the range.
     @State private var month: UsageSummary?
     @State private var limits: [LimitState]?
     /// The newest calls (GET /api/usage/recent), for the Recap whatever the range.
     @State private var recent: [UsageRecord]?
-    /// The same length just before the range, for the change on the tiles.
-    @State private var prev: UsageSummary?
     @State private var accounts: AccountsStatus?
     /// The first model of an on Usage fallback list: where a blocked vendor's calls go.
     @State private var fallback: String?
-    @State private var chats: UsageByChat?
     @State private var requests = false
     @State private var table = false
     @State private var showRecent = false
-    @State private var error: String?
+    @State private var allModels = false
+    @State private var pageError: String?
     @State private var reading = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -36,10 +35,12 @@ struct UsageView: View {
                 .disabled(reading)
                 .accessibilityIdentifier("usage-refresh")
         } content: {
+            let shown = data?.shown(for: range)
+            let rangeError = shown?.error
             Segmented(options: UsageRange.allCases.map { ($0, $0.label) }, selection: $range)
-            if let error { ErrorBox(message: error) { Task { await load() } } }
-            if summary == nil && limits == nil {
-                if error == nil { LoadingLine() }
+            if let error = rangeError ?? pageError { ErrorBox(message: error) { Task { await loadPage(); await loadRange() } } }
+            if shown?.summary == nil && limits == nil {
+                if (rangeError ?? pageError) == nil { LoadingLine() }
             } else {
                 if let totals = month?.totals, let line = ApiValue.savedSentence(totals) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -58,15 +59,17 @@ struct UsageView: View {
                         }
                     }
                 }
-                if let s = summary { totals(s) }
+                if let shown, let s = shown.summary { totals(s, prev: shown.prev, chats: shown.chats) } else if shown == nil { LoadingLine() }
             }
         }
         // a pull re-reads the plans' limits too, as Refresh limits does (Android's pull)
-        .refreshable { await load(); await readLimits() }
-        .task(id: range) { await load() }
+        .refreshable { await loadPage(); await loadRange(); await readLimits() }
+        // what does not depend on the range is read once; a range change reads only its own three
+        .task { await loadPage() }
+        .task(id: range) { await loadRange() }
     }
 
-    @ViewBuilder private func totals(_ s: UsageSummary) -> some View {
+    @ViewBuilder private func totals(_ s: UsageSummary, prev: UsageSummary?, chats: UsageByChat?) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: Metrics(sizeClass).compact ? 2 : 4)
         VStack(alignment: .leading, spacing: 8) {
             Heading(text: "Totals")
@@ -101,8 +104,10 @@ struct UsageView: View {
             if table { SlotTable(slots: slots, unit: unit) } else { CostChart(slots: slots, requests: requests) }
         }
         if !s.byModel.isEmpty {
-            let models = Array(s.byModel.sorted { $0.costUsd > $1.costUsd }.prefix(12))
-            let top = max(models.first?.costUsd ?? 0, 0.000_001)
+            // plans bill $0: rank by what the calls are worth, then by calls
+            let every = UsageWords.modelRows(s.byModel, limit: .max)
+            let models = allModels ? every : Array(every.prefix(12))
+            let top = Self.top(models)
             CardSection(title: "By model") {
                 ForEach(models, id: \.key) { m in
                     VStack(alignment: .leading, spacing: 6) {
@@ -111,10 +116,14 @@ struct UsageView: View {
                             Spacer(minLength: 8)
                             Text(UsageWords.usd(m.costUsd)).font(.sans(14)).monospacedDigit().foregroundStyle(Tone.fg)
                         }
-                        Bar(fraction: m.costUsd / top, fill: Tone.fg3, height: 3)
+                        Bar(fraction: ApiValue.worth(m.costUsd, m.apiValueUsd) / top, fill: Tone.fg3, height: 3)
                         Text(UsageWords.modelLine(m)).font(.sans(12)).monospacedDigit().foregroundStyle(Tone.fg3)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                if every.count > 12 {
+                    Button(allModels ? "Show the top 12" : "Show all \(every.count) models") { allModels.toggle() }
+                        .buttonStyle(CVButton(look: .quiet, height: 32)).padding(.horizontal, 8)
                 }
             }
         }
@@ -124,7 +133,7 @@ struct UsageView: View {
         if !accounts.isEmpty {
             CardSection(title: "By account") {
                 ForEach(accounts, id: \.key) { a in
-                    CardRow(label: a.key, detail: "\(ApiValue.billedLine(a.costUsd, a.apiValueUsd)), \(a.calls) calls") { EmptyView() }
+                    CardRow(label: a.key, detail: UsageWords.accountLine(a)) { EmptyView() }
                 }
             }
         }
@@ -205,38 +214,46 @@ struct UsageView: View {
         max(rows.map { ApiValue.worth($0.costUsd, $0.apiValueUsd) }.max() ?? 0, 0.000_001)
     }
 
-    private func load() async {
+    /// The page-wide reads, whatever the range: this month, limits, recent calls, accounts, the fallback.
+    private func loadPage() async {
         let client = hub.client
-        let b = range.bounds(now: Date())
-        let now = b.to
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
         let monthStart = Int64((Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()).timeIntervalSince1970 * 1000)
         // the sign of JavaScript's getTimezoneOffset
         let tz = -TimeZone.current.secondsFromGMT() / 60
-        async let s = attempt { try await client.usage(from: b.from, to: now, tzOffset: tz) }
-        async let p = attempt { try await client.usage(from: b.prevFrom, to: b.prevTo, tzOffset: tz) }
         async let m = attempt { try await client.usage(from: monthStart, to: now, tzOffset: tz) }
         async let l = attempt { try await client.limits() }
         async let r = attempt { try await client.usageRecent() }
         async let a = attempt { try await client.accounts() }
         async let c = attempt { try await client.hubConfig() }
-        async let ch = attempt { try await client.usageByChat(from: b.from, to: now) }
-        let (rs, rm, rl) = await (s, m, l)
+        let (rm, rl, rr, ra, rc) = await (m, l, r, a, c)
+        if Task.isCancelled { return }
         // the rest is extra: a hub without one just leaves it out
-        if case .success(let v) = await r { recent = v }
-        if case .success(let v) = await p { prev = v }
-        if case .success(let v) = await a { accounts = v }
-        if case .success(let v) = await ch { chats = v }
-        if case .success(let v) = await c {
+        if case .success(let v) = rr { recent = v }
+        if case .success(let v) = ra { accounts = v }
+        if case .success(let v) = rc {
             let lf = v["models"]?["limitFallback"]
             fallback = lf?["enabled"]?.bool == true ? lf?["models"]?.arrayStrings?.first { $0.contains("/") } : nil
         }
         // a failed read keeps the last value and says why; the others still show
         var failed: String?
-        switch rs { case .success(let v): summary = v; case .failure(let e): failed = failed ?? e.localizedDescription }
         switch rm { case .success(let v): month = v; case .failure(let e): failed = failed ?? e.localizedDescription }
         switch rl { case .success(let v): limits = v; case .failure(let e): failed = failed ?? e.localizedDescription }
-        if Task.isCancelled { return }
-        error = failed
+        pageError = failed
+    }
+
+    /// The range's own reads: its totals, the same length before it, by chat. Dropped when the range moved on.
+    private func loadRange() async {
+        let client = hub.client
+        let asked = range
+        let b = asked.bounds(now: Date())
+        let tz = -TimeZone.current.secondsFromGMT() / 60
+        async let s = attempt { try await client.usage(from: b.from, to: b.to, tzOffset: tz) }
+        async let p = attempt { try await client.usage(from: b.prevFrom, to: b.prevTo, tzOffset: tz) }
+        async let ch = attempt { try await client.usageByChat(from: b.from, to: b.to) }
+        let (rs, rp, rch) = await (s, p, ch)
+        guard !Task.isCancelled, asked == range else { return }
+        data = UsageRangeData(asked, summary: rs, prev: rp, chats: rch, last: data)
     }
 
     /// The hub reads every plan again (up to 8 s). A member gets 403 and keeps the stored values quietly.
@@ -247,7 +264,7 @@ struct UsageView: View {
             limits = try await hub.client.refreshLimits()
         } catch let e as ConclaveAPIError where e.status == 403 {
         } catch {
-            self.error = error.localizedDescription
+            pageError = error.localizedDescription
         }
     }
 }

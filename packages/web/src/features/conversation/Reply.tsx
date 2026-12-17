@@ -674,8 +674,7 @@ function ReplyFoot({
 
   const retry = async (withModel?: string) => {
     if (!user) return;
-    if (withModel && withModel !== session.model) await patchChat(session.id, { model: withModel });
-    await retryFrom(session, user);
+    await retryFrom(session, user, withModel);
   };
   const askRetry = (withModel?: string) => {
     if (after > 2) setConfirm(withModel ?? '');
@@ -854,9 +853,11 @@ export function FailedWords({ session, user }: { session: Session; user?: Messag
   const retry = async (model?: string) => {
     if (!user) return;
     setBusy(true);
-    if (model && model !== session.model) await patchChat(session.id, { model });
-    await retryFrom(session, user);
-    setBusy(false);
+    try {
+      await retryFrom(session, user, model);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="min-w-0 anim-fade" role="alert">

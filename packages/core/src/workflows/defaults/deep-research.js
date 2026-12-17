@@ -198,7 +198,7 @@ for (let round = 2; round <= MAX_ROUNDS; round++) {
       lib.fence('question', question),
       lib.fence('report', report || ''),
     ].join('\n\n'),
-    { label: 'critic', phase: 'Critic', schema: criticSchema, model: 'smart' },
+    { label: 'critic', phase: 'Critic', schema: criticSchema, model: 'smart', conclave: { tools: [] } },
   )
   const gaps = critic ? critic.missingAngles.slice(0, 5) : []
   if (!gaps.length) break

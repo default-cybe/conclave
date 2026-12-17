@@ -55,11 +55,13 @@ extension ConclaveClient {
         return trim ? list.map(Trimmed.mark) : list
     }
 
-    /// The base64 of the picture or document `ref` names, read from the hub's block route; nil when the block holds none.
+    /// The base64 of the picture or document `ref` names (or a text block's whole words), read from the hub's block route; nil when the block holds none.
     public func blockData(_ ref: BlockRef) async throws -> String? {
         let block: ContentBlock = try await get(["api", "sessions", ref.sessionId, "messages", ref.messageId, "blocks", String(ref.index)])
         switch block {
         case .image(let m), .document(let m): return m.data
+        // words a trimmed page cut, for Edit and Retry
+        case .text(let t): return t
         case .toolResult(let r):
             // a tool's picture: the hub's {data} or Anthropic's {source: {data}}
             guard let part = ref.part, let parts = r.content.array, parts.indices.contains(part) else { return nil }

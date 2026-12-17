@@ -46,6 +46,23 @@ class QueueTest {
     private fun ids(t: Transcript) = t.pending.map { it.id }
 
     @Test
+    fun previewsGoWhenTheMessageTakesItsPlaceWithoutAQueueEvent() {
+        val pdf = Attachment(mediaType = "application/pdf", data = "AA==", name = "a.pdf")
+        var t = TranscriptReducer.sent(Transcript("s1"), PendingQueue.item("a_1", "next", listOf(pdf), "queue", 1))
+        val previews = mapOf("a_1" to listOf(pdf))
+        assertSame(previews, PendingQueue.livePreviews(previews, t.pending))
+        // the session.queue event was missed: only the stored message that took a_1's place says it ran
+        t = TranscriptReducer.apply(t, EngineEvent.MessageCreated(user("u1", 1, "a_1")))
+        assertEquals(0, t.queueVersion)
+        assertEquals(emptyMap(), PendingQueue.livePreviews(previews, t.pending))
+        // a load after a reconnect that no longer lists a confirmed one: gone too, still no event
+        var r = TranscriptReducer.answered(TranscriptReducer.sent(Transcript("s1"), PendingQueue.item("a_2", "n", listOf(pdf), "queue", 1)), "a_2", SendResult(queued = true, pendingId = "a_2"), now = 5)
+        r = TranscriptReducer.loadedQueue(r, emptyList(), askedAt = 6, version = 0)
+        assertEquals(0, r.queueVersion)
+        assertEquals(emptyMap(), PendingQueue.livePreviews(mapOf("a_2" to listOf(pdf)), r.pending))
+    }
+
+    @Test
     fun theEventAndTheSendDecodeAndEncode() {
         val frame = Frame.parse(
             """{"type":"session.queue","seq":7,"ts":5,"sessionId":"s1","queue":[{"id":"q_1","text":"next","at":3,"whenBusy":"steer","attachments":[{"name":"a.png","mediaType":"image/png"}]}]}""",

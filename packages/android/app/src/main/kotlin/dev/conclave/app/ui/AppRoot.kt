@@ -190,6 +190,10 @@ object Routes {
     const val GATEWAY = "gateway"
     const val SECRETS = "secrets"
 
+    /** Settings, Backup and restore and Audit log (owner). */
+    const val BACKUP = "backup"
+    const val AUDIT = "audit"
+
     /** Settings, Workflows and subagents (owner). */
     const val WORKFLOW_SETTINGS = "workflow-settings"
 
@@ -348,10 +352,11 @@ fun AppRoot() {
         was = auth
     }
     Box(Modifier.fillMaxSize()) {
-        when (auth) {
+        when (val a = auth) {
             AuthState.Loading -> Unit
             AuthState.Unpaired -> PairingScreen()
-            is AuthState.Paired -> MainScaffold()
+            // another account: its screens, back stack and remembered data start fresh, nothing of the last one stays
+            is AuthState.Paired -> key(a.account) { MainScaffold() }
         }
         if (launch && auth !is AuthState.Loading) {
             LaunchSplash(long = long, ready = true, onPlayed = { if (long) Launch.markLongSeen(context) }, onGone = { launch = false })
@@ -850,7 +855,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
             composable(Routes.GOALS) { dev.conclave.app.ui.home.GoalsScreen(onBack = back) }
             composable(Routes.SPLIT) { dev.conclave.app.ui.chat.SplitScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.session(id)) }) }
-            composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }) }
+            composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }, onOpenCachePolicy = { push(Routes.defaults()) }) }
             composable(Routes.REFLECT) { ReflectScreen(onBack = back) }
             composable(Routes.AGENTS) { AgentsScreen(onBack = back, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) }) }
             composable(Routes.AGENT, arguments = listOf(navArgument("name") { type = NavType.StringType })) { entry ->
@@ -919,7 +924,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.workflowLibrary()) })
             }
             composable(Routes.WORKFLOW_RUN, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat)
+                WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat, onOpenLimits = { push(Routes.WORKFLOW_SETTINGS) })
             }
             composable(Routes.WORKFLOW_LIBRARY, arguments = listOf(navArgument("run") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
                 WorkflowLibraryScreen(onBack = back, onOpenRun = openRun, start = entry.arguments?.getString("run"))
@@ -983,6 +988,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
             composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
             composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
+            composable(Routes.BACKUP) { dev.conclave.app.ui.settings.BackupScreen(onBack = back) }
+            composable(Routes.AUDIT) { dev.conclave.app.ui.settings.AuditScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
             composable(Routes.MAP) {
@@ -1095,7 +1102,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
 }
 
 @Composable
-fun LockScreen(onUnlock: () -> Unit) {
+fun LockScreen(blocked: dev.conclave.app.AppLock.Step? = null, onUnlock: () -> Unit, onSecuritySettings: () -> Unit = {}) {
     LaunchedEffect(Unit) { onUnlock() }
     Column(
         Modifier.fillMaxSize().padding(32.dp),
@@ -1105,8 +1112,18 @@ fun LockScreen(onUnlock: () -> Unit) {
         Mark(height = 28.dp)
         Spacer(Modifier.height(20.dp))
         Text("Conclave is locked", style = MaterialTheme.typography.titleLarge)
+        val why = when (blocked) {
+            dev.conclave.app.AppLock.Step.SET_SCREEN_LOCK -> "This phone has no screen lock. Set a PIN, pattern or password, then try again."
+            dev.conclave.app.AppLock.Step.RETRY -> "The phone's lock check is not available right now. Try again in a moment."
+            else -> null
+        }
+        why?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onUnlock) { Text("Unlock") }
+        Button(onClick = onUnlock) { Text(if (blocked == null) "Unlock" else "Try again") }
+        if (blocked == dev.conclave.app.AppLock.Step.SET_SCREEN_LOCK) TextButton(onClick = onSecuritySettings) { Text("Open security settings") }
     }
 }
 
