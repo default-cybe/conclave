@@ -13,7 +13,7 @@ if (!request) throw new Error('design-panel needs args.request')
 phase('Rubric')
 const rubric = await agent(
   ['Write a scoring rubric for designs that answer this request: 4 to 6 criteria taken from the request itself, each one line, most important first.', lib.fence('request', request)].join('\n\n'),
-  { label: 'rubric', phase: 'Rubric', model: 'smart' },
+  { label: 'rubric', phase: 'Rubric', model: 'smart', conclave: { tools: [] } },
 )
 
 phase('Design')
@@ -46,6 +46,6 @@ const final = await agent(
     lib.fence('winner', usable[win].d),
     lib.fence('others', usable.filter((_, i) => i !== win).map((x, i) => '## Other design ' + (i + 1) + ' (' + x.angle + ')\n' + x.d).join('\n\n')),
   ].join('\n\n'),
-  { label: 'synthesize', phase: 'Synthesize', model: 'smart' },
+  { label: 'synthesize', phase: 'Synthesize', model: 'smart', conclave: { tools: [] } },
 )
 return { design: final, winner: { angle: usable[win].angle, votes: panel.votes, scores: panel.scores }, rubric }

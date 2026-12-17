@@ -337,11 +337,12 @@ export class WorkflowService {
       const step = this.steps.get(session.id);
       const agent = this.engine.agentFor(session);
       let out = tools.filter((t) => t.name !== 'AskUserQuestion' && t.name !== 'Workflow' && (t.name !== 'Task' || !!agent.tools?.includes('Task')));
-      if (step?.tools?.length) {
+      // an empty list means no tools, not the default catalog
+      if (step?.tools) {
         const allow = new Set(step.tools);
         out = out.filter((t) => allow.has(t.name));
       }
-      if (step?.structured) out = [...out.filter((t) => t.name !== 'StructuredOutput'), step.structured.tool];
+      if (step?.structured) out = step.repair ? [step.structured.tool] : [...out.filter((t) => t.name !== 'StructuredOutput'), step.structured.tool];
       return out;
     }
     const untrusted = session.meta?.untrusted === true || !!this.engine.agentFor(session).untrusted;
@@ -371,7 +372,10 @@ export class WorkflowService {
         if (run.controller.signal.aborted) return { stop: 'The workflow run was stopped.' };
         // the run's budget is a node of the session limit tree (session/limit-tree.ts), checked there
         const step = this.steps.get(ctx.session.id);
-        if (step?.maxSteps && ctx.iter >= step.maxSteps) return { stop: `This workflow step reached its limit of ${step.maxSteps} model calls.` };
+        if (step?.maxSteps && ctx.iter >= step.maxSteps) {
+          step.capped = true;
+          return { stop: `This workflow step reached its limit of ${step.maxSteps} model calls.` };
+        }
         return undefined;
       },
     };
@@ -1237,6 +1241,8 @@ export class WorkflowService {
     // agents paused when the hub stopped are let go: their calls run again
     for (const c of calls) if (c.childSessionId && this.engine.getSession(c.childSessionId)?.status === 'paused') this.engine.runnerFor(c.childSessionId).unpause();
     const cache = this.cacheOf(calls, opts.fromSeq, opts.seqs ? new Set(opts.seqs) : undefined);
+    // a restart keeps each parked call's own reset; the owner's Resume runs them now, as on a live run
+    const waits = new Map(opts.auto ? calls.filter((c) => c.parkedUntil).map((c) => [`${c.key}#${c.occurrence}`, c.parkedUntil!]) : []);
     // what this run spent so far stays spent: a restart or a resume never starts the budget over.
     // The owner resuming a run that stopped at its budget gives it one more budget's worth.
     const pastBudget = !opts.auto && row.status === 'budget';
@@ -1261,7 +1267,7 @@ export class WorkflowService {
       background: row.background || opts.auto === true,
     };
     this.store.updateRun(next);
-    const run = new LiveRun(this, next, { cache });
+    const run = new LiveRun(this, next, { cache, waits });
     const answers = `${cache.size} ${cache.size === 1 ? 'answer' : 'answers'}`;
     run.log(
       opts.seqs !== undefined
@@ -1399,8 +1405,13 @@ export class WorkflowService {
 
   /** A call hit a usage limit: the run waits for the reset, durably. */
   parkRun(run: LiveRun, until: number): void {
+    run.log(`Usage limit reached. The next parked call runs again at ${new Date(until).toISOString()}.`);
+    this.armResume(run, until);
+  }
+
+  /** One job per run at its earliest parked deadline (the dedupe key replaces the pending one). */
+  private armResume(run: LiveRun, until: number): void {
     run.setStatus('waiting_reset', { resumeAt: until });
-    run.log(`Usage limit reached. Parked calls run again at ${new Date(until).toISOString()}.`);
     this.engine.scheduler.enqueue(RESUME_JOB, until + 1000, { runId: run.id }, `wf-resume:${run.id}`);
   }
 
@@ -1408,7 +1419,9 @@ export class WorkflowService {
     if (!runId) return;
     const live = this.live.get(runId);
     if (live) {
-      live.wakeParked();
+      // only the calls whose own reset passed; the job comes back for the rest
+      const next = live.wakeDue();
+      if (next !== undefined) this.armResume(live, next);
       return;
     }
     const row = this.store.getRun(runId);

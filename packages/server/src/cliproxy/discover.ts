@@ -14,6 +14,8 @@ import { CLIPROXY_REPO, compareVersions } from './release';
 export const DISCOVER_MS = 3 * 3_600_000;
 /** At most this many 1-token probes per run. */
 export const MAX_PROBES = 10;
+/** The timer probes an open gap again on the same account and CLIProxyAPI version only after this. */
+export const PROBE_BACKOFF_MS = 24 * 3_600_000;
 /** At most this many research calls (GitHub search + one model call) per run. */
 export const MAX_RESEARCH = 3;
 export const KV_SNAPSHOT = 'cliproxy.modelSnapshot';

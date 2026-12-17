@@ -67,8 +67,8 @@ jobs:
           echo "CONCLAVE_VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       # the release build too (unsigned here): R8 shrinking only happens there, and it broke v0.2.0's scanner
-      - name: Test client and build debug and release APKs
-        run: ./gradlew --no-daemon -Pconclave.app=true :client:test :app:assembleDebug :app:assembleRelease
+      - name: Test client and app, build debug and release APKs
+        run: ./gradlew --no-daemon -Pconclave.app=true :client:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
