@@ -449,6 +449,22 @@ describe('reader', () => {
     expect(JSON.stringify(await r.errors(7))).not.toContain(FAKE_KEY);
   });
 
+  test('a follow read past 1000 new lines returns the first 1000 and the rest on the next read', async () => {
+    const dir = tmp();
+    const clock = new Clock();
+    seed(dir, clock);
+    const r = new LogReader(dir, clock.now);
+    const start = await r.tail({ lines: 1 });
+    const sink = new LogSink({ dir, now: clock.now });
+    for (let i = 0; i < 1005; i++) sink.write('info', 'hub', `line ${i}`);
+    sink.close();
+    const first = await r.tail({ after: start.cursor });
+    expect(first.lines).toHaveLength(1000);
+    expect(first.lines[0].msg).toBe('line 0');
+    const rest = await r.tail({ after: first.cursor });
+    expect(rest.lines.map((l) => l.msg)).toEqual(['line 1000', 'line 1001', 'line 1002', 'line 1003', 'line 1004']);
+  });
+
   test('errors group with ids and numbers folded; counts by day', async () => {
     const dir = tmp();
     const clock = new Clock();

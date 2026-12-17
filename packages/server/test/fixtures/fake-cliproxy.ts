@@ -152,6 +152,8 @@ interface Account {
   reset_credits?: string[];
   /** The consume spends its credit, then the answer is lost (599): a timeout after ChatGPT did it. */
   reset_lost?: boolean;
+  /** The list of saved resets answers this status instead (a failed list read). */
+  reset_list_status?: number;
 }
 
 const USAGE_URLS = {
@@ -474,6 +476,7 @@ async function management(req: Request, url: URL, api: 'v8' | 'v0'): Promise<Res
       if (body.method === 'POST' && body.url === 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary') return a.acct.quota ? answer(200, a.acct.quota) : answer(404, { error: 'not found' });
       if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage && a.acct.reset_credits) return answer(200, { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } }, ...(a.acct.usage as object), rate_limit_reset_credits: { available_count: a.acct.reset_credits.length } });
       if (body.method === 'GET' && body.url === USAGE_URLS.codexUsage) return answer(a.acct.usage_status ?? 200, a.acct.usage ?? { plan_type: 'pro', rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_after_seconds: 3600 }, secondary_window: { used_percent: 40, limit_window_seconds: 604_800, reset_after_seconds: 300_000 } } });
+      if (body.method === 'GET' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits' && a.acct.reset_list_status) return answer(a.acct.reset_list_status, { error: 'down' });
       if (body.method === 'GET' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits') return answer(200, { available_count: a.acct.reset_credits?.length ?? 0, credits: (a.acct.reset_credits ?? []).map((id) => ({ id, status: 'available' })) });
       if (body.method === 'POST' && body.url === 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume' && (a.acct.reset_code || a.acct.reset_lost)) {
         // spend the named credit (or the first); a reset plan reads 0% after
