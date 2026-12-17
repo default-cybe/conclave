@@ -43,6 +43,8 @@ data class Transcript(
     val queueVersion: Int = 0,
     /** The hub has messages before the first one held: scrolling to the top reads the page before it. */
     val older: Boolean = false,
+    /** The hub could not replay what this app missed: loads read the newest page and replace the history ([TranscriptReducer.resynced]) until one lands. */
+    val stale: Boolean = false,
 ) {
     val lastSeq: Long get() = messages.maxOfOrNull { it.seq } ?: 0L
 
@@ -55,42 +57,65 @@ object TranscriptReducer {
     /** Messages a load or an older page reads at once (the web's store.ts PAGE): a big chat never comes whole. */
     const val PAGE = 200
 
-    /** A load: [paged] when it read the newest page (no cursor), which says whether older messages wait. */
-    fun loaded(t: Transcript, fetched: List<Message>, paged: Boolean): Transcript =
-        merge(t, fetched).let { if (paged) it.copy(older = fetched.size >= PAGE) else it }
+    /**
+     * A load: [paged] when it read the newest page (no cursor), which says whether older messages wait.
+     * [before]: the messages held when it was asked, taken only while [Transcript.stale]; then the page replaces the history.
+     */
+    fun loaded(t: Transcript, fetched: List<Message>, paged: Boolean, before: Map<String, Message>? = null, idle: Boolean = false): Transcript =
+        if (before != null && paged) resynced(t, fetched, before, idle)
+        // asked before the gap: its page may hold what was deleted meanwhile; the gap's own load replaces the history
+        else if (t.stale) t
+        else merge(t, fetched).let { if (paged) it.copy(older = fetched.size >= PAGE) else it }
+
+    /** The hub could not replay what this app missed: the history stays untrusted until a load of the newest page lands. */
+    fun gap(t: Transcript): Transcript = t.copy(stale = true)
 
     /**
      * The hub could not replay what this app missed (a gap, or it restarted):
-     * [fresh] is its newest page now, read when the transcript held [before]
-     * (message ids). It replaces the history, so messages rewound or deleted
-     * meanwhile leave; a message that came live while the page was out stays.
-     * Waiting messages, asks and todos stay: the load reads them again.
+     * [fresh] is its newest page now, read when the transcript held [before].
+     * It replaces the history, so messages rewound or deleted meanwhile leave.
+     * What changed here while the page was out wins over the page: a message
+     * that came, one deleted, an update or streamed text. [idle]: the session
+     * is idle now, so no call still runs. Waiting messages, asks and todos
+     * stay: the load reads them again.
      */
-    fun resynced(t: Transcript, fresh: List<Message>, before: Set<String>): Transcript {
-        val mine = fresh.filter { it.sessionId.isEmpty() || it.sessionId == t.sessionId }
+    fun resynced(t: Transcript, fresh: List<Message>, before: Map<String, Message>, idle: Boolean = false): Transcript {
+        val now = t.messages.associateBy { it.id }
+        val mine = fresh.filter { it.sessionId.isEmpty() || it.sessionId == t.sessionId }.mapNotNull { m ->
+            val live = now[m.id]
+            when {
+                // deleted here while the page was out: the page read it before
+                live == null -> m.takeIf { m.id !in before }
+                // changed here while the page was out: the newer copy stays, unless only the page's has ended
+                live !== before[m.id] && (live.stopReason != null || m.stopReason == null) -> live
+                else -> keepStreamed(live, m)
+            }
+        }
         val ids = mine.mapTo(HashSet()) { it.id }
         val came = t.messages.filter { it.id !in before && it.id !in ids }
         val messages = (mine + came).sortedWith(compareBy<Message> { it.seq }.thenBy { it.createdAt })
-        // calls still in the history keep their running state; those of messages gone stop counting
+        // calls still in the history and without a result keep their running state; none when the session is idle
         val calls = messages.flatMapTo(HashSet()) { m -> m.content.filterIsInstance<ToolUseBlock>().map { it.id } }
-        val running = t.runningTools.filterTo(HashSet()) { it in calls }
+        val results = collectResults(messages)
+        val running: Set<String> = if (idle) emptySet() else t.runningTools.filterTo(HashSet()) { it in calls && it !in results }
         val next = t.copy(
             messages = messages,
-            toolResults = t.toolResults.filterKeys { it in calls } + collectResults(messages),
+            toolResults = t.toolResults.filterKeys { it in calls } + results,
             runningTools = running,
             toolProgress = t.toolProgress.filterKeys { it in running },
             toolStarted = t.toolStarted.filterKeys { it in running },
             toolOutput = t.toolOutput.filterKeys { it in running },
             older = fresh.size >= PAGE,
+            stale = false,
         )
         return dropTaken(next, mine)
     }
 
     /** The page before the first message held, laid in front of it. */
-    fun olderPage(t: Transcript, page: List<Message>): Transcript = merge(t, page).copy(older = page.size >= PAGE)
+    fun olderPage(t: Transcript, page: List<Message>): Transcript = if (t.stale) t else merge(t, page).copy(older = page.size >= PAGE)
 
-    /** The seq the next older page reads before, or null when there is none to read. */
-    fun olderBefore(t: Transcript): Long? = t.messages.firstOrNull()?.seq?.takeIf { t.older }
+    /** The seq the next older page reads before, or null when there is none to read (or none yet, after a gap). */
+    fun olderBefore(t: Transcript): Long? = t.messages.firstOrNull()?.seq?.takeIf { t.older && !t.stale }
 
     /**
      * Merge messages fetched over REST (initial load or after a reconnect).
@@ -104,7 +129,7 @@ object TranscriptReducer {
         for (m in fetched) {
             if (m.sessionId.isNotEmpty() && m.sessionId != t.sessionId) continue
             if (m.stopReason == null && byId[m.id]?.stopReason != null) continue
-            byId[m.id] = m
+            byId[m.id] = keepStreamed(byId[m.id], m)
         }
         val messages = byId.values.sortedWith(compareBy<Message> { it.seq }.thenBy { it.createdAt })
         return dropTaken(t.copy(messages = messages, toolResults = t.toolResults + collectResults(fetched)), fetched)
@@ -151,9 +176,11 @@ object TranscriptReducer {
     /**
      * Where a reload after a reconnect starts: just before the last reply
      * when it is still open here (it may have ended meanwhile, and that
-     * update was missed), else after the newest message. Null loads everything.
+     * update was missed), else after the newest message. Null loads everything,
+     * as after a gap ([Transcript.stale]): the newest page replaces the history.
      */
     fun reloadAfter(t: Transcript): Long? {
+        if (t.stale) return null
         val last = t.messages.lastOrNull { it.role == Role.ASSISTANT && it.kind == MessageKind.NORMAL }
         val open = last?.takeIf { it.stopReason == null }
         return (open?.let { it.seq - 1 } ?: t.lastSeq).takeIf { it > 0 }
@@ -284,6 +311,31 @@ object TranscriptReducer {
             is ToolUseBlock -> block.copy(partialInput = block.partialInput + d.text)
             else -> ToolUseBlock(partialInput = d.text)
         }
+    }
+
+    /**
+     * Both copies of a reply still open: the hub stores streamed text only on
+     * a flush (harness.ts), so the page can hold less than streamed here. A
+     * block on screen never gets shorter; the page's copy wins otherwise.
+     */
+    private fun keepStreamed(local: Message?, page: Message): Message {
+        if (local == null || local.stopReason != null || page.stopReason != null) return page
+        val content = List(maxOf(local.content.size, page.content.size)) { i ->
+            val p = page.content.getOrNull(i)
+            val l = local.content.getOrNull(i)
+            when {
+                p == null -> l!!
+                l != null && l::class == p::class && streamedLength(l) > streamedLength(p) -> l
+                else -> p
+            }
+        }
+        return page.copy(content = content)
+    }
+
+    private fun streamedLength(b: ContentBlock): Int = when (b) {
+        is TextBlock -> b.text.length
+        is ThinkingBlock -> b.thinking.length
+        else -> -1
     }
 
     private fun collectResults(messages: List<Message>): Map<String, ToolResultBlock> {

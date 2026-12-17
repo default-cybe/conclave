@@ -716,7 +716,8 @@ class HubRepository(
             startSeq = lastSeq,
             active = visible,
             backoffMs = { a -> if (visible.value) ConclaveClient.defaultBackoff(a) else ConclaveClient.backgroundBackoff(a) },
-            map = mapWanted,
+            // the Map kept in the background shows nothing: no map.delta until it is on screen again (it loads then, MapViewModel)
+            map = combine(mapWanted, visible) { m, v -> m && v }.stateIn(this, SharingStarted.Eagerly, mapWanted.value && visible.value),
             // in the background no chat shows: no streamed text or progress, notices and replies still come
             sessions = visible.map { if (it) null else emptySet<String>() }.stateIn(this, SharingStarted.Eagerly, if (visible.value) null else emptySet()),
         ).collect { ev ->
@@ -743,11 +744,12 @@ class HubRepository(
                 // no event seen yet: the next connect still replays what it missed
                 is LiveEvent.Hello -> if (lastSeq == 0L) lastSeq = ev.seq
                 is LiveEvent.Resync -> {
-                    lastSeq = ev.seq
                     launch { refreshAll(c) }
                     // open chats replace their history (a rewind or delete may be among what was missed); other screens read again
                     _events.emit(EngineEvent.Resync())
                     _events.emit(EngineEvent.ConfigUpdated())
+                    // only once both were handed over: cancelled before, the next connect hears resync again
+                    lastSeq = ev.seq
                 }
                 is LiveEvent.Rejected -> {
                     val text = RemoteWords.refusal(ev.status, ev.message, ev.retryAfterSeconds)

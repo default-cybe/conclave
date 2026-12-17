@@ -10,6 +10,7 @@ import dev.conclave.app.ui.common.EXPIRED
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.motion.Motion
+import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.createRepoSession
 import dev.conclave.client.createWorktreeSession
 import dev.conclave.client.folderGit
@@ -256,8 +257,13 @@ class ChatThreadViewModel(
     /** Resumed on screen (ChatThread sets it): only then, with the app in front, a reply that came counts as seen. */
     val onScreen = MutableStateFlow(false)
 
+    /** A load of its messages landed: before, or after a failed one, nothing of the reply shows to be seen. */
+    private var shown = false
+
     init {
         viewModelScope.launch { hub.events.collect { onEvent(it) } }
+        // what waits on you, its own and its subagents': as the hub's list says, read again after a gap too
+        viewModelScope.launch { hub.approvals.collect { list -> transcript.update { it.copy(approvals = Asks.of(list, sessionId)) } } }
         load()
         // on screen again: what came meanwhile is seen, and a reply still streaming reads again (its text did not come while hidden)
         viewModelScope.launch {
@@ -273,7 +279,7 @@ class ChatThreadViewModel(
 
     /** Open and on screen here: a reply that came clears its bold title in the lists, on the hub so the web agrees (logic/Unread.kt). */
     private fun seen(s: Session) {
-        if (Unread.marksSeen(s, onScreen.value && hub.visible.value)) viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
+        if (Unread.marksSeen(s, shown && onScreen.value && hub.visible.value)) viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
     }
 
     override fun onCleared() {
@@ -288,8 +294,13 @@ class ChatThreadViewModel(
                 saved.forget()
                 error.value = "This chat was deleted. Start a new one from Chats."
             }
-            // the hub could not replay what was missed: the newest page replaces the history (a config change reads nothing here)
-            is EngineEvent.Resync -> load(quiet = true, fresh = true)
+            // the hub could not replay what was missed: the newest page replaces the history, on a retry too (a config change reads nothing here)
+            is EngineEvent.Resync -> {
+                // an older page asked before the gap may hold what was deleted meanwhile
+                olderLoad?.cancel()
+                transcript.update { TranscriptReducer.gap(it) }
+                load(quiet = true)
+            }
             is EngineEvent.MessageCreated -> if (e.message.sessionId == sessionId) onMessage(e.message)
             is EngineEvent.MessageDeleted -> if (e.sessionId == sessionId) onDeleted(e.messageId)
             else -> Unit
@@ -308,10 +319,10 @@ class ChatThreadViewModel(
     /** The hub started the turn for what is pending (it went running after the send). */
     private var pendingRan = false
 
-    private fun onSession(s: Session) {
+    private fun onSession(s: Session, mark: Boolean = true) {
         val was = _session.value?.status
         _session.value = s
-        seen(s)
+        if (mark) seen(s)
         val p = pending.value
         if (s.status == SessionStatus.RUNNING) {
             if (p != null) pendingRan = true
@@ -379,29 +390,32 @@ class ChatThreadViewModel(
         turnStartedAt.value?.let { awaitingReply = it }
     }
 
-    /** [fresh]: after a gap the newest page replaces the history instead of adding to it. */
-    fun load(quiet: Boolean = false, fresh: Boolean = false) {
+    fun load(quiet: Boolean = false) {
         viewModelScope.launch {
             if (!quiet) loading.value = true
+            // after a gap: what it held when it asked, so the newest page replaces the history but keeps what changed meanwhile
+            val before = transcript.value.takeIf { it.stale }?.messages?.associateBy { it.id }
             try {
                 val s = hub.api { it.getSession(sessionId) }
-                onSession(s)
+                onSession(s, mark = false)
                 // after a reconnect: what is new, and the reply that was still streaming (it may have ended meanwhile)
-                val after = if (quiet && !fresh) TranscriptReducer.reloadAfter(transcript.value) else null
+                val after = if (quiet) TranscriptReducer.reloadAfter(transcript.value) else null
                 val askedAt = System.currentTimeMillis()
                 val version = transcript.value.queueVersion
-                val before = if (fresh) transcript.value.messages.mapTo(HashSet()) { it.id } else emptySet()
                 // the newest page, light (a 90 MB chat of screenshots ended the app); older pages come on scroll (loadOlder)
                 val msgs = hub.api { it.messages(sessionId, afterSeq = after, limit = if (after == null) TranscriptReducer.PAGE else null, trim = true) }
-                transcript.update { if (fresh) TranscriptReducer.resynced(it, msgs, before) else TranscriptReducer.loaded(it, msgs, paged = after == null) }
+                transcript.update { TranscriptReducer.loaded(it, msgs, paged = after == null, before = before, idle = s.status == SessionStatus.IDLE) }
+                // seen once the reply shows, not when only the session came
+                shown = true
+                seen(s)
                 // what waits behind the reply; a hub from before the queue has none to say
                 runCatching { hub.api { it.queue(sessionId) } }.getOrNull()?.let { list ->
                     transcript.update { TranscriptReducer.loadedQueue(it, list, askedAt, version) }
                 }
                 // what waits on you: a hook can ask even in a chat, and so can a subagent (Asks.kt)
-                val approvals = Asks.of(hub.approvals.value, sessionId)
                 val questions = runCatching { hub.api { it.questions() } }.getOrNull()?.let { Asks.of(it, sessionId) }
-                transcript.update { t -> t.copy(approvals = approvals, questions = questions ?: t.questions) }
+                // the hub's list now; a later read comes through the collector in init
+                transcript.update { t -> t.copy(approvals = Asks.of(hub.approvals.value, sessionId), questions = questions ?: t.questions) }
                 // its people: a hub from before shared chats has none to say
                 runCatching { hub.api { it.chatParticipants(sessionId) } }.getOrNull()?.let { shared.value = PendingQueue.isShared(it) }
                 // opened while a reply runs: time it from the message that asked
@@ -429,7 +443,8 @@ class ChatThreadViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error.value = errorText(e)
+                // deleted during the gap: as when the deletion comes live
+                if (before != null && (e as? ConclaveApiException)?.status == 404) onEvent(EngineEvent.SessionDeleted(sessionId)) else error.value = errorText(e)
             } finally {
                 loading.value = false
             }

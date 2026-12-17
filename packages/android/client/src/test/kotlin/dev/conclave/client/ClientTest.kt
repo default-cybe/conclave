@@ -278,11 +278,27 @@ class ClientTest {
     @Test
     fun aCollectorTooFarBehindReplaysWhatItWasNotHanded() = runBlocking {
         // four events while the collector is stuck on its first item and the buffer holds two
-        val first = ScriptedSocket { ws ->
-            ws.send("""{"type":"hello","seq":5}""")
-            for (seq in 6..9) ws.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+        val dropped = java.util.concurrent.CountDownLatch(1)
+        val first = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"type":"hello","seq":5}""")
+                for (seq in 6..9) webSocket.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = dropped.countDown()
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = dropped.countDown()
         }
-        val second = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":9}""") }
+        // the hub replays what came after the seq the app asks for
+        val second = object : WebSocketListener() {
+            val received = LinkedBlockingQueue<String>()
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"type":"hello","seq":9}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                received.add(text)
+                val since = Regex(""""since","seq":(\d+)""").find(text)?.groupValues?.get(1)?.toInt() ?: return
+                for (seq in since + 1..9) webSocket.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+            }
+        }
         server.enqueue(MockResponse.Builder().webSocketUpgrade(first).build())
         server.enqueue(MockResponse.Builder().webSocketUpgrade(second).build())
 
@@ -294,16 +310,21 @@ class ClientTest {
                 gate.await()
             }
         }
+        fun deleted() = items.toList().filterIsInstance<LiveEvent.Event>().map { (it.envelope.event as EngineEvent.TaskDeleted).taskId }
         try {
-            delay(500)
+            // the client gave the socket up while its collector was stuck
+            assertTrue(dropped.await(10, TimeUnit.SECONDS))
             gate.complete(Unit)
             // the cursor stayed at the last event handed over, not at the last one read off the socket
             assertEquals("""{"type":"since","seq":5}""", second.received.poll(10, TimeUnit.SECONDS))
+            withTimeout(10_000) {
+                while (deleted().size < 4) delay(20)
+            }
         } finally {
             job.cancel()
         }
-        // nothing past the lost one was handed over either
-        assertTrue(items.toList().filterIsInstance<LiveEvent.Event>().isEmpty())
+        // every event came, once and in order: the replay filled what the stalled socket lost
+        assertEquals(listOf("t6", "t7", "t8", "t9"), deleted())
     }
 
     @Test
