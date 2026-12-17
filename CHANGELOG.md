@@ -12,7 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
-- A workflow step given an empty tool list now gets no tools instead of all of them, and the built-in workflows' read-only steps (critics, rubrics, merges, the design read) get only the tools they need, so they cost fewer tokens.
+- A workflow step given an empty tool list now gets no tools instead of all of them (on the hub's own models; an ACP harness keeps its own tools), and the built-in workflows' read-only steps (critics, rubrics, merges, the design read) get only the tools they need, so they cost fewer tokens.
 
 ## [0.4.146] - 2026-12-17
 

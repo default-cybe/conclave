@@ -118,7 +118,7 @@ export function readAgentSpec(prompt: unknown, raw: unknown): AgentSpec {
     const conclave: ConclaveCallOptions = {};
     if (typeof c.device === 'string' && c.device) conclave.device = c.device;
     if (typeof c.cwd === 'string' && c.cwd) conclave.cwd = c.cwd;
-    if (c.tools !== undefined && c.tools !== null) {
+    if (c.tools !== undefined) {
       if (!Array.isArray(c.tools) || !c.tools.every((t) => typeof t === 'string')) throw new Error('conclave.tools must be an array of tool names');
       conclave.tools = [...c.tools];
     }

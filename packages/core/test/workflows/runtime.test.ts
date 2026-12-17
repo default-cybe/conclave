@@ -220,7 +220,9 @@ let bad = null
 try { await agent('x', { conclave: { tools: ['Read', 1] } }) } catch (e) { bad = e.message }
 let bad2 = null
 try { await agent('x', { conclave: { tools: 'Read' } }) } catch (e) { bad2 = e.message }
-return { bad, bad2 }`,
+let bad3 = null
+try { await agent('x', { conclave: { tools: null } }) } catch (e) { bad3 = e.message }
+return { bad, bad2, bad3 }`,
   );
   expect(run.error).toBeUndefined();
   expect(run.status).toBe('done');
@@ -235,7 +237,7 @@ return { bad, bad2 }`,
   const listed = await runScript(t, `export const meta = { name: 'scoped2', description: 'x', runtime: 'conclave' }\nreturn await agent('tools-listed', { conclave: { tools: ['Read', 'Grep'] } })`);
   expect(listed.status).toBe('done');
   expect(seen.get('tools-listed')!.sort()).toEqual(['Grep', 'Read']);
-  expect(run.result).toEqual({ bad: 'conclave.tools must be an array of tool names', bad2: 'conclave.tools must be an array of tool names' });
+  expect(run.result).toEqual({ bad: 'conclave.tools must be an array of tool names', bad2: 'conclave.tools must be an array of tool names', bad3: 'conclave.tools must be an array of tool names' });
 });
 
 test('a missing agentType falls back to general-purpose and the log says so', async () => {

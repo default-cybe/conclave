@@ -50,7 +50,6 @@ const read = await agent(
     label: 'design read',
     phase: 'Read',
     model: 'smart',
-    conclave: { tools: ['Read', 'Grep', 'Glob', 'LS', 'WebFetch'] },
     schema: {
       type: 'object',
       properties: {
@@ -62,7 +61,7 @@ const read = await agent(
       },
       required: ['read', 'dials', 'signature'],
     },
-    ...at(),
+    ...at({ tools: ['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'Skill'] }),
   },
 )
 if (!read) return { passed: false, stopped: 'the design read returned nothing' }
