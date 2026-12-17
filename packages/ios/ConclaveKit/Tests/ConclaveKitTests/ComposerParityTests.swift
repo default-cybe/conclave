@@ -43,6 +43,17 @@ struct ComposerParityTests {
         #expect(ChatLimits.durationShort(90 * 60_000) == "1h 30m")
     }
 
+    @Test func nextUsageLineTightestPlan() {
+        let (s, limits) = status(used: 62)
+        let fams = ChatLimits.families(["cliproxy/neu-claude/claude-opus-5-5"], s)
+        let line = ChatLimits.usageLine(fams, limits, now: now, zone: utc)
+        #expect(line?.text == "Claude 38% left · resets 11:00")
+        #expect(line?.more == 0)
+        #expect(ChatLimits.usageLine(fams, [], now: now, zone: utc) == nil)
+        let (_, out) = status(used: 100)
+        #expect(ChatLimits.usageLine(fams, out, now: now, zone: utc)?.text == "Claude limit reached · resets 11:00")
+    }
+
     @Test func slashMenuSectionsAndMoreRow() {
         let items = Slash.items(chat: false, skills: [], commands: [], agent: nil)
         let bare = Slash.menuList(items, query: "")

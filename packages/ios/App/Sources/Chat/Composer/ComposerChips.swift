@@ -75,14 +75,23 @@ struct PlanChip: View {
         let shown = watch.families(session, children: children, defaultModel: defaultModel).compactMap { f in ChatLimits.tightest(f, watch.limits).map { (f, $0) } }
         if !shown.isEmpty {
             Button { open = true } label: {
-                HStack(spacing: 10) {
-                    // a desktop has room for three, the fullest first when there are more
-                    ForEach(Array(shown.sorted { $0.1.used > $1.1.used }.prefix(3)), id: \.0.vendor) { x in
-                        Text(ChatLimits.chipWords(x.1, now: watch.now)).foregroundStyle(tone(x.1.used)).monospacedDigit().lineLimit(1)
+                // Next look: one line with the tightest plan and +N, so several agents never crowd the row
+                if NextLook.shared.on, let line = ChatLimits.usageLine(shown.map(\.0), watch.limits, now: watch.now) {
+                    HStack(spacing: 6) {
+                        Text(line.text).foregroundStyle(line.used >= 80 ? tone(line.used) : Tone.fg3).monospacedDigit().lineLimit(1)
+                        if line.more > 0 { Text("+\(line.more)").foregroundStyle(Tone.fg3) }
                     }
-                    if shown.count > 3 { Text("+\(shown.count - 3)").foregroundStyle(Tone.fg3) }
+                    .font(.sans(12)).padding(.horizontal, 6).frame(minHeight: 32).contentShape(Rectangle())
+                } else {
+                    HStack(spacing: 10) {
+                        // a desktop has room for three, the fullest first when there are more
+                        ForEach(Array(shown.sorted { $0.1.used > $1.1.used }.prefix(3)), id: \.0.vendor) { x in
+                            Text(ChatLimits.chipWords(x.1, now: watch.now)).foregroundStyle(tone(x.1.used)).monospacedDigit().lineLimit(1)
+                        }
+                        if shown.count > 3 { Text("+\(shown.count - 3)").foregroundStyle(Tone.fg3) }
+                    }
+                    .font(.sans(12)).padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
                 }
-                .font(.sans(12)).padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
             }
             .buttonStyle(QuietPress(radius: Radius.r1))
             .accessibilityLabel("Limits: " + shown.map { "\($0.0.name) \(ChatLimits.chipWords($0.1, now: watch.now))" }.joined(separator: ", "))

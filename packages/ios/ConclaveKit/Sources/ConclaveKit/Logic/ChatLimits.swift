@@ -207,6 +207,18 @@ public enum ChatLimits {
         return "\(markedName(t.account)) · \(t.window.name) \(t.used)%\(reset)"
     }
 
+    /// The Next look's one usage line under the composer (web features/next/chat/Limits.tsx): the tightest
+    /// plan in use, "Claude 38% left · resets 11:00", and how many other plans the popover lists.
+    /// Nil when no window is known (no fake 0%).
+    public static func usageLine(_ families: [Family], _ limits: [LimitState], now: Int64, zone: TimeZone = .current) -> (text: String, more: Int, used: Int)? {
+        let known = families.compactMap { f in tightest(f, limits).map { (f, $0) } }
+        guard let best = known.max(by: { $0.1.used < $1.1.used }) else { return nil }
+        let f = best.0, t = best.1
+        let reset = t.window.resetsAt.flatMap { $0 > now ? " · resets " + resetWords($0, now: now, zone: zone) : nil } ?? ""
+        let text = t.used >= 100 ? "\(f.name) limit reached\(reset)" : "\(f.name) \(100 - t.used)% left\(reset)"
+        return (text, known.count - 1, t.used)
+    }
+
     /// "5-hour", "weekly", "week, opus" (web PlanChips windowWords).
     static func windowWords(_ name: String) -> String {
         switch name.trimmingCharacters(in: .whitespaces).lowercased() {

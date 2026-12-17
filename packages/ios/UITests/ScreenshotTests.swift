@@ -204,7 +204,8 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testPairLight() throws { try pair("light") }
     @MainActor func testPairDark() throws { try pair("dark") }
     /// The owner's Next look (`-next`): chat folders over the list, the Orbit palette, the model chip.
-    @MainActor func testNextSideLight() throws { try page("nextside", "light", ["-next", "-sideMode", "chat", "-openChat", "s13"]) { $0.buttons["folder-f1"] } }
+    /// A phone starts on the list, and an open chat would hide it, so the phone opens none.
+    @MainActor func testNextSideLight() throws { try page("nextside", "light", ["-next", "-sideMode", "chat"] + (prefix == "ipad" ? ["-openChat", "s13"] : [])) { $0.buttons["folder-f1"] } }
     @MainActor func testNextSideDark() throws { try page("nextside", "dark", ["-next", "-sideMode", "chat", "-openChat", "s13"]) { $0.buttons["folder-f1"] } }
     /// Folder FSE paper open, on the Lichen palette.
     @MainActor func testNextFolderLight() throws {
@@ -216,6 +217,14 @@ final class ScreenshotTests: XCTestCase {
     /// Settings > Look: Next look, Palette (Classic and five), Adaptive accent.
     @MainActor func testNextSettingsLight() throws { try page("nextsettings", "light", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
     @MainActor func testNextSettingsDark() throws { try page("nextsettings", "dark", ["-next", "-openPage", "settings"]) { $0.buttons["palette-lichen"] } }
+    /// Next Home: the lake hero with the device boats, the box on its edge, Pick up.
+    /// iPad only: a phone starts on the list (the collapsed split view's sidebar), so Home never shows there.
+    @MainActor func testNextHomeLight() throws {
+        guard prefix == "ipad" else { throw XCTSkip("a phone starts on the list, not Home") }
+        try page("nexthome", "light", ["-next", "-sideMode", "chat"]) { $0.staticTexts["next-home-live"] }
+    }
+    @MainActor func testNextHomeDark() throws { try page("nexthome", "dark", ["-next", "-sideMode", "chat"]) { $0.staticTexts["next-home-live"] } }
+
     /// Assistant in the mode switch opens its one chat (a1) at once.
     @MainActor func testNextAssistantLight() throws {
         try page("nextassistant", "light", ["-next", "-sideMode", "chat"]) { app in

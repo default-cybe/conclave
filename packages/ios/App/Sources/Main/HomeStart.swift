@@ -37,6 +37,30 @@ struct HomeStart: View {
     private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        if NextLook.shared.on { nextBody } else { classicBody }
+    }
+
+    /// Next look: the lake hero with the boats, the box floating on its lower edge, then Pick up.
+    private var nextBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                NextHomeHero(hub: hub, inbox: inbox)
+                box.padding(.horizontal, 16).padding(.top, -34)
+                NextPickUp(hub: hub, open: open).padding(.top, 24)
+                if !later.isEmpty { laterList.padding(.top, 24) }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 16)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+        }
+        .task(id: hub.deviceTick) { later = await SetupLater.left(hub) }
+        .sheet(isPresented: $options) {
+            NewChatSheet(hub: hub, form: sheetForm) { open($0) }
+        }
+        .accessibilityIdentifier("next-home")
+    }
+
+    private var classicBody: some View {
         VStack(spacing: 0) {
             Spacer()
             Greeting(hub: hub)
