@@ -475,6 +475,14 @@ export async function loadOlder(sessionId: string): Promise<void> {
 const filling = new Set<string>();
 const trimmedOf = (m: Message) => m.meta?.trimmed as Array<{ index: number; bytes: number }> | undefined;
 
+/** A trimmed block read back whole: the same type as the cut one, with its text or its file's data. */
+export function wholeBlock(cut: ContentBlock | undefined, b: ContentBlock | undefined): b is ContentBlock {
+  if (!b || b.type !== cut?.type) return false;
+  if (b.type === 'text') return typeof b.text === 'string';
+  if (b.type === 'image' || b.type === 'document') return typeof b.data === 'string' && b.data.length > 0;
+  return true;
+}
+
 /**
  * Blocks over 100 KB come light in a transcript page (core session/trim.ts, meta.trimmed): fetch each in full, one at a
  * time, and lay it in, so screenshots and files show as before while no single answer carries them all.
@@ -490,8 +498,8 @@ export async function fillTrimmed(sessionId: string): Promise<void> {
       const block = await api()
         .messageBlock(sessionId, m.id, index)
         .catch(() => undefined);
-      // the hub did not answer: keep the mark, so the next load fetches it again and a cut block never passes as whole
-      if (!block) return;
+      // the hub did not answer, or answered without the text or file: keep the mark, so the next load fetches it again and a cut block never passes as whole
+      if (!wholeBlock(m.content[index], block)) return;
       set((s) => {
         const list = s.messages[sessionId];
         const i = list?.findIndex((x) => x.id === m.id) ?? -1;

@@ -46,6 +46,17 @@ describe('batch clearing plan', () => {
     expect(kept).toBe(12 - 7 + 2);
   });
 
+  test('a smaller context window clears sooner; at 200K the defaults hold', () => {
+    const all: Message[] = [msg('user', [{ type: 'text', text: 'go' }])];
+    for (let i = 0; i < 8; i++) all.push(...call('Read', { file_path: `/p${i}` }, String.fromCharCode(97 + i).repeat(29_000)));
+    expect(planClearing(all).results.size).toBe(0);
+    expect(planClearing(all, { contextWindow: 200_000 }).results.size).toBe(0);
+    // 64K: 16K protected (the newest three pages), a 9.6K batch: the five older pages clear
+    expect(planClearing(all, { contextWindow: 64_000 }).results.size).toBe(5);
+    // set sizes win over the window
+    expect(planClearing(all, { contextWindow: 64_000, protectTokens: CLEAR_PROTECT_TOKENS, batchTokens: CLEAR_BATCH_TOKENS }).results.size).toBe(0);
+  });
+
   test('a Write payload is stubbed only after a later Read or write of the same path succeeded', () => {
     const big = 'w'.repeat(5_000);
     const all: Message[] = [

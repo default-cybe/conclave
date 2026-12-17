@@ -7,13 +7,16 @@
  * passwords, Authorization headers) stay out unless the caller asks for them.
  * The owner token is never written.
  *
- * Restore adds what this hub does not have yet. Sessions, messages, notes and
+ * Restore adds what this hub does not have yet. It runs in one database
+ * transaction, settings, keys and agent files last, so a damaged file changes
+ * nothing: a failed step rolls the rows back and puts the files written before
+ * it back as they were. Sessions, messages, notes and
  * tasks that already exist (same id) are left alone. Agent files and routines
  * from the backup replace ones with the same name or id. Settings are merged
  * into config.json, except the server block (address, port and token stay as
  * they are on this hub).
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { BackupCounts, BackupOptions, HubBackup, RestoreOptions, RestoreResult } from '../client';
@@ -27,6 +30,7 @@ import type { MemoryEntry, Message, Routine, Session, Task } from '../types';
 import { EngineError } from './errors';
 import { OWNER_ID } from '../people/context';
 import { LOGIN_SECRET_PREFIX } from '../browser/logins';
+import { sharedMessageView } from '../people/shared-chats';
 
 export const BACKUP_FORMAT = 'conclave-backup';
 export const BACKUP_VERSION = 1;
@@ -166,9 +170,22 @@ export function createBackup(host: BackupHost, opts: BackupOptions = {}): HubBac
   const routines = host.repos.routines.list(OWNER_ID).map((r) => (withSecrets ? r : { ...r, webhookSecret: undefined }));
   const tasks = host.repos.tasks.list({ accountId: OWNER_ID });
   const memories = readMemories(host);
-  const sessions: Session[] = withSessions ? host.repos.sessions.list({ limit: 1_000_000, accountId: OWNER_ID }) : [];
+  let sessions: Session[] = [];
   const messages: Message[] = [];
-  for (const s of sessions) messages.push(...host.repos.messages.list(s.id));
+  const count = host.repos.db.query('SELECT COUNT(*) AS n FROM messages WHERE session_id = ?');
+  // one read transaction: the counts and the rows come from the same snapshot
+  host.repos.db.transaction(() => {
+    if (withSessions) sessions = host.repos.sessions.list({ limit: Number.MAX_SAFE_INTEGER, accountId: OWNER_ID });
+    for (const s of sessions) {
+      // the exact count as the limit: list() alone stops at its default page size and a long chat would be cut
+      const { n } = count.get(s.id) as { n: number };
+      // every seq, also a restored one below 1 that list() skips by default
+      const rows = host.repos.messages.list(s.id, { afterSeq: Number.MIN_SAFE_INTEGER, limit: n });
+      if (rows.length !== n) throw new EngineError(500, `The chat "${s.title}" has ${n} messages and only ${rows.length} could be read. The backup would be incomplete, so none was made.`);
+      // a shared chat: the owner keeps only what their chat view shows of other people's turns (shared-chats.ts)
+      for (const m of rows) messages.push(sharedMessageView(m, OWNER_ID, OWNER_ID));
+    }
+  })();
   const agents = readAgents(host.config.paths.agents);
 
   return {
@@ -200,6 +217,20 @@ export function parseBackup(data: unknown): HubBackup {
     if (data[k] !== undefined && !Array.isArray(data[k])) throw new EngineError(400, `The backup's ${k} is not a list. The file may be damaged.`);
   }
   if (data.config !== undefined && !isObject(data.config)) throw new EngineError(400, "The backup's settings are not an object. The file may be damaged.");
+  const places = new Set<string>();
+  for (const m of (data.messages as Message[] | undefined) ?? []) {
+    if (!isObject(m)) continue;
+    if (!Number.isInteger(m.seq)) throw new EngineError(400, "The backup has a message without a place in its chat. The file may be damaged.");
+    const at = `${String(m.sessionId)}\u0000${String(m.seq)}`;
+    if (places.has(at)) throw new EngineError(400, "The backup has two messages at the same place in one chat. The file may be damaged.");
+    places.add(at);
+  }
+  if (isObject(data.secretNames)) {
+    for (const kind of ['providers', 'values'] as const) {
+      const names = data.secretNames[kind];
+      if (names !== undefined && !(Array.isArray(names) && names.every((n) => typeof n === 'string'))) throw new EngineError(400, `The backup's list of ${kind === 'providers' ? 'provider keys' : 'named keys'} is damaged.`);
+    }
+  }
   return {
     ...(data as unknown as HubBackup),
     config: (data.config as Record<string, unknown>) ?? {},
@@ -224,121 +255,146 @@ export async function restoreBackup(host: BackupHost, data: unknown, opts: Resto
   const { repos, config } = host;
   const db = repos.db;
 
-  // settings: merged in, the server block stays as it is here
-  let configDone = false;
-  if (opts.config !== false && Object.keys(b.config).length) {
-    const patch = structuredClone(b.config) as Partial<ConclaveConfig> & Record<string, unknown>;
-    delete patch.server;
-    config.update(patch);
-    configDone = true;
-  }
-
-  // keys and named secrets, when the file has them; not ones only a retired key used
-  let secrets = 0;
-  const retiredSecrets = new Set(dropRetiredKeys(structuredClone(b.config)).secrets);
-  if (isObject(b.secrets)) {
-    for (const kind of ['providers', 'values'] as const) {
-      const rec = (b.secrets as Record<string, unknown>)[kind];
-      if (!isObject(rec)) continue;
-      for (const [k, v] of Object.entries(rec)) {
-        if (typeof v !== 'string' || !v || (kind === 'values' && retiredSecrets.has(k))) continue;
-        config.setSecret(kind, k, v);
-        secrets++;
-      }
-    }
-  }
-
-  // agent files: the backup's copy wins
-  for (const a of b.agents) {
-    if (!a || typeof a.file !== 'string' || typeof a.content !== 'string' || !AGENT_FILE.test(a.file)) {
-      skipped.agents++;
-      continue;
-    }
-    writeFileSync(join(config.paths.agents, a.file), a.content);
-    restored.agents++;
-  }
-
   const routineIds: Array<{ id: string; enabled: boolean }> = [];
-  db.transaction(() => {
-    // routines: the backup's copy wins; keep this hub's webhook secret when the file has none
-    for (const r of b.routines) {
-      if (!r?.id || !r.name || !r.schedule || !r.prompt) {
-        skipped.routines++;
-        continue;
+  let configDone = false;
+  let secrets = 0;
+  // how to put back each file written so far, newest last
+  const undo: Array<() => void> = [];
+  try {
+    db.transaction(() => {
+      // routines: the backup's copy wins; keep this hub's webhook secret when the file has none
+      for (const r of b.routines) {
+        if (!r?.id || !r.name || !r.schedule || !r.prompt) {
+          skipped.routines++;
+          continue;
+        }
+        const cur = repos.routines.get(r.id);
+        const webhookSecret = r.webhookSecret || cur?.webhookSecret || randomBytes(24).toString('base64url');
+        if (cur && (cur.accountId ?? OWNER_ID) !== OWNER_ID) {
+          skipped.routines++;
+          continue;
+        }
+        // whatever the file says, a restored row is the owner's
+        repos.routines.upsert({ ...r, accountId: OWNER_ID, webhookSecret, sessionId: r.sessionId, nextRunAt: undefined });
+        routineIds.push({ id: r.id, enabled: !!r.enabled });
+        restored.routines++;
       }
-      const cur = repos.routines.get(r.id);
-      const webhookSecret = r.webhookSecret || cur?.webhookSecret || randomBytes(24).toString('base64url');
-      if (cur && (cur.accountId ?? OWNER_ID) !== OWNER_ID) {
-        skipped.routines++;
-        continue;
+
+      for (const t of b.tasks) {
+        if (!t?.id || !t.title) {
+          skipped.tasks++;
+          continue;
+        }
+        if (repos.tasks.get(t.id)) {
+          skipped.tasks++;
+          continue;
+        }
+        repos.tasks.upsert({ ...t, accountId: OWNER_ID, description: t.description ?? '', labels: t.labels ?? [], priority: t.priority ?? 1, status: t.status ?? 'todo' });
+        restored.tasks++;
       }
-      // whatever the file says, a restored row is the owner's
-      repos.routines.upsert({ ...r, accountId: OWNER_ID, webhookSecret, sessionId: r.sessionId, nextRunAt: undefined });
-      routineIds.push({ id: r.id, enabled: !!r.enabled });
-      restored.routines++;
+
+      const hasMemory = db.query('SELECT 1 FROM memories WHERE id = ?');
+      const addMemory = db.query(
+        `INSERT INTO memories (id,scope,scope_key,kind,content,tags,source_session_id,importance,created_at,updated_at,last_used_at,use_count,meta)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      );
+      const addMemoryFts = db.query('INSERT INTO memories_fts (content, tags, memory_id) VALUES (?,?,?)');
+      for (const m of b.memories) {
+        if (!m?.id || typeof m.content !== 'string') {
+          skipped.memories++;
+          continue;
+        }
+        if (hasMemory.get(m.id)) {
+          skipped.memories++;
+          continue;
+        }
+        const tags = Array.isArray(m.tags) ? m.tags : [];
+        const now = Date.now();
+        addMemory.run(m.id, m.scope ?? 'global', m.scopeKey ?? null, m.kind ?? 'fact', m.content, JSON.stringify(tags), m.sourceSessionId ?? null, m.importance ?? 0.5, m.createdAt ?? now, m.updatedAt ?? now, m.lastUsedAt ?? null, m.useCount ?? 0, isObject(m.meta) ? JSON.stringify(m.meta) : null);
+        addMemoryFts.run(m.content, tags.join(' '), m.id);
+        restored.memories++;
+      }
+
+      // sessions: only new ones, and nothing comes back as running
+      const added = new Set<string>();
+      for (const s of b.sessions) {
+        if (!s?.id || !s.title) {
+          skipped.sessions++;
+          continue;
+        }
+        if (repos.sessions.get(s.id)) {
+          skipped.sessions++;
+          continue;
+        }
+        const status = LIVE.includes(s.status) ? 'idle' : s.status;
+        repos.sessions.insert({ ...s, accountId: OWNER_ID, status, resumeAt: status === 'idle' ? undefined : s.resumeAt, tags: s.tags ?? [], stats: s.stats ?? { messages: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 } });
+        added.add(s.id);
+        restored.sessions++;
+      }
+      const hasMessage = db.query('SELECT 1 FROM messages WHERE id = ?');
+      for (const m of b.messages) {
+        if (!m?.id || !added.has(m.sessionId) || hasMessage.get(m.id)) {
+          skipped.messages++;
+          continue;
+        }
+        repos.messages.insert({ ...m, content: Array.isArray(m.content) ? m.content : [] });
+        restored.messages++;
+      }
+
+      // files last, still inside the transaction: a failed write rolls the rows back and undo puts the earlier files back
+      writeFiles();
+    })();
+  } catch (err) {
+    for (const put of undo.reverse()) {
+      try {
+        put();
+      } catch {
+        /* keep putting the others back */
+      }
+    }
+    throw err;
+  }
+
+  function writeFiles(): void {
+    // settings: merged in, the server block stays as it is here
+    if (opts.config !== false && Object.keys(b.config).length) {
+      const patch = structuredClone(b.config) as Partial<ConclaveConfig> & Record<string, unknown>;
+      delete patch.server;
+      const before = structuredClone(config.getUser());
+      undo.push(() => config.replace(before));
+      config.update(patch);
+      configDone = true;
     }
 
-    for (const t of b.tasks) {
-      if (!t?.id || !t.title) {
-        skipped.tasks++;
-        continue;
+    // keys and named secrets, when the file has them; not ones only a retired key used
+    const retiredSecrets = new Set(dropRetiredKeys(structuredClone(b.config)).secrets);
+    if (isObject(b.secrets)) {
+      for (const kind of ['providers', 'values'] as const) {
+        const rec = (b.secrets as Record<string, unknown>)[kind];
+        if (!isObject(rec)) continue;
+        for (const [k, v] of Object.entries(rec)) {
+          if (typeof v !== 'string' || !v || (kind === 'values' && retiredSecrets.has(k))) continue;
+          const before = kind === 'values' ? config.secretValue(k) : config.storedKey(k);
+          undo.push(() => config.setSecret(kind, k, before));
+          config.setSecret(kind, k, v);
+          secrets++;
+        }
       }
-      if (repos.tasks.get(t.id)) {
-        skipped.tasks++;
-        continue;
-      }
-      repos.tasks.upsert({ ...t, accountId: OWNER_ID, description: t.description ?? '', labels: t.labels ?? [], priority: t.priority ?? 1, status: t.status ?? 'todo' });
-      restored.tasks++;
     }
 
-    const hasMemory = db.query('SELECT 1 FROM memories WHERE id = ?');
-    const addMemory = db.query(
-      `INSERT INTO memories (id,scope,scope_key,kind,content,tags,source_session_id,importance,created_at,updated_at,last_used_at,use_count,meta)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    );
-    const addMemoryFts = db.query('INSERT INTO memories_fts (content, tags, memory_id) VALUES (?,?,?)');
-    for (const m of b.memories) {
-      if (!m?.id || typeof m.content !== 'string') {
-        skipped.memories++;
+    // agent files: the backup's copy wins
+    for (const a of b.agents) {
+      if (!a || typeof a.file !== 'string' || typeof a.content !== 'string' || !AGENT_FILE.test(a.file)) {
+        skipped.agents++;
         continue;
       }
-      if (hasMemory.get(m.id)) {
-        skipped.memories++;
-        continue;
-      }
-      const tags = Array.isArray(m.tags) ? m.tags : [];
-      const now = Date.now();
-      addMemory.run(m.id, m.scope ?? 'global', m.scopeKey ?? null, m.kind ?? 'fact', m.content, JSON.stringify(tags), m.sourceSessionId ?? null, m.importance ?? 0.5, m.createdAt ?? now, m.updatedAt ?? now, m.lastUsedAt ?? null, m.useCount ?? 0, isObject(m.meta) ? JSON.stringify(m.meta) : null);
-      addMemoryFts.run(m.content, tags.join(' '), m.id);
-      restored.memories++;
+      const file = join(config.paths.agents, a.file);
+      const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+      undo.push(() => (before === undefined ? rmSync(file, { force: true }) : writeFileSync(file, before)));
+      writeFileSync(file, a.content);
+      restored.agents++;
     }
-
-    // sessions: only new ones, and nothing comes back as running
-    const added = new Set<string>();
-    for (const s of b.sessions) {
-      if (!s?.id || !s.title) {
-        skipped.sessions++;
-        continue;
-      }
-      if (repos.sessions.get(s.id)) {
-        skipped.sessions++;
-        continue;
-      }
-      const status = LIVE.includes(s.status) ? 'idle' : s.status;
-      repos.sessions.insert({ ...s, accountId: OWNER_ID, status, resumeAt: status === 'idle' ? undefined : s.resumeAt, tags: s.tags ?? [], stats: s.stats ?? { messages: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 } });
-      added.add(s.id);
-      restored.sessions++;
-    }
-    const hasMessage = db.query('SELECT 1 FROM messages WHERE id = ?');
-    for (const m of b.messages) {
-      if (!m?.id || !added.has(m.sessionId) || hasMessage.get(m.id)) {
-        skipped.messages++;
-        continue;
-      }
-      repos.messages.insert({ ...m, content: Array.isArray(m.content) ? m.content : [] });
-      restored.messages++;
-    }
-  })();
+  }
 
   // put each routine's next run back on the schedule
   for (const { id, enabled } of routineIds) {

@@ -34,7 +34,7 @@ import { StatCard } from './StatCard';
 import { ByChat } from './ByChat';
 import { useNext } from '@/lib/next/prefs';
 import { ModelSpeed } from '@/features/next/agents/ModelSpeed';
-import { deltaWords, planServed, saved, stackOf, topRows, worth } from './value';
+import { deltaWords, planServed, saved, stackOf, tokensIn, topRows, worth } from './value';
 
 export type Range = 'today' | '7d' | '30d' | '90d';
 export type By = 'model' | 'account' | 'source' | 'purpose' | 'device';
@@ -65,7 +65,6 @@ export function rangeBounds(range: Range, now: number): { from: number; to: numb
 }
 
 const EMPTY: UsageBucketDto = { key: '', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, apiValueUsd: 0, calls: 0 };
-const tokensIn = (b: UsageBucketDto) => b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens;
 const cacheRate = (b: UsageBucketDto) => (tokensIn(b) ? b.cacheReadTokens / tokensIn(b) : 0);
 const percent = (f: number) => `${Math.round(f * 100)}%`;
 

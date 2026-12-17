@@ -24,7 +24,7 @@ import { CODE_AGENT } from '@/features/home/start';
 import { msgText } from '@/features/chat/util';
 import { PersonLine, senderName } from '@/features/chat/shared';
 import { EditQueued, pendingWord, SendHeld, storedWord } from '@/features/chat/Pending';
-import { attachmentsOf, branchChat, replaceFrom } from './actions';
+import { attachmentsOf, branchChat, replaceFrom, wholeMessage } from './actions';
 import { BUBBLE, BubbleText } from '@/components/ui/Bubble';
 import { PlainText } from './ChatMarkdown';
 import { Act } from './Reply';
@@ -248,11 +248,14 @@ const editDrafts = new Map<string, string>();
 
 /** The bubble as a textarea, in place: Cancel and Send. Confirms before more than two replies go. */
 function EditBox({ message, session, after }: { message: Message; session: Session; after: number }) {
-  const [value, setValue] = useState(() => {
-    const kept = editDrafts.get(message.id);
+  const [kept] = useState(() => {
+    const k = editDrafts.get(message.id);
     editDrafts.delete(message.id);
-    return kept ?? msgText(message);
+    return k;
   });
+  const [value, setValue] = useState(kept ?? msgText(message));
+  // a page cut its long text (meta.trimmed): the editor waits for the whole message, or Send would drop the rest
+  const [loading, setLoading] = useState(kept === undefined && !!(message.meta?.trimmed as unknown[] | undefined)?.length);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -260,11 +263,26 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
   const mobile = useIsMobile();
 
   useEffect(() => {
+    if (!loading) return;
+    let live = true;
+    void wholeMessage(session.id, message).then((full) => {
+      if (!live) return;
+      // wholeMessage toasted why: nothing to edit
+      if (!full) return setEditing(session.id, undefined);
+      setValue(msgText(full));
+      setLoading(false);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
     const el = box.current;
     if (!el) return;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
-  }, []);
+  }, [loading]);
   // grow with the text, up to 12 lines
   useEffect(() => {
     const el = box.current;
@@ -280,7 +298,8 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
     if (!text) return;
     setBusy(true);
     setEditing(session.id, undefined);
-    const ok = await replaceFrom(session, message, { text, attachments: attachmentsOf(message) });
+    const full = await wholeMessage(session.id, message);
+    const ok = !!full && (await replaceFrom(session, full, { text, attachments: attachmentsOf(full) }));
     // refused before the rewind: the message is still there, so edit it again; after it, the composer has the text
     if (!ok && useHub.getState().messages[session.id]?.some((m) => m.id === message.id)) {
       editDrafts.set(message.id, text);
@@ -289,7 +308,7 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
     setBusy(false);
   };
   const trySave = () => {
-    if (!value.trim()) return;
+    if (loading || !value.trim()) return;
     if (after > 2) setConfirm(true);
     else void save();
   };
@@ -301,6 +320,7 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
           ref={box}
           value={value}
           aria-label="Edit your message"
+          readOnly={loading}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
@@ -320,7 +340,7 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
         <Button variant="quiet" size={mobile ? 'touch' : 'sm'} onClick={cancel}>
           Cancel
         </Button>
-        <Button variant="solid" size={mobile ? 'touch' : 'sm'} disabled={!value.trim()} busy={busy ? 'Sending' : false} onClick={trySave}>
+        <Button variant="solid" size={mobile ? 'touch' : 'sm'} disabled={loading || !value.trim()} busy={busy ? 'Sending' : false} onClick={trySave}>
           Send
         </Button>
       </div>
@@ -338,8 +358,8 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
               size={mobile ? 'touch' : 'md'}
               onClick={async () => {
                 setConfirm(false);
-                await branchChat(session, undefined, navigate, { stay: true });
-                await save();
+                // no branch, no edit: the replies it was to keep stay here
+                if (await branchChat(session, undefined, navigate, { stay: true })) await save();
               }}
             >
               Branch

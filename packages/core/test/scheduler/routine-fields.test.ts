@@ -180,4 +180,54 @@ describe('routine fields from ECOSYSTEM.md 2.3', () => {
     expect(seen.length).toBe(before);
     expect(seen[0]).toBe('Disk health: git log -1 --format=%h');
   });
+
+  test('precheck compares the full output, and a failed run is tried again', async () => {
+    let out = 'x'.repeat(2500) + 'a';
+    let fail = false;
+    const { routines } = mk({
+      run: async () => (fail ? { sessionId: 's', error: 'model down' } : { sessionId: 's', summary: 'ok' }),
+      precheck: async () => ({ output: out, exitCode: 0 }),
+    });
+    const r = routines.create({ ...base, precheck: 'list' });
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    // differs only past the 2000 characters kept on the run
+    out = 'x'.repeat(2500) + 'b';
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+    // new output, but the run fails: the same output runs again next time
+    out = 'new';
+    fail = true;
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('error');
+    fail = false;
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+  });
+
+  test('an edited precheck runs again even when it prints the same, also after many skips and from a run that started before the edit', async () => {
+    let gate: Promise<void> | undefined;
+    const { routines } = mk({
+      run: async () => {
+        await gate;
+        return { sessionId: 's', summary: 'ok' };
+      },
+      precheck: async () => ({ output: '1', exitCode: 0 }),
+    });
+    const r = routines.create({ ...base, precheck: 'count A' });
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    for (let i = 0; i < 55; i++) expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+    routines.update(r.id, { precheck: 'count B' } as never);
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('skipped');
+    // a run of count B is going when the precheck changes to count C; it finishes after the edit
+    routines.update(r.id, { precheck: 'count B2' } as never);
+    let open!: () => void;
+    gate = new Promise<void>((res) => (open = res));
+    const going = routines.runNow(r.id, 'schedule');
+    await Bun.sleep(10);
+    routines.update(r.id, { precheck: 'count C' } as never);
+    open();
+    expect((await going).status).toBe('ok');
+    gate = undefined;
+    expect((await routines.runNow(r.id, 'schedule')).status).toBe('ok');
+  });
 });
