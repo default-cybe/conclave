@@ -37,6 +37,8 @@ export interface ClearOptions {
   protectTokens?: number;
   batchTokens?: number;
   minChars?: number;
+  /** The model's context window: the default protect and batch sizes shrink below 200K so clearing runs before compaction. */
+  contextWindow?: number;
 }
 
 /** What one batch clears: tool_result ids, and tool_use ids whose input is stubbed. */
@@ -85,8 +87,10 @@ export function clearedText(chars: number, outputId: string): string {
  * active messages and the marks already on them.
  */
 export function planClearing(active: Message[], opts: ClearOptions = {}): ClearPlan {
-  const protect = (opts.protectTokens ?? CLEAR_PROTECT_TOKENS) * 4;
-  const batch = (opts.batchTokens ?? CLEAR_BATCH_TOKENS) * 4;
+  // a quarter and 15% of the window, the defaults at 200K
+  const window = opts.contextWindow && Number.isFinite(opts.contextWindow) ? opts.contextWindow : Infinity;
+  const protect = (opts.protectTokens ?? Math.min(CLEAR_PROTECT_TOKENS, Math.floor(window / 4))) * 4;
+  const batch = (opts.batchTokens ?? Math.min(CLEAR_BATCH_TOKENS, Math.floor(window * 0.15))) * 4;
   const minChars = opts.minChars ?? CLEAR_MIN_CHARS;
   const plan: ClearPlan = { results: new Map(), inputs: new Map() };
 

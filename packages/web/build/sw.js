@@ -2,14 +2,32 @@
 /* eslint-disable no-restricted-globals */
 const VERSION = '__VERSION__';
 const PRECACHE = __PRECACHE__;
+/** The lazy pages: fetched after the shell, a failure does not fail the install. */
+const WARM = __WARM__;
 const CACHE = `conclave-${VERSION}`;
 const NETWORK_ONLY = ['/api', '/gw', '/v1'];
+
+/** Fetch the lazy pages in small batches; what failed is tried once more, then left to the first visit. */
+async function warm(cache) {
+  let left = WARM;
+  for (let round = 0; round < 2 && left.length; round++) {
+    const failed = [];
+    for (let i = 0; i < left.length; i += 6) {
+      const batch = left.slice(i, i + 6);
+      const got = await Promise.allSettled(batch.map((u) => cache.add(u)));
+      got.forEach((r, j) => r.status === 'rejected' && failed.push(batch[j]));
+    }
+    left = failed;
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
+      .then((cache) => cache.addAll(PRECACHE).then(() => warm(cache)))
+      // a failed install leaves no cache behind: activate keeps the newest cache before its own, which must be one that worked
+      .catch((err) => caches.delete(CACHE).then(() => Promise.reject(err)))
       .then(() => self.skipWaiting()),
   );
 });
@@ -18,10 +36,16 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('conclave-') && k !== CACHE).map((k) => caches.delete(k))))
+      // keep the previous version's cache (keys come oldest first): a tab still open on it loads its pages from there; it goes on the next update
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('conclave-') && k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
+
+/** This version's copy first: the previous version's cache holds an older index.html and theme.js under the same names. */
+async function match(req) {
+  return (await (await caches.open(CACHE)).match(req)) || caches.match(req);
+}
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -33,13 +57,13 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     // network first so a new deploy shows up, app shell when offline
     event.respondWith(
-      fetch(req).catch(async () => (await caches.match('/index.html')) || (await caches.match('/offline.html')) || Response.error()),
+      fetch(req).catch(async () => (await match('/index.html')) || (await match('/offline.html')) || Response.error()),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(req).then(
+    match(req).then(
       (hit) =>
         hit ||
         fetch(req).then((res) => {

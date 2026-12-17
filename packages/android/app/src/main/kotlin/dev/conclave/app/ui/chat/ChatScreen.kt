@@ -198,6 +198,7 @@ fun ChatScreen(
     val lossAsk by vm.lossAsk.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
     val btws by vm.btws.collectAsStateWithLifecycle()
+    val unsent by vm.unsent.collectAsStateWithLifecycle()
     val connection by hub.connection.collectAsStateWithLifecycle()
     val models by hub.models.collectAsStateWithLifecycle()
     val agents by hub.agents.collectAsStateWithLifecycle()
@@ -443,6 +444,10 @@ fun ChatScreen(
                         askAside = running || waitingOnYou,
                         btws = btws,
                         onDismissBtw = vm::dismissBtw,
+                        unsent = unsent,
+                        onResend = vm::resendUnsent,
+                        onEditUnsent = vm::editUnsent,
+                        onDropUnsent = vm::dropUnsent,
                         headsUp = s?.status != SessionStatus.WAITING_RESET,
                         rim = rim,
                         effort = info?.effort,

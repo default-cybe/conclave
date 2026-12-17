@@ -2,16 +2,12 @@ import ConclaveKit
 import Foundation
 import UIKit
 
-/// A message sent while the session was idle, on screen until the hub stores it (Android ChatViewModels Pending).
-struct Outgoing: Equatable {
-    var text: String
-    var files: [Attachment]
-    /// Message ids held when it was sent: the first new user message is its copy.
-    var known: Set<String>
-
-    func isAnswered(by m: Message) -> Bool {
-        m.role == .user && m.kind == .normal && !known.contains(m.id) && !m.content.allSatisfy { $0.toolResult != nil }
-    }
+/// Edit or Retry stopped because a file could not be read back: the composer offers to edit the words only.
+struct TextOnly: Equatable {
+    enum Target: Equatable { case turn(Message), queued(QueuedMessage) }
+    /// The error it belongs to: the offer shows only while sendError still says this.
+    let why: String
+    let target: Target
 }
 
 // Writing: send, the queue, stop, approvals and questions (Android ChatViewModels.kt).
@@ -49,35 +45,86 @@ extension ChatModel {
         draft = ""
         notice = nil
         self.files = []
+        await post(text, files, busy: busy, steer: steer, dropLost: dropLost)
+    }
+
+    /// Sends words and files that already left the box: a send, or Retry on a failed row.
+    /// [talk]: Retry's own mode; a send takes the composer's.
+    private func post(_ text: String, _ files: [Attachment], busy: Bool, steer: Bool = false, dropLost: Bool = false, talk: Bool? = nil) async {
         sendError = nil
         lostFile = nil
         let loss = dropLost ? "drop" : nil
         // Just talk starts no turn, so it never waits behind one
-        let talk = shared && justTalk
+        let talk = talk ?? (shared && justTalk)
         if busy && !talk {
             let id = PendingQueue.newId()
             let when = steer ? "steer" : "queue"
             transcript = TranscriptReducer.sent(transcript, PendingQueue.item(id, text: text, attachments: files, whenBusy: when, at: nowMs()))
+            // kept so Edit on its row can put the files back (Android: edit only what this app can put back whole)
+            if !files.isEmpty { queuedFiles[id] = files }
             let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: when, pendingId: id, attachmentLoss: loss))
             transcript = TranscriptReducer.answered(transcript, id, r)
-            if r == nil { restore(text, files, "Could not queue the message.") }
+            if r == nil { queuedFiles[id] = nil; restore(text, files, "Could not queue the message.", steer: steer) }
             return
         }
-        outgoing = Outgoing(text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let sent = Outgoing(sessionId: sessionId, text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let after = TranscriptReducer.reloadAfter(transcript)
+        outgoing = sent
         do {
             var input = SendInput(text: text, attachments: files.isEmpty ? nil : files, attachmentLoss: loss)
             if talk { input.justTalk = true }
             let r = try await client.send(sessionId, input)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            // the session was busy after all: the queue shows it
-            if r.queued { outgoing = nil }
+            await acknowledged(r, sent, after: after, talk: talk)
         } catch {
-            outgoing = nil
+            if outgoing == sent { outgoing = nil }
             let words = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
-            restore(text, files, words)
-            lostFile = Attach.lostWords(words)
+            // "Send without it" sends the box, so it is offered only when the message went back there
+            if restore(text, files, words, talk: talk) { lostFile = Attach.lostWords(words) }
         }
     }
+
+    /// The hub took an idle send: its stored copy (by id, in this chat) ends the bubble. When the socket
+    /// never brings it, the messages since the send are read once after a short wait; still none, it stays
+    /// as a failed row. The message is never sent again on its own.
+    private func acknowledged(_ r: SendResult, _ mine: Outgoing, after: Int64?, talk: Bool) async {
+        // its copy came first and a newer send is on screen now: that one is not touched
+        guard outgoing == mine else { return }
+        // the session was busy after all: the queue shows it
+        if r.queued { outgoing = nil; return }
+        if let id = r.messageId {
+            outgoing?.messageId = id
+            // its event came before the answer
+            if transcript.messages.contains(where: { $0.id == id }) { outgoing = nil; return }
+        }
+        guard let sent = outgoing else { return }
+        try? await Task.sleep(for: SendFlow.echoWait)
+        guard outgoing == sent else { return }
+        // from before the send, so a copy the socket missed is found even when a reply came after it
+        if let after, let fetched = try? await client.messages(sessionId, afterSeq: after, trim: true) {
+            transcript = TranscriptReducer.merge(transcript, fetched)
+        } else {
+            await catchUp()
+        }
+        guard outgoing == sent else { return }
+        outgoing = nil
+        if !transcript.messages.contains(where: { sent.isAnswered(by: $0) }) { failed.append(SendFlow.unconfirmed(sent, justTalk: talk)) }
+    }
+
+    /// Retry on a failed row: the same words and files go again, only on this tap.
+    func retryFailed(_ f: FailedSend, busy: Bool) async {
+        failed.removeAll { $0.id == f.id }
+        await post(f.text, f.files, busy: busy, steer: f.steer, talk: f.justTalk)
+    }
+
+    /// Edit on a failed row: its words and files join the box, as Edit on a message does.
+    func editFailed(_ f: FailedSend) {
+        failed.removeAll { $0.id == f.id }
+        draft = draft.isEmpty ? f.text : f.text + "\n" + draft
+        files = f.files + files
+    }
+
+    func discardFailed(_ f: FailedSend) { failed.removeAll { $0.id == f.id } }
 
     /// "/btw question" asks aside (POST btw); every other command goes to POST command. The hub's
     /// line comes back as the composer's notice; /export opens the share sheet instead.
@@ -149,10 +196,17 @@ extension ChatModel {
         return text
     }
 
-    private func restore(_ text: String, _ files: [Attachment], _ why: String) {
-        if draft.isEmpty { draft = text }
-        self.files = files + self.files
+    /// A failed send goes back into the box only while it is still empty; else it stays as its own row,
+    /// never merged into what was typed since. True when it went back into the box.
+    @discardableResult private func restore(_ text: String, _ files: [Attachment], _ why: String, talk: Bool = false, steer: Bool = false) -> Bool {
+        guard SendFlow.restoresInline(draft: draft, files: self.files) else {
+            failed.append(FailedSend(text: text, files: files, why: why, justTalk: talk, steer: steer))
+            return false
+        }
+        draft = text
+        self.files = files
         sendError = why
+        return true
     }
 
     func stop() async {
@@ -164,31 +218,49 @@ extension ChatModel {
         if let why = SessionActions.retryRefusal(transcript.messages) { sendError = why; return }
         holds += 1
         defer { holds -= 1 }
-        let text = user.content.visibleText
-        // before the rewind: a file a trimmed page left out is read from the message the rewind drops
-        let files = await attachments(of: user)
+        guard let text = await words(of: user) else { return }
+        // before the rewind: a file a trimmed page left out is read from the message the rewind drops;
+        // one that cannot be read stops it, so the turn is never replaced without its files
+        guard let files = await attachments(of: user) else { return }
         guard await rewind(before: user, busy: busy) else { return }
-        outgoing = Outgoing(text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let sent = Outgoing(sessionId: sessionId, text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let after = TranscriptReducer.reloadAfter(transcript)
+        outgoing = sent
         do {
             let r = try await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files))
-            if r.queued { outgoing = nil }
+            await acknowledged(r, sent, after: after, talk: false)
         } catch {
-            outgoing = nil
+            if outgoing == sent { outgoing = nil }
             // the old turn is gone on the hub: keep the words
-            restore(text, files, ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) + " Your message is back in the box.")
+            let words = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+            restore(text, files, words + (SendFlow.restoresInline(draft: draft, files: self.files) ? " Your message is back in the box." : ""))
         }
     }
 
     /// Edit: the hub drops `user` and what came after it, and its words and files come back to the composer (the web's Turn.tsx edit).
-    func edit(_ user: Message, busy: Bool) async {
+    /// [textOnly]: the owner chose to edit the words without files that could not be read back.
+    func edit(_ user: Message, busy: Bool, textOnly: Bool = false) async {
         // kept in memory until the words are back in the box (HubModel.chat lets clean chats go)
         holds += 1
         defer { holds -= 1 }
-        let text = user.content.visibleText
-        let files = await attachments(of: user)
+        guard let text = await words(of: user) else { return }
+        var files: [Attachment] = []
+        if !textOnly {
+            guard let read = await attachments(of: user) else { return }
+            files = read
+        }
         guard await rewind(before: user, busy: busy) else { return }
         draft = draft.isEmpty ? text : text + "\n" + draft
         self.files = files + self.files
+    }
+
+    /// "Edit text only" after a file could not be read back.
+    func editTextOnly(_ t: TextOnly, busy: Bool) async {
+        textOnly = nil
+        switch t.target {
+        case .turn(let m): await edit(m, busy: busy, textOnly: true)
+        case .queued(let q): await unqueue(q, edit: true, textOnly: true)
+        }
     }
 
     /// Stops a running turn, rewinds to just before `user` and reads the transcript again. False when the hub refused.
@@ -206,20 +278,36 @@ extension ChatModel {
     }
 
     /// The pictures and documents of a message as attachments to send again; a trimmed one is read from its block.
-    private func attachments(of m: Message) async -> [Attachment] {
-        var out: [Attachment] = []
-        for b in m.content {
-            let media: MediaBlock, name: String
-            switch b {
-            case .image(let x): media = x; name = "image"
-            case .document(let x): media = x; name = x.title ?? "document"
-            default: continue
-            }
-            let data: String?
-            if let d = media.data { data = d } else if let ref = BlockRef.of(media.url) { data = try? await client.blockData(ref) } else { data = nil }
-            if let data { out.append(Attachment(mediaType: media.mediaType, data: data, name: name)) }
+    /// Nil (sendError says why, with Edit text only) when one cannot be read: nothing was changed then.
+    private func attachments(of m: Message) async -> [Attachment]? {
+        let c = client
+        do {
+            return try await SendFlow.attachments(of: m) { try await c.blockData($0) }
+        } catch {
+            let name = (error as? UnreadableFile)?.name ?? "a file"
+            let why = "Could not read \(name) back from the hub, so nothing was changed."
+            let text = m.content.visibleText
+            offerTextOnly(why + (SendFlow.offersTextOnly(text) ? " Try again, or edit the text only." : " Try again."), .turn(m), text: text)
+            return nil
         }
-        return out
+    }
+
+    /// The whole words of a message; a text block a trimmed page cut is read back. Nil (sendError says why)
+    /// when it cannot be: nothing was changed then.
+    private func words(of m: Message) async -> String? {
+        let c = client
+        do {
+            return try await SendFlow.text(of: m) { try await c.blockData($0) }
+        } catch {
+            sendError = "Could not read the whole message back from the hub, so nothing was changed. Try again."
+            return nil
+        }
+    }
+
+    /// [text]: the words that would go back; with none, only the error shows.
+    private func offerTextOnly(_ why: String, _ target: TextOnly.Target, text: String) {
+        sendError = why
+        textOnly = SendFlow.offersTextOnly(text) ? TextOnly(why: why, target: target) : nil
     }
 
     /// Send on a message Stop held: it runs next (web sendHeld).
@@ -227,10 +315,17 @@ extension ChatModel {
         do { try await client.sendQueued(sessionId, pendingId: item.id) } catch { sendError = error.localizedDescription }
     }
 
-    /// Takes a waiting message off; [edit] puts its words back in the composer.
-    func unqueue(_ item: QueuedMessage, edit: Bool) async {
+    /// Takes a waiting message off; [edit] puts its words and files back in the composer. A message with
+    /// files this device does not hold stays queued unless the owner chose [textOnly].
+    func unqueue(_ item: QueuedMessage, edit: Bool, textOnly: Bool = false) async {
         holds += 1
         defer { holds -= 1 }
+        let files = edit && !textOnly ? SendFlow.queuedFiles(item, held: queuedFiles[item.id]) : []
+        guard let files else {
+            let words = SendFlow.offersTextOnly(item.text) ? "Edit the text only, or take it off with x." : "Take it off with x to drop it."
+            offerTextOnly("This message's files are not on this device, so it stays queued. " + words, .queued(item), text: item.text)
+            return
+        }
         transcript = TranscriptReducer.removed(transcript, item.id)
         do {
             try await client.unqueue(sessionId, pendingId: item.id)
@@ -243,7 +338,11 @@ extension ChatModel {
             sendError = error.localizedDescription
             return
         }
-        if edit { draft = draft.isEmpty ? item.text : draft + "\n" + item.text }
+        queuedFiles[item.id] = nil
+        if edit {
+            draft = draft.isEmpty ? item.text : draft + "\n" + item.text
+            self.files += files
+        }
     }
 
     /// Whether it went through; false (sendError says why) when the request failed and the card stays.

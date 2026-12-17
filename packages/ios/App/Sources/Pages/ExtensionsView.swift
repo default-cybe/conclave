@@ -31,7 +31,7 @@ struct ExtensionsView: View {
 
     struct McpFormTarget: Identifiable { var name: String?; var id: String { name ?? "+" } }
 
-    static let tabs: [(String, String)] = [("overview", "Overview"), ("discover", "Discover"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("sources", "Sources")]
+    static let tabs: [(String, String)] = [("overview", "Overview"), ("discover", "Discover"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("tools", "Tools"), ("sources", "Sources")]
 
     var body: some View {
         Page(title: "Extensions", sub: "What agents can do beyond the built-in tools") {
@@ -78,6 +78,7 @@ struct ExtensionsView: View {
         case "commands": ExtensionsCommandsTab(hub: hub)
         case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd)
         case "plugins": pluginsTab
+        case "tools": ToolCheckTab(hub: hub, cwd: cwd)
         case "sources":
             ExtensionsSourcesTab(hub: hub, line: $line, cwd: cwd)
             CliSyncSection(hub: hub)

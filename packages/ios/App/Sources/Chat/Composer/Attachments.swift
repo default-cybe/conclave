@@ -48,6 +48,13 @@ enum Attachments {
         return file(data, name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension))
     }
 
+    /// A picked file's size on disk, read without loading it; 0 when the system does not say.
+    static func size(at url: URL) -> Int64 {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+
     /// A dropped item: a picture by its data, anything else as the file it carries.
     static func load(_ p: NSItemProvider) async -> Attachment? {
         let name = p.suggestedName

@@ -24,7 +24,7 @@ import { HubLogs } from '@conclave/core/logs/index.ts';
 import { Auth, RateLimiter, bearerToken } from './auth';
 import { actionSecret as loadActionSecret, signActionWith } from './actions';
 import type { HonoEnv, ServerContext, WsData } from './context';
-import { clientIp, credentialMark, errorStatus, isDirectLocal, peerAddress, readJson, setTrustedProxies } from './http';
+import { clientIp, credentialMark, errorStatus, isDirectLocal, peerAddress, readJson, requestBodyMax, setTrustedProxies } from './http';
 import { ClientHub, type ClientSocketData } from './ws/clients';
 import { DaemonHub, type DaemonSocketData } from './ws/daemons';
 import { Gateway, wireError, type WireType } from './gateway';
@@ -57,7 +57,6 @@ import { SECURITY_HEADERS, placeholderPage, resolveWebDir, serveStatic, webDirCa
 import { UpdateService, type UpdateOptions } from './update/service';
 import { registerUpdateRoutes } from './routes-update';
 import { registerMeetingRoutes } from './routes-meetings';
-import { uploadMaxBytes } from '@conclave/core/attachments/uploads.ts';
 
 const log = logger('server');
 
@@ -560,7 +559,7 @@ export function startServer(engine: EngineApi, opts: StartOptions = {}): Running
     // never show Bun's dev error page (stack traces) to remote clients
     development: false,
     // an upload streams one file of up to server.uploadMaxMb (core attachments/uploads.ts); JSON bodies keep their own cap (http.ts)
-    maxRequestBodySize: Math.max(128 * 1024 * 1024, uploadMaxBytes(cfg.uploadMaxMb) + 1024 * 1024),
+    maxRequestBodySize: requestBodyMax(cfg.uploadMaxMb),
   });
   const host = isWildcard(server.hostname) ? '127.0.0.1' : server.hostname;
   const url = `http://${host?.includes(':') ? `[${host}]` : host}:${server.port}`;

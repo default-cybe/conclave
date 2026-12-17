@@ -32,6 +32,12 @@ final class ChatModel {
     var files: [Attachment] = []
     /// A message sent while idle, shown at once until the hub's copy arrives.
     var outgoing: Outgoing?
+    /// Sends the hub refused after the box already held new words: rows with Retry, Edit and Discard.
+    var failed: [FailedSend] = []
+    /// Edit or Retry stopped on a file it could not read back: the offer to edit the words only.
+    var textOnly: TextOnly?
+    /// The files of messages this app queued, by pending id, so Edit on a queued row puts them back.
+    @ObservationIgnored var queuedFiles: [String: [Attachment]] = [:]
     /// Why the last send, stop or answer failed, for the composer's line.
     var sendError: String?
     /// The hub could not read a file: the words to ask "Send without it?" with.
@@ -215,5 +221,14 @@ final class ChatModel {
         }
         transcript = TranscriptReducer.apply(transcript, e)
         if case .messageCreated(let m) = e, let o = outgoing, o.isAnswered(by: m) { outgoing = nil }
+        // a slow hook let an unconfirmed send's copy come late: its row is not needed any more
+        if case .messageCreated(let m) = e, failed.contains(where: { $0.unconfirmed?.isAnswered(by: m) == true }) {
+            failed.removeAll { $0.unconfirmed?.isAnswered(by: m) == true }
+        }
+        // a queued message that ran or left no longer needs its files kept
+        if case .sessionQueue = e, !queuedFiles.isEmpty {
+            let ids = Set(transcript.pending.map(\.id))
+            queuedFiles = queuedFiles.filter { ids.contains($0.key) }
+        }
     }
 }

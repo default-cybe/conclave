@@ -160,9 +160,9 @@ private struct ModelPicker: View {
     }
 
     /// `maker`: the header the row sits under; a route named the same says nothing new.
-    private func row(_ r: ModelPicks.Row, _ m: Metrics, maker: String) -> some View {
+    @ViewBuilder private func row(_ r: ModelPicks.Row, _ m: Metrics, maker: String) -> some View {
         let on = r.ref == current
-        return Button {
+        Button {
             Task { await hub.pickModel(session.id, r.ref) }
             done()
         } label: {
@@ -179,6 +179,34 @@ private struct ModelPicker: View {
         .buttonStyle(QuietPress(radius: Radius.r1, selected: on, selectedFill: Tone.hover))
         .disabled(r.model.unavailable != nil)
         .accessibilityAddTraits(on ? .isSelected : [])
+        // the other ways to the same model, behind the current row (Android ModelRow): a plan's prefix, another provider, an effort variant
+        if on && r.routes.count > 1 { routes(r, m) }
+    }
+
+    /// The current row's routes as chips; a tap submits that exact ref.
+    private func routes(_ r: ModelPicks.Row, _ m: Metrics) -> some View {
+        let picked = ModelPicks.pickedRoute(r, session.model.isEmpty ? nil : session.model)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(r.routes, id: \.ref) { rt in
+                    let sel = rt.ref == picked
+                    Button {
+                        Task { await hub.pickModel(session.id, rt.ref) }
+                        done()
+                    } label: {
+                        Text(rt.first ? "Default, \(rt.label)" : "via \(rt.label)").font(.sans(m.compact ? 13 : 12)).lineLimit(1)
+                            .foregroundStyle(sel ? Tone.fg : Tone.fg3)
+                            .padding(.horizontal, 10).frame(height: m.compact ? 36 : 26)
+                            .background(sel ? Tone.hover : .clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(sel ? .isSelected : [])
+                }
+            }
+            .padding(.leading, 20).padding(.trailing, 12)
+        }
+        .padding(.bottom, 6)
     }
 }
 
