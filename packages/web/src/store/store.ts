@@ -475,6 +475,14 @@ export async function loadOlder(sessionId: string): Promise<void> {
 const filling = new Set<string>();
 const trimmedOf = (m: Message) => m.meta?.trimmed as Array<{ index: number; bytes: number }> | undefined;
 
+/** A trimmed block read back whole: the same type as the cut one, with its text or its file's data. */
+export function wholeBlock(cut: ContentBlock | undefined, b: ContentBlock | undefined): b is ContentBlock {
+  if (!b || b.type !== cut?.type) return false;
+  if (b.type === 'text') return typeof b.text === 'string';
+  if (b.type === 'image' || b.type === 'document') return typeof b.data === 'string' && b.data.length > 0;
+  return true;
+}
+
 /**
  * Blocks over 100 KB come light in a transcript page (core session/trim.ts, meta.trimmed): fetch each in full, one at a
  * time, and lay it in, so screenshots and files show as before while no single answer carries them all.
@@ -490,8 +498,8 @@ export async function fillTrimmed(sessionId: string): Promise<void> {
       const block = await api()
         .messageBlock(sessionId, m.id, index)
         .catch(() => undefined);
-      // the hub did not answer: keep the mark, so the next load fetches it again and a cut block never passes as whole
-      if (!block) return;
+      // the hub did not answer, or answered without the text or file: keep the mark, so the next load fetches it again and a cut block never passes as whole
+      if (!wholeBlock(m.content[index], block)) return;
       set((s) => {
         const list = s.messages[sessionId];
         const i = list?.findIndex((x) => x.id === m.id) ?? -1;
@@ -1142,9 +1150,14 @@ export function removeKey<K extends 'sessions' | 'tasks' | 'routines' | 'memorie
 // Events
 // ---------------------------------------------------------------------------
 
-function upsertMessage(list: Message[] | undefined, m: Message): Message[] {
+/** Where a message is in the list, -1 if not: a streamed chunk is nearly always for the last one, so look there first. */
+function indexOfMessage(list: Message[], id: string): number {
+  return list[list.length - 1]?.id === id ? list.length - 1 : list.findIndex((x) => x.id === id);
+}
+
+function upsertMessage(list: Message[] | undefined, m: Message, at?: number): Message[] {
   const arr = list ? [...list] : [];
-  const i = arr.findIndex((x) => x.id === m.id);
+  const i = at ?? indexOfMessage(arr, m.id);
   if (i >= 0) arr[i] = m;
   else {
     arr.push(m);
@@ -1263,7 +1276,8 @@ export function applyEvent(e: EngineEventEnvelope) {
     }
     case 'message.delta': {
       const list = s.messages[e.sessionId] ?? [];
-      const found = list.find((x) => x.id === e.messageId);
+      const at = indexOfMessage(list, e.messageId);
+      const found = at >= 0 ? list[at] : undefined;
       // the same object while it already streams, so a chunk does not redraw every reply that reads it
       const streaming = s.streaming[e.messageId] ? s.streaming : { ...s.streaming, [e.messageId]: true as const };
       // a tool call's input streams as partial JSON: its block shows once tool.started brings the whole input
@@ -1284,7 +1298,7 @@ export function applyEvent(e: EngineEventEnvelope) {
       };
       if (!found) startedDuringLoad.get(e.sessionId)?.add(e.messageId);
       const next = e.kind === 'tool_input' ? m : applyDelta(m, e.index, e.kind, e.text);
-      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next)) }, streaming });
+      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next, at)) }, streaming });
       break;
     }
     case 'tool.started': {

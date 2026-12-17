@@ -413,7 +413,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
 
     suspend fun notifiedApprovals(): Set<String> = store.data.first()[Keys.notifiedApprovals] ?: emptySet()
 
-    suspend fun setNotifiedApprovals(ids: Set<String>) = edit { it[Keys.notifiedApprovals] = ids }
+    /** The periodic check's result, in one write with what the live connection added meanwhile. */
+    suspend fun updateNotifiedApprovals(next: (Set<String>) -> Set<String>) = edit { p -> p[Keys.notifiedApprovals] = next(p[Keys.notifiedApprovals] ?: emptySet()) }
 
     /** One approval got a notification: the periodic check does not show it again. */
     suspend fun addNotifiedApproval(id: String) = edit { p ->

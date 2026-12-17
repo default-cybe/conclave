@@ -139,6 +139,33 @@ class UpdatePromptTest {
     }
 
     @Test
+    fun aCheckedDownloadNeverHidesANewerRelease() {
+        assertTrue(UpdatePrompt.keepsReady("0.9.2", "0.9.2"))
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", "0.9.3"))
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", "0.10.0"))
+        // nothing to offer: this build is current, the old download is stale
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", null))
+    }
+
+    @Test
+    fun aNewerReleaseWithoutAnApkKeepsTheCheckedDownload() {
+        // the newer one installs by hand only: the checked one is the only update the app can still install
+        assertTrue(UpdatePrompt.keepsReady("0.9.2", "0.9.3", installable = false))
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", null, installable = false))
+    }
+
+    @Test
+    fun anOlderSessionNeverDropsANewerCheckedDownload() {
+        val v1 = "/d/0.9.2-conclave.apk"
+        val v2 = "/d/0.9.3-conclave.apk"
+        assertEquals(UpdatePrompt.SessionCheck.Commit, UpdatePrompt.sessionCheck(v1, v1, v1, "AB", "ab"))
+        assertEquals(UpdatePrompt.SessionCheck.Drop, UpdatePrompt.sessionCheck(v1, v1, v1, "ab", "cd"))
+        // 0.9.3 checked out while 0.9.2 was written: its SHA no longer matches, but the new APK stays
+        assertEquals(UpdatePrompt.SessionCheck.Stale, UpdatePrompt.sessionCheck(v1, v1, v2, "ab", "ab"))
+        assertEquals(UpdatePrompt.SessionCheck.Stale, UpdatePrompt.sessionCheck(v1, v2, v2, "cd", "ab"))
+    }
+
+    @Test
     fun aLongWhatsNewLineIsCutAtAWord() {
         val long = "Workflows now show every phase and agent as it runs, with the result folded under each step so a long run stays easy to read on a phone"
         val cut = UpdatePrompt.whatsNew(long, max = 60)!!

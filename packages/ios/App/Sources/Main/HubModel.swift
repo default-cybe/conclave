@@ -36,7 +36,7 @@ final class HubModel {
     private(set) var memoryTick = 0
     /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
     private(set) var taskTick = 0
-    /// Bumps on meeting.* events: a meeting's prep reads its state again.
+    /// Bumps on meeting.updated and meeting.prep: a meeting's prep reads its state again (not on each line heard).
     private(set) var meetingTick = 0
     /// A shared project the Friends page opens next (from a project group's Share with friends).
     var openSharedProject: String?
@@ -44,6 +44,8 @@ final class HubModel {
     private(set) var hubCopy: [String: HubCopyProgress] = [:]
     /// The hub's model list, read when a picker first opens.
     private(set) var models: [ModelGroup] = []
+    /// A forced read failed: the list may hold routes that changed, so the next picker open reads again.
+    private(set) var modelsStale = false
     /// GET /api/agents, read when a picker or the Agents page first needs it.
     private(set) var agents: [AgentDef] = []
     /// GET /api/devices, for the session menu's Run on.
@@ -320,7 +322,7 @@ final class HubModel {
             taskTick += 1
         case .taskDeleted:
             taskTick += 1
-        case .other(let type) where type.hasPrefix("meeting."):
+        case .other(let type) where MeetingWords.touchesPrep(type):
             meetingTick += 1
         case .other(let type) where type == "chatfolders.updated":
             Task { await loadFolders() }
@@ -383,9 +385,17 @@ final class HubModel {
         return ok
     }
 
-    func loadModels() async {
-        guard models.isEmpty, let m = try? await client.models() else { return }
+    /// `force`: read again after a change to models, accounts or visibility; a failed read keeps the old list,
+    /// marks it stale and returns false.
+    @discardableResult func loadModels(force: Bool = false) async -> Bool {
+        guard force || modelsStale || models.isEmpty else { return true }
+        guard let m = try? await client.models() else {
+            if force { modelsStale = true }
+            return false
+        }
         models = m
+        modelsStale = false
+        return true
     }
 
     /// `force`: read again (the Agents page's pull to refresh).
@@ -409,7 +419,8 @@ final class HubModel {
     struct SwitchStep: Identifiable {
         let sessionId: String
         let model: String
-        let estimate: SwitchEstimate
+        /// Nil: the price check failed, so the sheet offers Stay, Full history and Retry with the cost unknown.
+        let estimate: SwitchEstimate?
         var id: String { sessionId + " " + model }
     }
 
@@ -419,10 +430,21 @@ final class HubModel {
     /// else switches at once with the full history, as the web's SwitchModelList and Android pickModel.
     func pickModel(_ id: String, _ model: String) async {
         guard session(id)?.model != model else { return }
-        // an older hub has no estimate: switch as before
-        if let e = try? await client.switchEstimate(id, model: model), e.confirm {
-            switchStep = SwitchStep(sessionId: id, model: model, estimate: e)
-            return
+        do {
+            let e = try await client.switchEstimate(id, model: model)
+            if e.confirm {
+                switchStep = SwitchStep(sessionId: id, model: model, estimate: e)
+                return
+            }
+        } catch {
+            switch SwitchWords.onEstimateError(error) {
+            case .stop: return
+            // an older hub has no estimate: switch as before
+            case .switchFull: break
+            case .ask:
+                switchStep = SwitchStep(sessionId: id, model: model, estimate: nil)
+                return
+            }
         }
         await switchModel(id, model, brief: false)
     }

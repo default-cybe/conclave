@@ -304,6 +304,18 @@ describe('specialist agents keep their key lines', () => {
     expect(MODE_NOTES.ultra).toStartWith('# Mode: ultra\nUltra is on.');
     expect(MODE_NOTES.workflow).toStartWith('# Mode: workflow\nYou are one step of a workflow.');
   });
+
+  test('a workflow step says "You are one step of a workflow" once: the workflow role skips the step note, another agent gets it', () => {
+    const workflow = BUILTIN_AGENTS.find((a) => a.name === 'workflow')!;
+    const coder = BUILTIN_AGENTS.find((a) => a.name === 'coder')!;
+    const base = { session: { cwd: '/w', meta: { workflow: true } }, modelRef: 'm', mode: 'agent', toolNames: [], platform: 'linux', isGitRepo: false, deviceName: 'hub', projectInstructions: [], profile: [], skills: [], subagents: [], date: '2026-12-16' };
+    const text = (agent: object) => buildSystemPrompt({ ...base, agent } as never).map((b) => b.text).join('\n');
+    expect(text(workflow).match(/You are one step of a workflow\./g)).toHaveLength(1);
+    expect(text(workflow)).not.toContain('# Mode: workflow');
+    expect(text(coder)).toContain('# Mode: workflow');
+    // a user or project agent named workflow replaces the built-in prompt, so it keeps the step note
+    expect(text({ ...workflow, source: 'user', prompt: 'Summarise the input.' })).toContain('# Mode: workflow');
+  });
 });
 
 describe('diagrams in chat', () => {

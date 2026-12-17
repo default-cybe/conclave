@@ -670,7 +670,6 @@ export function isThinkingBoundError(err: unknown): boolean {
 
 /** Status code implied by an error type sent mid-stream (no HTTP status available). */
 function statusForType(type: string | undefined, code: string | undefined): number {
-  const key = type ?? code ?? '';
   const map: Record<string, number> = {
     overloaded_error: 529,
     rate_limit_error: 429,
@@ -691,8 +690,18 @@ function statusForType(type: string | undefined, code: string | undefined): numb
     RESOURCE_EXHAUSTED: 429,
     UNAVAILABLE: 503,
     INVALID_ARGUMENT: 400,
+    // OpenAI's validation codes: the same request fails the same way, so never a retry
+    invalid_request: 400,
+    unsupported_parameter: 400,
+    unsupported_value: 400,
+    invalid_value: 400,
+    invalid_parameter: 400,
+    missing_required_parameter: 400,
+    unknown_parameter: 400,
+    invalid_type: 400,
   };
-  if (map[key] !== undefined) return map[key];
+  // a generic envelope type (Responses' "error") says nothing: the code then decides
+  for (const key of [type, code]) if (key && map[key] !== undefined) return map[key];
   if (code && ZAI_CODES[code]) return 429;
   if (code && /^\d{3}$/.test(code)) return Number(code);
   return 500;

@@ -129,6 +129,20 @@ struct ModelPicksRoutesTests {
         #expect(ModelPicks.shownRow(groups, hub, "cliproxy/claude-opus-5-5-high") == "cliproxy/claude-opus-5-5")
     }
 
+    @Test func twoPlansWithOneModelPickTheExactRoute() {
+        let opus = rows("anthropic").first { $0.ref == "cliproxy/claude-opus-5-5" }!
+        let plan = "cliproxy/neu-claude/claude-opus-5-5"
+        // the chips submit the route's own ref, not the row's
+        #expect(opus.routes.map(\.ref).contains(plan))
+        #expect(ModelPicks.pickedRoute(opus, plan) == plan)
+        #expect(ModelPicks.pickedRoute(opus, "cliproxy/claude-opus-5-5-high") == "cliproxy/claude-opus-5-5-high")
+        // the row's own ref, or nothing stored, is its first route
+        #expect(ModelPicks.pickedRoute(opus, "cliproxy/claude-opus-5-5") == "cliproxy/claude-opus-5-5")
+        #expect(ModelPicks.pickedRoute(opus, nil) == "cliproxy/claude-opus-5-5")
+        // the effort lookup still finds the row for the plan's ref
+        #expect(ModelPicks.shownRow(groups, hub, plan) == opus.ref)
+    }
+
     @Test func aPlanOfAnotherVendorThatListsOnlyAVariantIsARouteUnderTheModel() {
         // Antigravity (gemini vendor) lists claude-opus-5-5-high only, under its short name backup-gemini
         let ag = "cliproxy/backup-gemini/claude-opus-5-5-high"

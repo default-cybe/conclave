@@ -11,6 +11,12 @@ object ChatUsageWords {
 
     fun percent(f: Double): String = if (f > 0 && f < 0.01) "<1%" else "${(f * 100).roundToInt()}%"
 
+    /** Cache read share: reads / (input + reads + writes) (web UsagePage cacheRate); null with no prompt tokens. */
+    fun readShare(b: UsageBucket): Double? {
+        val prompt = b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens
+        return if (prompt > 0) b.cacheReadTokens.toDouble() / prompt else null
+    }
+
     /** Model families in the range, most used first, each with the exact model names the hub filters on. */
     fun families(byModel: List<UsageBucket>): Map<String, List<String>> =
         byModel.filter { it.key.isNotBlank() }

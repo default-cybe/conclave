@@ -175,7 +175,7 @@ struct CustomProviderSheet: View {
         if !k.isEmpty {
             do { try await hub.client.setProviderKey(id, k) } catch { words = "\(n) was added, but its key was not saved. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
         }
-        await hub.loadModels()
+        await hub.loadModels(force: true)
         done(words)
         dismiss()
     }
@@ -335,7 +335,7 @@ struct SubscriptionsSetup: View {
     private func apply(_ m: String) async {
         busy = m
         defer { busy = nil }
-        do { status = try await hub.client.setSubscriptions(mode: m); choice = nil; await hub.loadModels() } catch {
+        do { status = try await hub.client.setSubscriptions(mode: m); choice = nil; await hub.loadModels(force: true) } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
             choice = nil
         }
@@ -351,7 +351,7 @@ struct SubscriptionsSetup: View {
             mk = ""
             choice = nil
             line = status.management ? "Connected. Sign-in works from here." : "Connected."
-            await hub.loadModels()
+            await hub.loadModels(force: true)
         } catch {
             line = "Could not connect. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
@@ -389,7 +389,10 @@ struct SubscriptionsSetup: View {
             let r = try await hub.client.refreshModels()
             let failed = r["failed"]?.array?.compactMap(\.string) ?? []
             status = (try? await hub.client.subscriptions()) ?? status
-            await hub.loadModels()
+            guard await hub.loadModels(force: true) else {
+                line = "The hub read its models, but this list did not load. The picker tries again when you open it."
+                return
+            }
             line = failed.isEmpty ? "Read again." : "Read again. Could not ask \(failed.map { String($0.split(separator: ":").first ?? "") }.joined(separator: ", "))."
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)

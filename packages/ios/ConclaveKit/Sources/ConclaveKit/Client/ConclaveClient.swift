@@ -59,9 +59,10 @@ public final class ConclaveClient: Sendable {
 
     /// Sends one request and returns the body of a 2xx reply. With `auth` false the call carries
     /// no token and needs no identity check (pairing, health, identity).
-    func request(_ method: String, _ segments: [String], query: [(String, String?)] = [], body: Data? = nil, auth: Bool = true) async throws -> (Data, HTTPURLResponse) {
+    func request(_ method: String, _ segments: [String], query: [(String, String?)] = [], body: Data? = nil, auth: Bool = true,
+                 contentType: String = "application/json") async throws -> (Data, HTTPURLResponse) {
         do {
-            return try await perform(method, segments, query: query, body: body, auth: auth)
+            return try await perform(method, segments, query: query, body: body, auth: auth, contentType: contentType)
         } catch {
             // the hub's log sees every failed call (ClientLogs); a cancelled one is not a failure
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
@@ -70,7 +71,7 @@ public final class ConclaveClient: Sendable {
         }
     }
 
-    private func perform(_ method: String, _ segments: [String], query: [(String, String?)], body: Data?, auth: Bool) async throws -> (Data, HTTPURLResponse) {
+    private func perform(_ method: String, _ segments: [String], query: [(String, String?)], body: Data?, auth: Bool, contentType: String) async throws -> (Data, HTTPURLResponse) {
         var req = URLRequest(url: try url(segments, query))
         req.httpMethod = method
         if auth, let token {
@@ -80,7 +81,7 @@ public final class ConclaveClient: Sendable {
         }
         if let body {
             req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         } else if ["POST", "PUT", "PATCH"].contains(method) {
             req.httpBody = Data()
         }
@@ -96,8 +97,9 @@ public final class ConclaveClient: Sendable {
         return (data, http)
     }
 
-    func call<T: Decodable>(_ method: String, _ segments: [String], query: [(String, String?)] = [], body: Data? = nil, auth: Bool = true) async throws -> T {
-        let (data, http) = try await request(method, segments, query: query, body: body, auth: auth)
+    func call<T: Decodable>(_ method: String, _ segments: [String], query: [(String, String?)] = [], body: Data? = nil, auth: Bool = true,
+                            contentType: String = "application/json") async throws -> T {
+        let (data, http) = try await request(method, segments, query: query, body: body, auth: auth, contentType: contentType)
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) {
             throw ConclaveAPIError(status: http.statusCode, message: "Empty response", body: "")
         }

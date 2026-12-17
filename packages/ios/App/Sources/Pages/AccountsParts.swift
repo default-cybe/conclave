@@ -191,7 +191,7 @@ struct FindModels: View {
             d = r
             let n = r.findings.filter { $0.probe == "ok" }.count
             line = r.findings.isEmpty ? "No new models." : "Checked \(r.findings.count) new \(r.findings.count == 1 ? "model" : "models"). \(n) ready."
-            await hub.loadModels()
+            await hub.loadModels(force: true)
         }
     }
 
@@ -232,7 +232,7 @@ struct ManualModels: View {
     }
 
     private func remove(_ m: ModelExtra) async {
-        do { s = try await hub.client.removeModelExtra(vendor: m.vendor, id: m.id); line = "\(m.id) removed."; await hub.loadModels() } catch { line = failed(error) }
+        do { s = try await hub.client.removeModelExtra(vendor: m.vendor, id: m.id); line = "\(m.id) removed."; await hub.loadModels(force: true) } catch { line = failed(error) }
     }
 }
 
@@ -289,7 +289,7 @@ private struct AddModelSheet: View {
         defer { busy = false }
         do {
             _ = try await hub.client.addModelExtra(input)
-            await hub.loadModels()
+            await hub.loadModels(force: true)
             added(input.id)
             dismiss()
         } catch { err = failed(error) }
@@ -338,6 +338,7 @@ struct MemberProviderKeys: View {
             try await hub.client.setProviderKey(p.provider, value)
             keys[p.provider] = nil
             if let me = try? await hub.client.me() { hub.setMe(me) }
+            await hub.loadModels(force: true)
             line = nil
         } catch { line = failed(error) }
     }
