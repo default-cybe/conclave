@@ -125,6 +125,8 @@ function noteShortHit(engine: Engine, sessionId: string, key: string, label: str
 export interface StreamResult {
   content: ContentBlock[];
   stopReason: StopReason;
+  /** The vendor's reason when stopReason is 'error' (providers/types.ts done). */
+  stopDetail?: string;
   usage: Usage;
   latencyMs: number;
   /** Who answered: the provider and model id on the wire, and the account when the hub knows it (the usage row's). */
@@ -532,7 +534,7 @@ async function streamCall(
           }
         }
         if (ev.type === 'done') {
-          final = { content: ev.content, stopReason: ev.stopReason, usage: ev.usage, latencyMs: Date.now() - started };
+          final = { content: ev.content, stopReason: ev.stopReason, ...(ev.stopDetail ? { stopDetail: ev.stopDetail } : {}), usage: ev.usage, latencyMs: Date.now() - started };
           const ttftMs = (firstAt || Date.now()) - started;
           if (target.sessionId) noteCallTiming(target.sessionId, ttftMs, final.latencyMs);
           // the apps' end-of-reply tok/s rides on the message's usage (types.ts Usage)

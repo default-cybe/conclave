@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- A reply whose connection drops in the middle of a tool call or its text no longer runs that tool with empty input or counts as a finished answer; the reply is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
 - A reply is no longer bought twice when saving its usage fails, an answer that breaks off is retried once instead of up to four times, and an API key's budget, a task's fallback rules and hard limits are checked right before each request goes out.

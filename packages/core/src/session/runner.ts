@@ -1473,13 +1473,32 @@ export class SessionRunner {
         }
         // nothing left: the last refusal stands, with one notice that says so
         if (walk.refused.length > 1) refusalNote = refusalWords.exhausted(from);
-      } else if (!declined) answered();
+      } else if (!declined && result.stopReason !== 'error') answered();
       lastRefusal = declined ? lastRefusal : undefined;
       const refusalMeta = () => ({ type: 'refusal', ...(refusalNote ? { outcome: 'exhausted' } : {}), canTryNext: !refusalNote && canTryNext(served) });
 
       const toolUses = result.content.filter((b): b is ToolUseBlock => b.type === 'tool_use');
       if (result.stopReason === 'max_tokens') lengthStops++;
       else lengthStops = 0;
+
+      // a reply the provider itself ended as an error (Gemini MALFORMED_FUNCTION_CALL) is no answer: its calls never run and the turn fails; its usage is already counted
+      if (result.stopReason === 'error') {
+        // a fallback entry that ended in an error did not answer: its notice says it failed, and "stay" keeps the session's model
+        if (walkPending && stepNotice) {
+          try {
+            engine.updateMessage(stepNotice.id, { meta: { ...stepNotice.meta, outcome: 'failed' } });
+          } catch {
+            /* gone: nothing to mark */
+          }
+          stepNotice = undefined;
+        }
+        if (toolUses.length) {
+          const notRun: ToolResultBlock[] = toolUses.map((u) => ({ type: 'tool_result', toolUseId: u.id, content: 'Not run: your reply ended with an error, so its tool calls were dropped.', isError: true, meta: { notRun: 'error' } }));
+          for (const r of notRun) engine.bus.emit({ type: 'tool.completed', sessionId: this.id, toolUseId: r.toolUseId, result: r });
+          engine.addMessage(this.id, { role: 'user', kind: 'normal', content: notRun });
+        }
+        throw new Error(`The model's reply ended with an error (${result.stopDetail ?? 'no reason given'}).`);
+      }
 
       // calls from a reply cut by the output limit or ended by a refusal never run: their input may be partial
       if (toolUses.length && (result.stopReason === 'max_tokens' || result.stopReason === 'refusal')) {
