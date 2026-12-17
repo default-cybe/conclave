@@ -88,10 +88,18 @@ export class PimStore {
     )`);
     db.exec('CREATE INDEX IF NOT EXISTS pim_proposals_status ON pim_proposals(status, created_at)');
     ensureAccountColumn(db, 'pim_proposals');
-    // a write the hub stopped in the middle of (a crash, a restart) may or may not have landed: never try it
-    // again, but do not leave it claimed for ever either, where it is neither pending nor decided
-    db.query("UPDATE pim_proposals SET status = 'failed', error = ?, decided_at = ? WHERE status = 'applying'").run('The hub stopped while writing this. Check the calendar or the drafts before asking again.', this.now());
     this.prune();
+  }
+
+  /**
+   * A write the hub stopped in the middle of (a crash, a restart) may or may not have landed: never try it
+   * again, but do not leave it claimed for ever either, where it is neither pending nor decided. Every
+   * account's, once at hub start (create.ts): a member's store is made on first use mid-run (registry.ts),
+   * while another account may be writing.
+   */
+  recoverInterrupted(): number {
+    const r = this.db.query("UPDATE pim_proposals SET status = 'failed', error = ?, decided_at = ? WHERE status = 'applying'").run('The hub stopped while writing this. Check the calendar or the drafts before asking again.', this.now());
+    return (r as { changes?: number }).changes ?? 0;
   }
 
   /**

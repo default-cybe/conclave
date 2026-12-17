@@ -130,7 +130,10 @@ export async function openaiGenerateImage(baseUrl: string, headers: Record<strin
   for (const d of res.data ?? []) {
     let bytes: Uint8Array | undefined;
     if (d.b64_json) bytes = Buffer.from(d.b64_json, 'base64');
-    else if (d.url) bytes = await httpRequest(d.url, { method: 'GET' }, opts, async (r) => new Uint8Array(await r.arrayBuffer()));
+    // the image is made and billed: a failed download is never the key's fault, so the pool never asks another key to make it again
+    else if (d.url) bytes = await httpRequest(d.url, { method: 'GET' }, opts, async (r) => new Uint8Array(await r.arrayBuffer())).catch((err: unknown) => {
+      throw new ProviderError('network', `${http.provider}: the image download failed: ${(err as Error).message}`, { provider: http.provider });
+    });
     // the type comes from the bytes, not the request or a header: the file is saved and previewed under it
     const type = bytes ? sniffImage(bytes) : undefined;
     if (type) images.push({ bytes: bytes!, mime: type, ...(d.revised_prompt ? { revisedPrompt: d.revised_prompt } : {}) });

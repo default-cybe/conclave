@@ -126,9 +126,25 @@ object PendingQueue {
     /** Edit is offered only when every file can come back: unqueue drops the hub's copy, and only this app's previews hold the bytes. */
     fun canEdit(item: QueuedMessage, local: List<Attachment>?): Boolean = item.attachments.size <= local.orEmpty().size
 
-    /** A refused send back in the box, ahead of what was typed since: nothing is lost. */
-    fun restore(now: String, nowFiles: List<Attachment>, text: String, files: List<Attachment>): Pair<String, List<Attachment>> =
-        listOf(text, now).filter { it.isNotBlank() }.joinToString("\n") to (files + nowFiles.filterNot { it in files })
+    /** A message as it went, words and files as one: a refused one goes again or back in the box whole, never split. */
+    data class Unsent(val text: String, val files: List<Attachment>, val id: String = PendingQueue.newId())
+
+    /**
+     * Where a refused send goes: back in the box ([now], [nowFiles]) only
+     * while it is empty, else held apart over it ([held]), so it never
+     * overwrites or mixes with what was typed since. Box words, box files, held.
+     */
+    fun restore(now: String, nowFiles: List<Attachment>, held: List<Unsent>, failed: Unsent): Triple<String, List<Attachment>, List<Unsent>> =
+        if (now.isBlank() && nowFiles.isEmpty()) Triple(failed.text, failed.files, held) else Triple(now, nowFiles, held + failed)
+
+    /** The box still shows [sent] as it went: only then a send clears it, so typing since stays. */
+    fun isSent(now: String, nowFiles: List<Attachment>, sent: Unsent): Boolean = now.trim() == sent.text && nowFiles == sent.files
+
+    /** The previews still worth holding: only messages still waiting ([pending]) keep their files, so a sent picture never stays in memory. */
+    fun livePreviews(previews: Map<String, List<Attachment>>, pending: List<QueuedMessage>): Map<String, List<Attachment>> {
+        val ids = pending.mapTo(HashSet()) { it.id }
+        return if (previews.keys.all { it in ids }) previews else previews.filterKeys { it in ids }
+    }
 
     /** Just talk sends words only (engine send refuses its files): the line that says so, else null. */
     fun talkRefusal(files: Int): String? = if (files > 0) "Just talk does not take files yet. Remove them, or turn Just talk off." else null

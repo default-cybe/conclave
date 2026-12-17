@@ -115,6 +115,8 @@ export interface ChatRequest {
   session?: string;
   /** Prompt cache lifetime hint. */
   cacheTtl?: '5m' | '1h';
+  /** false: context.promptCaching is off, so no explicit cache markers go on the wire. Absent means on. */
+  promptCache?: boolean;
   /** Stop generating at any of these strings (not sent by the Responses API). */
   stopSequences?: string[];
   /** Access programs for a ChatGPT plan model (providers/access-programs.ts), sent as access_programs on the Responses wire. */
@@ -128,7 +130,8 @@ export type StreamEvent =
   | { type: 'tool_use_start'; index: number; id: string; name: string }
   | { type: 'tool_use_delta'; index: number; partialJson: string }
   | { type: 'rate_limit'; windows: LimitWindow[] }
-  | { type: 'done'; content: ContentBlock[]; stopReason: StopReason; usage: Usage; accessPrograms?: Record<string, string> };
+  /** stopDetail: the vendor's own reason when stopReason is 'error' (Gemini's MALFORMED_FUNCTION_CALL and its message). */
+  | { type: 'done'; content: ContentBlock[]; stopReason: StopReason; usage: Usage; accessPrograms?: Record<string, string>; stopDetail?: string };
 
 export interface Provider {
   readonly id: string;
@@ -176,6 +179,8 @@ export class ProviderError extends Error {
   code?: ProviderErrorCode;
   /** pdf_unreadable: the base64 data of the PDF block the error names (messages.N.content.M), when the request had one there (providers/anthropic.ts). */
   pdfData?: string;
+  /** The call had begun an answer before it failed (session/stream.ts): it was replayed once already, so no automatic model switch sends it again. */
+  afterOutput?: boolean;
 
   constructor(
     kind: ProviderErrorKind,

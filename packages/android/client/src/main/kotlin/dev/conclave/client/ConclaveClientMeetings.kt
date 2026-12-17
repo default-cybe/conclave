@@ -14,6 +14,7 @@ import dev.conclave.client.model.SttTestResult
 import dev.conclave.client.logic.MeetingSegment
 import dev.conclave.client.logic.SttToken
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -47,6 +48,12 @@ suspend fun ConclaveClient.deleteMeeting(id: String) = sendUnit("DELETE", p("api
 
 /** The detail's final transcript lines and answers (the same GET as [meeting]). */
 suspend fun ConclaveClient.meetingTranscript(id: String): MeetingTranscript = get(p("api", "meetings", id), MeetingTranscript.serializer())
+
+/** [meeting] and [meetingTranscript] from one GET: the live view reads both every few seconds. */
+suspend fun ConclaveClient.meetingDetail(id: String): Pair<Meeting, MeetingTranscript> {
+    val body = get(p("api", "meetings", id), JsonElement.serializer())
+    return json.decodeFromJsonElement(Meeting.serializer(), body) to json.decodeFromJsonElement(MeetingTranscript.serializer(), body)
+}
 
 /** An ended meeting's notes; 404 before wrap-up. */
 suspend fun ConclaveClient.meetingNotes(id: String): MeetingNotes = get(p("api", "meetings", id, "notes"), MeetingNotes.serializer())

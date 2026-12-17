@@ -4,7 +4,7 @@
  * tokens cost at the model's API prices beside it. For an API key the two
  * are the same. Pure, so test/usage-value.test.ts checks it.
  */
-import { usd } from '@/lib/format';
+import { compact, usd } from '@/lib/format';
 
 export interface Valued {
   costUsd: number;
@@ -12,6 +12,16 @@ export interface Valued {
   apiValueUsd?: number;
   /** The part priced on read from today's catalog. */
   estimatedUsd?: number;
+}
+
+/** Tokens in: fresh input plus cache reads and cache writes (older sessions and hubs leave the cache fields out). */
+export function tokensIn(b: { inputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }): number {
+  return b.inputTokens + (b.cacheReadTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+}
+
+/** "4K cache read, 307 written"; '' with no cache use or from a hub that leaves the fields out. */
+export function cacheWords(b: { cacheReadTokens?: number; cacheWriteTokens?: number }): string {
+  return b.cacheReadTokens || b.cacheWriteTokens ? `${compact(b.cacheReadTokens ?? 0)} cache read, ${compact(b.cacheWriteTokens ?? 0)} written` : '';
 }
 
 /** What the tokens are worth at API prices: never less than what was billed. */

@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { Tool } from '../../src/tools/types';
 import { rankTools, ToolSearchTool } from '../../src/tools/tool-search';
+import { buildProviderMessages } from '../../src/session/transcript';
+import type { Message } from '../../src/types';
+import { truncateMiddle } from '../../src/util/text';
 import { CATALOG } from './fixtures/mcp-catalog';
 import { startTestEngine, toolResults, type RequestBody } from './harness';
 import { fakeHost, makeCtx } from '../tools/helpers';
@@ -49,6 +52,55 @@ describe('ToolSearch ranker', () => {
     expect(String(out.content)).toContain('<function>{"name":"mcp__gh__create_issue"');
     const none = await ToolSearchTool.run({ query: 'select:nope' }, ctx);
     expect(none.isError).toBe(true);
+  });
+
+  test('select: with 12 names loads 10 and names the other 2', async () => {
+    const ctx = makeCtx({ cwd: '/', host: fakeHost({ deferredTools: () => tools }) });
+    const names = tools.slice(0, 12).map((t) => t.name);
+    const out = await ToolSearchTool.run({ query: `select:${names.join(',')}` }, ctx);
+    expect(out.meta?.promoted).toEqual(names.slice(0, 10));
+    expect(String(out.content)).toContain(`Not loaded, over the 10-tool limit of one search: ${names.slice(10).join(', ')}.`);
+  });
+
+  test('on the wire a result whose tools are in the tool list sends names only; without them the schemas go', async () => {
+    const ctx = makeCtx({ cwd: '/', host: fakeHost({ deferredTools: () => tools }) });
+    const out = await ToolSearchTool.run({ query: 'select:create_issue,get_commit' }, ctx);
+    const all: Message[] = [
+      { id: 'm1', sessionId: 's', seq: 1, role: 'user', kind: 'normal', content: [{ type: 'text', text: 'go' }], createdAt: 1 },
+      { id: 'm2', sessionId: 's', seq: 2, role: 'assistant', kind: 'normal', content: [{ type: 'tool_use', id: 't1', name: 'ToolSearch', input: { query: 'x' } }], createdAt: 2 },
+      { id: 'm3', sessionId: 's', seq: 3, role: 'user', kind: 'normal', content: [{ type: 'tool_result', toolUseId: 't1', content: String(out.content), meta: out.meta }], createdAt: 3 },
+    ];
+    const sent = (names: string[]) => {
+      const msgs = buildProviderMessages(all, { modelRef: 'm/x', toolNames: new Set(['ToolSearch', ...names]), cache: false });
+      const r = msgs.flatMap((m) => m.content).find((b) => b.type === 'tool_result');
+      return r?.type === 'tool_result' ? String(r.content) : '';
+    };
+    const loaded = sent(['mcp__gh__create_issue', 'mcp__gh__get_commit']);
+    expect(loaded).toBe('2 tools loaded. Call them by these names from your next step:\nmcp__gh__create_issue, mcp__gh__get_commit (schemas in your tool list)');
+    // a tool not in the request: the full result with every schema goes
+    expect(sent(['mcp__gh__create_issue'])).toBe(String(out.content));
+  });
+
+  test('an offloaded result whose cut split a schema line sends no schema text, and keeps the output id and hook feedback', async () => {
+    const huge: Tool = { ...tools[0], name: 'mcp__big__huge', description: `start ${'x'.repeat(40_000)} end` };
+    const ctx = makeCtx({ cwd: '/', host: fakeHost({ deferredTools: () => [huge] }) });
+    const out = await ToolSearchTool.run({ query: 'select:mcp__big__huge' }, ctx);
+    // what the runner stores: cut in the middle, the offload note, then hook feedback
+    const cut = truncateMiddle(String(out.content), 30_000, 'omitted').text;
+    const stored = `${cut}\n\n[Output was ${String(out.content).length} chars and was truncated. Full output id: o1. Use ReadToolOutput with this id to read more, grep it or query it.]\n\n<hook_feedback>\nchecked\n</hook_feedback>`;
+    const all: Message[] = [
+      { id: 'm1', sessionId: 's', seq: 1, role: 'user', kind: 'normal', content: [{ type: 'text', text: 'go' }], createdAt: 1 },
+      { id: 'm2', sessionId: 's', seq: 2, role: 'assistant', kind: 'normal', content: [{ type: 'tool_use', id: 't1', name: 'ToolSearch', input: { query: 'x' } }], createdAt: 2 },
+      { id: 'm3', sessionId: 's', seq: 3, role: 'user', kind: 'normal', content: [{ type: 'tool_result', toolUseId: 't1', content: stored, meta: { ...out.meta, outputId: 'o1', truncated: true } }], createdAt: 3 },
+    ];
+    const msgs = buildProviderMessages(all, { modelRef: 'm/x', toolNames: new Set(['ToolSearch', 'mcp__big__huge']), cache: false });
+    const r = msgs.flatMap((m) => m.content).find((b) => b.type === 'tool_result');
+    const text = r?.type === 'tool_result' ? String(r.content) : '';
+    expect(text).not.toContain('xxxx');
+    expect(text).toContain('mcp__big__huge (schemas in your tool list)');
+    expect(text).toContain('Full output id: o1.');
+    expect(text).toContain('<hook_feedback>\nchecked\n</hook_feedback>');
+    expect(text.length).toBeLessThan(500);
   });
 
   test('a search for a Conclave tool the agent lacks says it is not available and lists the tools it has', async () => {
