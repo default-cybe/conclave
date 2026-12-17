@@ -86,7 +86,7 @@ describe('the ChatGPT usage endpoint (wham/usage)', () => {
 
   test('a reached limit without a percent reads as full', () => {
     const r = mapWhamUsage({ rate_limit: { limit_reached: true, primary_window: { reset_after_seconds: 60 } } }, NOW);
-    expect(r.windows).toEqual([{ name: '5h', usedPercent: 100, resetsAt: NOW + 60_000 }]);
+    expect(r.windows).toEqual([{ name: '5h', usedPercent: 100, inferred: true, resetsAt: NOW + 60_000 }]);
     expect(mapWhamUsage(undefined)).toEqual({ windows: [] });
   });
 });

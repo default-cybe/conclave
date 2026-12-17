@@ -14,13 +14,14 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'wouter';
-import type { AccountUsage, InviteDto, MeDto, PersonDto, ProviderAccessDto, ProviderGrantsDto, WorkspaceCode } from '@conclave/core/client';
+import type { AccountUsage, AccountUsagePeriod, InviteDto, MeDto, PersonDto, ProviderAccessDto, ProviderGrantsDto, WorkspaceCode } from '@conclave/core/client';
 import type { Device } from '@conclave/core/types';
 import { Avatar } from '@/components/AccountMenu';
 import { api } from '@/lib/api';
 import { DISPLAY_NAME_MAX, accountLabel, addAccount, displayNameProblem, isCurrent, nameProblem, personName, refreshAccount, savedAccounts, signOut, switchAccount, tidyDisplayName, useMe } from '@/lib/people';
 import { useIsMobile } from '@/lib/hooks';
-import { compact, relTime, shortDate, usd } from '@/lib/format';
+import { compact, plural, relTime, shortDate, usd } from '@/lib/format';
+import { cacheWords } from '@/features/usage/value';
 import { hubKeyProviders, providerInfo } from '@/lib/providers';
 import { toast, useHub } from '@/store/store';
 import { Button } from '@/components/ui/Button';
@@ -54,9 +55,15 @@ function displayNamePatch(typed: string, had: string | undefined): { displayName
   return { displayName: n || null };
 }
 
+/** "12.3k tokens, $0.40", then "(9k in, 3.3k out, 40k cache read, 2k written, 12 calls)" from hubs that send them. */
+export function periodWords(p: AccountUsagePeriod): string {
+  const parts = [p.inputTokens !== undefined && p.outputTokens !== undefined ? `${compact(p.inputTokens)} in, ${compact(p.outputTokens)} out` : '', cacheWords(p), p.calls !== undefined ? plural(p.calls, 'call') : ''].filter(Boolean);
+  return `${compact(p.tokens)} tokens, ${usd(p.costUsd, { precise: true })}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+}
+
 /** "This week 12.3k tokens, $0.40 · this month 80k tokens, $2.10" */
-function usageLine(u: AccountUsage): string {
-  return `This week ${compact(u.week.tokens)} tokens, ${usd(u.week.costUsd, { precise: true })} · this month ${compact(u.month.tokens)} tokens, ${usd(u.month.costUsd, { precise: true })}`;
+export function usageLine(u: AccountUsage): string {
+  return `This week ${periodWords(u.week)} · this month ${periodWords(u.month)}`;
 }
 
 const initialOf = (name: string) => (name.trim()[0] ?? '?').toUpperCase();
@@ -784,8 +791,8 @@ export function YourAccountSection() {
 
       {usage && (
         <Group title="Usage">
-          <SettingRow label="This week" help="Since Monday, every model call of yours.">{`${compact(usage.week.tokens)} tokens, ${usd(usage.week.costUsd, { precise: true })}`}</SettingRow>
-          <SettingRow label="This month">{`${compact(usage.month.tokens)} tokens, ${usd(usage.month.costUsd, { precise: true })}`}</SettingRow>
+          <SettingRow label="This week" help="Since Monday, every model call of yours.">{periodWords(usage.week)}</SettingRow>
+          <SettingRow label="This month">{periodWords(usage.month)}</SettingRow>
         </Group>
       )}
 

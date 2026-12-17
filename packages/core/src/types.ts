@@ -13,6 +13,8 @@
 export interface TextBlock {
   type: 'text';
   text: string;
+  /** OpenAI Responses assistant phase (commentary, final_answer), replayed as it came (providers/openai-responses.ts). */
+  phase?: string;
 }
 
 export interface ThinkingBlock {
@@ -587,6 +589,8 @@ export interface LimitWindow {
   name: string;
   /** 0..100. Missing means unknown, not zero. */
   usedPercent?: number;
+  /** usedPercent was not reported, only guessed (a plan-wide limit_reached): shown, never spent on. */
+  inferred?: boolean;
   remaining?: number;
   limit?: number;
   resetsAt?: number;

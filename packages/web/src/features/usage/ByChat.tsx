@@ -18,6 +18,7 @@ import { SelectMenu, type SelectOption } from '@/components/ui/Select';
 import { Meter, ago } from '@/components/ui/Meter';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { familyOf } from '@/components/pickers/ModelPicker';
+import { cacheWords } from './value';
 
 const SHOWN = 10;
 const tokensOf = (r: { inputTokens: number; outputTokens: number }) => r.inputTokens + r.outputTokens;
@@ -107,6 +108,7 @@ export function ChatList({ data, dim, accountLabel }: { data: UsageByChat; dim?:
             plans.length ? (plans.length > 2 ? `${plans.slice(0, 2).join(', ')} +${plans.length - 2}` : plans.join(', ')) : '',
             c.kind === 'incognito' ? 'titles not kept' : c.kind === 'other' ? 'CLI logs, gateway, deleted chats' : `${c.sessions} ${c.sessions === 1 ? 'session' : 'sessions'}`,
             c.costUsd > 0 ? `${usd(c.costUsd)} billed` : '',
+            cacheWords(c),
             ago(c.lastTs, now),
           ].filter(Boolean);
           const share = tokensOf(c) / total;
@@ -160,7 +162,7 @@ function Children({ chat, now, onOpen }: { chat: ChatUsageDto; now: number; onOp
           <li key={k.id} className="flex min-w-0 items-center gap-3 py-1.5">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] text-fg-2 phone:text-[14px]">{k.id === chat.id ? 'The chat itself' : k.title}</span>
-              <span className="block truncate text-[12px] text-fg-3">{[mixWords(k.models), k.costUsd > 0 ? `${usd(k.costUsd)} billed` : '', ago(k.lastTs, now)].filter(Boolean).join(' · ')}</span>
+              <span className="block truncate text-[12px] text-fg-3">{[mixWords(k.models), k.costUsd > 0 ? `${usd(k.costUsd)} billed` : '', cacheWords(k), ago(k.lastTs, now)].filter(Boolean).join(' · ')}</span>
             </span>
             <span className="num shrink-0 text-right text-[13px]">
               <span className="text-fg-2">{compact(tokensOf(k))}</span> <span className="text-fg-3">{percent(tokensOf(k) / total)}</span>

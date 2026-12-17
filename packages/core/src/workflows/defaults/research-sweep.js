@@ -26,7 +26,7 @@ let entities = Array.isArray(A.entities) ? A.entities : []
 if (!entities.length) {
   const e = await agent(
     'Name the 2 to 4 types, functions, routes or config keys this question is about, as they would appear in code. Guess from the words; do not search.\n\n' + lib.fence('question', question),
-    { label: 'entities', phase: 'Split', model: 'fast', schema: { type: 'object', properties: { entities: { type: 'array', items: { type: 'string' } } }, required: ['entities'] } },
+    { label: 'entities', phase: 'Split', model: 'fast', conclave: { tools: [] }, schema: { type: 'object', properties: { entities: { type: 'array', items: { type: 'string' } } }, required: ['entities'] } },
   )
   entities = e ? e.entities.slice(0, 4) : []
 }
@@ -72,7 +72,7 @@ const merged = await agent(
     lib.fence('question', question),
     lib.fence('maps', maps.map((m) => ({ angle: m.angle, summary: m.summary, entries: m.entries }))),
   ].join('\n\n'),
-  { label: 'merge', phase: 'Merge', model: 'smart' },
+  { label: 'merge', phase: 'Merge', model: 'smart', conclave: { tools: [] } },
 )
 
 // ---------- Critic ----------
@@ -86,6 +86,6 @@ const critic = await agent(
     lib.fence('read', read.join('\n')),
     lib.fence('map', merged || ''),
   ].join('\n\n'),
-  { label: 'critic', phase: 'Critic', model: 'smart', schema: { type: 'object', properties: { unread: { type: 'array', items: { type: 'string' } } }, required: ['unread'] } },
+  { label: 'critic', phase: 'Critic', model: 'smart', conclave: { tools: ['Read', 'Grep', 'Glob', 'LS'] }, schema: { type: 'object', properties: { unread: { type: 'array', items: { type: 'string' } } }, required: ['unread'] } },
 )
 return { question, map: merged, entries: maps.flatMap((m) => m.entries), coverage: { read, notReached, unread: critic ? critic.unread : [] } }

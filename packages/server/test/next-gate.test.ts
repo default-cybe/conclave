@@ -40,6 +40,11 @@ test('the owner with ui.next reads and saves Next prefs; a member sees none of i
   expect((await hub.api('/api/me', { method: 'PATCH', json: { next: { extra: 1 } } })).status).toBe(400);
   me = await (await hub.api('/api/me')).json();
   expect(me.preferences.next).toMatchObject({ look: 'next', theme: 'lichen', adaptive: true });
+  // a pin saves only pinnedModels: the Next look stays
+  expect((await hub.api('/api/me', { method: 'PATCH', json: { pinnedModels: ['anthropic/claude-opus-5-5'] } })).status).toBe(200);
+  me = await (await hub.api('/api/me')).json();
+  expect(me.next).toBe(true);
+  expect(me.preferences.next).toMatchObject({ look: 'next', theme: 'lichen' });
 
   const bob = await memberToken(hub);
   const bobMe = await (await hub.api('/api/me', { token: bob })).json();
