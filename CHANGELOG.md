@@ -15,6 +15,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Chat: with Just talk on, `/btw`, commands and skills go to everyone as typed and never start an AI reply; a new chat whose first message with files or a skill fails now says so and puts your words back; changing the model in a chat with history (picker or `/model`, web and Android) shows the switch price first in a big chat, as in Code.
 - Web: Edit and Retry no longer drop the later replies when a message's files could not be loaded or the chosen model could not be switched to, and a resend that fails puts both your words and your files back in the composer.
 - Web: Edit of a long message opens with its whole text, a file the hub sends back incomplete stops Edit and Retry, a failed Branch before an edit stops the edit, and a rewind whose answer was lost still puts your words and files back.
 - Hub updates no longer restart the hub when a session starts while the update downloads, and the desktop app no longer updates itself during a meeting; both wait until nothing runs. A live or paused meeting and a calendar or mail write being applied now count as running work too, the desktop app also waits while the meeting overlay is open or a stopped meeting still sends its last transcript, and it asks its own hub about every kind of work. "Update when idle" no longer installs a newer release than the one the owner picked. "Update anyway" still installs at once.

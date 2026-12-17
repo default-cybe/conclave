@@ -671,6 +671,17 @@ fun ChatThreadScreen(
             onDismiss = { pick = null },
         )
     }
+    // a big chat's switch: the price, Full history or Short handover, and Ask once (as in Code)
+    val switchStep by vm.switchStep.collectAsStateWithLifecycle()
+    switchStep?.let { st ->
+        dev.conclave.app.ui.chat.SwitchSheet(
+            model = st.model,
+            estimate = st.estimate,
+            onSwitch = { brief -> vm.switchTo(st.model, brief) },
+            onAskOnce = { vm.askOnce(st.model) },
+            onDismiss = { vm.switchStep.value = null },
+        )
+    }
     confirmReplace?.let { r ->
         val after = ChatList.repliesAfter(units, r.message)
         val retry = r.reply != null

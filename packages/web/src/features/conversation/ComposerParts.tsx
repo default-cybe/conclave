@@ -94,6 +94,8 @@ export interface PickerProps {
    * showing the price and the choices first in a big chat, instead of calling onModel.
    */
   switchOf?: Session;
+  /** After a `switchOf` switch went through. */
+  onSwitched?: (s: Session) => void;
   /** Same model for all work is on: a dot on the chip. */
   sameModel?: boolean;
   /** Given: the picker shows the switch under Effort (and Options keeps its row). */
@@ -151,7 +153,7 @@ function SameModelRow({ model, on, onChange, mobile }: { model: string | undefin
  * has levels), the Same model switch, then the model list. Cyber access and
  * Security are in Options (design review #7).
  */
-export function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf, sameModel, onSameModel }: PickerProps & { onDone: () => void }) {
+export function ModelEffortBody({ model, value, follow, onModel, onEffort, harnesses = false, onDone, switchOf, onSwitched, sameModel, onSameModel }: PickerProps & { onDone: () => void }) {
   const e = useModelEffort(model);
   const mobile = useIsMobile();
   const shown = effortShown(value, e, follow);
@@ -175,7 +177,7 @@ export function ModelEffortBody({ model, value, follow, onModel, onEffort, harne
         </div>
       )}
       {onSameModel && !stepping && <SameModelRow model={model} on={!!sameModel} onChange={onSameModel} mobile={mobile} />}
-      {switchOf ? <SwitchModelList session={switchOf} harnesses={harnesses} onDone={onDone} onStep={setStepping} /> : <ModelList value={model} harnesses={harnesses} onChange={onModel} onDone={onDone} />}
+      {switchOf ? <SwitchModelList session={switchOf} harnesses={harnesses} onDone={onDone} onStep={setStepping} onSwitched={onSwitched} /> : <ModelList value={model} harnesses={harnesses} onChange={onModel} onDone={onDone} />}
     </>
   );
 }
