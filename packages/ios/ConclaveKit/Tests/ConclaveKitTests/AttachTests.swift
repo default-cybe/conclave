@@ -18,6 +18,13 @@ struct AttachTests {
         #expect(Attach.refusal([big], file(6 * 1024 * 1024)) == Attach.tooLarge)
     }
 
+    // ios-13: a file's size on disk is checked before it is read and base64-encoded
+    @Test func aFileOverTheCapIsRefusedBeforeItIsRead() {
+        #expect(Attach.refusal([], adding: Attach.maxTotalBytes) == nil)
+        #expect(Attach.refusal([], adding: Attach.maxTotalBytes + 1) == Attach.tooLarge)
+        #expect(Attach.refusal([file(40 * 1024 * 1024)], adding: 6 * 1024 * 1024) == Attach.tooLarge)
+    }
+
     @Test func anyFileIsPicked() {
         #expect(Attach.isZip("application/x-zip-compressed", "src.zip"))
         #expect(Attach.isZip("application/octet-stream", "Src.ZIP"))

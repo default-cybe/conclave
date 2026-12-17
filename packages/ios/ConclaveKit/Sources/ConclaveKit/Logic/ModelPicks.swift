@@ -189,6 +189,11 @@ public enum ModelPicks {
         return groups.lazy.flatMap(\.rows).first { r in r.ref == s || r.routes.contains { $0.ref == ref } }?.ref ?? s
     }
 
+    /// The route of [row] that [ref] picks (Android ModelRow's chips): that route, else the row's first.
+    public static func pickedRoute(_ row: Row, _ ref: String?) -> String? {
+        row.routes.first { $0.ref == ref }?.ref ?? row.routes.first(where: \.first)?.ref
+    }
+
     /// The maker that holds [ref]: where the picker opens.
     public static func groupOf(_ groups: [Group], _ ref: String?) -> String? {
         guard let ref else { return nil }

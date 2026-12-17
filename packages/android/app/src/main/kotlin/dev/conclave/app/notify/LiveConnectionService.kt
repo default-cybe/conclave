@@ -113,8 +113,8 @@ class LiveConnectionService : Service() {
                 val approval = n.approvalId
                 if (approval != null) {
                     // a subagent's approval opens the chat it shows in (its link), not the subagent
-                    Notifications.showApproval(this, approval, payload.title, payload.body, Notifications.sessionFromLink(n.link) ?: n.sessionId)
-                    c.appScope.launch { c.settings.addNotifiedApproval(approval) }
+                    val posted = Notifications.showApproval(this, approval, payload.title, payload.body, Notifications.sessionFromLink(n.link) ?: n.sessionId)
+                    if (posted) c.appScope.launch { c.settings.addNotifiedApproval(approval) }
                 } else {
                     Notifications.showNotice(this, payload)
                 }

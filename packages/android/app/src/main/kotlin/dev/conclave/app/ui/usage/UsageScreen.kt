@@ -201,7 +201,7 @@ class UsageViewModel(hub: HubRepository) : HubViewModel(hub) {
 
 /** Limits first, then Spend for the range, its chart and one breakdown (spec #417 A, same order as the web). */
 @Composable
-fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = {}) {
+fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = {}, onOpenCachePolicy: (() -> Unit)? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: UsageViewModel = viewModel { UsageViewModel(hub) }
     val summary by vm.summary.collectAsStateWithLifecycle()
@@ -216,6 +216,7 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
     val prev by vm.prev.collectAsStateWithLifecycle()
     val fallback by vm.fallback.collectAsStateWithLifecycle()
     val sessions by hub.sessions.collectAsStateWithLifecycle()
+    val me by hub.me.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     // first open and every return to the app: read the latest numbers
@@ -262,6 +263,10 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                 val s = summary
                 if (s != null) {
                     SpendCards(s, prev)
+                    // the owner's cache lifetime (Settings, Defaults, Prompt cache), next to the hit rate
+                    if (me?.isOwner == true && onOpenCachePolicy != null) {
+                        TextButton(onClick = onOpenCachePolicy, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Prompt cache settings") }
+                    }
                     CostChart(if (range == UsageRange.TODAY && s.byHour.isNotEmpty()) s.byHour else s.byDay)
                     SectionHeader("Breakdown")
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -555,6 +560,9 @@ private fun Breakdown(rows: List<UsageBucket>, asModel: Boolean, name: (String) 
         costUsd = rest.sumOf { it.costUsd },
         apiValueUsd = rest.sumOf { value(it) },
         calls = rest.sumOf { it.calls },
+        inputTokens = rest.sumOf { it.inputTokens },
+        cacheReadTokens = rest.sumOf { it.cacheReadTokens },
+        cacheWriteTokens = rest.sumOf { it.cacheWriteTokens },
     )
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -578,7 +586,8 @@ private fun Breakdown(rows: List<UsageBucket>, asModel: Boolean, name: (String) 
                     }
                     Spacer(Modifier.height(4.dp))
                     val est = if ((m.estimatedUsd ?: 0.0) > 0) " (est.)" else ""
-                    Text("${m.calls} requests · value ${Format.usd(value(m))}$est · billed ${Format.usd(m.costUsd)}", style = ConclaveType.metaNum, color = c.fg3)
+                    val reads = ChatUsageWords.readShare(m)?.let { " · cache reads ${Format.percent(it)}" }.orEmpty()
+                    Text("${m.calls} requests · value ${Format.usd(value(m))}$est · billed ${Format.usd(m.costUsd)}$reads", style = ConclaveType.metaNum, color = c.fg3)
                 }
             }
         }

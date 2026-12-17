@@ -11,14 +11,20 @@ import java.io.File
  * files are separate files, so typing never rewrites the files. Saving an
  * empty text or no files removes that file; every write goes through a temp
  * file and a rename, so a kill mid-write keeps the last whole draft.
+ * Each sign in has a folder of its own under [root] ([use]): another account
+ * never reads, writes or clears this one's drafts.
  */
-class DraftStore(private val dir: File) {
+class DraftStore(private val root: File) {
     private val list = ListSerializer(Attachment.serializer())
     private val commentList = ListSerializer(LineComment.serializer())
 
+    /** The folder of the sign in in use, [root] until the first [use]; null while signed out: nothing is read or written. */
+    @Volatile
+    private var dir: File? = root
+
     /**
-     * Goes up at every sign out. A save made with an older one is refused,
-     * so a screen closing after sign out cannot write its draft back.
+     * Goes up at every sign out and account switch. A save made with an older
+     * one is refused, so a screen closing after either cannot write its draft back.
      */
     @Volatile
     var generation = 0
@@ -44,6 +50,22 @@ class DraftStore(private val dir: File) {
     // deleted chats: a save still on its way for one is refused, so it cannot come back
     private val gone = HashSet<String>() // read and changed only under the lock
 
+    /**
+     * The sign in in use, by its token ([key]; null when signed out). The folder
+     * is named by the token's hash, so no secret reaches the disk. A change
+     * refuses every save still on its way for the last one.
+     */
+    @Synchronized
+    fun use(key: String?) {
+        val next = key?.let { File(root, sha256(it).take(24)) }
+        if (next == dir) return
+        generation++
+        gone.clear()
+        dir = next
+        // drafts from before folders per sign in go to the first one in use
+        if (next != null) root.listFiles(java.io.FileFilter { it.isFile })?.forEach { next.mkdirs(); it.renameTo(File(next, it.name)) }
+    }
+
     /** The chat was deleted. */
     @Synchronized
     fun clear(sessionId: String) {
@@ -53,23 +75,24 @@ class DraftStore(private val dir: File) {
         write(sessionId, "comments", null, generation)
     }
 
-    /** Sign out: no draft outlives the account. */
+    /** Sign out: no draft outlives the account. Only the one in use: the other sign ins kept on this phone keep theirs. */
     @Synchronized
     fun clearAll() {
         generation++
-        dir.deleteRecursively()
+        dir?.deleteRecursively()
     }
 
     // session ids are the hub's; anything else in one cannot leave the folder
-    private fun file(sessionId: String, ext: String) = File(dir, sessionId.replace(Regex("[^A-Za-z0-9_-]"), "_") + "." + ext)
+    private fun file(dir: File, sessionId: String, ext: String) = File(dir, sessionId.replace(Regex("[^A-Za-z0-9_-]"), "_") + "." + ext)
 
     private fun read(sessionId: String, ext: String): String? =
-        file(sessionId, ext).takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
+        dir?.let { file(it, sessionId, ext) }?.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
 
     @Synchronized
     private fun write(sessionId: String, ext: String, body: String?, gen: Int) {
-        if (gen != generation) return
-        val f = file(sessionId, ext)
+        val dir = dir
+        if (gen != generation || dir == null) return
+        val f = file(dir, sessionId, ext)
         if (body == null || sessionId in gone) {
             f.delete()
             return
@@ -85,4 +108,7 @@ class DraftStore(private val dir: File) {
             }
         }
     }
+
+    private fun sha256(s: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 }
