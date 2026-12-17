@@ -95,6 +95,20 @@ describe('the fallback policy', () => {
     } finally { await t.close(); }
   });
 
+  test('on a plan provider only a price override makes the model paid, as costOf bills it', async () => {
+    t = await startTestEngine({ script: [[{ text: 'done' }]], extraProviders: { mock2: ['claude-sonnet-5-5'] } });
+    try {
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      sid = s.id;
+      policy({ paid: false });
+      const check = () => checkFallback(t.engine, t.engine.getSession(sid)!, 'mock2/claude-sonnet-5-5', 1000);
+      t.engine.config.update({ providers: { mock2: { subscription: 'plan', modelOverrides: { 'claude-sonnet-5-5': { contextWindow: 50_000 } } } } } as any);
+      expect(check()).toMatchObject({ ok: true, paid: false, estimateUsd: 0 });
+      t.engine.config.update({ providers: { mock2: { modelOverrides: { 'claude-sonnet-5-5': { contextWindow: 50_000, inputPrice: 1, outputPrice: 2 } } } } } as any);
+      expect(check()).toMatchObject({ ok: false, paid: true });
+    } finally { await t.close(); }
+  });
+
   test('refusal selection under a ceiling remains available and never records a probe', async () => {
     t = await startTestEngine({ script: [[{ text: 'done' }]], extraProviders: { mock2: ['claude-sonnet-5-5'] } });
     try {

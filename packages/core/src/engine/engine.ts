@@ -127,7 +127,7 @@ import { toolSearchFor } from '../tools/tool-search';
 import { TASK_TOOLS } from '../tools/background-tasks';
 import { shellRegistry, type ShellInfo } from '../tools/shells';
 import { BackgroundTasks } from './background';
-import { delegateRefusal, moveToMainList } from './delegate';
+import { delegateCatalog, delegateRefusal, moveToMainList } from './delegate';
 import { delegateMark, isDelegated, movedToMain } from '../session/delegated';
 import { continuedPatch, inImported } from '../session/imported';
 import { FILE_WRITE_TOOLS } from './subagent';
@@ -163,7 +163,7 @@ import { copyFile as fsCopyFile, mkdir as fsMkdir, open as fsOpen, readFile as f
 import { assertNotHubPrivate } from '../machine/private';
 import { MAX_READ_BYTES } from '../machine/protocol';
 import { budgetFor } from '../attachments/budget';
-import { checkShareable, expandHome, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
+import { checkShareable, expandHome, isWindowsPath, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
 import { SqliteMemory } from '../memory/store';
 import { MemoryConnections, MemoryConnectionService } from '../memory/connections';
 import { ATTACHMENT_LOST, prepareAttachments, type ZipHost } from '../attachments/prepare';
@@ -2013,7 +2013,8 @@ export class Engine implements EngineApi {
       }
       const device = s.device || 'local';
       const dir = device === 'local' && s.cwd ? expandHome(s.cwd) : s.cwd;
-      if (dir && isAbsolute(dir)) roots.push({ device, dir, machine: this.machineFor(s) });
+      // a job delegated to a Windows device keeps a Windows cwd (C:\Users\x), which POSIX isAbsolute rejects
+      if (dir && (isAbsolute(dir) || (device !== 'local' && isWindowsPath(dir)))) roots.push({ device, dir, machine: this.machineFor(s) });
     };
     add(session);
     const walk = (id: string, depth: number) => {
@@ -2796,6 +2797,7 @@ export class Engine implements EngineApi {
       subagents: this.subagents(session),
       date: new Date().toISOString().slice(0, 10),
       ...(conclave ? { conclave } : {}),
+      ...(toolNames.includes('Delegate') ? { delegateDevices: delegateCatalog(this, session) } : {}),
       // Same model for all work (session/model-pin.ts): one line in the prompt
       ...(pin ? { modelPin: pin } : {}),
       // a session on the hub without a project folder saves the owner's files here (files/share.ts)

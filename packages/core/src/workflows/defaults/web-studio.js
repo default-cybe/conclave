@@ -61,7 +61,7 @@ const read = await agent(
       },
       required: ['read', 'dials', 'signature'],
     },
-    ...at(),
+    ...at({ tools: ['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'Skill'] }),
   },
 )
 if (!read) return { passed: false, stopped: 'the design read returned nothing' }

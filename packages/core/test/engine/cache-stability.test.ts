@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, type Block } from './harness';
+import { liveRequest, warmUp } from '../../src/meeting/answer';
+import { streamCompletion } from '../../src/session/stream';
 
 /**
  * HARNESS-REVIEW item 12, end to end: the system prompt is built once per
@@ -61,6 +63,52 @@ describe('cache-stable requests', () => {
       writeFileSync(join(t.cwd, 'AGENTS.md'), 'Run tests with bun test.');
       await t.run(s.id, 'fourth');
       expect(t.requests[5]).toContain('Run tests with bun test.');
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('prompt caching off: no cache_control anywhere in the request', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'one' }], [{ text: 'two' }]], overrides: { context: { promptCaching: false } } as never });
+    try {
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      await t.run(s.id, 'first');
+      await t.run(s.id, 'second');
+      expect(t.requests).toHaveLength(2);
+      for (const r of t.requests) expect(r).not.toContain('cache_control');
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('prompt caching off: a meeting answer carries no cache_control, and the cache-only warm-up is not sent', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'one' }]], overrides: { context: { promptCaching: false } } as never });
+    try {
+      await streamCompletion(t.engine, 'mock/claude-sonnet-5-5', liveRequest('mtg_x', 'PACK', 'question'), { accountId: 'owner', purpose: 'meeting-answer' });
+      expect(t.chores).toHaveLength(1);
+      expect(t.chores[0]).not.toContain('cache_control');
+      await warmUp(t.engine, 'mock/claude-sonnet-5-5', { id: 'mtg_x', sessionId: 'ses_x', accountId: 'owner' } as never, 'PACK');
+      expect(t.chores).toHaveLength(1);
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('the periodic todo reminder sends the full list once, then a one-line cue while it is unchanged', async () => {
+    const todo: Block = { tool: 'TodoWrite', input: { todos: [{ content: 'fix export', status: 'in_progress', activeForm: 'Fixing export' }] } };
+    // a different file each step, so the loop guard does not stop the turn
+    const inputs = Array.from({ length: 12 }, () => ({ file_path: '' }));
+    const t = await startTestEngine({ script: [[todo], ...inputs.map((input) => [{ tool: 'Read', input }]), [{ text: 'done' }]] });
+    try {
+      inputs.forEach((input, i) => {
+        input.file_path = join(t.cwd, `f${i}.txt`);
+        writeFileSync(input.file_path, `file ${i}\n`);
+      });
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      await t.run(s.id, 'go');
+      const last = t.requests.at(-1)!;
+      expect(last.match(/Current todo list:/g)).toHaveLength(1);
+      expect(last).toContain('The todo list has not changed since the last reminder.');
     } finally {
       await t.close();
     }
