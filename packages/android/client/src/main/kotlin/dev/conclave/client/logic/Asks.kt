@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.Ask
 import dev.conclave.client.model.EngineEvent
 
@@ -16,6 +17,13 @@ import dev.conclave.client.model.EngineEvent
 object Asks {
     /** The conversation the request shows in: its top session, else (an older hub) the one that asks. */
     fun home(r: Ask): String = r.rootSessionId ?: r.sessionId
+
+    /** The approvals that got a notification: the ones [posted] now, and the earlier ones still waiting. One not posted (no permission, app on screen) is tried again. */
+    fun notified(already: Set<String>, waiting: List<String>, posted: List<String>): Set<String> =
+        already.filter { it in waiting }.toSet() + posted
+
+    /** The hub refused for good (signed out, not allowed, no such route): a background retry will not help. */
+    fun refused(e: Throwable): Boolean = e is ConclaveApiException && e.status in setOf(401, 403, 404)
 
     /** The request shows inline in this session: it asks here, or a subagent or workflow agent under it asks. */
     fun showsIn(r: Ask, sessionId: String): Boolean =

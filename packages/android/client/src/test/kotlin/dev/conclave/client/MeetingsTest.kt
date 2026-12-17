@@ -159,4 +159,21 @@ class MeetingsTest {
         assertEquals(1, client().meetings(view = "all").size)
         assertEquals("view=all", server.takeRequest().url.encodedQuery)
     }
+
+    @Test
+    fun theLiveViewReadsTheMeetingAndItsRecordInOneGet() = runBlocking {
+        server.enqueue(MockResponse(body = """{"id":"mtg_1","status":"live","sessionId":"ses_1","segments":[{"seq":1,"channel":"them","text":"hi"}],"answers":[{"id":"a1","messageId":"m1"}]}"""))
+        val (m, t) = client().meetingDetail("mtg_1")
+        assertEquals("live", m.status)
+        assertEquals("hi", t.segments.single().text)
+        assertEquals("m1", t.answers.single().messageId)
+        assertEquals(1, server.requestCount)
+        assertEquals("/api/meetings/mtg_1", server.takeRequest().url.encodedPath)
+    }
+
+    @Test
+    fun aPausedMeetingIsReadLessOften() {
+        assertEquals(2_000L, Meetings.pollMs("live"))
+        assertEquals(10_000L, Meetings.pollMs("paused"))
+    }
 }

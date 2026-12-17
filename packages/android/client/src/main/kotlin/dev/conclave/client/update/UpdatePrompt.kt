@@ -24,6 +24,10 @@ object UpdatePrompt {
     fun showDialog(version: String?, skipped: String?, atStartup: Boolean, shown: Boolean = false): Boolean =
         version != null && atStartup && !shown && !isSkipped(version, skipped)
 
+    /** A checked download of [ready] stays while a look still offers that version; a newer release replaces it, and so does nothing to offer (installed already). */
+    fun keepsReady(ready: String, offered: String?): Boolean =
+        offered != null && AppUpdates.compareVersions(offered, ready) <= 0
+
     /** The dot on the account row: a version is ready and was not skipped. */
     fun showDot(version: String?, skipped: String?): Boolean =
         version != null && !isSkipped(version, skipped)

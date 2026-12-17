@@ -83,6 +83,7 @@ import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.PrepExtras
 import dev.conclave.client.meeting
+import dev.conclave.client.meetingDetail
 import dev.conclave.client.meetingNotes
 import dev.conclave.client.meetingPrep
 import dev.conclave.client.meetingToChat
@@ -157,12 +158,12 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     fun load() {
         viewModelScope.launch {
             try {
-                val m = hub.api { it.meeting(id) }
+                val (m, t) = hub.api { it.meetingDetail(id) }
                 meeting.value = m
                 error.value = null
                 if (m.status == "ended" && notes.value == null) loadNotes()
-                loadRecord(m)
                 checkMoved(m)
+                showRecord(m, t)
             } catch (e: Exception) {
                 error.value = errorText(e)
             }
@@ -178,11 +179,15 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     private fun loadRecord(m: Meeting) {
         viewModelScope.launch {
             val t = runCatching { hub.api { it.meetingTranscript(id) } }.getOrNull() ?: return@launch
-            transcript.value = t
-            if (t.answers.isNotEmpty() && m.sessionId.isNotBlank()) {
-                val msgs = runCatching { hub.api { it.messages(m.sessionId) } }.getOrElse { emptyList() }
-                answerText.value = msgs.associate { msg -> msg.id to msg.content.filterIsInstance<TextBlock>().joinToString("") { it.text } }
-            }
+            showRecord(m, t)
+        }
+    }
+
+    private suspend fun showRecord(m: Meeting, t: MeetingTranscript) {
+        transcript.value = t
+        if (t.answers.isNotEmpty() && m.sessionId.isNotBlank()) {
+            val msgs = runCatching { hub.api { it.messages(m.sessionId) } }.getOrElse { emptyList() }
+            answerText.value = msgs.associate { msg -> msg.id to msg.content.filterIsInstance<TextBlock>().joinToString("") { it.text } }
         }
     }
 
@@ -241,15 +246,16 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
 
     fun cancelAnswer(answerId: String) = action { hub.api { it.cancelAnswer(id, answerId) } }
 
-    /** The answers stream in while the meeting runs: the record reloads every 2 s (iPad MeetingLivePanel poll). */
+    /** The answers stream in while the meeting runs: the record reloads every 2 s, every 10 s paused (iPad MeetingLivePanel poll). One read at a time. */
     suspend fun pollLive() {
         while (true) {
             val m = meeting.value ?: return
             if (m.status != "live" && m.status != "paused" && listener?.phase?.value != MeetingListener.Phase.LISTENING) return
-            delay(2_000)
-            runCatching { hub.api { it.meeting(id) } }.onSuccess {
-                show(it)
-                loadRecord(it)
+            delay(Meetings.pollMs(m.status))
+            // the meeting and its record come in one GET, and the next poll waits for this one
+            runCatching { hub.api { it.meetingDetail(id) } }.onSuccess { (meet, t) ->
+                show(meet)
+                showRecord(meet, t)
             }.onFailure {
                 // deleted elsewhere
                 if ((it as? ConclaveApiException)?.status == 404) listener?.closeAll()

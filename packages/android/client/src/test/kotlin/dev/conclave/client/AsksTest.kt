@@ -131,6 +131,23 @@ class AsksTest {
     }
 
     @Test
+    fun `only a posted approval counts as notified, and a resolved one drops out`() {
+        // posting was refused (no permission): nothing is recorded, so the next run posts it
+        assertEquals(emptySet(), Asks.notified(emptySet(), listOf("ap1"), posted = emptyList()))
+        assertEquals(setOf("ap1"), Asks.notified(emptySet(), listOf("ap1"), posted = listOf("ap1")))
+        assertEquals(setOf("ap1", "ap3"), Asks.notified(setOf("ap1", "ap2"), listOf("ap1", "ap3"), posted = listOf("ap3")))
+    }
+
+    @Test
+    fun `a refused token or a missing route is no reason to retry`() {
+        assertTrue(Asks.refused(ConclaveApiException(401, "no")))
+        assertTrue(Asks.refused(ConclaveApiException(403, "no")))
+        assertTrue(Asks.refused(ConclaveApiException(404, "no")))
+        assertFalse(Asks.refused(ConclaveApiException(503, "busy")))
+        assertFalse(Asks.refused(java.io.IOException("offline")))
+    }
+
+    @Test
     fun `a subagent's row waits on you while it or one under it asks`() {
         val running = Session("s_email", agent = "email", status = SessionStatus.RUNNING)
         assertEquals(SubagentNow("Waiting on you", waiting = true), Tasks.now(running, emptyList(), emptyMap(), asks = listOf(twoDown)))

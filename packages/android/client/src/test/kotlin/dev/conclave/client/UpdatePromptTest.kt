@@ -139,6 +139,15 @@ class UpdatePromptTest {
     }
 
     @Test
+    fun aCheckedDownloadNeverHidesANewerRelease() {
+        assertTrue(UpdatePrompt.keepsReady("0.9.2", "0.9.2"))
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", "0.9.3"))
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", "0.10.0"))
+        // nothing to offer: this build is current, the old download is stale
+        assertFalse(UpdatePrompt.keepsReady("0.9.2", null))
+    }
+
+    @Test
     fun aLongWhatsNewLineIsCutAtAWord() {
         val long = "Workflows now show every phase and agent as it runs, with the result folded under each step so a long run stays easy to read on a phone"
         val cut = UpdatePrompt.whatsNew(long, max = 60)!!

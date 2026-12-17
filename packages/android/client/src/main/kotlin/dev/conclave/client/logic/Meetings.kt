@@ -87,6 +87,9 @@ object Meetings {
     /** How often a countdown changes: every second under 10 minutes, else every minute. */
     fun tickMs(ms: Long): Long = if (ms in 1 until 10 * MIN) 1_000 else 60_000
 
+    /** How often the live view rereads the meeting: every 2 s while it runs, slower while paused (nothing new comes in). */
+    fun pollMs(status: String): Long = if (status == "paused") 10_000 else 2_000
+
     private fun ago(ms: Long): String = when {
         ms < HOUR -> "${ms / MIN}m"
         ms < DAY -> "${ms / HOUR}h"

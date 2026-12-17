@@ -42,6 +42,10 @@ object LiveBrowser {
         return running || live?.open == true
     }
 
+    /** Ask the hub again in a few seconds: a browser call runs, the page is open or held, or the owner watches it. Else asking waits for the next browser call, Watch or the app coming back. */
+    fun keepAsking(running: Boolean, live: BrowserLiveState?, watching: Boolean): Boolean =
+        running || watching || live?.open == true || live?.held == true
+
     /** "Browser, working on example.com", "Browser open on example.com", "Browser: you have it, the assistant waits". */
     fun words(live: BrowserLiveState?, running: Boolean): String {
         val host = host(live?.url)

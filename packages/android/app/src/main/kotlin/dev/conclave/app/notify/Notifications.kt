@@ -115,12 +115,14 @@ object Notifications {
         link?.takeIf { DeepLink.parse(it) != null } ?: sessionLink(sessionId)
 
     @SuppressLint("MissingPermission")
-    private fun post(context: Context, id: Int, builder: NotificationCompat.Builder) {
-        if (!canPost(context)) return
+    private fun post(context: Context, id: Int, builder: NotificationCompat.Builder): Boolean {
+        if (!canPost(context)) return false
         NotificationManagerCompat.from(context).notify(id, builder.build())
+        return true
     }
 
-    fun showApproval(context: Context, approvalId: String, title: String, body: String, sessionId: String?) {
+    /** False when it could not post (notifications not allowed): the approval is tried again later. */
+    fun showApproval(context: Context, approvalId: String, title: String, body: String, sessionId: String?): Boolean {
         val id = approvalNotificationId(approvalId)
         val link = sessionLink(sessionId) ?: "conclave://approvals"
         val builder = NotificationCompat.Builder(context, CHANNEL_APPROVALS)
@@ -139,7 +141,7 @@ object Notifications {
                     .build(),
             )
             .addAction(0, "Deny", actionIntent(context, approvalId, ApprovalActionReceiver.DECISION_DENY, id))
-        post(context, id, builder)
+        return post(context, id, builder)
     }
 
     /** Replaces the approval notification with the outcome, then lets it time out. */

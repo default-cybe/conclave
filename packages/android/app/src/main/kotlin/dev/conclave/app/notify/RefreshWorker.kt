@@ -19,23 +19,23 @@ class RefreshWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
 
     override suspend fun doWork(): Result {
         val c = applicationContext.container
+        // Notify this device off: nothing would post, so no calls
+        if (!c.settings.current().notifyDevice) return Result.success()
         val client = c.hub.awaitClient() ?: return Result.success()
         return try {
+            if (!approvalsWanted(client.config().config)) return Result.success()
             val approvals = client.approvals()
             c.hub.approvals.value = approvals
-            val settings = c.settings.current()
-            val wanted = settings.notifyDevice && approvalsWanted(client.config().config)
             val already = c.settings.notifiedApprovals()
-            if (wanted && !c.hub.visible.value) {
-                approvals.filter { it.id !in already }.forEach { a ->
-                    // a subagent's approval opens the chat it shows in
-                    Notifications.showApproval(applicationContext, a.id, "Approve ${a.tool}?", a.summary, Asks.home(a))
-                }
-            }
-            c.settings.setNotifiedApprovals(approvals.map { it.id }.toSet())
+            val posted = if (c.hub.visible.value) emptyList() else approvals.filter { it.id !in already }.filter { a ->
+                // a subagent's approval opens the chat it shows in
+                Notifications.showApproval(applicationContext, a.id, "Approve ${a.tool}?", a.summary, Asks.home(a))
+            }.map { it.id }
+            c.settings.setNotifiedApprovals(Asks.notified(already, approvals.map { it.id }, posted))
             Result.success()
         } catch (e: Exception) {
-            Result.retry()
+            // signed out or refused for good: the next period tries again, no quick retries
+            if (Asks.refused(e)) Result.success() else Result.retry()
         }
     }
 

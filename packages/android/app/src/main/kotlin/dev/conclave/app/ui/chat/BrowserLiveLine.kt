@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,11 +77,13 @@ fun BrowserLiveLine(sessionId: String, messages: List<Message>, runningTools: Se
     val (used, running) = remember(messages, runningTools) { LiveBrowser.calls(messages, runningTools) }
     var live by remember(sessionId) { mutableStateOf<BrowserLiveState?>(null) }
     var open by remember(sessionId) { mutableStateOf(false) }
-    // the hub is asked every 3 s, once the session has used the browser
-    LaunchedEffect(sessionId, used) {
-        if (!used) return@LaunchedEffect
+    val visible by hub.visible.collectAsState()
+    // the hub is asked every 3 s while the browser works, is open or is watched; closed, again on the next browser call, Watch or coming back
+    LaunchedEffect(sessionId, used, running, open, visible) {
+        if (!used || !visible) return@LaunchedEffect
         while (true) {
             runCatching { hub.api { it.browserLive(sessionId) } }.onSuccess { live = it }
+            if (!LiveBrowser.keepAsking(running, live, open)) break
             delay(3_000)
         }
     }
