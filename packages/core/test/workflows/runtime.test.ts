@@ -202,6 +202,42 @@ test('workflow agents get the step note, no AskUserQuestion and no Workflow; eff
   expect((s.meta?.workflow as { effort?: string }).effort).toBe('xhigh');
 });
 
+test('conclave.tools: left out keeps the default tools, [] means none, a list means exactly that list', async () => {
+  const seen = new Map<string, string[]>();
+  for (const w of ['tools-omitted', 'tools-empty', 'tools-schema', 'tools-listed']) {
+    answers.set(w, (b) => {
+      if (!seen.has(w)) seen.set(w, (b.tools ?? []).map((x) => x.name));
+      return w === 'tools-schema' ? (afterToolResult(b) ? [{ text: 'done' }] : [{ tool: 'StructuredOutput', input: { ok: true } }]) : [{ text: 'ok' }];
+    });
+  }
+  const run = await runScript(
+    t,
+    `export const meta = { name: 'scoped', description: 'x', runtime: 'conclave' }
+await agent('tools-omitted')
+await agent('tools-empty', { conclave: { tools: [] } })
+await agent('tools-schema', { schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }, conclave: { tools: [] } })
+let bad = null
+try { await agent('x', { conclave: { tools: ['Read', 1] } }) } catch (e) { bad = e.message }
+let bad2 = null
+try { await agent('x', { conclave: { tools: 'Read' } }) } catch (e) { bad2 = e.message }
+return { bad, bad2 }`,
+  );
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe('done');
+  expect(seen.get('tools-omitted')).toEqual(expect.arrayContaining(['Read', 'Bash', 'Edit']));
+  // a request with no tools at all: the mock answers it as a chore, so look for it there
+  expect(seen.has('tools-empty')).toBe(false);
+  const empty = t.chores.find((c) => c.includes('tools-empty'));
+  expect(empty).toBeDefined();
+  expect(JSON.parse(empty!).tools ?? []).toEqual([]);
+  expect(seen.get('tools-schema')).toEqual(['StructuredOutput']);
+  // a second run: an earlier test leaves workflows.maxAgents at 3
+  const listed = await runScript(t, `export const meta = { name: 'scoped2', description: 'x', runtime: 'conclave' }\nreturn await agent('tools-listed', { conclave: { tools: ['Read', 'Grep'] } })`);
+  expect(listed.status).toBe('done');
+  expect(seen.get('tools-listed')!.sort()).toEqual(['Grep', 'Read']);
+  expect(run.result).toEqual({ bad: 'conclave.tools must be an array of tool names', bad2: 'conclave.tools must be an array of tool names' });
+});
+
 test('a missing agentType falls back to general-purpose and the log says so', async () => {
   const run = await runScript(t, `export const meta = { name: 'fallback', description: 'x' }\nreturn await agent('say fine', { agentType: 'no-such-agent' })`);
   expect(run.result).toBe('fine');

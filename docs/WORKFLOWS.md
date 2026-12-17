@@ -127,7 +127,8 @@ Add `runtime: 'conclave'` to `meta` to use these. A script with them does not
 run in Claude Code.
 
 - `agent(prompt, { conclave: { device, cwd, tools, maxSteps, worktreeSetup, worktreeFrom, withMeta } })`
-  picks the device and folder, limits the tools, runs a setup command in a new
+  picks the device and folder, limits the tools (`tools: []` means none; a
+  step with a schema still gets StructuredOutput), runs a setup command in a new
   worktree, starts the worktree from an earlier call's kept commit, or returns
   `{ value, seq, worktree, tokens, durationMs }`.
 - `lib.exec(command)` and `lib.runCheck(command)` run a command on the

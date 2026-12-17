@@ -337,7 +337,8 @@ export class WorkflowService {
       const step = this.steps.get(session.id);
       const agent = this.engine.agentFor(session);
       let out = tools.filter((t) => t.name !== 'AskUserQuestion' && t.name !== 'Workflow' && (t.name !== 'Task' || !!agent.tools?.includes('Task')));
-      if (step?.tools?.length) {
+      // an empty list means no tools, not the default catalog
+      if (step?.tools) {
         const allow = new Set(step.tools);
         out = out.filter((t) => allow.has(t.name));
       }

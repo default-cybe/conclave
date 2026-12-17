@@ -50,6 +50,7 @@ const read = await agent(
     label: 'design read',
     phase: 'Read',
     model: 'smart',
+    conclave: { tools: ['Read', 'Grep', 'Glob', 'LS', 'WebFetch'] },
     schema: {
       type: 'object',
       properties: {

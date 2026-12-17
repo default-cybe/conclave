@@ -65,7 +65,7 @@ export type Effort = (typeof EFFORTS)[number];
 export interface ConclaveCallOptions {
   device?: string;
   cwd?: string;
-  /** Allowlist of tool names for this step. */
+  /** Allowlist of tool names for this step. Left out: the profile's tools; []: none (StructuredOutput still comes with a schema). */
   tools?: string[];
   maxSteps?: number;
   /** A command run in a fresh worktree before the agent (for example bun install --frozen-lockfile). */
@@ -118,7 +118,10 @@ export function readAgentSpec(prompt: unknown, raw: unknown): AgentSpec {
     const conclave: ConclaveCallOptions = {};
     if (typeof c.device === 'string' && c.device) conclave.device = c.device;
     if (typeof c.cwd === 'string' && c.cwd) conclave.cwd = c.cwd;
-    if (Array.isArray(c.tools)) conclave.tools = c.tools.filter((t): t is string => typeof t === 'string');
+    if (c.tools !== undefined && c.tools !== null) {
+      if (!Array.isArray(c.tools) || !c.tools.every((t) => typeof t === 'string')) throw new Error('conclave.tools must be an array of tool names');
+      conclave.tools = [...c.tools];
+    }
     if (typeof c.maxSteps === 'number' && c.maxSteps >= 1) conclave.maxSteps = Math.floor(c.maxSteps);
     if (typeof c.worktreeSetup === 'string' && c.worktreeSetup.trim()) conclave.worktreeSetup = c.worktreeSetup.trim();
     if (typeof c.worktreeFrom === 'number') conclave.worktreeFrom = c.worktreeFrom;
