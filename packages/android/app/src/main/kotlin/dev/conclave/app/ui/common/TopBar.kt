@@ -88,8 +88,7 @@ fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: M
  * the title in the middle (17sp semibold, one line; on a conversation a tap
  * opens its sheet, [onTitle]), and New chat on the right after any
  * [actions]. The title stays centered on the bar whatever the sides hold.
- * [titleContent] takes the title's place: Home's Chat, Assistant and Code
- * switch (docs/DESIGN.md 15). On a main screen (no [onBack]) the Inbox shows
+ * Chat, Assistant and Code are picked in the side panel, never here. On a main screen (no [onBack]) the Inbox shows
  * as a small icon with its count while approvals, questions or anything
  * else wait there; the side panel no longer lists it. [inbox] false hides
  * it (the Inbox itself).
@@ -104,7 +103,6 @@ fun TopBar(
     titleAction: String = "Conversation details",
     newChat: Boolean = true,
     inbox: Boolean = true,
-    titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Conclave.colors
@@ -121,24 +119,20 @@ fun TopBar(
                 }
             }
             Box(contentAlignment = Alignment.Center) {
-                if (titleContent != null) {
-                    titleContent()
+                val tap = if (onTitle != null) {
+                    Modifier.clip(RoundedCornerShape(5.dp)).clickable(onClickLabel = titleAction, role = Role.Button, onClick = onTitle)
                 } else {
-                    val tap = if (onTitle != null) {
-                        Modifier.clip(RoundedCornerShape(5.dp)).clickable(onClickLabel = titleAction, role = Role.Button, onClick = onTitle)
-                    } else {
-                        Modifier
-                    }
-                    Text(
-                        title,
-                        style = ConclaveType.title,
-                        color = c.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = tap.semantics { heading() }.padding(horizontal = 8.dp, vertical = 12.dp),
-                    )
+                    Modifier
                 }
+                Text(
+                    title,
+                    style = ConclaveType.title,
+                    color = c.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = tap.semantics { heading() }.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 actions()
@@ -151,13 +145,10 @@ fun TopBar(
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val start = measurables[0].measure(loose)
         val end = measurables[2].measure(loose)
-        // the title gets the middle, centred on the bar as wide as the wider side allows on both; title content
-        // that does not fit there (Home's mode switch beside Incognito and the Inbox) gets all the room between the sides
+        // the title gets the middle, centred on the bar as wide as the wider side allows on both
         val side = maxOf(start.width, end.width)
-        val between = (constraints.maxWidth - start.width - end.width).coerceAtLeast(0)
-        val middle = measurables[1].measure(loose.copy(maxWidth = if (titleContent != null) between else (constraints.maxWidth - 2 * side).coerceAtLeast(0)))
-        val centred = middle.width <= constraints.maxWidth - 2 * side
-        val x = if (centred) (constraints.maxWidth - middle.width) / 2 else start.width + (between - middle.width) / 2
+        val middle = measurables[1].measure(loose.copy(maxWidth = (constraints.maxWidth - 2 * side).coerceAtLeast(0)))
+        val x = (constraints.maxWidth - middle.width) / 2
         val height = constraints.maxHeight
         layout(constraints.maxWidth, height) {
             start.placeRelative(0, (height - start.height) / 2)

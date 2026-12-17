@@ -21,4 +21,27 @@ struct SwitchWordsTests {
         #expect(SwitchWords.suggestion(e, briefPicked: true) == nil)
         #expect(SwitchWords.askLine(e, name: "GPT-5.5") == "One answer from GPT-5.5, about $0.30")
     }
+
+    // a failed price check no longer switches with the full history on its own
+    @Test func aFailedPriceCheckAsksUnlessCancelledOrAnOlderHub() {
+        #expect(SwitchWords.onEstimateError(CancellationError()) == .stop)
+        #expect(SwitchWords.onEstimateError(URLError(.cancelled)) == .stop)
+        #expect(SwitchWords.onEstimateError(ConclaveAPIError(status: 404, message: "Not found")) == .switchFull)
+        #expect(SwitchWords.onEstimateError(URLError(.timedOut)) == .ask)
+        #expect(SwitchWords.onEstimateError(ConclaveAPIError(status: 500, message: "HTTP 500")) == .ask)
+        #expect(SwitchWords.onEstimateError(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad"))) == .ask)
+    }
+
+    // a reply with no Boolean confirm is not "no need to ask": it fails to decode, so the sheet asks
+    @Test func anEstimateWithoutConfirmAsks() {
+        for json in [#"{}"#, #"{"tokens":182000,"confirm":null}"#] {
+            do {
+                _ = try JSONDecoder().decode(SwitchEstimate.self, from: Data(json.utf8))
+                Issue.record("decoded \(json)")
+            } catch {
+                #expect(SwitchWords.onEstimateError(error) == .ask)
+            }
+        }
+        #expect((try? JSONDecoder().decode(SwitchEstimate.self, from: Data(#"{"confirm":false}"#.utf8)))?.confirm == false)
+    }
 }

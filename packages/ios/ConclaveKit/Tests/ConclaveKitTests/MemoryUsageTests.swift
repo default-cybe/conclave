@@ -150,4 +150,38 @@ struct MemoryUsageTests {
         #expect(req.method == "POST")
         #expect(req.path == "/api/limits/refresh")
     }
+
+    // parity-11: the import page's To review queue (web features/import/Review.tsx)
+    @Test func reviewQueueReadsAndAnswers() async throws {
+        let hub = MockHub()
+        hub.enqueue(#"[{"memory":{"id":"m1","kind":"profile","content":"Prefers pnpm"},"evidence":"use pnpm","basis":"user_said","source":"claude-code","observedAt":5,"seenCount":1,"sessionTitle":"Build"},{"memory":{"id":"m2","content":"x"}}]"#)
+        let items = try await hub.client().memoryReview()
+        let req = try #require(hub.take())
+        #expect(req.method == "GET")
+        #expect(req.path == "/api/memory/review")
+        #expect(items.map(\.id) == ["m1", "m2"])
+        #expect(items[0].evidence == "use pnpm")
+        #expect(items[0].sessionTitle == "Build")
+        #expect(items[0].observedAt == 5)
+        #expect(items[1].seenCount == 1)
+        #expect(items[1].evidence == nil)
+
+        hub.enqueue(#"{"accepted":2,"rejected":1}"#)
+        let r = try await hub.client().answerMemoryReview(accept: ["m1", "m2"], reject: ["m3"])
+        let post = try #require(hub.take())
+        #expect(post.method == "POST")
+        #expect(post.path == "/api/memory/review")
+        #expect(post.json == .object(["accept": .array([.string("m1"), .string("m2")]), "reject": .array([.string("m3")])]))
+        #expect(r == MemoryReviewAnswer(accepted: 2, rejected: 1))
+    }
+
+    // a stale answer (decided on another device) said only "."; Reject all asks with the count
+    @Test func reviewAnswerWords() {
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 2, rejected: 1), asked: 3) == "2 accepted, 1 rejected.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 0), asked: 1) == "Already answered.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 0), asked: 5) == "Already answered: nothing changed.")
+        #expect(ImportWords.answered(MemoryReviewAnswer(accepted: 0, rejected: 3), asked: 5) == "3 rejected, 2 already answered.")
+        #expect(ImportWords.rejectAll(1) == "Reject 1 memory?")
+        #expect(ImportWords.rejectAll(200) == "Reject 200 memories?")
+    }
 }

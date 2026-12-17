@@ -153,9 +153,9 @@ public enum Palette {
     public static let subLists: [String: String] = ["run": "routine", "workflow": "workflow", "model": "model", "agent": "agent", "mode": "mode"]
 
     /// Extensions actions, the hub owner's only (web CommandPalette `ext:`): id "ext:<tab>", label.
-    /// shortcut: the web's "Test a tool call" is left out, as the iPad has no Tools tab yet (#513).
     public static let extensionActions: [(tab: String, label: String)] = [
-        ("discover", "Find extensions on GitHub"), ("plugins", "Install a plugin"), ("mcp", "Add an MCP server"), ("sources", "Sync skills and agents to other CLIs"),
+        ("discover", "Find extensions on GitHub"), ("plugins", "Install a plugin"), ("mcp", "Add an MCP server"),
+        ("tools", "Test a tool call against the permission rules"), ("sources", "Sync skills and agents to other CLIs"),
     ]
 
     /// New sessions that start in a style (web CommandPalette "New plan session"): id "style:<mode>".
@@ -171,6 +171,9 @@ public enum Palette {
         ("files", "Files", "documents"), ("canvas", "Canvas", "flows programs"), ("meetings", "Meetings", "notes transcript"),
         ("friends", "Friends", "other hubs share"), ("shares", "Shares", "friends sent received"), ("usage", "Usage", "cost tokens spend"), ("devices", "Devices", "computers pair"),
         ("settings", "Settings", "preferences"), ("providers", "Providers", "keys api plans logins"),
+        // web CommandPalette SETTINGS_SECTIONS accounts and limit-fallback
+        ("accounts", "Accounts", "accounts plan order priority limits reset budget try now prefix window providers keys api logins subscriptions sign in cliproxyapi models health"),
+        ("limitfallback", "Usage fallback", "limit fallback usage limit quota fallback chain next model"),
         ("subscriptions", "Subscriptions", "cliproxyapi plans"), ("people", "People", "members invite family"),
         ("remote", "Remote access", "phone away tunnel tailscale cloudflare"), ("secrets", "Secrets", "passwords keys"),
         ("gateway", "Gateway keys", "claude code codex"), ("audit", "Audit log", "history blocked"),

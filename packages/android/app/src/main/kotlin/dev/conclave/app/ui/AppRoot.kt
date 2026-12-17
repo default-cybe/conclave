@@ -190,6 +190,10 @@ object Routes {
     const val GATEWAY = "gateway"
     const val SECRETS = "secrets"
 
+    /** Settings, Backup and restore and Audit log (owner). */
+    const val BACKUP = "backup"
+    const val AUDIT = "audit"
+
     /** Settings, Workflows and subagents (owner). */
     const val WORKFLOW_SETTINGS = "workflow-settings"
 
@@ -763,8 +767,6 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                     onScanCode = { nav.navigate(Routes.PAIR) },
                     onOpenToday = { nav.navigate(Routes.TODAY) { launchSingleTop = true } },
                     onOpenUsage = openUsage,
-                    onOpenCanvas = { navigateTop(nav, Routes.CANVAS) },
-                    onMoreModes = { navigateTop(nav, Routes.SETTINGS) },
                 )
             }
             composable(Routes.LOGS) { LogsScreen(onBack = back) }
@@ -853,7 +855,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.TASKS) { TasksScreen(onOpenChat = openChat, onBack = back) }
             composable(Routes.GOALS) { dev.conclave.app.ui.home.GoalsScreen(onBack = back) }
             composable(Routes.SPLIT) { dev.conclave.app.ui.chat.SplitScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.session(id)) }) }
-            composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }) }
+            composable(Routes.USAGE) { UsageScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) }, onOpenCachePolicy = { push(Routes.defaults()) }) }
             composable(Routes.REFLECT) { ReflectScreen(onBack = back) }
             composable(Routes.AGENTS) { AgentsScreen(onBack = back, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) }) }
             composable(Routes.AGENT, arguments = listOf(navArgument("name") { type = NavType.StringType })) { entry ->
@@ -922,7 +924,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 WorkflowRunsScreen(sessionId = entry.arguments?.getString("session"), onBack = back, onOpenRun = openRun, onLaunch = { nav.navigate(Routes.workflowLibrary()) })
             }
             composable(Routes.WORKFLOW_RUN, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat)
+                WorkflowRunScreen(runId = entry.arguments?.getString("id").orEmpty(), onBack = back, onOpenSession = openChat, onOpenLimits = { push(Routes.WORKFLOW_SETTINGS) })
             }
             composable(Routes.WORKFLOW_LIBRARY, arguments = listOf(navArgument("run") { type = NavType.StringType; nullable = true; defaultValue = null })) { entry ->
                 WorkflowLibraryScreen(onBack = back, onOpenRun = openRun, start = entry.arguments?.getString("run"))
@@ -986,6 +988,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
             composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
             composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
+            composable(Routes.BACKUP) { dev.conclave.app.ui.settings.BackupScreen(onBack = back) }
+            composable(Routes.AUDIT) { dev.conclave.app.ui.settings.AuditScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
             composable(Routes.MAP) {

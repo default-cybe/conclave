@@ -29,5 +29,23 @@ public enum SwitchWords {
 
     public static func askLine(_ e: SwitchEstimate, name: String) -> String { "One answer from \(name), about \(usd(e.askUsd))" }
 
+    /// What a switch does when its price check fails.
+    public enum EstimateFailure: Sendable, Equatable {
+        /// The pick was cancelled: nothing happens.
+        case stop
+        /// An older hub without the check (404): switch with the full history, as before.
+        case switchFull
+        /// Anything else: ask, with the cost unknown.
+        case ask
+    }
+
+    public static func onEstimateError(_ error: any Error) -> EstimateFailure {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return .stop }
+        if (error as? ConclaveAPIError)?.status == 404 { return .switchFull }
+        return .ask
+    }
+
+    public static let unknownLine = "Could not check what this switch costs. A long chat read again in full on a new model can cost a lot."
+
     public static let briefDetail = "A summary and the recent turns, with old tool output cleared. The full chat stays stored."
 }

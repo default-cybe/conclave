@@ -5,6 +5,7 @@ import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.StateTone
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Meeting
+import dev.conclave.client.model.MeetingAnswer
 import dev.conclave.client.model.MeetingInput
 import dev.conclave.client.model.PrepProgress
 import kotlinx.coroutines.runBlocking
@@ -158,5 +159,38 @@ class MeetingsTest {
         server.enqueue(MockResponse(body = """{"meetings":[{"id":"mtg_2","status":"scheduled"}]}"""))
         assertEquals(1, client().meetings(view = "all").size)
         assertEquals("view=all", server.takeRequest().url.encodedQuery)
+    }
+
+    @Test
+    fun theLiveViewReadsTheMeetingAndItsRecordInOneGet() = runBlocking {
+        server.enqueue(MockResponse(body = """{"id":"mtg_1","status":"live","sessionId":"ses_1","segments":[{"seq":1,"channel":"them","text":"hi"}],"answers":[{"id":"a1","messageId":"m1"}]}"""))
+        val (m, t) = client().meetingDetail("mtg_1")
+        assertEquals("live", m.status)
+        assertEquals("hi", t.segments.single().text)
+        assertEquals("m1", t.answers.single().messageId)
+        assertEquals(1, server.requestCount)
+        assertEquals("/api/meetings/mtg_1", server.takeRequest().url.encodedPath)
+    }
+
+    @Test
+    fun aPausedMeetingIsReadLessOften() {
+        assertEquals(2_000L, Meetings.pollMs("live"))
+        assertEquals(10_000L, Meetings.pollMs("paused"))
+    }
+
+    @Test
+    fun theAnswersTextIsReadAgainOnlyWhenItCanHaveChanged() {
+        val done = MeetingAnswer(id = "a1", messageId = "m1", state = "done")
+        val have = setOf("m1")
+        // nothing new: no read of the whole session every poll
+        assertFalse(Meetings.answersChanged(listOf(done), listOf(done), have))
+        assertTrue(Meetings.answersChanged(listOf(done), listOf(done), emptySet()))
+        assertTrue(Meetings.answersChanged(emptyList(), listOf(done), have))
+        // streaming, or it just finished: its text grew
+        val streaming = done.copy(state = "streaming")
+        assertTrue(Meetings.answersChanged(listOf(streaming), listOf(streaming), have))
+        assertTrue(Meetings.answersChanged(listOf(streaming), listOf(done), have))
+        // no message yet (cancelled before it began): nothing to read
+        assertFalse(Meetings.answersChanged(emptyList(), listOf(MeetingAnswer(id = "a2", state = "cancelled")), have))
     }
 }

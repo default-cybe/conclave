@@ -68,7 +68,11 @@ class ConclaveApp : Application() {
         container.hub.start()
         schedulePeriodicRefresh()
         startWidgets()
-        container.updates.checkIfDue(coldStart = true)
+        // a process started for a worker or a widget is no launch: the cold look waits until the app shows
+        container.appScope.launch(Dispatchers.Main) {
+            container.hub.visible.first { it }
+            container.updates.checkIfDue(coldStart = true)
+        }
     }
 
     private fun schedulePeriodicRefresh() {

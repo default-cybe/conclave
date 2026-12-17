@@ -49,6 +49,8 @@ import dev.conclave.app.ui.common.ConfirmDialog
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.MessagesEffect
+import dev.conclave.app.ui.common.ModelPickerSheet
+import dev.conclave.app.ui.common.Segmented
 import dev.conclave.app.ui.common.SectionHeader
 import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
@@ -72,8 +74,8 @@ import kotlinx.coroutines.launch
 /**
  * Settings > Reflect (docs/ASSISTANT.md, Nightly reflection), as on the web:
  * the switch (the same setting as the hub's Settings > Assistant), Reflect
- * now, what the last run did, and the notes it keeps, each with Delete. The
- * time and the model are set on the web. Above it, the report of your week,
+ * now, the time and the model, what the last run did, and the notes it keeps,
+ * each with Delete. Above it, the report of your week,
  * month or last 3, 6 or 12 months (GET /api/reflect/report), with Refresh.
  */
 class ReflectViewModel(hub: HubRepository) : HubViewModel(hub) {
@@ -160,6 +162,12 @@ class ReflectViewModel(hub: HubRepository) : HubViewModel(hub) {
 
     fun setEnabled(on: Boolean) = action { info.value = hub.api { it.setReflect(ReflectPatch(enabled = on)) } }
 
+    /** "HH:MM" in the hub's timezone. */
+    fun setTime(time: String) = action("Saved.") { info.value = hub.api { it.setReflect(ReflectPatch(time = time)) } }
+
+    /** A model ref, "fast" for the small model, or "" for the default model. */
+    fun setModel(model: String) = action("Saved.") { info.value = hub.api { it.setReflect(ReflectPatch(model = model)) } }
+
     /** One reflection now; while it runs, read the page again every few seconds until it is done. */
     fun reflectNow() = action {
         busy.value = true
@@ -199,6 +207,8 @@ fun ReflectScreen(onBack: () -> Unit) {
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     var deleting by remember { mutableStateOf<MemoryEntry?>(null) }
+    var pickingModel by remember { mutableStateOf(false) }
+    val models by hub.models.collectAsStateWithLifecycle()
     val c = Conclave.colors
 
     Scaffold(topBar = { TopBar("Reflect", onBack = onBack) }, snackbarHost = { ToastHost(snackbar) }, containerColor = c.bg) { padding ->
@@ -229,7 +239,37 @@ fun ReflectScreen(onBack: () -> Unit) {
                     Spacer(Modifier.width(12.dp))
                     OutlinedButton(onClick = { vm.reflectNow() }, enabled = !busy && r.last?.status != "running") { Text("Reflect now") }
                 }
-                Text("${ReflectWords.model(r.model)}. Change the time and the model on the web, in Settings, Reflect.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                // time and model, as the web's Settings > Reflect
+                var time by remember(r.time) { mutableStateOf(r.time.orEmpty()) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = time,
+                        onValueChange = { time = it.trim() },
+                        label = { Text("Time") },
+                        placeholder = { Text("02:40") },
+                        isError = time.isNotEmpty() && !ReflectWords.validTime(time),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (time != r.time.orEmpty()) {
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = { vm.setTime(time) }, enabled = ReflectWords.validTime(time)) { Text("Save") }
+                    }
+                }
+                Text("Model", style = ConclaveType.body, color = c.fg, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+                val choice = ReflectWords.modelChoice(r.model)
+                Segmented(
+                    value = choice,
+                    options = listOf("default" to "Default", "fast" to "Small", "other" to "Other"),
+                    onChange = { v -> val save = ReflectWords.modelValue(v); if (save == null) pickingModel = true else if (v != choice) vm.setModel(save) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+                val modelHelp = when (choice) {
+                    "fast" -> "The small model: about \$0.005 a night."
+                    "default" -> "The default model: about \$0.07 a night on Sonnet 5.5."
+                    else -> "${ReflectWords.model(r.model)}, for this routine only."
+                }
+                Text(modelHelp, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
 
                 HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 Text("Notes on how to work with you", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp))
@@ -244,6 +284,19 @@ fun ReflectScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (pickingModel) {
+        ModelPickerSheet(
+            title = "Reflection model",
+            groups = ReflectWords.pickable(models),
+            current = info?.model?.takeIf { ReflectWords.modelChoice(it) == "other" },
+            onPick = { ref ->
+                pickingModel = false
+                vm.setModel(ref)
+            },
+            onDismiss = { pickingModel = false },
+        )
     }
 
     deleting?.let { n ->

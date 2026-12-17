@@ -37,6 +37,9 @@ import { findFfmpeg } from '../util/ffmpeg';
 import { generateImageFor } from '../images/generate';
 import type { ImageRequest } from '../providers/types';
 
+/** Usage rows a helper call already added to its session's stats (the bus hands every listener the same record). */
+const helperRowsCounted = new WeakSet<object>();
+
 /** ToolHost bound to one running session. Tools call this, never the engine directly. */
 export class EngineToolHost implements ToolHost {
   constructor(
@@ -75,8 +78,23 @@ export class EngineToolHost implements ToolHost {
     return this.engine.askUser(sessionId, questions, signal ?? new AbortController().signal);
   }
 
-  complete(opts: { model?: string; system?: string; prompt: string; maxTokens?: number; signal?: AbortSignal; purpose?: string }) {
-    return completeText(this.engine, { ...opts, sessionId: this.runner.id });
+  async complete(opts: { model?: string; system?: string; prompt: string; maxTokens?: number; signal?: AbortSignal; purpose?: string }) {
+    const id = this.runner.id;
+    const purpose = opts.purpose ?? 'chore';
+    // completeText returns only text: its usage rows reach this session's stats here, so session limits and workflow totals see helper calls.
+    // The main turn's rows ('turn', 'subagent') are added by the runner and never match; a row seen by two helpers at once counts once.
+    const off = this.engine.bus.on((e) => {
+      if (e.type !== 'usage.recorded' || e.record.sessionId !== id || helperRowsCounted.has(e.record)) return;
+      if (e.record.purpose !== purpose && !e.record.purpose?.startsWith(`${purpose} (`)) return;
+      helperRowsCounted.add(e.record);
+      const r = e.record;
+      this.engine.addStats(id, { inputTokens: r.inputTokens, outputTokens: r.outputTokens, cacheReadTokens: r.cacheReadTokens, cacheWriteTokens: r.cacheWriteTokens, costUsd: r.costUsd, ...(r.apiValueUsd !== undefined ? { apiValueUsd: r.apiValueUsd } : {}) });
+    });
+    try {
+      return await completeText(this.engine, { ...opts, sessionId: id });
+    } finally {
+      off();
+    }
   }
 
   /** The session's account's memory: a tool never reads or writes another account's (docs/design/ACCOUNTS.md). */

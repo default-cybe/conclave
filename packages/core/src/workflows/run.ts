@@ -97,6 +97,20 @@ function firstLine(s: string, n = 80): string {
   return oneLine(s.split('\n').find((l) => l.trim()) ?? s, n);
 }
 
+/** What an input budget counts for one call: fresh input plus cache writes (cache reads are left out); a running call's from its child session, a finished one's from its row. */
+export function callInput(engine: Engine, c: CallRow): number {
+  const s = c.state === 'running' && c.childSessionId ? engine.getSession(c.childSessionId) : undefined;
+  return s ? s.stats.inputTokens + (s.stats.cacheWriteTokens ?? 0) : c.inputTokens + (c.cacheWriteTokens ?? 0);
+}
+
+/** An agent() call that started: replays, calls skipped in an earlier attempt and calls stopped while queued never ran. */
+export function liveAgent(c: CallRow): boolean {
+  return c.kind === 'agent' && c.state !== 'cached' && !!c.startedAt;
+}
+
+/** The run's budget is used up: agent() throws it to the script, and the run ends as 'budget'. */
+class BudgetReached extends Error {}
+
 export class LiveRun {
   readonly controller = new AbortController();
   readonly calls = new Map<number, CallRow>();
@@ -306,6 +320,7 @@ export class LiveRun {
           c.inputTokens = s.stats.inputTokens;
           c.outputTokens = s.stats.outputTokens;
           c.costUsd = s.stats.costUsd;
+          c.cacheWriteTokens = s.stats.cacheWriteTokens ?? 0;
         }
       }
       input += c.inputTokens;
@@ -336,13 +351,38 @@ export class LiveRun {
     return out;
   }
 
-  /** True when the run's token or cost budget is used up. */
-  overBudget(): boolean {
+  /** Fresh input and cache-write tokens this run spent, counted like spentTokens. */
+  spentInput(): number {
+    let out = this.row.budget?.priorInputTokens ?? 0;
+    for (const c of this.calls.values()) if (c.state !== 'cached') out += callInput(this.engine, c);
+    return out;
+  }
+
+  /** Live agent() calls this attempt let through (replays and owner skips from an earlier attempt are not). */
+  private liveCalls = 0;
+
+  /** agent() calls this run made, earlier attempts included. */
+  spentCalls(): number {
+    return (this.row.budget?.priorCalls ?? 0) + this.liveCalls;
+  }
+
+  /** True when the run's token, input, call or cost budget is used up. A queued call checks again at dispatch, without the call cap it already took a place in. */
+  overBudget(withCalls = true): boolean {
     const b = this.row.budget;
     if (!b) return false;
     if (b.tokens && this.spentTokens() >= b.tokens) return true;
+    if (b.inputTokens && this.spentInput() >= b.inputTokens) return true;
+    if (withCalls && b.calls && this.spentCalls() >= b.calls) return true;
     if (b.costUsd && this.spentCost() >= b.costUsd) return true;
     return false;
+  }
+
+  private budgetReached(): BudgetReached {
+    this.budgetHit = true;
+    const b = this.row.budget;
+    return new BudgetReached(
+      `Workflow budget reached: ${this.spentTokens()} output tokens spent of ${b?.tokens ?? 'no token limit'}${b?.inputTokens ? `, ${this.spentInput()} input tokens of ${b.inputTokens}` : ''}${b?.calls ? `, ${this.spentCalls()} agent calls of ${b.calls}` : ''}${b?.costUsd ? `, $${this.spentCost().toFixed(2)} of $${b.costUsd}` : ''}`,
+    );
   }
 
   log(text: string): void {
@@ -538,10 +578,6 @@ export class LiveRun {
       spec.conclave.cwd = pathFor(abs).normalize(abs);
     }
     if (this.row.scoped && spec.conclave) await this.scopeOf(spec.conclave);
-    if (this.overBudget()) {
-      this.budgetHit = true;
-      throw new Error(`Workflow budget reached: ${this.spentTokens()} output tokens spent of ${this.row.budget?.tokens ?? 'no token limit'}${this.row.budget?.costUsd ? `, $${this.spentCost().toFixed(2)} of $${this.row.budget.costUsd}` : ''}`);
-    }
     this.agentCount++;
     const key = callKey(keyParts(spec));
     const c = this.newCall('agent', key, {
@@ -585,6 +621,13 @@ export class LiveRun {
       });
       return this.withMeta(spec, c.seq, hit.result);
     }
+    // replays above cost nothing and are never stopped; only a call that runs takes from the budget
+    if (this.overBudget()) {
+      const err = this.budgetReached();
+      this.saveCall({ ...this.calls.get(c.seq)!, state: 'failed', error: err.message, finishedAt: Date.now() });
+      throw err;
+    }
+    this.liveCalls++;
     if (spec.isolation) this.worktreeLive = true;
     return this.withMeta(spec, c.seq, await this.runLive(c, spec));
   }
@@ -739,6 +782,8 @@ export class LiveRun {
         releases.push(await ps.acquire(callController.signal));
       }
       await this.gate(callController.signal);
+      // calls that waited for a slot: the ones before them may have used the budget up
+      if (this.overBudget(false)) throw this.budgetReached();
 
       let device = spec.conclave?.device ?? this.row.device;
       let cwd = spec.conclave?.cwd ?? this.row.cwd;
@@ -816,6 +861,7 @@ export class LiveRun {
           cur.inputTokens = child.stats.inputTokens;
           cur.outputTokens = child.stats.outputTokens;
           cur.costUsd = child.stats.costUsd;
+          cur.cacheWriteTokens = child.stats.cacheWriteTokens ?? 0;
           cur.model = child.model;
         }
         if (this.skipped.has(c.seq)) {
@@ -910,6 +956,7 @@ export class LiveRun {
       }
       if (cur.state !== 'failed') this.saveCall({ ...cur, state: 'failed', error: shortError(err), finishedAt: Date.now() });
       if (this.controller.signal.aborted) throw new Error('the run was stopped');
+      if (err instanceof BudgetReached) throw err;
       // a worktree that could not be made, or a cap wait that failed: the call is null, the script goes on
       this.log(`${cur.label}: ${shortError(err)}`);
       return null;
