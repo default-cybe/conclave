@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- A chat's token count in the composer's context popover, the session panel and the agents list now includes cache writes, as Usage does, and the popover shows cache reads and writes; the hub's usage by chat and per person now also carry cache reads, cache writes and calls, and a person's usage loads faster.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

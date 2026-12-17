@@ -12,7 +12,7 @@ import { api } from '@/lib/api';
 import { attempt, upsertSession, useHub } from '@/store/store';
 import { useIsMobile } from '@/lib/hooks';
 import { compact, hhmm, plural, relTime, shortPath, usd } from '@/lib/format';
-import { worth, worthLine } from '@/features/usage/value';
+import { tokensIn, worth, worthLine } from '@/features/usage/value';
 import { harnessId, modelName } from '@/lib/models';
 import { cn } from '@/lib/text';
 import { deviceName, projectGroupOf } from '@/lib/grouping';
@@ -392,7 +392,7 @@ function CostSheet({ session }: { session: Session }) {
     <div className="space-y-6">
       <StatGroup>
         <Stat value={costWord} label="Cost" delta={worthLine(st)} />
-        <Stat value={compact(st.inputTokens + st.cacheReadTokens)} label="Tokens in" />
+        <Stat value={compact(tokensIn(st))} label="Tokens in" />
         <Stat value={compact(st.outputTokens)} label="Tokens out" />
         <Stat value={`${cachePct}%`} label="From cache" />
       </StatGroup>

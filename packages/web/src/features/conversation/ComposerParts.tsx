@@ -29,7 +29,7 @@ import { asPng, pictureType } from '@/lib/pasteFiles';
 import { toast, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { bytes, compact, usd } from '@/lib/format';
-import { worthLine } from '@/features/usage/value';
+import { tokensIn, worthLine } from '@/features/usage/value';
 import { useIsMobile } from '@/lib/hooks';
 import { modelName } from '@/lib/models';
 import { effortLabel, effortMenu, shownEffort, useModelEffort, type EffortSetting, type ModelEffort as EffortLevels } from '@/lib/effort';
@@ -260,11 +260,11 @@ function useContextUse(session: Session | undefined, model: string | undefined) 
   return useMemo(() => {
     const info = groups.flatMap((g) => g.models).find((m) => m.ref === (session?.model ?? model));
     const last = [...(messages ?? [])].reverse().find((m) => m.usage)?.usage;
-    const used = last ? last.inputTokens + (last.cacheReadTokens ?? 0) + (last.cacheWriteTokens ?? 0) : 0;
+    const used = last ? tokensIn(last) : 0;
     const window = info?.contextWindow ?? 0;
     const st = session?.stats;
     const word = st ? costWord(st, session?.model, info) : usd(0);
-    return { used, window, share: window ? Math.min(1, used / window) : 0, tokensIn: st ? st.inputTokens + st.cacheReadTokens : 0, tokensOut: st?.outputTokens ?? 0, word, cost: `${word}${worthLine(st) ? `, ${worthLine(st)}` : ''}` };
+    return { used, window, share: window ? Math.min(1, used / window) : 0, tokensIn: st ? tokensIn(st) : 0, tokensOut: st?.outputTokens ?? 0, cacheRead: st?.cacheReadTokens ?? 0, cacheWrite: st?.cacheWriteTokens ?? 0, word, cost: `${word}${worthLine(st) ? `, ${worthLine(st)}` : ''}` };
   }, [messages, groups, session, model]);
 }
 
@@ -301,6 +301,7 @@ function ContextDetails({ anchor, open, onClose, session, model }: { anchor: Ref
         {session && (
           <>
             <Row k="Tokens">{`${compact(u.tokensIn)} in, ${compact(u.tokensOut)} out`}</Row>
+            {(u.cacheRead > 0 || u.cacheWrite > 0) && <Row k="Cache">{`${compact(u.cacheRead)} read, ${compact(u.cacheWrite)} written`}</Row>}
             <Row k="Cost">{u.cost}</Row>
             <Row k="State">{stateWord(session.status, session.resumeAt).word}</Row>
           </>

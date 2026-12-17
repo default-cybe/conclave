@@ -68,7 +68,8 @@ const BY_CHAT_SQL = `
 WITH RECURSIVE
   g AS (
     SELECT session_id AS sid, model, COALESCE(account, '') AS acc,
-      SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
+      SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cache_read_tokens) AS tcr, SUM(cache_write_tokens) AS tcw, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
+    -- kept: the "$acct IS NULL OR" filter stops the planner from using usage_person_ts
     FROM usage INDEXED BY usage_ts
     WHERE ts >= $from AND ts < $to AND ($acct IS NULL OR account_id = $acct)
       AND ($models IS NULL OR model IN (SELECT value FROM json_each($models)))
@@ -93,6 +94,8 @@ interface ByChatRow {
   acc: string;
   tin: number;
   tout: number;
+  tcr: number;
+  tcw: number;
   cost: number;
   calls: number;
   last: number;
@@ -104,13 +107,15 @@ interface ByChatRow {
 }
 
 /** A usage row being summed, with its models as a map until it is sent. */
-type Sum = Omit<ChatUsageRowDto, 'models'> & { models: Map<string, number> };
+type Sum = Omit<ChatUsageRowDto, 'models'> & { cacheReadTokens: number; cacheWriteTokens: number; models: Map<string, number> };
 
-const newSum = (title: string, id?: string): Sum => ({ ...(id ? { id } : {}), title, inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0, lastTs: 0, models: new Map() });
+const newSum = (title: string, id?: string): Sum => ({ ...(id ? { id } : {}), title, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, calls: 0, lastTs: 0, models: new Map() });
 
 function addTo(s: Sum, r: ByChatRow): void {
   s.inputTokens += r.tin;
   s.outputTokens += r.tout;
+  s.cacheReadTokens += r.tcr;
+  s.cacheWriteTokens += r.tcw;
   s.costUsd += r.cost;
   s.calls += r.calls;
   s.lastTs = Math.max(s.lastTs, r.last);

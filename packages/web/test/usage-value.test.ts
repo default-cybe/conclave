@@ -5,7 +5,16 @@
  * saved.
  */
 import { describe, expect, test } from 'bun:test';
-import { billedWords, planServed, saved, savedDetail, savedSentence, worth, worthLine } from '../src/features/usage/value';
+import { billedWords, planServed, saved, savedDetail, savedSentence, tokensIn, worth, worthLine } from '../src/features/usage/value';
+
+describe('tokens in', () => {
+  test('counts fresh input, cache reads and cache writes, as Usage does', () => {
+    expect(tokensIn({ inputTokens: 10, cacheReadTokens: 4000, cacheWriteTokens: 300 })).toBe(4310);
+    // a session from before cache writes were kept reads them as 0
+    expect(tokensIn({ inputTokens: 10, cacheReadTokens: 4000 })).toBe(4010);
+    expect(tokensIn({ inputTokens: 7 })).toBe(7);
+  });
+});
 
 describe('API value words', () => {
   test('a plan row: billed $0, worth its API price', () => {

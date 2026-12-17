@@ -9,6 +9,7 @@ import { openDb } from '../../src/storage/db';
 import { Repos } from '../../src/storage/repos';
 import { EventBus } from '../../src/util/bus';
 import { UsageService } from '../../src/usage/service';
+import { usageSummary } from '../../src/people/access';
 import type { Session } from '../../src/types';
 
 function session(id: string, extra: Partial<Session> = {}): Session {
@@ -110,5 +111,29 @@ describe('UsageService.byChat', () => {
     expect(inc).toMatchObject({ title: 'Incognito', inputTokens: 70, children: [] });
     expect(inc.id).toBeUndefined();
     expect(JSON.stringify(inc)).not.toContain('secret');
+  });
+
+  test('cache reads and writes are summed per chat and per session, beside input and output', () => {
+    const { svc } = setup();
+    svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 10, outputTokens: 5, cacheReadTokens: 4000, cacheWriteTokens: 300, ts: 1100, sessionId: 'sub1', accountId: 'owner' } as any);
+    svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1, cacheReadTokens: 50, cacheWriteTokens: 7, ts: 1200, sessionId: 'chat1', accountId: 'owner' } as any);
+    const c = svc.byChat({ from: 0, to: 2000, accountId: 'owner' }).chats.find((x) => x.id === 'chat1')!;
+    expect(c).toMatchObject({ cacheReadTokens: 4050, cacheWriteTokens: 307, inputTokens: 611, outputTokens: 6, calls: 5 });
+    expect(c.children.find((k) => k.id === 'sub1')).toMatchObject({ cacheReadTokens: 4000, cacheWriteTokens: 300 });
+    expect(c.children.find((k) => k.id === 'deep1')).toMatchObject({ cacheReadTokens: 0, cacheWriteTokens: 0 });
+  });
+});
+
+describe('usageSummary (People)', () => {
+  test('one person’s week and month carry cache reads, writes and calls beside tokens (in + out)', () => {
+    const { repos, svc } = setup();
+    const now = Date.now();
+    svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 10, outputTokens: 5, cacheReadTokens: 4000, cacheWriteTokens: 300, costUsd: 0.25, ts: now - 1000, accountId: 'acc_m' } as any);
+    svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1, cacheReadTokens: 50, cacheWriteTokens: 7, ts: now - 500, accountId: 'acc_m' } as any);
+    // someone else's call is not theirs
+    svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 99, outputTokens: 0, cacheReadTokens: 99, cacheWriteTokens: 99, ts: now - 500, accountId: 'owner' } as any);
+    const u = usageSummary(repos.db, 'acc_m', now);
+    expect(u.week).toMatchObject({ tokens: 17, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2, costUsd: 0.25 });
+    expect(u.month).toMatchObject({ tokens: 17, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2 });
   });
 });

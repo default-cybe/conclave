@@ -62,11 +62,13 @@ export function weekStart(now = Date.now()): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime();
 }
 
-/** An account's tokens (in + out) and cost this week and this month, whoever's key paid. */
+/** An account's tokens (in + out), cache reads and writes, calls and cost this week and this month, whoever's key paid. */
 export function usageSummary(db: Db, accountId: string, now = Date.now()): AccountUsage {
   const sum = (from: number) => {
-    const r = db.query('SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS t, COALESCE(SUM(cost_usd), 0) AS c FROM usage WHERE account_id = ? AND ts >= ? AND ts <= ?').get(accountId, from, now) as { t: number; c: number };
-    return { from, tokens: r.t, costUsd: Math.round(r.c * 10_000) / 10_000 };
+    const r = db
+      .query('SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS t, COALESCE(SUM(cache_read_tokens), 0) AS cr, COALESCE(SUM(cache_write_tokens), 0) AS cw, COUNT(*) AS n, COALESCE(SUM(cost_usd), 0) AS c FROM usage WHERE account_id = ? AND ts >= ? AND ts <= ?')
+      .get(accountId, from, now) as { t: number; cr: number; cw: number; n: number; c: number };
+    return { from, tokens: r.t, costUsd: Math.round(r.c * 10_000) / 10_000, cacheReadTokens: r.cr, cacheWriteTokens: r.cw, calls: r.n };
   };
   return { week: sum(weekStart(now)), month: sum(monthWindow(now).from) };
 }

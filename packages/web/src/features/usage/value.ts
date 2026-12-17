@@ -14,6 +14,11 @@ export interface Valued {
   estimatedUsd?: number;
 }
 
+/** Tokens in: fresh input plus cache reads and cache writes (older sessions and hubs leave the cache fields out). */
+export function tokensIn(b: { inputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }): number {
+  return b.inputTokens + (b.cacheReadTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+}
+
 /** What the tokens are worth at API prices: never less than what was billed. */
 export function worth(b: Valued): number {
   return Math.max(b.costUsd, b.apiValueUsd ?? b.costUsd);
