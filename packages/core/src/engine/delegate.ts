@@ -98,10 +98,10 @@ function projectFolders(engine: Engine, d: Device): string[] {
 }
 
 /**
- * The devices a session can hand work to, for the end of Delegate's
- * description: each online one by name with its known project folders, then
- * the ones that are offline. The runner reads it once per turn, so a device
- * that connects mid-turn does not change the tools the cache holds.
+ * The devices a session can hand work to, for the end of the system prompt
+ * (session/prompt.ts): each online one by name with its known project folders,
+ * then the ones that are offline. Read again once per user turn; Delegate's
+ * own description never changes, so the cached tools hold when a device comes or goes.
  */
 export function delegateCatalog(engine: Engine, session: Session): string {
   const devices = delegateDevices(engine, engine.accountOf(session));

@@ -50,11 +50,18 @@ export function useNextPrefs(): NextPrefs & { set: (p: Partial<NextPrefs>) => Pr
   return { ...useUi((s) => s.next), set: setNext };
 }
 
+/** The hub's answer last applied: undefined without the grant, null with the grant but no prefs. */
+let seen: NextPrefs | null | undefined | 'none' = 'none';
+
 /** /api/me came back: keep the grant and the hub's prefs, or drop both. */
 export function hydrateNext(me: { next?: true; preferences?: { next?: NextPrefs } } | undefined): void {
   if (!me) return;
-  if (me.next !== true) return dropNextGrant();
-  const prefs = { ...NEXT_DEFAULTS, ...me.preferences?.next, ...pending };
+  const hub = me.next === true ? (me.preferences?.next ?? null) : undefined;
+  // a local copy of me (a pin, split view, modes) keeps the boot's preferences.next: never put that stale look back
+  if (hub === seen) return;
+  seen = hub;
+  if (hub === undefined) return dropNextGrant();
+  const prefs = { ...NEXT_DEFAULTS, ...hub, ...pending };
   try {
     localStorage.setItem(NEXT_KEY, JSON.stringify({ grant: grantOf(loadConnection()), ...prefs }));
   } catch {

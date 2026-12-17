@@ -265,7 +265,8 @@ test('deep-research frames, searches, checks each claim twice, and writes from v
   ]);
   answers.push(['Check one claim against its source', (body) => (firstUserText(body).includes('2 GB') ? so({ verdict: 'not supported', reason: 'the page says 20 MB' })(body) : so({ verdict: 'supported', quote: 'match', reason: 'the page says so' })(body))]);
   answers.push(['Write the research report', () => [{ text: 'Use Caddy. It idles at about 20 MB [1].' }]]);
-  answers.push(['list what is missing', so({ missingAngles: [], singleSource: [] })]);
+  let criticTools: string[] | undefined;
+  answers.push(['list what is missing', (body) => ((criticTools ??= (body.tools ?? []).map((x) => x.name)), so({ missingAngles: [], singleSource: [] })(body))]);
   try {
     const svc = svcOf(t.engine);
     const s = await t.engine.createSession({ cwd: t.cwd });
@@ -284,6 +285,8 @@ test('deep-research frames, searches, checks each claim twice, and writes from v
     const checkPrompts = t.requests.filter((x) => x.includes('Check one claim against its source'));
     expect(checkPrompts.length).toBeGreaterThan(0);
     expect(checkPrompts.some((x) => x.includes('Use Caddy.'))).toBe(false);
+    // the critic reads the report it is given: scoped to no tools, so only StructuredOutput
+    expect(criticTools).toEqual(['StructuredOutput']);
   } finally {
     answers.length = 0;
   }

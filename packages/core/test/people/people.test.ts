@@ -61,6 +61,7 @@ describe('the migration', () => {
       db.exec('DROP TABLE chat_participants');
       db.exec('DROP TABLE IF EXISTS account_avatars');
       db.query("INSERT INTO memories (id, scope, kind, content, created_at, updated_at) VALUES ('mem_old', 'global', 'fact', 'old fact', 1, 1)").run();
+      db.exec('DROP INDEX IF EXISTS usage_person_ts');
       for (const t of ACCOUNT_TABLES) {
         if (!tables(db).includes(t) || !columns(db, t).includes('account_id')) continue;
         db.exec(`DROP INDEX IF EXISTS ${t}_account`);
@@ -201,6 +202,43 @@ describe('the migration', () => {
       expect(new PeopleStore(openDb(file)).owner().settings.modes).toBeUndefined();
       // a new file is a new hub
       expect(new PeopleStore(openDb(join(dir, 'new.db'))).owner().settings.modes).toEqual({ security: false, canvas: false, meetings: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('usage gets its (account_id, ts) index on a new hub and an upgraded one, and one person’s totals use it', () => {
+    // prepared and finalized, so no cached statement holds usage when the test drops its index
+    const rows = <T,>(db: ReturnType<typeof openDb>, sql: string, ...args: Array<string | number>) => {
+      const st = db.prepare(sql);
+      try {
+        return st.all(...args) as T[];
+      } finally {
+        st.finalize();
+      }
+    };
+    const indexCols = (db: ReturnType<typeof openDb>, name: string) => rows<{ name: string }>(db, `PRAGMA index_info(${name})`).map((c) => c.name);
+    const check = (db: ReturnType<typeof openDb>) => {
+      const names = rows<{ name: string }>(db, 'PRAGMA index_list(usage)').map((i) => i.name);
+      expect(names).toContain('usage_person_ts');
+      expect(indexCols(db, 'usage_person_ts')).toEqual(['account_id', 'ts']);
+      // the plan account's index from migration 7 stays as it was
+      expect(indexCols(db, 'usage_account')).toEqual(['account', 'ts']);
+      const plan = rows<{ detail: string }>(db, 'EXPLAIN QUERY PLAN SELECT COALESCE(SUM(cost_usd), 0) FROM usage WHERE account_id = ? AND ts >= ? AND ts <= ?', 'owner', 0, 1).map((r) => r.detail).join(' ');
+      expect(plan).toContain('usage_person_ts');
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-people-usage-index-'));
+    try {
+      const file = join(dir, 'conclave.db');
+      let db = openDb(file);
+      check(db);
+      // a hub from before accounts: usage has no account_id and so no index on it
+      db.exec('DROP INDEX usage_person_ts');
+      db.exec('ALTER TABLE usage DROP COLUMN account_id');
+      db.close();
+      db = openDb(file);
+      check(db);
+      db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

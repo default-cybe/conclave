@@ -23,7 +23,6 @@ import { ProviderError } from '../providers/types';
 import type { Engine } from '../engine/engine';
 import { activeMessages, activeStored, buildProviderMessages, lastAssistantText, reminder, isReminder } from './transcript';
 import { buildSystemPrompt, subagentCatalog, TOOL_NOTE_TOOLS, type PromptParts } from './prompt';
-import { delegateCatalog } from '../engine/delegate';
 import { flattenLastToolTurn, isTranscriptShapeError } from './pairing';
 import { dropThinking, streamCompletion, takeCallTimings, type Served } from './stream';
 import { isTextOnlyImageError, transcribeImages } from './image-text';
@@ -39,7 +38,7 @@ import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
 import { applyClearing } from './context-edit';
 import { afterWokenTurn, handleLimit, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
-import { recordAutoSwitch } from './limit-tree';
+import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
@@ -60,6 +59,7 @@ import { loadPathRules, loadScopedInstructions, type InstructionFile, type PathR
 import { pendingSwitch, switchNote } from '../modes/switch-marker';
 import { designTurnBlocks } from './design-brief';
 import { movedToMain } from './delegated';
+import { EngineError } from '../engine/errors';
 import type { Machine } from '../machine/types';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -234,6 +234,8 @@ interface Queued {
   resume?: boolean;
   /** Resume only a failed native inference, without submitting a user turn again. */
   inference?: boolean;
+  /** The model an automatic retry moved away from: the destination is checked against the task's fallback policy at send. */
+  autoSwitchFrom?: string;
   /** Started to show pending notes to an idle session. */
   forNotes?: boolean;
   /** Sent by a person while the session was busy: apps show it until it joins the transcript (session.queue). */
@@ -302,7 +304,7 @@ interface PromptSnapshot {
 
 /** The parts of a prompt read again once per user turn; the same text keeps the snapshot. */
 function partsSignature(p: PromptParts): string {
-  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '']);
+  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '', p.delegateDevices ?? '']);
 }
 
 /** Every memory the snapshot shows is still there with the same text (new ones wait for the next rebuild). */
@@ -346,6 +348,8 @@ export class SessionRunner {
   readState = new Map<string, number>();
   sessionAllow: string[] = [];
   todos: Todo[] = [];
+  /** The todo list as the last periodic reminder showed it in full; an unchanged list gets a one-line cue. */
+  private todosShown?: string;
   shellCwd?: string;
   depth = 0;
   /** The input whose turn runs now. */
@@ -422,19 +426,29 @@ export class SessionRunner {
    */
   async enqueue(input: SendInput, opts: { auto?: boolean; resume?: boolean; turn?: TurnHooks } = {}): Promise<SendResult> {
     // a paused session queues what is sent, as a busy one does; it runs after Resume
-    if (this.running || this.isPaused) {
+    // busy, not only running: a subagent's direct run (engine/subagent.ts driveSubagent) owns the transcript too
+    // parked for a usage limit: an automatic input waits for the continuation; an owner's send wakes it, behind what already waits
+    const parked = !this.busy && !this.isPaused && !opts.resume && this.parked && (!!opts.auto || this.nextIndex() >= 0);
+    if (this.busy || this.isPaused || parked) {
       if (this.running && input.whenBusy === 'steer' && !opts.auto && !this.current?.turn) {
-        const pending = this.pendingFor(input, 'steer');
-        this.steering.push({ input, pending });
-        this.emitQueue();
-        return { queued: true, pendingId: pending.id };
+        const steer = { input, pending: this.pendingFor(input, 'steer') };
+        this.steering.push(steer);
+        this.acceptQueued(() => (this.steering = this.steering.filter((s) => s !== steer)));
+        return { queued: true, pendingId: steer.pending.id };
       }
       const pending = opts.auto ? undefined : this.pendingFor(input, 'queue');
-      this.queue.push({ input, auto: opts.auto, resume: opts.resume, pending, turn: opts.turn });
-      if (pending) this.emitQueue();
+      const item: Queued = { input, auto: opts.auto, resume: opts.resume, pending, turn: opts.turn };
+      // the continuation of a parked turn goes before what was sent meanwhile
+      if (opts.resume) this.queue.unshift(item);
+      else this.queue.push(item);
+      if (pending) this.acceptQueued(() => (this.queue = this.queue.filter((q) => q !== item)));
+      if (parked && !opts.auto) void this.drain();
       return { queued: true, ...(pending ? { pendingId: pending.id } : {}) };
     }
-    this.queue.push({ input, auto: opts.auto, resume: opts.resume, turn: opts.turn });
+    const item: Queued = { input, auto: opts.auto, resume: opts.resume, turn: opts.turn };
+    // a parked session keeps what was sent while it waited (drain): its continuation runs first
+    if (opts.resume) this.queue.unshift(item);
+    else this.queue.push(item);
     void this.drain();
     return { queued: false };
   }
@@ -479,13 +493,22 @@ export class SessionRunner {
   unqueue(pendingId: string): UnqueueResult {
     if (this.starting?.pending?.id === pendingId) return 'started';
     const q = this.queue.findIndex((x) => x.pending?.id === pendingId);
-    if (q >= 0) this.queue.splice(q, 1);
-    else {
+    let undo: () => void;
+    if (q >= 0) {
+      const [x] = this.queue.splice(q, 1);
+      undo = () => this.queue.splice(q, 0, x);
+    } else {
       const s = this.steering.findIndex((x) => x.pending.id === pendingId);
       if (s < 0) return 'missing';
-      this.steering.splice(s, 1);
+      const [x] = this.steering.splice(s, 1);
+      undo = () => this.steering.splice(s, 0, x);
     }
-    this.emitQueue();
+    // removed only once the stored queue says so: a restart must not run it after all
+    if (!this.storeQueue()) {
+      undo();
+      throw new EngineError(503, 'Conclave could not store this change. The message still waits; remove it again.');
+    }
+    this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
     return 'removed';
   }
 
@@ -534,7 +557,9 @@ export class SessionRunner {
 
   /** Messages kept from before a hub restart (engine.restoreQueues): they wait again, in their order, and run unless held. */
   restore(items: StoredQueued[]): void {
-    this.queue.push(...items.map((x): Queued => ({ input: { ...x.input, whenBusy: 'queue' }, pending: { ...x.pending, whenBusy: 'queue' } })));
+    // one stored before the insert and dequeue were one transaction may already be in the transcript: it does not run twice
+    const done = new Set(this.engine.repos.messages.list(this.id).flatMap((m) => (m.meta?.pendingIds as string[] | undefined) ?? []));
+    this.queue.push(...items.filter((x) => !done.has(x.pending.id)).map((x): Queued => ({ input: { ...x.input, whenBusy: 'queue' }, pending: { ...x.pending, whenBusy: 'queue' } })));
     this.emitQueue();
     const s = this.engine.repos.sessions.get(this.id);
     // a parked session runs them when it resumes
@@ -546,16 +571,27 @@ export class SessionRunner {
     this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
   }
 
-  /** What waits is stored each time it changes, and a message leaves only once it is in the transcript. */
-  private storeQueue(): void {
+  /** A waiting message is acknowledged only once it is stored: a failed write takes it off again and the send fails. */
+  private acceptQueued(undo: () => void): void {
+    if (!this.storeQueue()) {
+      undo();
+      throw new EngineError(503, 'Conclave could not store this message to send after the running turn. Nothing was queued; send it again.');
+    }
+    this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
+  }
+
+  /** What waits is stored each time it changes, and a message leaves only once it is in the transcript. False when the write failed. */
+  private storeQueue(): boolean {
     const items: StoredQueued[] = [];
     for (const q of [...(this.starting ? [this.starting] : []), ...this.steering, ...this.queue]) if (q.pending) items.push({ input: q.input, pending: q.pending });
     try {
       // shortcut: attachments are stored inline (base64) with the message; move them to files if queues with big files show up
       if (items.length) this.engine.repos.kv.set(QUEUE_KEY + this.id, items);
       else this.engine.repos.kv.delete(QUEUE_KEY + this.id);
+      return true;
     } catch (err) {
       log.warn(`could not store the queue of ${this.id}`, err);
+      return false;
     }
   }
 
@@ -565,7 +601,8 @@ export class SessionRunner {
    * for its own turn, and so does everything after it.
    */
   private queuedToSteering(): void {
-    if (this.current?.turn) return;
+    // a subagent's direct run (own, not running) takes none: its caller waits for the answer to its own prompt
+    if (this.current?.turn || !this.running) return;
     const take: Steer[] = [];
     for (const q of this.queue) {
       if (!q.pending) continue;
@@ -576,6 +613,35 @@ export class SessionRunner {
     const moved = new Set(take.map((s) => s.pending.id));
     this.queue = this.queue.filter((q) => !q.pending || !moved.has(q.pending.id));
     this.steering.push(...take);
+  }
+
+  /** A waiting message joins the transcript and leaves the stored queue in one transaction, so a crash between cannot run it twice. */
+  private addStarted(q: Queued, add: () => Message): Message {
+    return this.commitTaken(
+      (added) => {
+        added.push(add());
+        this.starting = undefined;
+      },
+      // it waits again (drain holds it)
+      () => (this.starting = q),
+    )[0];
+  }
+
+  /** Messages leave what waits and join the transcript in one transaction; rolled back, undo puts them back and apps drop the bubbles addMessage announced. */
+  private commitTaken(take: (added: Message[]) => void, undo: () => void): Message[] {
+    const added: Message[] = [];
+    try {
+      this.engine.repos.db.transaction(() => {
+        take(added);
+        if (!this.storeQueue()) throw new Error('could not take the message off the stored queue');
+      })();
+    } catch (err) {
+      undo();
+      for (const m of added) this.engine.bus.emit({ type: 'message.deleted', sessionId: this.id, messageId: m.id });
+      throw err;
+    }
+    this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
+    return added;
   }
 
   /** The first input that may run: a message Stop held waits for the owner. */
@@ -673,9 +739,49 @@ export class SessionRunner {
     return true;
   }
 
-  /** True while a turn or an agent loop runs for this session. */
+  /** True while a turn, an agent loop or a subagent's direct run (own) goes on for this session. */
   get busy(): boolean {
-    return this.running || this.activeLoops.size > 0;
+    return this.running || this.activeLoops.size > 0 || this.owned > 0;
+  }
+
+  /** Direct runs in progress (own). */
+  private owned = 0;
+
+  /**
+   * Run fn as this session's one writer: a subagent's direct run, from its
+   * first message to its last loop round. What is sent meanwhile waits and
+   * runs after it, never as a second loop on the same transcript.
+   */
+  async own<T>(fn: () => Promise<T>): Promise<T> {
+    // a queued turn or another direct run has the transcript: this one starts when it ends
+    while (this.busy) await new Promise<void>((r) => this.ownWaiters.push(r));
+    this.owned++;
+    try {
+      return await fn();
+    } finally {
+      this.owned--;
+      this.wakeOwners();
+      if (!this.busy) void this.drain();
+    }
+  }
+
+  /** Direct runs waiting for the transcript (own). */
+  private ownWaiters: Array<() => void> = [];
+
+  private wakeOwners(): void {
+    for (const w of this.ownWaiters.splice(0)) w();
+  }
+
+  /**
+   * Stop one turn that is someone else's work (a routine at its cap): queued,
+   * it leaves the queue; running, it is cut. Other turns and what waits go on.
+   */
+  abortTurn(turn: TurnHooks): void {
+    const i = this.queue.findIndex((q) => q.turn === turn);
+    if (i >= 0) {
+      this.queue.splice(i, 1);
+      turn.end?.();
+    } else if (this.current?.turn === turn) this.controller?.abort();
   }
 
   /**
@@ -724,6 +830,8 @@ export class SessionRunner {
     this.meter = undefined;
     // a Read the compaction dropped no longer counts: the model no longer sees that text
     this.marks = undefined;
+    // the last full todo list may be gone with the old messages
+    this.todosShown = undefined;
     // the results that carried scoped instructions are gone from context, so they are shown again on the next touch
     this.scopedShown = new Set();
     if (this.engine.repos.sessions.get(this.id)?.meta?.scopedInstructions) this.engine.patchMeta(this.id, { scopedInstructions: undefined });
@@ -767,12 +875,17 @@ export class SessionRunner {
   }
 
   waitIdle(): Promise<void> {
-    if (!this.running && this.nextIndex() < 0) return Promise.resolve();
+    if (!this.running && (this.nextIndex() < 0 || this.parked)) return Promise.resolve();
     return new Promise((r) => this.idleWaiters.push(r));
   }
 
+  /** Parked for a usage limit: what waits runs after the resume job's continuation (session/limits.ts resumeAfterReset). */
+  private get parked(): boolean {
+    return this.engine.repos.sessions.get(this.id)?.status === 'waiting_reset';
+  }
+
   private async drain(): Promise<void> {
-    if (this.running) return;
+    if (this.busy) return;
     this.running = true;
     try {
       for (let i = this.nextIndex(); i >= 0; i = this.nextIndex()) {
@@ -795,7 +908,7 @@ export class SessionRunner {
             this.engine.setStatus(this.id, 'running');
             // a resumed jury or debate turn goes on as the agent loop it was cut in
             const mode = this.session.mode === 'jury' || this.session.mode === 'debate' ? 'agent' : this.session.mode;
-            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true } : undefined);
+            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true, ...(next.autoSwitchFrom ? { autoSwitchFrom: next.autoSwitchFrom } : {}) } : undefined);
             if (this.session.status === 'running') this.engine.setStatus(this.id, 'idle');
             this.engine.afterTurn(this.id, Date.now() - this.turnStartedAt);
           });
@@ -813,11 +926,12 @@ export class SessionRunner {
             const canRetry = err === this.inferenceError && !this.inferenceError?.code && ['agent', 'chat', 'plan'].includes(this.session.mode);
             // one automatic retry on the next fallback model for this turn only; a failed retry gets the button below
             // a model the owner hid or turned off fails on purpose: it says so and never moves on its own
-            const from = canRetry && !next.inference && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
+            // an answer that began was sent again once in the call already: the Retry button, not another model on its own
+            const from = canRetry && !next.inference && !this.inferenceError?.afterOutput && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
             const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], this.engine.agentFor(this.session)) : undefined;
             if (from && to) {
               this.engine.notice(this.id, `${this.engine.displayModel(from)} failed (${oneLine(msg, 160)}). Retrying on ${this.engine.displayModel(to)}.`, 'warning', undefined, { type: 'provider_retry', from, to });
-              retry = { input: { text: '', model: to }, auto: true, inference: true };
+              retry = { input: { text: '', model: to }, auto: true, inference: true, autoSwitchFrom: from };
             } else {
               const unsafe = err === this.inferenceError && !canRetry ? ' Alternate-model retry is unavailable for this session mode because its orchestration cannot safely resume at the failed inference.' : '';
               const notice = this.engine.notice(this.id, `Error: ${msg}${unsafe}`, 'error', undefined, canRetry ? { type: 'provider_error', canRetry: true } : undefined);
@@ -854,6 +968,8 @@ export class SessionRunner {
         }
         // the retry answers the failed turn before any late steering gets its own turn
         if (retry) this.queue.unshift(retry);
+        // the turn parked for a usage limit: nothing else starts until its continuation (an owner's send still wakes it)
+        if (this.parked) break;
       }
     } finally {
       this.running = false;
@@ -863,6 +979,7 @@ export class SessionRunner {
       const waiters = this.idleWaiters;
       this.idleWaiters = [];
       for (const w of waiters) w();
+      this.wakeOwners();
     }
   }
 
@@ -999,14 +1116,13 @@ export class SessionRunner {
     // the design direction for UI work, when it changed, and again after /clear or a compaction (session/design-brief.ts)
     if (!retry) content.push(...designTurnBlocks(engine, this.id, startSource === 'clear' || startSource === 'compact'));
     // a retry on the next model adds nothing: the turn runs again on the same stored messages
+    const add = () => engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: Object.keys(userMeta).length ? userMeta : undefined });
     const userMsg = retry
       ? ([...engine.turnMessages(this.id)].reverse().find((m) => m.role === 'user' && m.kind === 'normal') ?? { seq: 0 })
-      : engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: Object.keys(userMeta).length ? userMeta : undefined });
+      : q.pending && this.starting === q
+        ? this.addStarted(q, add)
+        : add();
     if (held.length && 'id' in userMsg) this.recallHeld = { id: userMsg.id, hits: held };
-    if (q.pending && this.starting === q) {
-      this.starting = undefined;
-      this.emitQueue();
-    }
     // named here from the prompt before the agent works; the title model runs alongside, the turn does not wait (engine.generateTitle)
     if (isFirstTurn && !retry && !session.meta?.seat) void engine.generateTitle(this.id);
 
@@ -1288,9 +1404,15 @@ export class SessionRunner {
         if (signal.aborted) throw new Error('aborted');
         // one removed meanwhile stays out; what came in meanwhile joins the next step
         const still = built.filter((b) => this.steering.includes(b.s));
-        this.steering = this.steering.filter((x) => !steer.includes(x));
-        for (const { s, content, receipts } of still) engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: { whenBusy: 'steer', pendingIds: [s.pending.id], ...(receipts?.length ? { attachments: receipts } : {}) } });
-        this.emitQueue();
+        const before = this.steering;
+        // joined and off the stored queue together, as a queued turn's message (addStarted): a restart cannot steer twice
+        this.commitTaken(
+          (added) => {
+            this.steering = this.steering.filter((x) => !steer.includes(x));
+            for (const { s, content, receipts } of still) added.push(engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: { whenBusy: 'steer', pendingIds: [s.pending.id], ...(receipts?.length ? { attachments: receipts } : {}) } }));
+          },
+          () => (this.steering = before),
+        );
       }
 
       const system = await this.systemFor(session, agent, currentModel, mode, tools.map((t) => t.name));
@@ -1300,7 +1422,7 @@ export class SessionRunner {
       // old tool output is cleared in one batch and the marks are stored, so later requests send the same bytes
       if (cfg.context.clearToolResultsAfterTurns !== 0 && cfg.context.clearBatchTokens !== 0) {
         // the stored messages got shorter, so the last usage overstates them
-        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens }, stored)) {
+        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens, contextWindow: resolved.info.contextWindow }, stored)) {
           this.meter = undefined;
           stored = activeStored(engine.repos.messages, this.id);
         }
@@ -1340,7 +1462,7 @@ export class SessionRunner {
       }
       const mayCompact = compactions < MAX_COMPACTIONS_PER_TURN && compactionHelped;
       if (mayCompact && estimate > info.contextWindow * cfg.context.compactAt) {
-        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto');
+        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined);
         if (did) {
           compactions++;
           estimateBeforeCompaction = estimate;
@@ -1367,6 +1489,7 @@ export class SessionRunner {
             temperature: agent.temperature,
             cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
             cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+            promptCache: cfg.context.promptCaching,
             signal,
             userId: 'conclave',
           },
@@ -1424,7 +1547,7 @@ export class SessionRunner {
             }
           }
           if (err.kind === 'context_length' && mayCompact) {
-            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto')) {
+            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined)) {
               compactions++;
               estimateBeforeCompaction = estimate;
               this.reshowRecall();
@@ -1467,7 +1590,7 @@ export class SessionRunner {
           return end('refusal', false);
         }
         if (err instanceof ProviderError) {
-          if (err.kind === 'rate_limit' || err.kind === 'quota') {
+          if ((err.kind === 'rate_limit' || err.kind === 'quota') && !err.afterOutput) {
             limited.push(currentModel);
             const outcome = await handleLimit(engine, this, currentModel, err, limited, { sticky: !opts.oneTurnModel && !opts.refusal && !walk?.current });
             if (outcome.fallback) {
@@ -1532,13 +1655,32 @@ export class SessionRunner {
         }
         // nothing left: the last refusal stands, with one notice that says so
         if (walk.refused.length > 1) refusalNote = refusalWords.exhausted(from);
-      } else if (!declined) answered();
+      } else if (!declined && result.stopReason !== 'error') answered();
       lastRefusal = declined ? lastRefusal : undefined;
       const refusalMeta = () => ({ type: 'refusal', ...(refusalNote ? { outcome: 'exhausted' } : {}), canTryNext: !refusalNote && canTryNext(served) });
 
       const toolUses = result.content.filter((b): b is ToolUseBlock => b.type === 'tool_use');
       if (result.stopReason === 'max_tokens') lengthStops++;
       else lengthStops = 0;
+
+      // a reply the provider itself ended as an error (Gemini MALFORMED_FUNCTION_CALL) is no answer: its calls never run and the turn fails; its usage is already counted
+      if (result.stopReason === 'error') {
+        // a fallback entry that ended in an error did not answer: its notice says it failed, and "stay" keeps the session's model
+        if (walkPending && stepNotice) {
+          try {
+            engine.updateMessage(stepNotice.id, { meta: { ...stepNotice.meta, outcome: 'failed' } });
+          } catch {
+            /* gone: nothing to mark */
+          }
+          stepNotice = undefined;
+        }
+        if (toolUses.length) {
+          const notRun: ToolResultBlock[] = toolUses.map((u) => ({ type: 'tool_result', toolUseId: u.id, content: 'Not run: your reply ended with an error, so its tool calls were dropped.', isError: true, meta: { notRun: 'error' } }));
+          for (const r of notRun) engine.bus.emit({ type: 'tool.completed', sessionId: this.id, toolUseId: r.toolUseId, result: r });
+          engine.addMessage(this.id, { role: 'user', kind: 'normal', content: notRun });
+        }
+        throw new Error(`The model's reply ended with an error (${result.stopDetail ?? 'no reason given'}).`);
+      }
 
       // calls from a reply cut by the output limit or ended by a refusal never run: their input may be partial
       if (toolUses.length && (result.stopReason === 'max_tokens' || result.stopReason === 'refusal')) {
@@ -1696,7 +1838,9 @@ export class SessionRunner {
 
       const extra: ContentBlock[] = [];
       if (this.todos.length && iter > 0 && iter % 6 === 0 && !toolUses.some((u) => u.name === 'TodoWrite')) {
-        extra.push(reminder(`Current todo list:\n${this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}\nKeep it up to date with TodoWrite.`));
+        const list = this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n');
+        extra.push(reminder(list === this.todosShown ? 'The todo list has not changed since the last reminder. Keep it up to date with TodoWrite.' : `Current todo list:\n${list}\nKeep it up to date with TodoWrite.`));
+        this.todosShown = list;
       }
       // one note on the newest results (never an older row, so the cached prefix holds) once most of the budget is used
       const used = iter + 1;
@@ -1849,20 +1993,12 @@ export class SessionRunner {
     return reminder(`These instructions come from the user and apply to files in this part of the project. Follow them for this file and the files near it.\n\n${body}`).text;
   }
 
-  /** Delegate's device list, read once per turn so the tools the cache holds stay put within it. */
-  private delegateNote?: { loop: number; text: string };
-
   private specsFor(tools: Tool[], session: Session): ToolSpec[] {
     return tools.map((t) => ({
       name: t.name,
-      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.name === 'Delegate' ? t.description + this.delegateDevices(session) : t.description,
+      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.description,
       inputSchema: t.inputSchema,
     }));
-  }
-
-  private delegateDevices(session: Session): string {
-    if (this.delegateNote?.loop !== this.loops) this.delegateNote = { loop: this.loops, text: delegateCatalog(this.engine, session) };
-    return this.delegateNote.text;
   }
 
   /**
@@ -1882,12 +2018,21 @@ export class SessionRunner {
       return;
     }
     if (resolved.acp) return;
-    engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
     const session = this.session;
     const agent = engine.agentFor(session);
     const tools = engine.toolsFor(session, agent, mode, this.depth);
     const toolSpecs = this.specsFor(tools, session);
     const system = await this.systemFor(session, agent, modelRef, mode, tools.map((t) => t.name));
+    // no step gate here (the step cap is why this call runs), but Pause and a hard limit still hold: the stored work stands as the report.
+    // Read after the await above and before the reply placeholder, which would count as a model call
+    if (this.pausing) return;
+    const hit = checkChain(chainFor(engine, this.session));
+    if (hit?.level === 'hard') {
+      engine.audit(this.id, 'limit', `${hit.node.key} ${hit.kind}: ${hit.used} of ${hit.limit}`);
+      engine.notice(this.id, `${limitText(hit)} The work so far is above.`, 'warning');
+      return;
+    }
+    engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
     const cfg = engine.config.get();
     const build = (names: Set<string>) =>
       buildProviderMessages(engine.turnMessages(this.id), {
@@ -1912,6 +2057,7 @@ export class SessionRunner {
           temperature: agent.temperature,
           cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
           cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+          promptCache: cfg.context.promptCaching,
           signal,
           userId: 'conclave',
         },
@@ -1922,7 +2068,8 @@ export class SessionRunner {
       try {
         result = await call(toolSpecs.length > 0);
       } catch (err) {
-        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length) throw err;
+        // only a refused tool choice gets the send without tools, and not once Pause came in meanwhile
+        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length || !/tool/i.test(`${err.message} ${err.body ?? ''}`) || this.pausing) throw err;
         log.info(`final-answer turn: tool choice rejected (${err.message}); retrying without tools`);
         result = await call(false);
       }

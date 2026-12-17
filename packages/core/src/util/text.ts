@@ -1,6 +1,17 @@
+import type { ContentBlock } from '../types';
+
 /** Rough token estimate: ~4 chars per token for English and code. Good enough for budgeting. */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
+}
+
+/** Chars one block counts as in a request estimate; a tool result counts the blocks inside it, an image or document 1,500. */
+export function blockChars(b: ContentBlock): number {
+  if (b.type === 'text') return b.text.length;
+  if (b.type === 'thinking') return b.thinking.length;
+  if (b.type === 'tool_use') return JSON.stringify(b.input).length + b.name.length;
+  if (b.type === 'tool_result') return typeof b.content === 'string' ? b.content.length : b.content.reduce((n, c) => n + blockChars(c), 0);
+  return 1500; // images
 }
 
 export function truncateMiddle(text: string, max: number, note = 'truncated'): { text: string; truncated: boolean } {

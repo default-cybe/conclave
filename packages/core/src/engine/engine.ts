@@ -127,7 +127,7 @@ import { toolSearchFor } from '../tools/tool-search';
 import { TASK_TOOLS } from '../tools/background-tasks';
 import { shellRegistry, type ShellInfo } from '../tools/shells';
 import { BackgroundTasks } from './background';
-import { delegateRefusal, moveToMainList } from './delegate';
+import { delegateCatalog, delegateRefusal, moveToMainList } from './delegate';
 import { delegateMark, isDelegated, movedToMain } from '../session/delegated';
 import { continuedPatch, inImported } from '../session/imported';
 import { FILE_WRITE_TOOLS } from './subagent';
@@ -163,7 +163,7 @@ import { copyFile as fsCopyFile, mkdir as fsMkdir, open as fsOpen, readFile as f
 import { assertNotHubPrivate } from '../machine/private';
 import { MAX_READ_BYTES } from '../machine/protocol';
 import { budgetFor } from '../attachments/budget';
-import { checkShareable, expandHome, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
+import { checkShareable, expandHome, isWindowsPath, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
 import { SqliteMemory } from '../memory/store';
 import { MemoryConnections, MemoryConnectionService } from '../memory/connections';
 import { ATTACHMENT_LOST, prepareAttachments, type ZipHost } from '../attachments/prepare';
@@ -1020,25 +1020,27 @@ export class Engine implements EngineApi {
         const names = prepared.lost.join(', ');
         throw new EngineError(409, `${ATTACHMENT_LOST}${names} could not be read. Send again to go without ${prepared.lost.length === 1 ? 'it' : 'them'}.`);
       }
-      // an upload a message took is gone from the uploads folder: what it became is in the message or the session's folder
+      // an imported chat the owner writes in leaves Imported: unarchived, a normal conversation from here (session/imported.ts)
+      if (inImported(s)) {
+        const next = { ...s, ...continuedPatch(s), updatedAt: Date.now() };
+        this.repos.sessions.update(next);
+        this.bus.emit({ type: 'session.updated', session: next });
+      }
+      // Security mode: the lane comes from the first message and its files (security/lanes.ts), logged on the session
+      if (s.chat?.security && !laneOf(s.meta)) this.detectLane(id, input.text, (input.attachments ?? []).map((a) => a.name ?? a.path ?? ''));
+      const ready = { ...input, attachments: prepared.attachments, ...(prepared.receipts.length ? { attachmentReceipts: prepared.receipts } : {}) };
+      let sent: SendResult;
+      if (s.kind === 'chat' && hasPeople(this.repos.db, id)) {
+        void this.sharedTurn(id, this.accountOf(s), ready).catch((err) => this.notice(id, `Turn failed: ${err.message}`, 'error'));
+        sent = { queued: true };
+      } else sent = await this.runnerFor(id).enqueue(ready);
+      // an upload a message took is gone from the uploads folder once it is accepted: what it became is in the message or the session's folder
+      // a send refused before that (a queue write that failed) keeps it, so the same upload can be sent again
       await Promise.all(ups.map((u) => removeUpload(this.config.paths.home, this.accountOf(s), u).catch(() => {})));
+      return sent;
     } finally {
       for (const u of ups) this.uploadsTaking.delete(u);
     }
-    // an imported chat the owner writes in leaves Imported: unarchived, a normal conversation from here (session/imported.ts)
-    if (inImported(s)) {
-      const next = { ...s, ...continuedPatch(s), updatedAt: Date.now() };
-      this.repos.sessions.update(next);
-      this.bus.emit({ type: 'session.updated', session: next });
-    }
-    // Security mode: the lane comes from the first message and its files (security/lanes.ts), logged on the session
-    if (s.chat?.security && !laneOf(s.meta)) this.detectLane(id, input.text, (input.attachments ?? []).map((a) => a.name ?? a.path ?? ''));
-    const ready = { ...input, attachments: prepared.attachments, ...(prepared.receipts.length ? { attachmentReceipts: prepared.receipts } : {}) };
-    if (s.kind === 'chat' && hasPeople(this.repos.db, id)) {
-      void this.sharedTurn(id, this.accountOf(s), ready).catch((err) => this.notice(id, `Turn failed: ${err.message}`, 'error'));
-      return { queued: true };
-    }
-    return this.runnerFor(id).enqueue(ready);
   }
 
   /** Set a security session's lane from its first message; nothing matched is white-box source, with every lane offered on the chip. */
@@ -1151,7 +1153,9 @@ export class Engine implements EngineApi {
   /**
    * Work an update's restart would cut (server update/service.ts): sessions
    * running or waiting for the owner, background tasks, messages waiting to
-   * be sent, workflow runs and routine runs. With a device, only work there.
+   * be sent, workflow runs, routine runs, and on the hub itself live or
+   * paused meetings and calendar or mail writes being applied, every
+   * account's. With a device, only work there.
    * A session parked for a usage limit (waiting_reset) does not count: boot
    * keeps its status and its session.resume job is in the jobs table.
    */
@@ -1179,6 +1183,11 @@ export class Engine implements EngineApi {
     this.workflowRuns ??= new WorkflowStore(this.repos.db);
     for (const w of this.workflowRuns.listRuns({ statuses: ['running', 'queued'], limit: 100 })) if (on(w.device)) out.push({ kind: 'workflow', id: w.id, name: w.name, device: w.device, status: w.status });
     for (const r of this.routines.running?.() ?? []) if (on(r.device)) out.push({ kind: 'routine', id: r.id, name: r.name, ...(r.device ? { device: r.device } : {}) });
+    if (device) return out;
+    // the restart ends a meeting's streams, and a provider write cut midway is never retried (pim/store.ts)
+    const has = (table: string) => !!this.repos.db.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
+    if (has('meetings')) for (const m of this.repos.db.query(`SELECT id, title, status FROM meetings WHERE status IN ('live', 'paused')`).all() as Array<{ id: string; title: string; status: string }>) out.push({ kind: 'meeting', id: m.id, name: m.title, status: m.status });
+    if (has('pim_proposals')) for (const p of this.repos.db.query(`SELECT id, kind FROM pim_proposals WHERE status = 'applying'`).all() as Array<{ id: string; kind: string }>) out.push({ kind: 'write', id: p.id, name: p.kind === 'event' ? 'calendar change' : 'mail' });
     return out;
   }
   private workflowRuns?: WorkflowStore;
@@ -2013,7 +2022,8 @@ export class Engine implements EngineApi {
       }
       const device = s.device || 'local';
       const dir = device === 'local' && s.cwd ? expandHome(s.cwd) : s.cwd;
-      if (dir && isAbsolute(dir)) roots.push({ device, dir, machine: this.machineFor(s) });
+      // a job delegated to a Windows device keeps a Windows cwd (C:\Users\x), which POSIX isAbsolute rejects
+      if (dir && (isAbsolute(dir) || (device !== 'local' && isWindowsPath(dir)))) roots.push({ device, dir, machine: this.machineFor(s) });
     };
     add(session);
     const walk = (id: string, depth: number) => {
@@ -2797,6 +2807,7 @@ export class Engine implements EngineApi {
       subagents: this.subagents(session),
       date: new Date().toISOString().slice(0, 10),
       ...(conclave ? { conclave } : {}),
+      ...(toolNames.includes('Delegate') ? { delegateDevices: delegateCatalog(this, session) } : {}),
       // Same model for all work (session/model-pin.ts): one line in the prompt
       ...(pin ? { modelPin: pin } : {}),
       // a session on the hub without a project folder saves the owner's files here (files/share.ts)

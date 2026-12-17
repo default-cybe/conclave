@@ -26,6 +26,8 @@ use tauri_plugin_updater::UpdaterExt;
 const KEY_FILE: &str = include_str!("../../../core/src/update/update-key.pub");
 /// Look again after this long.
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// An automatic install found work or a meeting running once the download was done.
+pub const BUSY: &str = "Something started while the update downloaded. It installs once nothing runs.";
 
 /// The last line that is not empty or a # comment.
 pub fn key_line(text: &str) -> &str {
@@ -132,6 +134,12 @@ fn wants_auto(auto: bool, available: Option<&str>, failed: Option<&str>) -> bool
 
 /// The install failed because this user cannot write the app (macOS app not
 /// writable, Windows per-machine install): only the owner can do it.
+/// The version an automatic install that returned `e` is not tried again on by itself:
+/// none when work started during the download, so the next idle checks try again.
+fn failed_version(e: &str, available: Option<String>) -> Option<String> {
+    if e == BUSY { None } else { available }
+}
+
 fn permission_error(e: &str) -> bool {
     let e = e.to_ascii_lowercase();
     ["permission denied", "access is denied", "operation not permitted", "read-only file system", "requires elevation", "(os error 1)", "(os error 5)", "(os error 13)"]
@@ -164,7 +172,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, updates: Arc<Updates>, host: Arc<dy
                 was_idle = false;
                 if let Err(e) = host.install() {
                     eprintln!("conclave: automatic update: {e}");
-                    if let Some(version) = view.available.clone() {
+                    if let Some(version) = failed_version(&e, view.available.clone()) {
                         if permission_error(&e) {
                             host.notify(&version);
                         }
@@ -207,6 +215,12 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>, updates: &Updates) -> View {
 /// Download, check the signature, install, and start the new version.
 /// `before_restart` stops what must stop cleanly first (the hub on this computer).
 pub async fn install<R: Runtime>(app: &AppHandle<R>, updates: &Updates, before_restart: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    install_when(app, updates, || true, before_restart).await
+}
+
+/// `install`, but once the download is checked it asks `ready` again and stops
+/// with BUSY when something started meanwhile (the automatic install).
+pub async fn install_when<R: Runtime>(app: &AppHandle<R>, updates: &Updates, ready: impl FnOnce() -> bool, before_restart: impl FnOnce() + Send + 'static) -> Result<(), String> {
     if let Some(why) = updates.view().off {
         return Err(format!("Updates are off: {why}."));
     }
@@ -222,14 +236,25 @@ pub async fn install<R: Runtime>(app: &AppHandle<R>, updates: &Updates, before_r
         v.installing = true;
         v.error = None;
     });
-    // the plugin checks the minisign signature of the download before it installs anything
-    if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
-        let msg = format!("The update did not install: {e}");
+    let fail = |msg: String| {
         updates.set(|v| {
             v.installing = false;
             v.error = Some(msg.clone());
         });
-        return Err(msg);
+        Err(msg)
+    };
+    // the plugin checks the minisign signature of the download before it installs anything
+    let bytes = match update.download(|_, _| {}, || {}).await {
+        Ok(b) => b,
+        Err(e) => return fail(format!("The update did not install: {e}")),
+    };
+    // the download can take minutes: a session or meeting that started meanwhile is not cut
+    if !ready() {
+        updates.set(|v| v.installing = false);
+        return Err(BUSY.into());
+    }
+    if let Err(e) = update.install(bytes) {
+        return fail(format!("The update did not install: {e}"));
     }
     // Windows: the installer already closed the app. macOS and Linux: start the new one
     let app = app.clone();
@@ -271,6 +296,12 @@ mod tests {
         assert!(!wants_auto(true, None, None));
         assert!(!wants_auto(true, Some("0.5.0"), Some("0.5.0")));
         assert!(wants_auto(true, Some("0.5.1"), Some("0.5.0")));
+    }
+
+    #[test]
+    fn work_that_started_during_the_download_is_not_a_failed_version() {
+        assert_eq!(failed_version(BUSY, Some("0.5.0".into())), None);
+        assert_eq!(failed_version("The update did not install: signature mismatch", Some("0.5.0".into())).as_deref(), Some("0.5.0"));
     }
 
     #[test]
