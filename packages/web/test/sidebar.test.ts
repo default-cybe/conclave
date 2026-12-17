@@ -62,6 +62,7 @@ const sessions = [
   s('child', { parentId: 'auth', updatedAt: NOW - MIN }),
   s('wf', { tags: ['workflow'], updatedAt: NOW - MIN }),
   s('routine', { routineId: 'r1', updatedAt: NOW - MIN }),
+  s('cli', { agent: 'chat', title: 'Reply with exactly: ok', tags: ['cli-run'], updatedAt: NOW - MIN }),
   s('gone', { archived: true, updatedAt: NOW - MIN }),
   // the other modes
   s('chat1', { kind: 'chat', agent: 'chat', title: 'Caddy certs', updatedAt: NOW - 10 * MIN }),

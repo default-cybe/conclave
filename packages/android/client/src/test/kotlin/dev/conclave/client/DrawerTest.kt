@@ -102,6 +102,25 @@ class DrawerTest {
     }
 
     @Test
+    fun routineRunsWorkflowStepsAndCliRunsStayOutAsOnTheWeb() {
+        val sessions = listOf(
+            code("code", at(22, 8)),
+            code("routine", at(22, 9)).copy(routineId = "r1"),
+            code("wfTag", at(22, 10)).copy(tags = listOf("workflow")),
+            code("wfMeta", at(22, 11)).copy(meta = buildJsonObject { putJsonObject("workflow") { put("step", "a") } }),
+            // `conclave run "Reply with exactly: ok"`: an agent session on the chat agent, tagged cli-run
+            Session("cli", title = "Reply with exactly: ok", agent = "chat", tags = listOf("cli-run"), updatedAt = at(22, 12)),
+            chat("chat", at(22, 13)),
+            chat("routineChat", at(22, 14)).copy(routineId = "r2"),
+        )
+        val ids = { m: StartMode? -> Drawer.groups(sessions, m, GroupBy.TIME, now = now, zone = zone).flatMap { g -> g.items.map { it.id } } }
+        assertEquals(listOf("code"), ids(StartMode.CODE))
+        assertEquals(listOf("chat"), ids(StartMode.CHAT))
+        assertEquals(listOf("chat", "code"), ids(null))
+        assertEquals(listOf("chat", "code"), dev.conclave.client.logic.Panel.recents(sessions).map { it.id })
+    }
+
+    @Test
     fun pinnedComeFirstWhateverTheGrouping() {
         val sessions = listOf(
             code("pinned", at(10, 9), cwd = "/Users/sam/src/conclave").copy(pinned = true),
