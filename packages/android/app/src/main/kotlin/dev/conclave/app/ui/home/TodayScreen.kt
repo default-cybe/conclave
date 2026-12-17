@@ -137,6 +137,8 @@ fun TodayScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                // no calendar connected: say where to connect one (web Settings, Calendar and mail)
+                if (t.events == null && t.calendarError == null) item(key = "nocal") { Text("No calendar connected. Connect one in Settings, Calendar and mail, on the hub's web app.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 12.dp)) }
                 t.calendarError?.let { err -> item(key = "calerr") { Text("Could not read a calendar: $err", style = ConclaveType.meta, color = c.fg3) } }
                 item(key = "end") { Spacer(Modifier.height(32.dp)) }
             }

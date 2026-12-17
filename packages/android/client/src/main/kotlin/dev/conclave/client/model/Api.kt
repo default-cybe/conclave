@@ -667,13 +667,19 @@ data class SendInput(
     val justTalk: Boolean? = null,
 )
 
-/** One person in a shared chat (GET /api/sessions/:id/participants); only what Just talk reads. */
+/** One person in a shared chat (GET /api/sessions/:id/participants): what Just talk and the people sheet read. */
 @Serializable
 data class ChatParticipant(
     val accountId: String,
     val name: String = "",
     /** "invited", "active", "left", "removed" or "declined". */
     val state: String = "active",
+    /** "viewer" or "participant". */
+    val access: String = "participant",
+    /** "joined": sees messages from when they joined; "all": earlier ones too. */
+    val history: String = "joined",
+    val avatarVersion: Long? = null,
+    val addedAt: Long = 0,
 )
 
 /**
