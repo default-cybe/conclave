@@ -106,6 +106,16 @@ object HubDefaults {
     /** {"models":{"hidden":[...]}}, as the web saves it. */
     fun hiddenPatch(text: String): JsonObject = JsonObject(mapOf("models" to JsonObject(mapOf("hidden" to JsonArray(hiddenList(text).map { JsonPrimitive(it) })))))
 
+    /**
+     * Saves the Hidden models text unless the hub's list moved since the editor opened on [start]: the hub
+     * replaces arrays, so writing over another device's change would drop it. False then, and nothing is written.
+     */
+    suspend fun saveHidden(start: List<String>, text: String, read: suspend () -> JsonObject, write: suspend (JsonObject) -> Unit): Boolean {
+        if (hidden(read()) != start) return false
+        write(hiddenPatch(text))
+        return true
+    }
+
     /** The default device as the row shows it: "local" (or none) is the hub. */
     fun deviceName(id: String?, devices: List<Pair<String, String>>): String =
         if (id == null || id == "local") "The hub" else devices.firstOrNull { it.first == id }?.second ?: id

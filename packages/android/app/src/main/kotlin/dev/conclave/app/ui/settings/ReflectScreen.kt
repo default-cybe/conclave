@@ -261,7 +261,7 @@ fun ReflectScreen(onBack: () -> Unit) {
                 Segmented(
                     value = choice,
                     options = listOf("default" to "Default", "fast" to "Small", "other" to "Other"),
-                    onChange = { v -> if (v == "other") pickingModel = true else if (v != choice) vm.setModel(if (v == "fast") "fast" else "") },
+                    onChange = { v -> val save = ReflectWords.modelValue(v); if (save == null) pickingModel = true else if (v != choice) vm.setModel(save) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                 )
                 val modelHelp = when (choice) {
@@ -289,7 +289,7 @@ fun ReflectScreen(onBack: () -> Unit) {
     if (pickingModel) {
         ModelPickerSheet(
             title = "Reflection model",
-            groups = models,
+            groups = ReflectWords.pickable(models),
             current = info?.model?.takeIf { ReflectWords.modelChoice(it) == "other" },
             onPick = { ref ->
                 pickingModel = false

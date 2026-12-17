@@ -4,6 +4,8 @@ import dev.conclave.client.logic.ApiValue
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.ReflectWords
 import dev.conclave.client.model.LearningSave
+import dev.conclave.client.model.ModelGroup
+import dev.conclave.client.model.ModelInfo
 import dev.conclave.client.model.ReflectPatch
 import dev.conclave.client.model.ReflectRun
 import dev.conclave.client.model.UsageBucket
@@ -84,8 +86,9 @@ class ReflectTest {
         server.enqueue(MockResponse(body = reflectJson))
         server.enqueue(MockResponse(body = reflectJson))
         client().setReflect(ReflectPatch(time = "03:15"))
-        client().setReflect(ReflectPatch(model = ""))
-        client().setReflect(ReflectPatch(model = "fast"))
+        // what the Default and Small taps save, as the screen maps them
+        client().setReflect(ReflectPatch(model = ReflectWords.modelValue("default")))
+        client().setReflect(ReflectPatch(model = ReflectWords.modelValue("fast")))
         val time = server.takeRequest()
         assertEquals("PUT", time.method)
         assertEquals("/api/assistant/reflect", time.url.encodedPath)
@@ -102,6 +105,18 @@ class ReflectTest {
         assertEquals("default", ReflectWords.modelChoice(""))
         assertEquals("fast", ReflectWords.modelChoice("fast"))
         assertEquals("other", ReflectWords.modelChoice("anthropic/claude-haiku-5"))
+        // Other opens the picker and saves nothing by itself
+        assertNull(ReflectWords.modelValue("other"))
+    }
+
+    @Test
+    fun otherOffersNoCodingAgent() {
+        val groups = listOf(
+            ModelGroup(provider = "anthropic", type = "anthropic", configured = true, enabled = true, models = listOf(ModelInfo(id = "claude-haiku-5", ref = "anthropic/claude-haiku-5"))),
+            ModelGroup(provider = "claude-code", type = "acp", configured = true, enabled = true, models = listOf(ModelInfo(id = "opus", ref = "claude-code/opus"))),
+            ModelGroup(provider = "codex", configured = true, enabled = true, models = listOf(ModelInfo(id = "gpt-5", ref = "codex/gpt-5"))),
+        )
+        assertEquals(listOf("anthropic"), ReflectWords.pickable(groups).map { it.provider })
     }
 
     @Test

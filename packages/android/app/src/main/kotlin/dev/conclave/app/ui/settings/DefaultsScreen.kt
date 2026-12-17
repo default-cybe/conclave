@@ -73,10 +73,16 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
     var limit by remember { mutableStateOf<Pair<String, LimitField>?>(null) }
     // the Hidden models text while its dialog is open
     var hiddenText by remember { mutableStateOf<String?>(null) }
+    // the hub's list when the dialog opened, and whether another device changed it since
+    var hiddenStart by remember { mutableStateOf(emptyList<String>()) }
+    var hiddenStale by remember { mutableStateOf(false) }
 
     fun say(t: String) {
         scope.launch { snackbar.showSnackbar(t) }
     }
+
+    fun failText(e: Exception, newer: Boolean) =
+        if (newer && e is ConclaveApiException && e.status == 400) "This hub did not take it. An older hub may not have this setting; update the hub. ${errorText(e)}" else errorText(e)
 
     /** The owner's: a config patch, then the config again, as the hub kept it. [newer]: an older hub may refuse the field. */
     fun saveHub(patch: JsonObject, newer: Boolean = false) {
@@ -85,7 +91,20 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                 hub.api { it.updateConfig(patch) }
                 cfg = hub.api { it.config() }.config
             } catch (e: Exception) {
-                say(if (newer && e is ConclaveApiException && e.status == 400) "This hub did not take it. An older hub may not have this setting; update the hub. ${errorText(e)}" else errorText(e))
+                say(failText(e, newer))
+            }
+        }
+    }
+
+    /** Hidden models: the dialog closes only once the hub took the list; on a conflict or an error the text stays. */
+    fun saveHidden(text: String) {
+        scope.launch {
+            try {
+                val saved = hub.api { api -> HubDefaults.saveHidden(hiddenStart, text, read = { api.config().config }, write = { api.updateConfig(it) }) }
+                cfg = hub.api { it.config() }.config
+                if (saved) hiddenText = null else hiddenStale = true
+            } catch (e: Exception) {
+                say(failText(e, newer = true))
             }
         }
     }
@@ -161,7 +180,11 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
 
                     Group("Hidden models")
                     val hidden = HubDefaults.hidden(k)
-                    NavRow("Hidden models", if (hidden.isEmpty()) "None. Pickers show every model." else hidden.joinToString(", "), onClick = { hiddenText = hidden.joinToString("\n") })
+                    NavRow("Hidden models", if (hidden.isEmpty()) "None. Pickers show every model." else hidden.joinToString(", "), onClick = {
+                        hiddenStart = hidden
+                        hiddenStale = false
+                        hiddenText = hidden.joinToString("\n")
+                    })
                 } else {
                     Group("New sessions", first = true)
                     Note("Left empty, the hub's default. Only models you can use are offered.")
@@ -282,15 +305,24 @@ fun DefaultsScreen(onBack: () -> Unit, memoryOnly: Boolean = false) {
                         textStyle = CodeStyle,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (hiddenStale) Text("Another device changed the hidden models since this opened, so nothing was saved. Your text is kept; Reload shows the hub's list.", style = ConclaveType.meta, color = c.warn)
                 }
             },
             confirmButton = {
-                TextButton(enabled = HubDefaults.hiddenList(text).joinToString("\n") != saved, onClick = {
-                    hiddenText = null
-                    saveHub(HubDefaults.hiddenPatch(text), newer = true)
-                }) { Text("Save") }
+                TextButton(enabled = !hiddenStale && HubDefaults.hiddenList(text).joinToString("\n") != saved, onClick = { saveHidden(text) }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { hiddenText = null }) { Text("Cancel") } },
+            dismissButton = {
+                Row {
+                    if (hiddenStale) {
+                        TextButton(onClick = {
+                            hiddenStart = HubDefaults.hidden(cfg)
+                            hiddenStale = false
+                            hiddenText = saved
+                        }) { Text("Reload") }
+                    }
+                    TextButton(onClick = { hiddenText = null }) { Text("Cancel") }
+                }
+            },
         )
     }
 

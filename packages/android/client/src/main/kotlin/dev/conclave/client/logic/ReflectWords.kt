@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.model.ModelGroup
 import dev.conclave.client.model.ReflectExcluded
 import dev.conclave.client.model.ReflectInfo
 import dev.conclave.client.model.ReflectModels
@@ -180,6 +181,16 @@ object ReflectWords {
         model == "fast" -> "fast"
         else -> "other"
     }
+
+    /** What a Default or Small tap saves: "" (the default model) or "fast"; null for Other, which opens the picker. */
+    fun modelValue(choice: String): String? = when (choice) {
+        "default" -> ""
+        "fast" -> "fast"
+        else -> null
+    }
+
+    /** Other offers no coding agent (web harnesses={false}): the routine reads private chats and notes. */
+    fun pickable(groups: List<ModelGroup>): List<ModelGroup> = groups.filter { it.type != "acp" && !ModelRefs.isHarness(it.provider) }
 
     /** The model in words. */
     fun model(model: String?): String = when {

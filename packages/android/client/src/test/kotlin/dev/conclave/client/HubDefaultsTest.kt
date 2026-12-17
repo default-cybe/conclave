@@ -73,6 +73,31 @@ class HubDefaultsTest {
     }
 
     @Test
+    fun hiddenModelsDoNotOverwriteAnotherDevicesChange() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        val client = ConclaveClient(server.url("/").toString(), "tok")
+        suspend fun save(start: List<String>, text: String) =
+            HubDefaults.saveHidden(start, text, read = { client.config().config }, write = { client.updateConfig(it) })
+
+        // opened on [A], the web added B since: nothing is written, so B stays
+        server.enqueue(MockResponse(body = """{"config":{"models":{"hidden":["a/a","b/b"]}}}"""))
+        assertFalse(save(listOf("a/a"), "a/a\nc/c"))
+        assertEquals("GET", server.takeRequest().method)
+
+        // unchanged since it opened: the list is written
+        server.enqueue(MockResponse(body = """{"config":{"models":{"hidden":["a/a"]}}}"""))
+        server.enqueue(MockResponse(body = "{}"))
+        assertTrue(save(listOf("a/a"), "a/a\nc/c"))
+        assertEquals("GET", server.takeRequest().method)
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("""{"models":{"hidden":["a/a","c/c"]}}""", patch.body?.utf8())
+        assertEquals(3, server.requestCount)
+        server.close()
+    }
+
+    @Test
     fun aMemberSavesOnlyTheirOwnDefaults() = runBlocking {
         val server = MockWebServer()
         server.start()
