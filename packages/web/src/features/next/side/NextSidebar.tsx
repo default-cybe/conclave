@@ -1,27 +1,31 @@
 /**
- * The Next look's side panel (r5 DESIGN.md §3): GPT's rail, de-slopped,
- * at Classic density. Brand row, Classic's mode row unchanged, the main
- * rows (New, Search as an in-place field, Home, Assistant as one chat,
- * Inbox, the mode's pages, More), then Folders and the mode's list without
- * the chats that sit in a folder, then the account and the pet.
+ * The Next look's side panel (r8 DESIGN.md §1.2): brand row, Classic's mode
+ * row, then six rows (New, Search as an in-place field, Home, Agents, Inbox,
+ * More; Meetings, Tools and the mode's pages moved into More), then Made by
+ * you and Folders as closed disclosures, the mode's list under a "Chats"
+ * header with a ⋯, and a one-line footer: account, theme menu, devices, pet.
  * Mounted by components/Sidebar.tsx only while useNext() is true; the
  * folded strip stays Classic's.
  */
 import { useMemo, type ComponentType, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { Bot, CalendarClock, CalendarDays, House, Laptop, Moon, Sailboat, Search, SquarePen, Sun, Wrench } from 'lucide-react';
+import { ArrowUpRight, Bot, CalendarClock, ChevronRight, House, Laptop, Moon, Sailboat, Search, SquarePen, Sun } from 'lucide-react';
 import { useHub } from '@/store/store';
-import { openPalette, toggleTheme, useUi } from '@/store/ui';
+import { openPalette, useUi } from '@/store/ui';
 import { cn } from '@/lib/text';
 import { useIsOwner } from '@/lib/people';
 import { openAssistantChat } from '@/lib/next';
 import { Brand } from '@/components/brand/Mark';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { Menu, type MenuItem } from '@/components/ui/Overlay';
+import { useMeetingHint } from '@/features/meeting/useMeetingHint';
+import { useSideOpen } from './sideOpen';
 import { usePins } from '@/features/next/home/Widgets';
 import { MOD } from '@/components/ui/Kbd';
 import { AccountRow } from '@/components/AccountMenu';
-import { isActive, OWNER_PAGES, sidePages, useInboxCount } from '@/components/nav';
-import { FoldButton, MeetingHint, MoreRow, NEXT_SIDEBAR_W, SIDE_ROWS, SideSessions, useNewConversation, useSideMode, type NextList } from '@/components/Sidebar';
+import { MORE_ADVANCED, MORE_PAGES, OWNER_PAGES, sidePages, useInboxCount } from '@/components/nav';
+import { actionOf, Icon as NxIcon, SlotActions, useOverflow, useSlot, type SlotCtx } from '@/lib/next/theme';
+import { FoldButton, MoreRow, NEXT_SIDEBAR_W, SIDE_ROWS, SideSessions, useNewConversation, useSideMode, type NextList } from '@/components/Sidebar';
 import type { SideMode } from '@/lib/sidebar';
 import { setSideFilter, useChatUi } from '@/features/conversation/state';
 import { ModeSwitch } from '@/features/home/ModeSwitch';
@@ -63,66 +67,123 @@ export function NextSidebar() {
   const meetingsOn = useModeOn('meetings');
   const fresh = useNewConversation();
   const nextList = useNextList();
-  const assistantHome = useHub((s) => Object.values(s.sessions).find((x) => x.agent === 'assistant' && x.meta?.home)?.id);
   const needs = useHub((s) => Object.keys(s.approvals).length + Object.keys(s.questions).length);
-  const running = useHub((s) => Object.values(s.sessions).filter((x) => x.status === 'running' && !x.archived).length);
-  const rows = sidePages(mode, meetingsOn)
-    .map((to) => SIDE_ROWS[to])
-    .filter((r) => owner || !OWNER_PAGES.has(r.to));
+  const meeting = useMeetingHint();
+  // r8 4.6: the rail's parts, rows, More and footer come from the theme pack's side slots
+  const ctx: SlotCtx = { surface: 'side', phone: false };
+  const sections = useSlot('sidepanel.sections', ctx);
+  const navIds = useSlot('sidepanel.nav', ctx);
+  const moreIds = useSlot('sidepanel.more', ctx);
+  const collections = useSlot('sidepanel.collections', ctx);
+  const footIds = useSlot('sidepanel.footer', ctx);
+  const spare = useOverflow('sidepanel.more', ctx).filter((a) => a.home === 'sidepanel.more');
+  const allowed = (to: string) => (owner || !OWNER_PAGES.has(to)) && (to !== '/meetings' || meetingsOn);
+  // r8 S5: Meetings and Tools sit first in More; the rest of More follows (more.pages); pack actions placed nowhere after them
+  const lead = [
+    ...moreIds.filter((id) => id.startsWith('page:') && allowed(id.slice(5))).map((id) => ({ to: id.slice(5), label: pageLabel(id.slice(5)) })),
+    ...spare.map((a) => ({ label: a.label, run: () => a.run(ctx) })),
+  ];
+  const modePages = sidePages(mode, meetingsOn).filter((to) => to !== '/approvals' && to !== '/meetings' && allowed(to));
+  const row = (id: string): ReactNode => {
+    switch (id) {
+      // Assistant is one chat: its New row opens that chat
+      case 'new':
+        return <NavRow key={id} Icon={SquarePen} label={fresh.words} onClick={mode === 'assistant' ? () => void openAssistantChat(navigate) : fresh.start} />;
+      case 'search':
+        return <SearchRow key={id} />;
+      case 'home':
+        return <NavRow key={id} Icon={House} label="Home" to="/" on={path === '/'} />;
+      // plain trailing numbers (r8 S4): only unresolved requests take --warn
+      case 'agents':
+        return (
+          <NavRow key={id} Icon={Bot} label="Agents" to="/dashboard" on={path === '/dashboard'}>
+            <Count n={needs} tone="warn" words="requests waiting" />
+          </NavRow>
+        );
+      case 'inbox':
+        return (
+          <NavRow key={id} Icon={SIDE_ROWS['/approvals'].Icon} label="Inbox" to="/approvals" on={SIDE_ROWS['/approvals'].match!(path)}>
+            <Count n={inbox} words="unread" />
+          </NavRow>
+        );
+      case 'mode.pages':
+        return modePages.map((to) => <NavRow key={to} Icon={SIDE_ROWS[to].Icon} label={SIDE_ROWS[to].label} to={to} on={path.startsWith(to)} />);
+      case 'more':
+        return <MoreRow key={id} path={path} lead={lead} hint={meeting.live ? <span className="text-[12.5px] text-fg-3">Live</span> : undefined} />;
+    }
+    if (id.startsWith('page:')) {
+      const to = id.slice(5);
+      if (!allowed(to)) return null;
+      return <NavRow key={id} Icon={SIDE_ROWS[to]?.Icon ?? ArrowUpRight} label={pageLabel(to)} to={to} on={path.startsWith(to)} />;
+    }
+    const a = actionOf(id);
+    return a && <ActionRow key={id} icon={a.icon} label={a.label} onClick={() => a.run(ctx)} />;
+  };
+  const foot: Record<string, ReactNode> = { account: <AccountRow key="account" className="min-w-0 flex-1" />, theme: <ThemeMenu key="theme" />, devices: <DevicesButton key="devices" />, pet: <NextPet key="pet" /> };
   // Assistant is one chat: the list under it is the Chat list, never a second Assistant list
   const listMode = mode === 'assistant' ? 'chat' : mode;
+  const part = (id: string): ReactNode => {
+    if (id === 'brand')
+      return (
+        <div key={id} className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
+          <Link href="/" aria-label="Conclave, Home" className="nx-brand">
+            {/* Classic's own mark and wordmark (Mona Sans 600) */}
+            <Brand size={16} />
+          </Link>
+          <span className="flex-1" />
+          <FoldButton />
+        </div>
+      );
+    if (id === 'modes')
+      return (
+        <div key={id} className="flex h-9 shrink-0 items-center px-3">
+          <ModeSwitch compact />
+        </div>
+      );
+    if (id === 'nav')
+      return (
+        <nav key={id} aria-label="Main" className="shrink-0 space-y-px px-2 pt-1">
+          {navIds.map(row)}
+        </nav>
+      );
+    return null;
+  };
   return (
     <aside aria-label="Sidebar" className="nx-rail flex h-full shrink-0 flex-col bg-side pt-safe" style={{ width: NEXT_SIDEBAR_W }}>
-      <div className="flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
-        <Link href="/" aria-label="Conclave, Home" className="nx-brand">
-          {/* Classic's own mark and wordmark (Mona Sans 600) */}
-          <Brand size={16} />
-        </Link>
-        <span className="flex-1" />
-        <FoldButton />
-      </div>
-      <div className="flex h-9 shrink-0 items-center px-3">
-        <ModeSwitch compact />
-      </div>
-      <nav aria-label="Main" className="shrink-0 space-y-px px-2 pt-1">
-        {/* Assistant is one chat: its New row opens that chat */}
-        <NavRow Icon={SquarePen} label={fresh.words} onClick={mode === 'assistant' ? () => void openAssistantChat(navigate) : fresh.start} />
-        <SearchRow />
-        <NavRow Icon={House} label="Home" to="/" on={path === '/'} />
-        {/* the Dashboard: what needs you first, else what runs */}
-        <NavRow Icon={Bot} label="Agents" to="/dashboard" on={path === '/dashboard'}>
-          {needs > 0 ? <span className="nx-num nx-need">{needs} needs you</span> : running > 0 ? <span className="nx-num text-[12.5px] text-fg-3">{running} running</span> : null}
-        </NavRow>
-        <NavRow Icon={CalendarDays} label="Assistant" on={!!assistantHome && path === `/s/${assistantHome}`} onClick={() => void openAssistantChat(navigate)} />
-        {rows.map((r) => (
-          <NavRow key={r.to} Icon={r.Icon} label={r.label} to={r.to} on={isActive(r, path)}>
-            {r.to === '/approvals' && inbox > 0 && (
-              <span className="nx-num text-[12.5px] font-medium text-warn">
-                {inbox > 99 ? '99+' : inbox}
-                <span className="sr-only"> waiting on you</span>
-              </span>
-            )}
-            {r.to === '/meetings' && <MeetingHint />}
-          </NavRow>
-        ))}
-        {/* Tools: skills, tools, MCP servers and plugins; Workflows and Canvas stay in More and the mode row */}
-        <NavRow Icon={Wrench} label="Tools" to="/extensions" on={path.startsWith('/extensions')} />
-        <MoreRow path={path} />
-      </nav>
+      {sections.map(part)}
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
-        <MadeByYou path={path} />
-        <NextFolders />
-        <div {...unfileOnDrop} className="nx-list">
-          <SideSessions mode={listMode} next={nextList} />
+        {sections.map((id) =>
+          id === 'chats' ? (
+            <div key={id} {...unfileOnDrop} className="nx-list">
+              <SideSessions mode={listMode} next={nextList} />
+            </div>
+          ) : id === 'collections' ? (
+            collections.map((c) => (c === 'madeby' ? <MadeByYou key={c} path={path} /> : c === 'folders' ? <NextFolders key={c} /> : null))
+          ) : null,
+        )}
+      </div>
+      {sections.includes('footer') && (
+        <div className="nx-side-foot flex shrink-0 items-center gap-0.5 px-2 pt-1 pb-2 pb-safe">
+          {footIds.map((id) => foot[id] ?? <SlotActions key={id} slot="sidepanel.footer" ctx={ctx} as="bar" ids={[id]} itemClass="nx-foot-btn" />)}
         </div>
-      </div>
-      <div className="nx-side-foot flex shrink-0 items-center gap-0.5 px-2 pt-1 pb-2 pb-safe">
-        <AccountRow className="min-w-0 flex-1" />
-        <ThemeToggle />
-        <DevicesButton />
-        <NextPet />
-      </div>
+      )}
     </aside>
+  );
+}
+
+/** A page's row words: its side row, else its More entry; /extensions is Tools here. */
+function pageLabel(to: string): string {
+  if (to === '/extensions') return 'Tools';
+  return SIDE_ROWS[to]?.label ?? [...MORE_PAGES, ...MORE_ADVANCED].find((p) => p.to === to)?.label ?? to;
+}
+
+/** A pack-placed action as a rail row. */
+function ActionRow({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="nx-nav">
+      <NxIcon name={icon} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
   );
 }
 
@@ -158,11 +219,23 @@ function NavRow({ Icon, label, to, on, onClick, children }: { Icon: Icon; label:
   );
 }
 
+/** A trailing count: nothing at zero, 99+ over 99, words for screen readers. */
+function Count({ n, tone, words }: { n: number; tone?: 'warn'; words: string }) {
+  if (n <= 0) return null;
+  return (
+    <span className={cn('nx-num text-[13px]', tone === 'warn' ? 'text-warn' : 'text-fg-3')}>
+      {n > 99 ? '99+' : n}
+      <span className="sr-only"> {words}</span>
+    </span>
+  );
+}
+
 /**
- * Made by you (r5): what the owner set up to run for them, one row each: the tiles pinned on Home and the
- * routines that are on (at most three, then Routines). Nothing made yet: no group.
+ * Made by you: what the owner set up to run for them, one row each: the tiles pinned on Home and the
+ * routines that are on (at most three, then Routines). r8 S6: one disclosure, closed by default. Nothing made yet: no group.
  */
 function MadeByYou({ path }: { path: string }) {
+  const [open, toggle] = useSideOpen('madeby');
   const pins = usePins();
   const routines = useHub((s) => s.routines);
   const on = Object.values(routines)
@@ -173,13 +246,18 @@ function MadeByYou({ path }: { path: string }) {
   return (
     <section aria-labelledby="nx-made" className="nx-made">
       <div className="nx-side-head">
-        <h2 id="nx-made">Made by you</h2>
+        <h2 id="nx-made">
+          <button type="button" className="nx-disclose" aria-expanded={open} onClick={toggle}>
+            <ChevronRight className="nx-chevron size-3.5" strokeWidth={2} aria-hidden />
+            Made by you
+          </button>
+        </h2>
       </div>
-      {focus && <NavRow Icon={Sailboat} label="Focus boat" to="/" on={false} />}
-      {on.slice(0, 3).map((r) => (
+      {open && focus && <NavRow Icon={Sailboat} label="Focus boat" to="/" on={false} />}
+      {open && on.slice(0, 3).map((r) => (
         <NavRow key={r.id} Icon={CalendarClock} label={r.name} to={`/routines/${r.id}`} on={path === `/routines/${r.id}`} />
       ))}
-      {on.length > 3 && (
+      {open && on.length > 3 && (
         <Link href="/routines" className="nx-nav nx-viewall">
           <span className="w-4 shrink-0" />
           All {on.length} routines
@@ -189,17 +267,32 @@ function MadeByYou({ path }: { path: string }) {
   );
 }
 
-/** Light or dark in one tap, beside the account (r5's footer). System stays in Settings, Appearance. */
-function ThemeToggle() {
+/** Light, Dark, System and Themes… beside the account (r8 S9): themes are reachable outside Settings. */
+function ThemeMenu() {
+  const [, navigate] = useLocation();
   const dark = useUi((s) => s.resolved === 'dark');
-  const label = dark ? 'Switch to light' : 'Switch to dark';
+  const theme = useUi((s) => s.theme);
+  const set = useUi((s) => s.set);
   const Icon = dark ? Sun : Moon;
+  const items: MenuItem[] = [
+    { label: 'Light', checked: theme === 'light', onSelect: () => set({ theme: 'light' }) },
+    { label: 'Dark', checked: theme === 'dark', onSelect: () => set({ theme: 'dark' }) },
+    { label: 'System', checked: theme === 'system', onSelect: () => set({ theme: 'system' }) },
+    { separator: true, label: '' },
+    { label: 'Themes…', onSelect: () => navigate('/settings/appearance') },
+  ];
   return (
-    <Tooltip content={label}>
-      <button type="button" aria-label={label} onClick={toggleTheme} className="nx-foot-btn">
-        <Icon className="size-4" strokeWidth={1.75} aria-hidden />
-      </button>
-    </Tooltip>
+    <Menu
+      label="Appearance"
+      width={180}
+      placement="top-start"
+      items={items}
+      trigger={({ ref, props }) => (
+        <button ref={ref} type="button" aria-label="Appearance" title="Appearance" {...props} className="nx-foot-btn">
+          <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+        </button>
+      )}
+    />
   );
 }
 

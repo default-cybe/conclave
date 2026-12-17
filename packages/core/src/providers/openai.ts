@@ -1,6 +1,6 @@
 import type { ContentBlock, ImageBlock, StopReason, Usage } from '../types';
 import { findCatalogEntry, normalizeModelId } from './catalog';
-import { BaseProvider, capImageSizes, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, thinkingBudget, toolTurnLabel, wantsThinking } from './common';
+import { BaseProvider, capImageSizes, cutBeforeEnd, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, thinkingBudget, toolTurnLabel, wantsThinking } from './common';
 import { classifyStreamError, parseRateLimitHeaders } from './errors';
 import { SKIP_SIGNATURE as GEMINI_SKIP_SIGNATURE } from './gemini';
 import { hostOf, openStream, trimSlash } from './http';
@@ -169,6 +169,8 @@ class ChatStream {
   private byId = new Map<string, ToolAcc>();
   private usage: Usage = { inputTokens: 0, outputTokens: 0 };
   private finish?: string;
+  /** The server's [DONE] sentinel came: it ends a text reply some servers send without a finish_reason. */
+  sawDone = false;
   /** The model said it refuses (OpenAI's refusal field on the message). */
   private refused = false;
   private started = false;
@@ -286,6 +288,8 @@ class ChatStream {
   }
 
   done(): StreamEvent[] {
+    // no finish_reason: the stream was cut, and so may be a named call's arguments, or its text unless [DONE] came
+    if (!this.finish && ((this.blocks.size && !this.sawDone) || this.tools.some((t) => t.name))) throw cutBeforeEnd(this.provider);
     const out: StreamEvent[] = [];
     if (!this.started) out.push({ type: 'start' });
     for (const t of this.tools) {
@@ -377,7 +381,7 @@ export class OpenAIProvider extends BaseProvider {
     const body = { ...this.buildBody(req, names), stream: true, stream_options: { include_usage: true } };
     const res = await openStream(`${this.baseUrl}/chat/completions`, { ...this.headers(), ...this.sessionHeaders(req) }, body, this.http(req.signal, req.onHeaders));
     const state = new ChatStream(this.id, req.model, names, res.headers);
-    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id })) {
+    for await (const msg of parseSse(res, { signal: req.signal, idleTimeoutMs: req.idleTimeoutMs ?? this.idleTimeoutMs, provider: this.id, onDone: () => (state.sawDone = true) })) {
       for (const data of parseSseJson(msg.data)) yield* state.handle(data);
     }
     yield* state.done();

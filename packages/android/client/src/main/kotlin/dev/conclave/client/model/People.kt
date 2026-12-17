@@ -71,6 +71,8 @@ data class NextPrefs(
     /** on, quiet or off (the web's pet; the app keeps the value as it is). */
     val pet: String = "on",
     val petHidden: List<String> = emptyList(),
+    /** The theme pack (r8 DESIGN 4.1); missing: the palette's built-in pack. Only a hub with packs sends it, so it is only sent back when set. */
+    val pack: String? = null,
 )
 
 /** The modes a person may hide. Off only hides them: their sessions still open and the hub still serves them. */

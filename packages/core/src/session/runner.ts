@@ -22,7 +22,6 @@ import { ProviderError } from '../providers/types';
 import type { Engine } from '../engine/engine';
 import { activeMessages, activeStored, buildProviderMessages, lastAssistantText, reminder, isReminder } from './transcript';
 import { buildSystemPrompt, subagentCatalog, TOOL_NOTE_TOOLS, type PromptParts } from './prompt';
-import { delegateCatalog } from '../engine/delegate';
 import { flattenLastToolTurn, isTranscriptShapeError } from './pairing';
 import { dropThinking, streamCompletion, takeCallTimings, type Served } from './stream';
 import { isTextOnlyImageError, transcribeImages } from './image-text';
@@ -38,7 +37,7 @@ import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
 import { applyClearing } from './context-edit';
 import { afterWokenTurn, handleLimit, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
-import { recordAutoSwitch } from './limit-tree';
+import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
@@ -205,6 +204,8 @@ interface Queued {
   resume?: boolean;
   /** Resume only a failed native inference, without submitting a user turn again. */
   inference?: boolean;
+  /** The model an automatic retry moved away from: the destination is checked against the task's fallback policy at send. */
+  autoSwitchFrom?: string;
   /** Started to show pending notes to an idle session. */
   forNotes?: boolean;
   /** Sent by a person while the session was busy: apps show it until it joins the transcript (session.queue). */
@@ -273,7 +274,7 @@ interface PromptSnapshot {
 
 /** The parts of a prompt read again once per user turn; the same text keeps the snapshot. */
 function partsSignature(p: PromptParts): string {
-  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '']);
+  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '', p.delegateDevices ?? '']);
 }
 
 /** Every memory the snapshot shows is still there with the same text (new ones wait for the next rebuild). */
@@ -317,6 +318,8 @@ export class SessionRunner {
   readState = new Map<string, number>();
   sessionAllow: string[] = [];
   todos: Todo[] = [];
+  /** The todo list as the last periodic reminder showed it in full; an unchanged list gets a one-line cue. */
+  private todosShown?: string;
   shellCwd?: string;
   depth = 0;
   /** The input whose turn runs now. */
@@ -674,6 +677,8 @@ export class SessionRunner {
     this.meter = undefined;
     // a Read the compaction dropped no longer counts: the model no longer sees that text
     this.marks = undefined;
+    // the last full todo list may be gone with the old messages
+    this.todosShown = undefined;
     // the results that carried scoped instructions are gone from context, so they are shown again on the next touch
     this.scopedShown = new Set();
     if (this.engine.repos.sessions.get(this.id)?.meta?.scopedInstructions) this.engine.patchMeta(this.id, { scopedInstructions: undefined });
@@ -745,7 +750,7 @@ export class SessionRunner {
             this.engine.setStatus(this.id, 'running');
             // a resumed jury or debate turn goes on as the agent loop it was cut in
             const mode = this.session.mode === 'jury' || this.session.mode === 'debate' ? 'agent' : this.session.mode;
-            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true } : undefined);
+            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true, ...(next.autoSwitchFrom ? { autoSwitchFrom: next.autoSwitchFrom } : {}) } : undefined);
             if (this.session.status === 'running') this.engine.setStatus(this.id, 'idle');
             this.engine.afterTurn(this.id, Date.now() - this.turnStartedAt);
           });
@@ -763,11 +768,12 @@ export class SessionRunner {
             const canRetry = err === this.inferenceError && !this.inferenceError?.code && ['agent', 'chat', 'plan'].includes(this.session.mode);
             // one automatic retry on the next fallback model for this turn only; a failed retry gets the button below
             // a model the owner hid or turned off fails on purpose: it says so and never moves on its own
-            const from = canRetry && !next.inference && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
+            // an answer that began was sent again once in the call already: the Retry button, not another model on its own
+            const from = canRetry && !next.inference && !this.inferenceError?.afterOutput && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
             const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], this.engine.agentFor(this.session)) : undefined;
             if (from && to) {
               this.engine.notice(this.id, `${this.engine.displayModel(from)} failed (${oneLine(msg, 160)}). Retrying on ${this.engine.displayModel(to)}.`, 'warning', undefined, { type: 'provider_retry', from, to });
-              retry = { input: { text: '', model: to }, auto: true, inference: true };
+              retry = { input: { text: '', model: to }, auto: true, inference: true, autoSwitchFrom: from };
             } else {
               const unsafe = err === this.inferenceError && !canRetry ? ' Alternate-model retry is unavailable for this session mode because its orchestration cannot safely resume at the failed inference.' : '';
               const notice = this.engine.notice(this.id, `Error: ${msg}${unsafe}`, 'error', undefined, canRetry ? { type: 'provider_error', canRetry: true } : undefined);
@@ -1240,7 +1246,7 @@ export class SessionRunner {
       // old tool output is cleared in one batch and the marks are stored, so later requests send the same bytes
       if (cfg.context.clearToolResultsAfterTurns !== 0 && cfg.context.clearBatchTokens !== 0) {
         // the stored messages got shorter, so the last usage overstates them
-        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens }, stored)) {
+        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens, contextWindow: resolved.info.contextWindow }, stored)) {
           this.meter = undefined;
           stored = activeStored(engine.repos.messages, this.id);
         }
@@ -1280,7 +1286,7 @@ export class SessionRunner {
       }
       const mayCompact = compactions < MAX_COMPACTIONS_PER_TURN && compactionHelped;
       if (mayCompact && estimate > info.contextWindow * cfg.context.compactAt) {
-        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto');
+        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined);
         if (did) {
           compactions++;
           estimateBeforeCompaction = estimate;
@@ -1306,6 +1312,7 @@ export class SessionRunner {
             temperature: agent.temperature,
             cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
             cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+            promptCache: cfg.context.promptCaching,
             signal,
             userId: 'conclave',
           },
@@ -1363,7 +1370,7 @@ export class SessionRunner {
             }
           }
           if (err.kind === 'context_length' && mayCompact) {
-            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto')) {
+            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined)) {
               compactions++;
               estimateBeforeCompaction = estimate;
               this.markSessionStart('compact');
@@ -1405,7 +1412,7 @@ export class SessionRunner {
           return end('refusal', false);
         }
         if (err instanceof ProviderError) {
-          if (err.kind === 'rate_limit' || err.kind === 'quota') {
+          if ((err.kind === 'rate_limit' || err.kind === 'quota') && !err.afterOutput) {
             limited.push(currentModel);
             const outcome = await handleLimit(engine, this, currentModel, err, limited, { sticky: !opts.oneTurnModel && !opts.refusal && !walk?.current });
             if (outcome.fallback) {
@@ -1470,13 +1477,32 @@ export class SessionRunner {
         }
         // nothing left: the last refusal stands, with one notice that says so
         if (walk.refused.length > 1) refusalNote = refusalWords.exhausted(from);
-      } else if (!declined) answered();
+      } else if (!declined && result.stopReason !== 'error') answered();
       lastRefusal = declined ? lastRefusal : undefined;
       const refusalMeta = () => ({ type: 'refusal', ...(refusalNote ? { outcome: 'exhausted' } : {}), canTryNext: !refusalNote && canTryNext(served) });
 
       const toolUses = result.content.filter((b): b is ToolUseBlock => b.type === 'tool_use');
       if (result.stopReason === 'max_tokens') lengthStops++;
       else lengthStops = 0;
+
+      // a reply the provider itself ended as an error (Gemini MALFORMED_FUNCTION_CALL) is no answer: its calls never run and the turn fails; its usage is already counted
+      if (result.stopReason === 'error') {
+        // a fallback entry that ended in an error did not answer: its notice says it failed, and "stay" keeps the session's model
+        if (walkPending && stepNotice) {
+          try {
+            engine.updateMessage(stepNotice.id, { meta: { ...stepNotice.meta, outcome: 'failed' } });
+          } catch {
+            /* gone: nothing to mark */
+          }
+          stepNotice = undefined;
+        }
+        if (toolUses.length) {
+          const notRun: ToolResultBlock[] = toolUses.map((u) => ({ type: 'tool_result', toolUseId: u.id, content: 'Not run: your reply ended with an error, so its tool calls were dropped.', isError: true, meta: { notRun: 'error' } }));
+          for (const r of notRun) engine.bus.emit({ type: 'tool.completed', sessionId: this.id, toolUseId: r.toolUseId, result: r });
+          engine.addMessage(this.id, { role: 'user', kind: 'normal', content: notRun });
+        }
+        throw new Error(`The model's reply ended with an error (${result.stopDetail ?? 'no reason given'}).`);
+      }
 
       // calls from a reply cut by the output limit or ended by a refusal never run: their input may be partial
       if (toolUses.length && (result.stopReason === 'max_tokens' || result.stopReason === 'refusal')) {
@@ -1634,7 +1660,9 @@ export class SessionRunner {
 
       const extra: ContentBlock[] = [];
       if (this.todos.length && iter > 0 && iter % 6 === 0 && !toolUses.some((u) => u.name === 'TodoWrite')) {
-        extra.push(reminder(`Current todo list:\n${this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}\nKeep it up to date with TodoWrite.`));
+        const list = this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n');
+        extra.push(reminder(list === this.todosShown ? 'The todo list has not changed since the last reminder. Keep it up to date with TodoWrite.' : `Current todo list:\n${list}\nKeep it up to date with TodoWrite.`));
+        this.todosShown = list;
       }
       // one note on the newest results (never an older row, so the cached prefix holds) once most of the budget is used
       const used = iter + 1;
@@ -1787,20 +1815,12 @@ export class SessionRunner {
     return reminder(`These instructions come from the user and apply to files in this part of the project. Follow them for this file and the files near it.\n\n${body}`).text;
   }
 
-  /** Delegate's device list, read once per turn so the tools the cache holds stay put within it. */
-  private delegateNote?: { loop: number; text: string };
-
   private specsFor(tools: Tool[], session: Session): ToolSpec[] {
     return tools.map((t) => ({
       name: t.name,
-      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.name === 'Delegate' ? t.description + this.delegateDevices(session) : t.description,
+      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.description,
       inputSchema: t.inputSchema,
     }));
-  }
-
-  private delegateDevices(session: Session): string {
-    if (this.delegateNote?.loop !== this.loops) this.delegateNote = { loop: this.loops, text: delegateCatalog(this.engine, session) };
-    return this.delegateNote.text;
   }
 
   /**
@@ -1820,12 +1840,21 @@ export class SessionRunner {
       return;
     }
     if (resolved.acp) return;
-    engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
     const session = this.session;
     const agent = engine.agentFor(session);
     const tools = engine.toolsFor(session, agent, mode, this.depth);
     const toolSpecs = this.specsFor(tools, session);
     const system = await this.systemFor(session, agent, modelRef, mode, tools.map((t) => t.name));
+    // no step gate here (the step cap is why this call runs), but Pause and a hard limit still hold: the stored work stands as the report.
+    // Read after the await above and before the reply placeholder, which would count as a model call
+    if (this.pausing) return;
+    const hit = checkChain(chainFor(engine, this.session));
+    if (hit?.level === 'hard') {
+      engine.audit(this.id, 'limit', `${hit.node.key} ${hit.kind}: ${hit.used} of ${hit.limit}`);
+      engine.notice(this.id, `${limitText(hit)} The work so far is above.`, 'warning');
+      return;
+    }
+    engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
     const cfg = engine.config.get();
     const build = (names: Set<string>) =>
       buildProviderMessages(engine.turnMessages(this.id), {
@@ -1850,6 +1879,7 @@ export class SessionRunner {
           temperature: agent.temperature,
           cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
           cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+          promptCache: cfg.context.promptCaching,
           signal,
           userId: 'conclave',
         },
@@ -1860,7 +1890,8 @@ export class SessionRunner {
       try {
         result = await call(toolSpecs.length > 0);
       } catch (err) {
-        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length) throw err;
+        // only a refused tool choice gets the send without tools, and not once Pause came in meanwhile
+        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length || !/tool/i.test(`${err.message} ${err.body ?? ''}`) || this.pausing) throw err;
         log.info(`final-answer turn: tool choice rejected (${err.message}); retrying without tools`);
         result = await call(false);
       }

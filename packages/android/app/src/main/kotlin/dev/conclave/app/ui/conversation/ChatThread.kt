@@ -404,7 +404,7 @@ fun ChatThreadScreen(
             } else {
                 // one column of at most 720dp, centered on tablets; its text at the Text size of Settings, Appearance.
                 // The chat is a session on the hub: its shared files load from it (FileCards.kt, ToolFold.kt), as on the web.
-                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s).live(live), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
+                CompositionLocalProvider(LocalDensity provides chatDensity(), LocalSessionWork provides SessionWork(s).live(live), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add, LocalChatMessages provides live.messages) {
                     LazyColumn(
                         state = listState,
                         reverseLayout = true,

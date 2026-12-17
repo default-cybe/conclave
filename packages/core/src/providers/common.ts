@@ -6,7 +6,7 @@ import type { ProviderConfig } from '../config/schema';
 import { catalogEntries, familyForProvider, findCatalogEntry, lookupModel, normalizeModelId, type CatalogEntry } from './catalog';
 import { DEFAULT_IDLE_TIMEOUT_MS, type FetchFn, type HttpOptions } from './http';
 import type { Effort } from './effort';
-import type { ChatRequest, ModelInfo, Provider, StreamEvent } from './types';
+import { ProviderError, type ChatRequest, type ModelInfo, type Provider, type StreamEvent } from './types';
 
 export interface ProviderOptions {
   /** Provider id from config ("anthropic", "zai", ...). */
@@ -71,6 +71,8 @@ export abstract class BaseProvider implements Provider {
       if (!items.length) return this.staticModels();
       return items.map((x) => (typeof x === 'string' ? this.model(x) : x));
     } catch (err) {
+      // a refused key goes up, so a key pool tries its next key and the registry shows the error
+      if (err instanceof ProviderError && err.status !== undefined && (err.kind === 'auth' || err.kind === 'quota' || err.kind === 'rate_limit')) throw err;
       const fallback = this.staticModels();
       if (fallback.length) return fallback;
       throw err;
@@ -96,6 +98,16 @@ export function toolTurnLabel(model: string, content: ContentBlock[], nameOf: (t
   const results = content.filter((b): b is ToolResultBlock => b.type === 'tool_result');
   if (!results.length || content.some((b) => b.type !== 'tool_result' && !(b.type === 'text' && !b.text.trim())) || results.some((r) => toolResultMedia(r).length)) return undefined;
   return results.map((r) => nameOf(r.toolUseId) ?? 'tool').join('\n');
+}
+
+/**
+ * The stream closed cleanly before the wire's own end event (message_stop,
+ * response.completed, finish_reason) or before a call's own end: its text or
+ * call input may be cut, so it is no answer and no call runs. A network error,
+ * retried like a dropped stream.
+ */
+export function cutBeforeEnd(provider: string): ProviderError {
+  return new ProviderError('network', `${provider}: stream ended before the reply finished, so it was not used`, { provider });
 }
 
 /** Parse streamed tool input JSON. Invalid JSON is kept under _raw and marked with _parseError. */

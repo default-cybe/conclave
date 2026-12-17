@@ -17,6 +17,7 @@ import { useNext } from '@/lib/next';
 import { Menu, type MenuItem } from '@/components/ui/Overlay';
 import { useChatUi } from '@/features/conversation/state';
 import { createFolder, deleteFolder, fileChat, FOLDER_GLYPHS, FOLDER_PEEK, FOLDER_SWATCHES, folderRows, moveFolder, patchFolder, sessionOfDrag, toggleFolder, useFolders, wireFolders, type ChatFolder, type FolderRow } from './folders';
+import { useSideOpen } from './sideOpen';
 import './side.css';
 
 export const GLYPH: Record<string, LucideIcon> = { folder: Folder, book: BookOpen, home: House, code: Code, shield: Shield, flask: FlaskConical, briefcase: Briefcase, star: Star };
@@ -30,6 +31,7 @@ export function NextFolders({ phone, onPick }: { phone?: boolean; onPick?: () =>
 function Folders({ phone, onPick }: { phone?: boolean; onPick?: () => void }) {
   const { list, open, loaded } = useFolders();
   const [making, setMaking] = useState(false);
+  const [expanded, toggle] = useSideOpen('folders');
   const query = useChatUi((s) => s.sideFilter)?.trim() ?? '';
   useEffect(wireFolders, []);
   const sessions = useHub((s) => s.sessions);
@@ -39,22 +41,32 @@ function Folders({ phone, onPick }: { phone?: boolean; onPick?: () => void }) {
   const now = useNow(60_000);
   const shown = list.map((f) => ({ f, rows: folderRows(f, sessions, waiting, now, query) })).filter((x) => !query || x.rows.length || x.f.name.toLowerCase().includes(query.toLowerCase()));
   if (query && !shown.length) return null;
+  // r8 §1.2 S7: closed by default (kept per device); a filter opens it so a match is never hidden
+  const show = expanded || !!query || making;
   return (
     <section aria-label="Folders" className="nx-folders" data-phone={phone || undefined}>
       <div className="nx-side-head">
-        <h2>Folders</h2>
+        <h2>
+          <button type="button" className="nx-disclose" aria-expanded={show} onClick={toggle}>
+            <ChevronRight className="nx-chevron size-3.5" strokeWidth={2} aria-hidden />
+            Folders
+            {!show && list.length > 0 && <span className="nx-num nx-disclose-n">{list.length}</span>}
+          </button>
+        </h2>
         {!query && (
           <button type="button" aria-label="New folder" className="nx-head-btn" onClick={() => setMaking(true)}>
             <FolderPlus className="size-3.5" strokeWidth={1.75} aria-hidden />
           </button>
         )}
       </div>
+      {!show ? null : <>
       {making && <NewFolder onDone={() => setMaking(false)} />}
       {shown.map(({ f, rows }, i) => (
         // a filter opens every folder with a match
         <FolderItem key={f.id} f={f} rows={rows} index={i} count={list.length} open={!!query || open.includes(f.id)} phone={phone} onPick={onPick} />
       ))}
       {loaded && list.length === 0 && !making && <p className="nx-side-hint">Folders hold chats from any project or device. Drag a chat onto one, or use its menu.</p>}
+      </>}
     </section>
   );
 }
@@ -276,7 +288,7 @@ export function folderTag(rows: readonly Pick<FolderRow, 'slot'>[]): keyof typeo
   return (['waiting', 'failed', 'running'] as const).find((k) => rows.some((r) => r.slot.kind === k));
 }
 
-const SLOT_CLASS: Record<FolderRow['slot']['kind'], string> = { waiting: 'text-warn', failed: 'text-fault', running: 'text-signal', time: 'text-fg-4' };
+const SLOT_CLASS: Record<FolderRow['slot']['kind'], string> = { waiting: 'text-warn', failed: 'text-fault', running: 'text-fg-3', time: 'text-fg-4' };
 
 function Child({ r, active, onPick }: { r: FolderRow; active: boolean; onPick?: () => void }): ReactNode {
   return (

@@ -1,0 +1,54 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "dusk",
+  "name": "Dusk",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": null
+  },
+  "colors": {
+    "light": {
+      "page": "#FFFDFD",
+      "rail": "#F1D8D3",
+      "lift": "#FFFFFF",
+      "sel": "#F9ECEA",
+      "rule": "#ECDFE0",
+      "ink": "#1B2A35",
+      "dim": "#575D69",
+      "base": "#24588A",
+      "chat": "#24588A",
+      "assistant": "#17694C",
+      "code": "#24588A",
+      "security": "#AD2740",
+      "canvas": "#8F4406",
+      "need": "#8F4406",
+      "needbg": "#FFE5C6",
+      "sun": "#FF7D5A",
+      "onsun": "#33100A",
+      "skyink": "#1B2A35"
+    },
+    "dark": {
+      "page": "#1B2340",
+      "rail": "#131930",
+      "lift": "#232C4C",
+      "sel": "#283255",
+      "rule": "#323C60",
+      "ink": "#F2EFF3",
+      "dim": "#B0B7D0",
+      "base": "#9FC6F2",
+      "chat": "#9FC6F2",
+      "assistant": "#8BDAB4",
+      "code": "#9FC6F2",
+      "security": "#FF9EA8",
+      "canvas": "#FFC77F",
+      "need": "#FFC77F",
+      "needbg": "#44341F",
+      "sun": "#FFD37D",
+      "onsun": "#2B1D02",
+      "skyink": "#F6F2F5"
+    }
+  }
+}

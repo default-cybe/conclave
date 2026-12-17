@@ -190,6 +190,7 @@ final class HubModel {
         if let me {
             self.me = me
             NextLook.shared.hydrate(me, from: self)
+            await NextLook.shared.loadPack(client: client)
         }
         if let ui { uiName = ui }
         if let info { self.info = info }
@@ -321,6 +322,9 @@ final class HubModel {
             meetingTick += 1
         case .other(let type) where type == "chatfolders.updated":
             Task { await loadFolders() }
+        // the owner's theme packs changed (r8 DESIGN 4.4): the active one again, if it is among them
+        case .other(let type) where type == "themes.updated":
+            Task { await NextLook.shared.loadPack(client: client, force: true) }
         case .hubCopyProgress(let p):
             hubCopy[p.sessionId] = p
         case .other(let type) where type == "alert.raised" || type == "alert.cleared":

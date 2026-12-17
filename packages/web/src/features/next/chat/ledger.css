@@ -1,0 +1,44 @@
+/* Next look v3, ledger items (r8 DESIGN.md §5). Everything is under html[data-look=next]; Classic never matches. */
+
+/* ---- progress row (#571) ---------------------------------------------- */
+.nx-prog-stack { display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px 76px; }
+.nx-prog {
+  position: relative; display: flex; height: 32px; align-items: center; gap: 12px; overflow: hidden;
+  border-radius: 8px; background: var(--bg-raise); padding: 0 10px; font-size: 12.5px;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+div:not(.nx-prog-stack) > .nx-prog { margin: 0 0 8px 76px; }
+/* several transfers: plain lines over their rules, no box each (less busy) */
+.nx-prog-stack:has(> .nx-prog + .nx-prog) > .nx-prog { height: 28px; padding: 0 2px; background: none; box-shadow: none; border-radius: 0; }
+.nx-prog-rule { position: absolute; inset: auto 0 0 0; height: 2px; overflow: hidden; background: var(--rule); }
+.nx-prog-settle { animation: nx-prog-out 300ms ease-in 1200ms both; }
+@keyframes nx-prog-out { to { opacity: 0; } }
+.nx-prog-indet { position: absolute; inset: 0 auto 0 0; width: 30%; background: var(--signal); animation: nx-prog-slide 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes nx-prog-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.nx-prog-more { margin-left: 10px; font-size: 12px; color: var(--fg-3); }
+.nx-prog-stop { flex: none; margin-right: -4px; border-radius: 6px; padding: 2px 6px; color: var(--fg-3); font-size: 12px; font-weight: 500; }
+.nx-prog-stop:hover { background: var(--bg-hover); color: var(--fault); }
+.nx-prog-stop:disabled { opacity: .5; }
+@media (max-width: 759px) {
+  .nx-prog-stack, div:not(.nx-prog-stack) > .nx-prog { margin-left: 0; }
+  .nx-prog { height: 44px; font-size: 13px; }
+  .nx-prog-stop { min-height: 44px; padding: 0 10px; }
+}
+:root[data-motion='reduce'] :is(.nx-prog-indet, .nx-prog-settle) { animation: none; }
+:root[data-motion='reduce'] .nx-prog-indet { width: 100%; opacity: .35; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) :is(.nx-prog-indet, .nx-prog-settle) { animation: none; }
+  :root:not([data-motion='full']) .nx-prog-indet { width: 100%; opacity: .35; }
+}
+
+/* ---- approval card in the transcript and Inbox (A12) -------------------
+   Flat like Home's rows: a soft need tint, no hairline box, no rise. */
+:root[data-look='next'] [aria-label^='Approval:'] {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--p-needbg, var(--warn)) 45%, var(--bg));
+  border-radius: 14px;
+  animation: none;
+}
+
+/* ---- numbers are tabular text, not monospace (G2) ---------------------- */
+:root[data-look='next'] .num.font-mono { font-family: inherit; font-variant-numeric: tabular-nums; }

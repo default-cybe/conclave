@@ -624,8 +624,8 @@ export function ToolRow({ item, sessionId, depth = 0, pictures }: { item: ToolIt
         <div className={ROW}>{head}</div>
       )}
 
-      {/* the Next look: an explicit n / m in the output becomes a progress row above the tail (#571) */}
-      {next && status === 'running' && info.kind === 'bash' && output && <ProgressRow output={output} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
+      {/* the Next look: an explicit n / m in the output becomes a progress row above the tail; a transfer with no total gets an indeterminate one; it settles, then folds (#571) */}
+      {next && ranHere.current && info.kind === 'bash' && <ProgressRow output={output ?? ''} status={status} since={item.run?.startedAt} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
       {status === 'running' && info.kind === 'bash' && output && <Terminal output={tail(output, 8)} className="mb-2" />}
 
       {longBash && (

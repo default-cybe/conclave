@@ -165,6 +165,8 @@ export interface NextPrefs {
   petHidden: string[];
   /** Home's pinned tiles, top to bottom. */
   homePins: string[];
+  /** The theme pack (built-in or custom, r8 DESIGN.md 4.1); missing: the built-in named by theme. A pack that has gone falls back at runtime. */
+  pack?: string;
 }
 
 export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'magenta', adaptive: false, pet: 'on', petHidden: [], homePins: [] };
@@ -174,7 +176,12 @@ export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('next must be an object');
   const p = v as Record<string, unknown>;
   const out: NextPrefs = { ...NEXT_DEFAULTS, ...saved };
-  for (const k of Object.keys(p)) if (!(k in NEXT_DEFAULTS)) throw new Error(`next.${k} is not a setting`);
+  for (const k of Object.keys(p)) if (!(k in NEXT_DEFAULTS) && k !== 'pack') throw new Error(`next.${k} is not a setting`);
+  if (p.pack !== undefined) {
+    if (p.pack === null) delete out.pack;
+    else if (typeof p.pack !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(p.pack)) throw new Error('next.pack must be a pack id');
+    else out.pack = p.pack;
+  }
   if (p.look !== undefined) {
     if (p.look !== 'classic' && p.look !== 'next') throw new Error('next.look must be classic or next');
     out.look = p.look;
