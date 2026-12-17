@@ -1999,8 +1999,9 @@ async fn meeting_pause(app: AppHandle, paused: bool) {
 
 /// Resolves once the last words reached the hub, or after 20 s with how many did not (web-6).
 #[tauri::command]
-async fn meeting_stop(app: AppHandle) -> u32 {
-    tauri::async_runtime::spawn_blocking(move || meeting::drain(&app, Duration::from_secs(20))).await.unwrap_or(0)
+async fn meeting_stop(app: AppHandle) -> Result<u32, String> {
+    // a failed drain is an error, never 0: 0 lets the hub wrap up without the last words
+    tauri::async_runtime::spawn_blocking(move || meeting::drain(&app, Duration::from_secs(20))).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

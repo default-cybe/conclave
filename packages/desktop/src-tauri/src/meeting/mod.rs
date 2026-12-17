@@ -80,9 +80,20 @@ struct Run {
     sys: Arc<ChannelShared>,
     stt: Arc<stt::Shared>,
     up: Arc<upload::Shared>,
+    t0: i64,
+}
+
+/// The uploads of the meeting that stopped last, until the hub took everything: End, Retry
+/// and the tray's End all wait on these, and a Retry after they gave up starts them again.
+#[derive(Clone)]
+struct Draining {
+    id: String,
+    up: Arc<upload::Shared>,
+    t0: i64,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+static DRAINING: Mutex<Option<Draining>> = Mutex::new(None);
 static OPEN_ID: Mutex<Option<String>> = Mutex::new(None);
 static STT: Mutex<Option<SttStatus>> = Mutex::new(None);
 /// Who transcribes ("assemblyai", "deepgram", "local") and why it fell back, if it did.
@@ -454,14 +465,15 @@ pub fn start(app: &AppHandle, id: &str) -> Result<(), String> {
         sys: Arc::default(),
         stt: Arc::new(stt::Shared::default()),
         up: Arc::new(upload::Shared::default()),
+        t0: wire::now_ms(),
     };
-    let hub = Arc::new(upload::Hub::new(base, token, client_id, id.to_string(), wire::now_ms()));
+    let hub = Arc::new(upload::Hub::new(base, token, client_id, id.to_string(), run.t0));
     {
-        let (up, stop, hub) = (run.up.clone(), run.stop.clone(), hub.clone());
+        let (up, stop, hub, app) = (run.up.clone(), run.stop.clone(), hub.clone(), app.clone());
         spawn("meeting-up", move || {
             // every other holder of `hub` is a speech to text thread (Pipeline): once they are gone, so are the last words
             upload::run(&hub, &up, &stop, upload::DRAIN, || Arc::strong_count(&hub) > 1);
-            up.finished.store(true, Ordering::Relaxed);
+            uploads_done(&app, &up);
         });
     }
     // the overlay's controls by keyboard (web-20); with the other meeting hotkeys, gone at stop
@@ -553,7 +565,11 @@ impl Pipeline {
                 });
             }
             let (q, stop, paused, idle) = (self.stt.clone(), self.stop.clone(), self.paused.clone(), self.stt.idle.clone());
-            spawn(name, move || capture::run_channel(ch, shared, stop, paused, idle, on, Some(tx), |s| q.push(s.into())));
+            spawn(name, move || {
+                // the local STT thread waits for this worker's last flush after stop (web-6)
+                let _capturing = stt::Capturing::new(q.clone());
+                capture::run_channel(ch, shared, stop, paused, idle, on, Some(tx), |s| q.push(s.into()))
+            });
         }
     }
 
@@ -595,24 +611,74 @@ impl Pipeline {
 
 /// The overlay's End: stop listening, then wait at most `within` until the last words are
 /// transcribed and the hub took them. Returns how many are still unsent (0: the hub can wrap up).
-/// Called again (Retry) it waits on the same uploads while they still try (`upload::DRAIN`).
+/// Called again (a second End, Retry) it waits on the same uploads; once they gave up, Retry
+/// sends what is left again.
 pub fn drain(app: &AppHandle, within: Duration) -> u32 {
-    static LAST: Mutex<Option<Arc<upload::Shared>>> = Mutex::new(None);
     if let Some(r) = RUN.lock().unwrap().as_ref() {
-        *LAST.lock().unwrap() = Some(r.up.clone());
+        *DRAINING.lock().unwrap() = Some(Draining { id: r.id.clone(), up: r.up.clone(), t0: r.t0 });
     }
     stop(app);
-    let Some(up) = LAST.lock().unwrap().take() else { return 0 };
+    // kept, not taken: an End meanwhile must wait on the same uploads, never see nothing to wait for
+    let Some(d) = DRAINING.lock().unwrap().clone() else { return 0 };
+    let left = wait_sent(&d.up, within, || resend(app, &d));
+    if left == 0 {
+        let mut cur = DRAINING.lock().unwrap();
+        if cur.as_ref().is_some_and(|c| Arc::ptr_eq(&c.up, &d.up)) {
+            *cur = None;
+        }
+    }
+    left
+}
+
+/// Waits at most `within` for the uploads to finish; uploads that gave up with words left
+/// start again first (`resend`, once however many wait). Returns how many are unsent.
+fn wait_sent(up: &upload::Shared, within: Duration, resend: impl FnOnce()) -> u32 {
+    if !all_sent(up) && up.finished.swap(false, Ordering::SeqCst) {
+        resend();
+    }
     let until = Instant::now() + within;
-    while !up.finished.load(Ordering::Relaxed) && Instant::now() < until {
+    while !up.finished.load(Ordering::SeqCst) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
     let left = up.outbox.lock().unwrap().len() as u32;
-    if up.finished.load(Ordering::Relaxed) {
-        return left;
+    if up.finished.load(Ordering::SeqCst) {
+        left
+    } else {
+        left.max(1)
     }
-    *LAST.lock().unwrap() = Some(up);
-    left.max(1)
+}
+
+/// Retry after the uploads gave up: a new `meeting-up` for what is left, nothing more to come.
+fn resend(app: &AppHandle, d: &Draining) {
+    let up = d.up.clone();
+    match crate::hub_creds(app) {
+        Ok((base, token)) => {
+            let hub = upload::Hub::new(base, token, crate::meeting_client_id(app), d.id.clone(), d.t0);
+            let app = app.clone();
+            spawn("meeting-up", move || {
+                upload::run(&hub, &up, &AtomicBool::new(true), upload::DRAIN, || false);
+                uploads_done(&app, &up);
+            });
+        }
+        Err(e) => {
+            log::warn!("meeting: resend: {e}");
+            up.finished.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// `meeting-up` returned. The focus key stays while words wait for Retry, so the overlay's
+/// recovery stays reachable by keyboard (web-20); it goes once nothing waits or the meeting is over.
+fn uploads_done(app: &AppHandle, up: &upload::Shared) {
+    up.finished.store(true, Ordering::SeqCst);
+    if all_sent(up) && RUN.lock().unwrap().is_none() {
+        let _ = app.global_shortcut().unregister(KEY_FOCUS);
+    }
+}
+
+/// The uploads finished and nothing waits for a Retry: sent, or the meeting is over on the hub.
+fn all_sent(up: &upload::Shared) -> bool {
+    up.finished.load(Ordering::SeqCst) && (up.ended.load(Ordering::Relaxed) || up.outbox.lock().unwrap().len() == 0)
 }
 
 pub fn stop(app: &AppHandle) {
@@ -622,8 +688,13 @@ pub fn stop(app: &AppHandle) {
     run.stt.wake.notify_all();
     run.up.wake.notify_all();
     let click = CLICK_KEY.lock().unwrap().take();
-    for key in [KEY_ANSWER, KEY_PAUSE, KEY_PREV, KEY_NEXT, KEY_DISPLAY_NEXT, KEY_DISPLAY_PREV, KEY_PEEK, KEY_FOCUS].into_iter().chain(click) {
+    // not KEY_FOCUS: it stays until the last words are sent (uploads_done), for the overlay's Retry
+    for key in [KEY_ANSWER, KEY_PAUSE, KEY_PREV, KEY_NEXT, KEY_DISPLAY_NEXT, KEY_DISPLAY_PREV, KEY_PEEK].into_iter().chain(click) {
         let _ = app.global_shortcut().unregister(key);
+    }
+    // the uploads already finished (the hub ended the meeting): nothing will unregister it later
+    if all_sent(&run.up) {
+        let _ = app.global_shortcut().unregister(KEY_FOCUS);
     }
     // nothing can turn it off once the hotkey is gone
     if CLICK_THROUGH.load(Ordering::Relaxed) {
@@ -641,6 +712,9 @@ pub fn end(app: &AppHandle) {
     if let Some(r) = RUN.lock().unwrap().as_ref() {
         // meeting-up sends the last segments first, then the end
         r.up.end_on_hub.store(true, Ordering::Relaxed);
+    } else if let Some(d) = DRAINING.lock().unwrap().clone().filter(|d| !d.up.finished.load(Ordering::SeqCst)) {
+        // the overlay's End is still sending the last words: the hub ends after them, not before
+        d.up.end_on_hub.store(true, Ordering::Relaxed);
     } else if let Some(id) = OPEN_ID.lock().unwrap().clone() {
         if let Ok((base, token)) = crate::hub_creds(app) {
             let client_id = crate::meeting_client_id(app);
@@ -1062,8 +1136,48 @@ fn stop_and_say(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_height, edge_tab, first_registered, should_emit, with_rec_dot, Hearing, Levels, KEY_CLICK, KEY_CLICK_FALLBACK};
+    use super::{clamp_height, edge_tab, first_registered, should_emit, upload, wait_sent, wire, with_rec_dot, Hearing, Levels, KEY_CLICK, KEY_CLICK_FALLBACK};
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    fn backlog(n: u64) -> Arc<upload::Shared> {
+        let up = Arc::new(upload::Shared::default());
+        for seq in 0..n {
+            up.push(wire::Segment { seq, channel: wire::Channel::Them, start_ms: 0, end_ms: 1, text: "s".into(), is_final: true, speech_end_at: None, final_at: None });
+        }
+        up
+    }
+
+    /// The uploads gave up with words left: Retry sends them again (once, however many ask),
+    /// and reports 0 only after they went out; asked again after that, nothing is resent (web-6).
+    #[test]
+    fn retry_after_the_uploads_gave_up_sends_the_rest_again() {
+        let up = backlog(2);
+        up.finished.store(true, Ordering::SeqCst);
+        let mut resent = 0;
+        let left = wait_sent(&up, Duration::from_secs(5), || {
+            resent += 1;
+            let up = up.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                up.outbox.lock().unwrap().take_batch();
+                up.finished.store(true, Ordering::SeqCst);
+            });
+        });
+        assert_eq!((left, resent), (0, 1));
+        assert_eq!(wait_sent(&up, Duration::ZERO, || panic!("nothing to resend")), 0);
+    }
+
+    /// Still sending when the wait runs out: never 0, so the hub does not wrap up early,
+    /// and a second End meanwhile starts no second upload.
+    #[test]
+    fn still_sending_is_never_reported_as_done() {
+        let up = backlog(0);
+        assert_eq!(wait_sent(&up, Duration::from_millis(100), || panic!("still running")), 1);
+        let up = backlog(3);
+        assert_eq!(wait_sent(&up, Duration::from_millis(100), || panic!("still running")), 3);
+    }
 
     #[test]
     fn click_through_falls_back_to_shift_when_the_hotkey_is_taken() {

@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Live, Menu, endMeeting, onEscape } from '../src/overlay/Live';
+import { showsReady } from '../src/overlay/Overlay';
 import { levelSource, levelsOrSame } from '../src/overlay/frame';
 import { meetingApi, HubError, type Req } from '../src/overlay/hub';
 import { emptyView, loadDetail } from '../src/overlay/model';
@@ -78,11 +79,36 @@ describe('End (web-6)', () => {
     expect(calls).toEqual(['end']);
   });
 
-  test('no desktop or a failed stop: the hub still ends', async () => {
+  test('no desktop or an older desktop (no count): the hub still ends', async () => {
     calls.length = 0;
     await endMeeting(() => undefined, end);
-    await endMeeting(() => Promise.reject(new Error('ipc')), end);
+    await endMeeting(() => Promise.resolve(undefined), end);
     expect(calls).toEqual(['end', 'end']);
+  });
+
+  test('a failed stop is an error, not leave to wrap up without the last words', async () => {
+    calls.length = 0;
+    await expect(endMeeting(() => Promise.reject(new Error('ipc')), end)).rejects.toThrow('ipc');
+    expect(calls).toEqual([]);
+  });
+
+  test('a second End while the first still sends waits on it: one stop, one hub End', async () => {
+    calls.length = 0;
+    const [a, b] = await Promise.all([endMeeting(stopping(0), end), endMeeting(stopping(0), end)]);
+    expect([a, b]).toEqual([0, 0]);
+    expect(calls).toEqual(['stop', 'drained', 'end']);
+    // done: the next End runs again
+    await endMeeting(stopping(0), end);
+    expect(calls.filter((c) => c === 'stop')).toHaveLength(2);
+  });
+
+  test('the live screen stays while End sends or offers Retry, even before the hub has a word', () => {
+    expect(showsReady('ready', false, undefined)).toBe(true);
+    expect(showsReady('ready', false, 'sending')).toBe(false);
+    expect(showsReady('ready', false, 2)).toBe(false);
+    expect(showsReady('ready', false, new Error('ipc'))).toBe(false);
+    expect(showsReady('ready', true, undefined)).toBe(false);
+    expect(showsReady('live', false, undefined)).toBe(false);
   });
 });
 
