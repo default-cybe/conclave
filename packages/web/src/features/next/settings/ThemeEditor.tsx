@@ -211,7 +211,17 @@ export function ThemeEditor({ id }: { id: string }) {
         <label className="nx-ed-up">
           <Upload className="size-3.5" strokeWidth={1.75} aria-hidden />
           Add files
-          <input type="file" multiple hidden onChange={(e) => (void add(e.target.files), (e.target.value = ''))} />
+          <input
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              // copy first: clearing value empties the live FileList before add() reads past its first await
+              const fl = [...(e.target.files ?? [])];
+              e.target.value = '';
+              void add(fl);
+            }}
+          />
         </label>
       )}
     </div>

@@ -60,7 +60,9 @@ export function capOf(p: string): number {
 export function checkSvg(text: string): string | null {
   if (text.length > CAPS.svg) return 'is over 64 KB';
   const t = text.toLowerCase();
-  for (const bad of ['<script', '<foreignobject', '<iframe', '<embed', '<object', '<!entity', '<!doctype', '@import', 'javascript:']) if (t.includes(bad)) return `may not contain ${bad}`;
+  // <style> and character references (&#…;) could hide CSS the checks below cannot see
+  for (const bad of ['<script', '<style', '<foreignobject', '<iframe', '<embed', '<object', '<!entity', '<!doctype', '@import', 'javascript:', '&#', '\\']) if (t.includes(bad)) return `may not contain ${bad}`;
+  if (URL_FUNCS.test(t)) return 'may not use image-set(), image(), src() or similar';
   if (/\son[a-z]+\s*=/.test(t)) return 'may not have on… event attributes';
   for (const m of t.matchAll(/(?:xlink:)?href\s*=\s*["']?\s*([^"'\s>]*)/g)) if (!m[1].startsWith('#')) return 'may only link inside itself (href="#…")';
   for (const m of t.matchAll(/data:([a-z0-9.+/-]*)/g)) if (!/^image\/(png|jpeg|webp)$/.test(m[1])) return 'may only embed data:image/png, jpeg or webp';
@@ -68,13 +70,48 @@ export function checkSvg(text: string): string | null {
   return null;
 }
 
+/** CSS functions besides url() that take a URL string: refused everywhere. */
+const URL_FUNCS = /(^|[^a-z0-9_-])(-[a-z]+-)?(image-set|image|src|cross-fade|element)\s*\(/i;
+
+/**
+ * Why the braces, strings or comments of a CSS text are unsafe to nest under
+ * the Next root, or null: a '}' that closes a block it did not open, an
+ * unclosed block, string or comment would let rules escape the wrapper.
+ */
+function checkBlocks(text: string): string | null {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) return 'has a comment that is not closed';
+      i = end + 1;
+    } else if (c === '"' || c === "'") {
+      const end = text.indexOf(c, i + 1);
+      if (end < 0 || text.slice(i, end).includes('\n')) return 'has a string that is not closed';
+      i = end;
+    } else if (c === '{') depth++;
+    else if (c === '}' && --depth < 0) return 'has a } that closes nothing';
+  }
+  return depth ? 'has a { that is not closed' : null;
+}
+
 /** Why a CSS file is refused, or null. `files` are the pack's paths, for url() targets. */
 export function checkCss(text: string, files?: ReadonlySet<string>): string | null {
   if (text.length > CAPS.css) return 'is over 128 KB';
   const t = text.toLowerCase();
   for (const bad of ['@import', '@namespace', 'expression(', 'behavior:', '-moz-binding', 'javascript:', '</style']) if (t.includes(bad)) return `may not contain ${bad}`;
-  // a backslash escape could spell any of the above
-  if (/\\[0-9a-f]/i.test(text)) return 'may not use backslash escapes';
+  // a backslash escape could spell any token (ur\l, @\import) or a brace, so none at all
+  if (text.includes('\\')) return 'may not use backslashes (CSS escapes)';
+  if (URL_FUNCS.test(t)) return 'may not use image-set(), image(), src() or similar; use url(images/…)';
+  const blocks = checkBlocks(text);
+  if (blocks) return blocks;
+  // every url( must be one well-formed url(path) the loop below can check
+  const WHOLE = /url\(\s*(["']?)[^"'()\s]*\1\s*\)/iy;
+  for (const m of t.matchAll(/url\(/g)) {
+    WHOLE.lastIndex = m.index!;
+    if (!WHOLE.test(text)) return 'has a url( that is not url(images/…) or url(fonts/…)';
+  }
   for (const m of text.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gi)) {
     const u = m[2];
     if (!safePath(u) || !/^(images|fonts)\//.test(u)) return `url(${u}) must point to a file in images/ or fonts/ of this pack`;

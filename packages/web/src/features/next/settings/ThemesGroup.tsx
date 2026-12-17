@@ -99,8 +99,17 @@ export function ThemesGroup() {
               New from current
             </button>
           )}
-          <button type="button" className="nx-tool" onClick={() => void choosePack('magenta', all)} disabled={active === 'magenta'}>
-            Reset
+          <button
+            type="button"
+            className="nx-tool"
+            onClick={() => {
+              // leaving a pack of your own asks first; it stays in the list either way
+              if (current && !current.builtin && !confirm(`Switch from ${current.name} to ${all.find((p) => p.id === 'magenta')?.name ?? 'Purple Magenta'}? Your theme stays in the list.`)) return;
+              void choosePack('magenta', all);
+            }}
+            disabled={active === 'magenta'}
+          >
+            Use default
           </button>
         </div>
       }

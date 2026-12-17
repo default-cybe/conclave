@@ -135,3 +135,19 @@ export const polarityOf = (pack: ResolvedPack | null, app: 'light' | 'dark'): 'l
   const p = pack?.behavior?.polarity;
   return p === 'light' || p === 'dark' ? p : app;
 };
+
+/**
+ * Pack icons over every lucide glyph of the Next look: lucide puts
+ * class="lucide lucide-<id>" on each <svg>, so one rule per mapped id draws
+ * the pack SVG as a mask in the text colour and hides the lucide strokes.
+ * Components need no change, and Classic never matches the Next root.
+ */
+export const iconCss = (icons: Record<string, string>): string =>
+  Object.entries(icons)
+    .filter(([id]) => /^[a-z0-9-]+$/.test(id))
+    .map(([id, url]) => {
+      const sel = `html[data-look='next'] svg.lucide-${id}`;
+      const m = `url("${url.replace(/"/g, '%22')}") center / contain no-repeat`;
+      return `${sel}{background:currentColor;-webkit-mask:${m};mask:${m}}${sel}>*{display:none}`;
+    })
+    .join('\n');

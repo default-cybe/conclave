@@ -1,11 +1,12 @@
 /**
  * One pack in Settings > Themes (r8 DESIGN.md §4.10): its name, four
- * swatches (page, rail, accent, ink) for light and dark, and "Aa 0123" in
- * its UI face. Click uses it; ⋯ has the rest.
+ * swatches (page, rail, accent, ink) for light and dark, and the names of
+ * its UI and reading faces set in those faces. Click uses it; ⋯ has the rest.
  */
 import { useEffect, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Menu, type MenuItem } from '@/components/ui';
+import { familyCss } from '@/lib/next/theme/css';
 import { detailOf, type PackDetail, type PackSummary } from './packs';
 
 const KEYS = ['page', 'rail', 'base', 'ink'] as const;
@@ -21,7 +22,10 @@ export function PackCard({ pack, active, items, onUse }: { pack: PackSummary; ac
     return () => void (live = false);
   }, [pack, offline]);
   const r = d?.resolved;
-  const ui = r?.fonts?.roles?.ui;
+  const ui = r?.fonts?.roles?.ui?.family;
+  const reading = r?.fonts?.roles?.reading?.family;
+  // a custom face is registered only while its pack is active; other cards fall back to the app face
+  const face = (family?: string) => (r && family ? { fontFamily: familyCss(r, family, 'var(--sans)') } : undefined);
   return (
     <div className="nx-pack" data-active={active || undefined}>
       <button type="button" role="radio" aria-checked={active} onClick={onUse} className="nx-pack-use" aria-label={`Use ${pack.name}`}>
@@ -37,8 +41,13 @@ export function PackCard({ pack, active, items, onUse }: { pack: PackSummary; ac
         </span>
         <span className="nx-pack-name">{pack.name}</span>
         <span className="nx-pack-meta">
-          {/* the pack's UI face; until it loads, the app's own (a bare system-ui can land on a mono face) */}
-          <span style={ui?.family ? { fontFamily: `"${ui.family}", var(--sans)` } : undefined}>Aa 0123</span>
+          {/* the pack's UI and reading faces, each named in itself; until the detail loads, a plain sample */}
+          <span style={face(ui)} title={ui ? `Interface: ${ui}` : undefined}>{ui ?? 'Aa 0123'}</span>
+          {reading && reading !== ui && (
+            <span style={face(reading)} title={`Reading: ${reading}`}>
+              {reading}
+            </span>
+          )}
           {!pack.builtin && <span data-bad={!pack.valid || undefined}>{pack.valid ? 'Yours' : 'Has errors'}</span>}
         </span>
       </button>

@@ -17,7 +17,7 @@ import { unqualify } from '@conclave/core/themes/resolve';
 import { validateResolved } from '@conclave/core/themes/validate';
 import { api } from '@/lib/api';
 import { reducedNow } from '@/components/motion/useReducedMotion';
-import { packCss, packFamily } from './css';
+import { iconCss, packCss, packFamily } from './css';
 import { shownPack, useThemeStore } from './store';
 
 export const CACHE_PREFIX = 'conclave.next.pack.';
@@ -80,7 +80,11 @@ async function loadIcons(p: ResolvedPack, g: number): Promise<void> {
       }
     }),
   );
-  if (g === gen) useThemeStore.setState({ icons, stroke: p.icons?.stroke ?? 1.75 });
+  if (g !== gen) return;
+  useThemeStore.setState({ icons, stroke: p.icons?.stroke ?? 1.75 });
+  // lucide glyphs drawn directly by components (rail, composer, Preview, Canvas...) follow the pack too
+  if (Object.keys(icons).length) node('nx-pack-icons').textContent = iconCss(icons);
+  else drop('nx-pack-icons');
 }
 
 async function loadCss(p: ResolvedPack, g: number): Promise<void> {
@@ -116,7 +120,7 @@ export const cssFor = (p: ResolvedPack) => packCss(p, { reduce: reducedNow() });
 export function applyPack(p: ResolvedPack | null): void {
   const g = ++gen;
   if (!p) {
-    for (const id of ['nx-pack-vars', 'nx-pack-css']) drop(id);
+    for (const id of ['nx-pack-vars', 'nx-pack-css', 'nx-pack-icons']) drop(id);
     for (const f of faces) document.fonts.delete(f);
     faces = [];
     blobs.forEach((u) => URL.revokeObjectURL(u));

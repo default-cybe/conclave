@@ -43,7 +43,8 @@ export function registerNextThemes(ctx: MockCtx, granted: boolean) {
     description: 'Classic Black, Preview and Open in Canvas in +, a This chat tab.',
     colors: { dark: { base: '#9AB8E8', chat: '#9AB8E8' }, light: { base: '#2F5A93', chat: '#2F5A93' } },
     shape: { radius: { composer: 12, card: 10 } },
-    icons: { map: { folder: 'icons/folder.svg' } },
+    // one diamond for several ids, so a shot shows the pack reaching rail, composer and chips
+    icons: { map: { folder: 'icons/folder.svg', search: 'icons/diamond.svg', house: 'icons/diamond.svg', plus: 'icons/diamond.svg', mic: 'icons/diamond.svg', monitor: 'icons/diamond.svg' } },
     slots: { 'composer.plus': ['attach.files', 'attach.device', 'preview', 'canvas.open'], 'rightpanel.tabs': ['artifact', 'details', 'panel:this-chat', 'files', 'findings'] },
     panels: [{ id: 'this-chat', title: 'This chat', file: 'panels/this-chat.html', place: 'rightpanel' }],
   };
@@ -52,6 +53,7 @@ export function registerNextThemes(ctx: MockCtx, granted: boolean) {
     new Map([
       ['theme.json', enc(JSON.stringify(kai, null, 2))],
       ['icons/folder.svg', enc('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.75"><path d="M3 7h6l2 2h10v9H3z"/></svg>')],
+      ['icons/diamond.svg', enc('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z"/></svg>')],
       ['panels/this-chat.html', enc(PANEL)],
     ]),
   );

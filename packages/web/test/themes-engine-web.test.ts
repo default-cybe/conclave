@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { BUILTIN_PACKS, builtinPack, ICON_IDS, resolvePack, type ResolvedPack } from '@conclave/core/themes/index';
-import { packCss, polarityOf, varOf } from '../src/lib/next/theme/css';
+import { iconCss, packCss, polarityOf, varOf } from '../src/lib/next/theme/css';
 import { dataMessage, panelMessage, themeTokens } from '../src/lib/next/theme/panel';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -103,4 +103,17 @@ test('Icon.tsx draws every icon id core publishes', () => {
   const map = /const LUCIDE[^{]*\{([\s\S]*?)\n\};/.exec(icon)![1];
   const ids = [...map.matchAll(/'?([a-z0-9-]+)'?:\s*[A-Z]/g)].map((m) => m[1]).sort();
   expect(ids).toEqual([...ICON_IDS].sort());
+});
+
+describe('iconCss', () => {
+  test("a pack mapping 'search' redraws every lucide search glyph under the Next root only", () => {
+    const css = iconCss({ search: 'data:image/svg+xml;utf8,%3Csvg%3E"', 'bad id': 'x', 'x"]{}': 'y' });
+    expect(css).toContain("html[data-look='next'] svg.lucide-search{background:currentColor;");
+    expect(css).toContain("html[data-look='next'] svg.lucide-search>*{display:none}");
+    expect(css).not.toContain('bad id');
+    expect(css).not.toContain('"]{}');
+    expect(css).not.toMatch(/%3E"\)/);
+    for (const rule of css.split('\n')) expect(rule.startsWith("html[data-look='next'] ")).toBe(true);
+    expect(iconCss({})).toBe('');
+  });
 });

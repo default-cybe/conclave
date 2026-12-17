@@ -244,6 +244,9 @@
 /* Menu: Next menus and popovers (model, /, @, +); touch sheets rise further */
 .nx-menu { animation: var(--nx-a-menu-open, nx-menu 180ms var(--nx-out) both); }
 .nx-menu[data-leaving] { animation: var(--nx-a-menu-close, nx-menu-out 150ms var(--ease-in) both); }
+/* the shared Popover, + and ⋯ menus (anim-pop; a leaving Popover is inert) follow the same tokens under Next */
+:root[data-look='next'] .anim-pop { animation: var(--nx-a-menu-open, nx-menu 180ms var(--nx-out) both); }
+:root[data-look='next'] .anim-out[inert] { animation: var(--nx-a-menu-close, nx-menu-out 150ms var(--ease-in) both); }
 @keyframes nx-menu { from { opacity: 0; transform: translateY(6px); } }
 @keyframes nx-menu-out { to { opacity: 0; transform: translateY(6px); } }
 @media (pointer: coarse) { @keyframes nx-menu { from { opacity: 0; transform: translateY(12px); } } }
@@ -370,14 +373,14 @@
 
 /* ---- reduced motion: every Next animation off, no view transition ---- */
 :root[data-motion='reduce'] :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop, .nx-panel-open) { animation: none !important; }
-:root[data-motion='reduce'][data-look='next'] .log-unit:last-child { animation: none !important; }
+:root[data-motion='reduce'][data-look='next'] :is(.log-unit:last-child, .anim-pop, .anim-out[inert]) { animation: none !important; }
 :root[data-motion='reduce'] :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
 :root[data-motion='reduce'][data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full'])[data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='full'])[data-look='next'] .log-unit:last-child,
+  :root:not([data-motion='full'])[data-look='next'] :is(.log-unit:last-child, .anim-pop, .anim-out[inert]),
   :root:not([data-motion='full']) :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop, .nx-panel-open) { animation: none !important; }
   :root:not([data-motion='full']) :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
 }

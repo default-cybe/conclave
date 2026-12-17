@@ -73,6 +73,23 @@ export function toHex(color: string): string | null {
   }
 }
 
+/** WCAG 2 contrast ratio of fg on bg (fg alpha blended over bg), or null when either colour does not parse. */
+export function contrast(fg: string, bg: string): number | null {
+  const f = toHex(fg);
+  const b = toHex(bg);
+  if (!f || !b) return null;
+  const ch = (h: string, i: number) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16) / 255;
+  const a = ch(f, 3);
+  const lum = (rgb: number[]) => {
+    const [r, g, bl] = rgb.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const back = [0, 1, 2].map((i) => ch(b, i));
+  const L1 = lum([0, 1, 2].map((i) => ch(f, i) * a + back[i] * (1 - a)));
+  const L2 = lum(back);
+  return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+}
+
 /** A copy of the pack with every colour (colors.*, art.*) as #rrggbbaa. */
 export function nativeColors<T extends { colors?: Record<string, Record<string, string> | undefined>; art?: Record<string, string | undefined> }>(p: T): T {
   const out = structuredClone(p);

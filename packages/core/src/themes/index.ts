@@ -7,7 +7,7 @@ export * from './types';
 export { BUILTIN_IDS, BUILTIN_PACKS, builtinPack } from './builtin/index';
 export { validateTheme, validateResolved, THEME_SCHEMA } from './validate';
 export { resolvePack, merge, qualify, unqualify, nearestBuiltin, ROOT_PACK } from './resolve';
-export { toHex, nativeColors } from './color';
+export { toHex, nativeColors, contrast } from './color';
 export { CAPS, checkCss, checkSvg, mimeOf, safePath } from './content';
 
 /** Icon ids <Icon> draws without a pack (web lib/next/theme/Icon.tsx keeps the same list; a test checks). */

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { contrast } from '../src/themes/color';
 import { BUILTIN_PACKS, builtinPack, checkCss, checkSvg, mimeOf, resolvePack, safePath, toHex, validateResolved, validateTheme, type ThemePack } from '../src/themes/index';
 import { placeAll, overflowOf, SLOT_NAMES } from '../src/themes/slots';
 import { ThemeStore } from '../src/themes/store';
@@ -129,6 +130,30 @@ test('content checks', () => {
   const files = new Set(['images/a.png']);
   expect(checkCss('.x { background: url("images/a.png"); color: red }', files)).toBeNull();
   for (const bad of ['@import "x.css";', '.x{background:url(https://evil/x)}', '.x{background:url(//evil/x)}', '.x{background:url(images/../theme.json)}', '.x{background:url(images/b.png)}', '</style><script>', '.x{content:"\\40 import"}', '.x{behavior: url(x.htc)}']) expect(checkCss(bad, files)).not.toBeNull();
+  // validator round 1 bypasses: escapes, image-set, brace escape, SVG <style>
+  const bypass = [
+    '.x{background:image-set("https://evil.example/x.png" 1x)}',
+    '.x{background:-webkit-image-set(url(images/a.png) 1x, "https://evil.example/y.png" 2x)}',
+    '.x{background:ur\\l(https://evil.example/z.png)}',
+    '@\\import "https://evil.example/a.css";',
+    '} body{display:none} html{',
+    '.x{color:red}}',
+    '.x{color:red',
+    '.x{content:"}',
+    '/* open',
+    '.x{background:url( https://evil.example/q.png )}',
+    '.x{background:url("images/a.png" ) url(}',
+  ];
+  for (const bad of bypass) expect(checkCss(bad, files)).not.toBeNull();
+  expect(checkCss('.x{content:"{"} @media (width < 600px){.y{color:red}} /* } */', files)).toBeNull();
+  for (const bad of ['<svg><style>*{background:image-set("https://evil.example/s.png" 1x)}</style></svg>', '<svg style="fill:image-set(&quot;https://e/x&quot; 1x)"/>', '<svg style="fill:u&#114;l(https://e/x)"/>']) expect(checkSvg(bad)).not.toBeNull();
+  expect(contrast('#141414', '#111111')!).toBeLessThan(1.2);
+  expect(contrast('#000', '#fff')!).toBeCloseTo(21, 0);
+  const low = resolvePack('magenta', (x) => builtinPack(x)).pack!;
+  expect(validateResolved(low).filter((i) => i.message.includes('contrast'))).toEqual([]);
+  low.colors!.dark!.ink = '#141414';
+  low.colors!.dark!.page = '#111111';
+  expect(validateResolved(low).find((i) => i.path === '/colors/dark/ink')?.severity).toBe('warning');
   expect(safePath('fonts/a.woff2')).toBe(true);
   for (const bad of ['../x', '/etc/passwd', 'a\\b', 'C:/x', '.hidden', 'a/./b', '']) expect(safePath(bad)).toBe(false);
   expect(mimeOf('panels/x.html')).toBe('text/plain; charset=utf-8');

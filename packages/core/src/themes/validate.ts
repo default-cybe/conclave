@@ -8,6 +8,7 @@
  */
 import SCHEMA from './schema.json';
 import { checkCss, checkSvg } from './content';
+import { contrast } from './color';
 import { ACTIONS, SLOT_SURFACE, WIDGETS, fitsSlot, isSlotName, type SlotName } from './slots';
 import type { ResolvedPack, ThemeIssue, ThemePack } from './types';
 
@@ -155,6 +156,17 @@ export function validateResolved(p: ResolvedPack): ThemeIssue[] {
     if (!u || u === 'none') continue;
     if (u.keyframes && !kf.has(u.keyframes)) out.push({ path: ptr('/motion/use', el) + '/keyframes', message: `no keyframes named ${u.keyframes}`, severity: 'error' });
     if (u.easing && !ez.has(u.easing)) out.push({ path: ptr('/motion/use', el) + '/easing', message: `no easing named ${u.easing}`, severity: 'error' });
+  }
+  // readability: WCAG 2 AA, 4.5:1 for text, 3:1 for secondary text and accents (a warning: the owner may want it)
+  const PAIRS: [fg: string, bg: string, min: number][] = [['ink', 'page', 4.5], ['ink', 'lift', 4.5], ['ink', 'rail', 4.5], ['dim', 'page', 3], ['base', 'page', 3], ['onsun', 'sun', 4.5], ['onAccent', 'base', 4.5]];
+  for (const pol of ['light', 'dark'] as const) {
+    const c = p.colors?.[pol] as Record<string, string | undefined> | undefined;
+    if (!c) continue;
+    for (const [fg, bg, min] of PAIRS) {
+      if (!c[fg] || !c[bg]) continue;
+      const r = contrast(c[fg]!, c[bg]!);
+      if (r !== null && r < min) out.push({ path: `/colors/${pol}/${fg}`, message: `${fg} on ${bg} (${pol}) has contrast ${r.toFixed(2)}:1; aim for ${min}:1 or more so it stays readable`, severity: 'warning' });
+    }
   }
   return out;
 }
