@@ -74,8 +74,8 @@ export const packFile = (id: string, path: string, rev: string): Promise<Blob> =
 export { previewPack } from '@/lib/next/theme/runtime';
 
 /** The engine's load error of the active pack, for the fallback line (§4.5). */
-export function usePackError(): string | undefined {
-  return useThemeStore((s) => s.error?.message);
+export function usePackError(): { id: string; message: string; fallback: string } | null {
+  return useThemeStore((s) => s.error);
 }
 
 // ---- the choice -----------------------------------------------------------

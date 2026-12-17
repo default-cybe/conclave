@@ -35,7 +35,7 @@
 .nxh-dock { width: 100%; }
 /* the composer brings its own 32px side padding for the chat column; on Home it shares the column's edges */
 .nxh-page .nxh-dock[data-nx-place='home'] > * { max-width: none; padding-left: 0; padding-right: 0; }
-.nxh-resume { display: flex; min-height: 44px; align-items: center; gap: 8px; border-radius: 10px; padding: 0 4px; font-size: 15px; color: var(--fg); margin-top: -10px; }
+.nxh-resume { display: flex; min-height: 44px; align-items: center; gap: 8px; border-radius: 10px; padding: 0; font-size: 15px; color: var(--fg); margin-top: -10px; }
 .nxh-resume-k { flex: none; color: var(--fg-3); }
 .nxh-resume-t { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nxh-setup > summary { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; cursor: pointer; list-style: none; font-size: 13px; color: var(--fg-3); }

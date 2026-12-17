@@ -31,7 +31,7 @@ const KEYFRAME_PROPS: ReadonlySet<string> = new Set(['opacity', 'transform', 'fi
 const decl = (vars: Record<string, string | number | undefined>) =>
   Object.entries(vars)
     // the schema already limits every value; this keeps a draft that skipped the hub from closing the rule
-    .filter(([k, v]) => /^-{0,2}[a-zA-Z][a-zA-Z0-9-]*$/.test(k) && v !== undefined && v !== '' && !/[;{}<>\\]/.test(String(v)))
+    .filter(([k, v]) => /^-{0,2}[a-zA-Z][a-zA-Z0-9-]*$/.test(k) && v !== undefined && v !== '' && !/[;{}<>\\]|url\(/i.test(String(v)))
     .map(([k, v]) => `${k}:${v};`)
     .join('');
 

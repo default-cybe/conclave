@@ -31,6 +31,84 @@ addEventListener('message', function (e) {
 parent.postMessage({ conclave: 'panel', v: 1, type: 'ready' }, '*');
 </script>`;
 
+// ---- a tiny zip for the mock's import/export (the hub uses core themes/zip.ts on node:zlib) ----
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (b: Uint8Array) => {
+  let c = 0xffffffff;
+  for (const x of b) c = CRC[(c ^ x) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+/** Stored (uncompressed) entries under <id>/, as the hub's export puts them in one top folder. */
+export function mockZip(id: string, files: ReadonlyMap<string, Uint8Array>): Uint8Array {
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let off = 0;
+  for (const [p, data] of files) {
+    const name = enc(`${id}/${p}`);
+    const crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true);
+    h.setUint16(4, 20, true);
+    h.setUint32(14, crc, true);
+    h.setUint32(18, data.length, true);
+    h.setUint32(22, data.length, true);
+    h.setUint16(26, name.length, true);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true);
+    c.setUint16(4, 20, true);
+    c.setUint16(6, 20, true);
+    c.setUint32(16, crc, true);
+    c.setUint32(20, data.length, true);
+    c.setUint32(24, data.length, true);
+    c.setUint16(28, name.length, true);
+    c.setUint32(42, off, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    central.push(new Uint8Array(c.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.size, true);
+  end.setUint16(10, files.size, true);
+  end.setUint32(12, size, true);
+  end.setUint32(16, off, true);
+  const all = [...parts, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((a, b) => a + b.length, 0));
+  let at = 0;
+  for (const b of all) out.set(b, (at += b.length) - b.length);
+  return out;
+}
+/** Entries of a zip by the central directory: stored or deflated. theme.json may sit in one top folder. */
+export async function mockUnzip(buf: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let e = buf.length - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a zip file');
+  const out = new Map<string, Uint8Array>();
+  for (let i = 0, p = v.getUint32(e + 16, true); i < v.getUint16(e + 10, true); i++) {
+    const method = v.getUint16(p + 10, true);
+    const csize = v.getUint32(p + 20, true);
+    const nlen = v.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen));
+    const lh = v.getUint32(p + 42, true);
+    p += 46 + nlen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    if (name.endsWith('/') || name.split('/').some((s) => s.startsWith('.') || s === '__MACOSX')) continue;
+    const start = lh + 30 + v.getUint16(lh + 26, true) + v.getUint16(lh + 28, true);
+    const raw = buf.slice(start, start + csize);
+    if (method === 0) out.set(name, raw);
+    else if (method === 8) out.set(name, new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    else throw new Error(`${name}: compression ${method} is not supported`);
+  }
+  const top = out.has('theme.json') ? '' : [...out.keys()].find((k) => /^[^/]+\/theme\.json$/.test(k))?.split('/')[0];
+  if (top === undefined) throw new Error('The zip has no theme.json at its root or in one top folder.');
+  return top ? new Map([...out].filter(([k]) => k.startsWith(`${top}/`)).map(([k, b]) => [k.slice(top.length + 1), b])) : out;
+}
+
 export function registerNextThemes(ctx: MockCtx, granted: boolean) {
   const custom = new Map<string, Map<string, Uint8Array>>();
   const kai: ThemePack = {
@@ -121,6 +199,32 @@ export function registerNextThemes(ctx: MockCtx, granted: boolean) {
     const id = typeof body?.theme?.id === 'string' ? body.theme.id : 'draft';
     const d = check(id, body?.theme, decode(body ?? {}, base));
     return body?.files === undefined && body?.base === undefined ? { ...d, errors: d.errors.filter((e) => !/ is not in the pack$/.test(e.message)) } : d;
+  });
+  ctx.on('POST', '/api/next/themes/import', async ({ raw }) => {
+    gate();
+    const buf = raw instanceof Blob ? new Uint8Array(await raw.arrayBuffer()) : raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : ctx.fail(400, 'send the zip as the body');
+    let files: Map<string, Uint8Array>;
+    try {
+      files = await mockUnzip(buf);
+    } catch (e) {
+      return ctx.fail(400, e instanceof Error ? e.message : 'not a zip file');
+    }
+    let theme: ThemePack;
+    try {
+      theme = JSON.parse(new TextDecoder().decode(files.get('theme.json')));
+    } catch {
+      return ctx.fail(400, 'theme.json is not JSON');
+    }
+    if (typeof theme?.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(theme.id)) ctx.fail(400, 'theme.json needs an id');
+    const taken = new Set([...BUILTIN_IDS, ...custom.keys()]);
+    let id = theme.id;
+    for (let n = 2; taken.has(id); n++) id = `${theme.id.slice(0, 36)}-${n}`;
+    if (id !== theme.id) files.set('theme.json', enc(JSON.stringify({ ...theme, id }, null, 2)));
+    return new Response(JSON.stringify(save(id, files)), { status: 201, headers: { 'content-type': 'application/json' } });
+  });
+  ctx.on('GET', '/api/next/themes/:id/export', ({ params: [id] }) => {
+    gate();
+    return new Response(mockZip(id, filesOf(id)) as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${id}.zip"` } });
   });
   ctx.on('GET', '/api/next/themes/:id/files/(.+)', ({ params: [id, path] }) => {
     gate();

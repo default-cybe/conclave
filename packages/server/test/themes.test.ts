@@ -93,3 +93,34 @@ test('the owner with ui.next: list, get, put, file headers, patch, export, impor
   expect(events.at(-1)).toMatchObject({ ids: ['kai-2'] });
   expect((await hub.api('/api/next/themes/kai-2')).status).toBe(404);
 });
+
+test('guards: a member gets 404, traversal and bad escapes are refused, url() in values is refused, the rev cache follows writes', async () => {
+  const hub = startHub({}, { ui: { theme: 'system', next: true } });
+  hubs.push(hub);
+  await hub.api('/api/people', { method: 'POST', json: { name: 'riley', password: 'a long enough password' } });
+  const { token } = await hub.api('/api/login', { method: 'POST', token: null, json: { account: 'riley', password: 'a long enough password', name: 'Riley laptop', platform: 'web' } }).then((r) => r.json());
+  for (const [m, p] of [['GET', '/api/next/themes'], ['GET', '/api/next/themes/magenta'], ['GET', '/api/next/themes/magenta/files/theme.json'], ['PUT', '/api/next/themes/kai'], ['DELETE', '/api/next/themes/kai'], ['POST', '/api/next/themes/import'], ['GET', '/api/next/themes/magenta/export']])
+    expect((await hub.api(p, { method: m, token, json: m === 'PUT' ? { theme: kai, files } : undefined })).status).toBe(404);
+
+  // a file path that leaves the pack never lands
+  for (const evil of ['../evil.svg', 'icons/../../evil.svg', '/etc/evil.svg', '.hidden.svg'])
+    expect((await hub.api('/api/next/themes/kai', { method: 'PUT', json: { theme: kai, files: { ...files, [evil]: files['icons/folder.svg'] } } })).status).toBe(400);
+  expect((await hub.api('/api/next/themes/kai')).status).toBe(404);
+  expect((await hub.api('/api/next/themes/magenta/files/%E0%A4%A')).status).toBe(400);
+
+  // url( is refused in shadows and keyframe values (no remote fetch from a pack value)
+  const v = await (await hub.api('/api/next/themes/validate', { method: 'POST', json: { theme: { schema: 1, id: 'd', name: 'D', shape: { shadow: { card: 'url(//e.com/a.svg#f)' } }, motion: { keyframes: { k: { from: { filter: 'URL(//e.com/f.svg)' } } } } } } })).json();
+  expect(v.errors.map((e: { path: string }) => e.path).sort()).toEqual(['/motion/keyframes/k/from/filter', '/shape/shadow/card']);
+
+  // the cached rev changes with each put, and a file read sees the new bytes
+  const a = await (await hub.api('/api/next/themes/kai', { method: 'PUT', json: { theme: kai, files } })).json();
+  const list1 = await (await hub.api('/api/next/themes')).json();
+  expect(list1.find((x: { id: string }) => x.id === 'kai').rev).toBe(a.rev);
+  const svg2 = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>';
+  const b = await (await hub.api('/api/next/themes/kai', { method: 'PUT', json: { theme: kai, files: { ...files, 'icons/folder.svg': b64(svg2) } } })).json();
+  expect(b.rev).not.toBe(a.rev);
+  const f = await hub.api('/api/next/themes/kai/files/icons/folder.svg');
+  expect(f.headers.get('etag')).toBe(`"${b.rev}"`);
+  expect(await f.text()).toBe(svg2);
+  expect((await (await hub.api('/api/next/themes')).json()).find((x: { id: string }) => x.id === 'kai').rev).toBe(b.rev);
+});

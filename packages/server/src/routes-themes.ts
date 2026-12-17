@@ -130,7 +130,12 @@ export function registerThemeRoutes(app: Hono<HonoEnv>, ctx: ServerContext): voi
   app.get('/api/next/themes/:id/files/*', (c) => {
     const s = themes(c);
     const id = c.req.param('id');
-    const path = decodeURIComponent(new URL(c.req.url).pathname.slice(`/api/next/themes/${id}/files/`.length));
+    let path: string;
+    try {
+      path = decodeURIComponent(new URL(c.req.url).pathname.slice(`/api/next/themes/${id}/files/`.length));
+    } catch {
+      return c.json({ error: 'the file path is not valid percent-encoding', errors: [] }, 400);
+    }
     try {
       const f = s.file(id, path);
       const etag = `"${f.rev}"`;

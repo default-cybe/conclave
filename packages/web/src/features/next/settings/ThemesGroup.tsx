@@ -41,7 +41,10 @@ export function ThemesGroup() {
   const folder = useRef<HTMLInputElement>(null);
 
   const all = list ?? [];
-  const current = all.find((p) => p.id === active);
+  // a pack that failed to load: the card of the pack the runtime fell back to is the one on screen
+  const shown = failed && failed.id === active ? failed.fallback : active;
+  const current = all.find((p) => p.id === shown);
+  const nameOf = (id: string) => all.find((p) => p.id === id)?.name ?? id;
   const copy = (p: PackSummary, open: boolean) =>
     duplicate(p, all).then((id) => {
       reload();
@@ -121,7 +124,7 @@ export function ThemesGroup() {
       {failed && !hideFail && (
         <p className="nx-pack-fail" role="status">
           <span>
-            <b>{current?.name ?? active}</b> could not load: {failed}. Using {all.find((p) => p.id === 'magenta')?.name ?? 'Purple Magenta'}.
+            <b>{nameOf(failed.id)}</b> could not load: {failed.message}. Using {nameOf(failed.fallback)}.
           </span>
           <button type="button" className="link" onClick={() => setHideFail(true)}>
             Dismiss
@@ -131,7 +134,7 @@ export function ThemesGroup() {
       {list && (
         <div role="radiogroup" aria-label="Theme" className="nx-packs">
           {list.map((p) => (
-            <PackCard key={p.id} pack={p} active={p.id === active} items={itemsFor(p)} onUse={() => void choosePack(p.id, all)} />
+            <PackCard key={p.id} pack={p} active={p.id === shown} items={itemsFor(p)} onUse={() => void choosePack(p.id, all)} />
           ))}
         </div>
       )}

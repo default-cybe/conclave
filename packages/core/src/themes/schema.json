@@ -699,8 +699,8 @@
     "shadow": {
       "type": "string",
       "maxLength": 200,
-      "pattern": "^(none|[0-9a-z.%(),/ #+-]+)$",
-      "x-error": "must be none or a box-shadow made of numbers, units and colours"
+      "pattern": "^(?!.*[uU][rR][lL]\\()(none|[0-9a-z.%(),/ #+-]+)$",
+      "x-error": "must be none or a box-shadow made of numbers, units and colours (no url())"
     },
     "easing": {
       "type": "string",
@@ -711,8 +711,8 @@
     "cssValue": {
       "type": "string",
       "maxLength": 160,
-      "pattern": "^[a-zA-Z0-9.%(), /+-]+$",
-      "x-error": "may only hold letters, digits, spaces and . % ( ) , / + -"
+      "pattern": "^(?!.*[uU][rR][lL]\\()[a-zA-Z0-9.%(), /+-]+$",
+      "x-error": "may only hold letters, digits, spaces and . % ( ) , / + -, and no url()"
     },
     "motionUse": {
       "oneOf": [

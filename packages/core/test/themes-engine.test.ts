@@ -104,6 +104,16 @@ describe('resolve', () => {
     expect(tint('dusk')).toBeUndefined();
     expect(tint('adaptive')).toBeUndefined();
   });
+  test('a child that repaints page/rail gets sel and rule mixed from its own colours; one that names them keeps them', () => {
+    const own = { schema: 1, id: 'm', name: 'M', extends: 'dusk', colors: { dark: { page: '#2a0f12', rail: '#1c0a0c', ink: '#ffffff' } } } as ThemePack;
+    const r = resolvePack('m', (id) => (id === 'm' ? own : builtinPack(id))).pack!;
+    expect(r.colors!.dark!.sel).toBe('#332324ff'); // rail + 10% ink
+    expect(r.colors!.dark!.rule).not.toBe(builtinPack('dusk')!.colors!.dark!.rule);
+    // light was not repainted: dusk's own values stay
+    expect(r.colors!.light!.sel).toBe(resolvePack('dusk', builtinPack).pack!.colors!.light!.sel);
+    const named = { ...own, colors: { dark: { ...own.colors!.dark, sel: '#440000' } } } as ThemePack;
+    expect(resolvePack('m', (id) => (id === 'm' ? named : builtinPack(id))).pack!.colors!.dark!.sel).toBe('#440000');
+  });
   test('loops, depth and missing parents fail', () => {
     expect(resolvePack('loop1', load).errors[0].message).toContain('loop');
     expect(resolvePack('deep', load).errors[0].message).toContain('levels');

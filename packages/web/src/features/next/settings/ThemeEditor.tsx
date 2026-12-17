@@ -15,7 +15,7 @@ import { Sheet } from '@/components/ui';
 import { usePageHeader } from '@/components/ui/Page';
 import { duplicateTheme, isDirty, packPatch, placeFile, TEXT_FILE, toBase64 } from './packfiles';
 import { lineOf, parseDraft } from './pointer';
-import { BUILTIN_IDS, getPack, listPacks, packFile, patchPack, previewPack, putPack, reference, validatePack, type PackDetail, type Problem, type Resolved } from './packs';
+import { BUILTIN_IDS, choosePack, getPack, useActivePack, listPacks, packFile, patchPack, previewPack, putPack, reference, validatePack, type PackDetail, type Problem, type Resolved } from './packs';
 import { editPath } from './ThemesGroup';
 import './settings.css';
 
@@ -39,6 +39,7 @@ async function loadFiles(id: string, d: PackDetail): Promise<Files> {
 
 export function ThemeEditor({ id }: { id: string }) {
   const next = useNext();
+  const active = useActivePack();
   const phone = useIsMobile();
   const [detail, setDetail] = useState<PackDetail>();
   const [loadError, setLoadError] = useState<string>();
@@ -125,13 +126,14 @@ export function ThemeEditor({ id }: { id: string }) {
     try {
       await patchPack(id, packPatch(saved, draft));
       setSaved(draft);
-      toast({ title: 'Saved' });
+      toast({ title: 'Saved', body: active === id ? undefined : 'Use this theme to see it everywhere.' });
     } catch (e) {
       toast({ title: 'Could not save', body: (e as Error).message, level: 'error' });
     } finally {
       setBusy(false);
     }
   };
+  const use = () => void listPacks().then((all) => choosePack(id, all), (e: Error) => toast({ title: 'Could not use it', body: e.message, level: 'error' }));
   const duplicateToEdit = async () => {
     const all = await listPacks();
     const theme = duplicateTheme({ id, name, builtin: true }, all.map((p) => p.id));
@@ -268,6 +270,11 @@ export function ThemeEditor({ id }: { id: string }) {
             <button type="button" className="nx-tool" data-primary disabled={!dirty || errors > 0 || busy} onClick={() => void save()}>
               {busy ? 'Saving' : 'Save'}
             </button>
+            {active !== id && (
+              <button type="button" className="nx-tool" disabled={dirty} title={dirty ? 'Save first' : undefined} onClick={use}>
+                Use this theme
+              </button>
+            )}
           </>
         )}
       </div>
@@ -333,8 +340,8 @@ function ReferenceList({ onPick }: { onPick: (s: string) => void }) {
   useEffect(() => void reference().then(setR, (e: Error) => setErr(e.message)), []);
   if (err) return <p className="nx-ed-bin">Reference not available: {err}</p>;
   if (!r) return <p className="nx-ed-bin">Loading…</p>;
-  const items = (v: unknown): Array<{ id: string; label?: string; sub?: string }> => {
-    if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? { id: x } : { id: String(x?.id ?? x?.name ?? ''), label: x?.label, sub: Array.isArray(x?.default) ? x.default.join(', ') : x?.kind })).filter((x) => x.id);
+  const items = (v: unknown): Array<{ id: string; label?: string; sub?: string; def?: string[] }> => {
+    if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? { id: x } : { id: String(x?.id ?? x?.name ?? ''), label: x?.label, sub: Array.isArray(x?.default) ? x.default.join(', ') : x?.kind, def: Array.isArray(x?.default) ? x.default.map(String) : undefined })).filter((x) => x.id);
     if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => ({ id: k, label: typeof x === 'string' ? x : (x as { label?: string })?.label }));
     return [];
   };
@@ -353,7 +360,8 @@ function ReferenceList({ onPick }: { onPick: (s: string) => void }) {
             <ul>
               {list.map((x) => (
                 <li key={x.id}>
-                  <button type="button" onClick={() => onPick(`"${x.id}"`)} title={x.sub}>
+                  {/* a slot inserts itself with its current list, ready to reorder or move items */}
+                  <button type="button" onClick={() => onPick(x.def ? `"${x.id}": ${JSON.stringify(x.def)}` : `"${x.id}"`)} title={x.sub}>
                     <code>{x.id}</code>
                     {x.label && x.label !== x.id && <span>{x.label}</span>}
                   </button>

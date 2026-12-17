@@ -5,7 +5,18 @@
  * each layer are qualified as "<packId>/<path>" before the merge, so a child
  * keeps pointing at its parent's files.
  */
+import { mixHex } from './color';
 import type { ResolvedPack, ThemeIssue, ThemePack } from './types';
+
+/**
+ * Surface colours a parent tunes to its own page and rail: a child that
+ * repaints page/rail without naming these would show the parent's (a blue
+ * selected row on a maroon pack), so they are mixed from the child's colours.
+ */
+const DERIVED: Array<{ key: string; from: string; t: number }> = [
+  { key: 'sel', from: 'rail', t: 0.1 },
+  { key: 'rule', from: 'page', t: 0.14 },
+];
 
 export const ROOT_PACK = 'magenta';
 export const MAX_DEPTH = 4;
@@ -63,7 +74,22 @@ export function resolvePack(id: string, load: (id: string) => ThemePack | undefi
     if (root) chain.push(qualify(root, ROOT_PACK));
   }
   let out: unknown = {};
-  for (const layer of chain.reverse()) out = merge(out, layer);
+  // per polarity and key: the index of the last layer that set it
+  const setAt = new Map<string, number>();
+  chain.reverse().forEach((layer, i) => {
+    out = merge(out, layer);
+    for (const [pol, pal] of Object.entries(layer.colors ?? {})) for (const k of Object.keys(pal ?? {})) setAt.set(`${pol}.${k}`, i);
+  });
+  const colors = (out as ThemePack).colors as Record<string, Record<string, string>> | undefined;
+  for (const [pol, pal] of Object.entries(colors ?? {})) {
+    if (!pal) continue;
+    for (const d of DERIVED) {
+      const from = setAt.get(`${pol}.${d.from}`) ?? -1;
+      if (from <= (setAt.get(`${pol}.${d.key}`) ?? -1) || !pal[d.from] || !pal.ink) continue;
+      const v = mixHex(pal[d.from]!, pal.ink, d.t);
+      if (v) pal[d.key] = v;
+    }
+  }
   const top = chain[chain.length - 1];
   const pack = { ...(out as ThemePack), id: top.id, name: top.name, extends: top.extends, chain: seen } as ResolvedPack;
   if (!top.extends) delete pack.extends;

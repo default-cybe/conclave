@@ -73,6 +73,15 @@ export function toHex(color: string): string | null {
   }
 }
 
+/** a mixed with b by t (0..1) in sRGB, as #rrggbbaa; null when either does not parse. */
+export function mixHex(a: string, b: string, t: number): string | null {
+  const x = toHex(a);
+  const y = toHex(b);
+  if (!x || !y) return null;
+  const ch = (h: string, i: number) => parseInt(h.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return '#' + [0, 1, 2, 3].map((i) => Math.round(ch(x, i) * (1 - t) + ch(y, i) * t).toString(16).padStart(2, '0')).join('');
+}
+
 /** WCAG 2 contrast ratio of fg on bg (fg alpha blended over bg), or null when either colour does not parse. */
 export function contrast(fg: string, bg: string): number | null {
   const f = toHex(fg);

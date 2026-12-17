@@ -5,7 +5,7 @@
  * before it lands, and lands by renaming a finished folder over the old one.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BUILTIN_IDS, BUILTIN_PACKS, builtinPack } from './builtin/index';
 import { nativeColors } from './color';
@@ -27,10 +27,65 @@ export class ThemeError extends Error {
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 
+/** What list() and file() need of a custom pack, cached so a request does not read and hash every file. */
+interface Meta {
+  stamp: string;
+  item: ThemeListItem;
+}
+
 export class ThemeStore {
   readonly dir: string;
+  private meta = new Map<string, Meta>();
+  private builtinRev = new Map<string, string>();
   constructor(home: string) {
     this.dir = join(home, 'themes');
+  }
+
+  /**
+   * put() swaps in a new folder (new inode), so inode + mtimes catch every
+   * write through the hub and a hand edit of theme.json or the top folder.
+   * shortcut: a hand edit inside a subfolder (fonts/x.woff2) keeps the old rev
+   * until the next put or restart; hash the tree if hand edits become a flow.
+   */
+  private stamp(id: string): string {
+    const d = statSync(join(this.dir, id));
+    const t = statSync(join(this.dir, id, 'theme.json'));
+    return `${d.ino}:${d.mtimeMs}:${t.mtimeMs}:${t.size}`;
+  }
+
+  /** The list row of a custom pack, from the cache when the folder did not change. */
+  private item(id: string): ThemeListItem {
+    const stamp = this.stamp(id);
+    const hit = this.meta.get(id);
+    if (hit?.stamp === stamp) return hit.item;
+    const files = this.files(id);
+    const theme = this.load(id);
+    const d = this.check(id, files);
+    const item: ThemeListItem = {
+      id,
+      name: theme?.name ?? id,
+      builtin: false,
+      extends: theme?.extends,
+      rev: ThemeStore.rev(files),
+      updatedAt: statSync(join(this.dir, id, 'theme.json')).mtimeMs,
+      size: [...files.values()].reduce((a, b) => a + b.length, 0),
+      files: files.size,
+      valid: !d.errors.length,
+      ...(d.errors.length ? { error: `${d.errors[0].path || 'theme.json'}: ${d.errors[0].message}` } : {}),
+    };
+    this.meta.set(id, { stamp, item });
+    return item;
+  }
+
+  /** A pack's rev without reading its files when the cache holds it. */
+  revOf(id: string): string {
+    if (builtinPack(id)) {
+      let r = this.builtinRev.get(id);
+      if (!r) this.builtinRev.set(id, (r = ThemeStore.rev(this.files(id))));
+      return r;
+    }
+    if (!ID.test(id) || !existsSync(join(this.dir, id, 'theme.json'))) throw new ThemeError(404, `no theme pack ${id}`);
+    return this.item(id).rev;
   }
 
   private custom(): string[] {
@@ -73,25 +128,8 @@ export class ThemeStore {
   }
 
   list(): ThemeListItem[] {
-    const out: ThemeListItem[] = BUILTIN_PACKS.map((p) => ({ id: p.id, name: p.name, builtin: true, extends: p.extends, rev: ThemeStore.rev(this.files(p.id)), size: 0, files: 1, valid: true }));
-    const custom: ThemeListItem[] = [];
-    for (const id of this.custom()) {
-      const files = this.files(id);
-      const theme = this.load(id);
-      const d = this.check(id, files);
-      custom.push({
-        id,
-        name: theme?.name ?? id,
-        builtin: false,
-        extends: theme?.extends,
-        rev: ThemeStore.rev(files),
-        updatedAt: statSync(join(this.dir, id, 'theme.json')).mtimeMs,
-        size: [...files.values()].reduce((a, b) => a + b.length, 0),
-        files: files.size,
-        valid: !d.errors.length,
-        ...(d.errors.length ? { error: `${d.errors[0].path || 'theme.json'}: ${d.errors[0].message}` } : {}),
-      });
-    }
+    const out: ThemeListItem[] = BUILTIN_PACKS.map((p) => ({ id: p.id, name: p.name, builtin: true, extends: p.extends, rev: this.revOf(p.id), size: 0, files: 1, valid: true }));
+    const custom = this.custom().map((id) => this.item(id));
     return [...out, ...custom.sort((a, b) => a.name.localeCompare(b.name))];
   }
 
@@ -155,10 +193,21 @@ export class ThemeStore {
   file(id: string, path: string): { data: Uint8Array; type: string; rev: string } {
     const type = mimeOf(path);
     if (!type) throw new ThemeError(415, 'this file type is not served');
-    const files = this.files(id);
-    const data = files.get(path);
-    if (!data) throw new ThemeError(404, `no file ${path} in ${id}`);
-    return { data, type, rev: ThemeStore.rev(files) };
+    const rev = this.revOf(id);
+    if (builtinPack(id)) {
+      if (path !== 'theme.json') throw new ThemeError(404, `no file ${path} in ${id}`);
+      return { data: this.files(id).get(path)!, type, rev };
+    }
+    // mimeOf already refused .., absolute and dot paths; lstat refuses symlinks, as files() skips them
+    const full = join(this.dir, id, path);
+    let ok = false;
+    try {
+      ok = lstatSync(full).isFile() && path.split('/').slice(0, -1).every((_, i, a) => lstatSync(join(this.dir, id, ...a.slice(0, i + 1))).isDirectory());
+    } catch {
+      /* missing */
+    }
+    if (!ok) throw new ThemeError(404, `no file ${path} in ${id}`);
+    return { data: readFileSync(full), type, rev };
   }
 
   /** Create or replace a whole custom pack. Throws ThemeError with the issues. */
@@ -179,6 +228,8 @@ export class ThemeStore {
       const dest = join(this.dir, id);
       if (existsSync(dest)) renameSync(dest, old);
       renameSync(tmp, dest);
+      // a child's validity follows its parents: drop every cached row
+      this.meta.clear();
     } finally {
       rmSync(tmp, { recursive: true, force: true });
       rmSync(old, { recursive: true, force: true });
@@ -201,6 +252,7 @@ export class ThemeStore {
     if (BUILTIN_IDS.includes(id)) throw new ThemeError(409, `${id} is built in and cannot be deleted`);
     if (!this.custom().includes(id)) throw new ThemeError(404, `no theme pack ${id}`);
     rmSync(join(this.dir, id), { recursive: true, force: true });
+    this.meta.clear();
   }
 
   /** A free id for an import: id, id-2, id-3, ... */

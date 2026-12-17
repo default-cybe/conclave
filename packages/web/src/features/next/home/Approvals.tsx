@@ -96,7 +96,7 @@ export function HomeApprovals({ phone }: { phone?: boolean }) {
       <div className="nxh-head">
         <h2 id="nxh-ap">
           <CircleAlert className="nxh-need-glyph" strokeWidth={1.75} aria-hidden />
-          Needs you <span className="nx-num nxh-count">{all.length}</span>
+          Needs you <span className="nx-num nxh-count">{all.length > shown ? `${shown} of ${all.length}` : all.length}</span>
         </h2>
         <Link href="/approvals" className="nxh-more">
           View all
