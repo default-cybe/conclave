@@ -6,7 +6,7 @@ import Foundation
 /// MePreferences.next: the owner's Next look prefs, shared with the web. A field the hub leaves out keeps its default.
 public struct NextPrefs: Sendable, Hashable, Codable {
     /// The palettes after Classic (core NEXT_PALETTES); Classic is look "classic", not a palette.
-    public static let palettes = ["orbit", "bindery", "cyanotype", "persimmon", "lichen"]
+    public static let palettes = ["magenta", "black", "dusk", "orbit", "bindery", "cyanotype", "persimmon", "lichen"]
 
     public var look = "classic"
     public var theme = "orbit"

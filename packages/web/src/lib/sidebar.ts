@@ -342,3 +342,22 @@ export function delegatedRows(i: { sessions: Session[]; ctx: GroupContext; waiti
     .filter((r) => !needle || [r.title, r.who, r.from].some((x) => x?.toLowerCase().includes(needle)))
     .slice(0, i.limit ?? DELEGATED_LIMIT);
 }
+
+/** The Next look's heading style for a group key: dates and lists are quiet labels, projects, folders and devices are places. */
+export function groupKind(key: string): 'date' | 'project' | 'device' {
+  if (key.startsWith('p:') || key.startsWith('f:')) return 'project';
+  if (key.startsWith('d:')) return 'device';
+  return 'date';
+}
+
+/** A stable hue (0-359) for a group key, so a project keeps its colour across reloads and devices. */
+export function hueOf(key: string): number {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+/** The first letter or digit of a title, upper case; "?" when it has none (the Next look's chat tile). */
+export function firstLetter(title: string | undefined): string {
+  return (title?.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toLocaleUpperCase();
+}

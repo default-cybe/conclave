@@ -1,7 +1,8 @@
 /**
  * Generation speed in the transcript (Settings > Appearance, Show generation
  * speed): the live estimate next to the status line while a reply streams,
- * and the hub's exact figure on a finished reply's meta line.
+ * and the hub's exact figure on a finished reply's meta line. The Next look
+ * shows them in the same two places (never in the header).
  */
 import { useMemo } from 'react';
 import type { Message } from '@conclave/core/types';
@@ -15,9 +16,7 @@ import { ReplySpeed } from '@/features/next/chat/Speed';
 export function LiveSpeed({ sessionId, className }: { sessionId: string; className?: string }) {
   const on = useUi((s) => s.showSpeed);
   const rate = useLiveRates().bySession[sessionId] ?? 0;
-  // the Next look says it once, next to the header's state (NextLiveSpeed)
-  const next = useNext();
-  const words = on && !next ? rateWords(rate) : '';
+  const words = on ? rateWords(rate) : '';
   if (!words) return null;
   return (
     <span className={`num shrink-0 text-fg-3 ${className ?? ''}`} title="Estimated from the streamed text, about 4 characters per token">

@@ -49,6 +49,9 @@ import { useRepoActions, useRepoSession } from '@/features/github/RepoBar';
 import { useSessionRuns } from '@/features/workflows/data';
 import { isLive, RUN_TONE, RUN_WORD } from '@/features/workflows/words';
 import { openPreview } from '@/features/conversation/state';
+import { useNext } from '@/lib/next';
+import { RightPanel } from '@/features/next/panel/RightPanel';
+import { artifactLang } from '@/features/next/panel/render';
 import { analyzeJury } from './Group';
 import { permissionMeta } from './modes';
 import { FilesTab, revealInTranscript } from './FilesTab';
@@ -56,7 +59,7 @@ import { agoText, msgText } from './util';
 import { subagentOf, taskCalls, taskKind, tasksWord, useRunningTasks, type RunningTask } from './liveTasks';
 import { PausedWord, TaskTitle } from './RunningTasks';
 import { groupByKind } from '@/lib/taskKinds';
-import { backgroundShells, callCostWord, contextPercent, costWord, outputsWord, panelCards, sessionOutputs, type BackgroundShell, type CardId, type Output } from './panel';
+import { backgroundShells, callCostWord, contextPercent, costWord, outputsWord, panelCards, sessionOutputs, stateWord, type BackgroundShell, type CardId, type Output } from './panel';
 import { sessionMcpOff, ConnectorsSheet } from './sheets/Connectors';
 import { ContextSheet, CONTEXT_PARTS } from './sheets/ContextSheet';
 import { SessionSheet } from './sheets/SessionSheet';
@@ -67,6 +70,8 @@ export const PANEL_W = 340;
 export function ContextPanel({ session, onClose }: { session: Session; onClose?: () => void }) {
   const isGroup = session.mode === 'jury' || session.mode === 'debate';
   const tab = useUi((s) => s.panelTab);
+  // the Next look: one right panel with Details, Files and the open artifact (features/next/panel)
+  if (useNext()) return <RightPanel session={session} onClose={onClose} details={<PanelDetails session={session} />} files={<FilesTab session={session} />} />;
   return (
     <aside className="flex h-full min-h-0 w-full flex-col bg-bg" aria-label="Session details">
       {onClose && (
@@ -89,8 +94,26 @@ export function ContextPanel({ session, onClose }: { session: Session; onClose?:
 // A card
 // ---------------------------------------------------------------------------
 
+/** Under the Next look these start open; its choices are kept apart from Classic's ("nx:" keys). */
+const NX_OPEN = new Set(['changes', 'plan', 'outputs', 'tasks']);
+
 function Card({ id, title, value, children }: { id: string; title: ReactNode; value?: ReactNode; children: ReactNode }) {
-  const open = useUi((s) => !!s.cards[id]);
+  const next = useNext();
+  const key = next ? `nx:${id}` : id;
+  const open = useUi((s) => s.cards[key] ?? (next && NX_OPEN.has(id)));
+  if (next)
+    return (
+      <section data-card={id} className="nx-card">
+        <h3 className="m-0">
+          <button type="button" aria-expanded={open} onClick={() => setCardOpen(key, !open)} className="nx-card-head group/card">
+            <span className="nx-card-title">{title}</span>
+            <span className="nx-card-value num">{value}</span>
+            <ChevronRight aria-hidden strokeWidth={1.75} className={cn('nx-card-chev', open && 'rotate-90')} />
+          </button>
+        </h3>
+        {open && <div className="nx-card-body anim-fade">{children}</div>}
+      </section>
+    );
   return (
     <section data-card={id} className="border-b border-rule first:border-t">
       <h3 className="m-0">
@@ -121,10 +144,34 @@ const EMPTY = 'm-0 py-1 text-[13px] leading-[1.45] text-fg-3';
 // A session, an assistant conversation or a chat
 // ---------------------------------------------------------------------------
 
+/** The panel's Details, without its tabs: the Next look's right panel draws its own. */
+export function PanelDetails({ session }: { session: Session }) {
+  return session.mode === 'jury' || session.mode === 'debate' ? <GroupCards session={session} /> : <SessionCards session={session} />;
+}
+
 function SessionCards({ session }: { session: Session }) {
   const cards = panelCards(session);
   const [sheet, setSheet] = useState<'context' | 'mcp' | null>(null);
+  const next = useNext();
   const show = (id: CardId) => cards.includes(id);
+  // the Next look: state first, then what changed and what it made; the context and its plumbing after (r7 DESIGN.md 4.4)
+  if (next)
+    return (
+      <>
+        <StateBlock session={session} />
+        {show('changes') && <ChangesCard session={session} />}
+        {show('plan') && <PlanCard session={session} />}
+        {show('outputs') && <OutputsCard session={session} />}
+        {show('tasks') && <TasksCard session={session} />}
+        {show('context') && <ContextCard session={session} onDetails={() => setSheet('context')} />}
+        {show('environment') && <EnvironmentCard session={session} />}
+        {show('connectors') && <ConnectorsCard session={session} onManage={() => setSheet('mcp')} />}
+        {show('memory') && <MemoryCard session={session} />}
+        <SessionSheet open={!!sheet} onClose={() => setSheet(null)} title={sheet === 'mcp' ? 'Connectors' : 'Context'} sub={session.title}>
+          {sheet === 'mcp' ? <ConnectorsSheet session={session} onClose={() => setSheet(null)} /> : sheet === 'context' ? <ContextSheet session={session} openConnectors={() => setSheet('mcp')} /> : null}
+        </SessionSheet>
+      </>
+    );
   return (
     <>
       {show('context') && <ContextCard session={session} onDetails={() => setSheet('context')} />}
@@ -139,6 +186,27 @@ function SessionCards({ session }: { session: Session }) {
         {sheet === 'mcp' ? <ConnectorsSheet session={session} onClose={() => setSheet(null)} /> : sheet === 'context' ? <ContextSheet session={session} openConnectors={() => setSheet('mcp')} /> : null}
       </SessionSheet>
     </>
+  );
+}
+
+/** The Next look's first block: state, model, device, folder and branch, in two lines. */
+function StateBlock({ session }: { session: Session }) {
+  const device = useHub((s) => s.devices[session.device]);
+  const st = stateWord(session.status, session.resumeAt);
+  const branch = sessionRepo(session)?.branch ?? (typeof session.meta?.branch === 'string' ? session.meta.branch : undefined);
+  const where = [session.kind === 'chat' ? '' : (device?.name ?? session.device), session.kind === 'chat' ? '' : shortPath(session.cwd || '~', 2), branch].filter(Boolean);
+  return (
+    <div className="nx-state" data-tone={st.tone}>
+      <div className="flex items-center gap-2">
+        <span className="nx-state-dot" aria-hidden />
+        <StateWord tone={st.tone === 'live' ? 'signal' : st.tone} className="nx-state-word">
+          {st.word[0].toUpperCase() + st.word.slice(1)}
+        </StateWord>
+        <span className="flex-1" />
+        <ModelName model={session.model} size={14} tone="brand" as="model" className="min-w-0 text-[13px] text-fg-2" />
+      </div>
+      {where.length > 0 && <div className="nx-state-where mono" title={session.cwd}>{where.join(' · ')}</div>}
+    </div>
   );
 }
 
@@ -407,8 +475,11 @@ function OutputsCard({ session }: { session: Session }) {
   const list = useMemo(() => sessionOutputs(messages ?? []), [messages]);
   const [shown, setShown] = useState<Output | null>(null);
   const [all, setAll] = useState(false);
+  const next = useNext();
   const open = (o: Output) => {
-    if (o.page) openPreview({ key: o.key, lang: o.page.lang, code: o.page.code });
+    // the Next look also renders a written .md file in the artifact tab
+    const md = next && o.content && o.path && artifactLang(o.path) === 'markdown';
+    if (o.page || md) openPreview({ key: o.key, lang: o.page?.lang ?? 'markdown', code: o.page?.code ?? o.content!, name: o.kind === 'file' ? o.label : undefined, path: o.path });
     else if (o.kind === 'image' || !revealInTranscript(o.toolUseId)) setShown(o);
   };
   const rows = all ? list : list.slice(0, 8);

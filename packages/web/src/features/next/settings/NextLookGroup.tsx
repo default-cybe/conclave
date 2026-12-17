@@ -11,7 +11,8 @@ import { OnOff, Segmented } from '@/components/ui/Field';
 import { Group, SettingRow } from '@/features/settings/parts';
 import { GoNextGenDialog, setPalette, switchLook, useNextAllowed, useNextPrefs } from '@/lib/next';
 
-const NAMES: Record<NextPalette | 'classic', string> = { classic: 'Classic', orbit: 'Orbit', bindery: 'Bindery', cyanotype: 'Cyanotype', persimmon: 'Persimmon', lichen: 'Lichen' };
+/** In NEXT_PALETTES order after Classic: the owner's two picks first, then Dusk (the default). */
+const NAMES: Record<NextPalette | 'classic', string> = { classic: 'Classic', magenta: 'Purple Magenta', black: 'Classic Black', dusk: 'Dusk', orbit: 'Orbit', bindery: 'Bindery', cyanotype: 'Cyanotype', persimmon: 'Persimmon', lichen: 'Lichen' };
 
 export function NextLookGroup({ size }: { size: 'touch' | 'sm' }) {
   const allowed = useNextAllowed();

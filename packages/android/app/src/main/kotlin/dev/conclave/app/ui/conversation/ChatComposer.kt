@@ -112,6 +112,9 @@ import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.EffortFollow
 import dev.conclave.client.logic.ModelRefs
+import dev.conclave.client.logic.NextLook
+import dev.conclave.client.model.AccountsStatus
+import dev.conclave.client.model.LimitState
 import dev.conclave.client.logic.PendingQueue
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
@@ -239,6 +242,8 @@ fun ChatComposer(
     enabled: Boolean = true,
 ) {
     val c = Conclave.colors
+    // Next look: the model sits inside the box and usage is one line under it (r7 DESIGN 7.2, 7.3); Classic as before
+    val next = dev.conclave.app.ui.theme.LocalNext.current != null
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var plusOpen by remember { mutableStateOf(false) }
@@ -467,7 +472,21 @@ fun ChatComposer(
                 m.onJustTalk?.let { set ->
                     RowWord("Just talk", if (m.justTalk) "On: sends to everyone, no AI reply" else "Send to everyone without an AI reply", enabled, on = m.justTalk) { set(!m.justTalk) }
                 }
-                Spacer(Modifier.weight(1f))
+                if (next) {
+                    val name = ModelRefs.displayName(m.model).ifBlank { "Choose a model" }
+                    val effort = Effort.words(m.model, m.effortValue, m.effort, m.follow).removePrefix(name).trim()
+                    Box(Modifier.weight(1f)) {
+                        NextModelChip(
+                            m.model, name, effort,
+                            onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
+                            onClick = { picking = true },
+                            enabled = enabled,
+                            marked = m.sameModel,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
                 // a side question while the turn runs (/btw), next to Stop
                 if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
                     RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
@@ -492,10 +511,10 @@ fun ChatComposer(
         QuietRow(
             left = m.left,
             right = {
-                PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
+                if (!next) PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
                 // the last step to one line: the model takes what is left, never under 96dp
                 val short = LocalQuietLevel.current >= QuietRowFit.MODEL_SHORT
-                QuietChip(
+                if (!next) QuietChip(
                     Effort.words(m.model, m.effortValue, m.effort, m.follow),
                     onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
                     onClick = { picking = true },
@@ -504,8 +523,6 @@ fun ChatComposer(
                     // room for Options beside it on a narrow phone
                     maxWidth = if (m.options != null) 160.dp else 200.dp,
                     marked = m.sameModel,
-                    // Next look: the provider's logo, then the name and effort ("Opus 5.5 High")
-                    logo = m.model.takeIf { dev.conclave.app.ui.theme.LocalNext.current != null },
                     modifier = if (short) Modifier.weight(1f, fill = false).widthIn(min = 96.dp) else Modifier,
                 )
                 m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
@@ -514,6 +531,7 @@ fun ChatComposer(
             },
             modifier = Modifier.padding(start = 4.dp),
         )
+        if (next) PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled, line = true)
         val note = m.note
         if (note != null) Text(note, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(bottom = 4.dp, start = 12.dp))
     }
@@ -585,7 +603,7 @@ fun ChatComposer(
  * every family with its accounts' limit cards.
  */
 @Composable
-private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boolean) {
+private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boolean, line: Boolean = false) {
     val c = Conclave.colors
     val hub = LocalAppContainer.current.hub
     val status by hub.accounts.collectAsStateWithLifecycle()
@@ -595,8 +613,35 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
     var open by remember { mutableStateOf(false) }
     val s = status ?: return
     val families = remember(models, s) { Limits.chatFamilies(models, s) }
+    if (line) {
+        // Next look: one line under the box, the tightest account and +N; the same sheet lists every account and who uses it
+        val u = NextLook.usage(families, limits) ?: return
+        val words = NextLook.usageWords(u, now)
+        Row(
+            Modifier
+                .heightIn(min = 40.dp)
+                .padding(start = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = enabled, onClickLabel = "Show limits", role = Role.Button) { open = true }
+                .semantics { contentDescription = "Usage: $words" + if (u.more > 0) ", ${u.more} more" else "" }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val low = (u.left ?: 100) < 20
+            Text(words, style = ConclaveType.meta, color = if (low) c.warn else c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (u.more > 0) Text("  +${u.more}", style = ConclaveType.meta, color = c.fg3, maxLines = 1)
+        }
+    }
     val shown = families.mapNotNull { f -> Limits.familyTightest(f, limits)?.let { f to it } }
-    if (shown.isEmpty()) return
+    if (!line && shown.isEmpty()) return
+    if (!line) PlanChipRow(shown, warn, now, enabled) { open = true }
+    if (open) LimitsSheet(families, s, limits, onUsage) { open = false }
+}
+
+/** Classic's chips: a 6-tick meter and "5h 42%" per family, the tightest only on a phone. */
+@Composable
+private fun PlanChipRow(shown: List<Pair<Limits.Family, Limits.Tightest>>, warn: Int, now: Long, enabled: Boolean, onOpen: () -> Unit) {
+    val c = Conclave.colors
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     // compact on a narrow row: the bars and "97%" only, the rest is in the sheet
     val short = LocalQuietLevel.current >= QuietRowFit.LIMITS_SHORT
@@ -607,7 +652,7 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
         Modifier
             .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClickLabel = "Show limits", role = Role.Button) { open = true }
+            .clickable(enabled = enabled, onClickLabel = "Show limits", role = Role.Button, onClick = onOpen)
             .semantics { contentDescription = "Limits: $about" }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -626,28 +671,32 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
         }
         if (more > 0) Text(" +$more", style = ConclaveType.meta, color = c.fg3, maxLines = 1)
     }
-    if (open) {
-        OptionsSheet("Limits", onDismiss = { open = false }) {
-            families.forEach { f ->
-                Text(f.name, style = ConclaveType.rowTitle, color = c.fg, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp))
-                f.accounts.forEach { fa ->
-                    val role = when (fa.role) {
-                        Limits.Role.MAIN -> "This conversation's model"
-                        Limits.Role.AGENT -> "Subagents and jobs"
-                        Limits.Role.NEXT -> "If this runs out"
-                    }
-                    Text(role, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
-                    val route = s.now.firstOrNull { it.vendor == fa.account.vendor }
-                    LimitCard(limitOf(fa.account, limits), fa.account, next = route?.account == fa.account.id, skipped = route?.skipped?.firstOrNull { it.account == fa.account.id }?.reason)
+}
+
+/** Every family with its accounts' limit cards and who uses each (this conversation, its subagents, the fallback). */
+@Composable
+private fun LimitsSheet(families: List<Limits.Family>, s: AccountsStatus, limits: List<LimitState>, onUsage: (() -> Unit)?, onClose: () -> Unit) {
+    val c = Conclave.colors
+    OptionsSheet("Limits", onDismiss = onClose) {
+        families.forEach { f ->
+            Text(f.name, style = ConclaveType.rowTitle, color = c.fg, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 2.dp))
+            f.accounts.forEach { fa ->
+                val role = when (fa.role) {
+                    Limits.Role.MAIN -> "This conversation's model"
+                    Limits.Role.AGENT -> "Subagents and jobs"
+                    Limits.Role.NEXT -> "If this runs out"
                 }
+                Text(role, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
+                val route = s.now.firstOrNull { it.vendor == fa.account.vendor }
+                LimitCard(limitOf(fa.account, limits), fa.account, next = route?.account == fa.account.id, skipped = route?.skipped?.firstOrNull { it.account == fa.account.id }?.reason)
             }
-            if (onUsage != null) {
-                HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 8.dp))
-                OptionRow("All limits", null, onClick = {
-                    open = false
-                    onUsage()
-                })
-            }
+        }
+        if (onUsage != null) {
+            HorizontalDivider(thickness = 1.dp, color = c.rule, modifier = Modifier.padding(top = 8.dp))
+            OptionRow("All limits", null, onClick = {
+                onClose()
+                onUsage()
+            })
         }
     }
 }

@@ -63,7 +63,6 @@ import { addToSplit, saveSplit, shownSplit } from './split';
 import { IncognitoMark } from '@/features/conversation/incognito';
 import { Slot, useNext } from '@/lib/next';
 import { useNextChatMenu } from '@/features/next/chat/menuItems';
-import { NextLiveSpeed } from '@/features/next/chat/Speed';
 import '@/features/next/chat/register';
 
 export function ChatView({ session, column }: { session: Session; /** Shown as a column of Side by side. */ column?: { onRemove: () => void } }) {
@@ -299,12 +298,10 @@ function ChatHeader({ session }: { session: Session }) {
             {MOVE_TO_MAIN}
           </Button>
         )}
-        {next && <Slot name="chat.header.limits" session={session} />}
         <div className="flex shrink-0 items-center gap-1.5 text-[13px]">
           {/* the pet says what the word says: waiting on you, asleep until the reset, failed (CHAT-AND-MOTION 1.11) */}
           {!next && sessionPet(session.status) && <Pet state={sessionPet(session.status)} size={24} className="-my-1 text-fg-2" />}
           <HeaderState session={session} />
-          {next && <NextLiveSpeed session={session} className="text-[12px]" />}
         </div>
         <div className="-mr-2 flex shrink-0 items-center gap-0.5">
           <Slot name="chat.header.history" session={session} />

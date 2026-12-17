@@ -165,10 +165,40 @@ export function lastSeq(r: ReplyUnit): number | undefined {
  * tool     a tool runs: its row says so
  * writing  text streams: the mark works at the foot of the reply
  * between  a step finished and the next has not started: the mark thinks at the foot
+ * finishing the answer is done and the hub works through the turn end: the mark rests, no words
  */
-export type Phase = 'waiting' | 'thinking' | 'tool' | 'writing' | 'between';
+export type Phase = 'waiting' | 'thinking' | 'tool' | 'writing' | 'between' | 'finishing';
+
+const emptyBlock = (b: ContentBlock) => (b.type === 'text' && !b.text.trim()) || (b.type === 'thinking' && !b.thinking.trim());
+
+/**
+ * The newest message is a finished answer: an assistant message that ended the turn
+ * (end_turn, stop_sequence) on text, with no tool still running. The session stays
+ * running while the hub works through the turn end (Stop hooks, the verify gate), and
+ * that is wrapping up, never thinking: nothing may say "Thinking" under the final text.
+ */
+export function finishedInText(messages: Message[], tools: Record<string, ToolRun>): boolean {
+  const m = messages[messages.length - 1];
+  if (!m || m.role !== 'assistant' || (m.stopReason !== 'end_turn' && m.stopReason !== 'stop_sequence')) return false;
+  const lastBlock = m.content.findLast((b) => !emptyBlock(b));
+  if (lastBlock?.type !== 'text') return false;
+  for (let i = messages.length - 1; i >= Math.max(0, messages.length - 6); i--) for (const b of messages[i].content) if (b.type === 'tool_use' && tools[b.id]?.status === 'running') return false;
+  return true;
+}
+
+/**
+ * A thought with no words after the last text of a finished message (some providers
+ * send a signature-only block last). It has nothing to show and would draw a thinking
+ * row under the answer, so the reply leaves it out. Thoughts with words keep their place.
+ */
+export function trailingEmptyThought(m: Message, bi: number, streaming: boolean): boolean {
+  const b = m.content[bi];
+  if (streaming || b?.type !== 'thinking' || b.thinking.trim()) return false;
+  return m.content.slice(0, bi).some((x) => x.type === 'text' && !!x.text.trim()) && m.content.slice(bi + 1).every(emptyBlock);
+}
 
 export function livePhase(messages: Message[], streaming: Record<string, true>, tools: Record<string, ToolRun>, results: Record<string, ToolResultBlock>): Phase {
+  if (finishedInText(messages, tools)) return 'finishing';
   let last: { block: ContentBlock; msg: Message } | undefined;
   for (const m of messages) {
     if (m.role !== 'assistant') continue;

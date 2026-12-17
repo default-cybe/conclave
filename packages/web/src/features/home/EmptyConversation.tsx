@@ -25,6 +25,8 @@ import { ModesNote } from './modes';
 import { SetupLaterSection } from '@/features/onboarding/SetupLater';
 import { useNext } from '@/lib/next/prefs';
 import { NextHomeLines } from '@/features/next/agents/HomeLines';
+import { Slot } from '@/lib/next/slots';
+import '@/features/next/home/register';
 
 /** The knot over the greeting: as heavy over its 26px heading as the phone's 64px mark over its 28px one. */
 const MARK = 60;
@@ -38,13 +40,22 @@ export function EmptyConversation({ mode }: { mode: Exclude<StartMode, 'canvas'>
   useTypeToStart(!touch);
   // what waits on you is listed here, answerable in place: no toast over it
   useQuietAskToasts();
+  const box = mode === 'chat' ? <ChatComposer chatId="new" minRows={3} blurOnEsc placeholder={PLACEHOLDER.chat} /> : <SessionComposer key={mode} mode={mode} />;
+  // the Next look's Home: the lake hero with the same box on it (features/next/home)
+  if (next)
+    return (
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {offersIncognito(mode) && <IncognitoToggle code={mode === 'code'} className="absolute top-3 right-4 z-10" />}
+        <Slot name="home.page" mode={mode} composer={box} />
+      </div>
+    );
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
       {/* Assistant is one kept thread, a hunt keeps its records: no incognito there */}
       {offersIncognito(mode) && <IncognitoToggle code={mode === 'code'} className="absolute top-1 right-3 z-10" />}
       <div aria-hidden className="min-h-8 flex-[4]" />
       <Greeting as="h1" size={MARK} />
-      <div className="mt-7">{mode === 'chat' ? <ChatComposer chatId="new" minRows={3} blurOnEsc placeholder={PLACEHOLDER.chat} /> : <SessionComposer key={mode} mode={mode} />}</div>
+      <div className="mt-7">{box}</div>
       <div className={next ? 'mx-auto w-full max-w-[712px] space-y-6 px-8 pt-2' : 'mx-auto w-full max-w-[784px] space-y-7 px-8 pt-4'}>
         <ModesNote />
         {/* the Next look's calm Home: resume, live runs and the day as lines; the day's cards stay at /today */}

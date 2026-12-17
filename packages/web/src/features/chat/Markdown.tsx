@@ -6,6 +6,9 @@ import { CodeBlock } from '@/components/ui/Code';
 import { InkReveal } from '@/components/motion/InkReveal';
 import { useUi } from '@/store/ui';
 import { Diagram, diagramKind } from '@/features/conversation/Diagram';
+import { useNext } from '@/lib/next';
+import { openPreview } from '@/features/conversation/state';
+import { isMarkdownLang, MD_PREVIEW_LINES } from '@/features/next/panel/render';
 
 /** A markdown image from a model shows as a link: loading it would send its URL, and whatever an injected prompt put in it, to that host. */
 export function ImageLink({ src, alt }: { src?: string | Blob; alt?: string }) {
@@ -30,11 +33,27 @@ export function isCodeFenceClosed(raw: string): boolean {
   return lines.length > 1 && !!closing && closing[1][0] === opening[1][0] && closing[1].length >= opening[1].length;
 }
 
+/** The Next look: a code block's language word, then Preview for html, svg and long markdown (the right panel's artifact tab). */
+function NextPreviewTitle({ code, lang }: { code: string; lang?: string }) {
+  const pv = lang === 'html' || lang === 'htm' ? 'html' : diagramKind(lang, code) === 'svg' ? 'svg' : (isMarkdownLang(lang) && code.split('\n').length >= MD_PREVIEW_LINES ? 'markdown' : undefined);
+  return (
+    <span className="inline-flex items-center gap-2">
+      {lang ?? 'text'}
+      {pv && (
+        <button type="button" onClick={() => openPreview({ key: `md:${code.length}:${code.slice(0, 64)}`, lang: pv, code })} className="rounded-[var(--r-1)] px-1.5 py-0.5 font-medium text-fg-2 hov:bg-hover hov:text-fg">
+          Preview
+        </button>
+      )}
+    </span>
+  );
+}
+
 const components: Components = {
   pre: ({ children }) => <>{children}</>,
   code: ({ className, children, node, ...rest }) => {
     const source = useContext(Source);
     const draw = useUi((s) => s.diagrams);
+    const next = useNext();
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const closed = source === null || start === undefined || end === undefined || isCodeFenceClosed(source.slice(start, end));
@@ -44,7 +63,7 @@ const components: Components = {
     if (!isBlock) return <code {...rest}>{children}</code>;
     const lang = m?.[1]?.toLowerCase();
     const code = text.replace(/\n$/, '');
-    const block = <CodeBlock code={code} lang={lang} closed={closed} title={lang ? undefined : 'text'} className="my-3" />;
+    const block = <CodeBlock code={code} lang={lang} closed={closed} title={next && closed ? <NextPreviewTitle code={code} lang={lang} /> : lang ? undefined : 'text'} className="my-3" />;
     const kind = diagramKind(lang, code);
     return kind && closed && draw ? <Diagram kind={kind} source={code} code={block} /> : block;
   },

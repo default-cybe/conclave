@@ -254,6 +254,37 @@ fun QuietChip(
     }
 }
 
+/**
+ * Next look's model chip inside the composer box (web round 2, r7 DESIGN 7.2):
+ * the provider logo, the name, then the effort in fg-3 ("Astra High"), 46dp
+ * high. The name truncates first; the effort always stays.
+ */
+@Composable
+fun NextModelChip(model: String?, name: String, effort: String, onClickLabel: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, marked: Boolean = false) {
+    val c = Conclave.colors
+    Row(
+        modifier
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (marked) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(c.signal))
+            Spacer(Modifier.width(6.dp))
+        }
+        if (model != null) {
+            dev.conclave.app.ui.common.ModelMark(model, size = 18.dp, brand = true)
+            Spacer(Modifier.width(8.dp))
+        }
+        val style = ConclaveType.body.copy(fontSize = 15.sp)
+        Text(name, style = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (effort.isNotEmpty()) Text(" $effort", style = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.fg3, maxLines = 1, softWrap = false)
+        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(start = 2.dp).size(16.dp), tint = c.fg3)
+    }
+}
+
 /** A chip of the quiet row as an icon on a narrow phone: 40dp to touch, [label] for TalkBack, red on a red tint with [danger]. */
 @Composable
 private fun QuietIcon(icon: ImageVector, label: String, enabled: Boolean, danger: Boolean = false, strong: Boolean = false, onClick: () -> Unit) {

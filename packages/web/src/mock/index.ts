@@ -596,10 +596,10 @@ const MEETINGS_Q = new URLSearchParams(location.search).get('meetings');
 mePrefs.modes = { ...mePrefs.modes, meetings: MEETINGS_Q === 'off' ? false : MEETINGS_Q === 'on' ? true : (mePrefs.modes?.meetings ?? true) };
 // ?member=1 signs in as a member (nihir), with their own fallback lists in Settings > Models
 const MEMBER = new URLSearchParams(location.search).get('member') === '1';
-// the owner's Next look: ?next=1 (or localStorage mock.next=1) grants it, starting on Next; &look=classic, &palette=lichen, &adaptive=1 for shots. Members never get it.
+// the owner's Next look: ?next=1 (or localStorage mock.next=1) grants it, starting on Next; &look=classic, &palette=lichen (default dusk), &adaptive=1 for shots. Members never get it.
 const NQ = new URLSearchParams(location.search);
 const NEXT_GRANTED = !MEMBER && (NQ.get('next') === '1' || localStorage.getItem('mock.next') === '1');
-const mockNext = { look: NQ.get('look') === 'classic' ? 'classic' : 'next', theme: NQ.get('palette') ?? 'orbit', adaptive: NQ.get('adaptive') === '1', pet: 'on', petHidden: [] as string[] };
+const mockNext = { look: NQ.get('look') === 'classic' ? 'classic' : 'next', theme: NQ.get('palette') ?? 'dusk', adaptive: NQ.get('adaptive') === '1', pet: 'on', petHidden: [] as string[] };
 const memberLists: Record<string, unknown> = { limitFallback: { enabled: true, models: ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-mini'] }, refusalFallback: { enabled: true, entries: [{ model: 'anthropic/claude-sonnet-5-5' }, { model: 'openai/gpt-6-mini' }] } };
 // a member's own Settings > Defaults (PATCH /api/me) and Settings > Secrets (/api/me/secrets)
 const memberPrefs: Record<string, unknown> = { defaultModel: 'anthropic/claude-sonnet-5-5', reviewer: 'openai/gpt-6-mini', hiddenModels: ['openrouter/*'], memory: { autoExtract: false, injectLimit: 10 } };

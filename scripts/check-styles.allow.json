@@ -1,5 +1,47 @@
 [
   {
+    "file": "packages/web/src/features/next/home/Boats.tsx",
+    "rule": "hex",
+    "match": "#17303a",
+    "reason": "Paint of the Next Home lake illustration (boat hulls), matched to the drawn scene in features/next/art, not app chrome."
+  },
+  {
+    "file": "packages/web/src/features/next/home/Boats.tsx",
+    "rule": "hex",
+    "match": "SAIL",
+    "reason": "Sail colours per device in the Next Home lake illustration; the label under each boat carries the state in words."
+  },
+  {
+    "file": "packages/web/src/features/next/home/Boats.tsx",
+    "rule": "hex",
+    "match": "#ffcf4a",
+    "reason": "The needs-you flag on a boat in the Next Home lake illustration; the label says it in words too."
+  },
+  {
+    "file": "packages/web/src/features/next/home/Widgets.tsx",
+    "rule": "hex",
+    "match": "#17303a",
+    "reason": "The focus tile's boat, the same illustration paint as Boats.tsx."
+  },
+  {
+    "file": "packages/web/src/features/next/home/Widgets.tsx",
+    "rule": "hex",
+    "match": "#fff6ee",
+    "reason": "The focus tile's sail, the same illustration paint as Boats.tsx."
+  },
+  {
+    "file": "packages/web/src/features/next/home/home.css",
+    "rule": "hex",
+    "match": "--p-skyink",
+    "reason": "Fallback ink over the dark lake sky when a palette sets no --p-skyink; it sits on the illustration, not on app surfaces."
+  },
+  {
+    "file": "packages/web/src/features/next/side/side.css",
+    "rule": "uppercase",
+    "match": ".nx-gh-date button",
+    "reason": "Next look only (r7 DESIGN 2.2): date group headings are small quiet capitals so they read apart from project and chat names; Classic keeps its headings."
+  },
+  {
     "file": "packages/web/src/features/conversation/Preview.tsx",
     "rule": "hex",
     "match": "background:#fff",

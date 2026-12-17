@@ -41,6 +41,12 @@ import { cn } from '@/lib/text';
 import { useNow } from '@/lib/hooks';
 import { askHome } from '@/lib/asks';
 import { useIsOwner } from '@/lib/people';
+import { firstLetter, groupKind, hueOf } from '@/lib/sidebar';
+import { ModelMark } from '@/components/logo/Logo';
+import { modelLogo } from '@/components/logo/resolve';
+import { MODE_ICONS as NX_MODE_ICONS } from '@/features/home/ModeSwitch';
+import { modeOf as nxModeOf } from '@/features/home/start';
+import type { CSSProperties } from 'react';
 import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SIDE_GROUP_WORDS, SIDE_SHOW_EMPTY, SIDE_SHOW_WORDS, SIDE_SORT_SHORT, SIDE_SORT_WORDS, sideGroups, sideListWord, type DelegatedRow, type SideGroupBy, type SideGroupOut, type SideMode, type SideRow, type SideShow, type SideSort } from '@/lib/sidebar';
 import { SharedChatsGroup } from '@/features/chat/shared';
 import { isDelegated } from '@conclave/core/session/delegated';
@@ -355,7 +361,7 @@ function ModeSessions({ mode, phone, onPick, next }: { mode: SideMode; phone?: b
       {groups.length === 0 && !(query && delegated.length) && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
       {groups.map((g) => (
         // a filter opens folded groups, so a match is never hidden
-        <Group key={g.key} g={g} folded={!query && folded.includes(`${mode}:${g.key}`)} foldKey={`${mode}:${g.key}`} path={path} phone={phone} onPick={onPick} actions={actions} titled={g.key !== 'home' && (code || groups.length > 1 || g.key !== 'today')} newIn={mode === 'security' ? 'security' : 'code'} />
+        <Group key={g.key} nx={!!next} g={g} folded={!query && folded.includes(`${mode}:${g.key}`)} foldKey={`${mode}:${g.key}`} path={path} phone={phone} onPick={onPick} actions={actions} titled={g.key !== 'home' && (code || groups.length > 1 || g.key !== 'today')} newIn={mode === 'security' ? 'security' : 'code'} />
       ))}
       {delegated.length > 0 && <DelegatedGroup rows={delegated} folded={!query && folded.includes(DELEGATED_KEY)} path={path} phone={phone} onPick={onPick} actions={actions} />}
       {/* chats someone else owns, and invites to accept (SHARED-WITH-MEMBERS.md 6) */}
@@ -444,7 +450,7 @@ function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: Side
   );
 }
 
-function Group({ g, folded, foldKey, path, phone, onPick, actions, titled, newIn }: { g: SideGroupOut; folded: boolean; foldKey: string; path: string; phone?: boolean; onPick?: () => void; actions: RowActions; titled: boolean; /** What the group's + starts there: a Code session, or a hunt in Security. */ newIn: 'code' | 'security' }) {
+function Group({ nx, g, folded, foldKey, path, phone, onPick, actions, titled, newIn }: { nx?: boolean; g: SideGroupOut; folded: boolean; foldKey: string; path: string; phone?: boolean; onPick?: () => void; actions: RowActions; titled: boolean; /** What the group's + starts there: a Code session, or a hunt in Security. */ newIn: 'code' | 'security' }) {
   const [, navigate] = useLocation();
   const [share, setShare] = useState(false);
   const owner = useIsOwner();
@@ -455,9 +461,9 @@ function Group({ g, folded, foldKey, path, phone, onPick, actions, titled, newIn
     ...(owner && g.projectId ? [{ label: 'Share with friends…', onSelect: () => setTimeout(() => setShare(true), 0) }] : []),
   ];
   return (
-    <div role="group" aria-label={g.label} className={cn(titled && GROUP_GAP)}>
+    <div role="group" aria-label={g.label} className={cn(titled && GROUP_GAP, nx && 'nx-group')} data-nx-kind={nx ? groupKind(g.key) : undefined} style={nx ? ({ '--h': hueOf(g.key) } as CSSProperties) : undefined}>
       {titled && (
-        <GroupHeading label={g.label} folded={folded} onToggle={() => toggleFolded(foldKey)} phone={phone} actions={project}>
+        <GroupHeading nx={nx ? groupKind(g.key) : undefined} label={g.label} folded={folded} onToggle={() => toggleFolded(foldKey)} phone={phone} actions={project}>
           {project && (
             <span className={cn('absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-[var(--dur-1)]', !phone && 'opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 coarse:opacity-100')}>
               {g.target && (
@@ -484,7 +490,7 @@ function Group({ g, folded, foldKey, path, phone, onPick, actions, titled, newIn
           )}
         </GroupHeading>
       )}
-      {!folded && g.rows.map((r) => <Row key={r.id} r={r} active={path === r.href} phone={phone} onPick={onPick} actions={actions} />)}
+      {!folded && g.rows.map((r) => <Row key={r.id} nx={nx} r={r} active={path === r.href} phone={phone} onPick={onPick} actions={actions} />)}
       {g.projectId && <LazyShareProjectDialog open={share} onClose={() => setShare(false)} from={{ localProjectId: g.projectId, name: g.label }} />}
     </div>
   );
@@ -501,12 +507,13 @@ export const GROUP_HEAD_TEXT = 'font-semibold text-fg';
  * button inside that folds the group, and the chevron shows on hover.
  * `actions`: room at the right for the project's + and ... (children).
  */
-export function GroupHeading({ label, folded, onToggle, phone, actions, children }: { label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
+export function GroupHeading({ nx, label, folded, onToggle, phone, actions, children }: { /** The Next look's heading style: dates as quiet small capitals, places by name with their colour. */ nx?: 'date' | 'project' | 'device'; label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
   const Chevron = folded ? ChevronRight : ChevronDown;
   return (
-    <div className={cn('group/head relative flex items-center', phone ? 'min-h-10' : 'h-6')}>
+    <div className={cn('group/head relative flex items-center', phone ? 'min-h-10' : 'h-6', nx && `nx-gh nx-gh-${nx}`)}>
       <h3 className="m-0 flex min-w-0 flex-1 self-stretch">
         <button type="button" aria-expanded={!folded} onClick={onToggle} className={cn('flex min-w-0 flex-1 items-center gap-1 pl-2.5 text-left', GROUP_HEAD_TEXT, phone ? 'text-[14px]' : 'text-[13px]', actions && 'pr-14')}>
+          {nx === 'project' && <span aria-hidden className="nx-gh-dot" />}
           <span className="min-w-0 truncate">{label}</span>
           <Chevron className={cn('size-3 shrink-0 text-fg-4 transition-opacity duration-[var(--dur-1)]', !folded && 'opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100')} strokeWidth={2} aria-hidden />
         </button>
@@ -528,7 +535,7 @@ export function StateText({ state, phone }: { state: 'running' | 'waiting'; phon
   );
 }
 
-function Row({ r, active, phone, onPick, actions }: { r: SideRow; active: boolean; phone?: boolean; onPick?: () => void; actions: RowActions }) {
+function Row({ nx, r, active, phone, onPick, actions }: { nx?: boolean; r: SideRow; active: boolean; phone?: boolean; onPick?: () => void; actions: RowActions }) {
   return (
     <div className="group/row relative">
       <Link
@@ -539,8 +546,9 @@ function Row({ r, active, phone, onPick, actions }: { r: SideRow; active: boolea
           actions.open(r.id, e.currentTarget);
         }}
         aria-current={active ? 'page' : undefined}
-        className={cn(ROW, 'gap-2 pr-2', phone ? 'min-h-11 text-[15px]' : 'group-hover/row:pr-8 group-focus-within/row:pr-8', active ? ROW_ON : ROW_IDLE)}
+        className={cn(ROW, 'gap-2 pr-2', phone ? 'min-h-11 text-[15px]' : 'group-hover/row:pr-8 group-focus-within/row:pr-8', active ? ROW_ON : ROW_IDLE, nx && 'nx-row')}
       >
+        {nx && <RowIcon id={r.id} />}
         <span className={cn('min-w-0 flex-1 truncate', r.unread && UNREAD)}>{r.title}</span>
         {r.unread && <span className="sr-only">, new reply</span>}
         {(r.device || r.state) && (
@@ -562,6 +570,26 @@ function Row({ r, active, phone, onPick, actions }: { r: SideRow; active: boolea
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * The Next look's per-chat icon in a small tile: the mode's glyph for Code, Assistant and Security; for a chat
+ * the provider's mark when it is not the usual model, else the title's first letter, so a list on one model is not
+ * a column of the same mark.
+ */
+export function RowIcon({ id }: { id: string }) {
+  const s = useHub((st) => st.sessions[id]);
+  const usual = useHub((st) => modelLogo(st.hub?.defaultModel));
+  if (!s) return <span aria-hidden className="nx-ricon" />;
+  const mode = nxModeOf(s);
+  const Icon = NX_MODE_ICONS[mode];
+  const mark = modelLogo(s.model);
+  return (
+    // round 1's colour per chat: a stable hue of its own for a chat, of its folder otherwise
+    <span aria-hidden className="nx-ricon" data-mode={mode} style={{ '--h': hueOf(mode === 'chat' ? s.id : s.cwd || s.id) } as CSSProperties}>
+      {mode !== 'chat' ? <Icon className="size-[13px]" strokeWidth={2} /> : mark && mark !== usual ? <ModelMark model={s.model} size={13} /> : <span className="nx-rletter">{firstLetter(s.title)}</span>}
+    </span>
   );
 }
 
@@ -601,6 +629,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
         )}
       >
         <span className="flex min-w-0 items-center gap-2">
+          {next && <RowIcon id={r.id} />}
           <span className={cn('min-w-0 flex-1 truncate', r.unread && UNREAD)}>{r.title}</span>
           {r.unread && <span className="sr-only">, new reply</span>}
           {r.state && (
@@ -610,7 +639,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
           )}
         </span>
         {/* the quiet second line: who did it and where, then the conversation it came from */}
-        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]')}>
+        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]', next && 'pl-7')}>
           <span className="text-fg-3">{r.who}</span>
           {r.from && `, ${r.from}`}
         </span>

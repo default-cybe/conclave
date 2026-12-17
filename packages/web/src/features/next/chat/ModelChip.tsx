@@ -1,9 +1,10 @@
 /**
- * The Next composer's model chip (r5 DESIGN.md §6): the provider mark, the
- * model's name and its effort in fg-3 ("Sonnet 5.5 High"). No border, no
- * fill. It opens Classic's picker body unchanged (Effort, the subagent
- * switch, search, providers, Pinned, Recent, by maker). Phones shorten the
- * name first, never the effort.
+ * The Next composer's model chip, inside the card's action row (round 2,
+ * r7 DESIGN.md §3.1): the provider mark, the model's name and its effort in
+ * fg-3 ("Astra High"), 40 high. No border, no fill. It opens Classic's
+ * sectioned picker body unchanged (Effort, the subagent switch, search,
+ * providers, Pinned, Recent, by maker). Narrow rows shorten the name first,
+ * never the effort.
  */
 import { useRef, useState } from 'react';
 import type { Session } from '@conclave/core/types';
@@ -33,14 +34,14 @@ export function ModelChip({ session, ...p }: PickerProps & { session?: Session }
         aria-label={`Model and effort, ${name}${effort ? ` ${effort}` : ''}${p.sameModel ? ', same model for all work' : ''}`}
         title={session ? `${name}${effort ? ` ${effort}` : ''}` : undefined}
         onClick={() => setOpen((o) => !o)}
-        className="nx-press flex h-7 min-w-0 shrink items-center rounded-[8px] px-1.5 text-[13px] leading-[18px] hov:bg-hover phone:h-9"
+        className="nx-press flex h-10 min-w-0 shrink items-center rounded-[12px] px-2.5 text-[14.5px] leading-[20px] hov:bg-hover aria-expanded:bg-hover phone:h-11 phone:px-2"
       >
         {p.sameModel && <SameModelDot />}
-        <ModelMark model={p.model} size={16} tone="brand" className="shrink-0" />
-        <span className="ml-1.5 min-w-0 truncate font-medium text-fg">{name}</span>
-        {effort && <span className="ml-1 shrink-0 text-[12px] text-fg-3">{effort}</span>}
+        <ModelMark model={p.model} size={18} tone="brand" className="shrink-0" />
+        <span data-nx-model-name="" className="ml-2 min-w-0 truncate font-semibold text-fg">{name}</span>
+        {effort && <span className="ml-1.5 shrink-0 font-medium text-fg-3">{effort}</span>}
       </button>
-      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} placement="top-end" width={400} maxHeight={520} label="Model and effort" sheetTitle="Model and effort">
+      <Popover anchor={ref} open={open} onClose={() => setOpen(false)} placement="top-start" width={400} maxHeight={560} label="Model and effort" sheetTitle="Model and effort">
         <ModelEffortBody {...p} onDone={() => setOpen(false)} />
       </Popover>
     </>

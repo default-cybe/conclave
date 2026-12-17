@@ -32,6 +32,21 @@ class SessionLiveTest {
     }
 
     @Test
+    fun aFinishedAnswerIsFinishingNeverThinking() {
+        val user = msg("u1", 1, Role.USER, TextBlock("hi"))
+        // the final text landed; the hub still runs Stop hooks or the verify gate
+        val done = msg("a1", 2, Role.ASSISTANT, ThinkingBlock("check"), TextBlock("All green."), ThinkingBlock(""))
+        assertEquals(SessionActivity.Finishing, SessionLive.activity(listOf(user, done), emptySet()))
+        assertEquals(dev.conclave.client.logic.LivePhase.FINISHING, dev.conclave.client.logic.ChatLive.phase(listOf(user, done), emptyMap()))
+        // still writing: no stop reason yet
+        val writing = msg("a1", 2, Role.ASSISTANT, TextBlock("All gr"), stop = null)
+        assertEquals(SessionActivity.Writing, SessionLive.activity(listOf(user, writing), emptySet()))
+        // a Stop hook sent the agent back: a new user message, real thinking again
+        val back = msg("u2", 3, Role.USER, TextBlock("Stop hook: tests fail"))
+        assertEquals(SessionActivity.Thinking(streaming = false), SessionLive.activity(listOf(user, done, back), emptySet()))
+    }
+
+    @Test
     fun aStreamingMessageThinksOrWrites() {
         val user = msg("u1", 1, Role.USER, TextBlock("hi"))
         val thought = msg("a1", 2, Role.ASSISTANT, ThinkingBlock("let me see"), stop = null)

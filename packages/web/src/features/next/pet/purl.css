@@ -19,6 +19,9 @@
   -webkit-tap-highlight-color: transparent;
 }
 .nx-purl-phone { right: 14px; width: 48px; height: 48px; }
+/* the side panel's footer is a row (account, theme, Devices, Purl): Purl takes its own place there, never over Devices */
+:root[data-look='next'] .nx-side-foot > .nx-purl { position: static; translate: none; flex: none; }
+:root[data-look='next'] .nx-side-foot > button[aria-haspopup='menu'] { padding-right: 8px; }
 @media (pointer: coarse) { .nx-purl:not(.nx-purl-phone) { width: 44px; height: 44px; } }
 .nx-purl:focus-visible { outline: 2px solid var(--focus, var(--signal)); outline-offset: -2px; }
 .nx-purl svg { display: block; overflow: visible; }

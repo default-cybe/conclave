@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Preview</title>
+<style>html,body{margin:0;height:100%;background:#fff}iframe{border:0;width:100%;height:100%;display:block}p{font:14px/1.5 system-ui,sans-serif;color:#444;margin:2rem;text-align:center}</style>
+</head>
+<body>
+<script>
+// Host for an html artifact with scripts on (src/features/next/panel/render.ts).
+// The hub serves this file with a CSP of its own (sandbox allow-scripts, no network,
+// server/src/static.ts SANDBOX_CSP), so a page's inline scripts run here and never
+// under the app's policy, in an opaque origin. The page goes in a nested sandboxed
+// frame; if it loads a second document (a link, a meta refresh, location = ...),
+// the frame is dropped.
+(function () {
+  function show(doc) {
+    var f = document.createElement('iframe');
+    var loads = 0;
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.onload = function () {
+      if (++loads < 2) return;
+      f.remove();
+      var p = document.createElement('p');
+      p.textContent = 'This page tried to open another address. Conclave stopped it.';
+      document.body.replaceChildren(p);
+    };
+    f.srcdoc = doc;
+    document.body.replaceChildren(f);
+  }
+  if (parent === window) {
+    // a window of its own (the app has COOP, so no opener to talk to): the page is in the fragment
+    try { show(decodeURIComponent(location.hash.slice(1))); } catch (e) { /* nothing to show */ }
+    return;
+  }
+  addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || typeof e.data.conclaveDoc !== 'string') return;
+    show(e.data.conclaveDoc);
+  });
+  parent.postMessage({ conclaveSandbox: 'ready' }, '*');
+})();
+</script>
+</body>
+</html>

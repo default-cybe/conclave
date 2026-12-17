@@ -3,7 +3,6 @@
    radius 8; selection = sel fill + 600 + accent glyph, never a bar or outline. */
 
 .nx-brand { display: flex; min-width: 0; align-items: center; gap: 8px; border-radius: 6px; color: var(--fg); }
-.nx-wordmark { font-family: Georgia, 'Times New Roman', serif; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; }
 
 .nx-nav {
   position: relative; display: flex; height: 32px; width: 100%; min-width: 0; align-items: center; gap: 10px;
@@ -27,6 +26,19 @@
 @media (hover: hover) { .nx-head-btn:hover { background: var(--side-hover); color: var(--fg); } }
 .nx-side-hint { margin: 0; padding: 4px 10px 6px; font-size: 12.5px; line-height: 18px; color: var(--fg-3); text-wrap: pretty; }
 .nx-folders { margin-bottom: 12px; }
+.nx-made { margin-bottom: 12px; }
+
+/* the footer's theme and devices buttons, beside the account */
+.nx-foot-btn { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 8px; color: var(--fg-3); transition: background-color var(--dur-1), color var(--dur-1); }
+@media (hover: hover) { .nx-foot-btn:hover { background: var(--side-hover); color: var(--fg); } }
+
+/* a folder's state, in place of its count */
+.nx-ftag { padding-right: 6px; font-size: 12px; font-weight: 600; }
+@media (hover: hover) { .nx-frow:hover .nx-ftag { display: none; } }
+.nx-frow:focus-within .nx-ftag { display: none; }
+
+/* a chat tile's letter (the usual model's chats) */
+.nx-rletter { font-size: 11px; line-height: 1; font-weight: 700; }
 
 /* ---- folder rows ------------------------------------------------------- */
 .nx-folder { position: relative; }
@@ -135,3 +147,21 @@
   .nx-swatch::after { content: ''; position: absolute; inset: -10px; }
   .nx-glyph-pick { width: 32px; height: 32px; }
 }
+
+/* r7 §2.2-2.3: group headings vs chat titles, per-chat icons, project colour */
+.nx-need { font-size: 12.5px; font-weight: 650; color: var(--p-need, var(--warn)); }
+.nx-gh-date { margin-top: 10px; }
+.nx-gh-date button, .nx-gh-date > span { font-size: 11px !important; font-weight: 700 !important; letter-spacing: .06em; text-transform: uppercase; color: color-mix(in oklab, var(--fg-3) 80%, transparent) !important; }
+.nx-gh-project button, .nx-gh-project > span, .nx-gh-device button, .nx-gh-device > span { font-size: 13px !important; font-weight: 650 !important; color: var(--fg) !important; }
+.nx-gh-dot { width: 8px; height: 8px; flex: none; border-radius: 3px; background: hsl(var(--h) 55% 55%); }
+.nx-group[data-nx-kind='project'] .nx-row { box-shadow: inset 2px 0 hsl(var(--h) 55% 55%); }
+.nx-row { gap: 10px; font-size: 14px; font-weight: 500; color: color-mix(in oklab, var(--fg) 92%, transparent); }
+.nx-row[aria-current='page'] { font-weight: 600; background: var(--p-lift, var(--bg-raise)); }
+.nx-ricon { display: grid; width: 20px; height: 20px; flex: none; place-items: center; border-radius: 6px; background: color-mix(in oklab, var(--fg) 6%, transparent); color: var(--p-chat, var(--signal)); }
+.nx-ricon[data-mode='chat'] { color: hsl(var(--h) 52% 42%); background: hsl(var(--h) 60% 55% / .16); }
+:root[data-theme='dark'] .nx-ricon[data-mode='chat'] { color: hsl(var(--h) 70% 74%); background: hsl(var(--h) 55% 55% / .2); }
+.nx-ricon[data-mode='code'] { color: var(--p-code, var(--signal)); background: color-mix(in oklab, var(--p-code, var(--signal)) 13%, transparent); }
+.nx-ricon[data-mode='assistant'] { color: var(--p-assistant, var(--signal)); background: color-mix(in oklab, var(--p-assistant, var(--signal)) 13%, transparent); }
+.nx-ricon[data-mode='security'] { color: var(--p-security, var(--fault)); background: color-mix(in oklab, var(--p-security, var(--fault)) 13%, transparent); }
+.nx-group[data-nx-kind='project'] .nx-ricon { color: hsl(var(--h) 50% 45%); background: hsl(var(--h) 55% 55% / .14); }
+:root[data-theme='dark'] .nx-group[data-nx-kind='project'] .nx-ricon { color: hsl(var(--h) 65% 72%); }

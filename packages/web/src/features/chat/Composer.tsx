@@ -65,6 +65,8 @@ import { sessionRepo } from '@/lib/github';
 import { findSlash, INIT_PROMPT, menuList, PHONE_TOP_COMMANDS, pickAction, SECTION_WORDS, slashItems, slashMode, type SheetId, type SlashItem, type SlashSection } from './slash';
 import { useNext } from '@/lib/next';
 import { ModelChip } from '@/features/next/chat/ModelChip';
+import { NextUsageLine } from '@/features/next/chat/Limits';
+import { NextCard, NextPermission, NextUnder, NX_FIELD } from '@/features/next/chat/CardChips';
 import { AskStrip } from '@/features/next/chat/AskStrip';
 import { attachFromDevice, DeviceRow } from '@/features/next/chat/DeviceFiles';
 import { SessionSheets } from './sheets/SessionSheets';
@@ -577,7 +579,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         if (stopping) void attempt(() => api().abort(session.id));
         else if (hasText && !sending) void send(text);
       }}
-      className="size-[30px]"
+      tone={next ? 'accent' : undefined}
+      className={next ? 'size-[38px] rounded-full!' : 'size-[30px]'}
     />
   );
   // a shared chat: your own turn runs on your account, one at a time; the phone gets Just talk here, the desktop in its bar (SHARED-WITH-MEMBERS.md 6)
@@ -621,17 +624,19 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const permission = (className: string) => (session.mode !== 'chat' || session.permissionMode === 'bypass') && <PermissionPicker look="text" value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} className={className} />;
   const right = !mineRow && (
     <>
-      {/* the Next look: limits sit in the chat header (features/next/chat/Limits.tsx); a phone has no such header */}
-      {(!next || mobile) && <PlanChips session={session} />}
-      {next ? (
-        <ModelChip session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
-      ) : (
+      <PlanChips session={session} />
       <ModelEffort session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
-      )}
       {options}
       <ContextRing session={session} />
     </>
   );
+  // the Next look (r7 DESIGN.md §3): round 2's card, the model inside it, the limits on the line under it
+  const nextModel = !mineRow && (
+    <ModelChip session={session} model={session.model} value={session.chat?.thinking} follow={follow} onModel={(m) => void switchModel(m)} onEffort={pickEffort} sameModel={!!session.chat?.sameModel} onSameModel={(on) => void patch({ chat: { sameModel: on } })} harnesses switchOf={messages?.length ? session : undefined} />
+  );
+  // Bypass is never hidden, not even in the Chat style (design review #6)
+  const nextPermission = !mineRow && (session.mode !== 'chat' || session.permissionMode === 'bypass') && <NextPermission value={session.permissionMode} onChange={(permissionMode) => void patch({ permissionMode })} />;
+  const nextUsage = !mineRow && <NextUsageLine session={session} model={session.model} />;
   // a Viewer reads only (SHARED-WITH-MEMBERS.md 6): no box, one quiet line
   if (mineRow?.access === 'viewer')
     return (
@@ -639,6 +644,46 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         Read only: the chat's owner gave you read access.
       </div>
     );
+  const phoneArea = (
+    <textarea
+      ref={box}
+      data-composer
+      rows={1}
+      value={text}
+      aria-label="Message"
+      onChange={(e) => {
+        setText(e.target.value);
+        setCaret(e.target.selectionStart);
+      }}
+      onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+      onKeyDown={onKey}
+      onBlur={() => setTimeout(() => setCaret(-1), 150)}
+      onFocus={(e) => setCaret(e.target.selectionStart)}
+      onPaste={(e) => onPasteFiles(e, (list) => void addFiles(list))}
+      placeholder={phonePlaceholder}
+      className={PHONE_FIELD}
+    />
+  );
+  const phoneSteer = running && hasText && (
+    <Button variant="quiet" busy={sending === 'steer'} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send(text, 'steer')} title="Add this to the running turn now" className="h-11 px-3 text-[15px]">
+      Steer
+    </Button>
+  );
+  const phoneMic = canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />;
+  const phoneSend = (
+    <PhoneSend
+      running={running || waitingOnYou}
+      ready={hasText}
+      label={running || waitingOnYou || waitingReset ? 'Queue' : 'Send'}
+      onSend={() => {
+        if (hasText && !sending) void send(text);
+      }}
+      onStop={() => void attempt(() => api().abort(session.id))}
+      keepFocus={() => document.activeElement === box.current}
+    />
+  );
+  // a participant's turns run on their own seat and its model: the owner's pickers are not theirs to change
+  const phoneOptions = mineRow ? undefined : <OptionsButton label="Options: agent, device and permissions" onClick={() => setSheet(true)} />;
   if (mobile)
     return (
       <div
@@ -655,69 +700,68 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         <LimitHeadsUp session={session} />
         <BtwCards sessionId={session.id} />
         <CommentTray session={session} />
-        <PhoneBox
-          rim={rim}
-          attachments={<AttachmentStrip phone files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />}
-          field={
-            <textarea
-              ref={box}
-              data-composer
-              rows={1}
-              value={text}
-              aria-label="Message"
-              onChange={(e) => {
-                setText(e.target.value);
-                setCaret(e.target.selectionStart);
-              }}
-              onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
-              onKeyDown={onKey}
-              onBlur={() => setTimeout(() => setCaret(-1), 150)}
-              onFocus={(e) => setCaret(e.target.selectionStart)}
-              onPaste={(e) => onPasteFiles(e, (list) => void addFiles(list))}
-              placeholder={phonePlaceholder}
-              className={PHONE_FIELD}
-            />
-          }
-          add={<AddButton onFiles={(list) => void addFiles(list)} />}
-          // a participant's turns run on their own seat and its model: the owner's pickers are not theirs to change
-          options={mineRow ? undefined : <OptionsButton label="Options: agent, device and permissions" onClick={() => setSheet(true)} />}
-          // the slot before the mic: Steer, as on a computer, while a turn runs and the box has words
-          model={
-            running &&
-            hasText && (
-              <Button variant="quiet" busy={sending === 'steer'} onMouseDown={(e) => document.activeElement === box.current && e.preventDefault()} onClick={() => send(text, 'steer')} title="Add this to the running turn now" className="h-11 px-3 text-[15px]">
-                Steer
-              </Button>
-            )
-          }
-          mic={canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} />}
-          send={
-            <PhoneSend
-              running={running || waitingOnYou}
-              ready={hasText}
-              label={running || waitingOnYou || waitingReset ? 'Queue' : 'Send'}
-              onSend={() => {
-                if (hasText && !sending) void send(text);
-              }}
-              onStop={() => void attempt(() => api().abort(session.id))}
-              keepFocus={() => document.activeElement === box.current}
-            />
-          }
-        />
-        {sharedRow}
-        {/* the Security lane and the permission mode both stay in view (design review #6) */}
-        {!mineRow && (
-          <QuietRow
-            wrap
-            left={
+        {next ? (
+          <NextCard
+            rim={rim}
+            top={
               <>
-                <LaneChip session={session} />
-                {permission('h-9 text-[13px]')}
+                <AskStrip sessionId={session.id} />
+                <AttachmentStrip phone files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
               </>
             }
-            right={right}
+            field={phoneArea}
+            row={
+              <>
+                <AddButton onFiles={(list) => void addFiles(list)} />
+                {nextModel}
+                {phoneOptions}
+                <span className="flex-1" />
+                {phoneSteer}
+                {phoneMic}
+                {phoneSend}
+              </>
+            }
+          />
+        ) : (
+          <PhoneBox
+            rim={rim}
+            attachments={<AttachmentStrip phone files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />}
+            field={phoneArea}
+            add={<AddButton onFiles={(list) => void addFiles(list)} />}
+            options={phoneOptions}
+            // the slot before the mic: Steer, as on a computer, while a turn runs and the box has words
+            model={phoneSteer}
+            mic={phoneMic}
+            send={phoneSend}
           />
         )}
+        {sharedRow}
+        {/* the Security lane and the permission mode both stay in view (design review #6) */}
+        {!mineRow &&
+          (next ? (
+            <NextUnder
+              left={nextUsage}
+              right={
+                <>
+                  <LaneChip session={session} />
+                  {nextPermission}
+                  {options}
+                  <ContextRing session={session} />
+                </>
+              }
+            />
+          ) : (
+            <QuietRow
+              wrap
+              left={
+                <>
+                  <LaneChip session={session} />
+                  {permission('h-9 text-[13px]')}
+                </>
+              }
+              right={right}
+            />
+          ))}
         {/* the phone row has no chips: the Live grant chip and its Revoke sit here */}
         {agentDef?.recipes?.includes('scope-guard') && (
           <div className="flex px-1 empty:hidden">
@@ -771,56 +815,132 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
       <BtwCards sessionId={session.id} />
       <CommentTray session={session} />
 
-      <div data-nx-composer={next ? '' : undefined} className={cn('relative border transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-edge', next ? 'rounded-[12px] bg-raise' : 'rounded-[var(--r-2)] bg-sunk', drag ? 'border-signal' : 'border-rule-2')}>
-        <Rim state={rim} />
-        {next && <AskStrip sessionId={session.id} />}
-        <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
-        <textarea
-            ref={box}
-            data-composer
-            rows={1}
-            value={text}
-            aria-label="Message"
-            onChange={(e) => {
-              setText(e.target.value);
-              setCaret(e.target.selectionStart);
-            }}
-            onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
-            onKeyDown={onKey}
-            onBlur={() => setTimeout(() => setCaret(-1), 150)}
-            onFocus={(e) => setCaret(e.target.selectionStart)}
-            onPaste={(e) => onPasteFiles(e, (list) => void addFiles(list))}
-            placeholder={placeholder}
-            className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none phone:text-[16px]"
+      {next ? (
+        <>
+          <NextCard
+            rim={rim}
+            drag={drag}
+            top={
+              <>
+                <AskStrip sessionId={session.id} />
+                <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
+              </>
+            }
+            field={
+              <textarea
+                ref={box}
+                data-composer
+                rows={1}
+                value={text}
+                aria-label="Message"
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setCaret(e.target.selectionStart);
+                }}
+                onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+                onKeyDown={onKey}
+                onBlur={() => setTimeout(() => setCaret(-1), 150)}
+                onFocus={(e) => setCaret(e.target.selectionStart)}
+                onPaste={(e) => onPasteFiles(e, (list) => void addFiles(list))}
+                placeholder={placeholder}
+                className={NX_FIELD}
+              />
+            }
+            row={
+              <>
+                <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
+                {nextModel}
+                {nextPermission}
+                {!mineRow && options}
+                {sharedChat && (
+                  <button type="button" aria-pressed={justTalk} title="Send without starting your AI turn" onClick={() => setJustTalk((v) => !v)} className={cn('h-10 rounded-[12px] px-2.5 text-[13px] font-medium hov:bg-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
+                    Just talk
+                  </button>
+                )}
+                <span className="flex-1" />
+                {(running || waitingOnYou) && !mineRow && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />}
+                {running && hasText && (
+                  <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
+                    Steer
+                  </Button>
+                )}
+                {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-10 [&_svg]:size-[18px]" />}
+                {!mineRow && <ContextRing session={session} />}
+                <Tooltip content={stopping ? <span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span> : running ? 'Send after this turn' : waitingOnYou || waitingReset ? 'Queue' : 'Send'}>
+                  {sendStop}
+                </Tooltip>
+              </>
+            }
           />
-        <div ref={bar} className="flex items-center gap-1 px-2 pb-2">
-          <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
-          {sharedChat && (
-            <Tooltip content="Send without starting your AI turn">
-              <button type="button" aria-pressed={justTalk} onClick={() => setJustTalk((v) => !v)} className={cn('h-[24px] rounded-[6px] px-1.5 text-[12px] font-medium transition-colors duration-[var(--dur-1)] hov:bg-side-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
-                Just talk
-              </button>
-            </Tooltip>
-          )}
-          <span className="flex-1" />
-          {/* a side question while the turn runs (/btw), next to Stop */}
-          {(running || waitingOnYou) && !mineRow && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />}
-          {running && hasText && (
-            <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
-              Steer
-            </Button>
-          )}
-          {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
-          <Tooltip content={stopping ? <span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span> : running ? 'Send after this turn' : waitingOnYou || waitingReset ? 'Queue' : 'Send'}>
-            {sendStop}
-          </Tooltip>
-        </div>
-      </div>
+          {sharedRow}
+          <NextUnder
+            left={nextUsage}
+            right={
+              !mineRow && (
+                <>
+                  <LaneChip session={session} />
+                  {session.mode === 'jury' && <JurorsPicker look="text" value={cfg.jury} onChange={(jury) => void patch({ modeConfig: { ...cfg, jury } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />}
+                  {session.mode === 'debate' && <DebatersPicker look="text" value={cfg.debate} onChange={(debate) => void patch({ modeConfig: { ...cfg, debate } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />}
+                  {agentDef?.recipes?.includes('scope-guard') && <GrantChip sessionId={session.id} />}
+                  {session.mode === 'loop' && <LoopPicker look="text" value={cfg.loop} onChange={(loop) => void patch({ modeConfig: { ...cfg, loop } })} className="h-7 text-[12.5px]" />}
+                  {folders && !narrow && <FolderChip device={session.device} cwd={session.cwd} onCwd={sessionRepo(session) ? undefined : (cwd) => void patch({ cwd })} onDevice={(id) => void moveSessionTo(session, id)} />}
+                </>
+              )
+            }
+          />
+        </>
+      ) : (
+        <>
+          <div className={cn('relative rounded-[var(--r-2)] border bg-sunk transition-[border-color] duration-[var(--dur-1)] has-[textarea:focus]:border-edge', drag ? 'border-signal' : 'border-rule-2')}>
+            <Rim state={rim} />
+            <AttachmentStrip files={files} onRemove={(i) => setFiles((x) => x.filter((_, k) => k !== i))} />
+            <textarea
+                ref={box}
+                data-composer
+                rows={1}
+                value={text}
+                aria-label="Message"
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setCaret(e.target.selectionStart);
+                }}
+                onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+                onKeyDown={onKey}
+                onBlur={() => setTimeout(() => setCaret(-1), 150)}
+                onFocus={(e) => setCaret(e.target.selectionStart)}
+                onPaste={(e) => onPasteFiles(e, (list) => void addFiles(list))}
+                placeholder={placeholder}
+                className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-3 focus-visible:outline-none phone:text-[16px]"
+              />
+            <div ref={bar} className="flex items-center gap-1 px-2 pb-2">
+              <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
+              {sharedChat && (
+                <Tooltip content="Send without starting your AI turn">
+                  <button type="button" aria-pressed={justTalk} onClick={() => setJustTalk((v) => !v)} className={cn('h-[24px] rounded-[6px] px-1.5 text-[12px] font-medium transition-colors duration-[var(--dur-1)] hov:bg-side-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
+                    Just talk
+                  </button>
+                </Tooltip>
+              )}
+              <span className="flex-1" />
+              {/* a side question while the turn runs (/btw), next to Stop */}
+              {(running || waitingOnYou) && !mineRow && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />}
+              {running && hasText && (
+                <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
+                  Steer
+                </Button>
+              )}
+              {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-[30px] [&_svg]:size-[18px]" />}
+              <Tooltip content={stopping ? <span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span> : running ? 'Send after this turn' : waitingOnYou || waitingReset ? 'Queue' : 'Send'}>
+                {sendStop}
+              </Tooltip>
+            </div>
+          </div>
+          {sharedRow}
 
-      {sharedRow}
-
-      {/* one placement for Chat and Code, Classic and Next: the row under the box */}
-      <QuietRow left={mineRow ? undefined : left} right={right} />
+          {/* one placement for Chat and Code: the row under the box */}
+          <QuietRow left={mineRow ? undefined : left} right={right} />
+        </>
+      )}
     </div>
   );
 }

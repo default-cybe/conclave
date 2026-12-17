@@ -34,7 +34,7 @@ const ACTIVE = new Set<SessionStatus>(['running', 'waiting_approval', 'waiting_i
  * models of the agents it started that are still at work, and, when no other
  * plan serves the chat's model, the owner's usage fallback model.
  */
-export function useChatFamilies(session: Session | undefined, model: string | undefined): ChatFamily[] {
+export function useChatFamilies(session: Session | undefined, model: string | undefined, also?: readonly string[]): ChatFamily[] {
   const { status } = useAccounts();
   const agentModel = useHub((s) => s.agents.find((a) => a.name === session?.agent)?.model);
   const hubDefault = useHub((s) => s.hub?.defaultModel);
@@ -47,14 +47,16 @@ export function useChatFamilies(session: Session | undefined, model: string | un
     // a shared chat seen by someone else: their plans do not serve it, so no chips
     if (!running || guest) return [];
     const kids = session ? Object.values(sessions).filter((s) => s.parentId === session.id && ACTIVE.has(s.status)).map((s) => ({ model: s.model, role: 'agent' as const, meta: s.meta })) : [];
-    const list = [{ model: running, role: 'chat' as const }, ...kids];
+    // also: models the session's mode runs besides its own (debaters, jurors); only the Next usage line passes them
+    const list = [{ model: running, role: 'chat' as const }, ...kids, ...(also ?? []).filter((m) => m !== running).map((m) => ({ model: m, role: 'agent' as const }))];
     const fams = chatFamilies(list, session?.meta, agentModel ?? hubDefault, status, now);
     const chat = fams.flatMap((f) => f.uses).find((u) => u.role === 'chat');
     // the usage fallback list is the owner's (config is only theirs): used when the chat's model has no other plan
     const route = limitFallbackRoute(config?.models as Parameters<typeof limitFallbackRoute>[0]);
     if (chat?.next || route.kind !== 'usage') return fams;
     return chatFamilies([...list, { model: route.models[0], role: 'next' }], session?.meta, agentModel ?? hubDefault, status, now);
-  }, [running, guest, session, sessions, agentModel, hubDefault, status, config, now]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, guest, session, sessions, agentModel, hubDefault, status, config, now, also?.join('\n')]);
 }
 
 export interface ChipWords {

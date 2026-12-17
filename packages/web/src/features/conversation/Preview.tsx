@@ -21,11 +21,13 @@ import { Segmented } from '@/components/ui/Field';
 import { useFocusTrap } from '@/components/ui/Overlay';
 import { EASE, Swap, growFrames, useHeld, usePresence, useReducedMotion } from '@/components/motion';
 import { saveFile } from '@/lib/saveFile';
-import { closePreview, useChatUi, type PreviewDoc } from './state';
+import { ArtifactView } from '@/features/next/panel/ArtifactView';
+import { useNext } from '@/lib/next';
+import { closePreview, useChatUi, usePreviewHost, type PreviewDoc } from './state';
 
 const CSP = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:";
 
-/** The document the frame shows: the CSP goes first, before anything that could load. */
+/** The document the frame shows: the CSP goes first, before anything that could load. Classic only; the Next look uses features/next/panel/render.ts. */
 export function previewDocument(doc: PreviewDoc, scripts: boolean): string {
   const csp = scripts ? `${CSP}; script-src 'unsafe-inline'` : CSP;
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}"><meta charset="utf-8">`;
@@ -41,8 +43,13 @@ function download(doc: PreviewDoc) {
   void saveFile(`preview.${doc.lang}`, new Blob([doc.code], { type: doc.lang === 'svg' ? 'image/svg+xml' : 'text/html' }));
 }
 
+/** The Next look draws its artifact view here (features/next/panel); Classic its own. */
+function PreviewBody(p: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) {
+  return useNext() ? <ArtifactView doc={p.doc} onClose={closePreview} phone={p.sheet} /> : <ClassicPreviewBody {...p} />;
+}
+
 /** sheet: phone and tablet sizes. stacked: the header in two rows (a sheet, or a narrow panel). */
-function PreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) {
+function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) {
   const [view, setView] = useState<'preview' | 'code'>('preview');
   const [scripts, setScripts] = useState(false);
   const [copied, copy] = useCopy();
@@ -188,6 +195,7 @@ function useGrowFromBlock(panel: RefObject<HTMLElement | null>, body: RefObject<
 function usePreviewPresence() {
   const doc = useChatUi((s) => s.preview);
   const reduced = useReducedMotion();
+  usePreviewHost();
   // a block that scrolled away (or reduced motion) closes at once; otherwise the panel shrinks into it
   const held = useHeld(!!doc, doc);
   const { mounted, leaving } = usePresence(!!doc, held && !reduced && blockOf(held) ? CLOSE_MS : 0);

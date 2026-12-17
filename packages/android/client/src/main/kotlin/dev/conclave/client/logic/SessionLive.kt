@@ -23,6 +23,9 @@ sealed class SessionActivity {
     data class Tool(val verb: String, val target: String?, val id: String) : SessionActivity()
 
     data object Writing : SessionActivity()
+
+    /** The answer is written; the hub runs the turn end (Stop hooks, the verify gate). Never "Thinking". */
+    data object Finishing : SessionActivity()
 }
 
 object SessionLive {
@@ -33,6 +36,7 @@ object SessionLive {
      * model is thinking. Looks back over the last few messages only.
      */
     fun activity(messages: List<Message>, running: Set<String>): SessionActivity {
+        if (finishedInText(messages) { it in running }) return SessionActivity.Finishing
         val recent = messages.takeLast(6).asReversed()
         for (m in recent) {
             for (b in m.content.asReversed()) {
@@ -48,6 +52,19 @@ object SessionLive {
             }
         }
         return SessionActivity.Thinking(streaming = false)
+    }
+
+    /**
+     * The newest message is a finished answer: an assistant message that ended
+     * the turn (end_turn, stop_sequence) on text, with no tool still running
+     * in the last few messages. The web's units.ts finishedInText.
+     */
+    fun finishedInText(messages: List<Message>, isRunning: (String) -> Boolean): Boolean {
+        val m = messages.lastOrNull() ?: return false
+        if (m.role != Role.ASSISTANT || (m.stopReason != "end_turn" && m.stopReason != "stop_sequence")) return false
+        val last = m.content.lastOrNull { !(it is TextBlock && it.text.isBlank()) && !(it is ThinkingBlock && it.thinking.isBlank()) }
+        if (last !is TextBlock) return false
+        return messages.takeLast(6).none { x -> x.content.any { it is ToolUseBlock && isRunning(it.id) } }
     }
 
     /** The verb and its target for a running tool, as the web says them. */

@@ -49,6 +49,7 @@ import { ImageThumb, type MediaItem } from '@/components/ui/ImageViewer';
 import { useUi } from '@/store/ui';
 import { pictureRow, pictureRows, ToolImages } from './ToolImages';
 import { Attachments, chipsOf, filesOf, receiptsOf, userWords } from '@/features/conversation/UserMessage';
+import { finishedInText } from '@/features/conversation/units';
 import { BlockView, SecondOpinion, turnPieces } from './Turn';
 import { Markdown } from './Markdown';
 import { DebateGroup, JuryGroup } from './Group';
@@ -579,6 +580,8 @@ function Working({ session, failure }: { session: Session; failure?: ReactNode }
     const m = list[list.length - 1];
     return !!m && !!s.streaming[m.id] && m.content[m.content.length - 1]?.type === 'text';
   });
+  // the answer is written and the hub runs the turn end (Stop hooks, the verify gate): rest, never think under it
+  const finishing = useHub((s) => running && !call && finishedInText(s.messages[session.id] ?? [], s.tools));
   if (status === 'error' && failure)
     return (
       <div className="flex items-start gap-2.5">
@@ -594,11 +597,11 @@ function Working({ session, failure }: { session: Session; failure?: ReactNode }
     );
   if (!running && status !== 'waiting_approval' && status !== 'waiting_input') return null;
   const waiting = !running;
-  const words = waiting ? 'Waiting for you' : call ? workingWords(call) : writing ? 'Writing' : 'Working';
+  const words = waiting ? 'Waiting for you' : call ? workingWords(call) : finishing ? 'Wrapping up' : writing ? 'Writing' : 'Working';
   return (
     <div role="status" className="flex min-h-6 items-center gap-2.5 tx-15">
-      <Knot state={waiting ? 'waiting' : call || writing ? 'tool' : 'thinking'} via={waiting ? 'tool' : undefined} size={16} />
-      <span title={words} className={cn('min-w-0 truncate', waiting ? 'text-warn' : 'text-fg-2')}>{words}</span>
+      <Knot state={waiting ? 'waiting' : finishing ? 'idle' : call || writing ? 'tool' : 'thinking'} via={waiting ? 'tool' : undefined} size={16} />
+      <span title={words} className={cn('min-w-0 truncate', waiting ? 'text-warn' : finishing ? 'text-fg-3' : 'text-fg-2')}>{words}</span>
     </div>
   );
 }

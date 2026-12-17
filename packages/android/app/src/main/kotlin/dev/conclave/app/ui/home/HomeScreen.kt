@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import dev.conclave.app.ui.theme.LocalNext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -238,7 +239,11 @@ fun HomeScreen(
         Column(Modifier.fillMaxSize().imePadding()) {
             // a new chat or Code session sets Incognito here, until its first message goes; Assistant is one kept thread, a hunt never incognito
             val offersIncognito = Start.offersIncognito(mode) && !sending
-            TopBar(title = "", newChat = false, titleContent = { ModeSwitch(mode, onChange = { StartModes.set(it) }, onCanvas = onOpenCanvas, onMore = onMoreModes) }, actions = {
+            // Next look: no mode switch in the top bar (the owner's ask); it sits as a chip over the composer and in the side panel
+            val nextOn = LocalNext.current != null
+            val modeSwitch: @Composable (Modifier) -> Unit = { mod -> ModeSwitch(mode, onChange = { StartModes.set(it) }, onCanvas = onOpenCanvas, onMore = onMoreModes, modifier = mod) }
+            val switchInBar: (@Composable () -> Unit)? = if (nextOn) null else ({ modeSwitch(Modifier) })
+            TopBar(title = "", newChat = false, titleContent = switchInBar, actions = {
                 if (offersIncognito) IncognitoAction(privacy, code = coding, onChange = chat::setPrivacy)
             })
             if (offersIncognito && privacy.incognito) IncognitoMark(code = coding)
@@ -419,6 +424,7 @@ fun HomeScreen(
                         plus = { _ -> SwitchRow("Search the web", WEB_HELP, switches.webSearch, chat::setWeb) },
                     )
                 }
+                if (nextOn) modeSwitch(Modifier.padding(start = 12.dp, bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(c.surface2))
                 ChatComposer(m, groups = groups, onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } })
             }
         }
