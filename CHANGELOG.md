@@ -12,6 +12,8 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The web app no longer misses an approval or question asked while it opens, keeps the ones it shows when the hub briefly fails to list them, opens before the archive and other lists finish loading, downloads large screenshots and files only when they come on screen, and keeps a chat's messages with Try again (or Retry for earlier messages) when they fail to load.
+- ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
+- Pinning a model no longer resets your appearance settings.
 
 ## [0.4.147] - 2026-12-17
 
