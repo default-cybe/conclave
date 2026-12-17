@@ -39,4 +39,77 @@ describe('a send to a running subagent', () => {
       await t.close();
     }
   }, 30_000);
+
+  test('a send queued during a direct run is not taken as its steering: the run answers its own prompt first', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let childCalls = 0;
+    const t = await startTestEngine({
+      script: [[{ text: 'idle' }]],
+      // the child's first response calls Read and waits for the gate; later calls answer at once
+      route: (body) =>
+        isChild(body) ? (++childCalls === 1 ? { blocks: [{ tool: 'Read', input: { file_path: '/etc/hostname' } }], gate } : [{ text: childCalls === 2 ? 'child first' : 'child second' }]) : undefined,
+    });
+    try {
+      const parent = await t.engine.createSession({ title: 'parent', cwd: t.cwd, agent: 'general-purpose' });
+      const child = await t.engine.createSession({ title: 'child', cwd: t.cwd, agent: 'general-purpose', parentId: parent.id });
+      const { continueSubagent } = await import('../../src/engine/subagent');
+      const run = continueSubagent(t.engine, child.id, 'CHILD-A: look around');
+      expect(await until(() => childCalls === 1)).toBe(true);
+      expect((await t.engine.send(child.id, { text: 'and also this' })).queued).toBe(true);
+      release();
+      const r = await run;
+      // the caller gets the answer to its own prompt, not one that also took the follow-up in
+      expect(r.text).toBe('child first');
+      await t.engine.runnerFor(child.id).waitIdle();
+      expect(await until(() => childCalls === 3)).toBe(true);
+      const steered = t.engine.getMessages(child.id).filter((m) => m.meta?.whenBusy === 'steer');
+      expect(steered).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('a direct run that starts while a queued turn runs on the child waits for that turn', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let open = 0;
+    let most = 0;
+    let childCalls = 0;
+    const t = await startTestEngine({
+      script: [[{ text: 'idle' }]],
+      route: (body) => {
+        if (!JSON.stringify(body.messages ?? []).includes('CHILD-B')) return undefined;
+        childCalls++;
+        return childCalls === 1 ? { blocks: [{ text: 'queued turn done' }], gate } : [{ text: 'direct done' }];
+      },
+    });
+    try {
+      const parent = await t.engine.createSession({ title: 'parent', cwd: t.cwd, agent: 'general-purpose' });
+      const child = await t.engine.createSession({ title: 'child', cwd: t.cwd, agent: 'general-purpose', parentId: parent.id });
+      const runner = t.engine.runnerFor(child.id);
+      const wrap = runner.agentLoop.bind(runner);
+      runner.agentLoop = async (...args) => {
+        most = Math.max(most, ++open);
+        try {
+          return await wrap(...args);
+        } finally {
+          open--;
+        }
+      };
+      // the owner's send starts a queued turn on the child; then a TaskContinue-style direct run arrives
+      await t.engine.send(child.id, { text: 'CHILD-B: owner asks' });
+      expect(await until(() => childCalls === 1)).toBe(true);
+      const { continueSubagent } = await import('../../src/engine/subagent');
+      const run = continueSubagent(t.engine, child.id, 'CHILD-B: continue');
+      await Bun.sleep(300);
+      expect(childCalls).toBe(1);
+      release();
+      const r = await run;
+      expect(r.text).toBe('direct done');
+      expect(most).toBe(1);
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
 });

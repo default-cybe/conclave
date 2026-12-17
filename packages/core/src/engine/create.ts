@@ -699,24 +699,26 @@ async function runRoutine(
       engine.repos.sessions.update({ ...engine.requireSession(sessionId), routineId: routine.id });
     }
     const id = sessionId;
+    // the home thread, and a reused session the owner may also write in: the run is one queued turn of its own
+    const asTurn = home || policy === 'reuse';
     // a webhook payload is text from outside: the run is an untrusted session from now on (session/untrusted.ts),
     // a reused session included, so it gets only the tools the routine names and leaves no trace in memory
     if (extra && engine.getSession(id)?.meta?.untrusted !== true) engine.patchMeta(id, { untrusted: true });
-    if (away && !home) engine.unattended.set(id, away);
+    if (away && !asTurn) engine.unattended.set(id, away);
     hooks?.started?.(id);
     let stopped: string | undefined;
     try {
       const runner = engine.runnerFor(id);
       // a built-in precheck's data, then a webhook's payload, each marked as data
       const text = [routine.prompt, hooks?.context ? hubDataBlock(hooks.from ?? routine.precheck ?? '', hooks.context) : '', extra ? payloadBlock(extra) : ''].filter(Boolean).join('\n\n');
-      if (home) {
-        // in the home thread the run is one queued turn: its rules and the refusals nobody can approve hold for that turn only
+      if (asTurn) {
+        // one queued turn: its rules and the refusals nobody can approve hold for that turn only
         let ended!: () => void;
         const done = new Promise<void>((r) => (ended = r));
         let began!: () => void;
         const started = new Promise<void>((r) => (began = r));
         const turn = {
-          meta: { routine: { id: routine.id, name: routine.name, runId: run.id } },
+          ...(home ? { meta: { routine: { id: routine.id, name: routine.name, runId: run.id } } } : {}),
           start: () => {
             engine.routineTurns.set(id, routine.id);
             if (away) engine.unattended.set(id, away);
@@ -736,7 +738,7 @@ async function runRoutine(
         stopped = await waitWithCaps(engine, id, routine, () => runner.waitIdle());
       }
     } finally {
-      if (away && !home) engine.unattended.delete(id);
+      if (away && !asTurn) engine.unattended.delete(id);
     }
     const { storedAssistantText } = await import('../session/transcript');
     const summary = storedAssistantText(engine.repos.messages, id).slice(0, 500);

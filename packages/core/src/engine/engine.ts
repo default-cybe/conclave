@@ -1020,25 +1020,27 @@ export class Engine implements EngineApi {
         const names = prepared.lost.join(', ');
         throw new EngineError(409, `${ATTACHMENT_LOST}${names} could not be read. Send again to go without ${prepared.lost.length === 1 ? 'it' : 'them'}.`);
       }
-      // an upload a message took is gone from the uploads folder: what it became is in the message or the session's folder
+      // an imported chat the owner writes in leaves Imported: unarchived, a normal conversation from here (session/imported.ts)
+      if (inImported(s)) {
+        const next = { ...s, ...continuedPatch(s), updatedAt: Date.now() };
+        this.repos.sessions.update(next);
+        this.bus.emit({ type: 'session.updated', session: next });
+      }
+      // Security mode: the lane comes from the first message and its files (security/lanes.ts), logged on the session
+      if (s.chat?.security && !laneOf(s.meta)) this.detectLane(id, input.text, (input.attachments ?? []).map((a) => a.name ?? a.path ?? ''));
+      const ready = { ...input, attachments: prepared.attachments, ...(prepared.receipts.length ? { attachmentReceipts: prepared.receipts } : {}) };
+      let sent: SendResult;
+      if (s.kind === 'chat' && hasPeople(this.repos.db, id)) {
+        void this.sharedTurn(id, this.accountOf(s), ready).catch((err) => this.notice(id, `Turn failed: ${err.message}`, 'error'));
+        sent = { queued: true };
+      } else sent = await this.runnerFor(id).enqueue(ready);
+      // an upload a message took is gone from the uploads folder once it is accepted: what it became is in the message or the session's folder
+      // a send refused before that (a queue write that failed) keeps it, so the same upload can be sent again
       await Promise.all(ups.map((u) => removeUpload(this.config.paths.home, this.accountOf(s), u).catch(() => {})));
+      return sent;
     } finally {
       for (const u of ups) this.uploadsTaking.delete(u);
     }
-    // an imported chat the owner writes in leaves Imported: unarchived, a normal conversation from here (session/imported.ts)
-    if (inImported(s)) {
-      const next = { ...s, ...continuedPatch(s), updatedAt: Date.now() };
-      this.repos.sessions.update(next);
-      this.bus.emit({ type: 'session.updated', session: next });
-    }
-    // Security mode: the lane comes from the first message and its files (security/lanes.ts), logged on the session
-    if (s.chat?.security && !laneOf(s.meta)) this.detectLane(id, input.text, (input.attachments ?? []).map((a) => a.name ?? a.path ?? ''));
-    const ready = { ...input, attachments: prepared.attachments, ...(prepared.receipts.length ? { attachmentReceipts: prepared.receipts } : {}) };
-    if (s.kind === 'chat' && hasPeople(this.repos.db, id)) {
-      void this.sharedTurn(id, this.accountOf(s), ready).catch((err) => this.notice(id, `Turn failed: ${err.message}`, 'error'));
-      return { queued: true };
-    }
-    return this.runnerFor(id).enqueue(ready);
   }
 
   /** Set a security session's lane from its first message; nothing matched is white-box source, with every lane offered on the chip. */
