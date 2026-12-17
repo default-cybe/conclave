@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- On iPhone and iPad, Canvas now asks for a workflow's inputs before it runs and can queue a program that is already running, the Canvas list loads faster with many folders, and Import past chats shows memories waiting for review with Accept and Reject, one at a time or all at once.
 
 ## [0.4.147] - 2026-12-17
 

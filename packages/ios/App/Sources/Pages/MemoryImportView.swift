@@ -34,6 +34,8 @@ struct MemoryImportView: View {
     @State private var uploads: [(String, String)] = []
     @State private var uploadSource: String?
     @State private var uploading = false
+    /// To review (web features/import/Review.tsx): memories learned from one chat only, waiting for Accept or Reject.
+    @State private var review: [MemoryReviewItem] = []
 
     var body: some View {
         Page(title: "Import past chats", sub: "From Claude Code, Codex and Gemini CLI on your computers") {
@@ -52,6 +54,7 @@ struct MemoryImportView: View {
             if let error { ErrorBox(message: error) { Task { await load() } } }
             if let s = scan { projects(s) } else if error == nil { LoadingLine(text: "Reading the chats on this computer") }
             if !picked.isEmpty || !chatPicked.isEmpty { start }
+            if !review.isEmpty { reviewQueue }
             if !batches.batches.isEmpty { recent }
         }
         .refreshable { await load() }
@@ -282,7 +285,53 @@ struct MemoryImportView: View {
         }
     }
 
+    private var reviewQueue: some View {
+        CardSection(title: "To review  \(review.count)", note: "Learned from one past chat only. Agents do not see them until you accept. One that shows up in a second chat is accepted on its own.") {
+            if review.count > 1 {
+                HStack(spacing: 8) {
+                    Button("Accept all") { Task { await answer(review.map(\.id), []) } }.buttonStyle(CVButton(look: .outline, height: 30))
+                        .accessibilityIdentifier("review-accept-all")
+                    Button("Reject all") { Task { await answer([], review.map(\.id)) } }.buttonStyle(CVButton(look: .quiet, height: 30))
+                        .accessibilityIdentifier("review-reject-all")
+                    Spacer(minLength: 0)
+                }
+                .disabled(busy != nil)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            ForEach(review) { it in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(it.memory.content).font(.sans(14)).foregroundStyle(Tone.fg).fixedSize(horizontal: false, vertical: true)
+                    if let e = it.evidence, !e.isEmpty {
+                        Text("\u{201C}\(e)\u{201D} \(it.sessionTitle.map { "From \($0)" } ?? "From an imported chat")").font(.sans(12.5)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Accept") { Task { await answer([it.id], []) } }.buttonStyle(CVButton(look: .outline, height: 28))
+                        Button("Reject") { Task { await answer([], [it.id]) } }.buttonStyle(CVButton(look: .quiet, height: 28))
+                        Text(it.seenCount > 1 ? "seen in \(it.seenCount) chats" : "seen in one chat").font(.sans(12)).foregroundStyle(Tone.fg3)
+                    }
+                    .disabled(busy != nil)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func answer(_ accept: [String], _ reject: [String]) async {
+        busy = "review"
+        defer { busy = nil }
+        do {
+            let r = try await hub.client.answerMemoryReview(accept: accept, reject: reject)
+            review.removeAll { accept.contains($0.id) || reject.contains($0.id) }
+            line = [r.accepted > 0 ? "\(r.accepted) accepted" : nil, r.rejected > 0 ? "\(r.rejected) rejected" : nil].compactMap { $0 }.joined(separator: ", ") + "."
+        } catch {
+            line = "Could not save the answer. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+
     private func load() async {
+        // a hub without chat import answers 501: no review queue to show
+        review = (try? await hub.client.memoryReview()) ?? []
         do {
             scan = try await hub.client.importScan(device: device)
             error = nil

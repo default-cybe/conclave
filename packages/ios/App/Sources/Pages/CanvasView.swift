@@ -82,18 +82,10 @@ struct CanvasView: View {
         .task(id: CanvasWords.folderSessions(hub.sessions).map(\.id)) { await load() }
     }
 
-    /// Programs first, by folder, read through each folder's newest Code session (a folder that does
-    /// not answer is left out, never an error); then workflows and recent runs.
+    /// Programs first, by folder, read through each folder's newest Code session (4 folders at once; a
+    /// folder that does not answer keeps its last rows, never an error); then workflows and recent runs.
     static func files(_ hub: HubModel) async throws -> [CanvasWords.File] {
-        async let lib = hub.client.workflows()
-        async let runs = hub.client.workflowRuns()
-        var programs: [CanvasWords.File] = []
-        for s in CanvasWords.folderSessions(hub.sessions) {
-            for f in (try? await hub.client.flows(s.id)) ?? [] { programs.append(CanvasWords.program(f.name, in: s)) }
-        }
-        // one row per id: the lists' ForEach traps on a repeated one (a workflow id from two sources)
-        var seen = Set<String>()
-        return (programs + CanvasWords.files(try await lib, runs: try await runs)).filter { seen.insert($0.id).inserted }
+        try await hub.canvasInventory.files(hub.client, folders: CanvasWords.folderSessions(hub.sessions))
     }
 
     private func load() async {
@@ -198,6 +190,8 @@ private struct CanvasGraphView: View {
     @State private var newName = ""
     /// A workflow's agent step open for editing.
     @State private var wfEditing: String?
+    /// A workflow with declared args: Run opens the library's args form, which queues it.
+    @State private var askArgs: WorkflowSummary?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var graph: WorkflowGraph? { flow?.graph ?? view?.graph }
@@ -207,8 +201,12 @@ private struct CanvasGraphView: View {
         Page(title: file.title, sub: file.isProgram ? flow?.path : file.runId == nil ? "Workflow" : "Run") {
             HStack(spacing: 8) {
                 if file.isProgram {
-                    if flowLive { Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy) }
-                    else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
+                    if flowLive {
+                        // a busy program runs again when this run ends (web and Android Queue)
+                        Button("Queue") { Task { await queueProgram() } }.buttonStyle(CVButton(look: .outline, height: 32)).disabled(busy)
+                            .accessibilityIdentifier("program-queue")
+                        Button("Stop") { Task { await stop() } }.buttonStyle(CVButton(look: .quietFault, height: 32)).disabled(busy)
+                    } else { Button("Run") { Task { await run() } }.buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy) }
                 } else if file.runId == nil {
                     // a library workflow (web CanvasPage duplicate): the copy is yours and opens under the same id
                     if let v = view, !v.editable, v.source == "builtin" || v.source == "plugin" {
@@ -278,6 +276,12 @@ private struct CanvasGraphView: View {
                                   remove: { await removeStep(id) })
                     .presentationDetents([.large])
             }
+        }
+        .sheet(item: $askArgs) { w in
+            LaunchSheet(hub: hub, workflow: w, started: { _ in }, queued: {
+                askArgs = nil
+                line = "Started. It shows under Recent runs, or waits in the queue while another file runs."
+            })
         }
         .confirmationDialog("Delete \(Self.blocks(picked.count))?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await deletePicked() } }
@@ -519,11 +523,26 @@ private struct CanvasGraphView: View {
                 line = nil
                 await load()
             } else {
+                // declared args are asked first, as the library's Run does; a workflow without any runs at once
+                if let w = try await hub.client.workflows().first(where: { $0.id == file.workflowId }), CanvasWords.asksArgs(w) {
+                    askArgs = w
+                    return
+                }
                 // a workflow waits in the hub's Canvas queue when another file runs
                 try await hub.client.queueWorkflowRun(file.workflowId)
                 line = "Started. It shows under Recent runs, or waits in the queue while another file runs."
             }
         } catch { line = "Did not start. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
+    }
+
+    private func queueProgram() async {
+        guard let sid = file.sessionId else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await hub.client.queueFlowRun(sid, file.workflowId)
+            line = "Queued: it starts when this run ends."
+        } catch { line = "Did not queue. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription) }
     }
 
     private func duplicateFlow() async {

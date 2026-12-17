@@ -110,6 +110,8 @@ struct LaunchSheet: View {
     let hub: HubModel
     let workflow: WorkflowSummary
     let started: (WorkflowRun) -> Void
+    /// Canvas's Run: the args go to the hub's Canvas queue, which takes no computer, folder or budget.
+    var queued: (() -> Void)? = nil
     @State private var form = LaunchForm()
     @State private var presets: [WorkflowPreset] = []
     @State private var presetName = ""
@@ -160,18 +162,20 @@ struct LaunchSheet: View {
                             .accessibilityIdentifier("preset-save")
                     }
                 }
-                field("Computer") {
-                    ScrollView(.horizontal) {
-                        Segmented(options: computers, selection: $device)
-                    }.scrollIndicators(.hidden)
+                if queued == nil {
+                    field("Computer") {
+                        ScrollView(.horizontal) {
+                            Segmented(options: computers, selection: $device)
+                        }.scrollIndicators(.hidden)
+                    }
+                    field("Folder", help: "The repository or folder it works in. Empty: the device's home.") {
+                        box(TextField("~/code/conclave", text: $cwd).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled())
+                    }
+                    field("Budget", help: "A hard ceiling on output tokens: agent calls after it stop. Empty: no ceiling.") {
+                        box(TextField("2m", text: $budget).font(.sans(14)).textInputAutocapitalization(.never).autocorrectionDisabled())
+                    }
+                    if let budgetError { Text(budgetError).font(.sans(12.5)).foregroundStyle(Tone.fault) }
                 }
-                field("Folder", help: "The repository or folder it works in. Empty: the device's home.") {
-                    box(TextField("~/code/conclave", text: $cwd).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled())
-                }
-                field("Budget", help: "A hard ceiling on output tokens: agent calls after it stop. Empty: no ceiling.") {
-                    box(TextField("2m", text: $budget).font(.sans(14)).textInputAutocapitalization(.never).autocorrectionDisabled())
-                }
-                if let budgetError { Text(budgetError).font(.sans(12.5)).foregroundStyle(Tone.fault) }
                 if let failed { Text(failed).font(.sans(13)).foregroundStyle(Tone.fault) }
                 Button(busy ? "Starting…" : "Start") { Task { await start() } }
                     .buttonStyle(CVButton(look: .solid, height: 40, full: true))
@@ -285,6 +289,17 @@ struct LaunchSheet: View {
 
     private func start() async {
         guard let a = args() else { return }
+        if let queued {
+            busy = true
+            defer { busy = false }
+            do {
+                try await hub.client.queueWorkflowRun(workflow.id, args: a)
+                queued()
+            } catch {
+                failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
+            }
+            return
+        }
         let tokens: Int?
         switch Launch.budgetTokens(budget) {
         case .success(let t): tokens = t

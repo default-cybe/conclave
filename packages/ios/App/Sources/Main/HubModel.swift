@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor @Observable
 final class HubModel {
     let client: ConclaveClient
+    /// Canvas's file list, one read shared by the Canvas page and the sidebar.
+    let canvasInventory = CanvasInventory()
     private(set) var sessions: [Session] = []
     private(set) var connection: ConnectionState = .connecting
     private(set) var loaded = false
