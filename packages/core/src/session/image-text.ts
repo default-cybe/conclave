@@ -4,9 +4,11 @@
  * from a model that sees images, stored in its message's meta.imageText by a
  * hash of the image. The transcript build sends that text in place of the
  * image (transcript.ts imageText), so every later request sends the same
- * bytes and each image is read once. A note with the reason is stored when
- * the image is too large, the request has too many, or the call fails, so it
- * is never retried. No usable vision model: nothing is stored and the
+ * bytes and each image is read once. An image too large to transcribe keeps a
+ * note there for good (new bytes get a new key). One past the per-request cap,
+ * or whose call failed, gets its note in meta.imageNote instead, which the
+ * transcript sends until a later request transcribes it (a failed one once per
+ * turn, through `tried`). No usable vision model: nothing is stored and the
  * provider sends its usual "not readable" note.
  */
 import { basename } from 'node:path';
@@ -69,9 +71,13 @@ export function visionModelFor(engine: Engine, accountId: string | undefined, pd
   return undefined;
 }
 
-/** Give every image in the session's active messages a stored transcription (or a note). Throws only when aborted. */
-export async function transcribeImages(engine: Engine, sessionId: string, accountId: string | undefined, signal?: AbortSignal): Promise<void> {
-  const all = engine.repos.messages.list(sessionId);
+/**
+ * Give every image in the active messages a stored transcription (or a note). `all` is the step's
+ * activeStored read; `tried` holds the keys whose call failed this turn, so they wait for the next one.
+ * True when it changed a stored message. Throws only when aborted.
+ */
+export async function transcribeImages(engine: Engine, sessionId: string, accountId: string | undefined, all: Message[], tried: Set<string>, signal?: AbortSignal): Promise<boolean> {
+  let changed = false;
   const known = new Map<string, string>();
   for (const m of all) for (const [k, v] of Object.entries(textsOf(m))) known.set(k, v);
   const files = new Map<string, string>();
@@ -95,9 +101,11 @@ export async function transcribeImages(engine: Engine, sessionId: string, accoun
     }
     const own = textsOf(m);
     const add: Record<string, string> = {};
+    const notes = { ...((m.meta?.imageNote as Record<string, string> | undefined) ?? {}) };
+    const notesBefore = JSON.stringify(notes);
     for (const { img, name } of found) {
       const key = imageKey(img);
-      if (own[key] || add[key]) continue;
+      if (own[key] || add[key] || tried.has(key)) continue;
       let text = known.get(key);
       if (text === undefined) {
         const kind = img.type === 'document' ? 'PDF' : 'image';
@@ -106,25 +114,40 @@ export async function transcribeImages(engine: Engine, sessionId: string, accoun
         const label = name ? `${kind} ${name} (${img.mediaType})` : `${kind} (${img.mediaType})`;
         const note = (why: string) => `[${label} not readable by this model: ${why}]`;
         if ((img.data?.length ?? 0) > VISION_MAX_CHARS) text = note('too large to transcribe');
-        else if (made[kind] >= cap[kind]) text = note(`more than ${cap[kind]} new ${kind}s in one request`);
-        else {
+        else if (made[kind] >= cap[kind]) {
+          // a later request reads it, so it is not stored as the transcription
+          notes[key] = note(`more than ${cap[kind]} new ${kind}s in one request`);
+          continue;
+        } else {
           made[kind]++;
-          text = await transcribe(engine, model, img, sessionId, accountId, signal).then(
-            (out) => (out ? `[${label}, transcribed by ${model}:\n${defuseFrameworkTags(out)}\n]` : note('the transcription came back empty')),
+          const out = await transcribe(engine, model, img, sessionId, accountId, signal).then(
+            (out) => ({ ok: true, text: out ? `[${label}, transcribed by ${model}:\n${defuseFrameworkTags(out)}\n]` : note('the transcription came back empty') }),
             (err) => {
               if (signal?.aborted || (err instanceof ProviderError && err.kind === 'aborted')) throw err;
               const why = oneLine((err as Error)?.message ?? String(err), 160);
               log.warn(`${sessionId}: ${model} could not transcribe an ${kind}: ${why}`);
-              return note(`transcription by ${model} failed: ${why}`);
+              return { ok: false, text: note(`transcription by ${model} failed: ${why}`) };
             },
           );
+          if (!out.ok) {
+            // a failed call may be a blip: the next turn tries again
+            tried.add(key);
+            notes[key] = out.text;
+            continue;
+          }
+          text = out.text;
         }
       }
       add[key] = text;
       known.set(key, text);
+      delete notes[key];
     }
-    if (Object.keys(add).length) engine.updateMessage(m.id, { meta: { ...m.meta, imageText: { ...own, ...add } } });
+    if (!Object.keys(add).length && JSON.stringify(notes) === notesBefore) continue;
+    const { imageNote: _note, ...meta } = m.meta ?? {};
+    engine.updateMessage(m.id, { meta: { ...meta, imageText: { ...own, ...add }, ...(Object.keys(notes).length ? { imageNote: notes } : {}) } });
+    changed = true;
   }
+  return changed;
 }
 
 /** A 400 that says the model route takes no images ("... carries an image, and the selected model route accepts text only"). */

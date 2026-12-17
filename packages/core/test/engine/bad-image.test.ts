@@ -1,8 +1,8 @@
 /**
  * A picture the API could not decode (session/bad-image.ts): the provider
- * answers 400 "Could not process image"; the runner takes the newest picture
- * out of the stored history, says so in the turn and retries once, so the
- * chat is not stuck resending it.
+ * answers 400 "Could not process image"; the runner takes the picture the
+ * error names out of the stored history, or else retries this turn without
+ * pictures and keeps them stored, says so in the turn and retries once.
  *
  *   bun test packages/core/test/engine/bad-image.test.ts
  */
@@ -24,6 +24,21 @@ function refuseImages(times: number) {
   return (_b: unknown, text: string) => (text.includes('"type":"image"') && left-- > 0 ? { status: 400, error: 'Could not process image' } : undefined);
 }
 
+/** Answers "Could not process image" naming the place (messages.N.content.M) of the image whose data is `bad`, the way Anthropic does. */
+function refuseImageNamed(bad: string) {
+  return (body: RequestBody) => {
+    for (const [i, m] of ((body.messages ?? []) as Array<{ content: unknown }>).entries()) {
+      if (!Array.isArray(m.content)) continue;
+      const j = m.content.findIndex((b: { type?: string; source?: { data?: string } }) => b.type === 'image' && b.source?.data === bad);
+      if (j >= 0) return { status: 400, error: `messages.${i}.content.${j}.image.source.base64.data: Could not process image` };
+    }
+    return undefined;
+  };
+}
+
+const LEFT_OUT = '[image left out of this request: the model could not read one of the pictures]';
+const storedImages = (t: TestEngine, id: string) => t.engine.repos.messages.list(id).flatMap((m) => m.content).filter((b) => b.type === 'image').map((b) => (b as { data?: string }).data);
+
 async function send(t: TestEngine, id: string, text: string, attachments?: Array<{ mediaType: string; data: string; name: string }>) {
   const runner = t.engine.runnerFor(id);
   await t.engine.send(id, { text, ...(attachments ? { attachments } : {}) });
@@ -39,34 +54,64 @@ const notices = (t: TestEngine, id: string) =>
     .filter((s) => s.startsWith('An image could not be read'));
 
 describe('a picture the model could not read', () => {
-  test('an attached picture is replaced in the history and the turn completes', async () => {
-    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done without it.' }], [{ text: 'Next answer.' }]], route: refuseImages(1) });
+  test('the picture the error names is replaced in the history; a good one stays', async () => {
+    const BAD = b64(PNG);
+    const GOOD = b64(new Uint8Array([...PNG, 0]));
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done without it.' }], [{ text: 'Next answer.' }]], route: refuseImageNamed(BAD) });
     const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
-    await send(t, s.id, 'What is this?', [{ mediaType: 'image/png', data: b64(PNG), name: 'broken.png' }]);
+    await send(t, s.id, 'What is this?', [
+      { mediaType: 'image/png', data: BAD, name: 'broken.png' },
+      { mediaType: 'image/png', data: GOOD, name: 'fine.png' },
+    ]);
+
+    expect(t.requests.length).toBe(2);
+    expect(t.requests[1]).not.toContain(BAD);
+    expect(t.requests[1]).toContain(GOOD);
+    expect(t.requests[1]).toContain('[image broken.png left out: not a format the model can read]');
+    expect(storedImages(t, s.id)).toEqual([GOOD]);
+    expect(notices(t, s.id)).toEqual(['An image could not be read by the model and was left out: broken.png.']);
+    expect(t.engine.repos.messages.list(s.id).filter((m) => m.role === 'assistant').at(-1)?.stopReason).not.toBe('error');
+
+    // the next send carries only the good picture, so it goes through
+    await send(t, s.id, 'And now?');
+    expect(t.requests.length).toBe(3);
+    expect(t.requests[2]).toContain(GOOD);
+  });
+
+  test('an error that names no picture: the retry goes without pictures and the history keeps every one', async () => {
+    const A = b64(PNG);
+    const B = b64(new Uint8Array([...PNG, 0]));
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done without them.' }], [{ text: 'Next answer.' }]], route: refuseImages(1) });
+    const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    await send(t, s.id, 'What is this?', [
+      { mediaType: 'image/png', data: A, name: 'a.png' },
+      { mediaType: 'image/png', data: B, name: 'b.png' },
+    ]);
 
     expect(t.requests.length).toBe(2);
     expect(t.requests[0]).toContain('"type":"image"');
     expect(t.requests[1]).not.toContain('"type":"image"');
-    expect(t.requests[1]).toContain('[image broken.png left out: not a format the model can read]');
-    const stored = t.engine.repos.messages.list(s.id);
-    expect(stored.some((m) => m.content.some((b) => b.type === 'image'))).toBe(false);
-    expect(notices(t, s.id)).toEqual(['An image could not be read by the model and was left out: broken.png.']);
-    const last = stored.filter((m) => m.role === 'assistant').at(-1);
-    expect(last?.stopReason).not.toBe('error');
+    expect(t.requests[1]).toContain(LEFT_OUT);
+    // a guess by position used to replace b.png, the good one, for good
+    expect(storedImages(t, s.id)).toEqual([A, B]);
+    expect(notices(t, s.id)).toEqual(['An image could not be read by the model, so this reply was made without the pictures. They are still in the chat.']);
 
-    // the next send carries no picture, so it goes through
+    // the refusal was a one-off, so the next turn sends both again
     await send(t, s.id, 'And now?');
     expect(t.requests.length).toBe(3);
-    expect(t.requests[2]).not.toContain('"type":"image"');
+    expect(t.requests[2]).toContain(A);
+    expect(t.requests[2]).toContain(B);
   });
 
-  test("a Read tool result's image is the newest picture, so it leaves and the attachment stays", async () => {
+  test("a Read tool result's image goes as a note in the retry and stays stored", async () => {
     t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ tool: 'Read', input: { file_path: 'shot.png' } }], [{ text: 'Read it.' }]], route: refuseImages(1) });
     writeFileSync(join(t.cwd, 'shot.png'), PNG);
     const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
     await send(t, s.id, 'Look at shot.png');
-    expect(t.requests.at(-1)).toContain('[image shot.png left out: not a format the model can read]');
-    expect(notices(t, s.id)).toEqual(['An image could not be read by the model and was left out: shot.png.']);
+    expect(t.requests.at(-1)).toContain(LEFT_OUT);
+    expect(t.requests.at(-1)).not.toContain('"type":"image"');
+    const results = t.engine.repos.messages.list(s.id).flatMap((m) => m.content).filter((b) => b.type === 'tool_result');
+    expect(JSON.stringify(results)).toContain('"type":"image"');
   });
 
   test('retried once per turn: a second refusal ends the turn with the error', async () => {
@@ -77,7 +122,7 @@ describe('a picture the model could not read', () => {
       { mediaType: 'image/png', data: b64(PNG), name: 'b.png' },
     ]);
     expect(t.requests.length).toBe(2);
-    expect(notices(t, s.id)).toEqual(['An image could not be read by the model and was left out: b.png.']);
+    expect(notices(t, s.id)).toHaveLength(1);
   });
 });
 

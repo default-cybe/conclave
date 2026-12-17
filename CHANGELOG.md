@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- When the model cannot read one picture in a chat, Conclave no longer deletes a different, good picture: it removes only the one the model named, or answers that turn without pictures and keeps them all. For models without vision, a picture whose description failed or did not fit in one request is described again on a later message instead of staying unreadable for good.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

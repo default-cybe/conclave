@@ -26,7 +26,7 @@ import { delegateCatalog } from '../engine/delegate';
 import { flattenLastToolTurn, isTranscriptShapeError } from './pairing';
 import { dropThinking, streamCompletion, takeCallTimings, type Served } from './stream';
 import { isTextOnlyImageError, transcribeImages } from './image-text';
-import { dropNewestImage, dropPdf } from './bad-image';
+import { dropImage, dropPdf, withoutImages } from './bad-image';
 import { isThinkingBoundError, isUnreadableImageError, isUnreadablePdfError } from '../providers/errors';
 import { seesImages } from '../providers/common';
 import { pickedName } from '../attachments/prepare';
@@ -1169,8 +1169,12 @@ export class SessionRunner {
     let shapeRetry: 'unused' | 'next' | 'used' = 'unused';
     /** Set once a model the config says sees images answered "text only": the rest of the turn sends images as text. */
     let textOnly = false;
-    /** One retry per turn after the API could not decode a picture: the newest one leaves the history first (session/bad-image.ts). */
+    /** One retry per turn after the API could not decode a picture: the one the error names leaves the history, else the retry sends no pictures (session/bad-image.ts). */
     let imageRetried = false;
+    /** Set by that retry when the error named no picture: this turn's requests send every picture as a note, the history keeps them. */
+    let imagesLeftOut = false;
+    /** Images whose transcription call failed this turn: the next turn tries them again (session/image-text.ts). */
+    const visionTried = new Set<string>();
     /** Retries this turn after the API could not open a PDF: each replaces one PDF in the history with its text first (session/bad-image.ts). */
     let pdfRetries = 0;
     /**
@@ -1248,8 +1252,7 @@ export class SessionRunner {
       // a model without vision reads images as text another model wrote (session/image-text.ts)
       const imageText = textOnly || !seesImages(resolved.model, resolved.info, cfg.providers[resolved.provider]);
       if (imageText) {
-        await transcribeImages(engine, this.id, engine.sessionAccount(this.id), signal);
-        stored = activeStored(engine.repos.messages, this.id);
+        if (await transcribeImages(engine, this.id, engine.sessionAccount(this.id), stored, visionTried, signal)) stored = activeStored(engine.repos.messages, this.id);
       }
       // a shared chat's turn reads the chat through its seat (people/seat-turns.ts); a plain session keeps the one read above
       if (engine.sharedTurns.shared(this.id)) stored = engine.turnMessages(this.id);
@@ -1262,6 +1265,7 @@ export class SessionRunner {
         cache: cfg.context.promptCaching,
         imageText,
       });
+      if (imagesLeftOut) messages = withoutImages(messages);
       // the retry after a shape 400: the last calls go as text
       if (shapeRetry === 'next') {
         shapeRetry = 'used';
@@ -1340,14 +1344,15 @@ export class SessionRunner {
             log.warn(`${currentModel} in ${this.id} rejected replayed thinking bound to an edited prefix; retrying without it: ${oneLine(err.message, 160)}`);
             continue;
           }
-          // a picture the API could not decode stays in every later request: take the newest out of the history and retry once
+          // a picture the API could not decode stays in every later request: take the one the error names out of the history, else send this turn without pictures, and retry once
           if (!imageRetried && isUnreadableImageError(err)) {
             imageRetried = true;
-            const name = dropNewestImage(activeMessages(activeStored(engine.repos.messages, this.id)), (id, content) => engine.updateMessage(id, { content }));
-            if (name) {
+            const name = err.imageData ? dropImage(activeMessages(activeStored(engine.repos.messages, this.id)), (id, content) => engine.updateMessage(id, { content }), err.imageData) : undefined;
+            if (name || messages.some((m) => m.content.some((b) => b.type === 'image' || (b.type === 'tool_result' && typeof b.content !== 'string' && b.content.some((c) => c.type === 'image'))))) {
               this.meter = undefined;
-              log.warn(`${currentModel} in ${this.id} could not read an image; left out ${name} and retrying: ${oneLine(err.message, 160)}`);
-              engine.notice(this.id, `An image could not be read by the model and was left out: ${name}.`, 'warning');
+              imagesLeftOut = !name;
+              log.warn(`${currentModel} in ${this.id} could not read an image; left out ${name ?? 'the pictures for this turn'} and retrying: ${oneLine(err.message, 160)}`);
+              engine.notice(this.id, name ? `An image could not be read by the model and was left out: ${name}.` : 'An image could not be read by the model, so this reply was made without the pictures. They are still in the chat.', 'warning');
               continue;
             }
           }

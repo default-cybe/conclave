@@ -6,7 +6,7 @@ import { sanitizeToolId } from '../util/ids';
 import { normalizeModelId } from './catalog';
 import { BaseProvider, budgetOf, capImageSizes, documentsForWire, effortOf, parseToolInput, replyReserve } from './common';
 import { clampEffort, claudeEffort, claudeThinkingOff, type Effort } from './effort';
-import { classifyStreamError, isUnreadablePdfError, parseRateLimitHeaders } from './errors';
+import { classifyStreamError, isUnreadableImageError, isUnreadablePdfError, parseRateLimitHeaders } from './errors';
 import { getJson, hostOf, openStream, postJson, trimSlash } from './http';
 import { isTaggedSignature } from './signatures';
 import { parseSse, parseSseJson } from './sse';
@@ -540,6 +540,14 @@ export class AnthropicProvider extends BaseProvider {
         const at = /messages\.(\d+)\.content\.(\d+)\.pdf\b/.exec((error as Error).message);
         const block = at ? (body.messages as Array<{ content?: Array<{ type?: string; source?: { data?: string } }> }>)[Number(at[1])]?.content?.[Number(at[2])] : undefined;
         if (block?.type === 'document' && block.source?.data) (error as ProviderError).pdfData = block.source.data;
+      }
+      // the picture the error names, by its bytes, so the runner replaces that one and not a guess (session/bad-image.ts dropImage)
+      if (isUnreadableImageError(error)) {
+        const at = /messages\.(\d+)\.content\.(\d+)(?:\.content\.(\d+))?\.image\b/.exec((error as Error).message);
+        type Wire = { type?: string; source?: { data?: string }; content?: Wire[] };
+        let block = at ? (body.messages as Array<{ content?: Wire[] }>)[Number(at[1])]?.content?.[Number(at[2])] : undefined;
+        if (at?.[3] !== undefined) block = Array.isArray(block?.content) ? block.content[Number(at[3])] : undefined;
+        if (block?.type === 'image' && block.source?.data) (error as ProviderError).imageData = block.source.data;
       }
       throw error;
     }

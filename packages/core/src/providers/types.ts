@@ -176,6 +176,8 @@ export class ProviderError extends Error {
   code?: ProviderErrorCode;
   /** pdf_unreadable: the base64 data of the PDF block the error names (messages.N.content.M), when the request had one there (providers/anthropic.ts). */
   pdfData?: string;
+  /** image_unreadable: the base64 data of the image block the error names (messages.N.content.M, or .content.K inside a tool result), when the request had one there (providers/anthropic.ts). */
+  imageData?: string;
 
   constructor(
     kind: ProviderErrorKind,

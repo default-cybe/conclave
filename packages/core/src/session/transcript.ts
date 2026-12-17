@@ -209,7 +209,8 @@ export function buildProviderMessages(all: Message[], opts: BuildOptions): Provi
     }
     // user
     const content: ContentBlock[] = [];
-    const texts = opts.imageText ? (m.meta?.imageText as Record<string, string> | undefined) : undefined;
+    // imageNote: a cap or failed-call note that a later request may replace (session/image-text.ts)
+    const texts = opts.imageText ? { ...(m.meta?.imageNote as Record<string, string> | undefined), ...(m.meta?.imageText as Record<string, string> | undefined) } : undefined;
     const asText = <B extends ContentBlock>(b: B): B | TextBlock => (texts && (b.type === 'image' || b.type === 'document') && texts[imageKey(b)] ? { type: 'text', text: texts[imageKey(b)] } : b);
     for (const b of m.content) {
       if (b.type === 'tool_result') {

@@ -115,6 +115,35 @@ describe('images for a model without vision', () => {
     expect(t.chores.filter((c) => c.includes('Transcribe all text in this PDF')).length).toBe(VISION_MAX_PDFS_PER_REQUEST);
     expect(t.requests[0]).toContain(`[PDF r3.pdf (application/pdf) not readable by this model: more than ${VISION_MAX_PDFS_PER_REQUEST} new PDFs in one request]`);
     expect(t.requests[0]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+
+    // the PDF past the cap was not stored as read: the next request transcribes it
+    await t.engine.send(s.id, { text: 'And the third?' });
+    await Promise.race([runner.waitIdle(), Bun.sleep(30_000)]);
+    expect(t.chores.filter((c) => c.includes('Transcribe all text in this PDF')).length).toBe(VISION_MAX_PDFS_PER_REQUEST + 1);
+    expect(t.requests.at(-1)).not.toContain('not readable by this model');
+  });
+
+  test('a step without images reads the transcript no more for a model without vision than for one with it', async () => {
+    t = await startTestEngine({ models: ['claude-sonnet-5-5', 'glm-5.3'], script: [[{ text: 'Hi.' }]], chore });
+    const repo = t.engine.repos.messages;
+    const list = repo.list.bind(repo);
+    const glm = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
+    const claude = await t.engine.createSession({ title: 'claude', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    const reads = async (id: string) => {
+      let n = 0;
+      repo.list = ((...args: Parameters<typeof list>) => {
+        if (args[0] === id) n++;
+        return list(...args);
+      }) as typeof repo.list;
+      await send(t!, id, 'Hello');
+      repo.list = list;
+      return n;
+    };
+    const withoutVision = await reads(glm.id);
+    const withVision = await reads(claude.id);
+    expect(t.requests.length).toBe(2);
+    // transcribeImages works on the step's read and nothing reloads after it
+    expect(withoutVision).toBe(withVision);
   });
 
   test('a named vision model the catalog says cannot see is used for images, not PDFs', async () => {
@@ -153,13 +182,23 @@ describe('images for a model without vision', () => {
     expect(last?.stopReason).not.toBe('error');
   });
 
-  test('a failed vision call leaves a note with the reason and the turn goes on', async () => {
-    t = await startTestEngine({ models: ['claude-sonnet-5-5', 'glm-5.3'], script: [[{ text: 'Cannot see it.' }]], chore: (_b, text) => (isVision(text) ? 400 : undefined) });
+  test('a failed vision call leaves a note with the reason, the turn goes on, and the next turn tries again', async () => {
+    let failing = true;
+    t = await startTestEngine({
+      models: ['claude-sonnet-5-5', 'glm-5.3'],
+      script: [[{ text: 'Cannot see it.' }], [{ text: 'It says 4721.' }]],
+      chore: (b, text) => (isVision(text) ? (failing ? 400 : chore(b, text)) : undefined),
+    });
     const s = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
     await send(t, s.id, 'What are the digits?', PNG);
     expect(t.requests.length).toBe(1);
     expect(t.requests[0]).not.toContain('"type":"image"');
     expect(t.requests[0]).toContain('[image (image/png) not readable by this model: transcription by mock/claude-sonnet-5-5 failed: ');
+
+    failing = false;
+    await send(t, s.id, 'Try again?');
+    expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+    expect(t.requests[1]).not.toContain('not readable by this model');
   });
 
   test('a member with no vision model they may use gets the note', async () => {
