@@ -169,7 +169,7 @@ function Placement() {
 export function Menu({ autoAnswer, latency, clickKey, onAutoAnswer, onClickThrough, onEnd }: { autoAnswer: boolean; latency?: number; clickKey?: string; onAutoAnswer: () => void; onClickThrough: () => void; onEnd: () => void }) {
   const [ending, setEnding] = useState(false);
   return (
-    <div className="ov-menu" role="menu" aria-label="More">
+    <div className="ov-menu" role="group" aria-label="More">
       <TextSize />
       <Opacity />
       <Placement />
@@ -199,6 +199,34 @@ export function Menu({ autoAnswer, latency, clickKey, onAutoAnswer, onClickThrou
   );
 }
 
+/**
+ * End (the menu's End now, Retry, End anyway): the capture sends its last words first, ipc.stop
+ * resolving once the hub took them (at most 20 s), then the hub wraps up, once. Returns how many
+ * are still unsent; the hub is not told then, unless `anyway`. A failed stop rejects: only End
+ * anyway wraps up without the last words. One at a time: an End while one runs (the menu
+ * again, the Ready screen) gets that one's result, never a second stop or hub End.
+ */
+export function endMeeting(stop: () => Promise<number | undefined> | undefined, end: () => Promise<unknown>, anyway = false): Promise<number> {
+  pendingEnd ??= (async () => {
+    const left = anyway ? 0 : ((await stop()) ?? 0);
+    if (left > 0) return left;
+    await end();
+    return 0;
+  })().finally(() => (pendingEnd = undefined));
+  return pendingEnd;
+}
+let pendingEnd: Promise<number> | undefined;
+
+/** Escape closes the "..." menu first, then gives keyboard focus back (Ctrl or Cmd + Alt + K took it). Pure, for tests. */
+export function onEscape(menu: boolean, keys: boolean): 'menu' | 'leave' | undefined {
+  return menu ? 'menu' : keys ? 'leave' : undefined;
+}
+
+const focusFirst = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus();
+
+/** End in progress ('sending'), words still unsent (a count), or End failed (the error): Retry and End anyway show. */
+export type Ending = number | 'sending' | Error;
+
 /** Space answers now, unless a field or a button has the key (it is theirs then). */
 export function isAnswerKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey'>, target: EventTarget | null): boolean {
   if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -206,7 +234,7 @@ export function isAnswerKey(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' 
   return !(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName ?? '')));
 }
 
-export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: MeetingView; desktop?: DesktopMeetingStatus; levels: LevelSource; ws: WsStatus }) {
+export function Live({ api, view, desktop, ws, ending }: { api: MeetingApi; view: MeetingView; desktop?: DesktopMeetingStatus; levels: LevelSource; ws: WsStatus; ending?: [Ending | undefined, (e: Ending | undefined) => void] }) {
   const m = view.meeting!;
   // the dot shows what the microphone does: the capture's own state when this computer captures
   const paused = desktop?.live ? desktop.paused : m.status === 'paused';
@@ -246,6 +274,41 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
   const [menu, setMenu] = useState(false);
   const [error, setError] = useState<string>();
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+  // the controls by keyboard (mod.rs KEY_FOCUS): the window takes focus until Escape or a click elsewhere;
+  // a count of presses, so each press focuses the first control again (0: not by keyboard)
+  const [keys, setKeys] = useState(0);
+  const leaveKeys = useCallback(() => {
+    setKeys(0);
+    void ipc.focusable(false)?.catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    const d = tauri();
+    if (!d) return;
+    let off: (() => void) | undefined;
+    let alive = true;
+    void d
+      .listen('meeting://focus', () => setKeys((k) => k + 1))
+      .then((f) => (alive ? (off = f) : f()));
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+  const byKeys = keys > 0;
+  useEffect(() => {
+    if (!byKeys) return;
+    window.addEventListener('blur', leaveKeys);
+    return () => window.removeEventListener('blur', leaveKeys);
+  }, [byKeys, leaveKeys]);
+  // after the render that holds an auto-hidden dock open (below): its panel is inert until then
+  useEffect(() => {
+    if (!keys) return;
+    const t = setTimeout(() => focusFirst('.ov-controls button'), 0);
+    return () => clearTimeout(t);
+  }, [keys]);
+  useEffect(() => {
+    if (byKeys && menu) focusFirst('.ov-menu button:not(:disabled), .ov-menu input');
+  }, [byKeys, menu]);
 
   // the pause hotkey changes only the capture: the hub follows it (a 409 means it is already there)
   const capturePaused = desktop?.live ? desktop.paused : undefined;
@@ -259,14 +322,20 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
   const answerNow = useCallback((question?: string) => void api.answer(m.id, { reason: 'button', question }).catch(fail), [api, m.id, fail]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenu(false);
+      if (e.key === 'Escape') {
+        const to = onEscape(menu, byKeys);
+        if (to === 'menu') {
+          setMenu(false);
+          if (byKeys) focusFirst('.ov-more');
+        } else if (to === 'leave') leaveKeys();
+      }
       if (!isAnswerKey(e, e.target)) return;
       e.preventDefault();
       answerNow();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [answerNow]);
+  }, [answerNow, menu, byKeys, leaveKeys]);
   const currentId = current?.id;
   const currentQuestion = current?.question;
   const onStop = useCallback(() => void (currentId && api.cancel(m.id, currentId).catch(fail)), [api, m.id, currentId, fail]);
@@ -277,9 +346,17 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
     // the hub's status follows; a 409 means it is already there
     void api.patch(m.id, { status: paused ? 'live' : 'paused' }).catch(() => undefined);
   };
-  const end = () => {
-    void ipc.stop()?.catch(() => undefined);
-    void api.end(m.id).catch(fail);
+  // End: 'sending' while the last words go out, then how many are still unsent (Retry or End anyway).
+  // Kept by the meeting screen when it passes `ending`: Live must not lose it to the Ready screen.
+  const own = useState<Ending>();
+  const [left, setLeft] = ending ?? own;
+  const end = (anyway = false) => {
+    setMenu(false);
+    setLeft('sending');
+    endMeeting(ipc.stop, () => api.end(m.id), anyway).then(
+      (n) => setLeft(n || undefined),
+      (e: unknown) => setLeft(e instanceof Error ? e : new Error(String(e))),
+    );
   };
   const count = answers.length;
   const nav = useMemo(() => ({ index, count, step }), [index, count, step]);
@@ -288,7 +365,8 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
   const sttFailed = desktop?.stt.state === 'failed' && desktop.stt.provider !== 'local';
   // a docked overlay slides out while the newest answer streams, and back after it (dock.ts LINGER_MS)
   const streaming = newest?.state === 'streaming';
-  useEffect(() => holdOpen(streaming), [streaming]);
+  // and while the owner works it by keyboard: focus in an inert, slid-out panel goes nowhere (web-20)
+  useEffect(() => holdOpen(streaming || byKeys), [streaming, byKeys]);
 
   return (
     <div className="ov-live">
@@ -318,7 +396,7 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
           <button type="button" className="ov-btn" onClick={() => void ipc.hide()}>
             Hide
           </button>
-          <button type="button" className="ov-btn ov-more" aria-label="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button type="button" className="ov-btn ov-more" aria-label="More" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 20 20" aria-hidden>
               <circle cx="4.5" cy="10" r="1.6" />
               <circle cx="10" cy="10" r="1.6" />
@@ -334,6 +412,21 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
             <button type="button" className="ov-link" onClick={() => void ipc.sttRetry()?.catch(fail)}>
               Retry
             </button>
+          )}
+        </p>
+      )}
+      {left !== undefined && (
+        <p className={left === 'sending' ? 'ov-notes' : 'ov-notes ov-fault'} role={left === 'sending' ? 'status' : 'alert'}>
+          {left === 'sending' ? 'Sending the last words, then ending' : left instanceof Error ? `Could not end: ${left.message}` : `${left} not sent to the hub yet`}
+          {left !== 'sending' && (
+            <>
+              <button type="button" className="ov-link" onClick={() => end()}>
+                Retry
+              </button>
+              <button type="button" className="ov-link" onClick={() => end(true)}>
+                End anyway
+              </button>
+            </>
           )}
         </p>
       )}
@@ -372,7 +465,7 @@ export function Live({ api, view, desktop, ws }: { api: MeetingApi; view: Meetin
               setMenu(false);
               void ipc.clickThrough(true)?.catch(fail);
             }}
-            onEnd={end}
+            onEnd={() => end()}
           />
         </>
       )}

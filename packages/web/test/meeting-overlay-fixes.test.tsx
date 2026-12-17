@@ -5,7 +5,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Live } from '../src/overlay/Live';
+import { Live, Menu, endMeeting, onEscape } from '../src/overlay/Live';
+import { showsReady } from '../src/overlay/Overlay';
 import { levelSource, levelsOrSame } from '../src/overlay/frame';
 import { meetingApi, HubError, type Req } from '../src/overlay/hub';
 import { emptyView, loadDetail } from '../src/overlay/model';
@@ -49,6 +50,80 @@ describe('the recording dot', () => {
   test('no capture on this computer: the hub status decides', () => {
     expect(render('paused')).toContain('ov-dot-paused');
     expect(render('live')).not.toContain('ov-dot-paused');
+  });
+});
+
+describe('End (web-6)', () => {
+  const calls: string[] = [];
+  const end = async () => void calls.push('end');
+  const stopping = (left: number | undefined) => () => {
+    calls.push('stop');
+    return new Promise<number | undefined>((r) => setTimeout(() => (calls.push('drained'), r(left)), 5));
+  };
+
+  test('the hub ends only after the capture drained its last words, once', async () => {
+    calls.length = 0;
+    expect(await endMeeting(stopping(0), end)).toBe(0);
+    expect(calls).toEqual(['stop', 'drained', 'end']);
+  });
+
+  test('words still unsent: the hub is not ended, the count comes back', async () => {
+    calls.length = 0;
+    expect(await endMeeting(stopping(3), end)).toBe(3);
+    expect(calls).toEqual(['stop', 'drained']);
+  });
+
+  test('End anyway ends on the hub without waiting again', async () => {
+    calls.length = 0;
+    expect(await endMeeting(stopping(3), end, true)).toBe(0);
+    expect(calls).toEqual(['end']);
+  });
+
+  test('no desktop or an older desktop (no count): the hub still ends', async () => {
+    calls.length = 0;
+    await endMeeting(() => undefined, end);
+    await endMeeting(() => Promise.resolve(undefined), end);
+    expect(calls).toEqual(['end', 'end']);
+  });
+
+  test('a failed stop is an error, not leave to wrap up without the last words', async () => {
+    calls.length = 0;
+    await expect(endMeeting(() => Promise.reject(new Error('ipc')), end)).rejects.toThrow('ipc');
+    expect(calls).toEqual([]);
+  });
+
+  test('a second End while the first still sends waits on it: one stop, one hub End', async () => {
+    calls.length = 0;
+    const [a, b] = await Promise.all([endMeeting(stopping(0), end), endMeeting(stopping(0), end)]);
+    expect([a, b]).toEqual([0, 0]);
+    expect(calls).toEqual(['stop', 'drained', 'end']);
+    // done: the next End runs again
+    await endMeeting(stopping(0), end);
+    expect(calls.filter((c) => c === 'stop')).toHaveLength(2);
+  });
+
+  test('the live screen stays while End sends or offers Retry, even before the hub has a word', () => {
+    expect(showsReady('ready', false, undefined)).toBe(true);
+    expect(showsReady('ready', false, 'sending')).toBe(false);
+    expect(showsReady('ready', false, 2)).toBe(false);
+    expect(showsReady('ready', false, new Error('ipc'))).toBe(false);
+    expect(showsReady('ready', true, undefined)).toBe(false);
+    expect(showsReady('live', false, undefined)).toBe(false);
+  });
+});
+
+describe('keyboard (web-20)', () => {
+  test('Escape closes the menu first, then gives focus back', () => {
+    expect(onEscape(true, true)).toBe('menu');
+    expect(onEscape(false, true)).toBe('leave');
+    expect(onEscape(false, false)).toBeUndefined();
+  });
+
+  test('the menu is a group of plain buttons, not an ARIA menu it cannot drive', () => {
+    const html = renderToStaticMarkup(<Menu autoAnswer onAutoAnswer={() => {}} onClickThrough={() => {}} onEnd={() => {}} />);
+    expect(html).toContain('role="group" aria-label="More"');
+    expect(html).not.toContain('role="menu"');
+    expect(render('live', desk({}))).not.toContain('aria-haspopup="menu"');
   });
 });
 

@@ -53,6 +53,8 @@ const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const KEEPALIVE_EVERY: Duration = Duration::from_millis(200);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// After stop, how long the capture worker has to send its last frames and close the feed (web-6).
+const FLUSH_WAIT: Duration = Duration::from_secs(1);
 /// Paused with no frame for this long: the session ends, so no provider session stays
 /// open and billed while the owner paused; it opens again when listening resumes.
 /// Silence without a pause keeps the socket (the macOS tap sends nothing then).
@@ -406,12 +408,14 @@ fn session<S: Read + Write>(
     let mut last_send = Instant::now();
     let mut last_frame = Instant::now();
     let mut closing: Option<Instant> = None;
+    let mut stopped: Option<Instant> = None;
     let mut why = Ended::Stop;
     let err = |e: tungstenite::Error| e.to_string();
     loop {
         match closing {
             None => {
-                let mut ending = stop.load(Ordering::Relaxed);
+                // stop: the capture worker drops the feed after its last frames; close then, or after FLUSH_WAIT
+                let mut ending = stop.load(Ordering::Relaxed) && stopped.get_or_insert_with(Instant::now).elapsed() >= FLUSH_WAIT;
                 loop {
                     match rx.try_recv() {
                         Ok((at, f)) => {
@@ -829,6 +833,46 @@ mod tests {
         assert!(s.start_ms >= 10_000 && s.end_ms == s.start_ms + 600, "{} {}", s.start_ms, s.end_ms);
         assert!(s.speech_end_at.unwrap() <= s.final_at.unwrap());
         drop(tx);
+    }
+
+    /// End, then the capture worker's last frame (web-6): it goes out before CloseStream,
+    /// since the session waits for the feed to close instead of closing at once on stop.
+    #[test]
+    fn after_stop_the_last_frame_goes_out_before_the_close() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/v1/listen", listener.local_addr().unwrap());
+        let (open_tx, open_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(s).unwrap_or_else(|_| panic!("server handshake"));
+            open_tx.send(()).unwrap();
+            let mut frames = 0;
+            loop {
+                match ws.read() {
+                    Ok(Message::Binary(_)) => frames += 1,
+                    Ok(Message::Text(t)) if t.as_str().contains("CloseStream") => return frames,
+                    Ok(_) => {}
+                    Err(_) => return frames,
+                }
+            }
+        });
+        let (tx, rx) = sync_channel(FEED_FRAMES);
+        let stop = Arc::new(AtomicBool::new(false));
+        let client = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let tok = token(Provider::Deepgram, &url, "k");
+                run(Channel::Them, Some(tok), || Err(TokenError::Local), &rx, &stop, &AtomicBool::new(false), now_ms(), &Mutex::new(Seqs::default()), |_| {}, |_| {})
+            })
+        };
+        open_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(frame()).unwrap();
+        drop(tx);
+        assert!(client.join().unwrap().is_ok());
+        assert_eq!(server.join().unwrap(), 1, "the last frame was sent before CloseStream");
     }
 
     /// The socket opens before any audio and stays open through silence on KeepAlive (the

@@ -345,7 +345,7 @@ describe('Retry and Edit keep history until they can resend', () => {
     expect(await retryFrom(session, trimmedUser)).toBe(false);
     expect(calls).toContain('block');
     expect(calls).not.toContain('rewind');
-    await fillTrimmed('c1');
+    await fillTrimmed('c1', ['u5']);
     expect(useHub.getState().messages.c1?.[0].meta?.trimmed).toEqual([{ index: 1, bytes: 200_000 }]);
   });
 

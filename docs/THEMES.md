@@ -46,6 +46,8 @@ Every bar and menu is a slot with an ordered list of ids. Give a slot a list to 
 
 Slots: `composer.plus`, `composer.card.left`, `composer.card.right`, `composer.bottom.left`, `composer.bottom.right`, `composer.live`, `topbar`, `sidepanel.nav`, `sidepanel.sections`, `rightpanel.tabs`, `message.actions`, `home.sections`, and more in `/reference`.
 
+Home is the Classic Home unless the pack gives `home.sections`; then the web draws the pack's own Home in that order (iPad, iPhone and Android keep Classic's).
+
 ## Panels
 
 ```json

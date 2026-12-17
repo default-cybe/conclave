@@ -149,6 +149,27 @@ pub struct Shared {
     pub dropped: AtomicU32,
     /// No job waiting and none running: a partial may be made.
     pub idle: Arc<AtomicBool>,
+    /// Capture workers still running (`Capturing`): after stop each flushes its last segment here.
+    pub capturing: AtomicU32,
+}
+
+/// Held by a capture worker while it runs; on drop (also on a panic) the STT thread may finish.
+pub struct Capturing(pub Arc<Shared>);
+
+impl Capturing {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        shared.capturing.fetch_add(1, Ordering::SeqCst);
+        Capturing(shared)
+    }
+}
+
+impl Drop for Capturing {
+    fn drop(&mut self) {
+        // under the lock, so the STT thread cannot miss the wake between its check and its wait
+        let _lock = self.0.queue.lock();
+        self.0.capturing.fetch_sub(1, Ordering::SeqCst);
+        self.0.wake.notify_all();
+    }
 }
 
 impl Shared {
@@ -175,7 +196,8 @@ impl Shared {
                 self.publish(&q);
                 return Some(job);
             }
-            if stop.load(Ordering::Relaxed) {
+            // the capture workers flush their last open segment after stop (web-6): wait for them
+            if stop.load(Ordering::Relaxed) && self.capturing.load(Ordering::SeqCst) == 0 {
                 return None;
             }
             q = self.wake.wait_timeout(q, Duration::from_millis(200)).unwrap().0;
@@ -356,5 +378,24 @@ mod tests {
         let finals: Vec<u64> = out.iter().filter(|s| s.is_final).map(|s| s.seq).collect();
         assert_eq!(finals, (0..10).collect::<Vec<_>>());
         assert!(shared.dropped.load(Ordering::Relaxed) > 0, "partials should have been dropped");
+    }
+
+    /// End with an empty queue while a capture worker still flushes its last segment (web-6):
+    /// the STT thread waits for the worker, so that segment is transcribed too.
+    #[test]
+    fn after_stop_a_late_capture_flush_is_still_transcribed() {
+        let shared = Arc::new(Shared::default());
+        let capture = Capturing::new(shared.clone());
+        let stop = Arc::new(AtomicBool::new(true));
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let worker = {
+            let (shared, stop, out) = (shared.clone(), stop.clone(), out.clone());
+            std::thread::spawn(move || run(&mut Slow(Duration::ZERO), &shared, &stop, &Mutex::default(), |s| out.lock().unwrap().push(s)))
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        shared.push(job(Channel::Them, true, 0.0));
+        drop(capture);
+        worker.join().unwrap();
+        assert_eq!(out.lock().unwrap().len(), 1, "the flushed final was dropped");
     }
 }

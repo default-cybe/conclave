@@ -23,6 +23,8 @@ pub const POST_TIMEOUT: Duration = Duration::from_secs(2);
 /// `stt-token`: above the hub's own 8 s wait on the provider (core/src/meeting/stt.ts TIMEOUT_MS),
 /// so a slow provider answers with the hub's reason instead of a timeout here.
 pub const TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// After the end, how long the last segments keep trying (the overlay waits 20 s per End or Retry).
+pub const DRAIN: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct Outbox {
@@ -94,6 +96,8 @@ pub struct Shared {
     pub online: AtomicBool,
     /// Ended from the tray: after the last segments go out, end the meeting on the hub too.
     pub end_on_hub: AtomicBool,
+    /// `run` returned: what is still in the outbox will not be sent.
+    pub finished: AtomicBool,
 }
 
 impl Shared {
@@ -206,10 +210,13 @@ impl Hub {
 }
 
 /// Runs until `stop`, or until the hub says the meeting ended (`shared.ended`).
-/// Before it returns on `stop`, it tries once more to send what is left (the flushed last segment).
-pub fn run(hub: &Hub, shared: &Shared, stop: &AtomicBool) {
+/// After `stop` it keeps sending, with backoff, until `producing` is false (the speech to text
+/// threads pushed their last words) and the outbox is empty, for at most `drain`; then it
+/// tries once more to send what is left.
+pub fn run(hub: &Hub, shared: &Shared, stop: &AtomicBool, drain: Duration, producing: impl Fn() -> bool) {
     let mut failures = 0u32;
     let mut retry_at: Option<Instant> = None;
+    let mut stopped_at: Option<Instant> = None;
     loop {
         if shared.answer_now.swap(false, Ordering::Relaxed) {
             if let Posted::Ended(e) = hub.answer_now() {
@@ -217,10 +224,16 @@ pub fn run(hub: &Hub, shared: &Shared, stop: &AtomicBool) {
             }
         }
         let stopping = stop.load(Ordering::Relaxed);
-        let waiting = retry_at.is_some_and(|t| Instant::now() < t) && !stopping;
+        if stopping && stopped_at.is_none() {
+            stopped_at = Some(Instant::now());
+        }
+        let gave_up = stopped_at.is_some_and(|t| t.elapsed() >= drain);
+        let waiting = retry_at.is_some_and(|t| Instant::now() < t) && !gave_up;
+        // read before the outbox: a last push just before a producer ends is then in this batch
+        let produced = stopping && (gave_up || !producing());
         let batch = if waiting { Vec::new() } else { shared.outbox.lock().unwrap().take_batch() };
         if batch.is_empty() {
-            if stopping {
+            if produced && !waiting {
                 if shared.end_on_hub.load(Ordering::Relaxed) {
                     if let Posted::Retry(e) | Posted::Refused(e) = hub.end() {
                         log::info!("meeting: end on the hub failed: {e}");
@@ -232,6 +245,8 @@ pub fn run(hub: &Hub, shared: &Shared, stop: &AtomicBool) {
             // a push between take_batch and this lock already notified: only wait when there is still nothing to send
             if o.len() == 0 || waiting {
                 let wait = retry_at.map(|t| t.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(500));
+                // stopping: a producer that ends pushes nothing, so look again soon
+                let wait = if stopping && !waiting { wait.min(Duration::from_millis(50)) } else { wait };
                 let _ = shared.wake.wait_timeout(o, wait.max(Duration::from_millis(10))).unwrap();
             }
             continue;
@@ -273,7 +288,7 @@ pub fn run(hub: &Hub, shared: &Shared, stop: &AtomicBool) {
                 o.put_back(batch);
                 shared.publish(&o);
                 drop(o);
-                if stopping {
+                if gave_up {
                     log::warn!("meeting: {e}; the last segments were not sent");
                     return;
                 }
@@ -403,7 +418,7 @@ mod tests {
         }
         let worker = {
             let (shared, stop) = (shared.clone(), stop.clone());
-            std::thread::spawn(move || run(&hub(base), &shared, &stop))
+            std::thread::spawn(move || run(&hub(base), &shared, &stop, Duration::ZERO, || false))
         };
         let until = Instant::now() + Duration::from_secs(5);
         while seen.lock().unwrap().is_empty() && Instant::now() < until {
@@ -418,12 +433,44 @@ mod tests {
         assert_eq!(seen[0]["clientId"], "c1");
     }
 
+    /// End came before the speech to text thread pushed its last final (web-6): it still goes out.
+    #[test]
+    fn after_stop_the_last_words_still_go_out() {
+        let (base, seen) = fake_hub(vec![]);
+        let shared = Arc::new(Shared::default());
+        let producing = Arc::new(AtomicBool::new(true));
+        let late = {
+            let (shared, producing) = (shared.clone(), producing.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                shared.push(seg(7, true));
+                producing.store(false, Ordering::Relaxed);
+            })
+        };
+        run(&hub(base), &shared, &AtomicBool::new(true), DRAIN, || producing.load(Ordering::Relaxed));
+        late.join().unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "the late final was sent before run returned");
+        assert_eq!(seen[0]["segments"][0]["seq"], 7);
+    }
+
+    /// A failed post after the end is retried within `drain`, not dropped at once.
+    #[test]
+    fn after_stop_a_failed_post_is_retried() {
+        let (base, seen) = fake_hub(vec![500, 200]);
+        let shared = Shared::default();
+        shared.push(seg(0, true));
+        run(&hub(base), &shared, &AtomicBool::new(true), DRAIN, || false);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(shared.outbox.lock().unwrap().len(), 0);
+    }
+
     #[test]
     fn a_409_ends_the_meeting() {
         let (base, _) = fake_hub(vec![409]);
         let shared = Shared::default();
         shared.push(seg(0, true));
-        run(&hub(base), &shared, &AtomicBool::new(false));
+        run(&hub(base), &shared, &AtomicBool::new(false), DRAIN, || false);
         assert!(shared.ended.load(Ordering::Relaxed));
     }
 
@@ -434,7 +481,7 @@ mod tests {
         let shared = Shared::default();
         shared.push(seg(0, true));
         let started = Instant::now();
-        run(&hub(base), &shared, &AtomicBool::new(false));
+        run(&hub(base), &shared, &AtomicBool::new(false), DRAIN, || false);
         assert!(shared.ended.load(Ordering::Relaxed));
         assert!(started.elapsed() < Duration::from_secs(2), "no backoff on a 404");
     }
@@ -452,7 +499,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let worker = {
             let (shared, stop) = (shared.clone(), stop.clone());
-            std::thread::spawn(move || run(&hub(base), &shared, &stop))
+            std::thread::spawn(move || run(&hub(base), &shared, &stop, Duration::ZERO, || false))
         };
         let started = Instant::now();
         for i in 0..1000 {

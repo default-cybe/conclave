@@ -20,13 +20,13 @@
  * long press selects text, as anywhere else on the phone; it opens nothing.
  * No tokens, costs or times: those are in the sheet.
  */
-import { EarlierMessages } from './EarlierMessages';
+import { EarlierMessages, LoadFailed } from './EarlierMessages';
 import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ChevronRight } from 'lucide-react';
 import type { Message, Session, ToolUseBlock } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, rewoundTo, toolResultsFor, upsertSession, useHub, useQueue } from '@/store/store';
+import { attempt, rewoundTo, toolResultsFor, upsertSession, useHub, useQueue, useTrimmedInView } from '@/store/store';
 import { cn } from '@/lib/text';
 import { fileName, hhmm } from '@/lib/format';
 import { AsciiField } from '@/components/ascii/AsciiField';
@@ -39,7 +39,7 @@ import { QuestionCard } from '@/components/inbox/QuestionCard';
 import { Checkbox } from '@/components/ui/Field';
 import { CodeBlock, Diff } from '@/components/ui/Code';
 import { commentTo } from './CommentTray';
-import { fillDirection, followSends, grow, idleDirection, mountedRange, partsOf, sticks, unitIndexOf, WINDOW, type Span } from './window';
+import { shownIds, resultMessages, fillDirection, followSends, grow, idleDirection, mountedRange, partsOf, sticks, unitIndexOf, WINDOW, type Span } from './window';
 import { ConfirmDialog, MenuList, Popover, Sheet } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { ModelList } from '@/components/pickers/ModelPicker';
@@ -73,6 +73,7 @@ import { ProgressRow } from '@/features/next/chat/ProgressRow';
 export function PhoneTranscript({ session }: { session: Session }) {
   const messages = useHub((s) => s.messages[session.id]);
   const loaded = useHub((s) => s.messagesLoaded[session.id]);
+  const failed = useHub((s) => !!s.messagesFailed[session.id]);
   const streaming = useHub((s) => s.streaming);
   const tools = useHub((s) => s.tools);
   const approvalMap = useHub((s) => s.approvals);
@@ -82,6 +83,7 @@ export function PhoneTranscript({ session }: { session: Session }) {
   const list = useMemo(() => messages ?? [], [messages]);
   const units = useMemo(() => buildUnits(list, session), [list, session]);
   const results = useMemo(() => toolResultsFor(list), [list]);
+  const resultIds = useMemo(() => resultMessages(list), [list]);
   // its own, and those of its subagents and workflow agents
   const asks = useMemo(
     () => [
@@ -120,6 +122,8 @@ export function PhoneTranscript({ session }: { session: Session }) {
   const mine = w?.session === session.id ? w : null;
   const [from, to] = mine ? mountedRange(mine.span, units.length) : [0, units.length];
   const pieceParts = useMemo(() => partsOf(mine?.core ?? null, from, to, units.length), [mine?.core, from, to, units.length]);
+  // screenshots and files cut from a page load as their pieces come on screen
+  useTrimmedInView(session.id, scroller, pieceParts);
   // opening, before the first paint: mount more until the latest pieces fill two screens, then each keeps its height
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -214,12 +218,13 @@ export function PhoneTranscript({ session }: { session: Session }) {
           <KeepPlace session={session.id} start={from} scroller={scroller} />
           <LoadingRows loading={!loaded} rows={3} />
           {loaded && <EarlierMessages sessionId={session.id} />}
-          {loaded && units.length === 0 && !live && <Empty session={session} />}
+          {loaded && failed && <LoadFailed chatId={session.id} />}
+          {loaded && !failed && units.length === 0 && !live && <Empty session={session} />}
           {/* one part per chunk, as on desktop: mounting a chunk restyles that part only (window.ts partsOf) */}
           {pieceParts.map(({ key, from: a, to: b }) => (
             <div key={key} className="log-part contents" style={key !== 'mid' && mine?.guess ? ({ '--log-unit-h': `${mine.guess}px` } as CSSProperties) : undefined}>
               {units.slice(a, b).map((u, j) => (
-                <div key={u.key} data-unit={u.key} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
+                <div key={u.key} data-unit={u.key} data-ids={shownIds(u, resultIds)} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
                   {unitView(u)}
                 </div>
               ))}

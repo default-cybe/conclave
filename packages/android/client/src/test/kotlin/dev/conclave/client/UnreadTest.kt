@@ -27,4 +27,11 @@ class UnreadTest {
         assertFalse(Unread.isUnread(s(done = null, seen = null)))
         assertFalse(Unread.isUnread(Session("s")))
     }
+
+    @Test
+    fun `a chat kept in the background never marks a reply seen`() {
+        assertFalse(Unread.marksSeen(s(done = 20, seen = 10), onScreen = false))
+        assertTrue(Unread.marksSeen(s(done = 20, seen = 10), onScreen = true))
+        assertFalse(Unread.marksSeen(s(done = 10, seen = 20), onScreen = true))
+    }
 }
