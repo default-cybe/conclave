@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, MenuList, Popover } from '@/components/ui/Overlay';
 import { ImageThumb } from '@/components/ui/ImageViewer';
 import { Swap } from '@/components/motion';
-import { attempt, memberNow, pendingPreview, removeQueued, upsertSession, useHub } from '@/store/store';
+import { attempt, memberNow, pendingPreview, removeQueued, upsertSession, useHub, wholeMessage } from '@/store/store';
 import { api } from '@/lib/api';
 import { CODE_AGENT } from '@/features/home/start';
 import { msgText } from '@/features/chat/util';
@@ -280,7 +280,9 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
     if (!text) return;
     setBusy(true);
     setEditing(session.id, undefined);
-    const ok = await replaceFrom(session, message, { text, attachments: attachmentsOf(message) });
+    // a file cut from the page loads first: the rewind drops the original
+    const whole = await wholeMessage(session.id, message.id);
+    const ok = !!whole && (await replaceFrom(session, whole, { text, attachments: attachmentsOf(whole) }));
     // refused before the rewind: the message is still there, so edit it again; after it, the composer has the text
     if (!ok && useHub.getState().messages[session.id]?.some((m) => m.id === message.id)) {
       editDrafts.set(message.id, text);

@@ -8,26 +8,36 @@
  *   bun test packages/web/test/store-resync.test.ts
  */
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import type { ApprovalRequest, Message } from '@conclave/core/types';
+import type { ApprovalRequest, Message, Session } from '@conclave/core/types';
 import { connectClient } from '../src/lib/api';
-import { applyEvent, fillTrimmed, loadAll, loadMessages, useHub } from '../src/store/store';
+import { applyEvent, fillTrimmed, loadAll, loadMessages, startLive, stopLive, useHub } from '../src/store/store';
+import { retryFrom } from '../src/features/conversation/actions';
+import { buildUnits } from '../src/features/chat/MessageList';
+import { resultMessages, shownIds } from '../src/features/chat/window';
 
 const realFetch = globalThis.fetch;
 const paths: string[] = [];
+/** Every request: method, path with its query, body. */
+const calls: Array<{ method: string; url: string; body?: string }> = [];
 /** Per path: an answer, or a promise the test resolves. */
-let answers: Record<string, () => Response | Promise<Response>> = {};
+let answers: Record<string, (u: URL) => Response | Promise<Response>> = {};
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
-globalThis.fetch = (async (url: string | URL | Request) => {
-  const path = new URL(String(url)).pathname;
-  paths.push(path);
-  return answers[path]?.() ?? json([]);
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  const u = new URL(String(url));
+  paths.push(u.pathname);
+  calls.push({ method: init?.method ?? 'GET', url: u.pathname + u.search, body: typeof init?.body === 'string' ? init.body : undefined });
+  return answers[u.pathname]?.(u) ?? json([]);
 }) as typeof fetch;
 afterAll(() => {
   globalThis.fetch = realFetch;
 });
-beforeEach(() => {
+beforeEach(async () => {
+  // each test alone: a fresh store and client
+  stopLive();
+  await connectClient({ baseUrl: 'http://hub.test', token: 't' });
   answers = {};
   paths.length = 0;
+  calls.length = 0;
 });
 
 const transcriptCalls = () => paths.filter((p) => /\/api\/sessions\/[^/]+\/(messages|todos)$/.test(p));
@@ -39,7 +49,6 @@ async function until(ok: () => boolean) {
 const approval = (id: string) => ({ id, sessionId: 'ses_a', toolUseId: `tu_${id}`, toolName: 'Bash', input: {}, createdAt: 1 }) as unknown as ApprovalRequest;
 
 test('config.updated reloads state but no transcripts; a resync reloads them', async () => {
-  await connectClient({ baseUrl: 'http://hub.test', token: 't' });
   useHub.setState({ messagesLoaded: { ses_a: true, ses_b: true } });
   const v = useHub.getState().configVersion;
   applyEvent({ type: 'config.updated', seq: 1, ts: 1 });
@@ -85,12 +94,97 @@ test('the app is ready before the secondary lists answer', async () => {
   await until(() => ready);
   expect(ready).toBe(true);
   expect(useHub.getState().memories.mem_1).toBeUndefined();
+  // a page that tells a missing task or an empty list from one still loading waits for these lists
+  expect(useHub.getState().booted).toBe(false);
   release();
   await done;
   expect(useHub.getState().memories.mem_1).toBeDefined();
+  expect(useHub.getState().booted).toBe(true);
+});
+
+const ses = (id: string, status: Session['status']) => ({ id, title: id, status, updatedAt: 1, stats: { messages: 0 } }) as unknown as Session;
+
+test('a chat changed or deleted by the socket after ready stays as the socket left it', async () => {
+  answers['/api/sessions'] = (u) => json(u.searchParams.get('archived') === 'false' && u.searchParams.get('parentId') === 'none' ? [ses('ses_x', 'idle'), ses('ses_y', 'idle')] : []);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  answers['/api/memory'] = () => gate.then(() => json([]));
+  let ready = false;
+  const done = loadAll({ ready: () => (ready = true) });
+  await until(() => ready);
+  expect(useHub.getState().sessions.ses_x.status).toBe('idle');
+  applyEvent({ type: 'session.updated', seq: 3, ts: 3, session: { ...ses('ses_x', 'running'), updatedAt: 2 } } as never);
+  applyEvent({ type: 'session.deleted', seq: 4, ts: 4, sessionId: 'ses_y' } as never);
+  release();
+  await done;
+  expect(useHub.getState().sessions.ses_x.status).toBe('running');
+  expect(useHub.getState().sessions.ses_y).toBeUndefined();
+});
+
+test('answers read before stopLive (another account) land nowhere', async () => {
+  let answer!: (r: Response) => void;
+  answers['/api/approvals'] = () => new Promise((r) => (answer = r));
+  let ready = false;
+  const done = loadAll({ ready: () => (ready = true) });
+  await until(() => !!answer);
+  stopLive();
+  await connectClient({ baseUrl: 'http://hub.test', token: 'other' });
+  answer(json([approval('apr_a')]));
+  await done;
+  expect(ready).toBe(false);
+  expect(useHub.getState().approvals).toEqual({});
+  expect(useHub.getState().booted).toBe(false);
+});
+
+test('a socket that opens after the boot stopped waiting refetches the approvals and questions', async () => {
+  class FakeWs {
+    static last: FakeWs;
+    readyState = 0;
+    onopen?: () => void;
+    onclose?: () => void;
+    onmessage?: unknown;
+    onerror?: unknown;
+    constructor() {
+      FakeWs.last = this;
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+    }
+  }
+  const g = globalThis as Record<string, unknown>;
+  const saved = { WebSocket: g.WebSocket, document: g.document, window: g.window };
+  const events = { addEventListener() {}, removeEventListener() {} };
+  Object.assign(g, { WebSocket: FakeWs, document: { ...events, visibilityState: 'visible', hasFocus: () => true }, window: events });
+  try {
+    await startLive(10);
+    const asks = () => paths.filter((p) => p === '/api/approvals' || p === '/api/questions');
+    expect(asks()).toEqual([]);
+    FakeWs.last.readyState = 1;
+    FakeWs.last.onopen?.();
+    await until(() => asks().length >= 2);
+    expect(asks().sort()).toEqual(['/api/approvals', '/api/questions']);
+  } finally {
+    stopLive();
+    Object.assign(g, saved);
+  }
 });
 
 const msg = (id: string, seq: number, meta?: Message['meta']) => ({ id, sessionId: 'ses_t', seq, role: 'assistant', content: [{ type: 'text', text: 'x' }], createdAt: seq, meta }) as unknown as Message;
+
+test('a resync of a chat whose last full read failed reads the newest page, not forward from the kept rows', async () => {
+  useHub.setState({ messages: { ses_t: [msg('m50', 50)] } });
+  answers['/api/sessions/ses_t/messages'] = () => json({ error: 'down' }, 500);
+  await loadMessages('ses_t', true);
+  expect(useHub.getState().messagesFailed.ses_t).toBe(true);
+  answers['/api/sessions/ses_t/messages'] = () => json([msg('m49', 49), msg('m50', 50)]);
+  calls.length = 0;
+  await loadMessages('ses_t', true, msg('m50', 50));
+  const read = calls.find((c) => c.url.startsWith('/api/sessions/ses_t/messages'))!;
+  expect(read.url).not.toContain('afterSeq');
+  expect(useHub.getState().messages.ses_t.map((m) => m.id)).toEqual(['m49', 'm50']);
+  expect(useHub.getState().messagesFailed.ses_t).toBeUndefined();
+});
 
 test('a failed full transcript read keeps the rows and marks the chat failed', async () => {
   useHub.setState({ messages: { ses_t: [msg('m1', 1)] }, messagesLoaded: { ses_t: true }, messagesFailed: {} });
@@ -119,4 +213,64 @@ test('a page load fetches no cut block; fillTrimmed fetches only the asked messa
   expect(m2.content[0]).toEqual({ type: 'text', text: 'whole' });
   expect(m2.meta?.trimmed).toBeUndefined();
   expect(m1.meta?.trimmed).toEqual(cut.trimmed);
+});
+
+test('two fills of one message fetch each cut block once, however their answers interleave', async () => {
+  const two = { trimmed: [{ index: 0, bytes: 200_000 }, { index: 1, bytes: 200_000 }] };
+  useHub.setState({ messages: { ses_t: [{ ...msg('m1', 1, two), content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] } as Message] } });
+  answers['/api/sessions/ses_t/messages/m1/blocks/0'] = () => Bun.sleep(30).then(() => json({ type: 'text', text: 'A' }));
+  answers['/api/sessions/ses_t/messages/m1/blocks/1'] = () => json({ type: 'text', text: 'B' });
+  await Promise.all([fillTrimmed('ses_t', ['m1']), fillTrimmed('ses_t', ['m1'])]);
+  expect(paths.filter((p) => p.includes('/blocks/'))).toEqual(['/api/sessions/ses_t/messages/m1/blocks/0', '/api/sessions/ses_t/messages/m1/blocks/1']);
+  expect(useHub.getState().messages.ses_t[0].content).toEqual([{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }]);
+});
+
+test('Retry loads a file cut from the prompt before the rewind, and stops before it when the file does not load', async () => {
+  const user = { id: 'u1', sessionId: 'ses_t', seq: 1, role: 'user', createdAt: 1, content: [{ type: 'text', text: 'look' }, { type: 'image', mediaType: 'image/png' }], meta: { trimmed: [{ index: 1, bytes: 300_000 }] } } as unknown as Message;
+  useHub.setState({ messages: { ses_t: [user, msg('r1', 2)] }, messagesLoaded: { ses_t: true } });
+  const session = ses('ses_t', 'idle');
+  answers['/api/sessions/ses_t/messages/u1/blocks/1'] = () => json({ error: 'down' }, 500);
+  expect(await retryFrom(session, user)).toBe(false);
+  expect(paths).not.toContain('/api/sessions/ses_t/rewind');
+
+  answers['/api/sessions/ses_t/messages/u1/blocks/1'] = () => json({ type: 'image', mediaType: 'image/png', data: 'QUJD' });
+  answers['/api/sessions/ses_t/rewind'] = () => json(session);
+  answers['/api/sessions/ses_t/messages'] = (u) => (u.search ? json([]) : json({ messageId: 'u2' }));
+  await retryFrom(session, user);
+  const sent = calls.find((c) => c.method === 'POST' && c.url === '/api/sessions/ses_t/messages');
+  expect(paths).toContain('/api/sessions/ses_t/rewind');
+  expect(JSON.parse(sent!.body!).attachments).toEqual([{ mediaType: 'image/png', data: 'QUJD', name: 'image' }]);
+});
+
+test('a Classic or phone turn piece names the result messages of its tool calls, so their cut screenshots load with it', () => {
+  const call = { id: 'a1', sessionId: 'ses_t', seq: 1, role: 'assistant', createdAt: 1, content: [{ type: 'tool_use', id: 'tu_1', name: 'Screenshot', input: {} }] } as unknown as Message;
+  const result = { id: 'r1', sessionId: 'ses_t', seq: 2, role: 'user', createdAt: 2, content: [{ type: 'tool_result', toolUseId: 'tu_1', content: [{ type: 'image', mediaType: 'image/png' }] }], meta: { trimmed: [{ index: 0, bytes: 300_000 }] } } as unknown as Message;
+  const list = [call, result];
+  const turn = buildUnits(list, ses('ses_t', 'idle')).find((u) => u.kind === 'turn')!;
+  expect(shownIds(turn, resultMessages(list)).split(' ')).toEqual(['a1', 'r1']);
+});
+
+test('a resync reads forward light: its cut blocks load on screen, like a page', async () => {
+  useHub.setState({ messages: { ses_t: [msg('m1', 1)] }, messagesLoaded: { ses_t: true } });
+  answers['/api/sessions/ses_t/messages'] = () => json([msg('m1', 1), msg('m2', 2)]);
+  await loadMessages('ses_t', true, msg('m1', 1));
+  const read = calls.find((c) => c.url.startsWith('/api/sessions/ses_t/messages'))!;
+  expect(read.url).toContain('afterSeq=0');
+  expect(read.url).toContain('trim=true');
+});
+
+test('secondary lists of the account before stopLive do not land in the next one', async () => {
+  answers['/api/sessions'] = (u) => json(u.searchParams.get('archived') === 'true' && !u.searchParams.get('tag') ? [ses('ses_old', 'idle')] : []);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  answers['/api/memory'] = () => gate.then(() => json([{ id: 'mem_a' }]));
+  let ready = false;
+  const done = loadAll({ ready: () => (ready = true) });
+  await until(() => ready);
+  stopLive();
+  await connectClient({ baseUrl: 'http://hub.test', token: 'other' });
+  release();
+  await done;
+  expect(useHub.getState().memories).toEqual({});
+  expect(useHub.getState().sessions).toEqual({});
 });

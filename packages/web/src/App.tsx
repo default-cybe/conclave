@@ -84,8 +84,8 @@ export function App() {
     stopLive();
     await connectClient(conn);
     // listen first, then read: an approval or a question asked while the lists load arrives as an event
-    // (a socket that does not open in 3s does not hold the app; it keeps trying)
-    await Promise.race([startLive(), new Promise((r) => setTimeout(r, 3000))]);
+    // (a socket that does not open in 3s does not hold the app; it keeps trying, and refetches the asks once it opens)
+    await startLive();
     // another hub may be behind this connection: chats shown before are refetched; the app opens before the rest loads
     await loadAll({
       transcripts: true,

@@ -13,7 +13,7 @@
  * scroll up and in idle time (window.ts), so it paints at once however long
  * it is.
  */
-import { EarlierMessages } from './EarlierMessages';
+import { EarlierMessages, LoadFailed } from './EarlierMessages';
 import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { Message, Session } from '@conclave/core/types';
 import { toolResultsFor, useHub, useQueue, useTrimmedInView, type HubState } from '@/store/store';
@@ -38,7 +38,7 @@ import { DebateGroup, JuryGroup, type GroupUnit } from './Group';
 import { revealOnMount, toolInfo } from './ToolRows';
 import { COMPOSE_EVENT, isContextOnly, isToolResultOnly, msgText, turnStartedAt, type ComposeDetail } from './util';
 import { api } from '@/lib/api';
-import { messageIds, fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
+import { shownIds, resultMessages, fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
 
 export type Unit =
   | { kind: 'user'; key: string; message: Message }
@@ -101,6 +101,7 @@ export function buildUnits(messages: Message[], session: Session): Unit[] {
 export function MessageList({ session }: { session: Session }) {
   const messages = useHub((s) => s.messages[session.id]);
   const loaded = useHub((s) => s.messagesLoaded[session.id]);
+  const failed = useHub((s) => !!s.messagesFailed[session.id]);
   const streaming = useHub((s) => s.streaming);
   const tools = useHub((s) => s.tools);
   const approvalMap = useHub((s) => s.approvals);
@@ -114,6 +115,7 @@ export function MessageList({ session }: { session: Session }) {
   const list = useMemo(() => messages ?? [], [messages]);
   const units = useMemo(() => buildUnits(list, session), [list, session]);
   const results = useMemo(() => toolResultsFor(list), [list]);
+  const resultIds = useMemo(() => resultMessages(list), [list]);
   // its own, and those of its subagents and workflow agents: they wait on you here, as well as in the Inbox
   const approvals = useMemo(() => asksOf(Object.values(approvalMap), session.id), [approvalMap, session.id]);
   const questions = useMemo(() => asksOf(Object.values(questionMap), session.id), [questionMap, session.id]);
@@ -293,7 +295,8 @@ export function MessageList({ session }: { session: Session }) {
           <KeepPlace session={session.id} start={from} scroller={scroller} />
           <LoadingRows loading={!loaded} rows={3} />
           {loaded && <EarlierMessages sessionId={session.id} />}
-          {loaded && units.length === 0 && !running && <EmptyChat session={session} />}
+          {loaded && failed && <LoadFailed chatId={session.id} />}
+          {loaded && !failed && units.length === 0 && !running && <EmptyChat session={session} />}
           {/* each chunk mounts into a part of its own, there before it (display: contents, so the layout is one
               column): putting an element into a parent restyles all of that parent (window.ts partsOf) */}
           {pieceParts.map(({ key, from: a, to: b }) => (
@@ -302,7 +305,7 @@ export function MessageList({ session }: { session: Session }) {
             <div key={key} className="log-part contents" style={key !== 'mid' && mine?.guess ? ({ '--log-unit-h': `${mine.guess}px` } as CSSProperties) : undefined}>
               {units.slice(a, b).map((u, j) => (
                 // the last piece may still grow (a turn streams): it is never skipped
-                <div key={u.key} data-unit={u.key} data-ids={messageIds(u).join(' ')} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
+                <div key={u.key} data-unit={u.key} data-ids={shownIds(u, resultIds)} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
                   {unitView(u)}
                 </div>
               ))}

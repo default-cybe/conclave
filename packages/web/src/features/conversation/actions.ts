@@ -6,7 +6,7 @@
 import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub } from '@/store/store';
+import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub, wholeMessage } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
@@ -218,8 +218,11 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
 }
 
 /** Retry a reply: send the message that asked for it again. */
-export function retryFrom(session: Session, user: Message) {
-  return replaceFrom(session, user, { text: msgText(user), attachments: attachmentsOf(user) });
+export async function retryFrom(session: Session, user: Message) {
+  // a file cut from the page loads first: the rewind drops the original
+  const m = await wholeMessage(session.id, user.id);
+  if (!m) return false;
+  return replaceFrom(session, m, { text: msgText(m), attachments: attachmentsOf(m) });
 }
 
 /**
