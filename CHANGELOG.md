@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- A routine with a time or cost limit that runs in your Assistant thread no longer stops the reply you are waiting on; its limit counts from its own turn and stops only that turn. A message sent to a working subagent now waits for it instead of running alongside it, a session paused at a usage limit continues its cut turn before anything sent meanwhile, and a message that could not be saved to the queue now fails to send instead of looking queued. A routine that reuses its session gets the same per-turn limits, and a send that fails this way keeps its uploaded file so you can send it again.
 - A reply whose connection drops in the middle of a tool call or its text no longer runs that tool with empty input or counts as a finished answer; the reply is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
