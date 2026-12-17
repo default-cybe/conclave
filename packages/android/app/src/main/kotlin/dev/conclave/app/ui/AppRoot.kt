@@ -352,10 +352,11 @@ fun AppRoot() {
         was = auth
     }
     Box(Modifier.fillMaxSize()) {
-        when (auth) {
+        when (val a = auth) {
             AuthState.Loading -> Unit
             AuthState.Unpaired -> PairingScreen()
-            is AuthState.Paired -> MainScaffold()
+            // another account: its screens, back stack and remembered data start fresh, nothing of the last one stays
+            is AuthState.Paired -> key(a.account) { MainScaffold() }
         }
         if (launch && auth !is AuthState.Loading) {
             LaunchSplash(long = long, ready = true, onPlayed = { if (long) Launch.markLongSeen(context) }, onGone = { launch = false })
@@ -1103,7 +1104,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
 }
 
 @Composable
-fun LockScreen(onUnlock: () -> Unit) {
+fun LockScreen(blocked: dev.conclave.app.AppLock.Step? = null, onUnlock: () -> Unit, onSecuritySettings: () -> Unit = {}) {
     LaunchedEffect(Unit) { onUnlock() }
     Column(
         Modifier.fillMaxSize().padding(32.dp),
@@ -1113,8 +1114,18 @@ fun LockScreen(onUnlock: () -> Unit) {
         Mark(height = 28.dp)
         Spacer(Modifier.height(20.dp))
         Text("Conclave is locked", style = MaterialTheme.typography.titleLarge)
+        val why = when (blocked) {
+            dev.conclave.app.AppLock.Step.SET_SCREEN_LOCK -> "This phone has no screen lock. Set a PIN, pattern or password, then try again."
+            dev.conclave.app.AppLock.Step.RETRY -> "The phone's lock check is not available right now. Try again in a moment."
+            else -> null
+        }
+        why?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onUnlock) { Text("Unlock") }
+        Button(onClick = onUnlock) { Text(if (blocked == null) "Unlock" else "Try again") }
+        if (blocked == dev.conclave.app.AppLock.Step.SET_SCREEN_LOCK) TextButton(onClick = onSecuritySettings) { Text("Open security settings") }
     }
 }
 

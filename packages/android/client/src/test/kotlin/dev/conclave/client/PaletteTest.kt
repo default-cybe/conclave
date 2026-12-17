@@ -139,6 +139,43 @@ class PaletteTest {
         assertEquals(listOf("Renamed"), SharedSessions.merge(listOf(renamed), listOf(shared), setOf("sh")).filter { it.id == "sh" }.map { it.title })
     }
 
+    // the main list loads before the delegated and imported groups: those do not blink out meanwhile
+    @Test fun mainListFirstKeepsTheOtherGroups() {
+        val delegated = Session(id = "d", tags = listOf("delegated"))
+        val imported = Session(id = "i", tags = listOf("imported"), archived = true)
+        val old = Session(id = "old")
+        val top = listOf(Session(id = "1"))
+        assertEquals(listOf("1", "d", "i"), SharedSessions.mainFirst(top, listOf(old, delegated, imported), emptySet()).map { it.id })
+    }
+
+    // a chat made live while the groups load stays; the groups' reply replaces only the groups
+    @Test fun groupsLandingKeepLiveChanges() {
+        val made = Session(id = "new")
+        val oldDelegated = Session(id = "d0", tags = listOf("delegated"))
+        val current = listOf(Session(id = "1"), made, oldDelegated)
+        val groups = listOf(Session(id = "d", tags = listOf("delegated")), Session(id = "i", tags = listOf("imported"), archived = true))
+        assertEquals(listOf("1", "new", "d", "i"), SharedSessions.groupsLanded(groups, current).map { it.id })
+    }
+
+    // a reply for the account before a switch never lands, and a switch waits for a write already running
+    @Test fun aLateReplyForAnotherSignInIsDropped() {
+        val gate = dev.conclave.client.logic.SignInGate()
+        val a = gate.current
+        var shown = "A"
+        assertTrue(gate.publish(a) { shown = "A's list" })
+        gate.next()
+        assertFalse(gate.publish(a) { shown = "A's late list" })
+        assertEquals("A's list", shown)
+        val writing = java.util.concurrent.CountDownLatch(1)
+        val t = Thread { gate.publish(gate.current) { writing.countDown(); Thread.sleep(200); shown = "B's list" } }
+        t.start()
+        writing.await()
+        gate.next()
+        // next() returned only after the write in progress ended
+        assertEquals("B's list", shown)
+        t.join()
+    }
+
     // a member never finds Shares, Friends or Remote access, not even under Recent
     @Test fun memberSearchLeavesOutOwnerPages() {
         val keys = { owner: Boolean -> Palette.pages(owner, meetings = true).map { it.first } }

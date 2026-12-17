@@ -119,6 +119,78 @@ describe('WebFetch', () => {
     expect(text(out)).toContain(`answer from ${DEFAULT_CONFIG.smallModel}`);
   });
 
+  test('an identical prompt on a cached page reuses the answer', async () => {
+    const host = fakeHost();
+    const first = text(await WebFetchTool.run({ url: `${base}/article`, prompt: 'How do I install it?' }, makeCtx({ cwd: '/', host })));
+    const second = text(await WebFetchTool.run({ url: `${base}/article`, prompt: 'How do I install it?' }, makeCtx({ cwd: '/', host })));
+    expect(host.completions.length).toBe(1);
+    expect(second).toContain(`<untrusted_web_content source="${base}/article">\nanswer from ${DEFAULT_CONFIG.smallModel}\n</untrusted_web_content>`);
+    expect(second.replace(', cached', '')).toBe(first);
+    await WebFetchTool.run({ url: `${base}/article`, prompt: 'What is it?' }, makeCtx({ cwd: '/', host }));
+    expect(host.completions.length).toBe(2);
+  });
+
+  test('a caller that already aborted gets no reused answer', async () => {
+    const host = fakeHost();
+    await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host }));
+    const quit = new AbortController();
+    quit.abort();
+    const out = await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host, signal: quit.signal }));
+    expect(out.isError).toBe(true);
+    expect(text(out)).toContain('Interrupted.');
+    expect(host.completions.length).toBe(1);
+  });
+
+  test('answers are never shared across accounts', async () => {
+    const f = fakeFetch(() => new Response('public page text', { headers: { 'content-type': 'text/plain' } }));
+    try {
+      const host = fakeHost();
+      await WebFetchTool.run({ url: 'https://example.com/p', prompt: 'Sum up' }, makeCtx({ cwd: '/', host }));
+      await runAs('alice', () => WebFetchTool.run({ url: 'https://example.com/p', prompt: 'Sum up' }, makeCtx({ cwd: '/', host })));
+      expect(host.completions.length).toBe(2);
+    } finally {
+      f.restore();
+    }
+  });
+
+  test('a failed or empty answer is not kept', async () => {
+    const host = fakeHost();
+    let calls = 0;
+    const replies = [() => Promise.reject(new Error('model down')), () => Promise.resolve('  '), () => Promise.resolve('ok')];
+    host.complete = () => replies[calls++]();
+    const failed = text(await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host })));
+    expect(failed).toContain('model down');
+    await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host }));
+    const third = text(await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host })));
+    expect(calls).toBe(3);
+    expect(third).toContain('\nok\n</untrusted_web_content>');
+  });
+
+  test('concurrent identical calls share one request; one caller aborting does not fail the other', async () => {
+    await WebFetchTool.run({ url: `${base}/article` }, makeCtx({ cwd: '/' }));
+    const host = fakeHost();
+    let calls = 0;
+    let finish = (_: string) => {};
+    let shared: AbortSignal | undefined;
+    host.complete = (opts) => {
+      calls++;
+      shared = opts.signal;
+      return new Promise<string>((res) => (finish = res));
+    };
+    const quit = new AbortController();
+    const a = WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host, signal: quit.signal }));
+    const b = WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host }));
+    await Bun.sleep(20);
+    quit.abort();
+    expect(text(await a)).toContain('Interrupted.');
+    expect(shared?.aborted).toBe(false);
+    finish('shared answer');
+    const out = await b;
+    expect(out.isError).toBeFalsy();
+    expect(text(out)).toContain('\nshared answer\n</untrusted_web_content>');
+    expect(calls).toBe(1);
+  });
+
   test('closing tags inside the page cannot break out of the wrapper', async () => {
     const t = text(await WebFetchTool.run({ url: `${base}/inject` }, makeCtx({ cwd: '/' })));
     expect(t.match(/<\/untrusted_web_content>/g)?.length).toBe(1);

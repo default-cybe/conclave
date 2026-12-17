@@ -243,7 +243,8 @@ class ConclaveClient(
             identity?.ensure(this)
             reqBuilder.header("Authorization", "Bearer $token")
         }
-        val reqBody = body?.toRequestBody(JSON_MEDIA)
+        // a body with 45 MB of files: its bytes are made off the caller's (main) thread
+        val reqBody = body?.let { withContext(Dispatchers.Default) { it.toRequestBody(JSON_MEDIA) } }
         if (reqBody != null) {
             reqBuilder.method(method, reqBody)
         } else if (method == "POST" || method == "PUT" || method == "PATCH") {
@@ -348,7 +349,10 @@ class ConclaveClient(
         call("GET", segments, query, null, de)!!
 
     internal suspend fun <T, B> send(method: String, segments: List<String>, bodySer: KSerializer<B>, body: B, de: KSerializer<T>): T =
-        call(method, segments, emptyMap(), json.encodeToString(bodySer, body), de)!!
+        call(method, segments, emptyMap(), encode(bodySer, body), de)!!
+
+    /** JSON off the caller's thread, like the decode in [call]: a send with files is megabytes of base64. */
+    private suspend fun <B> encode(bodySer: KSerializer<B>, body: B): String = withContext(Dispatchers.Default) { json.encodeToString(bodySer, body) }
 
     internal suspend fun <T> sendJson(method: String, segments: List<String>, body: JsonElement?, de: KSerializer<T>): T =
         call(method, segments, emptyMap(), body?.toString(), de)!!
@@ -359,7 +363,7 @@ class ConclaveClient(
     }
 
     internal suspend fun <B> sendUnit(method: String, segments: List<String>, bodySer: KSerializer<B>, body: B) {
-        call<Unit>(method, segments, emptyMap(), json.encodeToString(bodySer, body), null)
+        call<Unit>(method, segments, emptyMap(), encode(bodySer, body), null)
     }
 
     // ---------------------------------------------------------------- hub

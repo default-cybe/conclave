@@ -4,7 +4,7 @@ import type { ContentBlock, StopReason, Usage } from '../types';
 import type { ProviderConfig } from '../config/schema';
 import { sanitizeToolId } from '../util/ids';
 import { normalizeModelId } from './catalog';
-import { BaseProvider, budgetOf, capImageSizes, documentsForWire, effortOf, parseToolInput, replyReserve } from './common';
+import { BaseProvider, budgetOf, capImageSizes, cutBeforeEnd, documentsForWire, effortOf, parseToolInput, replyReserve } from './common';
 import { clampEffort, claudeEffort, claudeThinkingOff, type Effort } from './effort';
 import { classifyStreamError, isUnreadablePdfError, parseRateLimitHeaders } from './errors';
 import { getJson, hostOf, openStream, postJson, trimSlash } from './http';
@@ -22,7 +22,8 @@ type Wire = Record<string, unknown>;
 const REPLAY_BLOCK_LIMIT = 20; // Match the log sink's array cap.
 const REPLAY_ENTRY_LIMIT = 64;
 // Group the full SHA-256 digest so the secret filter does not mistake it for a hex key.
-const replayHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value) ?? 'null').digest('hex').match(/.{16}/g)!.join(':');
+const hashText = (text: string) => createHash('sha256').update(text).digest('hex').match(/.{16}/g)!.join(':');
+const replayHash = (value: unknown) => hashText(JSON.stringify(value) ?? 'null');
 type ReplayMessages = Array<{ role: string; content: Wire[] }>;
 
 /** Only hashes and structural metadata survive the request; no bodies or signatures. */
@@ -46,10 +47,11 @@ function replayMessage(messages: ReplayMessages, index: number, focus = 0) {
   };
 }
 
-function replayFingerprint(body: Wire) {
+/** `json` is the body exactly as sent, so the request hash costs no second serialization. */
+function replayFingerprint(body: Wire, json: string) {
   const messages = body.messages as ReplayMessages;
   return {
-    requestHash: replayHash(body),
+    requestHash: hashText(json),
     toolsHash: replayHash(body.tools ?? []),
     toolCount: Array.isArray(body.tools) ? body.tools.length : 0,
     messageCount: messages.length,
@@ -276,6 +278,8 @@ class AnthropicStream {
   private usage: Usage = { inputTokens: 0, outputTokens: 0 };
   private stopReason?: StopReason;
   private started = false;
+  /** message_stop arrived: the reply is whole. */
+  private ended = false;
 
   constructor(
     private provider: string,
@@ -328,6 +332,10 @@ class AnthropicStream {
 
     if (type === 'error') throw classifyStreamError(this.provider, data.error ?? data, this.headers);
     if (type === 'ping') return out;
+    if (type === 'message_stop') {
+      this.ended = true;
+      return out;
+    }
     if (type === 'message_start') {
       const msg = data.message ?? {};
       out.push(...this.startEvents(msg.id, msg.model));
@@ -392,6 +400,10 @@ class AnthropicStream {
   }
 
   finish(): StreamEvent[] {
+    // the stop reason (message_delta) comes after every block's content_block_stop, so it also marks a whole reply;
+    // a call whose block never closed (content_block_stop) is unfinished even then (a cut or refused reply never runs its calls anyway)
+    const open = this.stopReason !== 'max_tokens' && this.stopReason !== 'refusal' && [...this.blocks].some(([i, b]) => b.type === 'tool_use' && !this.finalized.has(i));
+    if ((this.blocks.size && !this.ended && !this.stopReason) || open) throw cutBeforeEnd(this.provider);
     const out = this.startEvents();
     for (const i of this.blocks.keys()) this.finalizeTool(i);
     const content = [...this.blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
@@ -474,7 +486,9 @@ export class AnthropicProvider extends BaseProvider {
     // a 1h entry may not follow a 5m one. The ttl is sent explicitly to Claude models only (a gateway may
     // otherwise pick 1h for us); other models on this wire format get the plain marker.
     const ttl = req.cacheTtl && claude ? req.cacheTtl : undefined;
-    for (const b of breakpoints.slice(Math.max(0, breakpoints.length - MAX_CACHE_BREAKPOINTS))) {
+    // caching off: no marker anywhere (tools, system or messages)
+    const kept = req.promptCache === false ? [] : breakpoints.slice(Math.max(0, breakpoints.length - MAX_CACHE_BREAKPOINTS));
+    for (const b of kept) {
       b.cache_control = ttl ? { type: 'ephemeral', ttl } : { type: 'ephemeral' };
     }
 
@@ -501,16 +515,17 @@ export class AnthropicProvider extends BaseProvider {
   async *stream(req: ChatRequest): AsyncGenerator<StreamEvent> {
     const names = new ToolNameMap();
     const body: Wire = { ...this.buildBody(req, names), stream: true };
+    const json = JSON.stringify(body);
     const replayKey = req.session ? JSON.stringify([req.session, req.model, req.userId ?? null]) : undefined;
     const previous = replayKey ? this.replaySuccesses.get(replayKey) : undefined;
-    const fingerprint = replayKey ? replayFingerprint(body) : undefined;
+    const fingerprint = replayKey ? replayFingerprint(body, json) : undefined;
     let res: Response;
     try {
-      res = await openStream(`${this.baseUrl}/v1/messages`, withBindingBeta({ ...this.headers(), ...this.sessionHeaders(req) }, body), body, this.http(req.signal, req.onHeaders));
+      res = await openStream(`${this.baseUrl}/v1/messages`, withBindingBeta({ ...this.headers(), ...this.sessionHeaders(req) }, body), json, this.http(req.signal, req.onHeaders));
     } catch (error) {
       const coordinates = replayCoordinates(error);
       if (coordinates) {
-        const current = fingerprint ?? replayFingerprint(body);
+        const current = fingerprint ?? replayFingerprint(body, json);
         const suspect = coordinates.messageIndex === null ? null : replayMessage(body.messages as ReplayMessages, coordinates.messageIndex, coordinates.blockIndex ?? 0);
         logEvent('warn', 'anthropic', 'signed thinking replay rejected', {
           provider: this.id,

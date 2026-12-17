@@ -6,6 +6,7 @@ import { EditTool } from '../../src/tools/edit';
 import { MultiEditTool } from '../../src/tools/multiedit';
 import { ReadTool } from '../../src/tools/read';
 import { WriteTool } from '../../src/tools/write';
+import { IMAGE_MAX_BYTES } from '../../src/providers/common';
 import { makeCtx, tempDir, text } from './helpers';
 
 /**
@@ -122,5 +123,27 @@ describe('read marks', () => {
       expect(text(out)).toContain('has not been read yet');
     }
     expect(readFileSync(file, 'utf8')).toBe('TOKEN=abc\n');
+  });
+});
+
+describe('Read image size', () => {
+  test('the limit is on the base64 a request carries: 3/4 of IMAGE_MAX_BYTES loads, one byte more is refused', async () => {
+    const { dir, cleanup } = tempDir();
+    cleanups.push(cleanup);
+    const png = (size: number) => {
+      const b = new Uint8Array(size);
+      b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const file = join(dir, `${size}.png`);
+      writeFileSync(file, b);
+      return file;
+    };
+    const max = (IMAGE_MAX_BYTES * 3) / 4;
+    const ok = await ReadTool.run({ file_path: png(max) }, makeCtx({ cwd: dir }));
+    expect(ok.isError).toBeFalsy();
+    const img = (ok.content as Array<{ type: string; data?: string }>).find((b) => b.type === 'image');
+    expect(img?.data?.length).toBe(IMAGE_MAX_BYTES);
+    const over = await ReadTool.run({ file_path: png(max + 1) }, makeCtx({ cwd: dir }));
+    expect(over.isError).toBe(true);
+    expect(text(over)).toContain('over the 3.8 MB limit');
   });
 });

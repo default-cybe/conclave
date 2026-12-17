@@ -188,6 +188,7 @@ export class RouteLimiter {
   private rateHits: number[] = [];
   private overflows: number[] = [];
   private avgTokens = 0;
+  private avgOutput = 0;
   private wake?: ReturnType<typeof setTimeout>;
   private wakeTime = 0;
   private watchdogAt = 0;
@@ -421,10 +422,11 @@ export class RouteLimiter {
     this.gates.dirty();
   }
 
-  /** Rate headers from a response: hold at what is left, or pause until a near reset. */
-  observe(windows: LimitWindow[], tokens: number): void {
+  /** Rate headers from a response: hold at what is left, or pause until a near reset. `tokens` is a call's input (cache writes in), `outputTokens` its output. */
+  observe(windows: LimitWindow[], tokens: number, outputTokens = 0): void {
     const now = this.gates.now();
     if (tokens > 0) this.avgTokens = this.avgTokens ? this.avgTokens * 0.9 + tokens * 0.1 : tokens;
+    if (outputTokens > 0) this.avgOutput = this.avgOutput ? this.avgOutput * 0.9 + outputTokens * 0.1 : outputTokens;
     for (const w of windows) {
       if (w.remaining === undefined) continue;
       const kind = `${w.kind ?? ''} ${w.name}`.toLowerCase();
@@ -440,7 +442,9 @@ export class RouteLimiter {
         this.gates.dirty();
         continue;
       }
-      const low = reqs ? w.remaining <= this.inFlight : this.avgTokens > 0 && w.remaining < this.avgTokens * this.inFlight;
+      // an input or output window against that side's average; a combined one against both
+      const avg = kind.includes('output') ? this.avgOutput : kind.includes('input') ? this.avgTokens : this.avgTokens + this.avgOutput;
+      const low = reqs ? w.remaining <= this.inFlight : avg > 0 && w.remaining < avg * this.inFlight;
       if (low) {
         this.limit = Math.max(1, Math.min(this.limit, this.inFlight));
         this.frozenUntil = Math.max(this.frozenUntil, w.resetsAt ?? now + ROUTE_TUNING.windowMs);
