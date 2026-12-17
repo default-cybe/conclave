@@ -94,7 +94,18 @@ export function attachmentsOf(m: Message): Attachment[] {
  * so the reply never starts on an empty page; /chat then becomes /chat/:id in place, and Back goes home.
  * Left before the hub answered, the chat still starts and waits in the list.
  */
-export async function startChat(out: Outgoing, opts: { model?: string; chat: Partial<ChatSettings>; incognito?: boolean; /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean }, navigate: Navigate): Promise<boolean> {
+export async function startChat(
+  out: Outgoing,
+  opts: {
+    model?: string;
+    chat: Partial<ChatSettings>;
+    incognito?: boolean;
+    /** The text is /<skill> args: the hub runs it once the chat exists. */ command?: boolean;
+    /** The chat was made but its first message (files or a command) did not go: the text and files go back there. */
+    onUndelivered?: (chatId: string) => void;
+  },
+  navigate: Navigate,
+): Promise<boolean> {
   setPending('new', pendingFor(out, []));
   if (window.location.pathname !== '/chat') navigate('/chat');
   const withFiles = out.attachments.length > 0;
@@ -112,9 +123,17 @@ export async function startChat(out: Outgoing, opts: { model?: string; chat: Par
     // an output is the hub saying why it did not run: no turn, so no pending bubble
     if (!r || r.output) setPending(s.id, undefined);
     if (r?.output) toast({ title: out.text.split(/\s/)[0], body: r.output, level: 'info' });
+    if (!r) {
+      opts.onUndelivered?.(s.id);
+      return false;
+    }
   } else if (withFiles) {
     const r = await sendChosen(s.id, { text: out.text, attachments: out.attachments }, () => setPending(s.id, undefined));
-    if (!r) setPending(s.id, undefined);
+    if (!r) {
+      setPending(s.id, undefined);
+      opts.onUndelivered?.(s.id);
+      return false;
+    }
   }
   return true;
 }

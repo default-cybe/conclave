@@ -806,8 +806,39 @@ class ChatThreadViewModel(
         }
     }
 
+    /** A big chat's switch waiting on the owner: the price step (SwitchSheet, as in Code). */
+    val switchStep = MutableStateFlow<dev.conclave.app.ui.chat.ChatViewModel.SwitchStep?>(null)
+
+    /** An empty chat takes the model at once; a chat with history switches as Code does: the price first when the hub says so. */
     fun setModel(ref: String) = action {
-        rememberDefaults(patchNow(SessionPatch(model = ref)))
+        if (transcript.value.messages.isEmpty()) return@action rememberDefaults(patchNow(SessionPatch(model = ref)))
+        if (ref == _session.value?.model) return@action
+        val estimate = try {
+            hub.api { it.switchEstimate(sessionId, ref) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null // an older hub: switch as before
+        }
+        if (estimate?.confirm == true) switchStep.value = dev.conclave.app.ui.chat.ChatViewModel.SwitchStep(ref, estimate) else switchNow(ref, brief = false)
+    }
+
+    /** Switch the model; [brief] is the short handover the owner picked. The next chat's default follows only a switch that went through. */
+    fun switchTo(model: String, brief: Boolean) = action { switchNow(model, brief) }
+
+    private suspend fun switchNow(model: String, brief: Boolean) {
+        switchStep.value = null
+        val s = hub.api { it.handoff(sessionId, model, brief) }
+        _session.value = s
+        hub.putSession(s)
+        rememberDefaults(s)
+        say("Switched to ${dev.conclave.client.logic.ModelRefs.displayName(model)}${if (brief) " with a short handover" else ""}")
+    }
+
+    /** One second opinion from [model] instead of a switch. */
+    fun askOnce(model: String) = action("Asked ${dev.conclave.client.logic.ModelRefs.displayName(model)} once") {
+        switchStep.value = null
+        hub.api { it.secondOpinion(sessionId, SecondOpinionInput(reviewer = model, includeTranscript = true)) }
     }
 
     fun setThinking(level: ThinkingLevel?) = action {

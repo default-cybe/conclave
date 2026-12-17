@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Chat: with Just talk on, `/btw`, commands and skills go to everyone as typed and never start an AI reply; a new chat whose first message with files or a skill fails now says so and puts your words back; changing the model in a chat with history (picker or `/model`, web and Android) shows the switch price first in a big chat, as in Code.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

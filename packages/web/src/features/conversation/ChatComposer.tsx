@@ -22,7 +22,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
-import type { Attachment } from '@conclave/core/client';
+import type { Attachment, SwitchEstimate } from '@conclave/core/client';
 import type { CyberProgram } from '@conclave/core/providers/access-programs';
 import type { Session } from '@conclave/core/types';
 import { askBtw, attempt, toast, useHub } from '@/store/store';
@@ -35,7 +35,9 @@ import { useIsMobile } from '@/lib/hooks';
 import { effortForModel, effortOf, type EffortSetting } from '@/lib/effort';
 import { Kbd, MOD } from '@/components/ui/Kbd';
 import { Button } from '@/components/ui/Button';
-import type { MenuItem } from '@/components/ui/Overlay';
+import { Popover, type MenuItem } from '@/components/ui/Overlay';
+import { SwitchChoice } from '@/features/chat/SwitchChoice';
+import { switchEstimate, switchSession } from '@/features/chat/switch';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Rim, SendStopButton, type RimState } from '@/components/motion';
 import { appendDraft, downloadExport, isReminder } from '@/features/chat/util';
@@ -256,6 +258,12 @@ export function ChatComposer({
   const { shared, mine, seat } = useSharedChat(target ? undefined : session);
   const [justTalk, setJustTalk] = useState(false);
   const own = mine ? seat : session;
+  // a chat with history switches its model as Code does (SwitchChoice.tsx): the price first in a big chat; an empty one takes it at once
+  const populated = useHub((s) => !!session && !!s.messages[session.id]?.length);
+  // the next chat's model follows only a switch that went through
+  const switched = (s: Session) => saveDefaults({ model: s.model });
+  // "/model <name>" in a big chat: its price step, as the picker shows it
+  const [slashSwitch, setSlashSwitch] = useState<{ model: string; estimate: SwitchEstimate } | null>(null);
   // waiting on you (an approval or a question) is still a reply in flight: Stop stays, the Rim breathes amber
   const onYou = own?.status === 'waiting_approval' || own?.status === 'waiting_input';
   const running = own?.status === 'running' || onYou;
@@ -331,7 +339,8 @@ export function ChatComposer({
     [target, mine, allSkills, chatAgent],
   );
   // a chat's commands act on the chat, so only its owner gets them, once it exists
-  const menuCommands = useMemo(() => (target ? target.commands : mine ? undefined : [...(session ? CHAT_MENU : []), ...skillMenu]), [target, mine, session, skillMenu]);
+  // Just talk: no command menu either, "/" is only words to the others
+  const menuCommands = useMemo(() => (target ? target.commands : mine || (shared && justTalk) ? undefined : [...(session ? CHAT_MENU : []), ...skillMenu]), [target, mine, shared, justTalk, session, skillMenu]);
   const query = menuCommands?.length ? /^\/(\S*)$/.exec(text)?.[1] : undefined;
   // a chat lists every match (the list scrolls), so the skills show under the commands
   const commands = useMemo(() => (query !== undefined && menuCommands ? fuzzyFilter(menuCommands, query, (c) => c.name).slice(0, target ? 8 : 200) : []), [query, menuCommands, target]);
@@ -375,8 +384,15 @@ export function ChatComposer({
         return downloadExport(session, arg === 'json' ? 'json' : 'md');
       case 'new':
         return navigate('/chat');
-      case 'model':
-        return arg ? change({ model: arg }) : openChip('model');
+      case 'model': {
+        if (!arg) return openChip('model');
+        if (!populated) return change({ model: arg });
+        if (arg === session.model) return;
+        const estimate = await switchEstimate(session, arg);
+        if (estimate?.confirm) return setSlashSwitch({ model: arg, estimate });
+        const s = await switchSession(session, arg);
+        return s && switched(s);
+      }
       case 'cost':
       case 'status':
         return openChip('context');
@@ -411,28 +427,32 @@ export function ChatComposer({
   const send = async (whenBusy?: 'steer') => {
     if (!hasText || busy) return;
     const out: Outgoing = { text: text.trim(), attachments: files.map(({ size: _s, preview: _p, ...a }) => a), ...(whenBusy ? { whenBusy } : {}) };
+    // Just talk never calls the AI: "/btw", a command or a skill goes to everyone as the words typed
+    const talking = shared && justTalk;
     // /btw: a side question, never the turn or the queue (Pending.tsx BtwCards)
-    const btw = !target && session && !files.length ? btwQuestion(out.text) : undefined;
+    const btw = !target && session && !talking && !files.length ? btwQuestion(out.text) : undefined;
     if (btw && session) {
       setText('');
       return void askBtw(session.id, btw);
     }
     // a chat's own command runs here instead of going to the model as text; any other "/..." is a message
-    const cmd = !target && session && !mine && !files.length ? /^\/(\S+)\s*([\s\S]*)$/.exec(out.text) : null;
+    const cmd = !target && session && !mine && !talking && !files.length ? /^\/(\S+)\s*([\s\S]*)$/.exec(out.text) : null;
     const known = cmd ? findSlash(CHAT_COMMANDS, cmd[1]) : undefined;
     if (cmd && known) {
       setText('');
       return void runChatCommand(known.name, cmd[2].trim());
     }
     // /<skill> args: the hub loads the skill into this turn (engine/commands.ts runSkill)
-    const skill = !target && !mine && !files.length ? /^\/(\S+)/.exec(out.text)?.[1] : undefined;
+    const skill = !target && !mine && !talking && !files.length ? /^\/(\S+)/.exec(out.text)?.[1] : undefined;
     const isSkill = !!skill && skillMenu.some((k) => k.name.toLowerCase() === skill.toLowerCase());
     if (isSkill && session) {
       setText('');
       clearDraft();
       announceSent(session.id);
       const r = await attempt(() => api().command(session.id, out.text));
-      if (r?.output) toast({ title: `/${skill}`, body: r.output, level: 'info' });
+      // refused: the words come back to this chat's box, wherever it is now
+      if (!r) return void setRestore(session.id, out.text);
+      if (r.output) toast({ title: `/${skill}`, body: r.output, level: 'info' });
       return;
     }
     if (target?.prepare && !target.prepare(out)) return;
@@ -446,12 +466,14 @@ export function ChatComposer({
     // a new chat or session: the incognito toggle goes while its first message is on the way
     if (!session) firstSend();
     let ok = false;
+    // a new chat made but its first message refused: the text and files go back to that chat
+    let back = chatId;
     try {
       ok = target
         ? await target.send(out)
         : session
           ? await sendTo(mine ? { ...session, status: 'idle' } : session, shared && justTalk ? { ...out, justTalk: true } : out)
-          : await startChat(out, { command: isSkill, model: sw.model, incognito: priv.incognito, chat: { webSearch: sw.webSearch, ...memoryChat(priv.memory), ...(sw.thinking ? { thinking: sw.thinking } : {}), ...(sw.cyber ? { cyber: sw.cyber } : {}), ...(heldSame ? { sameModel: true } : {}) } }, navigate);
+          : await startChat(out, { command: isSkill, model: sw.model, incognito: priv.incognito, chat: { webSearch: sw.webSearch, ...memoryChat(priv.memory), ...(sw.thinking ? { thinking: sw.thinking } : {}), ...(sw.cyber ? { cyber: sw.cyber } : {}), ...(heldSame ? { sameModel: true } : {}) }, onUndelivered: (id) => (back = id) }, navigate);
     } finally {
       // a throw must not leave the toggle hidden
       if (!session) firstSend(ok);
@@ -460,13 +482,13 @@ export function ChatComposer({
     const made = ok && next && folder && !session && !target ? /^\/chat\/([^/]+)$/.exec(window.location.pathname)?.[1] : undefined;
     if (made) void fileChat(made, folder, { quiet: true });
     if (!ok) {
-      if (alive.current) {
+      if (alive.current && back === chatId) {
         setText(out.text);
         setFiles(files);
       } else {
         // the first send of a new chat failed after the page swapped composers: the new one gets it back
-        if (files.length) fileDrafts.set(chatId, files);
-        setRestore(chatId, out.text);
+        if (files.length) fileDrafts.set(back, files);
+        setRestore(back, out.text);
       }
     }
     if (!alive.current) return;
@@ -599,7 +621,7 @@ export function ChatComposer({
       </div>
     ) : null;
   // while a reply runs: ask something on the side, the running reply never sees it (/btw)
-  const askAside = running && session && !target && !mine && !btwQuestion(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />;
+  const askAside = running && session && !target && !mine && !(shared && justTalk) && !btwQuestion(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />;
   const commandList = menuOpen && (
     <ul
       id={listId}
@@ -668,7 +690,12 @@ export function ChatComposer({
   const modelEffort = target ? (
     <Picker model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   ) : (
-    <Picker session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
+    <Picker session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} switchOf={populated ? session : undefined} onSwitched={switched} />
+  );
+  const slashStep = session && slashSwitch && (
+    <Popover anchor={box} open onClose={() => setSlashSwitch(null)} placement="top-start" width={400} label="Switch model" sheetTitle="Switch model">
+      <SwitchChoice session={session} model={slashSwitch.model} estimate={slashSwitch.estimate} onDone={() => setSlashSwitch(null)} onSwitched={switched} />
+    </Popover>
   );
   const right = mine ? (
     seatModel
@@ -772,6 +799,7 @@ export function ChatComposer({
         <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
         <div className="relative">
           {commandList}
+          {slashStep}
           {!menuOpen && at.box}
           {session && <BtwCards sessionId={session.id} />}
           {upper}
@@ -807,6 +835,7 @@ export function ChatComposer({
       <LimitHeadsUp session={session} model={target ? target.model : sw.model} />
       <div className="relative">
         {commandList}
+        {slashStep}
         {!menuOpen && at.box}
         {session && <BtwCards sessionId={session.id} />}
         {upper}
