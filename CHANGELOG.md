@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- iPad and iPhone: the model picker shows the plans and variants behind the chosen model and switches to the exact one you tap. The model list updates after a refresh or an account change. A switch whose price check fails asks first (Stay, Full history, Retry) instead of quietly sending the whole chat. Usage reads only the range's numbers when you change the range, ranks models by plan value with each one's cache share, and Search finds Accounts and Usage fallback. Extensions has a Tools tab to test a tool call against the permission rules, and Hub settings has adaptive limits and busy-model overflow.
 
 ## [0.4.147] - 2026-12-17
 

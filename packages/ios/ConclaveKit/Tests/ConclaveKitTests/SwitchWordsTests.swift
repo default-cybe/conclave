@@ -21,4 +21,14 @@ struct SwitchWordsTests {
         #expect(SwitchWords.suggestion(e, briefPicked: true) == nil)
         #expect(SwitchWords.askLine(e, name: "GPT-5.5") == "One answer from GPT-5.5, about $0.30")
     }
+
+    // a failed price check no longer switches with the full history on its own
+    @Test func aFailedPriceCheckAsksUnlessCancelledOrAnOlderHub() {
+        #expect(SwitchWords.onEstimateError(CancellationError()) == .stop)
+        #expect(SwitchWords.onEstimateError(URLError(.cancelled)) == .stop)
+        #expect(SwitchWords.onEstimateError(ConclaveAPIError(status: 404, message: "Not found")) == .switchFull)
+        #expect(SwitchWords.onEstimateError(URLError(.timedOut)) == .ask)
+        #expect(SwitchWords.onEstimateError(ConclaveAPIError(status: 500, message: "HTTP 500")) == .ask)
+        #expect(SwitchWords.onEstimateError(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad"))) == .ask)
+    }
 }

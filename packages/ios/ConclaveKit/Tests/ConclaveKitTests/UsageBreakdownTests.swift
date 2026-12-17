@@ -57,3 +57,34 @@ struct UsageBreakdownTests {
         #expect(!r.truncated)
     }
 }
+
+// By model on plans (web UsagePage worth sort and cacheRate): $0 bills rank by value, then calls, with each row's cache read share.
+struct UsageModelRowsTests {
+    private func b(_ key: String, cost: Double = 0, value: Double? = nil, calls: Int64, input: Int64 = 0, read: Int64 = 0, write: Int64 = 0) -> UsageBucket {
+        var x = UsageBucket(key: key, inputTokens: input, costUsd: cost, apiValueUsd: value, calls: calls)
+        x.cacheReadTokens = read
+        x.cacheWriteTokens = write
+        return x
+    }
+
+    @Test func plansRankByValueThenCalls() {
+        let rows = UsageWords.modelRows([
+            b("billed", cost: 0.5, calls: 3),
+            b("plan-big", value: 40, calls: 900),
+            b("plan-busy", calls: 5000),
+            b("plan-quiet", calls: 10),
+            b("idle", calls: 0),
+        ])
+        // by bill alone "billed" came first and the plans kept their hub order
+        #expect(rows.map(\.key) == ["plan-big", "billed", "plan-busy", "plan-quiet"])
+        #expect(UsageWords.modelRows((0..<20).map { b("m\($0)", calls: Int64($0 + 1)) }).count == 12)
+    }
+
+    @Test func eachRowShowsItsCacheReadShare() {
+        let r = b("gpt", calls: 4, input: 300, read: 600, write: 100)
+        #expect(UsageWords.cacheShare(r) == 0.6)
+        #expect(UsageWords.modelLine(r) == "4 calls, 300 in, 0 out, 60% read from cache")
+        #expect(UsageWords.cacheShare(b("none", calls: 1)) == nil)
+        #expect(UsageWords.modelLine(b("none", calls: 1)) == "1 calls, 0 in, 0 out")
+    }
+}

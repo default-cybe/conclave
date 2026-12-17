@@ -387,3 +387,95 @@ struct CliSyncSection: View {
         }
     }
 }
+
+/// Extensions > Tools, Test a call (web extensions/Tools.tsx TestForm): the permission check a session runs
+/// for one call, with the picked project's rules, an agent and a mode. Nothing is executed.
+struct ToolCheckTab: View {
+    let hub: HubModel
+    var cwd: String? = nil
+    @State private var tools: [ToolInfo] = []
+    @State private var tool = "Bash"
+    @State private var agent = ""
+    @State private var mode = "default"
+    @State private var command = "git push origin main"
+    @State private var json = ""
+    @State private var busy = false
+    @State private var err: String?
+    @State private var result: (tool: String, r: ToolCheckResult)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Runs the same permission check a session runs, with the rules for \(cwd.map { ExtProject.shortPath($0) } ?? "no project"). Nothing is executed.")
+                .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
+            CardSection(title: "Test a call") {
+                CardRow(label: "Tool") {
+                    Picker("Tool", selection: $tool) {
+                        ForEach(tools.isEmpty ? ["Bash"] : tools.map(\.name), id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu).tint(Tone.fg)
+                }
+                CardRow(label: "Agent", detail: "Its tools list, rules and mode apply.") {
+                    Picker("Agent", selection: $agent) {
+                        Text("No agent").tag("")
+                        ForEach(hub.agents.map(\.name), id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu).tint(Tone.fg)
+                }
+                CardRow(label: "Mode") {
+                    Picker("Permission mode", selection: $mode) { ForEach(ToolCheckWords.modes, id: \.self) { Text($0).tag($0) } }
+                        .pickerStyle(.menu).tint(Tone.fg)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    if tool == "Bash" {
+                        TextField("git push origin main", text: $command).font(.mono(13)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        HStack(spacing: 10) {
+                            Text("Try").font(.sans(12)).foregroundStyle(Tone.fg3)
+                            ForEach(ToolCheckWords.examples, id: \.self) { x in
+                                Button(x) { command = x }.font(.mono(12)).foregroundStyle(Tone.fg2).buttonStyle(.plain)
+                            }
+                        }
+                    } else {
+                        TextField("{} JSON, as the model would send it", text: $json, axis: .vertical).font(.mono(12.5)).lineLimit(3...10)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            Button(busy ? "Checking" : "Check") { Task { await check() } }
+                .buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
+                .accessibilityIdentifier("tool-check")
+            if let err { Text(err).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true) }
+            if let result {
+                CardSection(title: ToolCheckWords.word(result.r)) {
+                    ForEach(ToolCheckWords.lines(result.r, tool: result.tool), id: \.0) { l in CardRow(label: l.0, detail: l.1) { EmptyView() } }
+                }
+            }
+        }
+        // a result belongs to the call, agent, mode and folder it was checked with
+        .onChange(of: tool) { result = nil; err = nil }
+        .onChange(of: agent) { result = nil }
+        .onChange(of: mode) { result = nil }
+        .task(id: cwd) {
+            result = nil
+            await hub.loadAgents()
+            tools = (try? await hub.client.tools()) ?? tools
+        }
+    }
+
+    private func check() async {
+        let input: JSONObject
+        switch ToolCheckWords.input(tool: tool, command: command, json: json) {
+        case .success(let v): input = v
+        case .failure(let e): err = e.message; return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            result = (tool, try await hub.client.checkTool(tool, input: input, agent: agent, mode: mode, cwd: cwd))
+            err = nil
+        } catch {
+            result = nil
+            err = "Could not check the call. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
+        }
+    }
+}

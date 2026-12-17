@@ -102,7 +102,7 @@ struct ProvidersView: View {
             try await hub.client.patchConfig(.object(["providers": .object([id: .object(["enabled": .bool(on)])])]))
             tests[id] = nil
             await load()
-            await hub.loadModels()
+            await hub.loadModels(force: true)
         } catch {
             line = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
@@ -136,7 +136,7 @@ struct ProvidersView: View {
             line = "\(Providers.label(id, cfg[id])) removed."
             tests[id] = nil
             await load()
-            await hub.loadModels()
+            await hub.loadModels(force: true)
         } catch {
             line = "Could not remove. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }
@@ -304,7 +304,7 @@ struct SubscriptionsView: View {
         pasted = ""
         line = st.status == "ok" ? "Signed in." : st.error ?? "Sign in did not finish."
         await load()
-        if st.status == "ok" { await hub.loadModels() }
+        if st.status == "ok" { await hub.loadModels(force: true) }
     }
 
     private func remove(_ a: SubscriptionAccount) async {

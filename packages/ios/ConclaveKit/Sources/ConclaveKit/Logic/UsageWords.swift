@@ -158,9 +158,24 @@ public enum UsageWords {
         return c.count >= 10 && c[4] == "-" ? String(c[5..<10]) : key
     }
 
-    /// "120 calls, 1.2M in, 45k out, worth $3.10 at API prices".
+    /// "120 calls, 1.2M in, 45k out, 87% read from cache, worth $3.10 at API prices".
     public static func modelLine(_ b: UsageBucket) -> String {
-        "\(b.calls) calls, \(tokens(b.inputTokens)) in, \(tokens(b.outputTokens)) out" + (ApiValue.worthLine(b.costUsd, b.apiValueUsd).map { ", \($0)" } ?? "")
+        "\(b.calls) calls, \(tokens(b.inputTokens)) in, \(tokens(b.outputTokens)) out" + (cacheShare(b).map { ", \(percent($0)) read from cache" } ?? "")
+            + (ApiValue.worthLine(b.costUsd, b.apiValueUsd).map { ", \($0)" } ?? "")
+    }
+
+    /// Cache reads over all prompt tokens (web UsagePage cacheRate); nil with no prompt tokens.
+    public static func cacheShare(_ b: UsageBucket) -> Double? {
+        let all = b.inputTokens + b.cacheReadTokens + b.cacheWriteTokens
+        return all > 0 ? Double(b.cacheReadTokens) / Double(all) : nil
+    }
+
+    /// The By model rows (web UsagePage, Android UsageScreen): plan value first, then calls; plans bill $0.
+    public static func modelRows(_ rows: [UsageBucket], limit: Int = 12) -> [UsageBucket] {
+        Array(rows.filter { $0.calls > 0 || $0.costUsd > 0 }.sorted {
+            let a = ApiValue.worth($0.costUsd, $0.apiValueUsd), b = ApiValue.worth($1.costUsd, $1.apiValueUsd)
+            return a != b ? a > b : $0.calls > $1.calls
+        }.prefix(limit))
     }
 }
 

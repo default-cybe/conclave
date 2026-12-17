@@ -68,6 +68,85 @@ public struct HookTestResult: Sendable, Hashable, Decodable {
     public var trace: [Trace]?
 }
 
+/// POST /api/tools/check (web extensions/Tools.tsx TestForm): the permission check a session runs, nothing executed.
+public struct ToolCheckResult: Sendable, Hashable, Decodable {
+    /// allow, ask or deny
+    public var decision: String
+    public var reason: String
+    /// The rule that decided, when one did.
+    public var rule: String?
+    /// "config", "agent", a settings file path, or nil for a mode default.
+    public var ruleSource: String?
+    /// The dangerous-command guard's reason; nil or false when it did not fire.
+    public var dangerous: String?
+    /// PreToolUse handlers that would run for this call.
+    public var hooks: Int
+
+    enum CodingKeys: String, CodingKey { case decision, reason, rule, ruleSource, dangerous, hooks }
+
+    public init(decision: String, reason: String, rule: String? = nil, ruleSource: String? = nil, dangerous: String? = nil, hooks: Int = 0) {
+        self.decision = decision
+        self.reason = reason
+        self.rule = rule
+        self.ruleSource = ruleSource
+        self.dangerous = dangerous
+        self.hooks = hooks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        decision = try c.decode(String.self, forKey: .decision)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        rule = try c.decodeIfPresent(String.self, forKey: .rule)
+        ruleSource = try c.decodeIfPresent(String.self, forKey: .ruleSource)
+        // the hub sends false when the guard did not fire
+        dangerous = try? c.decodeIfPresent(String.self, forKey: .dangerous)
+        hooks = try c.decodeIfPresent(Int.self, forKey: .hooks) ?? 0
+    }
+}
+
+/// The words of the tool-rule tester (web Tools.tsx TestForm and CheckResult).
+public enum ToolCheckWords {
+    public static let modes = ["default", "acceptEdits", "plan", "bypass"]
+    public static let examples = ["git push origin main", "rm -rf /", "bun test", "git status"]
+
+    /// The call's input: Bash takes a command, any other tool a JSON object (empty: no input). A string is what to fix.
+    public static func input(tool: String, command: String, json: String) -> Result<JSONObject, ToolCheckInputError> {
+        if tool == "Bash" {
+            let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            return c.isEmpty ? .failure(.init("Type a command to check, for example git push origin main.")) : .success(["command": .string(c)])
+        }
+        let t = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return .success([:]) }
+        guard let v = try? JSONDecoder().decode(JSONValue.self, from: Data(t.utf8)), let o = v.object else {
+            return .failure(.init("The input must be a JSON object, like {\"file_path\": \"/etc/hosts\"}."))
+        }
+        return .success(o)
+    }
+
+    /// "Allowed", "Asks first" or "Denied".
+    public static func word(_ r: ToolCheckResult) -> String { r.decision == "allow" ? "Allowed" : r.decision == "ask" ? "Asks first" : "Denied" }
+
+    /// Reason, rule, where it is defined, the dangerous-command guard and the hooks, as label and text.
+    public static func lines(_ r: ToolCheckResult, tool: String) -> [(String, String)] {
+        var out = [("Reason", r.reason), ("Rule", r.rule ?? "No rule matched. The mode decides.")]
+        if r.rule != nil { out.append(("Defined in", source(r.ruleSource))) }
+        out.append(("Dangerous command guard", r.dangerous.map { "Fired. \($0) A command like this always asks, even with an allow rule." } ?? (tool == "Bash" ? "Did not fire." : "Only checks Bash commands.")))
+        out.append(("Hooks", r.hooks > 0 ? "\(r.hooks) PreToolUse \(r.hooks == 1 ? "hook" : "hooks") would run first. A hook can still block the call or answer the prompt." : "No PreToolUse hook matches this call."))
+        return out
+    }
+
+    static func source(_ s: String?) -> String {
+        guard let s else { return "unknown" }
+        return s == "config" ? "~/.conclave/config.json" : s == "agent" ? "the agent's own rules" : s
+    }
+}
+
+public struct ToolCheckInputError: Error, Sendable, Equatable {
+    public var message: String
+    public init(_ message: String) { self.message = message }
+}
+
 public struct SyncClisResult: Sendable, Hashable, Decodable {
     public var written: [String]
     public var dryRun: Bool?
@@ -213,6 +292,13 @@ extension ConclaveClient {
         if let cwd { b["cwd"] = .string(cwd) }
         if let m = matcherValue, !m.isEmpty { b["matcherValue"] = .string(m) }
         return try await send("POST", ["api", "hooks", "test"], JSONValue.object(b))
+    }
+    /// The permission check for one call (POST /api/tools/check), owner only; nothing is executed.
+    public func checkTool(_ tool: String, input: JSONObject, agent: String?, mode: String, cwd: String?) async throws -> ToolCheckResult {
+        var b: JSONObject = ["tool": .string(tool), "input": .object(input), "mode": .string(mode)]
+        if let agent, !agent.isEmpty { b["agent"] = .string(agent) }
+        if let cwd { b["cwd"] = .string(cwd) }
+        return try await send("POST", ["api", "tools", "check"], JSONValue.object(b))
     }
     /// device nil is the hub.
     public func syncClis(device: String?, only: [String], dryRun: Bool) async throws -> SyncClisResult {
