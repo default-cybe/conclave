@@ -231,6 +231,7 @@ fun ChatThreadScreen(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var sendingToFriend by remember { mutableStateOf(false) }
+    var people by remember { mutableStateOf(false) }
     var continuing by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf<Pick?>(null) }
     var editing by remember { mutableStateOf<String?>(null) }
@@ -612,6 +613,8 @@ fun ChatThreadScreen(
                 val stoppedTurn = (s.meta?.get("stoppedTurn") as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
                 if (s.status == SessionStatus.PAUSED || (s.status == SessionStatus.IDLE && stoppedTurn)) add(SheetAction("Resume", onClick = then { vm.resume() }))
                 add(SheetAction("Rename", onClick = then { renaming = true }))
+                // invite, access, history, remove (web shared.tsx); only on a hub with more than one person
+                if (shared || me?.people == true) add(SheetAction("People", onClick = then { people = true }))
                 add(SheetAction("Add a note", onClick = then { addingNote = true }))
                 if (!running) add(SheetAction("Compact", onClick = then { vm.compact() }))
                 if (ShareWords.canSend(s)) add(SheetAction("Send to friend", onClick = then { sendingToFriend = true }))
@@ -629,6 +632,13 @@ fun ChatThreadScreen(
                 add(SheetAction("Delete", danger = true, onClick = then { deleting = true }))
             },
         )
+    }
+    if (people && s != null) {
+        // the first invite brings Just talk, the last one gone takes it (and its switch) away
+        PeopleSheet(s.id, onDismiss = { people = false }, onPeople = { rows ->
+            vm.shared.value = dev.conclave.client.logic.PendingQueue.isShared(rows)
+            vm.justTalk.value = dev.conclave.client.logic.ChatPeople.justTalk(rows, vm.justTalk.value)
+        })
     }
     if (sendingToFriend && s != null) {
         SendToFriendSheet(sessionId = s.id, title = s.title, chat = true, onDismiss = { sendingToFriend = false }, onOpenFriend = onOpenFriend)

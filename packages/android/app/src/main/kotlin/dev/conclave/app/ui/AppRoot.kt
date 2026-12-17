@@ -189,6 +189,11 @@ object Routes {
     const val REFUSAL_FALLBACK = "refusal-fallback"
     const val GATEWAY = "gateway"
     const val SECRETS = "secrets"
+    const val CONNECTED_APPS = "connected-apps"
+
+    /** One device's files, read only (web /devices/:id/files). */
+    const val DEVICE_FILES = "device-files/{device}"
+    fun deviceFiles(device: String) = "device-files/${android.net.Uri.encode(device)}"
 
     /** Settings, Backup and restore and Audit log (owner). */
     const val BACKUP = "backup"
@@ -859,7 +864,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REFLECT) { ReflectScreen(onBack = back) }
             composable(Routes.AGENTS) { AgentsScreen(onBack = back, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) }) }
             composable(Routes.AGENT, arguments = listOf(navArgument("name") { type = NavType.StringType })) { entry ->
-                AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat)
+                AgentDetailScreen(name = entry.arguments?.getString("name").orEmpty(), onBack = back, onOpenChat = openChat, onOpenAgent = { name -> nav.navigate(Routes.agent(name)) })
             }
             composable(Routes.ROUTINES) { RoutinesScreen(onBack = back, onOpenChat = openChat) }
             composable(Routes.ROUTINES_SUGGEST, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -957,7 +962,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
                 CanvasScreen(CanvasFile.Workflow(id, id, group, runId = run), onBack = back, onOpenFile = { nf -> nav.popBackStack(); nav.navigate(Routes.canvasFile(nf)) }, onOpenSession = { sid -> nav.navigate(Routes.session(sid)) { launchSingleTop = true } })
             }
             composable(Routes.DEVICES) {
-                DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) })
+                DevicesScreen(onBack = back, onOpenSession = { id -> nav.navigate(Routes.session(id)) { launchSingleTop = true } }, onImport = { d -> push(Routes.importChats(d)) }, onFiles = { d -> push(Routes.deviceFiles(d)) })
             }
             composable(Routes.PEOPLE) { dev.conclave.app.ui.settings.PeopleScreen(onBack = back) }
             composable(Routes.ACCOUNT) { dev.conclave.app.ui.settings.AccountScreen(onBack = back, onOpenRemote = { push(Routes.REMOTE) }, onOpenDefaults = { push(Routes.defaults()) }) }
@@ -988,6 +993,10 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
             composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
             composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
+            composable(Routes.CONNECTED_APPS) { dev.conclave.app.ui.settings.ConnectedAppsScreen(onBack = back) }
+            composable(Routes.DEVICE_FILES, arguments = listOf(navArgument("device") { type = NavType.StringType })) { entry ->
+                dev.conclave.app.ui.devices.FilesScreen(device = entry.arguments?.getString("device").orEmpty(), onBack = back)
+            }
             composable(Routes.BACKUP) { dev.conclave.app.ui.settings.BackupScreen(onBack = back) }
             composable(Routes.AUDIT) { dev.conclave.app.ui.settings.AuditScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
