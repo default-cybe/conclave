@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -126,12 +127,32 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
     private var btwSeq = 0
 
+    /** Resumed on screen (ChatScreen sets it): only then, with the app in front, a reply that came counts as seen. */
+    val onScreen = MutableStateFlow(false)
+
+    /** A load of its messages landed: before, or after a failed one, nothing of the reply shows to be seen. */
+    private var shown = false
+
     init {
         // Subscribe first so nothing streamed during the initial load is lost.
         viewModelScope.launch {
             hub.events.collect { e -> onEvent(e) }
         }
+        // its approvals, its subagents' and workflow agents': as the hub's list says, read again after a gap too
+        viewModelScope.launch {
+            hub.approvals.collect { list -> transcript.update { it.copy(approvals = Asks.of(list, sessionId)) } }
+        }
         load()
+        // on screen again: what came meanwhile is seen, and a reply still streaming reads again (its text did not come while hidden)
+        viewModelScope.launch {
+            var back = false
+            combine(onScreen, hub.visible) { a, b -> a && b }.distinctUntilChanged().collect { shown ->
+                if (!shown) return@collect
+                _session.value?.let { seen(it) }
+                if (back && _session.value?.status == SessionStatus.RUNNING) load(quiet = true)
+                back = true
+            }
+        }
     }
 
     override fun onCleared() {
@@ -151,7 +172,13 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
             }
             // moved to another device or folder: the session (and the move line in the transcript) come again
             is EngineEvent.SessionMoved -> if (e.sessionId == sessionId) load(quiet = true)
-            is EngineEvent.ConfigUpdated -> load(quiet = true)
+            // the hub could not replay what was missed: the newest page replaces the history, on a retry too (a config change reads nothing here)
+            is EngineEvent.Resync -> {
+                // an older page asked before the gap may hold what was deleted meanwhile
+                olderLoad?.cancel()
+                transcript.update { TranscriptReducer.gap(it) }
+                load(quiet = true)
+            }
             is EngineEvent.WorkflowRunUpdated -> if (e.run.sessionId == sessionId) runs.update { RunReducer.upsertRun(it, e.run, sessionId) }
             else -> Unit
         }
@@ -164,24 +191,26 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     fun load(quiet: Boolean = false) {
         viewModelScope.launch {
             if (!quiet) loading.value = true
+            // after a gap: what it held when it asked, so the newest page replaces the history but keeps what changed meanwhile
+            val before = transcript.value.takeIf { it.stale }?.messages?.associateBy { it.id }
             try {
                 val s = hub.api { it.getSession(sessionId) }
                 _session.value = s
-                seen(s)
                 // after a reconnect: what is new, and the reply that was still streaming (it may have ended meanwhile)
                 val after = if (quiet) TranscriptReducer.reloadAfter(transcript.value) else null
                 val askedAt = System.currentTimeMillis()
                 val version = transcript.value.queueVersion
                 // the newest page, light (a 90 MB chat of screenshots ended the app); older pages come on scroll (loadOlder)
                 val msgs = hub.api { it.messages(sessionId, afterSeq = after, limit = if (after == null) TranscriptReducer.PAGE else null, trim = true) }
-                transcript.update { TranscriptReducer.loaded(it, msgs, paged = after == null) }
+                transcript.update { TranscriptReducer.loaded(it, msgs, paged = after == null, before = before, idle = s.status == SessionStatus.IDLE) }
+                // seen once the reply shows, not when only the session came
+                shown = true
+                seen(s)
                 // what waits while it works; a hub from before the queue has none to say
                 runCatching { hub.api { it.queue(sessionId) } }.getOrNull()?.let { list ->
                     transcript.update { TranscriptReducer.loadedQueue(it, list, askedAt, version) }
                 }
                 val todos = runCatching { hub.api { it.todos(sessionId) } }.getOrNull()
-                // its own, and its subagents' and workflow agents'
-                val approvals = Asks.of(hub.approvals.value, sessionId)
                 val questions = runCatching { hub.api { it.questions() } }.getOrNull()?.let { Asks.of(it, sessionId) }
                 runCatching { hub.api { it.workflowRuns(sessionId = sessionId, limit = 50) } }.getOrNull()?.let { runs.value = it }
                 // the sessions under it, for its subagent rows: the list holds top-level sessions only (its newest 500)
@@ -189,13 +218,15 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
                 transcript.update { t ->
                     t.copy(
                         todos = todos ?: t.todos,
-                        approvals = approvals,
+                        // the hub's list now; a later read comes through the collector in init
+                        approvals = Asks.of(hub.approvals.value, sessionId),
                         questions = questions ?: t.questions,
                     )
                 }
                 error.value = null
             } catch (e: Exception) {
-                error.value = errorText(e)
+                // deleted during the gap: as when the deletion comes live
+                if (before != null && (e as? ConclaveApiException)?.status == 404) onEvent(EngineEvent.SessionDeleted(sessionId)) else error.value = errorText(e)
             } finally {
                 loading.value = false
             }
@@ -216,7 +247,7 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** Open here: a reply that came clears its bold title in the lists, on the hub so the web agrees (logic/Unread.kt). */
     private fun seen(s: Session) {
-        if (!Unread.isUnread(s)) return
+        if (!Unread.marksSeen(s, shown && onScreen.value && hub.visible.value)) return
         viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
     }
 

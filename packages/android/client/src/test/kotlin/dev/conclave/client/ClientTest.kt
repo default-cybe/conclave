@@ -276,6 +276,77 @@ class ClientTest {
     }
 
     @Test
+    fun aCollectorTooFarBehindReplaysWhatItWasNotHanded() = runBlocking {
+        // four events while the collector is stuck on its first item and the buffer holds two
+        val dropped = java.util.concurrent.CountDownLatch(1)
+        val first = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"type":"hello","seq":5}""")
+                for (seq in 6..9) webSocket.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = dropped.countDown()
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = dropped.countDown()
+        }
+        // the hub replays what came after the seq the app asks for
+        val second = object : WebSocketListener() {
+            val received = LinkedBlockingQueue<String>()
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"type":"hello","seq":9}""")
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                received.add(text)
+                val since = Regex(""""since","seq":(\d+)""").find(text)?.groupValues?.get(1)?.toInt() ?: return
+                for (seq in since + 1..9) webSocket.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+            }
+        }
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(first).build())
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(second).build())
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val items = CopyOnWriteArrayList<LiveEvent>()
+        val job = launch(Dispatchers.IO) {
+            client().live(pingIntervalMs = 60_000, backoffMs = { 10L }, bufferSize = 2).collect {
+                items += it
+                gate.await()
+            }
+        }
+        fun deleted() = items.toList().filterIsInstance<LiveEvent.Event>().map { (it.envelope.event as EngineEvent.TaskDeleted).taskId }
+        try {
+            // the client gave the socket up while its collector was stuck
+            assertTrue(dropped.await(10, TimeUnit.SECONDS))
+            gate.complete(Unit)
+            // the cursor stayed at the last event handed over, not at the last one read off the socket
+            assertEquals("""{"type":"since","seq":5}""", second.received.poll(10, TimeUnit.SECONDS))
+            withTimeout(10_000) {
+                while (deleted().size < 4) delay(20)
+            }
+        } finally {
+            job.cancel()
+        }
+        // every event came, once and in order: the replay filled what the stalled socket lost
+        assertEquals(listOf("t6", "t7", "t8", "t9"), deleted())
+    }
+
+    @Test
+    fun liveSubscribesToTheSessionsItShows() = runBlocking {
+        val socket = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":1}""") }
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(socket).build())
+        val shown = kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(setOf("a", "b"))
+        val job = launch(Dispatchers.IO) { client().live(pingIntervalMs = 60_000, sessions = shown).collect { } }
+        try {
+            assertEquals("""{"type":"subscribe","sessions":["a","b"]}""", socket.received.poll(10, TimeUnit.SECONDS))
+            // hidden: no chat shows, no streamed text
+            shown.value = emptySet()
+            assertEquals("""{"type":"subscribe","sessions":[]}""", socket.received.poll(10, TimeUnit.SECONDS))
+            // every session again
+            shown.value = null
+            assertEquals("""{"type":"subscribe"}""", socket.received.poll(10, TimeUnit.SECONDS))
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
     fun liveStartsWithKnownSeq() = runBlocking {
         val socket = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":99}""") }
         server.enqueue(MockResponse.Builder().webSocketUpgrade(socket).build())

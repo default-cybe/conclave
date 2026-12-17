@@ -18,4 +18,7 @@ object Unread {
         val seen = s.stamp("seenAt") ?: return true
         return done > seen
     }
+
+    /** Mark [s] seen on the hub: only while it is unread and on screen, never from a chat kept in the background. */
+    fun marksSeen(s: Session, onScreen: Boolean): Boolean = onScreen && isUnread(s)
 }
