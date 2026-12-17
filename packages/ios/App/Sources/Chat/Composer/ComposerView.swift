@@ -46,13 +46,20 @@ struct ComposerView: View {
             if let session, !guest { LimitHeadsUpLine(watch: plans, session: session, children: children, defaultModel: defaultModel) { chat.openModel += 1 } }
             BtwCards(chat: chat)
             QueueRows(chat: chat)
+            FailedRows(chat: chat, busy: busy)
             if let lost = chat.lostFile {
                 HStack {
                     Text(lost).font(.sans(12.5)).foregroundStyle(Tone.warn)
-                    Button("Send without it") { Task { await chat.send(busy: busy, dropLost: true) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
+                    Button("Send without it") { submit(busy: busy, dropLost: true) }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
                 }
             } else if let e = chat.sendError {
-                Text(e).font(.sans(12.5)).foregroundStyle(Tone.fault)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(e).font(.sans(12.5)).foregroundStyle(Tone.fault)
+                    // Edit or Retry stopped on a file it could not read back: the words alone, only on this tap
+                    if let t = chat.textOnly, t.why == e {
+                        Button("Edit text only") { Task { await chat.editTextOnly(t, busy: busy) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
+                    }
+                }
             } else if let n = chat.notice {
                 HStack(alignment: .firstTextBaseline) {
                     Text(n).font(.sans(13)).foregroundStyle(Tone.fg2).textSelection(.enabled).lineLimit(8)
@@ -84,8 +91,8 @@ struct ComposerView: View {
                 ComposerField(
                     text: $chat.draft,
                     placeholder: talk ? "Message everyone, no AI reply" : busy ? "Reply, it will be sent when this one finishes" : "Reply",
-                    onSend: { Task { await chat.send(busy: busy) } },
-                    onSteer: steers ? { _ = Task { await chat.send(busy: true, steer: true) } } : nil,
+                    onSend: { submit(busy: busy) },
+                    onSteer: steers ? { submit(busy: true, steer: true) } : nil,
                     onPasteImages: { add($0.compactMap { $0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "pasted.jpg") } }) },
                     recallTakes: { [chat] up, edge in chat.recallTakes(up: up, edge: edge) },
                     onRecall: { [chat] up, edge in chat.recallMove(up: up, edge: edge) },
@@ -214,7 +221,7 @@ struct ComposerView: View {
             }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r { add(urls.compactMap(Attachments.file(at:))) }
+            if case .success(let urls) = r { addFiles(urls) }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { add([$0.jpegData(compressionQuality: 1).flatMap { Attachments.image($0, name: "photo.jpg") }].compactMap { $0 }) }
@@ -236,7 +243,7 @@ struct ComposerView: View {
         case .sheet: chat.draft = ""; runApp(it.name, "", busy: busy)
         case .run:
             chat.draft = "/" + it.name
-            Task { await chat.send(busy: busy) }
+            submit(busy: busy)
         }
     }
 
@@ -336,7 +343,7 @@ struct ComposerView: View {
 
     @ViewBuilder private func steer(_ k: Ctx) -> some View {
         if k.steers {
-            Button("Steer") { voice.stop(); Task { await chat.send(busy: true, steer: true) } }
+            Button("Steer") { submit(busy: true, steer: true) }
                 .buttonStyle(CVButton(look: .quiet, height: k.phone ? 36 : 30, size: k.phone ? 15 : 13))
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityHint("Add this to the running turn now")
@@ -346,9 +353,15 @@ struct ComposerView: View {
 
     private func sendStop(_ k: Ctx) -> some View {
         SendStop(stops: k.stops, ready: chat.canSend, phone: k.phone, shortcut: !k.steers) {
-            voice.stop()
-            Task { if k.stops { await chat.stop() } else { await chat.send(busy: k.busy) } }
+            if k.stops { voice.stop(); Task { await chat.stop() } } else { submit(busy: k.busy) }
         }
+    }
+
+    /// Every send (button, Return, Cmd+Return, Steer, a picked command) goes here: dictation stops
+    /// first, so a late word never writes into the next message.
+    private func submit(busy: Bool, steer: Bool = false, dropLost: Bool = false) {
+        voice.stop()
+        Task { await chat.send(busy: busy, steer: steer, dropLost: dropLost) }
     }
 
     private func justTalk(_ phone: Bool) -> some View {
@@ -389,6 +402,17 @@ struct ComposerView: View {
                 .contentShape(Circle())
         }
         .accessibilityLabel("Add photos or files")
+    }
+
+    /// Files from the Files picker, one at a time: a document's size on disk is checked before it is read,
+    /// so a file over the cap is never loaded. Pictures are read, then made small (Attachments.image).
+    private func addFiles(_ urls: [URL]) {
+        for url in urls {
+            let image = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+            if !image, let why = Attach.refusal(chat.files, adding: Attachments.size(at: url)) { chat.sendError = why; return }
+            guard let a = Attachments.file(at: url) else { chat.sendError = "Could not read \(url.lastPathComponent)."; continue }
+            add([a])
+        }
     }
 
     /// Files join while the message stays under what the hub reads in one request.
@@ -552,6 +576,33 @@ private struct BtwCards: View {
                 .accessibilityLabel("Dismiss")
             }
             .accessibilityIdentifier("btw-card")
+        }
+    }
+}
+
+/// Sends the hub refused while the box held new words: each keeps its own words and files until
+/// Retry sends it again, Edit puts it in the box, or the x drops it. Nothing is ever sent again on its own.
+private struct FailedRows: View {
+    let chat: ChatModel
+    let busy: Bool
+
+    var body: some View {
+        ForEach(chat.failed) { f in
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(f.text.isEmpty ? Attach.filesWord(f.files.count) : f.text).font(.sans(13.5)).foregroundStyle(Tone.fg).lineLimit(2)
+                    Text("Not sent: " + f.why).font(.sans(12)).foregroundStyle(Tone.fault).lineLimit(2)
+                }
+                Spacer()
+                Button("Retry") { Task { await chat.retryFailed(f, busy: busy) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
+                Button("Edit") { chat.editFailed(f) }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
+                Button { chat.discardFailed(f) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .medium)) }
+                    .buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))
+                    .accessibilityLabel("Discard message")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .panel(Tone.raise, radius: Radius.r2, border: Tone.rule)
+            .rise()
         }
     }
 }

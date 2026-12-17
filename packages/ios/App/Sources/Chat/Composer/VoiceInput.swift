@@ -15,6 +15,8 @@ final class VoiceInput {
     /// The meeting page's mic: its tap runs off the main actor (Swift 6 traps a main-actor closure there).
     @ObservationIgnored private let audio = ListenAudio()
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
+    /// Bumped on every start and stop: a result from an older run never writes into the box.
+    @ObservationIgnored private var run = 0
     /// Lazy: ComposerView's @State init runs on every redraw of its parent.
     @ObservationIgnored private lazy var recognizer = SFSpeechRecognizer()
 
@@ -27,10 +29,13 @@ final class VoiceInput {
         starting = true
         defer { starting = false }
         error = nil
+        let asked = run
         guard await Speak.allowed() else {
             error = "Turn on Microphone and Speech Recognition for Conclave in the Settings app."
             return
         }
+        // a send or leaving the chat while the permission asks waited: do not start on the old words
+        guard run == asked else { return }
         do { try start(prefix: prefix, onText: onText) } catch {
             stop()
             self.error = (error as? SttError)?.message ?? "The microphone did not start."
@@ -42,6 +47,7 @@ final class VoiceInput {
         task?.cancel()
         task = nil
         listening = false
+        run += 1
     }
 
     private func start(prefix: String, onText: @escaping @MainActor (String) -> Void) throws {
@@ -52,11 +58,13 @@ final class VoiceInput {
         try audio.start()
         audio.route(pcm: nil, rec: req)
         listening = true
+        run += 1
+        let mine = run
         let lead = prefix.isEmpty || prefix.hasSuffix(" ") || prefix.hasSuffix("\n") ? prefix : prefix + " "
         task = Speak.recognize(recognizer, req) { [weak self] text, done in
             Task { @MainActor in
                 // a late result after Stop or a mode switch must not write into the box
-                guard let self, self.listening else { return }
+                guard let self, self.listening, self.run == mine else { return }
                 if let text { onText(lead + text) }
                 if done { self.stop() }
             }
