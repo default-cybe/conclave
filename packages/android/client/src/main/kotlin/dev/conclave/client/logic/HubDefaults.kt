@@ -1,6 +1,7 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.MemberMemory
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -85,6 +86,25 @@ object HubDefaults {
         for (k in keys) e = (e as? JsonObject)?.get(k)
         return (e as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.ifBlank { null }
     }
+
+    /** cache.ttl (web defaults.tsx Prompt cache): Claude only. */
+    val CACHE_TTLS = listOf("auto" to "Auto", "5m" to "5 min", "1h" to "1 hour")
+    const val CACHE_HELP = "Claude models only. A 5 minute write costs 1.25x and a 1 hour write 2x; a read costs a tenth. Auto: 1 hour while you chat, 5 minutes for subagents, routines and loops."
+
+    fun cacheTtl(cfg: JsonObject?): String = text(cfg, "cache", "ttl")?.takeIf { v -> CACHE_TTLS.any { it.first == v } } ?: "auto"
+
+    /** {"cache":{"ttl":ttl}}, as the web saves it. */
+    fun cachePatch(ttl: String): JsonObject = JsonObject(mapOf("cache" to JsonObject(mapOf("ttl" to JsonPrimitive(ttl)))))
+
+    /** models.hidden: refs or globs no picker shows and nothing runs on. */
+    fun hidden(cfg: JsonObject?): List<String> =
+        ((cfg?.get("models") as? JsonObject)?.get("hidden") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+
+    /** One model ref or glob per line, blanks and repeats dropped (web hiddenList). */
+    fun hiddenList(text: String): List<String> = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    /** {"models":{"hidden":[...]}}, as the web saves it. */
+    fun hiddenPatch(text: String): JsonObject = JsonObject(mapOf("models" to JsonObject(mapOf("hidden" to JsonArray(hiddenList(text).map { JsonPrimitive(it) })))))
 
     /** The default device as the row shows it: "local" (or none) is the hub. */
     fun deviceName(id: String?, devices: List<Pair<String, String>>): String =

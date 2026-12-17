@@ -79,6 +79,32 @@ class ReflectTest {
     }
 
     @Test
+    fun theTimeAndTheModelSaveOnTheirOwn() = runBlocking {
+        server.enqueue(MockResponse(body = reflectJson))
+        server.enqueue(MockResponse(body = reflectJson))
+        server.enqueue(MockResponse(body = reflectJson))
+        client().setReflect(ReflectPatch(time = "03:15"))
+        client().setReflect(ReflectPatch(model = ""))
+        client().setReflect(ReflectPatch(model = "fast"))
+        val time = server.takeRequest()
+        assertEquals("PUT", time.method)
+        assertEquals("/api/assistant/reflect", time.url.encodedPath)
+        assertEquals("""{"time":"03:15"}""", time.body?.utf8())
+        // "" is the default model: it must go, not be dropped like null
+        assertEquals("""{"model":""}""", server.takeRequest().body?.utf8())
+        assertEquals("""{"model":"fast"}""", server.takeRequest().body?.utf8())
+
+        assertTrue(ReflectWords.validTime("02:40"))
+        assertTrue(ReflectWords.validTime("23:59"))
+        assertFalse(ReflectWords.validTime("24:00"))
+        assertFalse(ReflectWords.validTime("2:40"))
+        assertEquals("default", ReflectWords.modelChoice(null))
+        assertEquals("default", ReflectWords.modelChoice(""))
+        assertEquals("fast", ReflectWords.modelChoice("fast"))
+        assertEquals("other", ReflectWords.modelChoice("anthropic/claude-haiku-5"))
+    }
+
+    @Test
     fun theLastRunInWords() {
         val now = ZonedDateTime.of(2026, 10, 23, 9, 0, 0, 0, utc).toInstant().toEpochMilli()
         val at = ZonedDateTime.of(2026, 10, 23, 2, 40, 0, 0, utc).toInstant().toEpochMilli()

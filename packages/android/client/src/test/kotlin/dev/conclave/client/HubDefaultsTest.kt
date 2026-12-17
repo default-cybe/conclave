@@ -49,6 +49,30 @@ class HubDefaultsTest {
     }
 
     @Test
+    fun cacheAndHiddenModelsPatchAsTheWebDoes() = runBlocking {
+        val cfg = Json.parseToJsonElement("""{"cache":{"ttl":"1h"},"models":{"hidden":["cliproxy/glm-*"]}}""").jsonObject
+        assertEquals("1h", HubDefaults.cacheTtl(cfg))
+        assertEquals("auto", HubDefaults.cacheTtl(JsonObject(emptyMap())))
+        assertEquals("auto", HubDefaults.cacheTtl(Json.parseToJsonElement("""{"cache":{"ttl":"2h"}}""").jsonObject))
+        assertEquals(listOf("cliproxy/glm-*"), HubDefaults.hidden(cfg))
+        assertEquals(listOf("a/b", "c/*"), HubDefaults.hiddenList(" a/b\n\nc/*\na/b \n"))
+
+        val server = MockWebServer()
+        server.start()
+        server.enqueue(MockResponse(body = "{}"))
+        server.enqueue(MockResponse(body = "{}"))
+        val client = ConclaveClient(server.url("/").toString(), "tok")
+        client.updateConfig(HubDefaults.cachePatch("5m"))
+        client.updateConfig(HubDefaults.hiddenPatch("cliproxy/glm-*\n\nopenai/gpt-4o\n"))
+        val cache = server.takeRequest()
+        assertEquals("PATCH", cache.method)
+        assertEquals("/api/config", cache.url.encodedPath)
+        assertEquals("""{"cache":{"ttl":"5m"}}""", cache.body?.utf8())
+        assertEquals("""{"models":{"hidden":["cliproxy/glm-*","openai/gpt-4o"]}}""", server.takeRequest().body?.utf8())
+        server.close()
+    }
+
+    @Test
     fun aMemberSavesOnlyTheirOwnDefaults() = runBlocking {
         val server = MockWebServer()
         server.start()

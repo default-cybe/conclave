@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- On Android the owner can now set the Claude prompt cache lifetime and hidden models in Settings, Defaults, and the nightly reflection's time and model in Settings, Reflect, without the web app. Usage shows each row's cache read share and links to the cache setting, and a workflow run with calls waiting for a limit links to the workflow limits.
 
 ## [0.4.147] - 2026-12-17
 
