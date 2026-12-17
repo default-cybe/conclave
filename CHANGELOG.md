@@ -9,6 +9,9 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Changed
+
+- WebFetch asked the same question about the same page again within 15 minutes, or at the same time, now reuses the first answer instead of paying the small model again. Answers are never shared between accounts, and failed answers are not kept.
 ### Fixed
 
 - A routine with a time or cost limit that runs in your Assistant thread no longer stops the reply you are waiting on; its limit counts from its own turn and stops only that turn. A message sent to a working subagent now waits for it instead of running alongside it, a session paused at a usage limit continues its cut turn before anything sent meanwhile, and a message that could not be saved to the queue now fails to send instead of looking queued. A routine that reuses its session gets the same per-turn limits, and a send that fails this way keeps its uploaded file so you can send it again.
