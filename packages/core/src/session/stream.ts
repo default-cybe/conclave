@@ -13,6 +13,7 @@ import { AccessError } from '../people/access';
 import { catalogCost } from '../usage/value';
 import { checkFallback, recordAutoSwitch, reserveFallback } from './limit-tree';
 import { hardwareKeyWords, retiredAlias, servedNotice, type CyberProgram } from '../providers/access-programs';
+import { fitThinking } from '../providers/effort';
 import { splitAccount } from '../providers/split';
 import { vendorName, vendorOfModel } from '../accounts/vendors';
 import { adaptiveOn, routesOf } from '../limits/attached';
@@ -371,6 +372,8 @@ async function streamCall(
     }
     log.info(`${from}/${resolved.model}: ${why} falling back to ${next}`);
     resolved = destination;
+    // the effort was set for the route that refused: fit it to this one
+    req = { ...req, thinking: fitThinking(req.thinking, destination.info) };
     planAccount = undefined;
     provider = p;
     stickFailover(resetAt);

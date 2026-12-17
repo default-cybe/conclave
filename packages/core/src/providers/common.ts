@@ -71,6 +71,8 @@ export abstract class BaseProvider implements Provider {
       if (!items.length) return this.staticModels();
       return items.map((x) => (typeof x === 'string' ? this.model(x) : x));
     } catch (err) {
+      // a refused key goes up, so a key pool tries its next key and the registry shows the error
+      if (err instanceof ProviderError && err.status !== undefined && (err.kind === 'auth' || err.kind === 'quota' || err.kind === 'rate_limit')) throw err;
       const fallback = this.staticModels();
       if (fallback.length) return fallback;
       throw err;
