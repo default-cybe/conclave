@@ -48,6 +48,9 @@ import { FanOutNotice } from '@/features/chat/FanOutCard';
 import { noticeResult } from '@/features/chat/agentResult';
 import { useModelThinks } from './ChatComposer';
 import { branchChat, forgetNote, patchChat, retryFrom } from './actions';
+import { useNext } from '@/lib/next';
+import { SlotActions, useSlot } from '@/lib/next/theme';
+import { replyActions } from './messageSlots';
 import { openContinue, setAsking, useChatUi } from './state';
 import { findNote, host, lastSeq, parseNotes, replyLast, replyResults, replySources, replyText, str, trailingEmptyThought, type Phase, type ReplyUnit } from './units';
 
@@ -663,6 +666,11 @@ function ReplyFoot({
   const showSpeed = useUi((s) => s.showSpeed);
   const speed = mobile && showSpeed && !live ? turnSpeed(reply.messages) : undefined;
   const speedWords = speed && rateWords(speed.rate) ? `${rateWords(speed.rate)} (${speed.detail})` : '';
+  // the Next look on a desktop: the row and its menu follow the pack's message.actions and message.more
+  const slotCtx = { surface: 'message' as const, phone: mobile };
+  const packBar = useSlot('message.actions', slotCtx);
+  const packMore = useSlot('message.more', slotCtx);
+  const nextRow = useNext() && !mobile ? replyActions(packBar, packMore, { copyOnly, suggestsSession }) : undefined;
 
   const retry = async (withModel?: string) => {
     if (!user) return;
@@ -700,8 +708,67 @@ function ReplyFoot({
   ];
 
   // desktop shows Retry, Branch and Ask another model in the row, a phone Copy and Retry; the menu keeps the rest
-  const menuItems = items.filter((it) => (mobile ? it.label !== 'Retry' : it.label !== 'Branch' && it.label !== 'Ask another model' && it.label !== 'Retry'));
+  const menuItems = nextRow ? nextMenu(nextRow.menu) : items.filter((it) => (mobile ? it.label !== 'Retry' : it.label !== 'Branch' && it.label !== 'Ask another model' && it.label !== 'Retry'));
   while (menuItems[0]?.separator) menuItems.shift();
+
+  function nextMenu(ids: string[]) {
+    const by: Record<string, { label: string; onSelect: () => void } | false | undefined> = {
+      'msg.copy': !!text.trim() && { label: 'Copy', onSelect: () => copy(text) },
+      'msg.retry': !!user && { label: 'Retry', onSelect: () => askRetry() },
+      'msg.retry.with': !!user && { label: 'Retry with…', onSelect: () => setTimeout(() => setPick('retry'), 0) },
+      'msg.branch': { label: 'Branch', onSelect: () => branchChat(session, lastSeq(reply), navigate) },
+      'msg.ask': { label: 'Ask another model', onSelect: () => setTimeout(() => setPick('ask'), 0) },
+      'msg.continue': { label: 'Continue as a session…', onSelect: () => openContinue(session.id) },
+      'msg.send.friend': canSend(session) && { label: 'Send to friend…', onSelect: () => setTimeout(() => setSending(true), 0) },
+    };
+    return ids.map((id) => by[id]).filter((x): x is { label: string; onSelect: () => void } => !!x) as typeof items;
+  }
+
+  const nextActs = (ids: string[]) =>
+    ids.map((id) => {
+      switch (id) {
+        case 'msg.copy':
+          return text.trim() ? (
+            <Act key={id} onClick={() => copy(text)} label={copied ? 'Copied' : 'Copy'}>
+              <Swap on={copied} off="Copy">
+                Copied
+              </Swap>
+            </Act>
+          ) : null;
+        case 'msg.retry':
+          return user ? (
+            <Fragment key={id}>
+              <Act onClick={() => askRetry()}>Retry</Act>
+              {extra}
+            </Fragment>
+          ) : (
+            <Fragment key={id}>{extra}</Fragment>
+          );
+        case 'msg.retry.with':
+          return user ? <Act key={id} onClick={() => setPick('retry')}>Retry with…</Act> : null;
+        case 'msg.branch':
+          return <Act key={id} onClick={() => branchChat(session, lastSeq(reply), navigate)}>Branch</Act>;
+        case 'msg.ask':
+          return (
+            <Act key={id} btnRef={askRef} active={pick === 'ask'} onClick={() => setPick('ask')}>
+              Ask another model
+            </Act>
+          );
+        case 'msg.continue':
+          return <Act key={id} onClick={() => openContinue(session.id)}>Continue as a session</Act>;
+        case 'msg.send.friend':
+          return canSend(session) ? <Act key={id} onClick={() => setSending(true)}>Send to friend</Act> : null;
+        case 'msg.more':
+          return copyOnly ? null : (
+            <IconButton key={id} ref={moreRef} label="More actions" size="sm" aria-haspopup="menu" aria-expanded={menuOpen} active={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+              <MoreHorizontal />
+            </IconButton>
+          );
+        default:
+          // an action a pack moved here from elsewhere (search, a page...)
+          return <SlotActions key={id} slot="message.actions" ctx={slotCtx} as="bar" ids={[id]} itemClass="h-[26px] rounded-[var(--r-1)] px-1.5 text-fg-3 hov:bg-hover hov:text-fg" />;
+      }
+    });
 
   return (
     // the Knot is the first child in every state, so it is one element from send to done, failed or a limit
@@ -718,6 +785,8 @@ function ReplyFoot({
       {!live && !held && last && !mobile && (
         <>
           <span className={cn('flex min-w-0 items-center', !mark && '-ml-1.5', !isLast && REVEAL, (pick || menuOpen) && 'opacity-100')}>
+            {nextRow && nextActs(nextRow.bar)}
+            {!nextRow && <>
             {/* a reply stopped before it wrote anything has nothing to copy */}
             {text.trim() && (
               <Act onClick={() => copy(text)} label={copied ? 'Copied' : 'Copy'}>
@@ -740,6 +809,7 @@ function ReplyFoot({
             {!copyOnly && <IconButton ref={moreRef} label="More actions" size={mobile ? 'lg' : 'sm'} aria-haspopup="menu" aria-expanded={menuOpen} active={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
               <MoreHorizontal />
             </IconButton>}
+            </>}
           </span>
           {/* a narrow column (a preview open beside it) keeps the actions and drops the model and time */}
           <span className={cn('ml-auto flex shrink-0 items-center gap-2 pl-3 text-[12px] text-fg-3 @max-[640px]:hidden phone:text-[13px]', !isLast && REVEAL, mobile && 'hidden')}>

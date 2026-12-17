@@ -67,6 +67,8 @@ import { WatchCards } from '../watches/WatchCards';
 import { isContextOnly, isToolResultOnly, msgText, resultText } from './util';
 import { canSend, SendToFriendDialog } from '../friends/SendToFriend';
 import { ReplyIcons } from '../conversation/ReplyIcons';
+import { useNext } from '@/lib/next';
+import { ProgressRow } from '@/features/next/chat/ProgressRow';
 
 export function PhoneTranscript({ session }: { session: Session }) {
   const messages = useHub((s) => s.messages[session.id]);
@@ -452,6 +454,7 @@ function OneCall({ item, sessionId, pictures }: { item: ToolItem; sessionId: str
 /** One call: the verb, the file name or the command, and what came of it ("+2 −0", "failed"). A tap opens what it did. `pictures`: the row under it; none in a group. */
 function CallRow({ item, sessionId, pictures = [] }: { item: ToolItem; sessionId: string; pictures?: MediaItem[] }) {
   const [open, setOpen] = useState(false);
+  const next = useNext();
   const { tool } = item;
   const { res, status } = useToolState(item);
   const files = useMemo(() => (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool.name) ? editFiles(tool, res) : []), [tool, res]);
@@ -482,7 +485,13 @@ function CallRow({ item, sessionId, pictures = [] }: { item: ToolItem; sessionId
     </>
   );
   const cls = 'flex min-h-11 w-full items-center gap-3 text-left tx-15';
-  const pics = <ToolImages items={pictures} className="mb-2" />;
+  // the Next look: a download, copy or install shows its progress under the row (#571)
+  const pics = (
+    <>
+      {next && tool.name === 'Bash' && <ProgressRow output={output} status={status} since={item.run?.startedAt} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
+      <ToolImages items={pictures} className="mb-2" />
+    </>
+  );
   if (!opens)
     return (
       <>

@@ -212,6 +212,8 @@ function emit(e: EngineEvent) {
   const env = { ...e, seq: ++seq, ts: Date.now() } as EngineEventEnvelope;
   for (const s of sockets) s.deliver(env);
 }
+// screenshots drive live states the scenarios do not reach (a running download, r8 ledger-web shots)
+(globalThis as { __MOCK_EMIT__?: typeof emit }).__MOCK_EMIT__ = emit;
 
 /** Messages sent while a session works (mock/queue.ts). */
 const waiting = createMockQueue(emit, uid);

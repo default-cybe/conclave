@@ -11,7 +11,8 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { ChevronRight } from 'lucide-react';
-import { useHub } from '@/store/store';
+import { attempt, useHub } from '@/store/store';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/text';
 import { durationShort } from '@/lib/format';
 import { AgentGlyph, Elapsed } from '@/components/motion';
@@ -72,8 +73,40 @@ export function NextFanOut({ lines, time, running }: { lines: FanLine[]; time: R
               </li>
             )}
           </ol>
+          <RunActions lines={sorted} running={running} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Pause and Open for the whole fan-out (ledger A4): Pause stops each running subagent after its current tool call (POST /api/sessions/:id/pause); Open goes to the one that needs a look first. */
+function RunActions({ lines, running }: { lines: Array<FanLine & { waiting: boolean }>; running: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const live = running ? lines.filter((l) => l.state === 'running' && l.sub.childId) : [];
+  const first = lines.find((l) => l.sub.childId);
+  if (!live.length && !first) return null;
+  return (
+    <div className="nx-run-more gap-3">
+      {live.length > 0 && (
+        <button
+          type="button"
+          className="link"
+          disabled={busy}
+          title="Each running subagent stops after its current tool call"
+          onClick={() => {
+            setBusy(true);
+            void attempt(() => Promise.all(live.map((l) => api().pauseSession(l.sub.childId!))), live.length === 1 ? 'Pausing the subagent.' : `Pausing ${live.length} subagents.`).finally(() => setBusy(false));
+          }}
+        >
+          {live.length === 1 ? 'Pause' : `Pause ${live.length}`}
+        </button>
+      )}
+      {first && (
+        <Link href={`/s/${first.sub.childId}`} className="link" title={`Open ${first.news?.label ?? first.sub.description}`}>
+          Open
+        </Link>
+      )}
     </div>
   );
 }
