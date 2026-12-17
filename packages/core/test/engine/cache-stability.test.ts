@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, type Block } from './harness';
+import { liveRequest, warmUp } from '../../src/meeting/answer';
+import { streamCompletion } from '../../src/session/stream';
 
 /**
  * HARNESS-REVIEW item 12, end to end: the system prompt is built once per
@@ -74,6 +76,19 @@ describe('cache-stable requests', () => {
       await t.run(s.id, 'second');
       expect(t.requests).toHaveLength(2);
       for (const r of t.requests) expect(r).not.toContain('cache_control');
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
+  test('prompt caching off: a meeting answer carries no cache_control, and the cache-only warm-up is not sent', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'one' }]], overrides: { context: { promptCaching: false } } as never });
+    try {
+      await streamCompletion(t.engine, 'mock/claude-sonnet-5-5', liveRequest('mtg_x', 'PACK', 'question'), { accountId: 'owner', purpose: 'meeting-answer' });
+      expect(t.chores).toHaveLength(1);
+      expect(t.chores[0]).not.toContain('cache_control');
+      await warmUp(t.engine, 'mock/claude-sonnet-5-5', { id: 'mtg_x', sessionId: 'ses_x', accountId: 'owner' } as never, 'PACK');
+      expect(t.chores).toHaveLength(1);
     } finally {
       await t.close();
     }

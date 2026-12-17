@@ -79,6 +79,50 @@ describe('loadProjectInstructions', () => {
     expect(reads.filter((p) => p === join(project, 'AGENTS.md'))).toHaveLength(1);
     expect(reads.filter((p) => p === join(project, '.claude', 'rules', 'style.md'))).toHaveLength(1);
   });
+
+  test('a child folder that repeats its parent keeps its own imports and its place after an override in between', async () => {
+    const home = tempDir();
+    dirs.push(home);
+    const machine = new FakeMachine({ home });
+    const project = join(home, 'project');
+    const mid = join(project, 'mid');
+    const child = join(mid, 'child');
+    write(join(project, 'AGENTS.md'), 'see @policy.md');
+    write(join(project, 'policy.md'), 'root policy');
+    write(join(project, 'CLAUDE.md'), 'use tabs');
+    write(join(mid, 'CLAUDE.md'), 'use spaces');
+    write(join(child, 'AGENTS.md'), 'see @policy.md');
+    write(join(child, 'policy.md'), 'child policy');
+    write(join(child, 'CLAUDE.md'), 'use tabs');
+
+    const files = await loadProjectInstructions(machine, child, { ...DEFAULT_CONFIG, compat: { ...DEFAULT_CONFIG.compat, agentsMd: true, claudeCode: true } });
+    const contents = files.map((f) => f.content);
+    expect(contents).toContain('child policy');
+    // the child's "use tabs" comes after the middle folder's "use spaces", so it wins
+    expect(contents.lastIndexOf('use tabs')).toBeGreaterThan(contents.indexOf('use spaces'));
+  });
+
+  test('a file both imported and found in its folder is read once; a scoped AGENTS.override.md is read once', async () => {
+    const home = tempDir();
+    dirs.push(home);
+    const machine = new FakeMachine({ home });
+    const reads: string[] = [];
+    const readText = machine.readText.bind(machine);
+    machine.readText = (p: string) => (reads.push(p), readText(p));
+    const project = join(home, 'project');
+    write(join(project, 'CONCLAVE.md'), 'see @AGENTS.md');
+    write(join(project, 'AGENTS.md'), 'agents');
+    write(join(project, 'pkg', 'AGENTS.override.md'), 'pkg override');
+    const config = { ...DEFAULT_CONFIG, compat: { ...DEFAULT_CONFIG.compat, agentsMd: true } };
+
+    const files = await loadProjectInstructions(machine, project, config);
+    expect(files.map((f) => f.content)).toEqual(['see @AGENTS.md', 'agents']);
+    expect(reads.filter((p) => p === join(project, 'AGENTS.md'))).toHaveLength(1);
+
+    const scoped = await loadScopedInstructions(machine, project, join(project, 'pkg', 'a.ts'), config);
+    expect(scoped.map((f) => f.content)).toEqual(['pkg override']);
+    expect(reads.filter((p) => p === join(project, 'pkg', 'AGENTS.override.md'))).toHaveLength(1);
+  });
 });
 
 describe('scoped instructions (item 11)', () => {

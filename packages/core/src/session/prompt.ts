@@ -227,8 +227,8 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
   const modeNote = MODE_NOTES[p.mode];
   if (modeNote) blocks.push({ text: modeNote });
   // workflows: the Ultra note when the switch is on, the step note in a workflow agent (one cache miss on a toggle);
-  // the workflow role's own prompt already says what the step note says
-  const ultra = ultraNote(p.session) ?? (p.agent.name === 'workflow' ? undefined : workflowStepNote(p.session));
+  // the built-in workflow role's own prompt already says what the step note says (a user or project override may not)
+  const ultra = ultraNote(p.session) ?? (p.agent.name === 'workflow' && p.agent.source === 'builtin' ? undefined : workflowStepNote(p.session));
   if (ultra) blocks.push({ text: ultra });
   if (p.modelPin) blocks.push({ text: modelPinNote(p.modelPin) });
 

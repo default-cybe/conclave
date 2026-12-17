@@ -379,6 +379,8 @@ async function streamCall(
   }
 
   const maxRetries = engine.config.get().limits.maxRetries;
+  // caching off holds for every caller (meetings, chores), not only the session runner
+  if (!engine.config.get().context.promptCaching) req = { ...req, promptCache: false, cacheKey: undefined, cacheTtl: undefined };
   let fullRef = `${resolved.provider}/${resolved.model}`;
   let attempt = 0;
   /** A per-minute limit on this route: when the first hit came, and the retries since. */

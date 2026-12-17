@@ -313,6 +313,8 @@ describe('specialist agents keep their key lines', () => {
     expect(text(workflow).match(/You are one step of a workflow\./g)).toHaveLength(1);
     expect(text(workflow)).not.toContain('# Mode: workflow');
     expect(text(coder)).toContain('# Mode: workflow');
+    // a user or project agent named workflow replaces the built-in prompt, so it keeps the step note
+    expect(text({ ...workflow, source: 'user', prompt: 'Summarise the input.' })).toContain('# Mode: workflow');
   });
 });
 
