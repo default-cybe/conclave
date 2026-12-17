@@ -53,7 +53,7 @@ final class VoiceInput {
         audio.route(pcm: nil, rec: req)
         listening = true
         let lead = prefix.isEmpty || prefix.hasSuffix(" ") || prefix.hasSuffix("\n") ? prefix : prefix + " "
-        task = Speak.recognize(recognizer, req) { [weak self] text, done in
+        task = Speak.recognize(recognizer, req) { [weak self] text, done, _ in
             Task { @MainActor in
                 // a late result after Stop or a mode switch must not write into the box
                 guard let self, self.listening else { return }
@@ -73,12 +73,13 @@ enum Speak {
         return await AVAudioApplication.requestRecordPermission()
     }
 
-    /// `heard(text, final)`: the best words so far, and true when the turn ended (final or an error).
+    /// `heard(text, final, failed)`: the best words so far, true when the turn ended (final or an error),
+    /// and true when it ended in an error.
     nonisolated static func recognize(
-        _ r: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest, heard: @escaping @Sendable (String?, Bool) -> Void
+        _ r: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest, heard: @escaping @Sendable (String?, Bool, Bool) -> Void
     ) -> SFSpeechRecognitionTask {
         r.recognitionTask(with: req) { result, err in
-            heard(result?.bestTranscription.formattedString, (result?.isFinal ?? false) || err != nil)
+            heard(result?.bestTranscription.formattedString, (result?.isFinal ?? false) || err != nil, err != nil)
         }
     }
 }
