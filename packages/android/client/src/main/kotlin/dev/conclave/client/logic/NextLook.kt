@@ -16,7 +16,7 @@ object NextLook {
     /** The palettes, in the web's order (core NEXT_PALETTES); Classic is look "classic", not a palette. The owner's two favourites come first. */
     val PALETTES = listOf(
         "magenta" to "Purple Magenta", "black" to "Classic Black", "dusk" to "Dusk",
-        "orbit" to "Orbit", "bindery" to "Bindery", "cyanotype" to "Cyanotype", "persimmon" to "Persimmon", "lichen" to "Lichen",
+        "orbit" to "Orbit", "bindery" to "Paper", "cyanotype" to "Sea", "persimmon" to "Ember", "lichen" to "Lichen",
     )
 
     const val LOOK_HELP = "The new side panel, chat folders, palettes and the model chip. Off is Classic."
@@ -78,6 +78,13 @@ object NextLook {
             0 -> "${u.name} limit reached$resets"
             else -> "${u.name} ${u.left}% left$resets"
         }
+    }
+
+    /** The phone's short form for the row under the box: "18% left", "Limit reached" or "Usage unknown". */
+    fun usageShort(u: Usage): String = when (u.left) {
+        null -> "Usage unknown"
+        0 -> "Limit reached"
+        else -> "${u.left}% left"
     }
 
     // ---- chat folders (web features/next/side/folders.ts) ----------------

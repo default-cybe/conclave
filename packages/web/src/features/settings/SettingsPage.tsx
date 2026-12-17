@@ -62,6 +62,7 @@ import { LogsSection } from './logs';
 import { WorkflowsSection } from './workflows';
 import { FriendsSection } from '@/features/friends/FriendsSection';
 import { FriendPage } from '@/features/friends/FriendPage';
+import { ThemeEditor } from '@/features/next/settings/ThemeEditor';
 import { ImportExportTab } from '@/features/memory/ImportExport';
 
 interface SectionDef {
@@ -313,6 +314,8 @@ function useSections(): SectionDef[] {
 /** Sections with pages under them (/settings/<section>/<item>). */
 const ITEM_PAGES: Record<string, ComponentType<{ id: string }>> = {
   friends: FriendPage,
+  // /settings/appearance/<pack id>: the theme editor, owner and Next only (r8 DESIGN.md §4.10)
+  appearance: ThemeEditor,
 };
 
 /** /settings/defaults#memory scrolls to that group once it renders. Only the section's own box scrolls. */

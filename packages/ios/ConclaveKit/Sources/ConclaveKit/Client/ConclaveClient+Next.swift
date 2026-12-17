@@ -29,6 +29,12 @@ extension ConclaveClient {
         try await send("PUT", ["api", "chat-folders", "items", sessionId], JSONValue.object(["folderId": folderId.map(JSONValue.string) ?? .null]))
     }
 
+    /// GET /api/next/themes/:id (r8 DESIGN 4.4): the pack's `native` block with its rev; nil when it is invalid.
+    public func nextTheme(_ id: String) async throws -> NativePack? {
+        let b: ThemePack.ThemeBody = try await get(["api", "next", "themes", id])
+        return b.pack
+    }
+
     /// GET /api/assistant/home: the one Assistant conversation, made on first use.
     public func assistantHome() async throws -> Session { try await get(["api", "assistant", "home"]) }
 }

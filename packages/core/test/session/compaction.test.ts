@@ -4,10 +4,12 @@ import {
   anchorSection,
   auditSummary,
   deterministicSections,
+  estimateRequestTokens,
   filesTouched,
   FILES_TOUCHED_MAX,
   meteredTokens,
   recentToKeep,
+  regionTokens,
   SUMMARY_INPUT_CHARS,
   summarizerInput,
   VERBATIM_MESSAGE_CHARS,
@@ -169,6 +171,11 @@ describe('token meter', () => {
     expect(meteredTokens(meter, { ...meter, toolsHash: 'z' }, [])).toBeUndefined();
     expect(meteredTokens({ ...meter, baseTokens: 0 }, meter, [])).toBeUndefined();
     expect(meteredTokens(undefined, meter, [])).toBeUndefined();
+  });
+  test('a tool result with blocks counts their text and its images, not a flat 2,000 chars', () => {
+    const nested: ContentBlock = { type: 'tool_result', toolUseId: 'x', content: [{ type: 'text', text: 'r'.repeat(29_000) }, { type: 'image', mediaType: 'image/png', data: 'AAAA' }] };
+    expect(regionTokens([msg('user', [nested])])).toBeGreaterThan(7_000);
+    expect(estimateRequestTokens([], [{ role: 'user', content: [nested] }], [])).toBeGreaterThan(7_000);
   });
 });
 

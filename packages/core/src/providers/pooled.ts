@@ -55,9 +55,13 @@ export function editProviderKeys(slots: SecretSlots, meta: KeyMetaStore, id: str
   if (u.label !== undefined && typeof u.label !== 'string') throw new KeyListError('label must be text.');
   if (!('key' in u)) return editKeys(PROVIDER_KEYS, slots, meta, id, { relabel: u.index, label: u.label });
   if (u.key !== null && typeof u.key !== 'string') throw new KeyListError('key must be text, or null to remove it.');
-  const key = u.key?.trim();
-  if (key && !/^\S{8,1024}$/.test(key)) throw new KeyListError('That does not look like an API key: it is one word of at least 8 characters, with no spaces.');
-  if (!key) return editKeys(PROVIDER_KEYS, slots, meta, id, { remove: u.index ?? 'all' });
+  // only an explicit null removes; a blank key is a mistake, never "remove every key"
+  if (u.key === null) {
+    if (u.add) throw new KeyListError('add needs a key.');
+    return editKeys(PROVIDER_KEYS, slots, meta, id, { remove: u.index ?? 'all' });
+  }
+  const key = u.key.trim();
+  if (!/^\S{8,1024}$/.test(key)) throw new KeyListError('That does not look like an API key: it is one word of at least 8 characters, with no spaces.');
   if (u.add || u.index === undefined) return editKeys(PROVIDER_KEYS, slots, meta, id, { add: key, label: u.label });
   editKeys(PROVIDER_KEYS, slots, meta, id, { replace: u.index, key, label: u.label });
 }
@@ -73,6 +77,9 @@ export function keyMarkFor(err: unknown, now = Date.now()): KeyMark | undefined 
   if (err.kind === 'rate_limit' && err.status === 429) return { status: 'cooloff', until: Math.min(until(now + COOLOFF_MS), now + MAX_COOLOFF_MS), at: now };
   return undefined;
 }
+
+/** Inputs per pooled embedding call: Gemini's batch (gemini.ts), within OpenAI's 256. */
+const EMBED_BATCH = 100;
 
 /** Events that show the user something: after one, a request is never sent again on another key. */
 const VISIBLE = new Set<StreamEvent['type']>(['text_delta', 'thinking_delta', 'tool_use_start', 'tool_use_delta', 'done']);
@@ -95,9 +102,9 @@ export class PooledProvider implements Provider {
     this.id = first.id;
     this.type = first.type;
     const p = first as Provider;
-    if (p.embed) this.embed = (texts, model) => this.first().embed!(texts, model);
-    if (p.generateImage) this.generateImage = (req) => this.first().generateImage!(req);
-    if (p.countTokens) this.countTokens = (req) => this.first().countTokens!(req);
+    if (p.embed) this.embed = (texts, model) => this.embedBatches(texts, model);
+    if (p.generateImage) this.generateImage = (req) => this.call((k) => k.generateImage!(req), req.signal);
+    if (p.countTokens) this.countTokens = (req) => this.call((k) => k.countTokens!(req), req.signal);
     if (p.readsPdf) this.readsPdf = (model) => this.first().readsPdf!(model);
   }
 
@@ -123,8 +130,41 @@ export class PooledProvider implements Provider {
     return this.at(this.order()[0]!);
   }
 
+  /**
+   * A one-shot call over the keys in order, as stream: only a refusal that
+   * blames the key (keyMarkFor: 401, 402, 429 before any work) moves on to
+   * the next. A timeout or network error has no status, so it never rotates.
+   */
+  private async call<T>(run: (p: Provider) => Promise<T>, signal?: AbortSignal, clears = true): Promise<T> {
+    const keys = this.order();
+    for (let i = 0; ; i++) {
+      const key = keys[i]!;
+      try {
+        const out = await run(this.at(key));
+        if (clears) this.mark(key, undefined);
+        return out;
+      } catch (err) {
+        const m = signal?.aborted ? undefined : keyMarkFor(err);
+        if (!m) throw err;
+        this.mark(key, m);
+        if (i === keys.length - 1) throw err;
+      }
+    }
+  }
+
+  /** Batches of EMBED_BATCH, each over the keys: a refusal on a later batch never sends the earlier ones again. */
+  private async embedBatches(texts: string[], model?: string): Promise<number[][]> {
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += EMBED_BATCH) {
+      const batch = texts.slice(i, i + EMBED_BATCH);
+      out.push(...(await this.call((k) => k.embed!(batch, model))));
+    }
+    return out;
+  }
+
+  /** A listing answers even on a key that is out of credit or rate limited, so it never clears a mark. */
   listModels() {
-    return this.first().listModels();
+    return this.call((p) => p.listModels(), undefined, false);
   }
 
   model(id: string) {

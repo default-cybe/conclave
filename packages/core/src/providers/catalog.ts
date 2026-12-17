@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Usage } from '../types';
 import type { ModelOverride, ProviderType } from '../config/schema';
@@ -259,11 +259,18 @@ const LITELLM_PREFIXES: Record<ModelFamily, string[]> = {
 let overlay = new Map<string, LiteEntry>();
 
 function perMillion(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1e6 * 1e6) / 1e6 : undefined;
+  const m = typeof v === 'number' && v >= 0 ? Math.round(v * 1e6 * 1e6) / 1e6 : NaN;
+  return Number.isFinite(m) ? m : undefined;
 }
 
-/** Load LiteLLM's price table into the overlay. Returns the number of chat models loaded. */
+/**
+ * Load LiteLLM's price table into the overlay. Returns the number of chat
+ * models loaded. A table with no priced model ({ error: ... }, a rate-limit
+ * page) or under half the size of the last one throws and leaves the overlay
+ * as it was.
+ */
 export function applyLiteLLMData(data: Record<string, unknown>): number {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('price table is not an object');
   const next = new Map<string, LiteEntry>();
   for (const [key, raw] of Object.entries(data)) {
     if (key === 'sample_spec' || !raw || typeof raw !== 'object') continue;
@@ -282,6 +289,9 @@ export function applyLiteLLMData(data: Record<string, unknown>): number {
       tools: typeof v.supports_function_calling === 'boolean' ? v.supports_function_calling : undefined,
     });
   }
+  if (![...next.values()].some((e) => e.inputPrice !== undefined || e.outputPrice !== undefined)) throw new Error('price table has no priced chat models');
+  // a cut-off or partial download: LiteLLM's table only grows, so less than half the last good one is not a table
+  if (next.size < overlay.size / 2) throw new Error(`price table has ${next.size} chat models, the last one had ${overlay.size}`);
   overlay = next;
   return next.size;
 }
@@ -332,7 +342,10 @@ export async function refreshPricingFromLiteLLM(
     // the home may be gone by the time the download ends (a closed engine, a deleted test home): do not make it again
     if (existsSync(dirname(cacheDir))) {
       mkdirSync(cacheDir, { recursive: true });
-      writeFileSync(file, text);
+      // tmp + rename: a crash mid-write never leaves a torn table for the next start
+      const tmp = `${file}.${process.pid}.tmp`;
+      writeFileSync(tmp, text);
+      renameSync(tmp, file);
     }
     return { models, source: 'network' };
   } catch (err) {

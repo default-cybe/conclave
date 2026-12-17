@@ -5,6 +5,7 @@
  * Use it as <img src={sceneUrl(...)} alt="">, cover, centred at the bottom.
  */
 import type { NextPalette } from '@conclave/core/client/people';
+import { shownPack, useThemeStore } from '@/lib/next/theme/store';
 
 export type SceneKind = 'home' | 'wide' | 'tablet' | 'phone' | 'agents' | 'agents-phone' | 'swatch' | 'focus' | 'lane';
 export type SceneLook = 'dusk' | 'night' | 'riso';
@@ -230,8 +231,16 @@ const mapPaint = (P: Paint, fn: (c: string) => string): Paint => {
   return out as unknown as Paint;
 };
 
-/** Dark --p-base of the palettes whose night sky takes their accent (next.css). */
+/** Dark --p-base of the palettes whose night sky takes their accent (next.css); used until the theme pack has loaded. */
 const NIGHT_TINT: Partial<Record<NextPalette, string>> = { orbit: '#A6CAFF', bindery: '#97DBB4', cyanotype: '#80D7FC', persimmon: '#FFA486', lichen: '#C1DF80' };
+
+/** The sky tints of the pack on screen (theme.json art): undefined while no pack is loaded, null when the pack has none. */
+function packTint(dark: boolean): string | null | undefined {
+  const p = shownPack(useThemeStore.getState());
+  if (!p) return undefined;
+  const t = dark ? p.art?.nightTint : p.art?.dayTint;
+  return t && /^#[0-9a-fA-F]{6}$/.test(t) ? t : null; // mix() reads #rrggbb only
+}
 
 /** Which picture a palette paints (DESIGN §6.2 look map). */
 export function paintFor(theme: NextPalette, dark: boolean): { look: SceneLook; paint: Paint } {
@@ -240,8 +249,13 @@ export function paintFor(theme: NextPalette, dark: boolean): { look: SceneLook; 
     return dark
       ? { look: 'night', paint: mapPaint(LOOKS.night, (c) => desaturate(mix(c, '#000000', 0.25), 0.9)) }
       : { look: 'dusk', paint: mapPaint(LOOKS.dusk, (c) => desaturate(c, 0.9)) };
-  if (!dark) return theme === 'magenta' ? { look: 'riso', paint: LOOKS.riso } : { look: 'dusk', paint: LOOKS.dusk };
-  const tint = NIGHT_TINT[theme];
+  if (!dark) {
+    const day = theme === 'magenta' ? { look: 'riso' as const, paint: LOOKS.riso } : { look: 'dusk' as const, paint: LOOKS.dusk };
+    const t = packTint(false);
+    return t ? { ...day, paint: { ...day.paint, sky: day.paint.sky.map((c) => mix(c, t, 0.12)) as Paint['sky'] } } : day;
+  }
+  const fromPack = packTint(true);
+  const tint = fromPack === undefined ? NIGHT_TINT[theme] : fromPack;
   if (!tint) return { look: 'night', paint: LOOKS.night };
   const sky = LOOKS.night.sky.map((c) => mix(c, tint, 0.12)) as Paint['sky'];
   return { look: 'night', paint: { ...LOOKS.night, sky } };
@@ -256,7 +270,7 @@ export function sceneSvg(kind: SceneKind, theme: NextPalette, dark: boolean, w?:
   const base = kind === 'focus' || kind === 'lane' ? WATER[kind] : ARTBOARDS[kind];
   const W = Math.max(50, Math.round((w ?? base.w) / 50) * 50);
   const Hh = Math.round(h ?? base.h);
-  const key = `${kind}|${theme}|${dark ? 1 : 0}|${W}|${Hh}`;
+  const key = `${kind}|${theme}|${dark ? 1 : 0}|${W}|${Hh}|${packTint(dark) ?? ''}`;
   let svg = cache.get(key);
   if (!svg) {
     const { paint } = paintFor(theme, dark);
