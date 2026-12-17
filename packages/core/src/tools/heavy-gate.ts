@@ -103,5 +103,5 @@ export class HeavyGate {
 /** The hub process's one gate. */
 export const heavyGate = new HeavyGate();
 
-/** Local agent commands at once on the hub (server.agentCommands, limits/host.ts, #419); the heavy gate nests inside it. */
+/** Local agent commands at once on the hub (server.agentCommands, limits/host.ts, #419); a heavy command takes its heavy slot first, then this one. */
 export const agentCommandGate = new HeavyGate();

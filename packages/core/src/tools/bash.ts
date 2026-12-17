@@ -235,8 +235,14 @@ function agentCap(ctx: ToolContext): number {
  * then (which also tells the stuck watch the call is alive).
  */
 async function runAgentGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
+  // a suite or build waits for its heavy slot first, so it never holds an agent slot idle that a quick command could use
+  if (gatedHere(input, ctx)) return runGated(input, ctx, () => runInAgentSlot(input, ctx));
+  return runInAgentSlot(input, ctx);
+}
+
+async function runInAgentSlot(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
   const cap = agentCap(ctx);
-  const inner = () => (gatedHere(input, ctx) ? runGated(input, ctx) : runForeground(input, ctx));
+  const inner = () => runForeground(input, ctx);
   if (!cap) return inner();
   const say = (t: string) => {
     try {
@@ -272,7 +278,7 @@ async function runAgentGated(input: BashInput, ctx: ToolContext): Promise<ToolOu
   }
 }
 
-async function runGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
+async function runGated(input: BashInput, ctx: ToolContext, run: () => Promise<ToolOutput>): Promise<ToolOutput> {
   let waited = false;
   let release: () => void;
   try {
@@ -288,7 +294,7 @@ async function runGated(input: BashInput, ctx: ToolContext): Promise<ToolOutput>
     return { content: `${HEAVY_WAIT_NOTE}\n\nCommand was interrupted before it started.`, isError: true };
   }
   try {
-    const out = await runForeground(input, ctx);
+    const out = await run();
     return waited ? { ...out, content: `${HEAVY_WAIT_NOTE}\n${out.content as string}` } : out;
   } finally {
     release();

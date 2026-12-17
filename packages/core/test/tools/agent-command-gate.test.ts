@@ -90,6 +90,22 @@ describe('agent command gate', () => {
     expect(performance.now() - t0).toBeLessThan(5_000);
   });
 
+  test('a suite waiting for the heavy gate holds no agent slot, so a quick command runs', async () => {
+    const host = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 2, heavyCommands: 1 } } });
+    const suite = (label: string, secs: number) => `bun() { sleep ${secs}; echo ${label}; }; bun test`;
+    const a = BashTool.run({ command: suite('A', 0.6) }, makeCtx({ cwd: dir, host, depth: 1 }));
+    await Bun.sleep(100);
+    const b = BashTool.run({ command: suite('B', 0) }, makeCtx({ cwd: dir, host, depth: 1 }));
+    await Bun.sleep(50);
+    expect(agentCommandGate.active).toBe(1);
+    const t0 = performance.now();
+    expect(text(await BashTool.run({ command: 'echo C' }, makeCtx({ cwd: dir, host, depth: 1 })))).toContain('C');
+    expect(performance.now() - t0).toBeLessThan(300);
+    expect(text(await a)).toContain('A');
+    expect(text(await b)).toContain('B');
+    expect(agentCommandGate.active).toBe(0);
+  });
+
   test('agentCommands 0 turns the gate off', async () => {
     const off = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 0 } } });
     const r = await second(off);
