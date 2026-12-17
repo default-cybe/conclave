@@ -10,7 +10,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigStore } from '../../src/config';
-import { clampEffort, claudeEffort, claudeThinkingOff, effortChoices, effortLabel, isEffortSetting, modelEffort, type ModelEffort } from '../../src/providers/effort';
+import { clampEffort, fitThinking, claudeEffort, claudeThinkingOff, effortChoices, effortLabel, isEffortSetting, modelEffort, type ModelEffort } from '../../src/providers/effort';
 import { ProviderRegistry, effortWire } from '../../src/providers/registry';
 
 const ALL = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -131,5 +131,17 @@ describe('the model list', () => {
     // a resolved model has them too (engine.thinkingFor reads it)
     expect(r.resolve('anthropic/claude-opus-4-6').info.effort?.levels).not.toContain('xhigh');
     r.dispose();
+  });
+});
+
+describe('fitThinking (a fallback route)', () => {
+  test('the effort set for one route fits the model that serves it', () => {
+    const levels: ModelEffort = { levels: ['low', 'medium', 'high'], off: false };
+    expect(fitThinking({ effort: 'xhigh' as ModelEffort['levels'][number] }, { thinking: true, effort: levels })).toEqual({ effort: 'high' });
+    expect(fitThinking({ effort: 'high' as ModelEffort['levels'][number] }, { thinking: false })).toBeUndefined();
+    expect(fitThinking({ off: true }, { thinking: true, effort: levels })).toBeUndefined();
+    expect(fitThinking({ off: true }, { thinking: true, effort: { ...levels, off: true } })).toEqual({ off: true });
+    expect(fitThinking({ effort: 'medium' as ModelEffort['levels'][number] }, { thinking: true })).toEqual({ effort: 'medium' });
+    expect(fitThinking(undefined, { thinking: true, effort: levels })).toBeUndefined();
   });
 });

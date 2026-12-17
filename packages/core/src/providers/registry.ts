@@ -24,6 +24,7 @@ import { memoryMeta, type KeyMetaStore, type SecretSlots } from './key-pool';
 import { PooledProvider, providerKeyPool } from './pooled';
 import { SplitWireProvider, splitAccount, wirePattern } from './split';
 import { parseModelRef, type ModelInfo, type Provider } from './types';
+import { isPlanCall } from '../usage/value';
 
 /** How a provider's request carries thinking for a model (providers/effort.ts). */
 export function effortWire(cfg: ProviderConfig, model: string): EffortWire {
@@ -144,6 +145,10 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 export class ProviderRegistry {
   private cache = new Map<string, Provider>();
   private listings = new Map<string, { at: number; models: ModelInfo[] }>();
+  /** Listings on the wire now: concurrent callers share one request. */
+  private inflight = new Map<string, Promise<ModelInfo[]>>();
+  /** Bumped on every clear, so a listing that ends after one is not cached. */
+  private generation = 0;
   private unsubscribe: () => void;
   private routing?: AccountRouting;
   private harnessEffort?: HarnessEffortLookup;
@@ -155,10 +160,7 @@ export class ProviderRegistry {
     private readonly opts: RegistryOptions = {},
   ) {
     this.keyMeta = opts.keyMeta ?? memoryMeta();
-    this.unsubscribe = config.onChange(() => {
-      this.cache.clear();
-      this.listings.clear();
-    });
+    this.unsubscribe = config.onChange(() => this.invalidate());
   }
 
   dispose(): void {
@@ -313,7 +315,14 @@ export class ProviderRegistry {
   /** Build providers again on the next call (the keys behind them changed). */
   invalidate(): void {
     this.cache.clear();
+    this.dropListings();
+  }
+
+  /** Drop listings, done and in flight: one that ends after this is not kept. */
+  private dropListings(): void {
     this.listings.clear();
+    this.inflight.clear();
+    this.generation++;
   }
 
   isEnabled(providerId: string): boolean {
@@ -330,6 +339,9 @@ export class ProviderRegistry {
   }
 
   private info(provider: string, model: string): ModelInfo {
+    // the listing the picker showed (context, prices, thinking; overrides already win there), so requests and costs agree with it
+    const listed = this.listings.get(provider)?.models.find((m) => m.id === model);
+    if (listed) return { ...listed };
     return this.withEffort(provider, this.get(provider)?.model(model) ?? lookupModel(provider, model, { override: this.providerConfigs()[provider]?.modelOverrides?.[model] }));
   }
 
@@ -491,10 +503,20 @@ export class ProviderRegistry {
     return catalogEntries(fam).map((e) => this.info(providerId, e.id));
   }
 
-  private async listModels(providerId: string, p: Provider): Promise<ModelInfo[]> {
+  private listModels(providerId: string, p: Provider): Promise<ModelInfo[]> {
     const hit = this.listings.get(providerId);
     const ttl = this.opts.modelsTtlMs ?? 600_000;
-    if (hit && Date.now() - hit.at < ttl) return hit.models;
+    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.models);
+    const running = this.inflight.get(providerId);
+    if (running) return running;
+    const run = this.fetchListing(providerId, p, this.generation).finally(() => {
+      if (this.inflight.get(providerId) === run) this.inflight.delete(providerId);
+    });
+    this.inflight.set(providerId, run);
+    return run;
+  }
+
+  private async fetchListing(providerId: string, p: Provider, generation: number): Promise<ModelInfo[]> {
     const listed = await withTimeout(p.listModels(), this.opts.listTimeoutMs ?? 15_000, `${providerId} model listing`);
     const meta = this.providerConfigs()[providerId]?.modelMeta;
     const models = listed.map((m) => {
@@ -502,7 +524,7 @@ export class ProviderRegistry {
       const why = meta?.[m.id]?.unavailable;
       return why ? { ...info, unavailable: why } : info;
     });
-    this.listings.set(providerId, { at: Date.now(), models });
+    if (generation === this.generation) this.listings.set(providerId, { at: Date.now(), models });
     return models;
   }
 
@@ -539,9 +561,15 @@ export class ProviderRegistry {
     );
   }
 
-  /** USD cost of a call. A provider-reported cost (OpenRouter) wins. */
+  /**
+   * USD cost of a call. A provider-reported cost (OpenRouter) wins. A signed
+   * in plan (config.subscription, no price override) bills $0 per call; its
+   * API value is kept apart (usage/value.ts apiValueOf).
+   */
   costOf(info: ModelInfo, usage: Usage): number {
-    return usage.costUsd ?? computeCost(info, usage);
+    if (usage.costUsd !== undefined) return usage.costUsd;
+    if (isPlanCall({ providers: this.providerConfigs() }, { provider: info.provider, model: info.id })) return 0;
+    return computeCost(info, usage);
   }
 
   private testModel(providerId: string, cfg: ProviderConfig): string | undefined {
@@ -592,7 +620,7 @@ export class ProviderRegistry {
   /** Refresh LiteLLM prices (at most daily) into the config cache dir. */
   async refreshPricing(force = false): Promise<Awaited<ReturnType<typeof refreshPricingFromLiteLLM>>> {
     const res = await refreshPricingFromLiteLLM(this.config.paths.cache, { fetch: this.opts.fetch, force });
-    this.listings.clear();
+    this.dropListings();
     return res;
   }
 }

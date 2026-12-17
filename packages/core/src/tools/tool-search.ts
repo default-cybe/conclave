@@ -137,16 +137,20 @@ export const ToolSearchTool: Tool<ToolSearchInput> = {
     if (!query) return fail('query is required.');
     const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(input.limit ?? DEFAULT_LIMIT)));
     let hits: Tool[];
+    let over: Tool[] = [];
     if (select) {
       hits = wanted.map((w) => catalog.find((t) => t.name === w) ?? catalog.find((t) => splitMcpName(t.name).tool === w)).filter((t): t is Tool => !!t);
       const missing = wanted.filter((w) => !hits.some((t) => t.name === w || splitMcpName(t.name).tool === w));
       if (!hits.length) return miss(`No deferred tool is named ${missing.join(', ')}. Search by words instead.`, wanted, ctx, true);
+      hits = [...new Set(hits)];
+      over = hits.slice(MAX_LIMIT);
+      hits = hits.slice(0, MAX_LIMIT);
     } else {
       hits = rankTools(catalog, query, limit);
       if (!hits.length) return miss(`No deferred tool matches "${query}". Try other words, or select:<name> with a name from the ToolSearch description.`, wanted, ctx, false);
     }
     return {
-      content: `${hits.length} tools loaded. Call them by these names from your next step:\n${hits.map(schemaOf).join('\n')}`,
+      content: `${hits.length} tools loaded. Call them by these names from your next step:\n${hits.map(schemaOf).join('\n')}${over.length ? `\nNot loaded, over the ${MAX_LIMIT}-tool limit of one search: ${over.map((t) => t.name).join(', ')}. Load them with another select: call.` : ''}`,
       meta: { promoted: hits.map((t) => t.name) },
     };
   },
