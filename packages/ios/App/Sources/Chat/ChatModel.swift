@@ -190,6 +190,10 @@ final class ChatModel {
         }
         transcript = TranscriptReducer.apply(transcript, e)
         if case .messageCreated(let m) = e, let o = outgoing, o.isAnswered(by: m) { outgoing = nil }
+        // a slow hook let an unconfirmed send's copy come late: its row is not needed any more
+        if case .messageCreated(let m) = e, failed.contains(where: { $0.unconfirmed?.isAnswered(by: m) == true }) {
+            failed.removeAll { $0.unconfirmed?.isAnswered(by: m) == true }
+        }
         // a queued message that ran or left no longer needs its files kept
         if case .sessionQueue = e, !queuedFiles.isEmpty {
             let ids = Set(transcript.pending.map(\.id))

@@ -315,7 +315,7 @@ struct ComposerView: View {
         if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
         Button {
             if Self.probe { voiceTaps += 1; return }
-            Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } }
+            Task { await voice.toggle(read: { chat.draft }, write: { chat.draft = $0 }) }
         } label: {
             Image(systemName: voice.listening ? "mic.fill" : "mic")
                 .font(.system(size: phone ? 17 : 15)).foregroundStyle(voice.listening ? Tone.signal : Tone.fg2)
@@ -591,7 +591,7 @@ private struct FailedRows: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(f.text.isEmpty ? Attach.filesWord(f.files.count) : f.text).font(.sans(13.5)).foregroundStyle(Tone.fg).lineLimit(2)
-                    Text("Not sent: " + f.why).font(.sans(12)).foregroundStyle(Tone.fault).lineLimit(2)
+                    Text((f.unconfirmed == nil ? "Not sent: " : "Not confirmed: ") + f.why).font(.sans(12)).foregroundStyle(Tone.fault).lineLimit(2)
                 }
                 Spacer()
                 Button("Retry") { Task { await chat.retryFailed(f, busy: busy) } }.buttonStyle(CVButton(look: .quiet, height: 26, size: 12.5))

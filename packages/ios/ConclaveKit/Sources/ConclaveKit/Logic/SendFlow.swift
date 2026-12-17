@@ -33,12 +33,23 @@ public struct FailedSend: Sendable, Hashable, Identifiable {
     public var text: String
     public var files: [Attachment]
     public var why: String
+    /// How it was sent: Retry sends it the same way, whatever the composer is set to now.
+    public var justTalk: Bool
+    public var steer: Bool
+    /// The hub took it but no copy showed: set so the row leaves once that copy arrives.
+    public var unconfirmed: Outgoing?
 
-    public init(id: String = UUID().uuidString, text: String, files: [Attachment], why: String) {
+    public init(
+        id: String = UUID().uuidString, text: String, files: [Attachment], why: String,
+        justTalk: Bool = false, steer: Bool = false, unconfirmed: Outgoing? = nil
+    ) {
         self.id = id
         self.text = text
         self.files = files
         self.why = why
+        self.justTalk = justTalk
+        self.steer = steer
+        self.unconfirmed = unconfirmed
     }
 }
 
@@ -55,6 +66,41 @@ public enum SendFlow {
     /// A failed send goes back into the box only while the box is still empty.
     public static func restoresInline(draft: String, files: [Attachment]) -> Bool {
         draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
+    }
+
+    /// A send the hub took whose copy never showed (a hook may have blocked it): its words and files
+    /// stay as a row, never sent again on their own.
+    public static func unconfirmed(_ o: Outgoing, justTalk: Bool) -> FailedSend {
+        FailedSend(
+            text: o.text, files: o.files, why: "the hub has not shown it. Check the chat before you retry.",
+            justTalk: justTalk, unconfirmed: o
+        )
+    }
+
+    /// "Edit text only" is offered only when there are words to put back; else it would remove the message for nothing.
+    public static func offersTextOnly(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// What dictation writes for `heard`, or nil when the box changed since it last wrote `wrote`
+    /// (an Edit or a send put other words there): those are never written over.
+    public static func dictated(draft: String, wrote: String, lead: String, heard: String) -> String? {
+        draft == wrote ? lead + heard : nil
+    }
+
+    /// The whole words of `m`: a text block a trimmed page cut (over 100 KB) is read back with `read`.
+    /// Throws when one cannot be had, so Edit and Retry never rewind to a shortened message.
+    public static func text(of m: Message, read: @Sendable (BlockRef) async throws -> String?) async throws -> String {
+        let cut = Trimmed.cut(m)
+        var content = m.content
+        for i in content.indices where cut.contains(i) {
+            guard case .text = content[i] else { continue }
+            guard let full = try? await read(BlockRef(sessionId: m.sessionId, messageId: m.id, index: i)) else {
+                throw UnreadableFile(name: "the message text")
+            }
+            content[i] = .text(full)
+        }
+        return content.visibleText
     }
 
     /// Every picture and document of `m` as attachments to send again; a trimmed one is read with `read`.

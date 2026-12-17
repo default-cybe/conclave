@@ -13,7 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
-- iPad and iPhone: a message you send is no longer marked as sent by activity in another chat, and the chat no longer stays busy when the hub's copy is late. A send that fails while you are typing the next one now stays as its own row with Retry, Edit and Discard instead of mixing into your new draft. Edit and Retry stop and say so when a file cannot be read back, instead of dropping it. Keyboard Send stops dictation, and a file over 45 MB is refused before it is loaded.
+- iPad and iPhone: a message you send is no longer marked as sent by activity in another chat, and the chat no longer stays busy when the hub's copy is late. A send that fails while you are typing the next one now stays as its own row with Retry, Edit and Discard instead of mixing into your new draft. Edit and Retry stop and say so when a file cannot be read back, instead of dropping it. A send the hub never shows stays as a row instead of vanishing, Retry on a failed row keeps its Just talk or Steer mode, Edit and Retry read back the whole of a very long message, and "Edit text only" is no longer offered for a message with no words. Keyboard Send stops dictation, dictation stops instead of writing over words an Edit put in the box, and a file over 45 MB is refused before it is loaded.
 
 ## [0.4.147] - 2026-12-17
 

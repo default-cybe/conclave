@@ -49,12 +49,13 @@ extension ChatModel {
     }
 
     /// Sends words and files that already left the box: a send, or Retry on a failed row.
-    private func post(_ text: String, _ files: [Attachment], busy: Bool, steer: Bool = false, dropLost: Bool = false) async {
+    /// [talk]: Retry's own mode; a send takes the composer's.
+    private func post(_ text: String, _ files: [Attachment], busy: Bool, steer: Bool = false, dropLost: Bool = false, talk: Bool? = nil) async {
         sendError = nil
         lostFile = nil
         let loss = dropLost ? "drop" : nil
         // Just talk starts no turn, so it never waits behind one
-        let talk = shared && justTalk
+        let talk = talk ?? (shared && justTalk)
         if busy && !talk {
             let id = PendingQueue.newId()
             let when = steer ? "steer" : "queue"
@@ -63,28 +64,30 @@ extension ChatModel {
             if !files.isEmpty { queuedFiles[id] = files }
             let r = try? await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files, whenBusy: when, pendingId: id, attachmentLoss: loss))
             transcript = TranscriptReducer.answered(transcript, id, r)
-            if r == nil { queuedFiles[id] = nil; restore(text, files, "Could not queue the message.") }
+            if r == nil { queuedFiles[id] = nil; restore(text, files, "Could not queue the message.", steer: steer) }
             return
         }
         let sent = Outgoing(sessionId: sessionId, text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let after = TranscriptReducer.reloadAfter(transcript)
         outgoing = sent
         do {
             var input = SendInput(text: text, attachments: files.isEmpty ? nil : files, attachmentLoss: loss)
             if talk { input.justTalk = true }
             let r = try await client.send(sessionId, input)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            await acknowledged(r, sent)
+            await acknowledged(r, sent, after: after, talk: talk)
         } catch {
             if outgoing == sent { outgoing = nil }
             let words = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
             // "Send without it" sends the box, so it is offered only when the message went back there
-            if restore(text, files, words) { lostFile = Attach.lostWords(words) }
+            if restore(text, files, words, talk: talk) { lostFile = Attach.lostWords(words) }
         }
     }
 
     /// The hub took an idle send: its stored copy (by id, in this chat) ends the bubble. When the socket
-    /// never brings it, the tail is read once after a short wait; the message is never sent again.
-    private func acknowledged(_ r: SendResult, _ mine: Outgoing) async {
+    /// never brings it, the messages since the send are read once after a short wait; still none, it stays
+    /// as a failed row. The message is never sent again on its own.
+    private func acknowledged(_ r: SendResult, _ mine: Outgoing, after: Int64?, talk: Bool) async {
         // its copy came first and a newer send is on screen now: that one is not touched
         guard outgoing == mine else { return }
         // the session was busy after all: the queue shows it
@@ -97,14 +100,21 @@ extension ChatModel {
         guard let sent = outgoing else { return }
         try? await Task.sleep(for: SendFlow.echoWait)
         guard outgoing == sent else { return }
-        await catchUp()
-        if outgoing == sent { outgoing = nil }
+        // from before the send, so a copy the socket missed is found even when a reply came after it
+        if let after, let fetched = try? await client.messages(sessionId, afterSeq: after, trim: true) {
+            transcript = TranscriptReducer.merge(transcript, fetched)
+        } else {
+            await catchUp()
+        }
+        guard outgoing == sent else { return }
+        outgoing = nil
+        if !transcript.messages.contains(where: { sent.isAnswered(by: $0) }) { failed.append(SendFlow.unconfirmed(sent, justTalk: talk)) }
     }
 
     /// Retry on a failed row: the same words and files go again, only on this tap.
     func retryFailed(_ f: FailedSend, busy: Bool) async {
         failed.removeAll { $0.id == f.id }
-        await post(f.text, f.files, busy: busy)
+        await post(f.text, f.files, busy: busy, steer: f.steer, talk: f.justTalk)
     }
 
     /// Edit on a failed row: its words and files join the box, as Edit on a message does.
@@ -188,9 +198,9 @@ extension ChatModel {
 
     /// A failed send goes back into the box only while it is still empty; else it stays as its own row,
     /// never merged into what was typed since. True when it went back into the box.
-    @discardableResult private func restore(_ text: String, _ files: [Attachment], _ why: String) -> Bool {
+    @discardableResult private func restore(_ text: String, _ files: [Attachment], _ why: String, talk: Bool = false, steer: Bool = false) -> Bool {
         guard SendFlow.restoresInline(draft: draft, files: self.files) else {
-            failed.append(FailedSend(text: text, files: files, why: why))
+            failed.append(FailedSend(text: text, files: files, why: why, justTalk: talk, steer: steer))
             return false
         }
         draft = text
@@ -206,16 +216,17 @@ extension ChatModel {
     /// Retry: the hub drops `user` and what came after it, and its words and files go again (Android retryFrom).
     func retry(_ user: Message, busy: Bool) async {
         if let why = SessionActions.retryRefusal(transcript.messages) { sendError = why; return }
-        let text = user.content.visibleText
+        guard let text = await words(of: user) else { return }
         // before the rewind: a file a trimmed page left out is read from the message the rewind drops;
         // one that cannot be read stops it, so the turn is never replaced without its files
         guard let files = await attachments(of: user) else { return }
         guard await rewind(before: user, busy: busy) else { return }
         let sent = Outgoing(sessionId: sessionId, text: text, files: files, known: Set(transcript.messages.map(\.id)))
+        let after = TranscriptReducer.reloadAfter(transcript)
         outgoing = sent
         do {
             let r = try await client.send(sessionId, SendInput(text: text, attachments: files.isEmpty ? nil : files))
-            await acknowledged(r, sent)
+            await acknowledged(r, sent, after: after, talk: false)
         } catch {
             if outgoing == sent { outgoing = nil }
             // the old turn is gone on the hub: keep the words
@@ -227,7 +238,7 @@ extension ChatModel {
     /// Edit: the hub drops `user` and what came after it, and its words and files come back to the composer (the web's Turn.tsx edit).
     /// [textOnly]: the owner chose to edit the words without files that could not be read back.
     func edit(_ user: Message, busy: Bool, textOnly: Bool = false) async {
-        let text = user.content.visibleText
+        guard let text = await words(of: user) else { return }
         var files: [Attachment] = []
         if !textOnly {
             guard let read = await attachments(of: user) else { return }
@@ -269,14 +280,29 @@ extension ChatModel {
             return try await SendFlow.attachments(of: m) { try await c.blockData($0) }
         } catch {
             let name = (error as? UnreadableFile)?.name ?? "a file"
-            offerTextOnly("Could not read \(name) back from the hub, so nothing was changed. Try again, or edit the text only.", .turn(m))
+            let why = "Could not read \(name) back from the hub, so nothing was changed."
+            let text = m.content.visibleText
+            offerTextOnly(why + (SendFlow.offersTextOnly(text) ? " Try again, or edit the text only." : " Try again."), .turn(m), text: text)
             return nil
         }
     }
 
-    private func offerTextOnly(_ why: String, _ target: TextOnly.Target) {
+    /// The whole words of a message; a text block a trimmed page cut is read back. Nil (sendError says why)
+    /// when it cannot be: nothing was changed then.
+    private func words(of m: Message) async -> String? {
+        let c = client
+        do {
+            return try await SendFlow.text(of: m) { try await c.blockData($0) }
+        } catch {
+            sendError = "Could not read the whole message back from the hub, so nothing was changed. Try again."
+            return nil
+        }
+    }
+
+    /// [text]: the words that would go back; with none, only the error shows.
+    private func offerTextOnly(_ why: String, _ target: TextOnly.Target, text: String) {
         sendError = why
-        textOnly = TextOnly(why: why, target: target)
+        textOnly = SendFlow.offersTextOnly(text) ? TextOnly(why: why, target: target) : nil
     }
 
     /// Send on a message Stop held: it runs next (web sendHeld).
@@ -289,7 +315,8 @@ extension ChatModel {
     func unqueue(_ item: QueuedMessage, edit: Bool, textOnly: Bool = false) async {
         let files = edit && !textOnly ? SendFlow.queuedFiles(item, held: queuedFiles[item.id]) : []
         guard let files else {
-            offerTextOnly("This message's files are not on this device, so it stays queued. Edit the text only, or take it off with x.", .queued(item))
+            let words = SendFlow.offersTextOnly(item.text) ? "Edit the text only, or take it off with x." : "Take it off with x to drop it."
+            offerTextOnly("This message's files are not on this device, so it stays queued. " + words, .queued(item), text: item.text)
             return
         }
         transcript = TranscriptReducer.removed(transcript, item.id)

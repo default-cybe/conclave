@@ -35,8 +35,13 @@ public struct BlockRef: Sendable, Hashable {
 /// `BlockRef` url, so the screen reads that one block (GET .../messages/:id/blocks/:index) only
 /// when it shows, and a big chat never holds every screenshot's base64 at once. Cut text stays cut.
 public enum Trimmed {
+    /// The indexes of the blocks the page cut (meta.trimmed).
+    public static func cut(_ m: Message) -> Set<Int> {
+        Set(m.meta?["trimmed"]?.array?.compactMap { $0["index"]?.number.map { Int($0) } } ?? [])
+    }
+
     public static func mark(_ m: Message) -> Message {
-        let cut = Set(m.meta?["trimmed"]?.array?.compactMap { $0["index"]?.number.map { Int($0) } } ?? [])
+        let cut = Self.cut(m)
         guard !cut.isEmpty else { return m }
         var out = m
         out.content = m.content.enumerated().map { i, b in

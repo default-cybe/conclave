@@ -78,6 +78,52 @@ struct SendFlowTests {
         }
     }
 
+    @Test func aSendTheHubNeverShowedStaysAsARowWithItsFilesAndMode() {
+        let doc = Attachment(mediaType: "application/pdf", data: "AAAA", name: "b.pdf")
+        let o = Outgoing(sessionId: "s1", text: "hi", files: [doc], known: ["old"])
+        let row = SendFlow.unconfirmed(o, justTalk: true)
+        #expect(row.text == "hi" && row.files == [doc] && row.justTalk && !row.steer)
+        // its late copy takes the row off; someone else's message does not
+        #expect(row.unconfirmed?.isAnswered(by: msg("new")) == true)
+        #expect(row.unconfirmed?.isAnswered(by: msg("new", .user, [.text("other")])) == false)
+    }
+
+    @Test func aFailedRowRemembersHowItWasSent() {
+        let f = FailedSend(text: "hi", files: [], why: "x", justTalk: true, steer: true)
+        #expect(f.justTalk && f.steer)
+        let plain = FailedSend(text: "hi", files: [], why: "x")
+        #expect(!plain.justTalk && !plain.steer && plain.unconfirmed == nil)
+    }
+
+    @Test func editTextOnlyIsOfferedOnlyWithWords() {
+        #expect(SendFlow.offersTextOnly("look"))
+        // a file-only message: the offer would remove it and put nothing back
+        #expect(!SendFlow.offersTextOnly(""))
+        #expect(!SendFlow.offersTextOnly(" \n"))
+    }
+
+    @Test func dictationNeverWritesOverWordsAnEditPutInTheBox() {
+        #expect(SendFlow.dictated(draft: "B so", wrote: "B so", lead: "B ", heard: "so far") == "B so far")
+        // Edit put failed A above B while the mic ran
+        #expect(SendFlow.dictated(draft: "A\nB so", wrote: "B so", lead: "B ", heard: "so far") == nil)
+    }
+
+    @Test func editAndRetryReadTheWholeOfACutText() async throws {
+        let long = String(repeating: "a", count: 100_001)
+        let m = Message(
+            id: "u1", sessionId: "s1", seq: 1, role: .user, kind: .normal,
+            content: [.text(String(long.prefix(100_000))), .text("tail")], meta: ["trimmed": [["index": 0, "bytes": 100_003]]]
+        )
+        let text = try await SendFlow.text(of: m) { r in r.index == 0 && r.messageId == "u1" ? long : nil }
+        #expect(text == [ContentBlock.text(long), .text("tail")].visibleText)
+        #expect(text.count > m.content.visibleText.count)
+        struct Down: Error {}
+        await #expect(throws: UnreadableFile.self) { try await SendFlow.text(of: m) { _ in throw Down() } }
+        // an uncut message is never read again
+        let plain = try await SendFlow.text(of: msg("u2")) { _ in throw Down() }
+        #expect(plain == "hi")
+    }
+
     @Test func aQueuedEditPutsItsFilesBackOrStaysQueued() {
         let doc = Attachment(mediaType: "application/pdf", data: "AAAA", name: "b.pdf")
         var item = PendingQueue.item("a_1", text: "", attachments: [doc], whenBusy: "queue", at: 1)
