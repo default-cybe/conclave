@@ -162,7 +162,7 @@ await_text() {
   return 1
 }
 
-# the mode picker ("What to start: Chat", web ModeSwitch on a phone): open it and pick the mode $1
+# the side panel's mode picker ("What to start: Chat", web ModeSwitch on a phone; the panel must be open): open it and pick the mode $1
 pick() {
   await_text "What to start*" 10 tap && sleep 1 && await_text "$1" 10 tap
 }
@@ -295,7 +295,7 @@ mem=$(field memoryItem)
 mtg=$(field meeting)
 
 # the Next look (owner-only, behind ui.next; the hub reads the ui-next file on each request): Home's top bar
-# carries no mode switch, the mode is a chip over the box; then the panel and a chat.
+# carries no mode switch (it is in the side panel only, as in Classic); then the panel and a chat.
 # Shot before the long Classic pass, so a later failed wait cannot cost these shots
 if mkdir -p "$(field home)/.conclave" && touch "$(field home)/.conclave/ui-next" \
   && curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"next":{"look":"next"}}' "$hub/api/me" >/dev/null; then
@@ -309,7 +309,7 @@ if mkdir -p "$(field home)/.conclave" && touch "$(field home)/.conclave/ui-next"
   done
   curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"next":{"look":"classic"}}' "$hub/api/me" >/dev/null || true
   rm -f "$(field home)/.conclave/ui-next"
-  # the running app keeps the look it read until it loads /api/me again: restart it so the Classic pass has its mode switch
+  # the running app keeps the look it read until it loads /api/me again: restart it so the Classic pass has the Classic look
   adb shell am force-stop "$pkg"
   adb shell am start -W -n "$activity" >/dev/null
   await_text Menu 30 || true
