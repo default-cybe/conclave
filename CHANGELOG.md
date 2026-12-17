@@ -7,6 +7,14 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
+- When the model cannot read one picture in a chat, Conclave no longer deletes a different, good picture: it removes only the one the model named, or answers that turn without pictures and keeps them all. For models without vision, a picture whose description failed or did not fit in one request is described again on a later message instead of staying unreadable for good.
+- The attachment list now shows a picture the model could not read as not sent, and the step-limit report of such a turn no longer fails on it. Copies of a broken picture leave together. For models without vision, a blank description is retried, older chats with a failed description recover, and a picture already described before a compaction is not described again.
+
 ## [0.4.148] - 2026-12-17
 
 ### Changed
@@ -16,7 +24,6 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
 - Chat: with Just talk on, `/btw`, commands and skills go to everyone as typed and never start an AI reply; a new chat whose first message with files or a skill fails now says so and puts your words back; changing the model in a chat with history (picker or `/model`, web and Android) shows the switch price first in a big chat, as in Code.
 - Web: Edit and Retry no longer drop the later replies when a message's files could not be loaded or the chosen model could not be switched to, and a resend that fails puts both your words and your files back in the composer.
 - Web: Edit of a long message opens with its whole text, a file the hub sends back incomplete stops Edit and Retry, a failed Branch before an edit stops the edit, and a rewind whose answer was lost still puts your words and files back.
