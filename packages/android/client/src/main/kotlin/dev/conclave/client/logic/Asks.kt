@@ -19,8 +19,15 @@ object Asks {
     fun home(r: Ask): String = r.rootSessionId ?: r.sessionId
 
     /** The approvals that got a notification: the ones [posted] now, and the earlier ones still waiting. One not posted (no permission, app on screen) is tried again. */
-    fun notified(already: Set<String>, waiting: List<String>, posted: List<String>): Set<String> =
-        already.filter { it in waiting }.toSet() + posted
+    fun notified(already: Set<String>, waiting: List<String>, posted: List<String>, current: Set<String> = already): Set<String> =
+        // [current]: the set as saved now; one the live connection added since [already] was read stays
+        current.filter { it in waiting || it !in already }.toSet() + posted
+
+    /** The approvals notified before and no longer waiting: answered elsewhere, so their notifications go. */
+    fun resolved(already: Set<String>, waiting: List<String>): Set<String> = already - waiting.toSet()
+
+    /** A notification category can show: Android drops one posted to a category turned off (IMPORTANCE_NONE, 0) without a word. */
+    fun channelOn(importance: Int?): Boolean = importance != 0
 
     /** The hub refused for good (signed out, not allowed, no such route): a background retry will not help. */
     fun refused(e: Throwable): Boolean = e is ConclaveApiException && e.status in setOf(401, 403, 404)

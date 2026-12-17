@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import dev.conclave.app.MainActivity
 import dev.conclave.app.R
 import android.provider.Settings
+import dev.conclave.client.logic.Asks
 import dev.conclave.client.logic.DeepLink
 import dev.conclave.client.model.Notice
 
@@ -121,8 +122,10 @@ object Notifications {
         return true
     }
 
-    /** False when it could not post (notifications not allowed): the approval is tried again later. */
+    /** False when it could not post (notifications or the Approvals category off): the approval is tried again later. */
     fun showApproval(context: Context, approvalId: String, title: String, body: String, sessionId: String?): Boolean {
+        // Android drops a notification in a category turned off without a word: not posted
+        if (!Asks.channelOn(NotificationManagerCompat.from(context).getNotificationChannel(CHANNEL_APPROVALS)?.importance)) return false
         val id = approvalNotificationId(approvalId)
         val link = sessionLink(sessionId) ?: "conclave://approvals"
         val builder = NotificationCompat.Builder(context, CHANNEL_APPROVALS)

@@ -24,9 +24,13 @@ object UpdatePrompt {
     fun showDialog(version: String?, skipped: String?, atStartup: Boolean, shown: Boolean = false): Boolean =
         version != null && atStartup && !shown && !isSkipped(version, skipped)
 
-    /** A checked download of [ready] stays while a look still offers that version; a newer release replaces it, and so does nothing to offer (installed already). */
-    fun keepsReady(ready: String, offered: String?): Boolean =
-        offered != null && AppUpdates.compareVersions(offered, ready) <= 0
+    /**
+     * A checked download of [ready] stays while a look still offers that version, or offers a newer one
+     * the app cannot install itself ([installable] false: no APK, unsigned), since the checked one is the
+     * only update it can still install. A newer installable release replaces it, and so does nothing to offer (installed already).
+     */
+    fun keepsReady(ready: String, offered: String?, installable: Boolean = true): Boolean =
+        offered != null && (!installable || AppUpdates.compareVersions(offered, ready) <= 0)
 
     /** The dot on the account row: a version is ready and was not skipped. */
     fun showDot(version: String?, skipped: String?): Boolean =
@@ -100,6 +104,25 @@ object UpdatePrompt {
         Cancelled,
         /** It failed: say why and open the system installer instead. */
         Fallback,
+    }
+
+    /** What a written install session does (AppUpdater.commit). */
+    enum class SessionCheck {
+        Commit,
+        /** The bytes written are not the ones checked: the APK is deleted. */
+        Drop,
+        /** A newer checked download took the ready slot while this one was written: abandon it and leave the newer one alone. */
+        Stale,
+    }
+
+    /**
+     * The session for [file] after its bytes were written: [readyAtStart] and [readyNow] are the ready file
+     * when the write began and now, [expected] the SHA-256 checked for it when the write began, [written] the bytes' SHA-256.
+     */
+    fun sessionCheck(file: String, readyAtStart: String?, readyNow: String?, expected: String?, written: String): SessionCheck = when {
+        readyAtStart != file || readyNow != file -> SessionCheck.Stale
+        !written.equals(expected, ignoreCase = true) -> SessionCheck.Drop
+        else -> SessionCheck.Commit
     }
 
     /** PackageInstaller's STATUS_PENDING_USER_ACTION (-1), STATUS_SUCCESS (0), STATUS_FAILURE_ABORTED (3); anything else failed. */

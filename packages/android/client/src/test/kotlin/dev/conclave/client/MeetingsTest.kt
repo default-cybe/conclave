@@ -5,6 +5,7 @@ import dev.conclave.client.logic.Meetings
 import dev.conclave.client.logic.StateTone
 import dev.conclave.client.model.EngineEvent
 import dev.conclave.client.model.Meeting
+import dev.conclave.client.model.MeetingAnswer
 import dev.conclave.client.model.MeetingInput
 import dev.conclave.client.model.PrepProgress
 import kotlinx.coroutines.runBlocking
@@ -175,5 +176,21 @@ class MeetingsTest {
     fun aPausedMeetingIsReadLessOften() {
         assertEquals(2_000L, Meetings.pollMs("live"))
         assertEquals(10_000L, Meetings.pollMs("paused"))
+    }
+
+    @Test
+    fun theAnswersTextIsReadAgainOnlyWhenItCanHaveChanged() {
+        val done = MeetingAnswer(id = "a1", messageId = "m1", state = "done")
+        val have = setOf("m1")
+        // nothing new: no read of the whole session every poll
+        assertFalse(Meetings.answersChanged(listOf(done), listOf(done), have))
+        assertTrue(Meetings.answersChanged(listOf(done), listOf(done), emptySet()))
+        assertTrue(Meetings.answersChanged(emptyList(), listOf(done), have))
+        // streaming, or it just finished: its text grew
+        val streaming = done.copy(state = "streaming")
+        assertTrue(Meetings.answersChanged(listOf(streaming), listOf(streaming), have))
+        assertTrue(Meetings.answersChanged(listOf(streaming), listOf(done), have))
+        // no message yet (cancelled before it began): nothing to read
+        assertFalse(Meetings.answersChanged(emptyList(), listOf(MeetingAnswer(id = "a2", state = "cancelled")), have))
     }
 }

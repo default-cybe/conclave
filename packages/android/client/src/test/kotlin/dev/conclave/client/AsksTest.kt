@@ -139,6 +139,21 @@ class AsksTest {
     }
 
     @Test
+    fun `an approval the live connection posted during a refresh stays notified`() {
+        // the worker read {ap1} and the hub's list [ap1]; meanwhile the live connection posted ap9
+        assertEquals(setOf("ap1", "ap9"), Asks.notified(setOf("ap1"), listOf("ap1"), posted = emptyList(), current = setOf("ap1", "ap9")))
+        // ap2 was resolved: it drops out, and its notification goes
+        assertEquals(setOf("ap9"), Asks.notified(setOf("ap2"), emptyList(), posted = emptyList(), current = setOf("ap2", "ap9")))
+        assertEquals(setOf("ap2"), Asks.resolved(setOf("ap1", "ap2"), listOf("ap1", "ap3")))
+    }
+
+    @Test
+    fun `an approval in a category turned off is not posted`() {
+        assertFalse(Asks.channelOn(0))
+        assertTrue(Asks.channelOn(4))
+    }
+
+    @Test
     fun `a refused token or a missing route is no reason to retry`() {
         assertTrue(Asks.refused(ConclaveApiException(401, "no")))
         assertTrue(Asks.refused(ConclaveApiException(403, "no")))

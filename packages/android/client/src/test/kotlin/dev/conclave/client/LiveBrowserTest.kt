@@ -41,6 +41,16 @@ class LiveBrowserTest {
     }
 
     @Test
+    fun aFailedReadIsNoClosedBrowser() {
+        // offline or busy: ask again, the page may be open
+        assertEquals(true, LiveBrowser.keepAsking(running = false, live = null, watching = false, failed = java.io.IOException("offline")))
+        assertEquals(true, LiveBrowser.keepAsking(running = false, live = null, watching = false, failed = ConclaveApiException(503, "busy")))
+        // an older hub without the route, or refused: asking again will not help
+        assertEquals(false, LiveBrowser.keepAsking(running = false, live = null, watching = false, failed = ConclaveApiException(404, "no")))
+        assertEquals(false, LiveBrowser.keepAsking(running = false, live = BrowserLiveState(open = true), watching = false, failed = ConclaveApiException(401, "no")))
+    }
+
+    @Test
     fun aTapLandsOnThePagesPixels() {
         val f = BrowserFrame(1, "", 1280.0, 800.0, "")
         val down = LiveBrowser.click(160.0, 50.0, 320.0, 200.0, f)[1].jsonObject

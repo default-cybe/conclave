@@ -157,16 +157,16 @@ class AppUpdater(
                 }
             }
             val m = text?.let { AppUpdates.parse(it) }
-            // a manifest that reads is kept for the next start
-            val edit = prefs.edit().putLong(CHECKED_AT, System.currentTimeMillis())
-            if (m != null) edit.putString(MANIFEST, text)
-            edit.apply()
-            if (m == null) return@launch
-            val next = stateOf(m)
+            val next = m?.let { stateOf(it) }
             val offered = (next as? UpdateState.Available)?.version ?: (next as? UpdateState.ByHand)?.version
-            // a checked download stays Ready until a newer release replaces it (skipped or waiting, it never hides one)
+            // a checked download stays Ready until a newer release it can install replaces it (skipped or waiting, it never hides one)
             val r = _state.value as? UpdateState.Ready
-            if (r == null || !UpdatePrompt.keepsReady(r.version, offered)) _state.value = next
+            val keep = next != null && r != null && UpdatePrompt.keepsReady(r.version, offered, installable = next !is UpdateState.ByHand)
+            // a manifest that reads is kept for the next start; not while Ready stays, so the next start restores it from its own manifest
+            val edit = prefs.edit().putLong(CHECKED_AT, System.currentTimeMillis())
+            if (m != null && !keep) edit.putString(MANIFEST, text)
+            edit.apply()
+            if (next != null && !keep) _state.value = next
         }
     }
 
@@ -342,6 +342,9 @@ class AppUpdater(
         val installer = context.packageManager.packageInstaller
         // one waiting for a tap that never came: this one takes its place
         abandonSession(prefs.getInt(SESSION_ID, -1))
+        // what was checked for this file when the write began: a newer download may take the ready slot meanwhile
+        val readyAtStart = prefs.getString(READY_FILE, null)
+        val expected = prefs.getString(READY_SHA, null)
         var id = -1
         try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -358,7 +361,15 @@ class AppUpdater(
                 }
                 // the bytes Android gets are the ones checked after the download
                 val hex = sha.digest().joinToString("") { "%02x".format(it) }
-                if (!hex.equals(prefs.getString(READY_SHA, null), ignoreCase = true)) throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                when (UpdatePrompt.sessionCheck(file.path, readyAtStart, prefs.getString(READY_FILE, null), expected, hex)) {
+                    UpdatePrompt.SessionCheck.Commit -> Unit
+                    UpdatePrompt.SessionCheck.Drop -> throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                    // a newer checked download replaced this one: it is left alone
+                    UpdatePrompt.SessionCheck.Stale -> {
+                        abandonSession(id)
+                        return
+                    }
+                }
                 // back in front while the APK was written: the update would restart the app under the person
                 if (away && visible.value) {
                     abandonSession(id)

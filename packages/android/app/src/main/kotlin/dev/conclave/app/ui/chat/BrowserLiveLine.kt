@@ -82,8 +82,9 @@ fun BrowserLiveLine(sessionId: String, messages: List<Message>, runningTools: Se
     LaunchedEffect(sessionId, used, running, open, visible) {
         if (!used || !visible) return@LaunchedEffect
         while (true) {
-            runCatching { hub.api { it.browserLive(sessionId) } }.onSuccess { live = it }
-            if (!LiveBrowser.keepAsking(running, live, open)) break
+            val read = runCatching { hub.api { it.browserLive(sessionId) } }.onSuccess { live = it }
+            // a failed read is no closed browser: only a confirmed close or a refusal stops asking
+            if (!LiveBrowser.keepAsking(running, live, open, read.exceptionOrNull())) break
             delay(3_000)
         }
     }

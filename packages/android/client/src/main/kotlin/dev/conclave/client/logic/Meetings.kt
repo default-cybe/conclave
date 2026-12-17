@@ -1,6 +1,7 @@
 package dev.conclave.client.logic
 
 import dev.conclave.client.model.Meeting
+import dev.conclave.client.model.MeetingAnswer
 import dev.conclave.client.model.MeetingFolder
 import dev.conclave.client.model.PrepProgress
 import java.time.Instant
@@ -89,6 +90,12 @@ object Meetings {
 
     /** How often the live view rereads the meeting: every 2 s while it runs, slower while paused (nothing new comes in). */
     fun pollMs(status: String): Long = if (status == "paused") 10_000 else 2_000
+
+    /** The answers' text needs a new read of the session: an answer streams, has no text yet ([have], by message id), or changed state since the last record ([before]). */
+    fun answersChanged(before: List<MeetingAnswer>, now: List<MeetingAnswer>, have: Set<String>): Boolean {
+        val was = before.associate { it.id to it.state }
+        return now.any { it.messageId.isNotBlank() && (it.state == "streaming" || it.messageId !in have || was[it.id] != it.state) }
+    }
 
     private fun ago(ms: Long): String = when {
         ms < HOUR -> "${ms / MIN}m"

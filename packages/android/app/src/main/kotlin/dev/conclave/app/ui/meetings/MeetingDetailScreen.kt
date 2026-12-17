@@ -20,7 +20,9 @@ import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.logic.ListenWords
 import dev.conclave.client.logic.MeetingRecord
 import dev.conclave.client.model.Session
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -184,11 +186,19 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
     }
 
     private suspend fun showRecord(m: Meeting, t: MeetingTranscript) {
+        val before = transcript.value.answers
         transcript.value = t
-        if (t.answers.isNotEmpty() && m.sessionId.isNotBlank()) {
-            val msgs = runCatching { hub.api { it.messages(m.sessionId) } }.getOrElse { emptyList() }
-            answerText.value = msgs.associate { msg -> msg.id to msg.content.filterIsInstance<TextBlock>().joinToString("") { it.text } }
+        // the session is read again only when an answer's text can have changed
+        if (m.sessionId.isBlank() || !Meetings.answersChanged(before, t.answers, answerText.value.keys)) return
+        // a failed read keeps the text shown
+        val msgs = try {
+            hub.api { it.messages(m.sessionId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
         }
+        answerText.value = msgs.associate { msg -> msg.id to msg.content.filterIsInstance<TextBlock>().joinToString("") { it.text } }
     }
 
     private fun checkMoved(m: Meeting) {
@@ -252,6 +262,8 @@ class MeetingDetailViewModel(hub: HubRepository, private val id: String) : HubVi
             val m = meeting.value ?: return
             if (m.status != "live" && m.status != "paused" && listener?.phase?.value != MeetingListener.Phase.LISTENING) return
             delay(Meetings.pollMs(m.status))
+            // out of sight nothing reads: the poll waits for the app to come back
+            hub.visible.first { it }
             // the meeting and its record come in one GET, and the next poll waits for this one
             runCatching { hub.api { it.meetingDetail(id) } }.onSuccess { (meet, t) ->
                 show(meet)
