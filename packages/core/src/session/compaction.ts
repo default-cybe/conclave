@@ -3,7 +3,7 @@ import type { Message, Session, TextBlock, ToolResultBlock } from '../types';
 import type { Engine } from '../engine/engine';
 import { activeMessages, activeStored, isReminder, lastAssistantText } from './transcript';
 import { COMPACT_PROMPT, COMPACT_UPDATE_RULES, SUMMARY_HEADINGS } from './prompt';
-import { estimateTokens, oneLine, truncateMiddle } from '../util/text';
+import { blockChars, estimateTokens, oneLine, truncateMiddle } from '../util/text';
 import { streamCompletion } from './stream';
 import { logger } from '../util/log';
 import { projectsOf } from '../projects/attached';
@@ -14,15 +14,7 @@ export function estimateRequestTokens(system: SystemBlock[], messages: ProviderM
   let chars = 0;
   for (const s of system) chars += s.text.length;
   for (const t of tools) chars += t.name.length + t.description.length + JSON.stringify(t.inputSchema).length;
-  for (const m of messages) {
-    for (const b of m.content) {
-      if (b.type === 'text') chars += b.text.length;
-      else if (b.type === 'thinking') chars += b.thinking.length;
-      else if (b.type === 'tool_use') chars += JSON.stringify(b.input).length + b.name.length;
-      else if (b.type === 'tool_result') chars += typeof b.content === 'string' ? b.content.length : 2000;
-      else chars += 1500; // images
-    }
-  }
+  for (const m of messages) for (const b of m.content) chars += blockChars(b);
   return Math.ceil(chars / 4);
 }
 
@@ -347,15 +339,7 @@ export function deterministicSections(quoted: string[], omitted: number, files: 
 /** Rough size of stored messages in tokens, counted like a request. */
 export function regionTokens(msgs: Message[]): number {
   let chars = 0;
-  for (const m of msgs) {
-    for (const b of m.content) {
-      if (b.type === 'text') chars += b.text.length;
-      else if (b.type === 'thinking') chars += b.thinking.length;
-      else if (b.type === 'tool_use') chars += JSON.stringify(b.input).length + b.name.length;
-      else if (b.type === 'tool_result') chars += typeof b.content === 'string' ? b.content.length : 2000;
-      else chars += 1500;
-    }
-  }
+  for (const m of msgs) for (const b of m.content) chars += blockChars(b);
   return Math.ceil(chars / 4);
 }
 

@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
+- Long chats use context more carefully: tool output with pictures is counted at its real size, loaded MCP tool descriptions are sent once instead of twice, a search for more than 10 MCP tools by name says which ones it left out, old tool output is cleared sooner on models with small context windows, and Read refuses a picture too big to send instead of the model quietly getting a note in its place.
 
 ## [0.4.146] - 2026-12-17
 
