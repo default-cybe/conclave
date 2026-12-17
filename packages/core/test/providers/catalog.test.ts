@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -198,6 +198,38 @@ describe('LiteLLM overlay', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('a download with no priced models ({ error }) keeps the old prices and the old file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-litellm-'));
+    try {
+      expect(await refreshPricingFromLiteLLM(dir, { fetch: async () => new Response(JSON.stringify(sample)) })).toEqual({ models: 2, source: 'network' });
+      const file = join(dir, 'litellm-prices.json');
+      const before = readFileSync(file, 'utf8');
+      for (const bad of [{ error: { message: 'rate limited' } }, {}, { 'gpt-x': { mode: 'chat', input_cost_per_token: -1 } }]) {
+        const res = await refreshPricingFromLiteLLM(dir, { force: true, fetch: async () => new Response(JSON.stringify(bad)) });
+        expect(res.source).toBe('stale-cache');
+        expect(readFileSync(file, 'utf8')).toBe(before);
+        expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+      }
+      expect(() => applyLiteLLMData({ error: { message: 'x' } })).toThrow();
+      expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+      expect(readdirSync(dir)).toEqual(['litellm-prices.json']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a partial table (under half the last one) keeps the old prices; a price that overflows is left out', () => {
+    const big: Record<string, unknown> = { ...sample };
+    for (let i = 0; i < 100; i++) big[`zai/glm-x${i}`] = { mode: 'chat', input_cost_per_token: 2e-6 };
+    expect(applyLiteLLMData(big)).toBe(102);
+    expect(() => applyLiteLLMData({ 'zai/glm-x0': { mode: 'chat', input_cost_per_token: 1e-6 } })).toThrow('chat models');
+    expect(lookupModel('zai', 'glm-x1').inputPrice).toBe(2);
+    expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+    // a table about as big replaces it
+    expect(applyLiteLLMData({ ...big, 'zai/glm-x1': { mode: 'chat', input_cost_per_token: 1e308, output_cost_per_token: 1e-6 } })).toBe(102);
+    expect(Number.isFinite(lookupModel('zai', 'glm-x1').inputPrice)).toBe(true);
   });
 
   test('a download that ends after the home is gone does not make the home again', async () => {

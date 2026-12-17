@@ -1,6 +1,7 @@
 package dev.conclave.client
 
 import dev.conclave.client.logic.SwitchWords
+import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStats
 import dev.conclave.client.model.SwitchEstimate
 import dev.conclave.client.model.SwitchMath
@@ -83,5 +84,15 @@ class SwitchTest {
     fun anOlderHubSaysNothingAboutCacheWrites() {
         assertEquals(0, ConclaveJson.decodeFromString(SessionStats.serializer(), """{"messages":2}""").cacheWriteTokens)
         assertEquals(1234, ConclaveJson.decodeFromString(SessionStats.serializer(), """{"cacheWriteTokens":1234}""").cacheWriteTokens)
+    }
+
+    @Test
+    fun onlyAKnownEmptyChatTakesAModelAtOnce() {
+        assertTrue(SwitchWords.takesAtOnce(Session(id = "a"), loaded = 0))
+        // history not loaded yet, or failed to load: the hub's count says it is not empty
+        assertFalse(SwitchWords.takesAtOnce(Session(id = "a", stats = SessionStats(messages = 4)), loaded = 0))
+        assertFalse(SwitchWords.takesAtOnce(Session(id = "a"), loaded = 2))
+        // the session itself not loaded: not known empty
+        assertFalse(SwitchWords.takesAtOnce(null, loaded = 0))
     }
 }

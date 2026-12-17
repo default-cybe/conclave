@@ -85,6 +85,7 @@ import dev.conclave.client.logic.HubAddresses
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.MePatch
 import dev.conclave.client.model.PasswordStatus
+import dev.conclave.client.setAutoUpdate
 import dev.conclave.client.updateMe
 import dev.conclave.client.me
 import dev.conclave.client.logic.Appearance
@@ -112,7 +113,7 @@ enum class SettingsPage(val label: String) {
     AGENTS("Agents"),
     MEMORY("Memory"),
     REFLECT("Reflect"),
-    // the phone imports only; export is on the web, Settings, Import & export
+    // past chats from other apps; the hub's own backup and restore are under Hub (the owner's)
     IMPORT("Import past chats"),
     USAGE("Usage"),
     DEVICES("Devices"),
@@ -149,7 +150,7 @@ fun SettingsScreen(
     onOpenWorkflowSettings: () -> Unit = {},
     onOpenPeople: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
-    /** accounts, limit-fallback, refusal-fallback, gateway or secrets. */
+    /** accounts, limit-fallback, refusal-fallback, gateway, secrets, backup or audit. */
     onOpen: (String) -> Unit = {},
 ) {
     val container = LocalAppContainer.current
@@ -257,6 +258,34 @@ fun SettingsScreen(
                         }
                     }
                 })
+            }
+            // Install updates automatically (web Settings > Updates); a hub from before it has no auto
+            val status = hubUpdate
+            if (isOwner && status != null && status.flag(true, "install", "canUpdate")) {
+                if (status["auto"] == null) {
+                    Note("Automatic updates need a newer hub. Update the hub first.")
+                } else {
+                    fun setAuto(auto: Boolean? = null, window: String? = null) = scope.launch {
+                        try {
+                            hubUpdate = hub.api { it.setAutoUpdate(auto, window) }
+                        } catch (e: Exception) {
+                            say(adminError(e, "automatic updates"))
+                        }
+                    }
+                    ToggleRow("Install updates automatically", "Updates install by themselves when nothing is running. Device daemons update too.", status.flag(true, "auto", "on")) { setAuto(auto = it) }
+                    if (status.flag(true, "auto", "on")) {
+                        val window = (status.path("auto", "window") as? JsonPrimitive)?.contentOrNull ?: "idle"
+                        val hours = (status.path("auto", "hours") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val help = if (window == "night") "At night, $hours on the hub's clock, when nothing runs." else "As soon as nothing has run for a while."
+                        NavRow("When", help, onClick = {
+                            choosing = Choice("When", help, listOf("idle" to "When idle", "night" to "At night"), window) { v -> setAuto(window = v) }
+                        })
+                    }
+                }
+            }
+            if (isOwner) {
+                NavRow("Backup and restore", "Save the hub's state as a file, or load one", onClick = { onOpen("backup") })
+                NavRow("Audit log", "What was done on the hub, newest first", onClick = { onOpen("audit") })
             }
             // the hub's identity, to compare with Settings on the hub
             info?.fingerprint?.takeIf { it.isNotBlank() }?.let { InfoRow("Fingerprint", HubKeys.groups(it)) }

@@ -42,6 +42,45 @@ const server = mockServer((_req, body) => {
   if (last.includes('fail')) {
     return sseResponse([e('response.created', { response: { id: 'r' } }), e('response.failed', { response: { error: { code: 'rate_limit_exceeded', message: 'Slow down' } } })]);
   }
+  if (last.includes('toolstart')) {
+    // a function call opened, then a clean EOF with no response.completed
+    return sseResponse([e('response.created', { response: { id: 'r' } }), e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_x', name: 'Read', arguments: '' } })]);
+  }
+  if (last.includes('finalargs')) {
+    // the call's arguments come only in the final response's output
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_f', name: 'Read', arguments: '' } }),
+      e('response.completed', { response: { status: 'completed', output: [{ type: 'function_call', id: 'fc', call_id: 'call_f', name: 'Read', arguments: '{"path":"a.ts"}' }] } }),
+    ]);
+  }
+  if (last.includes('unclosed')) {
+    // a whole reply, but the call never got its final arguments anywhere
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_u', name: 'Read', arguments: '' } }),
+      e('response.function_call_arguments.delta', { item_id: 'fc', output_index: 0, delta: '{"path":' }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
+  if (last.includes('textcut')) {
+    return sseResponse([e('response.output_text.delta', { item_id: 'm', output_index: 0, delta: 'half an ans' })]);
+  }
+  if (last.includes('noargs')) {
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_y', name: 'Read', arguments: '' } }),
+      e('response.output_item.done', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_y', name: 'Read', arguments: '{}' } }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
+  if (last.includes('phases')) {
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'message', id: 'm1', role: 'assistant', phase: 'commentary', content: [] } }),
+      e('response.output_text.delta', { item_id: 'm1', output_index: 0, delta: 'Checking.' }),
+      e('response.output_item.done', { output_index: 0, item: { type: 'message', id: 'm1', phase: 'commentary', content: [{ type: 'output_text', text: 'Checking.' }] } }),
+      // done only: no added, no deltas
+      e('response.output_item.done', { output_index: 1, item: { type: 'message', id: 'm2', phase: 'final_answer', content: [{ type: 'output_text', text: 'All good.' }] } }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
   if (last.includes('cut')) {
     return sseResponse([
       e('response.output_item.added', { output_index: 0, item: { type: 'message', id: 'm' } }),
@@ -162,9 +201,66 @@ describe('OpenAIResponsesProvider', () => {
     expect(err.kind).toBe('rate_limit');
   });
 
+  test('a function call cut by a clean EOF before response.completed is a network error, never a tool_use', async () => {
+    const err = await expectReject(collect(provider().stream(ask('toolstart'))));
+    expect(err.kind).toBe('network');
+    expect(err.retryable).toBe(true);
+  });
+
+  test('final arguments in response.completed output are used for a call that had no done event', async () => {
+    const done = doneOf(await collect(provider().stream(ask('finalargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'call_f', name: 'Read', input: { path: 'a.ts' } }]);
+  });
+
+  test('a call that never got its final arguments is a network error, even after response.completed', async () => {
+    const err = await expectReject(collect(provider().stream(ask('unclosed'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before response.completed is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(ask('textcut'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty arguments still runs', async () => {
+    const done = doneOf(await collect(provider().stream(ask('noargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'call_y', name: 'Read', input: {} }]);
+  });
+
+  test('assistant phases (commentary, final_answer) survive the round trip, also for a done-only item, and never go on user items', async () => {
+    const done = doneOf(await collect(provider().stream(ask('phases'))));
+    expect(done.content).toEqual([
+      { type: 'text', text: 'Checking.', phase: 'commentary' },
+      { type: 'text', text: 'All good.', phase: 'final_answer' },
+    ]);
+    const body = provider().buildBody(ask('next', { messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }, { role: 'assistant', content: done.content }, { role: 'user', content: [{ type: 'text', text: 'next' }] }] })) as any;
+    expect(body.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] },
+      { type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Checking.' }] },
+      { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'All good.' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'next' }] },
+    ]);
+  });
+
   test('incomplete response maps to max_tokens', async () => {
     const done = doneOf(await collect(provider().stream(ask('cut'))));
     expect(done.stopReason).toBe('max_tokens');
     expect(done.content).toEqual([{ type: 'text', text: 'partial' }]);
+  });
+
+  test('a model the catalog does not know yet, whose listing advertised effort, still gets reasoning', () => {
+    const p = provider();
+    // the catalog's guess for a fresh id: no thinking; the registry's listing (supported_parameters, a plan's efforts) said it thinks
+    expect(p.model('astra-fresh-1').thinking).toBe(false);
+    const body = p.buildBody(ask('go', { model: 'astra-fresh-1', thinking: { effort: 'high' }, temperature: 0.2 })) as any;
+    expect(body.reasoning).toEqual({ effort: 'high', summary: 'auto' });
+    expect(body.include).toEqual(['reasoning.encrypted_content']);
+    expect(body.temperature).toBeUndefined();
+    // no thinking asked: nothing changes for it
+    const plain = p.buildBody(ask('go', { model: 'astra-fresh-1', temperature: 0.2 })) as any;
+    expect(plain.reasoning).toBeUndefined();
+    expect(plain.temperature).toBe(0.2);
   });
 });

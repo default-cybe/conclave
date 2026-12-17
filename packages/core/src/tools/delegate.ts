@@ -71,7 +71,7 @@ const DESCRIPTION = `Hand a job to a Code or Assistant session on one of the own
 - to: "code" works in a folder with files and a shell. "assistant" does mail, calendar, the browser and the owner's day.
 - agent: for code, explore (read-only search, the default when readOnly) or coder (changes, the default otherwise). For the assistant, leave it out.
 - model: only when the owner names a model for this job ("provider/model" from the model picker, or fast, smart, deep). Left out, the session runs on its agent's own model. A named model that is not usable here is refused, never swapped for another.
-- device: a name from the list below; the hub when left out. folder: where to work on it, as a path or ~/...; its home folder when left out.
+- device: a name from "Devices for Delegate" at the end of the system prompt; the hub when left out. folder: where to work on it, as a path or ~/...; its home folder when left out.
 - prompt: the full brief. The session sees nothing of this conversation, so give the exact paths, names and words the owner used, what to look for, and what to return.
 - readOnly: true unless the owner asked for changes or for a file to be made on that device. A read-only session gets no file-editing tools. It runs in this session's permission mode either way.
 - background: return at once; the answer arrives later in a <subagent_result> block. Use it for long jobs.
