@@ -74,7 +74,8 @@ describe('artifact sandbox', () => {
   test('markdown renders with the app Markdown, never in a frame', () => {
     const v = src('features/next/panel/ArtifactView.tsx');
     expect(v).toContain("const framed = doc.lang !== 'markdown';");
-    expect(v).toMatch(/view === 'preview' && framed \? \(\s*<iframe/);
+    expect(v).toMatch(/view === 'preview' && framed \? \(\s*<StaticFrame/);
+    expect(v).toMatch(/view === 'preview' \? \(\s*<div className="nx-art-md">\s*<Markdown/);
     expect(v).not.toMatch(/allow-same-origin/);
   });
 });
