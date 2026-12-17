@@ -9,7 +9,7 @@
  */
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep, win32 } from 'node:path';
 import type { Session } from '../types';
 import type { Machine } from '../machine/types';
 import { isHubPrivatePath, privateRefusal } from '../machine/private';
@@ -87,6 +87,18 @@ export interface SharedFileMeta {
 /** `ident` is the checked hub file's dev and ino, so a download reads that same file (engine sharedFile). */
 export type ShareCheck = { ok: true; file: SharedFileMeta; machine: Machine; ident?: { dev: number; ino: number } } | { ok: false; code: 'missing' | 'too_big' | 'refused'; message: string };
 
+/** True for a Windows absolute path (C:\ or C:/, or a \\server\share UNC path): it names a file on a Windows device, never on the hub. */
+export function isWindowsPath(p: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(p);
+}
+
+/** Windows rules: separators normalised, `..` resolved, case ignored. */
+function winWithin(p: string, dir: string): boolean {
+  const a = win32.normalize(p).toLowerCase();
+  const d = win32.normalize(dir).toLowerCase();
+  return a === d || a.startsWith(d.endsWith('\\') ? d : d + '\\');
+}
+
 function clean(p: string): string {
   const n = normalize(p);
   return n.length > 1 && n.endsWith(sep) ? n.slice(0, -1) : n;
@@ -145,6 +157,7 @@ const OUTSIDE = 'Refused: only files in this session\'s folder, its outputs fold
  * shortcut: on a paired device the check is the path prefix and a stat (no realpath there); that device is the owner's own machine.
  */
 export async function checkShareable(path: string, roots: ShareRoot[], hubHome: string, userHome = homedir()): Promise<ShareCheck> {
+  if (path && isWindowsPath(path)) return checkWindows(path, roots);
   if (!path || !isAbsolute(path)) return refused('Refused: give an absolute path, or one relative to the session folder.');
   const abs = clean(resolve(path));
   const home = clean(resolve(hubHome));
@@ -193,4 +206,30 @@ export async function checkShareable(path: string, roots: ShareRoot[], hubHome: 
   if (st.size > SHARE_MAX_BYTES) return { ok: false, code: 'too_big', message: `Refused: ${abs} is ${(st.size / 1024 / 1024).toFixed(1)} MB; the limit is 30 MB.` };
   const name = basename(abs);
   return { ok: true, machine: root.machine, file: { path: target, device: root.device, name, mediaType: mediaTypeOf(name), size: st.size }, ...(ident ? { ident } : {}) };
+}
+
+/** A Windows path: only a root on a paired Windows device can hold it (never the hub), checked by prefix and a stat there like any device root. */
+async function checkWindows(path: string, roots: ShareRoot[]): Promise<ShareCheck> {
+  const abs = win32.normalize(path);
+  const winRoots = roots.filter((r) => r.device !== 'local' && isWindowsPath(r.dir));
+  const root = winRoots.find((r) => winWithin(abs, r.dir));
+  if (!root) {
+    const list = winRoots.map((r) => `${win32.normalize(r.dir)} on ${r.machine.name}`).join('; ');
+    return refused(
+      list
+        ? `Refused: ${abs} is outside the folders this session can share from on a Windows device: ${list}. Copy the file into one of them, then share it.`
+        : `Refused: ${abs} is a Windows path, but this session has no folder on a Windows device to share from. ${OUTSIDE.slice('Refused: '.length)}`,
+    );
+  }
+  let st;
+  try {
+    st = await root.machine.stat(abs);
+  } catch {
+    st = null;
+  }
+  if (!st) return { ok: false, code: 'missing', message: `No file at ${abs}.` };
+  if (st.type !== 'file') return refused(`Refused: ${abs} is not a regular file.`);
+  if (st.size > SHARE_MAX_BYTES) return { ok: false, code: 'too_big', message: `Refused: ${abs} is ${(st.size / 1024 / 1024).toFixed(1)} MB; the limit is 30 MB.` };
+  const name = win32.basename(abs);
+  return { ok: true, machine: root.machine, file: { path: abs, device: root.device, name, mediaType: mediaTypeOf(name), size: st.size } };
 }

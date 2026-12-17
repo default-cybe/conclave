@@ -11,7 +11,8 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- Hub updates no longer restart the hub when a session starts while the update downloads, and the desktop app no longer updates itself during a meeting; both wait until nothing runs. "Update anyway" still installs at once.
+- Hub updates no longer restart the hub when a session starts while the update downloads, and the desktop app no longer updates itself during a meeting; both wait until nothing runs. A live or paused meeting and a calendar or mail write being applied now count as running work too, the desktop app also waits while the meeting overlay is open or a stopped meeting still sends its last transcript, and it asks its own hub about every kind of work. "Update when idle" no longer installs a newer release than the one the owner picked. "Update anyway" still installs at once.
+- ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 
 ## [0.4.147] - 2026-12-17
 
