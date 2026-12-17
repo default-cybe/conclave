@@ -223,6 +223,47 @@ describe('extract', () => {
     expect(calls[1].prompt).not.toContain('moved ntfy');
   });
 
+  test('a rewind during an extraction saves nothing it read, and the replacement messages are read next', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { mem, calls } = mk({ complete: async (o) => (o.prompt.includes('Fedora') ? (await gate, '{"add":[{"content":"The owner runs Fedora on the laptop","kind":"fact","scope":"global"}],"update":[]}') : '{"add":[],"update":[]}') });
+    const kv = new KvRepo(env.db);
+    kv.set('memory.extract.s6', 2);
+    const head = [msg('user', 'hello there, a long enough first line', 's6', 1), msg('assistant', 'Hi.', 's6', 2)];
+    const run = mem.extract('s6', [...head, msg('user', 'I switched the laptop to Fedora for good last week.', 's6', 3), msg('assistant', 'Noted.', 's6', 4)], {});
+    await Bun.sleep(5);
+    mem.rewound('s6', 2);
+    release();
+    await run;
+    expect(mem.list().some((m) => m.content.includes('Fedora'))).toBe(false);
+    expect(kv.get('memory.extract.s6', 0)).toBe(2);
+    // the new turn reuses seqs 3 and 4
+    await mem.extract('s6', [...head, msg('user', 'Actually I kept Ubuntu on the laptop after all.', 's6', 3), msg('assistant', 'Noted.', 's6', 4)], {});
+    expect(calls.at(-1)?.prompt).toContain('kept Ubuntu');
+    expect(kv.get('memory.extract.s6', 0)).toBe(4);
+    // a rewind with nothing in flight moves the offset back too
+    mem.rewound('s6', 1);
+    expect(kv.get('memory.extract.s6', 0)).toBe(1);
+  });
+
+  test('a report that joins a running extraction is credited by it', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { mem } = mk({ complete: async () => (await gate, '{"add":[{"content":"The owner keeps backups on the NAS","kind":"fact","scope":"global"}],"update":[]}') });
+    mem.inOwnNotes = async (xs: string[]) => xs.map(() => true);
+    const messages = [msg('user', 'My backups all go to the NAS every night now.', 's5', 1), msg('assistant', 'Noted.', 's5', 2)];
+    const first = { inNotes: 0 };
+    const joined = { inNotes: 0 };
+    // a turn's extraction runs; the digest asks for the same messages meanwhile, then a third call comes
+    const a = mem.extract('s5', messages, { report: first });
+    const b = mem.extract('s5', messages, { report: joined });
+    const c = mem.extract('s5', messages, {});
+    release();
+    await Promise.all([a, b, c]);
+    expect(first.inNotes).toBe(1);
+    expect(joined.inNotes).toBe(1);
+  });
+
   test('system reminders are not user speech: not in the transcript, not in the ranking seed', () => {
     const only: Message = { ...msg('user', 'x', 's7', 1), content: [reminder('Relevant memories (from earlier sessions; may be outdated):\n- [mem_1] The owner lives in Berlin')] };
     expect(renderTranscript([only])).toBe('');

@@ -1299,6 +1299,8 @@ export class Engine implements EngineApi {
       }
     }
     this.repos.messages.truncateAfter(id, seq);
+    // the next messages reuse the cut seqs: extraction picks up from the cut, and a run in flight drops what it read
+    this.memoryFor(this.accountOf(s)).rewound?.(id, seq);
     const count = this.repos.messages.list(id).length;
     const next = { ...this.requireSession(id), stats: { ...s.stats, messages: count }, status: 'idle' as SessionStatus, updatedAt: Date.now() };
     this.repos.sessions.update(next);

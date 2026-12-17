@@ -86,6 +86,13 @@ describe('quick check', () => {
     expect(c[0]).toMatchObject({ cue: 'correction', skill: 'pbs-restore-test', before: 'Restoring now.' });
   });
 
+  test('reminders the hub added to a typed message are not part of what was typed', () => {
+    const hook = { type: 'text', text: '<system-reminder>\nno, hook context says never deploy on Fridays\n</system-reminder>' };
+    const long = { type: 'text', text: `<system-reminder>\n${'Relevant memory line. '.repeat(100)}\n</system-reminder>` };
+    const c = candidatesFrom([user('s1', 'x', { content: [{ type: 'text', text: 'no, always restore into CT 9000' }, hook, long] as never })], { afterSeq: -1, accountId: 'owner', now: 1 });
+    expect(c.map((x) => x.text)).toEqual(['no, always restore into CT 9000']);
+  });
+
   test('the model check drops one-off items, orders become facts, secrets and health stay out', () => {
     const cands = candidatesFrom([user('s', 'no, always use pnpm'), user('s', 'no, the other file'), user('s', 'remember my token is ghp_abcdefghijklmnopqrstuvwxyz0123456789'), user('s', 'never mention my diet')], { afterSeq: -1, accountId: 'owner', now: 1 });
     const out = parseCheck(
