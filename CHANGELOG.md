@@ -11,7 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- Several background fixes on the hub: opening a member's calendar no longer marks the owner's calendar change in progress as failed; a routine precheck now notices changes past its first 2000 characters and tries again after a failed run; catching up after a reconnect stops and reloads instead of piling up on a slow connection; following the logs no longer skips lines when more than 1000 arrive at once; a quick agent command no longer waits behind a test suite that is itself waiting its turn.
+- Several background fixes on the hub: opening a member's calendar no longer marks the owner's calendar change in progress as failed, and a member's change cut off by a restart is closed at the next start; a routine precheck now notices changes past its first 2000 characters, tries again after a failed run, and runs again after its command, device or folder is edited; catching up after a reconnect stops and reloads before it can drop events on a slow connection; following the logs no longer skips lines when more than 1000 arrive at once; a quick agent command no longer waits behind a test suite that is itself waiting its turn, and the owner's build no longer waits behind an agent's suite that is waiting for a command slot.
 
 ## [0.4.147] - 2026-12-17
 
