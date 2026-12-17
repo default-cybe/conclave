@@ -73,6 +73,9 @@ fun LiveSpeed(sessionId: String) {
     )
 }
 
+/** The loaded transcript of the open chat or session, for the chat's average speed in a reply's speed tap. */
+val LocalChatMessages = androidx.compose.runtime.compositionLocalOf<List<Message>> { emptyList() }
+
 /** "61 tok/s" from a finished reply's usage; a long press shows the tokens and times. Nothing without the hub's figures. */
 @Composable
 fun TurnSpeedText(messages: List<Message>, tint: Color) {
@@ -94,6 +97,10 @@ fun TurnSpeedText(messages: List<Message>, tint: Color) {
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Text(speed.detail, style = ConclaveType.meta, color = Conclave.colors.fg2, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+            // the chat's average (web features/next/chat/Speed.tsx): all its replies' output tokens over their generation time
+            val all = LocalChatMessages.current
+            val chat = remember(all) { Speed.turn(all) }?.let { Speed.rateWords(it.rate) }.orEmpty()
+            if (chat.isNotEmpty()) Text("This chat: $chat on average", style = ConclaveType.metaNum, color = Conclave.colors.fg2, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         }
     }
 }

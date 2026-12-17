@@ -534,7 +534,7 @@ fun ChatScreen(
                     LoadingBox()
                 } else {
                     // tool rows name files relative to the session's folder; the text is at the Text size of Settings, Appearance
-                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity(), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add) {
+                    CompositionLocalProvider(LocalSessionCwd provides session?.cwd, LocalDensity provides chatDensity(), dev.conclave.app.ui.common.LocalCommentOn provides vm.comments::add, dev.conclave.app.ui.conversation.LocalChatMessages provides live.messages) {
                         LazyColumn(
                             state = listState,
                             reverseLayout = true,
