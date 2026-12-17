@@ -53,6 +53,48 @@ extension ConclaveClient {
         if let time { b["time"] = .string(time) }
         return try await send("PUT", ["api", "memory", "digest"], JSONValue.object(b))
     }
+
+    /// GET /api/memory/review: what the learning job found in one imported chat only (web features/import/Review.tsx).
+    public func memoryReview() async throws -> [MemoryReviewItem] { try await get(["api", "memory", "review"]) }
+
+    /// POST /api/memory/review: accepted ones go in memory, rejected ones are deleted.
+    public func answerMemoryReview(accept: [String] = [], reject: [String] = []) async throws -> MemoryReviewAnswer {
+        try await send("POST", ["api", "memory", "review"], JSONValue.object(["accept": .array(accept.map { .string($0) }), "reject": .array(reject.map { .string($0) })]))
+    }
+}
+
+/// GET /api/memory/review (core client MemoryReviewItem).
+public struct MemoryReviewItem: Sendable, Hashable, Decodable, Identifiable {
+    public var memory: MemoryEntry
+    /// The quote it came from.
+    public var evidence: String?
+    public var basis: String?
+    public var source: String?
+    public var device: String?
+    public var observedAt: Int64?
+    public var seenCount = 1
+    public var sessionTitle: String?
+
+    public var id: String { memory.id }
+
+    private enum K: String, CodingKey { case memory, evidence, basis, source, device, observedAt, seenCount, sessionTitle }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        memory = try c.decode(MemoryEntry.self, forKey: .memory)
+        evidence = try? c.opt(.evidence)
+        basis = try? c.opt(.basis)
+        source = try? c.opt(.source)
+        device = try? c.opt(.device)
+        observedAt = try? c.opt(.observedAt)
+        seenCount = (try? c.or(.seenCount, 1)) ?? 1
+        sessionTitle = try? c.opt(.sessionTitle)
+    }
+}
+
+/// POST /api/memory/review answer.
+public struct MemoryReviewAnswer: Sendable, Hashable, Decodable {
+    public var accepted = 0
+    public var rejected = 0
 }
 
 /// GET /api/memory/digest (core client DigestSettingsDto).

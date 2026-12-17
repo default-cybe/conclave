@@ -57,3 +57,67 @@ struct UsageBreakdownTests {
         #expect(!r.truncated)
     }
 }
+
+// By model on plans (web UsagePage worth sort and cacheRate): $0 bills rank by value, then calls, with each row's cache read share.
+struct UsageModelRowsTests {
+    private func b(_ key: String, cost: Double = 0, value: Double? = nil, calls: Int64, input: Int64 = 0, read: Int64 = 0, write: Int64 = 0) -> UsageBucket {
+        var x = UsageBucket(key: key, inputTokens: input, costUsd: cost, apiValueUsd: value, calls: calls)
+        x.cacheReadTokens = read
+        x.cacheWriteTokens = write
+        return x
+    }
+
+    @Test func plansRankByValueThenCalls() {
+        let rows = UsageWords.modelRows([
+            b("billed", cost: 0.5, calls: 3),
+            b("plan-big", value: 40, calls: 900),
+            b("plan-busy", calls: 5000),
+            b("plan-quiet", calls: 10),
+            b("idle", calls: 0),
+        ])
+        // by bill alone "billed" came first and the plans kept their hub order
+        #expect(rows.map(\.key) == ["plan-big", "billed", "plan-busy", "plan-quiet"])
+        #expect(UsageWords.modelRows((0..<20).map { b("m\($0)", calls: Int64($0 + 1)) }).count == 12)
+    }
+
+    @Test func eachRowShowsItsCacheReadShare() {
+        let r = b("gpt", calls: 4, input: 300, read: 600, write: 100)
+        #expect(UsageWords.cacheShare(r) == 0.6)
+        #expect(UsageWords.modelLine(r) == "4 calls, 300 in, 0 out, 60% read from cache")
+        #expect(UsageWords.cacheShare(b("none", calls: 1)) == nil)
+        #expect(UsageWords.modelLine(b("none", calls: 1)) == "1 calls, 0 in, 0 out")
+    }
+
+    // By model can show every model, and By account says how much each account read from cache
+    @Test func allModelsAndAccountCacheShare() {
+        #expect(UsageWords.modelRows((0..<20).map { b("m\($0)", calls: Int64($0 + 1)) }, limit: .max).count == 20)
+        let a = b("work", calls: 4, input: 300, read: 600, write: 100)
+        #expect(UsageWords.accountLine(a).hasSuffix(", 4 calls, 60% read from cache"))
+        #expect(UsageWords.accountLine(b("idle", calls: 2)).hasSuffix(", 2 calls"))
+    }
+}
+
+// Usage reads a range's totals, comparison and By chat together: switching 30 days to Today never pairs two ranges.
+struct UsageRangeDataTests {
+    private struct Boom: Error {}
+    private func sum(_ cost: Double) -> UsageSummary { UsageSummary(totals: UsageBucket(costUsd: cost)) }
+    private func chats(_ n: Int64) throws -> UsageByChat { try JSONDecoder().decode(UsageByChat.self, from: Data(#"{"totalTokens":\#(n),"chats":[]}"#.utf8)) }
+
+    @Test func aFailedReadNeverKeepsAnotherRangesData() throws {
+        let month = UsageRangeData(.month, summary: .success(sum(30)), prev: .success(sum(20)), chats: .success(try chats(300)), last: nil)
+        // Today's summary and By chat fail: nothing of the 30 days stays, the error shows
+        let today = UsageRangeData(.today, summary: .failure(Boom()), prev: .success(sum(1)), chats: .failure(Boom()), last: month)
+        #expect(today.summary == nil && today.chats == nil && today.error != nil)
+        #expect(today.prev?.totals.costUsd == 1)
+        // a refresh of the same range keeps its own totals; a failed comparison or By chat is left out
+        let again = UsageRangeData(.month, summary: .failure(Boom()), prev: .failure(Boom()), chats: .failure(Boom()), last: month)
+        #expect(again.summary?.totals.costUsd == 30 && again.prev == nil && again.chats == nil && again.error != nil)
+    }
+
+    @Test func dataShowsOnlyForItsOwnRange() throws {
+        let month = UsageRangeData(.month, summary: .success(sum(30)), prev: .success(sum(20)), chats: .success(try chats(300)), last: nil)
+        // Today picked, its reads not back yet (or a late 30-day answer): nothing of the 30 days is shown
+        #expect(month.shown(for: .today) == nil)
+        #expect(month.shown(for: .month)?.summary?.totals.costUsd == 30)
+    }
+}

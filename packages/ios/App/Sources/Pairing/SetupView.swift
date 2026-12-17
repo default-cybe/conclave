@@ -143,7 +143,7 @@ struct SetupView: View {
             }
         }
         // a sign-in or key added in the sheet shows here when it closes
-        .onChange(of: sheet) { _, s in if s == nil { Task { await hub.loadModels() } } }
+        .onChange(of: sheet) { _, s in if s == nil { Task { await hub.loadModels(force: true) } } }
     }
 
     private var yoursStep: some View {
