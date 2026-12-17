@@ -301,6 +301,15 @@ describe('writing behind approval', () => {
     expect(dav!.requests.some((r) => r.method === 'PUT')).toBe(false);
   });
 
+  test("opening a member's calendar mid-run leaves the owner's write in progress alone", async () => {
+    const { pim, db, repos } = await setup();
+    const p = await pim.proposeEvent({ action: 'create', calendar: 'Personal', event: { title: 'Run', start: '2026-10-22T07:00', end: '2026-10-22T07:45' } }, 'ses_1');
+    expect(pim.store.claim(p.id)).toBe(true);
+    // a member's store is made on first use while the owner's write is going
+    new PimStore(db, repos.kv, () => NOW, 'acct_member');
+    expect(pim.store.proposal(p.id)!.status as string).toBe('applying');
+  });
+
   test('a change keeps the fields it does not name', async () => {
     const { pim } = await setup();
     dav!.put('Personal', 'lunch.ics', lunch);
