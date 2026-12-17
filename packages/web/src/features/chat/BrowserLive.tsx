@@ -24,6 +24,8 @@ import { browserCalls, liveWords, showLive } from './liveBrowser';
 import { usePreviewOpen, togglePreview } from '@/features/preview/PreviewPane';
 import { sessionCanvasHref } from '@/features/canvas/model';
 import { useModeOn } from '@/features/home/modes';
+import { useNext } from '@/lib/next';
+import { SlotActions, useOverflow, useSlot } from '@/lib/next/theme';
 
 /** How often the line asks the hub whether the session's page is open, while the session has used the browser. */
 const STATUS_MS = 3_000;
@@ -79,6 +81,14 @@ export function BrowserLive({ sessionId, narrow = false, preview = false }: { se
   const [live, setLive] = useState<BrowserLiveDto>();
   const [open, setOpen] = useState(false);
   const canvas = useModeOn('canvas');
+  // the Next look: Preview and Open in Canvas are composer.live slot items, so a theme pack can move them (e.g. into +)
+  const next = useNext();
+  const phone = useIsMobile();
+  const ctx = { surface: preview ? ('code' as const) : ('chat' as const), phone, sessionId };
+  const liveIds = [...useSlot('composer.live', ctx), ...useOverflow('composer.live', ctx).filter((a) => a.home === 'composer.live').map((a) => a.id)];
+  const extra = next && preview ? liveIds.filter((id) => id !== 'preview' && id !== 'canvas.open') : [];
+  const showPreview = preview && (!next || liveIds.includes('preview'));
+  const showCanvas = preview && canvas && (!next || liveIds.includes('canvas.open'));
 
   useEffect(() => {
     if (!calls.used) return;
@@ -97,12 +107,13 @@ export function BrowserLive({ sessionId, narrow = false, preview = false }: { se
   }, [sessionId, calls.used]);
 
   const shown = showLive(calls, live) || open;
-  if (!shown && !preview) return null;
+  if (!shown && !showPreview && !showCanvas && !extra.length) return null;
   const words = liveWords(live, calls.running);
   return (
     <div className={cn('mx-auto flex w-full gap-1 px-8 pb-1 anim-fade phone:px-4 phone:pb-1', narrow ? 'max-w-[784px]' : 'max-w-[924px]')}>
-      {preview && <PreviewButton sessionId={sessionId} />}
-      {preview && canvas && <CanvasButton sessionId={sessionId} />}
+      {showPreview && <PreviewButton sessionId={sessionId} />}
+      {showCanvas && <CanvasButton sessionId={sessionId} />}
+      {extra.length > 0 && <SlotActions slot="composer.live" ctx={ctx} as="bar" ids={extra} />}
       {shown && (
       <button
         type="button"

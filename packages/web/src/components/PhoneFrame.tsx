@@ -19,10 +19,10 @@
  * All conversations, with the account row at its foot. Every other page is
  * under Settings, in its More list.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'wouter';
-import { ArrowLeft, CalendarDays, ChevronDown, Ellipsis, Inbox, Presentation, Search, SquarePen } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bot, CalendarDays, ChevronDown, Ellipsis, House, Inbox, Presentation, Search, SquarePen } from 'lucide-react';
 import { openPalette, useUi } from '@/store/ui';
 import { useHub } from '@/store/store';
 import { cn } from '@/lib/text';
@@ -36,6 +36,7 @@ import { useMeetingHint } from '@/features/meeting/useMeetingHint';
 import { AccountRow } from './AccountMenu';
 import { SIDE_ROWS, SideSessions } from './Sidebar';
 import { openAssistantChat, useNext } from '@/lib/next';
+import { actionOf, Icon, useSlot, type SlotCtx } from '@/lib/next/theme';
 import { NextDrawerList } from '@/features/next/side/NextSidebar';
 import { NextPet } from '@/features/next/pet/NextPet';
 import { isActive, MODE_PAGES, PHONE_MORE, useInboxCount } from './nav';
@@ -428,6 +429,54 @@ function AssistantMainRow({ path, onOpen }: { path: string; onOpen: () => void }
   return <MainRow Icon={CalendarDays} label="Assistant" onClick={onOpen} active={!!home && path === `/s/${home}`} />;
 }
 
+/**
+ * The Next drawer's rows (r8 DESIGN.md 1.2 S11, F17): the same sidepanel.nav slot as the desktop rail, so
+ * Home and Agents are here too; plain counts; Meetings stays a row while it is on (a phone's More has no Meetings).
+ */
+function NextDrawerRows({ path, mode, meetings, inbox, close }: { path: string; mode: StartMode; meetings: boolean; inbox: number; close: () => void }) {
+  const [, navigate] = useLocation();
+  const needs = useHub((s) => Object.keys(s.approvals).length + Object.keys(s.questions).length);
+  const ctx: SlotCtx = { surface: 'side', phone: true };
+  const ids = useSlot('sidepanel.nav', ctx);
+  const count = (n: number, warn?: boolean) => n > 0 && <span className={cn('nx-num ml-auto text-[15px]', warn ? 'text-warn' : 'text-fg-3')}>{n > 99 ? '99+' : n}</span>;
+  const row = (id: string): ReactNode => {
+    switch (id) {
+      case 'new':
+        return <MainRow key={id} Icon={SquarePen} label={NEW_WORDS[mode]} onClick={() => (mode === 'assistant' ? (close(), void openAssistantChat(navigate)) : newChat(navigate))} />;
+      case 'search':
+        return <MainRow key={id} Icon={Search} label="Search" onClick={() => (close(), openPalette())} />;
+      case 'home':
+        return <MainRow key={id} Icon={House} label="Home" to="/" active={path === '/'} />;
+      case 'agents':
+        return (
+          <MainRow key={id} Icon={Bot} label="Agents" to="/dashboard" active={path === '/dashboard'}>
+            {count(needs, true)}
+          </MainRow>
+        );
+      case 'inbox':
+        return (
+          <Fragment key={id}>
+            <MainRow Icon={Inbox} label="Inbox" to="/approvals" active={path === '/approvals' || path === '/inbox'}>
+              {count(inbox)}
+            </MainRow>
+            {meetings && <MeetingsMainRow active={path === '/meetings' || path.startsWith('/meetings/')} />}
+          </Fragment>
+        );
+      case 'mode.pages':
+        return (MODE_PAGES[mode] ?? []).map((to) => {
+          const r = SIDE_ROWS[to];
+          return <MainRow key={to} Icon={r.Icon} label={r.label} to={r.to} active={isActive(r, path)} />;
+        });
+      case 'more':
+        return <MainRow key={id} Icon={Ellipsis} label="More" to={PHONE_MORE} active={path === PHONE_MORE} />;
+    }
+    if (id.startsWith('page:')) return <MainRow key={id} Icon={ArrowUpRight} label={SIDE_ROWS[id.slice(5)]?.label ?? id.slice(5)} to={id.slice(5)} active={path.startsWith(id.slice(5))} />;
+    const a = actionOf(id);
+    return a && <MainRow key={id} Icon={() => <Icon name={a.icon} size={20} />} label={a.label} onClick={() => (close(), a.run(ctx))} />;
+  };
+  return <>{ids.map(row)}</>;
+}
+
 function PanelBody() {
   const [loc, navigate] = useLocation();
   const inbox = useInboxCount();
@@ -440,6 +489,10 @@ function PanelBody() {
     <>
       <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pt-2 pb-4">
         <ModeSwitch phone className="mx-1 mb-2 w-fit" />
+        {next ? (
+          <NextDrawerRows path={path} mode={mode} meetings={meetingsOn} inbox={inbox} close={close} />
+        ) : (
+          <>
         {/* Next: Assistant is one chat, so New in Assistant opens it */}
         <MainRow Icon={SquarePen} label={NEW_WORDS[mode]} onClick={() => (next && mode === 'assistant' ? (close(), void openAssistantChat(navigate)) : newChat(navigate))} />
         <MainRow
@@ -467,6 +520,8 @@ function PanelBody() {
           return <MainRow key={to} Icon={r.Icon} label={r.label} to={r.to} active={isActive(r, path)} />;
         })}
         <MainRow Icon={Ellipsis} label="More" to={PHONE_MORE} active={path === PHONE_MORE} />
+          </>
+        )}
         <div className="mt-4">{next ? <NextDrawerList mode={mode} onPick={close} /> : <SideSessions mode={mode} phone onPick={close} />}</div>
       </nav>
       <footer className={cn('shrink-0 px-2.5 pt-1.5 pb-1.5', next && 'flex items-center gap-1')}>

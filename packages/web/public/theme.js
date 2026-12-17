@@ -23,6 +23,14 @@
         root.dataset.look = 'next';
         root.dataset.nextTheme = n.theme || 'dusk'; // core NEXT_DEFAULTS.theme
         if (n.adaptive) root.dataset.nextAdaptive = '';
+        // the theme pack's variables as last applied (src/lib/next/theme/runtime.ts cache), so a reload does not flash the default
+        var pk = JSON.parse(localStorage.getItem('conclave.next.pack.' + (n.pack || n.theme)) || 'null');
+        if (pk && typeof pk.css === 'string') {
+          var st = document.createElement('style');
+          st.id = 'nx-pack-vars';
+          st.textContent = pk.css;
+          document.head.appendChild(st);
+        }
       }
     }
     var meta = document.querySelector('meta[name="theme-color"]:not([media])');

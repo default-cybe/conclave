@@ -109,6 +109,16 @@ enum Radius {
 /// licenses in App/Resources/Fonts). Each size scales with Dynamic Type from the text style it reads as.
 extension Font {
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
+        // the Next look's UI face (r8 DESIGN 2.1): Source Sans 3 at 400 and 600 only; Classic keeps Mona Sans.
+        // NextLook is Observable, so a view that drew text draws again when the look changes.
+        // A pack whose ui role names Mona Sans keeps Classic's face; any other family the app lacks is Source Sans 3.
+        if NextLook.shared.on, NextLook.shared.uiFamily != "Mona Sans" {
+            let next = switch weight {
+            case .medium, .semibold, .bold, .heavy, .black: "SourceSans3-Semibold"
+            default: "SourceSans3-Regular"
+            }
+            return .custom(next, size: size, relativeTo: style)
+        }
         let name = switch weight {
         case .semibold, .bold, .heavy, .black: "MonaSans-SemiBold"
         case .medium: "MonaSans-Medium"
