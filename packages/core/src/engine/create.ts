@@ -713,11 +713,14 @@ async function runRoutine(
         // in the home thread the run is one queued turn: its rules and the refusals nobody can approve hold for that turn only
         let ended!: () => void;
         const done = new Promise<void>((r) => (ended = r));
+        let began!: () => void;
+        const started = new Promise<void>((r) => (began = r));
         const turn = {
           meta: { routine: { id: routine.id, name: routine.name, runId: run.id } },
           start: () => {
             engine.routineTurns.set(id, routine.id);
             if (away) engine.unattended.set(id, away);
+            began();
           },
           end: () => {
             engine.routineTurns.delete(id);
@@ -726,7 +729,8 @@ async function runRoutine(
           },
         };
         await runner.enqueue({ text }, { auto: true, turn });
-        stopped = await waitWithCaps(engine, id, routine, () => done);
+        // the caps count from this turn's start and stop this turn only: the owner's turn ahead of it goes on
+        stopped = await waitWithCaps(engine, id, routine, () => done, { started, stop: () => runner.abortTurn(turn) });
       } else {
         await runner.enqueue({ text }, { auto: true });
         stopped = await waitWithCaps(engine, id, routine, () => runner.waitIdle());
@@ -755,11 +759,19 @@ async function runRoutine(
 }
 
 /** Wait for the run to finish, stopping it at Routine.timeoutMin or maxCostUsd. Returns why it was stopped. */
-async function waitWithCaps(engine: Engine, sessionId: string, routine: import('../types').Routine, idle: () => Promise<void>): Promise<string | undefined> {
+async function waitWithCaps(
+  engine: Engine,
+  sessionId: string,
+  routine: import('../types').Routine,
+  idle: () => Promise<void>,
+  /** A queued turn of its own: the caps start when it starts, and reaching one stops it alone. */
+  turn?: { started: Promise<void>; stop: () => void },
+): Promise<string | undefined> {
   if (!routine.timeoutMin && !routine.maxCostUsd) {
     await idle();
     return undefined;
   }
+  if (turn) await Promise.race([turn.started, idle()]);
   const started = Date.now();
   const cost0 = engine.getSession(sessionId)?.stats?.costUsd ?? 0;
   let stopped: string | undefined;
@@ -770,7 +782,8 @@ async function waitWithCaps(engine: Engine, sessionId: string, routine: import('
       if (routine.timeoutMin && Date.now() - started > routine.timeoutMin * 60_000) stopped = `Stopped after ${routine.timeoutMin} min, the limit for this routine`;
       else if (routine.maxCostUsd && spent > routine.maxCostUsd) stopped = `Stopped at $${spent.toFixed(2)}, over the $${routine.maxCostUsd} limit for this routine`;
       if (stopped) {
-        engine.abort(sessionId);
+        if (turn) turn.stop();
+        else engine.abort(sessionId);
         resolve();
       }
     }, 2_000);

@@ -99,6 +99,77 @@ describe('waiting messages are kept', () => {
     }
   });
 
+  test('a send whose queue write fails is not acknowledged and does not wait', async () => {
+    const t = await startTestEngine({ script: [slow('one'), [{ text: 'ok' }]] });
+    try {
+      const s = await t.engine.createSession({ title: 'Kv', cwd: t.cwd });
+      await startTurn(t, s.id);
+      const kv = t.engine.repos.kv;
+      const set = kv.set.bind(kv);
+      kv.set = () => {
+        throw new Error('disk full');
+      };
+      await expect(t.engine.send(s.id, { text: 'lost?' })).rejects.toThrow('Nothing was queued');
+      kv.set = set;
+      expect(t.engine.queue(s.id)).toEqual([]);
+      await t.engine.runnerFor(s.id).waitIdle();
+      expect(userTexts(t, s.id)).toEqual(['first']);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('a waiting message joins the transcript and leaves the stored queue together: a failed removal keeps it out of the transcript, held', async () => {
+    const t = await startTestEngine({ script: [slow('one'), [{ text: 'ok' }]] });
+    try {
+      const s = await t.engine.createSession({ title: 'Handoff', cwd: t.cwd });
+      await startTurn(t, s.id);
+      const a = await t.engine.send(s.id, { text: 'a' });
+      const kv = t.engine.repos.kv;
+      const del = kv.delete.bind(kv);
+      // the write that takes a off the stored queue fails once
+      let failed = false;
+      kv.delete = (key: string) => {
+        if (key === QUEUE_KEY + s.id && !failed) {
+          failed = true;
+          throw new Error('disk full');
+        }
+        del(key);
+      };
+      await t.engine.runnerFor(s.id).waitIdle();
+      kv.delete = del;
+      expect(failed).toBe(true);
+      // not stored as a message while it still waits stored: a restart cannot run it twice
+      expect(userTexts(t, s.id)).toEqual(['first']);
+      expect(t.engine.queue(s.id).map((q) => [q.id, q.held])).toEqual([[a.pendingId, true]]);
+      expect(kv.get<unknown[]>(QUEUE_KEY + s.id, [])).toHaveLength(1);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('a turn parked for a usage limit keeps its place: what was sent meanwhile runs after the continuation', async () => {
+    const t = await startTestEngine({ script: [slow('one'), [{ text: 'ok' }]] });
+    try {
+      const s = await t.engine.createSession({ title: 'Parked', cwd: t.cwd });
+      await startTurn(t, s.id);
+      await t.engine.send(s.id, { text: 'second' });
+      // the running turn hits a limit with nothing to fall back to (session/limits.ts handleLimit)
+      t.engine.parkForReset(s.id, Date.now() + 3_600_000);
+      await t.engine.runnerFor(s.id).waitIdle();
+      expect(userTexts(t, s.id)).toEqual(['first']);
+      expect(t.engine.getSession(s.id)?.status).toBe('waiting_reset');
+      expect(t.engine.queue(s.id).map((q) => q.text)).toEqual(['second']);
+      // the reset job continues the parked turn first
+      const { resumeAfterReset } = await import('../../src/session/limits');
+      await resumeAfterReset(t.engine, { sessionId: s.id });
+      await t.engine.runnerFor(s.id).waitIdle();
+      expect(userTexts(t, s.id)).toEqual(['first', t.engine.config.get().limits.resumePrompt, 'second']);
+    } finally {
+      await t.close();
+    }
+  });
+
   test('a hub restart keeps the queue: the new engine lists it and runs it in order', async () => {
     const t = await startTestEngine({ script: [slow('one', 1_500), [{ text: 'ok' }]] });
     let next: Awaited<ReturnType<typeof createEngine>> | undefined;

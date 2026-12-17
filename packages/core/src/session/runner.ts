@@ -59,6 +59,7 @@ import { loadPathRules, loadScopedInstructions, type InstructionFile, type PathR
 import { pendingSwitch, switchNote } from '../modes/switch-marker';
 import { designTurnBlocks } from './design-brief';
 import { movedToMain } from './delegated';
+import { EngineError } from '../engine/errors';
 import type { Machine } from '../machine/types';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -391,19 +392,26 @@ export class SessionRunner {
    */
   async enqueue(input: SendInput, opts: { auto?: boolean; resume?: boolean; turn?: TurnHooks } = {}): Promise<SendResult> {
     // a paused session queues what is sent, as a busy one does; it runs after Resume
-    if (this.running || this.isPaused) {
+    // busy, not only running: a subagent's direct run (engine/subagent.ts driveSubagent) owns the transcript too
+    if (this.busy || this.isPaused) {
       if (this.running && input.whenBusy === 'steer' && !opts.auto && !this.current?.turn) {
-        const pending = this.pendingFor(input, 'steer');
-        this.steering.push({ input, pending });
-        this.emitQueue();
-        return { queued: true, pendingId: pending.id };
+        const steer = { input, pending: this.pendingFor(input, 'steer') };
+        this.steering.push(steer);
+        this.acceptQueued(() => (this.steering = this.steering.filter((s) => s !== steer)));
+        return { queued: true, pendingId: steer.pending.id };
       }
       const pending = opts.auto ? undefined : this.pendingFor(input, 'queue');
-      this.queue.push({ input, auto: opts.auto, resume: opts.resume, pending, turn: opts.turn });
-      if (pending) this.emitQueue();
+      const item: Queued = { input, auto: opts.auto, resume: opts.resume, pending, turn: opts.turn };
+      // the continuation of a parked turn goes before what was sent meanwhile
+      if (opts.resume) this.queue.unshift(item);
+      else this.queue.push(item);
+      if (pending) this.acceptQueued(() => (this.queue = this.queue.filter((q) => q !== item)));
       return { queued: true, ...(pending ? { pendingId: pending.id } : {}) };
     }
-    this.queue.push({ input, auto: opts.auto, resume: opts.resume, turn: opts.turn });
+    const item: Queued = { input, auto: opts.auto, resume: opts.resume, turn: opts.turn };
+    // a parked session keeps what was sent while it waited (drain): its continuation runs first
+    if (opts.resume) this.queue.unshift(item);
+    else this.queue.push(item);
     void this.drain();
     return { queued: false };
   }
@@ -496,16 +504,27 @@ export class SessionRunner {
     this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
   }
 
-  /** What waits is stored each time it changes, and a message leaves only once it is in the transcript. */
-  private storeQueue(): void {
+  /** A waiting message is acknowledged only once it is stored: a failed write takes it off again and the send fails. */
+  private acceptQueued(undo: () => void): void {
+    if (!this.storeQueue()) {
+      undo();
+      throw new EngineError(503, 'Conclave could not store this message to send after the running turn. Nothing was queued; send it again.');
+    }
+    this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
+  }
+
+  /** What waits is stored each time it changes, and a message leaves only once it is in the transcript. False when the write failed. */
+  private storeQueue(): boolean {
     const items: StoredQueued[] = [];
     for (const q of [...(this.starting ? [this.starting] : []), ...this.steering, ...this.queue]) if (q.pending) items.push({ input: q.input, pending: q.pending });
     try {
       // shortcut: attachments are stored inline (base64) with the message; move them to files if queues with big files show up
       if (items.length) this.engine.repos.kv.set(QUEUE_KEY + this.id, items);
       else this.engine.repos.kv.delete(QUEUE_KEY + this.id);
+      return true;
     } catch (err) {
       log.warn(`could not store the queue of ${this.id}`, err);
+      return false;
     }
   }
 
@@ -526,6 +545,25 @@ export class SessionRunner {
     const moved = new Set(take.map((s) => s.pending.id));
     this.queue = this.queue.filter((q) => !q.pending || !moved.has(q.pending.id));
     this.steering.push(...take);
+  }
+
+  /** A waiting message joins the transcript and leaves the stored queue in one transaction, so a crash between cannot run it twice. */
+  private addStarted(q: Queued, add: () => Message): Message {
+    let m: Message | undefined;
+    try {
+      this.engine.repos.db.transaction(() => {
+        m = add();
+        this.starting = undefined;
+        if (!this.storeQueue()) throw new Error('could not take the message off the stored queue');
+      })();
+    } catch (err) {
+      // rolled back: it waits again (drain holds it), and apps drop the bubble addMessage announced
+      this.starting = q;
+      if (m) this.engine.bus.emit({ type: 'message.deleted', sessionId: this.id, messageId: m.id });
+      throw err;
+    }
+    this.engine.bus.emit({ type: 'session.queue', sessionId: this.id, queue: this.pending });
+    return m!;
   }
 
   /** The first input that may run: a message Stop held waits for the owner. */
@@ -623,9 +661,39 @@ export class SessionRunner {
     return true;
   }
 
-  /** True while a turn or an agent loop runs for this session. */
+  /** True while a turn, an agent loop or a subagent's direct run (own) goes on for this session. */
   get busy(): boolean {
-    return this.running || this.activeLoops.size > 0;
+    return this.running || this.activeLoops.size > 0 || this.owned > 0;
+  }
+
+  /** Direct runs in progress (own). */
+  private owned = 0;
+
+  /**
+   * Run fn as this session's one writer: a subagent's direct run, from its
+   * first message to its last loop round. What is sent meanwhile waits and
+   * runs after it, never as a second loop on the same transcript.
+   */
+  async own<T>(fn: () => Promise<T>): Promise<T> {
+    this.owned++;
+    try {
+      return await fn();
+    } finally {
+      this.owned--;
+      if (!this.busy) void this.drain();
+    }
+  }
+
+  /**
+   * Stop one turn that is someone else's work (a routine at its cap): queued,
+   * it leaves the queue; running, it is cut. Other turns and what waits go on.
+   */
+  abortTurn(turn: TurnHooks): void {
+    const i = this.queue.findIndex((q) => q.turn === turn);
+    if (i >= 0) {
+      this.queue.splice(i, 1);
+      turn.end?.();
+    } else if (this.current?.turn === turn) this.controller?.abort();
   }
 
   /**
@@ -717,12 +785,17 @@ export class SessionRunner {
   }
 
   waitIdle(): Promise<void> {
-    if (!this.running && this.nextIndex() < 0) return Promise.resolve();
+    if (!this.running && (this.nextIndex() < 0 || this.parked)) return Promise.resolve();
     return new Promise((r) => this.idleWaiters.push(r));
   }
 
+  /** Parked for a usage limit: what waits runs after the resume job's continuation (session/limits.ts resumeAfterReset). */
+  private get parked(): boolean {
+    return this.engine.repos.sessions.get(this.id)?.status === 'waiting_reset';
+  }
+
   private async drain(): Promise<void> {
-    if (this.running) return;
+    if (this.busy) return;
     this.running = true;
     try {
       for (let i = this.nextIndex(); i >= 0; i = this.nextIndex()) {
@@ -804,6 +877,8 @@ export class SessionRunner {
         }
         // the retry answers the failed turn before any late steering gets its own turn
         if (retry) this.queue.unshift(retry);
+        // the turn parked for a usage limit: nothing else starts until its continuation (an owner's send still wakes it)
+        if (this.parked) break;
       }
     } finally {
       this.running = false;
@@ -940,13 +1015,12 @@ export class SessionRunner {
     // the design direction for UI work, when it changed, and again after /clear or a compaction (session/design-brief.ts)
     if (!retry) content.push(...designTurnBlocks(engine, this.id, startSource === 'clear' || startSource === 'compact'));
     // a retry on the next model adds nothing: the turn runs again on the same stored messages
+    const add = () => engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: Object.keys(userMeta).length ? userMeta : undefined });
     const userMsg = retry
       ? ([...engine.turnMessages(this.id)].reverse().find((m) => m.role === 'user' && m.kind === 'normal') ?? { seq: 0 })
-      : engine.addMessage(this.id, { role: 'user', kind: 'normal', content, meta: Object.keys(userMeta).length ? userMeta : undefined });
-    if (q.pending && this.starting === q) {
-      this.starting = undefined;
-      this.emitQueue();
-    }
+      : q.pending && this.starting === q
+        ? this.addStarted(q, add)
+        : add();
     // named here from the prompt before the agent works; the title model runs alongside, the turn does not wait (engine.generateTitle)
     if (isFirstTurn && !retry && !session.meta?.seat) void engine.generateTitle(this.id);
 

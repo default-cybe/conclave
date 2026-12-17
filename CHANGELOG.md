@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- A routine with a time or cost limit that runs in your Assistant thread no longer stops the reply you are waiting on; its limit counts from its own turn and stops only that turn. A message sent to a working subagent now waits for it instead of running alongside it, a session paused at a usage limit continues its cut turn before anything sent meanwhile, and a message that could not be saved to the queue now fails to send instead of looking queued.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed
