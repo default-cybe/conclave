@@ -112,26 +112,66 @@ test('one stringify per account view; owner and member sockets get their own exa
   }
 });
 
-test('a since replay stops at the byte cap and asks for a resync', () => {
+/** A socket whose send() queues `cost` bytes per frame and returns what Bun would (0 when dropped). */
+function replaySocket(cost: number, result: number) {
+  const s = fakeSocket(undefined, null);
+  let buffered = 0;
+  let closed = 0;
+  s.ws.getBufferedAmount = () => buffered;
+  s.ws.send = ((f: string) => {
+    s.sent.push(f);
+    buffered += cost;
+    return result;
+  }) as typeof s.ws.send;
+  s.ws.close = (() => void closed++) as typeof s.ws.close;
+  return { ...s, setBuffered: (n: number) => void (buffered = n), closed: () => closed };
+}
+
+function replay(clients: ClientHub, s: { ws: ServerWebSocket<ClientSocketData>; sent: string[] }, ids: string[], buffered: (n: number) => void, at = 0) {
+  const start = hub.engine.bus.currentSeq;
+  for (const id of ids) hub.engine.bus.emit({ type: 'routine.deleted', routineId: id, accountId: 'owner' });
+  s.sent.length = 0;
+  buffered(at);
+  clients.message(s.ws, JSON.stringify({ type: 'since', seq: start }));
+}
+
+test('a since replay stops below Bun\'s 16 MiB backpressure limit and asks for a resync', () => {
   const clients = new ClientHub(hub.engine);
   try {
-    const s = fakeSocket(undefined, null);
-    let buffered = 0;
-    s.ws.getBufferedAmount = () => buffered;
-    s.ws.send = ((f: string) => {
-      s.sent.push(f);
-      buffered += 20 * 1024 * 1024;
-      return 0;
-    }) as typeof s.ws.send;
+    const s = replaySocket(3 * 1024 * 1024, 100);
     clients.open(s.ws);
-    const start = hub.engine.bus.currentSeq;
-    for (let i = 0; i < 5; i++) hub.engine.bus.emit({ type: 'routine.deleted', routineId: `rt_${i}`, accountId: 'owner' });
-    s.sent.length = 0;
-    buffered = 0;
-    clients.message(s.ws, JSON.stringify({ type: 'since', seq: start }));
-    // two frames fill past 32 MB, then the resync instead of the rest
-    expect(s.sent).toHaveLength(3);
-    expect(JSON.parse(s.sent[2]).type).toBe('resync');
+    replay(clients, s, ['rt_0', 'rt_1', 'rt_2', 'rt_3', 'rt_4'], s.setBuffered);
+    // 0, 3 and 6 MiB queued go out; at 9 MiB the resync goes instead of the rest
+    expect(s.sent).toHaveLength(4);
+    expect(JSON.parse(s.sent[3]).type).toBe('resync');
+    expect(s.closed()).toBe(0);
+  } finally {
+    clients.dispose();
+  }
+});
+
+test('a since replay counts the next frame\'s bytes against the cap', () => {
+  const clients = new ClientHub(hub.engine);
+  try {
+    const s = replaySocket(0, 100);
+    clients.open(s.ws);
+    replay(clients, s, ['rt_small', `rt_${'x'.repeat(2 * 1024 * 1024)}`, 'rt_after'], s.setBuffered, 7 * 1024 * 1024);
+    expect(s.sent).toHaveLength(2);
+    expect(JSON.parse(s.sent[0]).routineId).toBe('rt_small');
+    expect(JSON.parse(s.sent[1]).type).toBe('resync');
+  } finally {
+    clients.dispose();
+  }
+});
+
+test('a since replay closes the socket when Bun drops a frame, never skipping it silently', () => {
+  const clients = new ClientHub(hub.engine);
+  try {
+    const s = replaySocket(0, 0);
+    clients.open(s.ws);
+    replay(clients, s, ['rt_a', 'rt_b', 'rt_c'], s.setBuffered);
+    expect(s.sent).toHaveLength(1);
+    expect(s.closed()).toBe(1);
   } finally {
     clients.dispose();
   }
