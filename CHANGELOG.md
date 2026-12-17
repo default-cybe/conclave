@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Backups now keep other people's tool output and thinking out of a shared chat, include every message of very long chats, and refuse to download a file too big to restore. A damaged backup no longer changes your settings, keys or agents when its restore fails.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

@@ -3,6 +3,7 @@ import type { Server } from 'bun';
 import type { ConclaveConfig } from '@conclave/core/config/index.ts';
 import { ConclaveClient, type HubBackup } from '@conclave/core/client/index.ts';
 import { startHub, type TestHub } from './helpers';
+import type { HonoEnv, ServerContext } from '../src/context';
 
 // a tiny upstream that answers every model call with a fixed JSON body
 let upstream: Server<undefined>;
@@ -97,6 +98,24 @@ describe('GET /api/backup and POST /api/restore', () => {
     const notJson = await hub.api('/api/restore', { method: 'POST', body: 'not json', headers: { 'content-type': 'application/json' } });
     expect(notJson.status).toBe(400);
     expect((await notJson.json()).error).toContain('not valid JSON');
+  });
+
+  test('a backup bigger than a restore takes is refused with a reason, not handed out', async () => {
+    const { Hono } = await import('hono');
+    const { registerBackupRoutes } = await import('../src/routes-backup');
+    const { errorStatus } = await import('../src/http');
+    const size = (await hub.api('/api/backup').then((r) => r.text())).length;
+    const app = new Hono<HonoEnv>();
+    app.onError((e, c) => c.json({ error: e.message }, errorStatus(e) as 413));
+    let cap = size - 100;
+    registerBackupRoutes(app, { engine: hub.engine } as unknown as ServerContext, () => {}, () => cap);
+    const res = await app.request('/api/backup');
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toContain('a restore takes');
+    cap = size + 1_000_000;
+    const ok = await app.request('/api/backup');
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as HubBackup).format).toBe('conclave-backup');
   });
 });
 

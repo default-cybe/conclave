@@ -10,7 +10,7 @@
 import type { Hono } from 'hono';
 import type { HonoEnv, ServerContext } from './context';
 import type { AuditFn } from './routes-extensions';
-import { HttpError, qBool } from './http';
+import { HttpError, qBool, requestBodyMax } from './http';
 
 function fileName(hub: string, at: number): string {
   const day = new Date(at).toISOString().slice(0, 10);
@@ -18,7 +18,8 @@ function fileName(hub: string, at: number): string {
   return `conclave-backup-${name}-${day}.json`;
 }
 
-export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, audit: AuditFn): void {
+/** maxBytes: the largest file POST /api/restore takes; a test passes a small one. */
+export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, audit: AuditFn, maxBytes = () => requestBodyMax(ctx.engine.config.get().server.uploadMaxMb)): void {
   const { engine } = ctx;
 
   app.get('/api/backup', (c) => {
@@ -28,8 +29,17 @@ export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, aud
       throw new HttpError(403, 'Only the owner token can put keys in a backup. Connect with the token from conclave serve, or leave keys out.');
     }
     const backup = engine.backup({ secrets, sessions });
+    const text = JSON.stringify(backup);
+    // a file this hub cannot take back on restore is no backup: say so instead of handing it out
+    const bytes = Buffer.byteLength(text);
+    const max = maxBytes();
+    if (bytes > max) {
+      const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
+      throw new HttpError(413, `This backup would be ${mb(bytes)} and a restore takes ${mb(max)} at most. Leave sessions out, or delete the largest chats, then download again.`);
+    }
     audit(c, 'backup.download', `${backup.counts.sessions} sessions, ${backup.counts.memories} notes${secrets ? ', with keys' : ''}`);
-    return c.json(backup, 200, {
+    return c.body(text, 200, {
+      'content-type': 'application/json; charset=UTF-8',
       'content-disposition': `attachment; filename="${fileName(backup.hub.name, backup.createdAt)}"`,
       'cache-control': 'no-store',
     });

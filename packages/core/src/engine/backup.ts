@@ -7,7 +7,9 @@
  * passwords, Authorization headers) stay out unless the caller asks for them.
  * The owner token is never written.
  *
- * Restore adds what this hub does not have yet. Sessions, messages, notes and
+ * Restore adds what this hub does not have yet. The database part runs first,
+ * in one transaction, so a damaged file changes nothing; settings, keys and
+ * agent files are written only after it succeeded. Sessions, messages, notes and
  * tasks that already exist (same id) are left alone. Agent files and routines
  * from the backup replace ones with the same name or id. Settings are merged
  * into config.json, except the server block (address, port and token stay as
@@ -27,6 +29,7 @@ import type { MemoryEntry, Message, Routine, Session, Task } from '../types';
 import { EngineError } from './errors';
 import { OWNER_ID } from '../people/context';
 import { LOGIN_SECRET_PREFIX } from '../browser/logins';
+import { sharedMessageView } from '../people/shared-chats';
 
 export const BACKUP_FORMAT = 'conclave-backup';
 export const BACKUP_VERSION = 1;
@@ -168,7 +171,13 @@ export function createBackup(host: BackupHost, opts: BackupOptions = {}): HubBac
   const memories = readMemories(host);
   const sessions: Session[] = withSessions ? host.repos.sessions.list({ limit: 1_000_000, accountId: OWNER_ID }) : [];
   const messages: Message[] = [];
-  for (const s of sessions) messages.push(...host.repos.messages.list(s.id));
+  const count = host.repos.db.query('SELECT COUNT(*) AS n FROM messages WHERE session_id = ?');
+  for (const s of sessions) {
+    // the exact count as the limit: list() alone stops at its default page size and a long chat would be cut
+    const { n } = count.get(s.id) as { n: number };
+    // a shared chat: the owner keeps only what their chat view shows of other people's turns (shared-chats.ts)
+    for (const m of host.repos.messages.list(s.id, { limit: n })) messages.push(sharedMessageView(m, OWNER_ID, OWNER_ID));
+  }
   const agents = readAgents(host.config.paths.agents);
 
   return {
@@ -200,6 +209,13 @@ export function parseBackup(data: unknown): HubBackup {
     if (data[k] !== undefined && !Array.isArray(data[k])) throw new EngineError(400, `The backup's ${k} is not a list. The file may be damaged.`);
   }
   if (data.config !== undefined && !isObject(data.config)) throw new EngineError(400, "The backup's settings are not an object. The file may be damaged.");
+  const places = new Set<string>();
+  for (const m of (data.messages as Message[] | undefined) ?? []) {
+    if (!isObject(m)) continue;
+    const at = `${String(m.sessionId)}\u0000${String(m.seq)}`;
+    if (places.has(at)) throw new EngineError(400, "The backup has two messages at the same place in one chat. The file may be damaged.");
+    places.add(at);
+  }
   return {
     ...(data as unknown as HubBackup),
     config: (data.config as Record<string, unknown>) ?? {},
@@ -223,40 +239,6 @@ export async function restoreBackup(host: BackupHost, data: unknown, opts: Resto
   const skipped = emptyCounts();
   const { repos, config } = host;
   const db = repos.db;
-
-  // settings: merged in, the server block stays as it is here
-  let configDone = false;
-  if (opts.config !== false && Object.keys(b.config).length) {
-    const patch = structuredClone(b.config) as Partial<ConclaveConfig> & Record<string, unknown>;
-    delete patch.server;
-    config.update(patch);
-    configDone = true;
-  }
-
-  // keys and named secrets, when the file has them; not ones only a retired key used
-  let secrets = 0;
-  const retiredSecrets = new Set(dropRetiredKeys(structuredClone(b.config)).secrets);
-  if (isObject(b.secrets)) {
-    for (const kind of ['providers', 'values'] as const) {
-      const rec = (b.secrets as Record<string, unknown>)[kind];
-      if (!isObject(rec)) continue;
-      for (const [k, v] of Object.entries(rec)) {
-        if (typeof v !== 'string' || !v || (kind === 'values' && retiredSecrets.has(k))) continue;
-        config.setSecret(kind, k, v);
-        secrets++;
-      }
-    }
-  }
-
-  // agent files: the backup's copy wins
-  for (const a of b.agents) {
-    if (!a || typeof a.file !== 'string' || typeof a.content !== 'string' || !AGENT_FILE.test(a.file)) {
-      skipped.agents++;
-      continue;
-    }
-    writeFileSync(join(config.paths.agents, a.file), a.content);
-    restored.agents++;
-  }
 
   const routineIds: Array<{ id: string; enabled: boolean }> = [];
   db.transaction(() => {
@@ -339,6 +321,41 @@ export async function restoreBackup(host: BackupHost, data: unknown, opts: Resto
       restored.messages++;
     }
   })();
+
+  // files after the database: a file the transaction refused leaves settings, keys and agents as they were
+  // settings: merged in, the server block stays as it is here
+  let configDone = false;
+  if (opts.config !== false && Object.keys(b.config).length) {
+    const patch = structuredClone(b.config) as Partial<ConclaveConfig> & Record<string, unknown>;
+    delete patch.server;
+    config.update(patch);
+    configDone = true;
+  }
+
+  // keys and named secrets, when the file has them; not ones only a retired key used
+  let secrets = 0;
+  const retiredSecrets = new Set(dropRetiredKeys(structuredClone(b.config)).secrets);
+  if (isObject(b.secrets)) {
+    for (const kind of ['providers', 'values'] as const) {
+      const rec = (b.secrets as Record<string, unknown>)[kind];
+      if (!isObject(rec)) continue;
+      for (const [k, v] of Object.entries(rec)) {
+        if (typeof v !== 'string' || !v || (kind === 'values' && retiredSecrets.has(k))) continue;
+        config.setSecret(kind, k, v);
+        secrets++;
+      }
+    }
+  }
+
+  // agent files: the backup's copy wins
+  for (const a of b.agents) {
+    if (!a || typeof a.file !== 'string' || typeof a.content !== 'string' || !AGENT_FILE.test(a.file)) {
+      skipped.agents++;
+      continue;
+    }
+    writeFileSync(join(config.paths.agents, a.file), a.content);
+    restored.agents++;
+  }
 
   // put each routine's next run back on the schedule
   for (const { id, enabled } of routineIds) {

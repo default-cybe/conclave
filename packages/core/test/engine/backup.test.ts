@@ -231,6 +231,63 @@ describe('backup and restore', () => {
     expect(other.config.secretNames().values).toEqual(['CF_API_TOKEN']);
   });
 
+  test("a shared chat's backup holds only what the owner's chat view shows of a member's turn", async () => {
+    const a = await hub();
+    const { PeopleStore } = await import('../../src/people/store');
+    const { ChatParticipantStore } = await import('../../src/people/shared-chats');
+    const alice = new PeopleStore(a.repos.db).create({ name: 'alice', displayName: 'Alice' }).id;
+    const s = await a.createSession({ title: 'Trip plan', kind: 'chat' });
+    const from = `account:${alice}`;
+    const msg = (seq: number, patch: Partial<Message>): Message => ({ id: `sm_${seq}`, sessionId: s.id, seq, role: 'user', kind: 'normal', content: [], createdAt: seq, ...patch });
+    a.repos.messages.insert(msg(1, { content: [{ type: 'text', text: 'Where to in May?' }] }));
+    a.repos.messages.insert(msg(2, { sender: from, content: [{ type: 'text', text: 'Check flights to Lisbon.' }] }));
+    a.repos.messages.insert(msg(3, { sender: from, role: 'assistant', content: [{ type: 'thinking', thinking: 'alice-private-reasoning' }, { type: 'tool_use', id: 't1', name: 'web_search', input: { q: 'alice-private-query' } }] }));
+    a.repos.messages.insert(msg(4, { sender: from, content: [{ type: 'tool_result', toolUseId: 't1', content: 'alice-private-result' }] }));
+    const view = new ChatParticipantStore(a.repos.db).visible(s.id, 'owner', a.repos.messages.list(s.id));
+    const b = a.backup();
+    expect(b.messages.filter((m) => m.sessionId === s.id)).toEqual(view);
+    expect(JSON.stringify(b)).not.toContain('alice-private');
+    expect(b.messages.find((m) => m.seq === 1)?.content).toEqual([{ type: 'text', text: 'Where to in May?' }]);
+  });
+
+  test('a chat longer than one page of messages comes out whole', async () => {
+    const a = await busyHub();
+    const list = a.repos.messages.list.bind(a.repos.messages);
+    // a page of 1 stands in for the 100,000-row default
+    a.repos.messages.list = (id, opts = {}) => list(id, { ...opts, limit: opts.limit ?? 1 });
+    const b = a.backup();
+    expect(b.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(b.counts.messages).toBe(2);
+  });
+
+  test('a damaged file changes nothing: settings, keys and agent files stay as they were', async () => {
+    const a = await busyHub();
+    const good = JSON.parse(JSON.stringify(a.backup({ secrets: true }))) as HubBackup;
+    good.config.defaultModel = 'openai/gpt-from-backup';
+    good.secrets!.values.CF_API_TOKEN = 'cf-from-backup';
+    good.agents[0].content = 'from the backup';
+    const twoAtOnePlace = structuredClone(good);
+    twoAtOnePlace.messages.push({ ...twoAtOnePlace.messages[1], id: 'msg_dup' });
+    // a row the database refuses late (no role), after the file's other rows went in
+    const badRow = structuredClone(good);
+    badRow.messages.push({ ...badRow.messages[1], id: 'msg_3', seq: 3, role: undefined as unknown as Message['role'] });
+
+    for (const file of [twoAtOnePlace, badRow]) {
+      const fresh = await hub();
+      fresh.config.update({ defaultModel: 'zai/glm-5' });
+      fresh.config.setSecret('values', 'CF_API_TOKEN', 'cf-here');
+      await fresh.extensions.saveAgent({ name: 'homelab-helper', description: 'here', prompt: 'from this hub', source: 'user' }, 'user');
+      const agentFile = join(fresh.config.paths.agents, 'homelab-helper.md');
+      const before = readFileSync(agentFile, 'utf8');
+      await expect(fresh.restore(file)).rejects.toThrow();
+      expect(fresh.config.get().defaultModel).toBe('zai/glm-5');
+      expect(fresh.config.secretValue('CF_API_TOKEN')).toBe('cf-here');
+      expect(readFileSync(agentFile, 'utf8')).toBe(before);
+      expect(fresh.listSessions({}).length).toBe(0);
+    }
+    expect(() => parseBackup(twoAtOnePlace)).toThrow('two messages at the same place');
+  });
+
   test('a file that is not a backup is refused with a reason', async () => {
     expect(() => parseBackup({})).toThrow('This is not a Conclave backup');
     expect(() => parseBackup({ format: 'conclave-backup', version: 9 })).toThrow('Update the hub');
