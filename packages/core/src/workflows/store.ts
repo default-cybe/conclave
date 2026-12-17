@@ -268,9 +268,11 @@ export interface CallRow {
   queueMs?: number;
   /** Cache-write tokens of the call's child session, kept so an input budget still counts them when the child is gone. */
   cacheWriteTokens?: number;
+  /** A call parked on a usage limit: its reset, so a restart waits for it too (extra column). */
+  parkedUntil?: number;
 }
 
-const EXTRA_KEYS = ['askedModel', 'modelSource', 'overflow', 'queueMs', 'cacheWriteTokens'] as const;
+const EXTRA_KEYS = ['askedModel', 'modelSource', 'overflow', 'queueMs', 'cacheWriteTokens', 'parkedUntil'] as const;
 
 /** The #419 fields as JSON for the extra column, or null when none is set. */
 function extraJson(c: CallRow): string | null {

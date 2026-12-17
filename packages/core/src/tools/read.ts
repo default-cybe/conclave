@@ -1,6 +1,7 @@
 import type { DocumentBlock, ImageBlock, TextBlock } from '../types';
 import type { Tool, ToolContext, ToolOutput } from './types';
 import { imageFormatName, isModelImage, SNIFF_BYTES, sniffImageType } from '../attachments/image';
+import { IMAGE_MAX_BYTES } from '../providers/common';
 import { parseNotebook, renderNotebook } from './notebook';
 import { LEGACY_OFFICE, OFFICE_EXT, officeToMarkdown } from './office';
 import { DOCLING_EXT, doclingConvert, doclingFor } from './docling';
@@ -16,7 +17,6 @@ export interface ReadInput {
 const DEFAULT_LIMIT = 2000;
 /** Output budget (~25k tokens). Longer reads stop early and say so. */
 const MAX_OUTPUT_CHARS = 100_000;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_DOC_BYTES = 5 * 1024 * 1024;
 /** Above this size text files are read through sed instead of loading them whole. */
 const LARGE_FILE_BYTES = 16 * 1024 * 1024;
@@ -224,8 +224,9 @@ async function readLargeText(ctx: ToolContext, path: string, size: number, mtime
 }
 
 async function readImage(ctx: ToolContext, path: string, size: number, mtimeMs: number): Promise<ToolOutput> {
-  if (size > MAX_IMAGE_BYTES) {
-    return fail(`Image ${path} is ${formatBytes(size)}, over the ${formatBytes(MAX_IMAGE_BYTES)} limit. Make a smaller copy first (for example with Bash: convert in.png -resize 50% /tmp/small.png) and read that.`);
+  // the limit is on the base64 a request carries (providers/common.ts drops bigger images), 4/3 of the file
+  if (Math.ceil(size / 3) * 4 > IMAGE_MAX_BYTES) {
+    return fail(`Image ${path} is ${formatBytes(size)}, over the ${formatBytes(Math.floor((IMAGE_MAX_BYTES * 3) / 4))} limit. Make a smaller copy first (for example with Bash: convert in.png -resize 50% /tmp/small.png) and read that.`);
   }
   const bytes = await ctx.machine.readFile(path);
   ctx.readState.set(path, mtimeMs);

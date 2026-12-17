@@ -28,7 +28,7 @@ import { failingTest } from '../util/test-run';
 import { Sandbox, SandboxError } from './sandbox';
 import { preludeSource } from './prelude';
 import { callDto, callKey, runDto, sha256, type CallRow, type RunRow } from './store';
-import { keyParts, panelModels, readAgentSpec, runStep, type AgentSpec, type StepState } from './agents';
+import { keyParts, panelModels, readAgentSpec, runStep, type AgentSpec, type StepOutcome, type StepState } from './agents';
 import { DEFAULTS, LEGACY, Semaphore, count } from './limits';
 import { hostOf, routesOf } from '../limits/attached';
 import type { RunControls, RunWait, WorkflowRun } from '../client/workflows';
@@ -65,6 +65,8 @@ function inCheckout(root: string, cwd: string, path: string): string {
 export interface RunStartOptions {
   /** Answers from an earlier attempt, by key#occurrence. */
   cache?: Map<string, CallRow>;
+  /** Usage limit resets of calls an earlier attempt parked, by key#occurrence: a restart waits for them. */
+  waits?: Map<string, number>;
 }
 
 /** Thrown when a per-run cap ends the run: a script that catches it and loops still stops. */
@@ -113,6 +115,7 @@ export class LiveRun {
   readonly controller = new AbortController();
   readonly calls = new Map<number, CallRow>();
   private cache: Map<string, CallRow>;
+  private waits: Map<string, number>;
   private occurrences = new Map<string, number>();
   private seq = 0;
   private agentCount = 0;
@@ -123,6 +126,10 @@ export class LiveRun {
   /** Calls whose agent the owner paused, by seq: each waits for Resume, then its cut turn goes on. */
   private pausedCalls = new Map<number, () => void>();
   private parkWaiters = new Map<number, () => void>();
+  /** Each parked call's own reset time, by seq: the resume job wakes only the calls that are due. */
+  private parkDeadlines = new Map<number, number>();
+  /** Run Resumes so far: a child that stops for a Pause the run already took back goes on at once. */
+  private resumes = 0;
   private callControllers = new Map<number, AbortController>();
   /** Calls skipped by the owner or stopped for no progress, with the text their row keeps. */
   private skipped = new Map<number, string>();
@@ -155,6 +162,7 @@ export class LiveRun {
     opts: RunStartOptions = {},
   ) {
     this.cache = opts.cache ?? new Map();
+    this.waits = opts.waits ?? new Map();
     this.semaphore = new Semaphore(this.runLimit());
     this.done = new Promise((r) => (this.resolveDone = r));
     this.logN = svc.store.logCount(row.id);
@@ -452,6 +460,7 @@ export class LiveRun {
     for (const w of [...this.pausedCalls.values()]) w();
     if (!this.paused) return;
     this.paused = false;
+    this.resumes++;
     for (const w of this.pauseWaiters.splice(0)) w();
     if (this.row.status === 'paused') this.setStatus('running');
     this.log('Resumed.');
@@ -473,12 +482,25 @@ export class LiveRun {
     this.callControllers.get(seq)?.abort();
     this.parkWaiters.get(seq)?.();
     this.pausedCalls.get(seq)?.();
+    // a call waiting at the pause gate sees its abort
+    for (const w of this.pauseWaiters.splice(0)) w();
     return true;
   }
 
-  /** Parked calls run again now (the usage limit reset job). */
+  /** Parked calls run again now (the owner's Resume). */
   wakeParked(): void {
     for (const w of [...this.parkWaiters.values()]) w();
+  }
+
+  /** The usage limit reset job: wake the calls whose reset has passed. Returns the next deadline of the ones still parked. */
+  wakeDue(now = Date.now()): number | undefined {
+    for (const [seq, at] of this.parkDeadlines) if (at <= now) this.parkWaiters.get(seq)?.();
+    return this.nextReset(now);
+  }
+
+  private nextReset(now = Date.now()): number | undefined {
+    const later = [...this.parkDeadlines.values()].filter((at) => at > now);
+    return later.length ? Math.min(...later) : undefined;
   }
 
   private async gate(signal: AbortSignal): Promise<void> {
@@ -726,6 +748,13 @@ export class LiveRun {
     const queuedAt = Date.now();
     try {
       await this.gate(callController.signal);
+      if (spec.isolation) {
+        // the worktree before any run or hub slot: parked calls keep their worktrees and need a slot to finish
+        const machine = this.machineFor(spec);
+        const ds = this.svc.worktreeSemaphores.get(machine.id);
+        if (ds.full) this.logCap(`wt:${machine.id}`, `worktree cap: ${DEFAULTS.worktreesPerDevice} live worktrees on ${machine.name}, more wait`);
+        wtRelease = await ds.acquire(callController.signal);
+      }
       // caps: per run (only when set), live agents across the hub; each logs once when it makes a call wait
       const adaptive = this.svc.adaptive();
       const hub = this.svc.hubSemaphore;
@@ -763,9 +792,6 @@ export class LiveRun {
         const repo = await repoInfo(machine, cwd);
         if (!repo) throw new Error(`isolation: 'worktree' needs a git repository; ${cwd} on ${device} is not one`);
         const home = (await this.engine.machineHome(machine)) ?? '/tmp';
-        const ds = this.svc.worktreeSemaphores.get(machine.id);
-        if (ds.full) this.logCap(`wt:${machine.id}`, `worktree cap: ${DEFAULTS.worktreesPerDevice} live worktrees on ${machine.name}, more wait`);
-        wtRelease = await ds.acquire(callController.signal);
         let base = repo.head;
         const from = spec.conclave?.worktreeFrom;
         if (from !== undefined) {
@@ -774,6 +800,7 @@ export class LiveRun {
           else this.log(`worktreeFrom ${from}: that call kept no commit; starting from HEAD`);
         }
         worktree = await createWorktree(machine, { home, root: repo.root, base, runId: this.id, seq: c.seq });
+        if (worktree.kept) this.log(`${c.label ?? `call ${c.seq}`}: the earlier attempt's work is kept on ${worktree.kept}`);
         cwd = inCheckout(repo.root, cwd, worktree.path);
         this.saveCall({ ...this.calls.get(c.seq)!, worktreePath: worktree.path, worktreeBranch: worktree.branch, worktreeBase: base, worktreeState: 'live' });
         const fromScript = spec.conclave?.worktreeSetup;
@@ -794,8 +821,11 @@ export class LiveRun {
       let continueChild: string | undefined;
       let resumeOnly = false;
       for (let attempt = 1; ; attempt++) {
-        this.saveCall({ ...this.calls.get(c.seq)!, state: 'running', attempt, startedAt: this.calls.get(c.seq)!.startedAt ?? Date.now() });
-        const out = await runStep({
+        const resumes = this.resumes;
+        this.saveCall({ ...this.calls.get(c.seq)!, state: 'running', attempt, parkedUntil: undefined, startedAt: this.calls.get(c.seq)!.startedAt ?? Date.now() });
+        // parked before a restart: it waits for the same reset instead of asking again at once
+        const wait = attempt === 1 ? this.waits.get(`${c.key}#${c.occurrence}`) : undefined;
+        const out: StepOutcome = wait && wait > Date.now() ? { value: null, parkedUntil: wait, notes: [] } : await runStep({
           engine: this.engine,
           parentSessionId,
           spec,
@@ -813,7 +843,7 @@ export class LiveRun {
             const cur = this.calls.get(c.seq);
             if (cur && cur.childSessionId !== sid) this.saveCall({ ...cur, childSessionId: sid });
           },
-          ...(continueChild ? { continueChild, ...(resumeOnly ? { resumeOnly } : {}) } : {}),
+          ...(continueChild ? { continueChild, prevState: this.svc.steps.get(continueChild), ...(resumeOnly ? { resumeOnly } : {}) } : {}),
           ...(this.row.meta?.permissions ? { rules: this.row.meta.permissions } : {}),
           failedHarnesses: this.failedHarnesses,
           ...(typeof this.row.meta?.overflow === 'boolean' ? { overflow: this.row.meta.overflow } : {}),
@@ -844,22 +874,33 @@ export class LiveRun {
         }
         if (out.parkedUntil) {
           // a usage limit: the call waits for the reset, the run shows waiting_reset
-          this.saveCall({ ...cur, state: 'parked', error: `usage limit; runs again at ${new Date(out.parkedUntil).toISOString()}` });
-          this.svc.parkRun(this, out.parkedUntil);
+          this.saveCall({ ...cur, state: 'parked', parkedUntil: out.parkedUntil, error: `usage limit; runs again at ${new Date(out.parkedUntil).toISOString()}` });
+          this.parkDeadlines.set(c.seq, out.parkedUntil);
+          this.svc.parkRun(this, Math.min(...this.parkDeadlines.values()));
           // a parked call holds no run or hub slot while it waits (#419): the run's other calls go on
           if (adaptive) slots.forEach((r) => r());
           await new Promise<void>((resolve) => this.parkWaiters.set(c.seq, resolve));
           this.parkWaiters.delete(c.seq);
+          this.parkDeadlines.delete(c.seq);
+          if (!this.parkWaiters.size && (this.row.status === 'waiting_reset')) this.setStatus(this.paused ? 'paused' : 'running', { resumeAt: undefined });
           if (adaptive) {
             slots = [];
-            if (!this.controller.signal.aborted && !this.skipped.has(c.seq)) slots = await takeSlots();
+            // a Pause holds the call before it takes slots, so a paused run blocks no other run; a Pause during the wait for slots gives them back
+            while (!this.controller.signal.aborted && !this.skipped.has(c.seq)) {
+              await this.gate(callController.signal);
+              slots = await takeSlots();
+              if (!this.paused) break;
+              slots.forEach((r) => r());
+              slots = [];
+            }
           }
-          if (!this.parkWaiters.size && (this.row.status === 'waiting_reset')) this.setStatus(this.paused ? 'paused' : 'running', { resumeAt: undefined });
           if (this.skipped.has(c.seq)) {
             this.saveCall({ ...this.calls.get(c.seq)!, state: 'skipped', error: this.skipped.get(c.seq) ?? SKIPPED_BY_OWNER, finishedAt: Date.now() });
             return null;
           }
           if (this.controller.signal.aborted) throw new Error('the run was stopped');
+          // a Pause while it was parked holds it here, not in a running child
+          await this.gate(callController.signal);
           continueChild = out.childSessionId;
           resumeOnly = false;
           continue;
@@ -867,8 +908,11 @@ export class LiveRun {
         if (out.paused && out.childSessionId) {
           // the owner paused the run or this agent: the call waits for Resume, then the agent's cut turn goes on
           this.saveCall({ ...cur, state: 'parked', error: 'paused; it goes on after Resume' });
-          await new Promise<void>((resolve) => this.pausedCalls.set(c.seq, resolve));
-          this.pausedCalls.delete(c.seq);
+          // the run was resumed before the child reached its stop: no Resume is coming for this waiter
+          if (this.paused || this.resumes === resumes) {
+            await new Promise<void>((resolve) => this.pausedCalls.set(c.seq, resolve));
+            this.pausedCalls.delete(c.seq);
+          }
           if (this.skipped.has(c.seq) || this.controller.signal.aborted) this.engine.runnerFor(out.childSessionId).unpause();
           if (this.skipped.has(c.seq)) {
             this.saveCall({ ...this.calls.get(c.seq)!, state: 'skipped', error: this.skipped.get(c.seq) ?? SKIPPED_BY_OWNER, finishedAt: Date.now() });
@@ -895,6 +939,12 @@ export class LiveRun {
           return null;
         }
         if (value === undefined) value = null;
+        if (out.incomplete) {
+          // a failed call is null to the script, as documented; the partial text stays in the journal for the panel, and a resume runs the call again
+          this.log(`${cur.label}: stopped before it finished (${out.incomplete})`);
+          this.saveCall({ ...cur, state: 'failed', error: `incomplete: ${out.incomplete}`, result: value, hasResult: true, finishedAt: Date.now() });
+          return null;
+        }
         this.saveCall({ ...cur, state: 'done', result: value, hasResult: true, finishedAt: Date.now() });
         return value;
       }
