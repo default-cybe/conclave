@@ -157,6 +157,38 @@ struct MeetingListenTests {
         #expect(f?.note == "No pdftotext")
     }
 
+    @Test func fileOverTheHubsLimitIsRefused() {
+        #expect(MeetingFileForm.refuse(name: "a.pdf", size: MeetingFileForm.maxBytes) == nil)
+        #expect(MeetingFileForm.refuse(name: "a.pdf", size: MeetingFileForm.maxBytes + 1)?.contains("a.pdf is over 10 MB") == true)
+    }
+
+    // End or Pause mid-turn: the words so far go up as that turn's final, the next turn starts after it
+    @Test func closeFinalizesTheOpenTurn() {
+        var seq = SegmentSeq()
+        _ = seq.segment(SttTurn(text: "one", final: true, startMs: 0, endMs: 10), offsetMs: 0, now: 1)
+        #expect(seq.close(now: 2) == nil)
+        _ = seq.segment(SttTurn(text: "two so", final: false, startMs: 20, endMs: 30), offsetMs: 0, now: 3)
+        let s = seq.close(now: 4)
+        #expect(s?.seq == 1 && s?.final == true && s?.text == "two so" && s?.finalAt == 4)
+        #expect(seq.next == 2 && seq.close(now: 5) == nil)
+        var box = SegmentOutbox()
+        box.push(MeetingSegment(seq: 1, startMs: 20, endMs: 30, text: "two so", final: false))
+        box.push(s!)
+        #expect(box.items == [s!])
+    }
+
+    // an error on each new on-device turn would restart the mic for ever; silence also ends a turn with one
+    @Test func onDeviceErrorsStopAfterThreeFastOnes() {
+        var row = 0
+        #expect(!ListenWords.turnEnded(&row, failed: true, heard: false, afterMs: 100))
+        #expect(!ListenWords.turnEnded(&row, failed: true, heard: false, afterMs: 100))
+        #expect(ListenWords.turnEnded(&row, failed: true, heard: false, afterMs: 100))
+        row = 0
+        for _ in 0..<5 { #expect(!ListenWords.turnEnded(&row, failed: true, heard: false, afterMs: 60_000)) }
+        _ = ListenWords.turnEnded(&row, failed: true, heard: false, afterMs: 100)
+        #expect(!ListenWords.turnEnded(&row, failed: false, heard: true, afterMs: 100) && row == 0)
+    }
+
     // each line heard is a meeting.segment: the prep panel reads again only when the meeting or its prep changed
     @Test func prepReloadsOnlyOnPrepEvents() {
         #expect(MeetingWords.touchesPrep("meeting.prep") && MeetingWords.touchesPrep("meeting.updated"))

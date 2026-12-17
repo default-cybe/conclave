@@ -93,6 +93,8 @@ final class MeetingListener {
     private(set) var onDevice = false
     /// Lines End could not send: the meeting stays open for Retry, or End without them.
     private(set) var unsent = 0
+    /// End is sending the last lines: Resume and a second End wait for it.
+    private(set) var ending = false
 
     let meetingId: String
     let client: ConclaveClient
@@ -121,17 +123,33 @@ final class MeetingListener {
     /// Bumped by leave, pause, end and close: a start or reconnect from before stops at its next step.
     @ObservationIgnored private var gen = 0
 
+    /// The on-device turn whose callbacks count: a cancelled turn's late error is ignored.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var turnBegan: Int64 = 0
+    @ObservationIgnored private var turnErrors = 0
+
     init(meetingId: String, client: ConclaveClient) {
         self.meetingId = meetingId
         self.client = client
     }
 
+    /// One listener per meeting while the app runs: its outbox, seq and uploader outlive the page, so a
+    /// reopen never sends a seq that still waits to go up, and a failed End keeps its lines for Retry.
+    private static var held: [String: MeetingListener] = [:]
+    static func of(_ meetingId: String, client: ConclaveClient) -> MeetingListener {
+        if let l = held[meetingId] { return l }
+        let l = MeetingListener(meetingId: meetingId, client: client)
+        held[meetingId] = l
+        return l
+    }
+
     /// Start or resume listening: arm a scheduled meeting first, then the mic. Nothing records before this tap.
     func start(_ m: Meeting) async {
-        guard phase == .idle || phase == .paused else { return }
+        guard !ending, phase == .idle || phase == .paused else { return }
         let resuming = phase == .paused || m.status == "paused"
         error = nil
         unsent = 0
+        turnErrors = 0
         phase = .starting
         gen += 1
         let g = gen
@@ -203,20 +221,27 @@ final class MeetingListener {
         req.requiresOnDeviceRecognition = true
         audio.route(pcm: nil, rec: req)
         turnStart = nil
-        recTask = Speak.recognize(recognizer, req) { [weak self] text, final in
-            Task { @MainActor in self?.heardOnDevice(text ?? "", final: final) }
+        turn += 1
+        turnBegan = nowMs()
+        let id = turn
+        recTask = Speak.recognize(recognizer, req) { [weak self] text, final, failed in
+            Task { @MainActor in self?.heardOnDevice(text ?? "", final: final, failed: failed, turn: id) }
         }
     }
 
-    private func heardOnDevice(_ text: String, final: Bool) {
-        guard phase == .listening || phase == .starting, onDevice else { return }
+    private func heardOnDevice(_ text: String, final: Bool, failed: Bool, turn id: Int) {
+        guard id == turn, phase == .listening || phase == .starting, onDevice else { return }
         let now = nowMs() - t0
         if !text.isEmpty {
             let start = turnStart ?? now
             turnStart = start
             take(SttTurn(text: text, final: final, startMs: start, endMs: now), offset: 0)
         }
-        if final { nextTurn() }
+        guard final else { return }
+        if ListenWords.turnEnded(&turnErrors, failed: failed, heard: turnStart != nil, afterMs: nowMs() - turnBegan) {
+            return fail("Speech to text on this device stopped working. Resume to try again.")
+        }
+        nextTurn()
     }
 
     private func readLoop(_ ws: URLSessionWebSocketTask) async {
@@ -284,6 +309,7 @@ final class MeetingListener {
         guard phase == .listening else { return }
         gen += 1
         stopAudio()
+        keepOpenTurn()
         phase = .paused
         do { try await client.setMeetingStatus(meetingId, "paused") } catch { self.error = Self.words(error) }
     }
@@ -291,9 +317,14 @@ final class MeetingListener {
     /// End the meeting: every waiting line goes up first, a batch at a time, then the hub writes the
     /// notes. A batch that fails keeps the meeting open with the rest: Retry, or End without them (`force`).
     func end(force: Bool = false) async {
+        // a second tap, or Resume while the last lines go up, would overwrite the outbox
+        guard !ending else { return }
+        ending = true
+        defer { ending = false }
         error = nil
         gen += 1
         stopAudio()
+        keepOpenTurn()
         if phase != .idle { phase = .paused }
         // the uploader's batch in flight goes back in the outbox when it stops
         uploader?.cancel()
@@ -315,7 +346,13 @@ final class MeetingListener {
         }
         unsent = 0
         closeAll()
+        Self.held[meetingId] = nil
         do { try await client.endMeeting(meetingId) } catch { self.error = Self.words(error) }
+    }
+
+    /// The turn the mic was cut in goes up as said so far.
+    private func keepOpenTurn() {
+        if let s = seq.close(now: nowMs()) { outbox.push(s) }
     }
 
     private func stopAudio() {

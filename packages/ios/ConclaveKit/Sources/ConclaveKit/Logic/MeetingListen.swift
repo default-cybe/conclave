@@ -165,11 +165,25 @@ public struct MeetingSegment: Sendable, Hashable, Encodable {
 /// Turns to segments: a partial keeps its seq until its final, then the next turn takes seq + 1.
 public struct SegmentSeq: Sendable {
     public private(set) var next = 0
+    /// The turn heard last while it is still a partial.
+    private var open: MeetingSegment?
     public init() {}
     public mutating func segment(_ t: SttTurn, offsetMs: Int64, now: Int64) -> MeetingSegment {
         let s = MeetingSegment(seq: next, startMs: t.startMs + offsetMs, endMs: t.endMs + offsetMs, text: t.text, final: t.final,
                                speechEndAt: t.final ? now : nil, finalAt: t.final ? now : nil)
-        if t.final { next += 1 }
+        if t.final { next += 1; open = nil } else { open = s }
+        return s
+    }
+
+    /// Pause or End cut the mic mid-turn: the words so far become that turn's final (the notes read
+    /// only finals), and the next turn takes seq + 1. Nil when the last turn already ended.
+    public mutating func close(now: Int64) -> MeetingSegment? {
+        guard var s = open else { return nil }
+        s.final = true
+        s.speechEndAt = now
+        s.finalAt = now
+        open = nil
+        next = max(next, s.seq + 1)
         return s
     }
 
@@ -353,15 +367,31 @@ public enum ListenWords {
         return nil
     }
 
+    /// An on-device turn ended. Silence ends a turn with an error too, so only an error that comes
+    /// fast with no words, three in a row, means the recognizer is broken: true when listening should stop.
+    public static func turnEnded(_ row: inout Int, failed: Bool, heard: Bool, afterMs: Int64) -> Bool {
+        if !failed || heard || afterMs >= 2000 { row = 0; return false }
+        row += 1
+        return row >= 3
+    }
+
     /// A segment post that means stop: the meeting ended (409) or was deleted (404).
     public static func stops(_ e: Error) -> Bool { [404, 409, 410].contains((e as? ConclaveAPIError)?.status ?? 0) }
 }
 
 /// The multipart body of POST /api/meetings/:id/files (web uploadMeetingFiles): one "file" field.
 public enum MeetingFileForm {
+    /// The hub's MEETING_FILE_BYTES_MAX.
+    public static let maxBytes = 10 * 1024 * 1024
+
+    /// Why a picked file cannot go up, or nil: checked before it is read into memory.
+    public static func refuse(name: String, size: Int) -> String? {
+        size > maxBytes ? "\(name) is over 10 MB, the most a meeting file can be." : nil
+    }
+
     public static func body(name: String, type: String, data: Data, boundary: String) -> Data {
-        // a quote or a line break in the name would end the header early
-        let safe = String(name.filter { $0 != "\"" && $0 != "\r" && $0 != "\n" }.prefix(200))
+        // a quote or a line break in the name would end the header early; by scalar, since "\r\n" is one Character
+        let safe = String(String(name.unicodeScalars.filter { $0 != "\"" && !CharacterSet.controlCharacters.contains($0) }).prefix(200))
         var b = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safe.isEmpty ? "file" : safe)\"\r\n".utf8)
         b.append(Data("Content-Type: \(type.isEmpty ? "application/octet-stream" : type)\r\n\r\n".utf8))
         b.append(data)

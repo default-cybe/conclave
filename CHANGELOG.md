@@ -13,7 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
-- iPad and iPhone meetings: Local speech to text now stays on the device and does not start on a device that cannot do it; text heard after reopening a paused meeting is no longer lost; End meeting sends every waiting line first, with Retry if some do not reach the hub; leaving while Listen starts no longer leaves the mic on; the notes page fills in once the notes are written; and the meeting form can add files, with Older for past meetings.
+- iPad and iPhone meetings: Local speech to text now stays on the device and does not start on a device that cannot do it; text heard after reopening a paused meeting is no longer lost; End meeting sends every waiting line first, with Retry if some do not reach the hub; End and Pause keep the words of the turn being spoken; Resume waits until End is done; leaving while Listen starts, or moving the app to the background, no longer leaves the mic on; on-device speech errors stop with a message instead of restarting for ever; the notes page fills in once the notes are written, with the full transcript and Try again if the notes do not load; and the meeting form can add files (said when one is too big, cannot be read or loses text), with Older for past meetings.
 
 ## [0.4.147] - 2026-12-17
 

@@ -15,6 +15,8 @@ struct MeetingDetail: View {
     let close: () -> Void
     @State private var detail: MeetingLive?
     @State private var notes: MeetingNotesDoc?
+    /// The notes did not load: Try again instead of a spinner for ever.
+    @State private var notesFailed = false
     /// The meeting session's words by message id: the answers and the brief.
     @State private var words: [String: String] = [:]
     @State private var moved: Int64?
@@ -42,13 +44,25 @@ struct MeetingDetail: View {
             }
             if meeting.status == "failed", let e = meeting.error { Text(e).font(.sans(14)).foregroundStyle(Tone.fault) }
             if meeting.status == "ending" { Text("Writing the notes. This page fills in when they are done.").font(.sans(14)).foregroundStyle(Tone.fg2) }
-            if let notes { MeetingNotesView(meeting: meeting, notes: notes) } else if meeting.status == "ended" { LoadingLine() }
+            if let notes {
+                MeetingNotesView(meeting: meeting, notes: notes)
+            } else if meeting.status == "ended" {
+                if notesFailed {
+                    Button("Try again") { Task { await loadNotes() } }.buttonStyle(CVButton(look: .outline, height: 32))
+                } else {
+                    LoadingLine()
+                }
+            }
             if !ahead { after }
             MeetingPrepPanel(hub: hub, meeting: meeting, ahead: ahead)
         }
         .task(id: meeting.id) { await load() }
         .task(id: meeting.status) {
-            if meeting.status == "ended", notes == nil { await loadNotes() }
+            if meeting.status == "ended" {
+                // it ended while open (the page's own load has not run yet when it opens ended): the transcript and answers read once more
+                if detail != nil { await load() }
+                if notes == nil { await loadNotes() }
+            }
             // the live part (and its poll) goes at ending: read again slowly until the notes are written
             while meeting.status == "ending", !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
@@ -202,7 +216,8 @@ struct MeetingDetail: View {
     }
 
     private func loadNotes() async {
-        if let n = try? await hub.client.meetingNotesDoc(meeting.id) { notes = n } else { line = "No notes were written." }
+        notesFailed = false
+        if let n = try? await hub.client.meetingNotesDoc(meeting.id) { notes = n; line = nil } else { line = "No notes were written."; notesFailed = true }
     }
 
     private func move(to at: Int64) async {

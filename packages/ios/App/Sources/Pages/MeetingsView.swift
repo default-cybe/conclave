@@ -179,9 +179,12 @@ struct NewMeetingSheet: View {
     @State private var picking = false
     /// Made, but a file did not upload: Save again uploads the rest, not a second meeting.
     @State private var madeId: String?
+    /// Save runs once at a time, and the file list holds still until it is done.
+    @State private var saving = false
     @Environment(\.dismiss) private var dismiss
 
-    private struct PickedFile {
+    private struct PickedFile: Identifiable {
+        let id = UUID()
         var name: String
         var type: String
         var data: Data
@@ -204,10 +207,10 @@ struct NewMeetingSheet: View {
                     ForEach(saved ?? files) { f in
                         fileRow(f.name, note: f.note) { Task { await removeSaved(f) } }
                     }
-                    ForEach(Array(pending.enumerated()), id: \.offset) { i, f in
-                        fileRow(f.name, note: nil) { pending.remove(at: i) }
+                    ForEach(pending) { f in
+                        fileRow(f.name, note: nil) { pending.removeAll { $0.id == f.id } }
                     }
-                    Button("Add files") { picking = true }.accessibilityIdentifier("meeting-add-files")
+                    Button("Add files") { picking = true }.disabled(saving).accessibilityIdentifier("meeting-add-files")
                 } header: {
                     Text("Files")
                 } footer: {
@@ -227,13 +230,25 @@ struct NewMeetingSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editing != nil ? "Save" : scheduled ? "Schedule" : "Prepare now") { Task { await create() } }
-                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || saving)
                         .accessibilityIdentifier("meeting-form-save")
                 }
             }
             .onAppear(perform: fill)
             .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
-                if case .success(let urls) = r { pending += urls.compactMap(Self.read) }
+                switch r {
+                case .success(let urls):
+                    // a file that cannot be read is said, not skipped
+                    var bad: [String] = []
+                    for u in urls {
+                        do { pending.append(try Self.read(u)) } catch {
+                            bad.append((error as? ConclaveAPIError)?.message ?? "\(u.lastPathComponent) could not be read. \(error.localizedDescription)")
+                        }
+                    }
+                    error = bad.isEmpty ? nil : bad.joined(separator: "\n")
+                case .failure(let e):
+                    error = e.localizedDescription
+                }
             }
         }
     }
@@ -246,41 +261,50 @@ struct NewMeetingSheet: View {
             }
             Spacer(minLength: 8)
             Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless).accessibilityLabel("Remove \(name)")
+                .buttonStyle(.borderless).disabled(saving).accessibilityLabel("Remove \(name)")
         }
     }
 
     /// A file from the Files picker: it lies outside the sandbox until we ask for it.
-    private static func read(_ url: URL) -> PickedFile? {
+    private static func read(_ url: URL) throws -> PickedFile {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        // the hub's limit, before the whole file is read into memory
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, let why = MeetingFileForm.refuse(name: url.lastPathComponent, size: size) {
+            throw ConclaveAPIError(status: 413, message: why)
+        }
+        let data = try Data(contentsOf: url)
         let type = Attach.mediaTypeOf(UTType(filenameExtension: url.pathExtension)?.preferredMIMEType, url.lastPathComponent)
         return PickedFile(name: url.lastPathComponent, type: type, data: data)
     }
 
     private func removeSaved(_ f: MeetingLive.MeetingFile) async {
-        guard let m = editing else { return }
+        guard let id = editing?.id ?? madeId else { return }
         do {
-            try await hub.client.deleteMeetingFile(m.id, fileId: f.id)
+            try await hub.client.deleteMeetingFile(id, fileId: f.id)
             saved = (saved ?? files).filter { $0.id != f.id }
         } catch {
             self.error = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
         }
     }
 
-    /// The picked files, one request each; one that fails stays picked for Save again.
+    /// The picked files, one request each; one that fails stays picked for Save again. A saved file
+    /// joins the list with its note (web fileNotes): false keeps the sheet open to show what went wrong.
     private func upload(to id: String) async -> Bool {
+        var noted = false
         while let f = pending.first {
             do {
-                _ = try await hub.client.addMeetingFile(id, name: f.name, type: f.type, data: f.data)
-                pending.removeFirst()
+                let added = try await hub.client.addMeetingFile(id, name: f.name, type: f.type, data: f.data)
+                pending.removeAll { $0.id == f.id }
+                saved = (saved ?? files) + [added]
+                if added.note != nil { noted = true }
             } catch {
                 self.error = "The meeting is saved, but \(f.name) did not upload. \((error as? ConclaveAPIError)?.message ?? error.localizedDescription) Save again to retry."
                 return false
             }
         }
-        return true
+        if noted { self.error = "The meeting is saved. Some file text could not be read: the note under each file says why." }
+        return !noted
     }
 
     private func fill() {
@@ -292,6 +316,10 @@ struct NewMeetingSheet: View {
     }
 
     private func create() async {
+        // a second tap before the first returns would make a second meeting
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
         if let m = editing {
             do {
                 try await hub.client.editMeeting(m.id, title: title.trimmingCharacters(in: .whitespaces), agenda: agenda,
