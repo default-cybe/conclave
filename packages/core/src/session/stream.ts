@@ -4,7 +4,7 @@ import { ProviderError, parseModelRef } from '../providers/types';
 import { SHORT_LIMIT_MS, modelRefusal, statedOutputLimit } from '../providers/errors';
 import type { Engine } from '../engine/engine';
 import { accountsOf } from '../accounts/attached';
-import { sleep } from '../util/text';
+import { blockChars, sleep } from '../util/text';
 import { logger } from '../util/log';
 import { guardTranscript } from './pairing';
 import { hiddenWords } from '../config/hidden';
@@ -847,15 +847,7 @@ function estimateInput(req: Omit<ChatRequest, 'model'>): number {
   let chars = 0;
   for (const b of req.system ?? []) chars += b.text.length;
   for (const t of req.tools ?? []) chars += t.name.length + (t.description?.length ?? 0) + JSON.stringify(t.inputSchema ?? {}).length;
-  for (const m of req.messages) {
-    for (const b of m.content) {
-      if (b.type === 'text') chars += b.text.length;
-      else if (b.type === 'thinking') chars += b.thinking.length;
-      else if (b.type === 'tool_use') chars += JSON.stringify(b.input).length + b.name.length;
-      else if (b.type === 'tool_result') chars += typeof b.content === 'string' ? b.content.length : 2000;
-      else chars += 1500;
-    }
-  }
+  for (const m of req.messages) for (const b of m.content) chars += blockChars(b);
   return Math.ceil(chars / 4);
 }
 

@@ -1246,7 +1246,7 @@ export class SessionRunner {
       // old tool output is cleared in one batch and the marks are stored, so later requests send the same bytes
       if (cfg.context.clearToolResultsAfterTurns !== 0 && cfg.context.clearBatchTokens !== 0) {
         // the stored messages got shorter, so the last usage overstates them
-        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens }, stored)) {
+        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens, contextWindow: resolved.info.contextWindow }, stored)) {
           this.meter = undefined;
           stored = activeStored(engine.repos.messages, this.id);
         }
