@@ -1399,8 +1399,13 @@ export class WorkflowService {
 
   /** A call hit a usage limit: the run waits for the reset, durably. */
   parkRun(run: LiveRun, until: number): void {
+    run.log(`Usage limit reached. The next parked call runs again at ${new Date(until).toISOString()}.`);
+    this.armResume(run, until);
+  }
+
+  /** One job per run at its earliest parked deadline (the dedupe key replaces the pending one). */
+  private armResume(run: LiveRun, until: number): void {
     run.setStatus('waiting_reset', { resumeAt: until });
-    run.log(`Usage limit reached. Parked calls run again at ${new Date(until).toISOString()}.`);
     this.engine.scheduler.enqueue(RESUME_JOB, until + 1000, { runId: run.id }, `wf-resume:${run.id}`);
   }
 
@@ -1408,7 +1413,9 @@ export class WorkflowService {
     if (!runId) return;
     const live = this.live.get(runId);
     if (live) {
-      live.wakeParked();
+      // only the calls whose own reset passed; the job comes back for the rest
+      const next = live.wakeDue();
+      if (next !== undefined) this.armResume(live, next);
       return;
     }
     const row = this.store.getRun(runId);

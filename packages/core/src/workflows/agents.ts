@@ -180,6 +180,8 @@ export interface StepOutcome {
   error?: string;
   /** A usage limit stopped it; run again after this time. */
   parkedUntil?: number;
+  /** The child stopped before it finished (refusal, step limit...): value is its partial text, never a cached success. */
+  incomplete?: string;
   /** The owner paused it (or its run): continue the child after Resume. */
   paused?: boolean;
   /** Notes for the run log. */
@@ -333,7 +335,7 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
   }
   const child = r.sessionId;
   if (untilAborted(o.signal)) return { value: null, childSessionId: child, error: 'stopped', notes };
-  if (r.stop === 'rate_limit') return { value: null, childSessionId: child, parkedUntil: r.resumeAt ?? Date.now() + 5 * 60_000, notes };
+  if (r.stop === 'rate_limit') return limited(r, child, notes);
   if (r.stop === 'paused') return { value: null, childSessionId: child, paused: true, notes };
   if (r.error) return { value: null, childSessionId: child, error: r.error, notes };
   // a harness turn that failed (not installed, not logged in, refused to start) is an error, not an answer
@@ -346,15 +348,17 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
   }
   if (failed) return { value: null, childSessionId: child, error: failed, notes };
 
-  if (!spec.schema) return { value: r.text, childSessionId: child, notes };
+  if (!spec.schema) return { value: r.text, childSessionId: child, notes, ...(r.stop && INCOMPLETE.has(r.stop) ? { incomplete: r.stop } : {}) };
 
   if (structured) {
     // a turn that ended without a valid StructuredOutput call is nudged, within the attempt limit
     let turns = 1;
+    // a repair only has to call StructuredOutput: a short loop, not a new full one (the call's own cap stays when lower)
+    if (!structured.state.done) stepState.maxSteps = Math.min(stepState.maxSteps ?? REPAIR_STEPS, REPAIR_STEPS);
     for (; !structured.state.done && structured.state.attempts < STRUCTURED_OUTPUT_ATTEMPTS && turns < STRUCTURED_OUTPUT_ATTEMPTS; turns++) {
       if (untilAborted(o.signal)) return { value: null, childSessionId: child, error: 'stopped', notes };
       const next = await continueSubagent(engine, child, structuredOutputNudge(structured.state), o.signal).catch((err) => ({ sessionId: child, text: '', error: (err as Error).message }) as SubagentResult);
-      if (next.stop === 'rate_limit') return { value: null, childSessionId: child, parkedUntil: next.resumeAt ?? Date.now() + 5 * 60_000, notes };
+      if (next.stop === 'rate_limit') return limited(next, child, notes);
       if (next.stop === 'paused') return { value: null, childSessionId: child, paused: true, notes };
       if (next.error) return { value: null, childSessionId: child, error: next.error, notes };
     }
@@ -381,6 +385,18 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
     if (again) return { value: null, childSessionId: child, error: again, notes };
     text = next.text;
   }
+}
+
+/** Model calls each StructuredOutput repair turn may make. */
+export const REPAIR_STEPS = 3;
+
+/** Child stops that cut the work short: their text is partial. */
+const INCOMPLETE = new Set<string>(['step_limit', 'loop_capped', 'output_limit', 'refusal', 'empty_reply']);
+
+/** A usage limit: park only when the engine scheduled a reset; it stopped otherwise (auto-resume off, no reset known, too far away). */
+function limited(r: SubagentResult, child: string, notes: string[]): StepOutcome {
+  if (r.resumeAt) return { value: null, childSessionId: child, parkedUntil: r.resumeAt, notes };
+  return { value: null, childSessionId: child, error: 'stopped at a usage limit with no automatic resume; rerun the call when the limit has reset', notes };
 }
 
 /** The model word a profile names (deep, a provider/model), before any resolving. */
