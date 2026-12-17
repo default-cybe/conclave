@@ -22,7 +22,6 @@ import { ProviderError } from '../providers/types';
 import type { Engine } from '../engine/engine';
 import { activeMessages, activeStored, buildProviderMessages, lastAssistantText, reminder, isReminder } from './transcript';
 import { buildSystemPrompt, subagentCatalog, TOOL_NOTE_TOOLS, type PromptParts } from './prompt';
-import { delegateCatalog } from '../engine/delegate';
 import { flattenLastToolTurn, isTranscriptShapeError } from './pairing';
 import { dropThinking, streamCompletion, takeCallTimings, type Served } from './stream';
 import { isTextOnlyImageError, transcribeImages } from './image-text';
@@ -275,7 +274,7 @@ interface PromptSnapshot {
 
 /** The parts of a prompt read again once per user turn; the same text keeps the snapshot. */
 function partsSignature(p: PromptParts): string {
-  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '']);
+  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '', p.delegateDevices ?? '']);
 }
 
 /** Every memory the snapshot shows is still there with the same text (new ones wait for the next rebuild). */
@@ -319,6 +318,8 @@ export class SessionRunner {
   readState = new Map<string, number>();
   sessionAllow: string[] = [];
   todos: Todo[] = [];
+  /** The todo list as the last periodic reminder showed it in full; an unchanged list gets a one-line cue. */
+  private todosShown?: string;
   shellCwd?: string;
   depth = 0;
   /** The input whose turn runs now. */
@@ -676,6 +677,8 @@ export class SessionRunner {
     this.meter = undefined;
     // a Read the compaction dropped no longer counts: the model no longer sees that text
     this.marks = undefined;
+    // the last full todo list may be gone with the old messages
+    this.todosShown = undefined;
     // the results that carried scoped instructions are gone from context, so they are shown again on the next touch
     this.scopedShown = new Set();
     if (this.engine.repos.sessions.get(this.id)?.meta?.scopedInstructions) this.engine.patchMeta(this.id, { scopedInstructions: undefined });
@@ -1309,6 +1312,7 @@ export class SessionRunner {
             temperature: agent.temperature,
             cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
             cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+            promptCache: cfg.context.promptCaching,
             signal,
             userId: 'conclave',
           },
@@ -1656,7 +1660,9 @@ export class SessionRunner {
 
       const extra: ContentBlock[] = [];
       if (this.todos.length && iter > 0 && iter % 6 === 0 && !toolUses.some((u) => u.name === 'TodoWrite')) {
-        extra.push(reminder(`Current todo list:\n${this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n')}\nKeep it up to date with TodoWrite.`));
+        const list = this.todos.map((t) => `- [${t.status}] ${t.content}`).join('\n');
+        extra.push(reminder(list === this.todosShown ? 'The todo list has not changed since the last reminder. Keep it up to date with TodoWrite.' : `Current todo list:\n${list}\nKeep it up to date with TodoWrite.`));
+        this.todosShown = list;
       }
       // one note on the newest results (never an older row, so the cached prefix holds) once most of the budget is used
       const used = iter + 1;
@@ -1809,20 +1815,12 @@ export class SessionRunner {
     return reminder(`These instructions come from the user and apply to files in this part of the project. Follow them for this file and the files near it.\n\n${body}`).text;
   }
 
-  /** Delegate's device list, read once per turn so the tools the cache holds stay put within it. */
-  private delegateNote?: { loop: number; text: string };
-
   private specsFor(tools: Tool[], session: Session): ToolSpec[] {
     return tools.map((t) => ({
       name: t.name,
-      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.name === 'Delegate' ? t.description + this.delegateDevices(session) : t.description,
+      description: t.name === 'Task' ? t.description + subagentCatalog(this.engine.subagents(session)) : t.description,
       inputSchema: t.inputSchema,
     }));
-  }
-
-  private delegateDevices(session: Session): string {
-    if (this.delegateNote?.loop !== this.loops) this.delegateNote = { loop: this.loops, text: delegateCatalog(this.engine, session) };
-    return this.delegateNote.text;
   }
 
   /**
@@ -1881,6 +1879,7 @@ export class SessionRunner {
           temperature: agent.temperature,
           cacheKey: cfg.context.promptCaching ? `conclave-${this.id}` : undefined,
           cacheTtl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+          promptCache: cfg.context.promptCaching,
           signal,
           userId: 'conclave',
         },

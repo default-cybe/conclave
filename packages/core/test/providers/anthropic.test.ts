@@ -422,6 +422,17 @@ describe('AnthropicProvider request mapping', () => {
     expect(marks(req('glm-5', '5m'))).toEqual([undefined, { type: 'ephemeral' }, { type: 'ephemeral' }]);
   });
 
+  test('promptCache false: no cache_control on tools, system or messages; absent or true keeps them', () => {
+    const req = (promptCache?: boolean) =>
+      provider().buildBody(
+        base({ model: 'claude-sonnet-5-5', promptCache, tools: [{ name: 'A', description: 'a', inputSchema: { type: 'object' } }], system: [{ text: 's', cache: true }], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }], cache: true }] }),
+      );
+    const count = (b: unknown) => (JSON.stringify(b).match(/"cache_control"/g) ?? []).length;
+    expect(count(req(false))).toBe(0);
+    expect(count(req())).toBe(3);
+    expect(count(req(true))).toBe(3);
+  });
+
   test('Z.ai: no cache_control on any tool for a GLM model (it keeps only the marked tool), a Claude model keeps the tools breakpoint', () => {
     const tools = ['Read', 'Bash', 'Glob', 'StructuredOutput', 'ToolSearch'].map((name) => ({ name, description: name, inputSchema: { type: 'object' as const } }));
     const zai = new AnthropicProvider({ id: 'zai', config: { type: 'anthropic', baseUrl: 'https://api.z.ai/api/anthropic' }, apiKey: 'k' });
