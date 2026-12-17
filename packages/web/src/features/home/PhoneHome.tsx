@@ -22,10 +22,8 @@ import { IncognitoBarLine } from '@/features/conversation/incognito';
 import { useSessionTarget } from './SessionStart';
 import { setStartMode, showsDay, useStartMode, type SessionKind } from './start';
 import { useToday } from './today';
-import { useNext } from '@/lib/next/prefs';
-import { NextHomeLines } from '@/features/next/agents/HomeLines';
 import { Slot } from '@/lib/next/slots';
-import '@/features/next/home/register';
+import { useNextHome } from '@/features/next/home/register';
 import { nextEventLine } from './proposalWords';
 import { useLearningsWaiting } from '@/features/settings/reflectLearnings';
 import { learningsWaitWords } from '@/features/settings/reflectWords';
@@ -48,7 +46,7 @@ export function PhoneHome() {
   const line = homeLine({ waiting, proposals, next, learnings, later });
   const search = useSearch();
   const [, navigate] = useLocation();
-  const nextLook = useNext();
+  const nextLook = useNextHome();
 
   // New asks for Chat, Assistant or Code in the address, once
   useEffect(() => {
@@ -64,7 +62,7 @@ export function PhoneHome() {
   }, []);
 
   const dock = <Docked>{mode === 'chat' || mode === 'canvas' ? <ChatComposer chatId="new" /> : <SessionBox key={mode} mode={mode} />}</Docked>;
-  // the Next look's Home: the lake hero, then what needs you, pick up and tiles; the box stays docked
+  // a theme pack's own Home (features/next/home), the box docked; the Next look otherwise keeps Classic's below
   if (nextLook && mode !== 'canvas')
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -89,7 +87,6 @@ export function PhoneHome() {
             {line.text}
           </Link>
         )}
-        {nextLook && mode !== 'canvas' && <NextHomeLines mode={mode} phone />}
       </div>
       {dock}
     </div>

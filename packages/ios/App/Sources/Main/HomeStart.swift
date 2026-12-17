@@ -36,11 +36,10 @@ struct HomeStart: View {
     private var mode: StartMode { StartMode(rawValue: sideMode) ?? .chat }
     private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var body: some View {
-        if NextLook.shared.on { nextBody } else { classicBody }
-    }
+    /// The Next look keeps Classic's Home too (owner, 2026-12-17); it takes the palette through Tone.
+    var body: some View { classicBody }
 
-    /// Next look: the lake hero with the boats, the box floating on its lower edge, then Pick up.
+    /// Not shown (body above): the lake hero with the boats, the box on its lower edge, then Pick up. Kept for a theme pack's own Home (web useNextHome).
     private var nextBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
