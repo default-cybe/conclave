@@ -169,9 +169,9 @@
 
 /* ---- chat list type (owner feedback 2026-12-17) ------------------------ */
 /* date, Pinned and Delegated headings: 11px uppercase labels with tracking, a different kind of thing from a row */
-.nx-gh-date button, .nx-gh-date > span, .nx-gh-label {
+.nx-gh-date button, .nx-gh-date > span, .nx-gh-label { text-transform: uppercase;
   font-size: 11px !important; line-height: 16px; font-weight: var(--nx-t-meta-strong, 600) !important;
-  letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3) !important;
+  letter-spacing: .08em; color: var(--fg-3) !important;
 }
 /* rows: read at the pack's ui weight in --fg-2; unread at its strong weight in --fg with a dot; selected keeps its fill */
 .nx-row, .nx-drow { font-weight: var(--nx-t-ui-weight, 400); color: var(--fg-2); }
