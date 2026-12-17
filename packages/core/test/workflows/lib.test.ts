@@ -164,6 +164,15 @@ test('worktrees: made outside the repository, kept with a commit when changed, r
     expect(git(`log -1 --format=%an%n%ae%n%cn ${dirty.branch}`).stdout.toString().trim()).toBe('Dev\ndev@example.com\nDev');
     expect(git(`log -1 --format=%B ${dirty.branch}`).stdout.toString().trim()).toBe('wf test dirty\n\nCommitted-by: Conclave (anthropic/claude-sonnet-5)');
 
+    // a retry of the same call (same run and seq) starts its branch over but keeps the earlier attempt's commit
+    const retry = await createWorktree(m, { home, root: info.root, base: info.head, runId: 'wfr_t', seq: 2 });
+    expect(retry.kept).toBe(`${dirty.branch}-${fin.commit!.slice(0, 8)}`);
+    expect(git(`rev-parse ${retry.kept}`).stdout.toString().trim()).toBe(fin.commit!);
+    expect(git(`rev-parse ${retry.branch}`).stdout.toString().trim()).toBe(info.head);
+    expect((await finishWorktree(m, retry, 'wf test retry')).state).toBe('removed');
+    // an untouched leftover keeps nothing
+    expect((await createWorktree(m, { home, root: info.root, base: info.head, runId: 'wfr_t', seq: 1 })).kept).toBeUndefined();
+
     mkdirSync(join(synced, '.stfolder'));
     expect(await syncthingMarkerAbove(m, join(synced, 'deep', 'er'))).toBe(synced);
     await expect(createWorktree(m, { home: synced, root: info.root, base: info.head, runId: 'wfr_t', seq: 3 })).rejects.toThrow(WorktreeError);
