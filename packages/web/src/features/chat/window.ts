@@ -56,6 +56,28 @@ export function messageIds(u: Unit): string[] {
   }
 }
 
+/** Tool use id to the message holding its result (a result-only message has no piece: its call's row shows it). */
+export function resultMessages(messages: Message[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of messages) for (const b of m.content) if (b.type === 'tool_result') out.set(b.toolUseId, m.id);
+  return out;
+}
+
+/** The ids a piece shows, with the result messages of its tool calls: their screenshots load as the piece comes on screen. */
+export function shownIds(u: Unit, results: Map<string, string>): string {
+  const ids = messageIds(u);
+  const own = new Set(ids);
+  for (const m of u.kind === 'turn' ? u.messages : [])
+    for (const b of m.content) {
+      const r = b.type === 'tool_use' ? results.get(b.id) : undefined;
+      if (r && !own.has(r)) {
+        own.add(r);
+        ids.push(r);
+      }
+    }
+  return ids.join(' ');
+}
+
 /**
  * The piece that shows message `id`. A message without a piece of its own
  * (a tool result, a reminder) belongs to the piece before it in the

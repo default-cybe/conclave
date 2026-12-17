@@ -8,13 +8,12 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, startTransition, type CSSProperties, type ReactNode } from 'react';
 import type { Message, Session } from '@conclave/core/types';
-import { loadMessages, toolResultsFor, useHub, useQueue } from '@/store/store';
+import { toolResultsFor, useHub, useQueue, useTrimmedInView } from '@/store/store';
 import { pendingIdsOf } from '@/store/queue';
 import { useIsMobile, useReducedMotion } from '@/lib/hooks';
 import { cn } from '@/lib/text';
 import { LoadingRows } from '@/components/ui/EmptyState';
-import { EarlierMessages } from '@/features/chat/EarlierMessages';
-import { Button } from '@/components/ui/Button';
+import { EarlierMessages, LoadFailed } from '@/features/chat/EarlierMessages';
 import { DUR, GapList, Knot, LiveStatus, arrived, useArrivals, usePresence } from '@/components/motion';
 import { ApprovalCard } from '@/components/inbox/ApprovalCard';
 import { QuestionCard } from '@/components/inbox/QuestionCard';
@@ -76,6 +75,7 @@ function useAskingSync(chatId: string, messages: Message[]) {
 export function ChatMessages({ chatId, session }: { chatId: string; session?: Session }) {
   const messages = useHub((s) => s.messages[chatId]) ?? EMPTY;
   const loaded = useHub((s) => !!s.messagesLoaded[chatId]);
+  const loadFailed = useHub((s) => !!s.messagesFailed[chatId]);
   const streamingAll = useHub((s) => s.streaming);
   const tools = useHub(replyRuns);
   const pending = useChatUi((s) => s.pending[chatId]);
@@ -119,8 +119,8 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
   const below = useHub((s) => !!session && session.status === 'running' && (asksBelow(Object.values(s.approvals), session.id) || asksBelow(Object.values(s.questions), session.id)));
   const onYou = session?.status === 'waiting_approval' || session?.status === 'waiting_input' || below;
   const running = session?.status === 'running' || onYou;
-  // the hub has messages for this chat but none came back (the store treats a failed load as empty)
-  const unloaded = loaded && !messages.length && !pending && !!session && session.stats.messages > 0 && !running;
+  // the last read failed (what was held stays), or the hub has messages for this chat but none came back
+  const unloaded = loaded && (loadFailed || (!messages.length && !pending && !!session && session.stats.messages > 0 && !running));
 
   // a message still queued behind the running reply is not the turn being answered
   const lastUserIdx = findLastIndex(units, (u) => u.kind === 'user' && !u.queued);
@@ -191,6 +191,8 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
   const mine = w?.chat === chatId ? w : null;
   const [from, to] = mine ? mountedRange(mine.span, rows.length) : [0, rows.length];
   const parts = useMemo(() => partsOf(mine?.core ?? null, from, to, rows.length), [mine?.core, from, to, rows.length]);
+  // screenshots and files cut from a page load as their pieces come on screen
+  useTrimmedInView(chatId, scroller, parts);
   // rows that arrive in one update fade in --stagger apart, 5 deep at most (--n, motion.css)
   const seen = useArrivals(() => rows.map((u) => u.key), loaded, chatId);
   const batch = useRef({ chatId, n: new Map<string, { n: number; at: number }>() });
@@ -421,7 +423,7 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
                     <div
                       key={u.key}
                       data-anchor={i === anchorIdx ? '' : undefined}
-                      data-ids={u.kind === 'reply' ? u.messages.map((m) => m.id).join(' ') : undefined}
+                      data-ids={u.kind === 'reply' ? u.messages.map((m) => m.id).join(' ') : 'message' in u ? u.message.id : undefined}
                       className={cn('log-unit', i === rows.length - 1 && 'log-unit-last', gapClass(rows[i - 1], u))}
                       data-msg-n={nOf(u.key)}
                       style={nOf(u.key) !== undefined ? ({ '--n': nOf(u.key) } as CSSProperties) : undefined}
@@ -578,29 +580,6 @@ function gapClass(prev: Unit | undefined, u: Unit): string | undefined {
   if (u.kind === 'aside' || prev.kind === 'aside') return 'mt-6';
   if (u.kind === 'switch' || u.kind === 'notice') return 'mt-4';
   return 'mt-5';
-}
-
-/** The transcript did not load: say so, and load it again on request. */
-function LoadFailed({ chatId }: { chatId: string }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="pt-6 anim-fade" role="alert">
-      <p className="max-w-[72ch] text-[14px] leading-[1.5] text-fg-2 phone:text-[15px]">The messages of this chat did not load. Check that the hub is reachable, then try again.</p>
-      <Button
-        variant="outline"
-        size="sm"
-        className="mt-3"
-        busy={busy ? 'Loading' : false}
-        onClick={async () => {
-          setBusy(true);
-          await loadMessages(chatId, true);
-          setBusy(false);
-        }}
-      >
-        Try again
-      </Button>
-    </div>
-  );
 }
 
 /** The run failed with no reply to carry it: the failed Knot, the reason, Retry and Switch model (spec 1.3 Failed). */
