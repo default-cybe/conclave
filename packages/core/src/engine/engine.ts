@@ -2569,7 +2569,7 @@ export class Engine implements EngineApi {
     if (!was) return;
     try {
       const { completeText } = await import('../session/stream');
-      const { TITLE_SYSTEM, cleanTitle, promptTitle, titleRequest } = await import('../session/prompt');
+      const { TITLE_SYSTEM, parseTitleReply, promptTitle, titleRequest } = await import('../session/prompt');
       const textOf = (m: Message) =>
         m.content
           .filter((b) => b.type === 'text' && !isReminder(b))
@@ -2608,14 +2608,15 @@ export class Engine implements EngineApi {
       });
       // the small model may have no working key on this hub; the session's own model does
       if (!title && s.model) title = await completeText(this, { ...ask, model: s.model }).catch(() => '');
-      const clean = cleanTitle(title);
+      const { title: clean, icon } = parseTitleReply(title);
+      // the topic icon (meta.icon) rides on the session update below; a reply without a known one keeps the old
+      const newIcon = icon && icon !== this.repos.sessions.get(id)?.meta?.icon;
+      if (newIcon) this.patchMeta(id, { icon });
       // the owner may have renamed it while the model ran
-      if (clean && this.repos.sessions.get(id)?.title === was) {
-        if (clean !== was) {
-          this.updateSession(id, { title: clean });
-          this.patchMeta(id, { titleAuto: clean });
-        }
-      }
+      if (clean && clean !== was && this.repos.sessions.get(id)?.title === was) {
+        this.updateSession(id, { title: clean });
+        this.patchMeta(id, { titleAuto: clean });
+      } else if (newIcon) this.updateSession(id, {});
     } catch (err) {
       log.debug('title generation failed', err);
     }

@@ -41,11 +41,8 @@ import { cn } from '@/lib/text';
 import { useNow } from '@/lib/hooks';
 import { askHome } from '@/lib/asks';
 import { useIsOwner } from '@/lib/people';
-import { firstLetter, groupKind, hueOf } from '@/lib/sidebar';
-import { ModelMark } from '@/components/logo/Logo';
-import { modelLogo } from '@/components/logo/resolve';
-import { MODE_ICONS as NX_MODE_ICONS } from '@/features/home/ModeSwitch';
-import { modeOf as nxModeOf } from '@/features/home/start';
+import { groupKind, hueOf } from '@/lib/sidebar';
+import { TopicIcon } from './TopicIcon';
 import type { CSSProperties } from 'react';
 import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SIDE_GROUP_WORDS, SIDE_SHOW_EMPTY, SIDE_SHOW_WORDS, SIDE_SORT_SHORT, SIDE_SORT_WORDS, sideGroups, sideListWord, type DelegatedRow, type SideGroupBy, type SideGroupOut, type SideMode, type SideRow, type SideShow, type SideSort } from '@/lib/sidebar';
 import { SharedChatsGroup } from '@/features/chat/shared';
@@ -570,10 +567,12 @@ function Row({ nx, r, active, phone, onPick, actions }: { nx?: boolean; r: SideR
         }}
         aria-current={active ? 'page' : undefined}
         className={cn(ROW, 'gap-2 pr-2', phone ? 'min-h-11 text-[15px]' : 'group-hover/row:pr-8 group-focus-within/row:pr-8', active ? ROW_ON : ROW_IDLE, nx && 'nx-row')}
+        data-unread={nx && r.unread ? '' : undefined}
       >
-        {nx && <RowIcon id={r.id} />}
-        <span className={cn('min-w-0 flex-1 truncate', r.unread && UNREAD)}>{r.title}</span>
+        {nx && <TopicIcon id={r.id} />}
+        <span className={cn('min-w-0 flex-1 truncate', nx ? 'nx-title' : r.unread && UNREAD)}>{r.title}</span>
         {r.unread && <span className="sr-only">, new reply</span>}
+        {nx && r.unread && <span aria-hidden className="nx-unread" />}
         {(r.device || r.state) && (
           <span className={cn('flex max-w-[45%] shrink-0 items-center gap-2', !phone && 'group-hover/row:hidden group-focus-within/row:hidden')}>
             {r.device && <span className={cn('min-w-0 truncate text-fg-4', phone ? 'text-[13px]' : 'text-[12px]')}>{r.device}</span>}
@@ -597,26 +596,6 @@ function Row({ nx, r, active, phone, onPick, actions }: { nx?: boolean; r: SideR
 }
 
 /**
- * The Next look's per-chat icon in a small tile: the mode's glyph for Code, Assistant and Security; for a chat
- * the provider's mark when it is not the usual model, else the title's first letter, so a list on one model is not
- * a column of the same mark.
- */
-export function RowIcon({ id }: { id: string }) {
-  const s = useHub((st) => st.sessions[id]);
-  const usual = useHub((st) => modelLogo(st.hub?.defaultModel));
-  if (!s) return <span aria-hidden className="nx-ricon" />;
-  const mode = nxModeOf(s);
-  const Icon = NX_MODE_ICONS[mode];
-  const mark = modelLogo(s.model);
-  return (
-    // round 1's colour per chat: a stable hue of its own for a chat, of its folder otherwise
-    <span aria-hidden className="nx-ricon" data-mode={mode} style={{ '--h': hueOf(mode === 'chat' ? s.id : s.cwd || s.id) } as CSSProperties}>
-      {mode !== 'chat' ? <Icon className="size-[13px]" strokeWidth={2} /> : mark && mark !== usual ? <ModelMark model={s.model} size={13} /> : <span className="nx-rletter">{firstLetter(s.title)}</span>}
-    </span>
-  );
-}
-
-/**
  * Delegated work: a Delegate call's Code and Assistant sessions, newest
  * first, under the mode's list in every mode. It folds like a group, the
  * same on every switch. A row is the title and its dot, then a quiet second
@@ -624,9 +603,10 @@ export function RowIcon({ id }: { id: string }) {
  * on MadX Arch, from Capstone chat"); its menu has Move to main list.
  */
 export function DelegatedGroup({ rows, folded, path, phone, onPick, actions }: { rows: DelegatedRow[]; folded: boolean; path: string; phone?: boolean; onPick?: () => void; actions: RowActions }) {
+  const next = useNext();
   return (
     <div role="group" aria-label={DELEGATED_WORDS} data-delegated-group="" className={GROUP_GAP}>
-      <GroupHeading label={DELEGATED_WORDS} folded={folded} onToggle={() => toggleFolded(DELEGATED_KEY)} phone={phone} />
+      <GroupHeading nx={next ? 'date' : undefined} label={DELEGATED_WORDS} folded={folded} onToggle={() => toggleFolded(DELEGATED_KEY)} phone={phone} />
       {!folded && rows.map((r) => <DelegatedItem key={r.id} r={r} active={path === r.href} phone={phone} onPick={onPick} actions={actions} />)}
     </div>
   );
@@ -649,12 +629,15 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
           'relative flex w-full min-w-0 flex-col justify-center rounded-[8px] px-2.5 text-left transition-colors duration-[var(--dur-1)] focus-visible:-outline-offset-2',
           phone ? (next ? 'min-h-11 py-1 text-[15px]' : 'min-h-14 py-1.5 text-[15px]') : 'min-h-11 py-1 text-[13.5px] group-hover/row:pr-8 group-focus-within/row:pr-8',
           active ? ROW_ON : ROW_IDLE,
+          next && 'nx-drow',
         )}
+        data-unread={next && r.unread ? '' : undefined}
       >
         <span className="flex min-w-0 items-center gap-2">
-          {next && <RowIcon id={r.id} />}
-          <span className={cn('min-w-0 flex-1 truncate', r.unread && UNREAD)}>{r.title}</span>
+          {next && <TopicIcon id={r.id} />}
+          <span className={cn('min-w-0 flex-1 truncate', next ? 'nx-title' : r.unread && UNREAD)}>{r.title}</span>
           {r.unread && <span className="sr-only">, new reply</span>}
+          {next && r.unread && <span aria-hidden className="nx-unread" />}
           {r.state && (
             <span className={cn('flex shrink-0 items-center', !phone && 'group-hover/row:hidden group-focus-within/row:hidden')}>
               <StateText state={r.state} phone={phone} />
@@ -662,7 +645,7 @@ function DelegatedItem({ r, active, phone, onPick, actions }: { r: DelegatedRow;
           )}
         </span>
         {/* the quiet second line: who did it and where, then the conversation it came from */}
-        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]', next && 'pl-7')}>
+        <span className={cn('block min-w-0 truncate leading-[1.35] text-fg-4', phone ? 'text-[13px]' : 'text-[12px]')}>
           <span className="text-fg-3">{r.who}</span>
           {r.from && `, ${r.from}`}
         </span>
