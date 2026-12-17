@@ -216,6 +216,8 @@ fun SidePanel(
     var makingFolder by remember { mutableStateOf(false) }
     val own = remember(sessions, sharedChats, filed) { sharedChats.map { it.chatId }.toSet().let { ids -> if (ids.isEmpty() && filed.isEmpty()) sessions else sessions.filterNot { it.id in ids || it.id in filed } } }
     val shared = remember(sessions, sharedChats) { sharedChats.mapNotNull { card -> sessions.firstOrNull { it.id == card.chatId }?.let { card to it } } }
+    // Next look: a row's topic icon (TopicIcons) reads its session
+    val byId = remember(sessions) { sessions.associateBy { it.id } }
     val groups = remember(own, waitingIds, mode, by, sort, show, projects, devices) {
         Drawer.groups(own, mode, by, sort = sort, show = show, waiting = waitingIds, projects = projects, devices = devices)
     }
@@ -333,7 +335,9 @@ fun SidePanel(
                 item(key = "h:" + g.key) {
                     val t = g.target
                     val pid = g.key.removePrefix("p:").takeIf { g.key.startsWith("p:") && me?.isOwner == true }
-                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, onPlus = t?.let { { onNewAt(mode, it) } }, trailing = pid?.let { p -> {
+                    // Next look: dates and Pinned as small uppercase labels; a project or device keeps its name (web side.css nx-gh-date)
+                    val label = nextOn && listOf("p:", "f:", "d:").none { g.key.startsWith(it) }
+                    GroupHeading(g.title, open = !shut, onToggle = { fold(foldKey) }, label = label, onPlus = t?.let { { onNewAt(mode, it) } }, trailing = pid?.let { p -> {
                         val shared = SharedProjectWords.sharedFrom(p, sharedProjects) != null
                         TextButton(onClick = { sharing = p to g.title }, modifier = Modifier.padding(top = GroupHeadTop - 8.dp).semantics { contentDescription = if (shared) "${g.title} is shared with friends" else "Share ${g.title} with friends" }) {
                             Text(if (shared) "Shared" else "Share", style = ConclaveType.meta.copy(fontSize = 13.sp), color = c.fg3)
@@ -347,6 +351,8 @@ fun SidePanel(
                         onClick = { onOpen(r.id, r.chat) },
                         onLongClick = { menuFor = r.id },
                         unread = r.unread,
+                        next = nextOn,
+                        leading = if (nextOn) TopicIcons.of(byId[r.id])?.let { icon -> @Composable { Icon(icon, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp)) } } else null,
                         trailing = {
                             // an imported chat's source and original date (Imported.kt)
                             r.note?.let { Text(it, style = ConclaveType.meta.copy(fontSize = 12.sp), color = c.fg3, maxLines = 1) }
@@ -359,7 +365,7 @@ fun SidePanel(
             if (delegated.isNotEmpty()) {
                 val shown = "delegated" !in folded
                 item(key = "h:delegated") {
-                    GroupHeading(Delegated.WORDS, open = shown, onToggle = { fold("delegated") })
+                    GroupHeading(Delegated.WORDS, open = shown, onToggle = { fold("delegated") }, label = nextOn)
                 }
                 if (shown) {
                     items(delegated, key = { "d:" + it.id }) { r ->
@@ -371,9 +377,9 @@ fun SidePanel(
             if (mode == StartMode.CHAT && (shared.isNotEmpty() || invites.isNotEmpty())) {
                 item(key = "h:shared") {
                     Text(
-                        SharedChatWords.HEADING,
-                        style = GroupHeadStyle,
-                        color = c.fg,
+                        if (nextOn) SharedChatWords.HEADING.uppercase() else SharedChatWords.HEADING,
+                        style = if (nextOn) NextLabelStyle else GroupHeadStyle,
+                        color = if (nextOn) c.fg3 else c.fg,
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = GroupHeadTop, bottom = 4.dp).semantics { heading() },
                     )
                 }
@@ -481,6 +487,8 @@ fun SidePanel(
 
 /** A group heading (Today, a project, a device): semibold in full fg, so it stands out from the regular fg-2 rows (web Sidebar.tsx GroupHeading). Sentence case, never uppercase. */
 private val GroupHeadStyle = ConclaveType.meta.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+/** The Next look's date, Pinned and Delegated headings: 11sp uppercase with tracking in fg3, a label rather than a row (web side.css). */
+private val NextLabelStyle = ConclaveType.meta.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.9.sp)
 /** Space above a group heading, so it starts a section. */
 private val GroupHeadTop = 20.dp
 
@@ -490,10 +498,10 @@ private val GroupHeadTop = 20.dp
  * ([onPlus]), a new session where its newest one works.
  */
 @Composable
-private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onPlus: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, label: Boolean = false, onPlus: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val c = Conclave.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { FoldRow(title, open, onToggle) }
+        Box(Modifier.weight(1f)) { FoldRow(title, open, onToggle, label) }
         // an owner's project group: Share or Shared (web ShareProjectButton)
         trailing?.invoke()
         if (onPlus != null) {
@@ -505,7 +513,7 @@ private fun GroupHeading(title: String, open: Boolean, onToggle: () -> Unit, onP
 }
 
 @Composable
-private fun FoldRow(title: String, open: Boolean, onToggle: () -> Unit) {
+private fun FoldRow(title: String, open: Boolean, onToggle: () -> Unit, label: Boolean = false) {
     val c = Conclave.colors
     Row(
         Modifier
@@ -521,7 +529,7 @@ private fun FoldRow(title: String, open: Boolean, onToggle: () -> Unit) {
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = GroupHeadStyle, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(if (label) title.uppercase() else title, style = if (label) NextLabelStyle else GroupHeadStyle, color = if (label) c.fg3 else c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(4.dp))
         Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null, tint = c.fg3, modifier = Modifier.size(16.dp).rotate(if (open) 0f else -90f))
     }
@@ -814,6 +822,8 @@ private fun PanelRow(
     trailing: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     unread: Boolean = false,
+    /** Next look: a read row in fg2 at regular weight, an unread one in fg, semibold, with a dot. */
+    next: Boolean = false,
 ) {
     val c = Conclave.colors
     Row(
@@ -834,11 +844,15 @@ private fun PanelRow(
         Text(
             label,
             style = if (strong) ConclaveType.rowTitle.copy(fontSize = 16.sp) else if (unread) ConclaveType.body.copy(fontWeight = FontWeight.SemiBold) else ConclaveType.body,
-            color = c.fg,
+            color = if (next && !unread && !selected) c.fg2 else c.fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (next && unread) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(6.dp).background(c.signal, CircleShape))
+        }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             trailing()

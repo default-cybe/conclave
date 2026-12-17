@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { startTestEngine, until, type RequestBody, type Step } from './harness';
-import { TITLE_SYSTEM, cleanTitle, promptTitle } from '../../src/session/prompt';
+import { TITLE_SYSTEM, cleanTitle, parseTitleReply, promptTitle } from '../../src/session/prompt';
 
 /**
  * Session titles. The benchmark saw the small model start on the task
@@ -21,6 +21,18 @@ describe('titles', () => {
     expect(promptTitle('\nYou are working in the repository in the current directory.\n\nFix it.')).toBe('You are working in the repository in the current directory');
   });
 
+  test('parseTitleReply takes the icon line from the same reply: a listed name is kept, an unknown one or none is dropped, no line is fine', () => {
+    expect(parseTitleReply('Fix March report rounding\nicon: chart')).toEqual({ title: 'Fix March report rounding', icon: 'chart' });
+    expect(parseTitleReply('# Router firmware overflow.\n\n**Icon:** Bug.')).toEqual({ title: 'Router firmware overflow', icon: 'bug' });
+    expect(parseTitleReply('Caddy certs\nicon: home-server')).toEqual({ title: 'Caddy certs', icon: 'home-server' });
+    expect(parseTitleReply('Gift ideas\nicon: rocket')).toEqual({ title: 'Gift ideas' });
+    expect(parseTitleReply('Gift ideas\nicon: none')).toEqual({ title: 'Gift ideas' });
+    expect(parseTitleReply('Gift ideas')).toEqual({ title: 'Gift ideas' });
+    expect(parseTitleReply('')).toEqual({ title: '' });
+    expect(parseTitleReply("I'll start on it\nicon: code")).toEqual({ title: '', icon: 'code' });
+    expect(TITLE_SYSTEM).toContain('home-server');
+  });
+
   const isTitle = (body: RequestBody) => JSON.stringify(body.system ?? '').includes('You name conversations');
   const titleChores = (t: { chores: string[] }) => t.chores.filter((c) => c.includes('You name conversations'));
   // a message with "Track" makes the turn change the todo list (a big step); others are answered at once
@@ -37,7 +49,7 @@ describe('titles', () => {
     const gate = new Promise<void>((r) => (release = r));
     const t = await startTestEngine({
       script: [{ blocks: [{ text: 'Done.' }], gate }],
-      chore: (body) => (isTitle(body) ? { blocks: [{ text: '# Cents rounding fix.' }], delayMs: 500 } : undefined),
+      chore: (body) => (isTitle(body) ? { blocks: [{ text: '# Cents rounding fix.\nicon: money' }], delayMs: 500 } : undefined),
     });
     try {
       const s = await t.engine.createSession({ title: 'New chat', cwd: t.cwd });
@@ -49,6 +61,8 @@ describe('titles', () => {
       expect(await until(() => t.engine.getSession(s.id)!.title === 'Cents rounding fix')).toBe(true);
       expect(t.engine.getSession(s.id)!.status).toBe('running');
       expect(t.engine.getSession(s.id)!.meta?.titleAuto).toBe('Cents rounding fix');
+      // the topic icon from the same call
+      expect(t.engine.getSession(s.id)!.meta?.icon).toBe('money');
       release();
       await run;
       await Bun.sleep(100);
@@ -60,7 +74,7 @@ describe('titles', () => {
       expect(ask.max_tokens).toBe(60);
       const user = ask.messages[0].content[0].text as string;
       // the owner's message alone
-      expect(user).toBe(`<conversation>\nUser: ${text}\n</conversation>\n\nReply with only the title.`);
+      expect(user).toBe(`<conversation>\nUser: ${text}\n</conversation>\n\nReply with the title, then the icon line.`);
     } finally {
       await t.close();
     }

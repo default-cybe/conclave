@@ -58,7 +58,7 @@ struct NextFolders: View {
                 folderRow(f, count: rows.count, shown: shown)
                 if shown {
                     ForEach(rows) { item in
-                        SideRow(item: item, on: page == nil && selection == item.id, m: m) {
+                        SideRow(item: item, on: page == nil && selection == item.id, m: m, topic: hub.session(item.id)?.meta?["icon"]?.string) {
                             withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { selection = item.id }
                         }
                         .padding(.leading, 16)

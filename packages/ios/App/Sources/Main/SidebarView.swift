@@ -95,7 +95,7 @@ struct SidebarView: View {
                         groupHeader(g, first: g.id == groups.first?.id)
                         // a search opens folded groups, so a match is never hidden
                         ForEach(folded(g.key) && query.isEmpty ? [] : g.items) { item in
-                            SideRow(item: item, on: page == nil && selection == item.id, m: m) {
+                            SideRow(item: item, on: page == nil && selection == item.id, m: m, topic: NextLook.shared.on ? hub.session(item.id)?.meta?["icon"]?.string : nil) {
                                 withAnimation(Motion.of(Motion.ease(Motion.dur2), reduce: reduce)) { selection = item.id }
                             }
                             // iPad: drag a row out to the screen's edge for a window on that chat
@@ -346,7 +346,12 @@ struct SidebarView: View {
         return HStack(spacing: 4) {
             Button { toggleFold(g.key) } label: {
                 HStack(spacing: 5) {
-                    Text(title).font(.sans(m.compact ? 14 : 12.5, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                    // Next look: dates, Pinned and Delegated as small uppercase labels; a project or device keeps its name (web side.css nx-gh-date)
+                    if NextLook.shared.on, !["p:", "f:", "d:"].contains(where: { g.key.hasPrefix($0) }) {
+                        Text(title.uppercased()).font(.sans(11, .semibold)).tracking(0.9).foregroundStyle(Tone.fg3).lineLimit(1)
+                    } else {
+                        Text(title).font(.sans(m.compact ? 14 : 12.5, .semibold)).foregroundStyle(Tone.fg).lineLimit(1)
+                    }
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Tone.fg4)
                         .rotationEffect(.degrees(shut ? -90 : 0))
                     if shut { Text("\(g.items.count)").font(.sans(11.5)).monospacedDigit().foregroundStyle(Tone.fg4) }
@@ -798,18 +803,36 @@ struct SideRow: View {
     let item: Recent
     let on: Bool
     let m: Metrics
+    /// Next look: the chat's topic icon name (session meta.icon, core session/topic-icons.ts); nil or unknown shows none.
+    var topic: String? = nil
     let action: () -> Void
 
+    /// The topic names as SF Symbols; a name missing here shows nothing.
+    static let topicSymbols: [String: String] = [
+        "code": "chevron.left.forwardslash.chevron.right", "terminal": "terminal", "bug": "ladybug", "shield": "shield",
+        "file-text": "doc.text", "table": "tablecells", "image": "photo", "video": "video", "music": "music.note",
+        "gift": "gift", "calendar": "calendar", "mail": "envelope", "money": "banknote", "home-server": "server.rack",
+        "globe": "globe", "book": "book", "graduation": "graduationcap", "briefcase": "briefcase", "message": "message",
+        "wrench": "wrench.adjustable", "chart": "chart.xyaxis.line", "map": "map", "cpu": "cpu", "sparkles": "sparkles",
+    ]
+
     var body: some View {
-        Button(action: action) {
+        let next = NextLook.shared.on
+        return Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    // unread (finished since last opened) is bold in ink, as the web's and Android's lists
+                    if next, let symbol = topic.flatMap({ Self.topicSymbols[$0] }) {
+                        Image(systemName: symbol).font(.system(size: m.compact ? 14 : 12)).foregroundStyle(Tone.fg3).frame(width: 16).accessibilityHidden(true)
+                    }
+                    // unread (finished since last opened) is semibold in ink; the Next look keeps read rows in fg2 at regular weight, even on a phone
                     Text(item.title)
                         .font(.sans(m.compact ? 16 : m.row, item.unread ? .semibold : .regular))
-                        .foregroundStyle(on || m.compact || item.unread ? Tone.fg : Tone.fg2)
+                        .foregroundStyle(on || item.unread || (m.compact && !next) ? Tone.fg : Tone.fg2)
                         .lineLimit(1)
                     Spacer(minLength: 0)
+                    if next, item.unread {
+                        Circle().fill(Tone.signal).frame(width: 6, height: 6).accessibilityHidden(true)
+                    }
                     if let note = item.note {
                         Text(note).font(.sans(m.compact ? 13 : 11.5)).foregroundStyle(Tone.fg3).lineLimit(1).layoutPriority(-1)
                     }

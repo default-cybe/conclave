@@ -37,9 +37,6 @@
 @media (hover: hover) { .nx-frow:hover .nx-ftag { display: none; } }
 .nx-frow:focus-within .nx-ftag { display: none; }
 
-/* a chat tile's letter (the usual model's chats) */
-.nx-rletter { font-size: 11px; line-height: 1; font-weight: 700; }
-
 /* ---- folder rows ------------------------------------------------------- */
 .nx-folder { position: relative; }
 .nx-frow {
@@ -148,23 +145,10 @@
   .nx-glyph-pick { width: 32px; height: 32px; }
 }
 
-/* r7 §2.2-2.3: group headings vs chat titles, per-chat icons, project colour */
+/* r7 §2.2-2.3: group headings vs chat titles, project colour */
 .nx-need { font-size: 12.5px; font-weight: 650; color: var(--p-need, var(--warn)); }
-.nx-gh-date { margin-top: 10px; }
-.nx-gh-date button, .nx-gh-date > span { font-size: 11px !important; font-weight: 700 !important; letter-spacing: .06em; text-transform: uppercase; color: color-mix(in oklab, var(--fg-3) 80%, transparent) !important; }
 .nx-gh-project button, .nx-gh-project > span, .nx-gh-device button, .nx-gh-device > span { font-size: 13px !important; font-weight: 650 !important; color: var(--fg) !important; }
 .nx-gh-dot { width: 8px; height: 8px; flex: none; border-radius: 3px; background: hsl(var(--h) 55% 55%); }
-.nx-group[data-nx-kind='project'] .nx-row { box-shadow: inset 2px 0 hsl(var(--h) 55% 55%); }
-.nx-row { gap: 10px; font-size: 14px; font-weight: 500; color: color-mix(in oklab, var(--fg) 92%, transparent); }
-.nx-row[aria-current='page'] { font-weight: 600; background: var(--p-lift, var(--bg-raise)); }
-.nx-ricon { display: grid; width: 20px; height: 20px; flex: none; place-items: center; border-radius: 6px; background: color-mix(in oklab, var(--fg) 6%, transparent); color: var(--p-chat, var(--signal)); }
-.nx-ricon[data-mode='chat'] { color: hsl(var(--h) 52% 42%); background: hsl(var(--h) 60% 55% / .16); }
-:root[data-theme='dark'] .nx-ricon[data-mode='chat'] { color: hsl(var(--h) 70% 74%); background: hsl(var(--h) 55% 55% / .2); }
-.nx-ricon[data-mode='code'] { color: var(--p-code, var(--signal)); background: color-mix(in oklab, var(--p-code, var(--signal)) 13%, transparent); }
-.nx-ricon[data-mode='assistant'] { color: var(--p-assistant, var(--signal)); background: color-mix(in oklab, var(--p-assistant, var(--signal)) 13%, transparent); }
-.nx-ricon[data-mode='security'] { color: var(--p-security, var(--fault)); background: color-mix(in oklab, var(--p-security, var(--fault)) 13%, transparent); }
-.nx-group[data-nx-kind='project'] .nx-ricon { color: hsl(var(--h) 50% 45%); background: hsl(var(--h) 55% 55% / .14); }
-:root[data-theme='dark'] .nx-group[data-nx-kind='project'] .nx-ricon { color: hsl(var(--h) 65% 72%); }
 
 /* ---- r8 calm (DESIGN §1.2) --------------------------------------------- */
 /* closed collections: one 32px disclosure row each */
@@ -179,15 +163,26 @@
 .nx-chats-head { display: flex; height: 28px; align-items: center; gap: 6px; margin-top: 10px; padding: 0 2px 0 10px; font-size: 13px; color: var(--fg-3); }
 .nx-chats-head.nx-chats-phone { height: 40px; }
 .nx-chats-filter { color: var(--fg-4); }
-/* date headings in sentence case, never all caps (overrides the r7 rule above) */
-.nx-gh-date button, .nx-gh-date > span { font-size: 12.5px !important; line-height: 16px; font-weight: 600 !important; letter-spacing: 0; text-transform: none; color: var(--fg-3) !important; }
 .nx-gh-project button, .nx-gh-project > span, .nx-gh-device button, .nx-gh-device > span { font-weight: 600 !important; }
 .nx-need { font-weight: 400; }
-/* rows: 400, the chat letter tile quieter */
 .nx-nav { font-weight: 400; }
-.nx-row { font-weight: 400; }
-.nx-ricon { width: 16px; height: 16px; border-radius: 4px; font-size: 10px; }
-.nx-group[data-nx-kind='project'] .nx-row { box-shadow: none; }
+
+/* ---- chat list type (owner feedback 2026-12-17) ------------------------ */
+/* date, Pinned and Delegated headings: 11px uppercase labels with tracking, a different kind of thing from a row */
+.nx-gh-date button, .nx-gh-date > span, .nx-gh-label { text-transform: uppercase;
+  font-size: 11px !important; line-height: 16px; font-weight: var(--nx-t-meta-strong, 600) !important;
+  letter-spacing: .08em; color: var(--fg-3) !important;
+}
+/* rows: read at the pack's ui weight in --fg-2; unread at its strong weight in --fg with a dot; selected keeps its fill */
+.nx-row, .nx-drow { font-weight: var(--nx-t-ui-weight, 400); color: var(--fg-2); }
+.nx-row { gap: 8px; font-size: 14px; }
+@media (hover: hover) { .nx-row:hover, .nx-drow:hover { color: var(--fg); } }
+.nx-row[aria-current='page'], .nx-drow[aria-current='page'] { color: var(--fg); background: var(--p-lift, var(--bg-raise)); }
+[data-unread] .nx-title { font-weight: var(--nx-t-ui-strong, 600); color: var(--fg); }
+.nx-unread { width: 6px; height: 6px; flex: none; border-radius: 999px; background: var(--signal); }
+/* a chat's topic icon (components/TopicIcon.tsx): small and muted, none when the chat has none */
+.nx-topic { width: 15px; height: 15px; flex: none; color: var(--fg-4); }
+.nx-row[aria-current='page'] .nx-topic, .nx-drow[aria-current='page'] .nx-topic { color: var(--fg-3); }
 /* footer: one 48px line, the account on a single line */
 .nx-side-foot { min-height: 48px; }
 .nx-side-foot > :first-child span.block + span.block { display: none; }

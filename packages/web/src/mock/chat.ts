@@ -289,7 +289,7 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
     },
     {
       // diagrams in a reply (conversation/Diagram.tsx): a flowchart, a sequence diagram and one mermaid cannot read
-      session: chatSession({ id: 'c_diagrams', title: 'How a message reaches the model', model: SONNET, createdAt: at(50 * MIN), updatedAt: at(49 * MIN), chat: DEFAULTS }, 2),
+      session: chatSession({ id: 'c_diagrams', title: 'How a message reaches the model', model: SONNET, createdAt: at(DAY + 50 * MIN), updatedAt: at(DAY + 49 * MIN), chat: DEFAULTS }, 2),
       turns: [
         { role: 'user', at: at(50 * MIN), content: [t('how does my message get from the phone to the model? draw it')] },
         {
@@ -331,7 +331,7 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
     },
     {
       // GenerateImage (core tools/generate-image.ts): the result carries the saved files, the reply draws them as a grid
-      session: chatSession({ id: 'c_fox', title: 'A fox in the snow', model: SONNET, createdAt: at(20 * MIN), updatedAt: at(19 * MIN), chat: DEFAULTS }, 4),
+      session: chatSession({ id: 'c_fox', title: 'A fox in the snow', model: SONNET, createdAt: at(20 * MIN), updatedAt: at(19 * MIN), chat: DEFAULTS, meta: { icon: 'image', doneAt: at(19 * MIN) } }, 4),
       turns: [
         { role: 'user', at: at(20 * MIN), content: [t('make me a few pictures of a fox in the snow, cozy and a bit storybook')] },
         {
@@ -357,7 +357,7 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
     },
     {
       // ShareFile cards of every kind the media viewer shows: a GIF, a video, a PDF and a code file
-      session: chatSession({ id: 'c_media', title: 'Monthly homelab report', model: SONNET, createdAt: at(30 * MIN), updatedAt: at(29 * MIN), chat: DEFAULTS }, 4),
+      session: chatSession({ id: 'c_media', title: 'Monthly homelab report', model: SONNET, createdAt: at(30 * MIN), updatedAt: at(29 * MIN), chat: DEFAULTS, meta: { icon: 'chart' } }, 4),
       turns: [
         { role: 'user', at: at(30 * MIN), content: [t('make the monthly homelab report: a PDF, the uptime chart as a GIF and a short video, and the script that draws it. use this for the cover'), { type: 'image', mediaType: 'image/png', data: foxInline.replace(/^data:[^,]*,/, '') }] },
         { role: 'assistant', at: at(30 * MIN - 500), model: SONNET, content: [{ type: 'tool_use', id: 'tu_m_shot', name: 'mcp__browser__browser_screenshot', input: { url: 'http://grafana.lan/d/uptime' } }] },
@@ -394,7 +394,7 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
       ],
     },
     {
-      session: chatSession({ id: 'c_rack', title: 'Rack layout as an SVG', model: SONNET, createdAt: at(2 * DAY), updatedAt: at(2 * DAY - 5 * MIN), chat: { ...DEFAULTS, webSearch: false } }, 2),
+      session: chatSession({ id: 'c_rack', title: 'Rack layout as an SVG', model: SONNET, createdAt: at(2 * DAY), updatedAt: at(2 * DAY - 5 * MIN), chat: { ...DEFAULTS, webSearch: false }, meta: { icon: 'home-server', doneAt: at(2 * DAY - 5 * MIN) } }, 2),
       turns: [
         { role: 'user', at: at(2 * DAY), content: [t('draw my rack as a simple svg: pve at the top, the N100 PBS box under it, then the switch and the UPS at the bottom')] },
         {
@@ -410,14 +410,14 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
       ],
     },
     {
-      session: chatSession({ id: 'c_pbs', title: 'When PBS verify jobs should run', model: GLM, createdAt: at(3 * DAY), updatedAt: at(3 * DAY - 10 * MIN), chat: DEFAULTS }, 2),
+      session: { ...chatSession({ id: 'c_pbs', title: 'When PBS verify jobs should run', model: GLM, createdAt: at(3 * DAY), updatedAt: at(3 * DAY - 10 * MIN), chat: DEFAULTS, meta: { icon: 'calendar' } }, 2), pinned: true },
       turns: [
         { role: 'user', at: at(3 * DAY), content: [t('best time for the pbs verify job if backups run at 01:00 and take about an hour?')] },
         { role: 'assistant', at: at(3 * DAY - 1_000), model: GLM, content: [t('03:00, daily. That leaves an hour of slack after the backups and finishes before the 05:00 prune. Set "Skip verified" and "Re-verify after 30 days" so it only reads new snapshots each night.')] },
       ],
     },
     {
-      session: chatSession({ id: 'c_csp', title: 'CSP nonces or hashes', model: OPUS, createdAt: at(6 * DAY), updatedAt: at(6 * DAY - 20 * MIN), chat: { ...DEFAULTS, thinking: 'high' } }, 2),
+      session: chatSession({ id: 'c_csp', title: 'CSP nonces or hashes', model: OPUS, createdAt: at(6 * DAY), updatedAt: at(6 * DAY - 20 * MIN), chat: { ...DEFAULTS, thinking: 'high' }, meta: { icon: 'shield' } }, 2),
       turns: [
         { role: 'user', at: at(6 * DAY), content: [t('for SECU2002: when do you use a CSP nonce vs a hash for inline scripts?')] },
         {
@@ -434,7 +434,7 @@ function seeds(now: number): Array<{ session: Session; turns: Turn[] }> {
       ],
     },
     {
-      session: chatSession({ id: 'c_gift', title: 'Gift ideas under 40 pounds', model: SONNET, createdAt: at(12 * DAY), updatedAt: at(12 * DAY - 6 * MIN), chat: { webSearch: true, memory: false } }, 2),
+      session: chatSession({ id: 'c_gift', title: 'Gift ideas under 40 pounds', model: SONNET, createdAt: at(12 * DAY), updatedAt: at(12 * DAY - 6 * MIN), chat: { webSearch: true, memory: false }, meta: { icon: 'gift' } }, 2),
       turns: [
         { role: 'user', at: at(12 * DAY), content: [t('gift ideas for a friend who climbs and likes film photography, under 40 pounds')] },
         { role: 'assistant', at: at(12 * DAY - 1_000), model: SONNET, content: [t('A roll each of Portra 400 and HP5 with a prepaid development voucher from a local lab. It costs about 35 pounds, fits both hobbies on a trip to the crag, and feels more personal than gear they may already own.')] },
