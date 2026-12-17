@@ -8,7 +8,7 @@
  * Decline for invites. The composer's "Just talk" toggle posts a plain human
  * message without starting the sender's AI turn.
  */
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { Session } from '@conclave/core/types';
 import type { ChatParticipantDto, Contact } from '@conclave/core/client';
@@ -55,26 +55,45 @@ export function useSharedChat(session: Session | undefined) {
   return { shared, mine, seat };
 }
 
-/** Tell every useParticipants on this chat to fetch again (an invite from the chat menu shows the header pill at once). */
-const PEOPLE_EVENT = 'conclave:chat-people';
-export function peopleChanged(sessionId: string) {
-  window.dispatchEvent(new CustomEvent(PEOPLE_EVENT, { detail: sessionId }));
+/**
+ * Each chat's people, one copy for every view of it (header, composer, sheet), so they never disagree.
+ * `n` numbers the asks: only the newest answer lands.
+ */
+const people = new Map<string, { rows?: ChatParticipantDto[]; asking?: Promise<void>; n: number }>();
+const peopleWatchers = new Set<() => void>();
+
+/** Fetch a chat's people; views that ask while a fetch runs share it, `fresh` starts a new one (the people changed). */
+function askPeople(sessionId: string, fresh: boolean): Promise<void> {
+  let p = people.get(sessionId);
+  if (!p) people.set(sessionId, (p = { n: 0 }));
+  if (p.asking && !fresh) return p.asking;
+  const entry = p;
+  const n = ++entry.n;
+  const asking = attempt(() => api().chatParticipants(sessionId)).then((r) => {
+    if (!r || n !== entry.n) return;
+    entry.rows = r;
+    for (const f of peopleWatchers) f();
+  });
+  entry.asking = asking.finally(() => {
+    if (n === entry.n) entry.asking = undefined;
+  });
+  return entry.asking;
 }
+
+/** Fetch this chat's people again for every view (an invite from the chat menu shows the header pill at once). */
+export function peopleChanged(sessionId: string) {
+  if (people.has(sessionId)) void askPeople(sessionId, true);
+}
+
+const watchPeople = (f: () => void) => (peopleWatchers.add(f), () => void peopleWatchers.delete(f));
 
 /** The chat's people, fetched on open (GET /api/sessions/:id/participants). */
 export function useParticipants(sessionId: string, enabled: boolean) {
-  const [rows, setRows] = useState<ChatParticipantDto[] | undefined>(undefined);
-  const load = () => {
-    if (!enabled) return;
-    void attempt(() => api().chatParticipants(sessionId)).then((r) => r && setRows(r));
-  };
-  useEffect(load, [sessionId, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useSyncExternalStore(watchPeople, () => (enabled ? people.get(sessionId)?.rows : undefined));
   useEffect(() => {
-    const on = (e: Event) => (e as CustomEvent<string>).detail === sessionId && load();
-    window.addEventListener(PEOPLE_EVENT, on);
-    return () => window.removeEventListener(PEOPLE_EVENT, on);
-  }, [sessionId, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { rows, reload: load };
+    if (enabled) void askPeople(sessionId, false);
+  }, [sessionId, enabled]);
+  return { rows, reload: () => enabled && peopleChanged(sessionId) };
 }
 
 const ROLE_WORDS = { viewer: 'Viewer', participant: 'Participant' } as const;

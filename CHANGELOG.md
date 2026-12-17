@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- Web: a streaming reply and a running tool's output no longer redraw every earlier reply, a shared chat's header and composer load its people once and always agree, Google and Microsoft sign-in keep checking after a network hiccup, and installing the web app downloads only what it needs to start, with tabs left open on the previous version still able to load their pages.
 
 ## [0.4.147] - 2026-12-17
 

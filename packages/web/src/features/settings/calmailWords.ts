@@ -3,7 +3,7 @@
  * sign-in may do, and which Google sign-in fits where this page is open.
  * Plain functions, so they have tests.
  */
-import type { GoogleOAuthStatus, PimAccountDto } from '@conclave/core/client';
+import type { GoogleOAuthStatus, OAuthFlowDto, PimAccountDto } from '@conclave/core/client';
 
 const PRESET: Record<string, string> = { nextcloud: 'Nextcloud', icloud: 'iCloud', fastmail: 'Fastmail', gmail: 'Gmail', yahoo: 'Yahoo', other: '' };
 
@@ -96,6 +96,29 @@ export function pastedCallback(text: string): { state: string; code?: string; er
 }
 
 /** The last check, as one line. */
+/**
+ * Ask about a sign-in every 2s, one ask at a time, until it is done or failed. A failed ask
+ * (the hub restarting, a dropped connection) waits longer, up to 30s, and tries again until
+ * the sign-in expires. `live` false (a newer sign-in, the page closed) stops it.
+ */
+export async function pollFlow(f: OAuthFlowDto, get: (id: string) => Promise<OAuthFlowDto>, seen: (f: OAuthFlowDto) => void, live: () => boolean, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<void> {
+  let ms = 2_000;
+  while (true) {
+    await wait(ms);
+    if (!live()) return;
+    try {
+      const next = await get(f.id);
+      if (!live()) return;
+      seen(next);
+      if (next.state !== 'waiting') return;
+      ms = 2_000;
+    } catch {
+      if (Date.now() > f.expiresAt) return;
+      ms = Math.min(ms * 2, 30_000);
+    }
+  }
+}
+
 export function checkWords(a: Pick<PimAccountDto, 'lastCheck' | 'signedIn'>): { tone: 'ok' | 'fault' | 'dim'; word: string; detail?: string } {
   if (!a.signedIn) return { tone: 'fault', word: 'Signed out', detail: 'Sign in again or add the app password again.' };
   if (!a.lastCheck) return { tone: 'dim', word: 'Not checked yet' };

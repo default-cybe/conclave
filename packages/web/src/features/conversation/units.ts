@@ -197,6 +197,18 @@ export function trailingEmptyThought(m: Message, bi: number, streaming: boolean)
   return m.content.slice(0, bi).some((x) => x.type === 'text' && !!x.text.trim()) && m.content.slice(bi + 1).every(emptyBlock);
 }
 
+/** The same runs for a reply: only the live output differs, which no reply shows (the phone's tool rows read it themselves). */
+export function sameRuns(a: Record<string, ToolRun>, b: Record<string, ToolRun>): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    const x = a[k];
+    const y = b[k];
+    return x === y || (!!x && !!y && x.status === y.status && x.result === y.result && x.name === y.name && x.startedAt === y.startedAt && x.finishedAt === y.finishedAt);
+  });
+}
+
 export function livePhase(messages: Message[], streaming: Record<string, true>, tools: Record<string, ToolRun>, results: Record<string, ToolResultBlock>): Phase {
   if (finishedInText(messages, tools)) return 'finishing';
   let last: { block: ContentBlock; msg: Message } | undefined;

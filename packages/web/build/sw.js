@@ -18,10 +18,16 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('conclave-') && k !== CACHE).map((k) => caches.delete(k))))
+      // keep the previous version's cache (keys come oldest first): a tab still open on it loads its pages from there; it goes on the next update
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('conclave-') && k !== CACHE).slice(0, -1).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
+
+/** This version's copy first: the previous version's cache holds an older index.html and theme.js under the same names. */
+async function match(req) {
+  return (await (await caches.open(CACHE)).match(req)) || caches.match(req);
+}
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -33,13 +39,13 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     // network first so a new deploy shows up, app shell when offline
     event.respondWith(
-      fetch(req).catch(async () => (await caches.match('/index.html')) || (await caches.match('/offline.html')) || Response.error()),
+      fetch(req).catch(async () => (await match('/index.html')) || (await match('/offline.html')) || Response.error()),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(req).then(
+    match(req).then(
       (hit) =>
         hit ||
         fetch(req).then((res) => {

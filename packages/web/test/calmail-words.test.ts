@@ -1,8 +1,8 @@
 /** Words for calendar events, proposals and Settings > Calendar and mail. */
 import { describe, expect, test } from 'bun:test';
-import type { GoogleOAuthStatus, ProposalDto } from '@conclave/core/client';
+import type { GoogleOAuthStatus, OAuthFlowDto, ProposalDto } from '@conclave/core/client';
 import { approveWords, clock, eventRange, eventWhen, inviteWords, nextEventLine, outcomeWords, proposalQuestion } from '../src/features/home/proposalWords';
-import { AUTO_DRAFT_HELP, SIGNATURE_HELP, accountKind, checkWords, googleChoice, googleWaitWords, hubOrigin, onHubMachine, pastedCallback, scopeWords } from '../src/features/settings/calmailWords';
+import { AUTO_DRAFT_HELP, SIGNATURE_HELP, accountKind, checkWords, googleChoice, googleWaitWords, hubOrigin, onHubMachine, pastedCallback, pollFlow, scopeWords } from '../src/features/settings/calmailWords';
 
 const Z = 'Europe/Berlin';
 const t = (iso: string) => Date.parse(iso);
@@ -126,5 +126,41 @@ describe('pastedCallback', () => {
   });
   test('anything else is not a callback', () => {
     for (const t of ['', 'hello', 'http://127.0.0.1:7717/?code=x', 'http://x/?state=abc']) expect(pastedCallback(t)).toBeUndefined();
+  });
+});
+
+describe('waiting for a sign-in', () => {
+  const flow = (state: OAuthFlowDto['state'], expiresAt = Date.now() + 600_000): OAuthFlowDto => ({ id: 'f1', provider: 'google', state, expiresAt });
+
+  test('a failed ask backs off and keeps going until the sign-in is done', async () => {
+    const answers: Array<OAuthFlowDto | Error> = [new Error('hub restarting'), new Error('offline'), flow('waiting'), flow('done')];
+    const waits: number[] = [];
+    const seen: string[] = [];
+    let asks = 0;
+    await pollFlow(
+      flow('waiting'),
+      async () => {
+        asks++;
+        const a = answers.shift()!;
+        if (a instanceof Error) throw a;
+        return a;
+      },
+      (f) => seen.push(f.state),
+      () => true,
+      async (ms) => void waits.push(ms),
+    );
+    expect(asks).toBe(4);
+    expect(waits).toEqual([2_000, 4_000, 8_000, 2_000]);
+    expect(seen).toEqual(['waiting', 'done']);
+  });
+
+  test('it stops once the sign-in expired, or a newer one took over', async () => {
+    let asks = 0;
+    await pollFlow(flow('waiting', Date.now() - 1), async () => (asks++, Promise.reject(new Error('gone'))), () => {}, () => true, async () => {});
+    expect(asks).toBe(1);
+    let live = true;
+    const seen: string[] = [];
+    await pollFlow(flow('waiting'), async () => ((live = false), flow('done')), (f) => seen.push(f.state), () => live, async () => {});
+    expect(seen).toEqual([]);
   });
 });

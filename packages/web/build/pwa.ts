@@ -5,7 +5,7 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
+import type { Plugin, Rollup } from 'vite';
 import { BRAND, hex } from './color.ts';
 
 const SW_TEMPLATE = fileURLToPath(new URL('./sw.js', import.meta.url));
@@ -36,6 +36,26 @@ export function manifest() {
   };
 }
 
+/**
+ * What the app needs to start: the main entry, the chunks it imports up front, their CSS and the
+ * latin fonts. Pages that load later (and the dev galleries) are cached the first time they are opened.
+ */
+export function entryFiles(bundle: Rollup.OutputBundle): string[] {
+  const out = new Set<string>();
+  const add = (name: string) => {
+    const c = bundle[name];
+    if (!c || out.has('/' + name)) return;
+    out.add('/' + name);
+    if (c.type !== 'chunk') return;
+    for (const css of c.viteMetadata?.importedCss ?? []) out.add('/' + css);
+    c.imports.forEach(add);
+  };
+  for (const c of Object.values(bundle)) if (c.type === 'chunk' && c.isEntry && c.name === 'main') add(c.fileName);
+  // fonts outside latin subsets are fetched on demand
+  for (const name of Object.keys(bundle)) if (/latin-(standard|wght)-normal\.woff2$/.test(name)) out.add('/' + name);
+  return [...out];
+}
+
 export function pwa(): Plugin {
   return {
     name: 'conclave-pwa',
@@ -52,11 +72,7 @@ export function pwa(): Plugin {
     },
     generateBundle(_opts, bundle) {
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify(manifest(), null, 2) });
-      const shell = new Set<string>(['/', '/index.html', '/offline.html', '/theme.js', '/favicon.svg', '/favicon.ico', '/manifest.webmanifest']);
-      for (const name of Object.keys(bundle)) {
-        // fonts outside latin subsets are fetched on demand
-        if (/\.(js|css)$/.test(name) || /latin-(standard|wght)-normal\.woff2$/.test(name)) shell.add('/' + name);
-      }
+      const shell = new Set<string>(['/', '/index.html', '/offline.html', '/theme.js', '/favicon.svg', '/favicon.ico', '/manifest.webmanifest', ...entryFiles(bundle)]);
       for (const name of readdirSync(ICONS)) if (name.endsWith('.png')) shell.add('/icons/' + name);
       const version = Date.now().toString(36);
       const sw = readFileSync(SW_TEMPLATE, 'utf8')

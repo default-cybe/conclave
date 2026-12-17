@@ -1142,9 +1142,14 @@ export function removeKey<K extends 'sessions' | 'tasks' | 'routines' | 'memorie
 // Events
 // ---------------------------------------------------------------------------
 
-function upsertMessage(list: Message[] | undefined, m: Message): Message[] {
+/** Where a message is in the list, -1 if not: a streamed chunk is nearly always for the last one, so look there first. */
+function indexOfMessage(list: Message[], id: string): number {
+  return list[list.length - 1]?.id === id ? list.length - 1 : list.findIndex((x) => x.id === id);
+}
+
+function upsertMessage(list: Message[] | undefined, m: Message, at?: number): Message[] {
   const arr = list ? [...list] : [];
-  const i = arr.findIndex((x) => x.id === m.id);
+  const i = at ?? indexOfMessage(arr, m.id);
   if (i >= 0) arr[i] = m;
   else {
     arr.push(m);
@@ -1263,7 +1268,8 @@ export function applyEvent(e: EngineEventEnvelope) {
     }
     case 'message.delta': {
       const list = s.messages[e.sessionId] ?? [];
-      const found = list.find((x) => x.id === e.messageId);
+      const at = indexOfMessage(list, e.messageId);
+      const found = at >= 0 ? list[at] : undefined;
       // the same object while it already streams, so a chunk does not redraw every reply that reads it
       const streaming = s.streaming[e.messageId] ? s.streaming : { ...s.streaming, [e.messageId]: true as const };
       // a tool call's input streams as partial JSON: its block shows once tool.started brings the whole input
@@ -1284,7 +1290,7 @@ export function applyEvent(e: EngineEventEnvelope) {
       };
       if (!found) startedDuringLoad.get(e.sessionId)?.add(e.messageId);
       const next = e.kind === 'tool_input' ? m : applyDelta(m, e.index, e.kind, e.text);
-      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next)) }, streaming });
+      set({ messages: { ...s.messages, [e.sessionId]: kept(s, e.sessionId, upsertMessage(list, next, at)) }, streaming });
       break;
     }
     case 'tool.started': {
