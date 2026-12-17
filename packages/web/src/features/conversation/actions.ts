@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
-import { DEFAULTS_EVENT, movePending, patchPending, saveDefaults, setLeaving, setPending, setRestore, type Pending } from './state';
+import { DEFAULTS_EVENT, movePending, patchPending, putBack, saveDefaults, setLeaving, setPending, type Pending } from './state';
 import { timeGroup } from './units';
 
 export type Navigate = (to: string, opts?: { replace?: boolean }) => void;
@@ -86,6 +86,27 @@ export function attachmentsOf(m: Message): Attachment[] {
     if (b.type === 'document' && b.data) out.push({ mediaType: b.mediaType, data: b.data, name: b.title ?? 'document' });
   }
   return out;
+}
+
+/**
+ * The message with every block its transcript page trimmed (meta.trimmed, core session/trim.ts) read in full,
+ * so Edit and Retry send its whole text and files again. Undefined, with a toast, when one could not be read:
+ * then nothing may be rewound, or the resend would lose it.
+ */
+export async function wholeMessage(sessionId: string, m: Message): Promise<Message | undefined> {
+  // the store's copy may be filled already (store.ts fillTrimmed)
+  const cur = useHub.getState().messages[sessionId]?.find((x) => x.id === m.id) ?? m;
+  const trimmed = (cur.meta?.trimmed as Array<{ index: number }> | undefined) ?? [];
+  if (!trimmed.length) return cur;
+  const content = [...cur.content];
+  try {
+    // one at a time, as fillTrimmed: no single answer carries them all
+    for (const t of trimmed) content[t.index] = await api().messageBlock(sessionId, cur.id, t.index);
+  } catch {
+    toast({ title: "Could not load this message's files. Nothing was changed.", level: 'error' });
+    return undefined;
+  }
+  return { ...cur, content, meta: { ...cur.meta, trimmed: undefined } };
 }
 
 /**
@@ -210,16 +231,31 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   const r = await attempt(() => api().send(session.id, { text: out.text, attachments: out.attachments.length ? out.attachments : undefined }));
   if (!r) {
     setPending(session.id, undefined);
-    // the old message is already gone from the hub: its new text waits in the composer to send again
-    setRestore(session.id, out.text);
+    // the old message is already gone from the hub: its new text and files wait in the composer to send again
+    putBack(session.id, out.text, out.attachments);
     return false;
   }
   return true;
 }
 
-/** Retry a reply: send the message that asked for it again. */
-export function retryFrom(session: Session, user: Message) {
-  return replaceFrom(session, user, { text: msgText(user), attachments: attachmentsOf(user) });
+/**
+ * Retry a reply: send the message that asked for it again, with `model` when given. Nothing is rewound
+ * until the message's files are read in full and the chat is on that model.
+ */
+export async function retryFrom(session: Session, user: Message, model?: string): Promise<boolean> {
+  const full = await wholeMessage(session.id, user);
+  if (!full) return false;
+  if (model && model !== session.model) {
+    // patchChat toasts the hub's refusal
+    const s = await patchChat(session.id, { model });
+    if (!s) return false;
+    if (s.model !== model) {
+      toast({ title: `The chat did not switch to ${model}. Nothing was changed.`, level: 'error' });
+      return false;
+    }
+    session = s;
+  }
+  return replaceFrom(session, full, { text: msgText(full), attachments: attachmentsOf(full) });
 }
 
 /**

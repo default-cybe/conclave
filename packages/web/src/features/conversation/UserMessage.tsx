@@ -24,7 +24,7 @@ import { CODE_AGENT } from '@/features/home/start';
 import { msgText } from '@/features/chat/util';
 import { PersonLine, senderName } from '@/features/chat/shared';
 import { EditQueued, pendingWord, SendHeld, storedWord } from '@/features/chat/Pending';
-import { attachmentsOf, branchChat, replaceFrom } from './actions';
+import { attachmentsOf, branchChat, replaceFrom, wholeMessage } from './actions';
 import { BUBBLE, BubbleText } from '@/components/ui/Bubble';
 import { PlainText } from './ChatMarkdown';
 import { Act } from './Reply';
@@ -280,7 +280,8 @@ function EditBox({ message, session, after }: { message: Message; session: Sessi
     if (!text) return;
     setBusy(true);
     setEditing(session.id, undefined);
-    const ok = await replaceFrom(session, message, { text, attachments: attachmentsOf(message) });
+    const full = await wholeMessage(session.id, message);
+    const ok = !!full && (await replaceFrom(session, full, { text, attachments: attachmentsOf(full) }));
     // refused before the rewind: the message is still there, so edit it again; after it, the composer has the text
     if (!ok && useHub.getState().messages[session.id]?.some((m) => m.id === message.id)) {
       editDrafts.set(message.id, text);

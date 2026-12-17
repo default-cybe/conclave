@@ -267,3 +267,72 @@ describe('a reply on a phone', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Edit and Retry never rewind before the files and the model are ready
+// ---------------------------------------------------------------------------
+
+describe('Retry and Edit keep history until they can resend', () => {
+  const IMG = 'iVBORw0KGgo=';
+  // a transcript page cut the picture's data (core session/trim.ts): meta.trimmed lists it
+  const trimmedUser = { ...msg('u5', 5, 'user', 'What is in this picture?'), content: [{ type: 'text', text: 'What is in this picture?' }, { type: 'image', mediaType: 'image/png' }], meta: { trimmed: [{ index: 1, bytes: 200_000 }] } } as unknown as Message;
+
+  async function hub(over: Record<string, unknown>) {
+    const { api, connectClient } = await import('../src/lib/api');
+    const { useHub } = await import('../src/store/store');
+    await connectClient({ baseUrl: 'http://hub.test', token: 't' });
+    const calls: string[] = [];
+    const sent: Array<{ text: string; attachments?: Array<{ data?: string }> }> = [];
+    useHub.setState((s) => ({ messages: { ...s.messages, c1: [trimmedUser, msg('a6', 6, 'assistant', 'A cat.')] } }));
+    Object.assign(api(), {
+      rewind: async () => (calls.push('rewind'), session),
+      send: async (_id: string, input: { text: string; attachments?: Array<{ data?: string }> }) => (calls.push('send'), sent.push(input), { queued: false }),
+      updateSession: async (_id: string, p: { model?: string }) => (calls.push('model'), { ...session, ...p, updatedAt: NOW + 1 }),
+      messageBlock: async () => (calls.push('block'), { type: 'image', mediaType: 'image/png', data: IMG }),
+      messages: async () => [],
+      todos: async () => [],
+      queue: async () => [],
+      listSessions: async () => [],
+      ...over,
+    });
+    return { calls, sent };
+  }
+
+  test('a trimmed picture whose block cannot be read: nothing is rewound', async () => {
+    const { retryFrom } = await import('../src/features/conversation/actions');
+    const { calls } = await hub({ messageBlock: async () => Promise.reject(new Error('offline')) });
+    expect(await retryFrom(session, trimmedUser)).toBe(false);
+    expect(calls).not.toContain('rewind');
+    expect(calls).not.toContain('send');
+  });
+
+  test('a trimmed picture is read in full and sent again', async () => {
+    const { retryFrom } = await import('../src/features/conversation/actions');
+    const { calls, sent } = await hub({});
+    expect(await retryFrom(session, trimmedUser)).toBe(true);
+    expect(calls).toEqual(['block', 'rewind', 'send']);
+    expect(sent[0].attachments?.[0].data).toBe(IMG);
+  });
+
+  test('Retry with a model the hub refused: nothing is rewound', async () => {
+    const { retryFrom } = await import('../src/features/conversation/actions');
+    const { calls } = await hub({ updateSession: async () => Promise.reject(new Error('Unknown model')) });
+    expect(await retryFrom(session, trimmedUser, 'openai/gpt-6')).toBe(false);
+    expect(calls).not.toContain('rewind');
+    // a hub that answered but kept the old model is no better
+    const again = await hub({ updateSession: async () => session });
+    expect(await retryFrom(session, trimmedUser, 'openai/gpt-6')).toBe(false);
+    expect(again.calls).not.toContain('rewind');
+  });
+
+  test('a send that fails after the rewind puts the words and the files back in the composer', async () => {
+    const { replaceFrom } = await import('../src/features/conversation/actions');
+    const { useChatUi } = await import('../src/features/conversation/state');
+    await hub({ send: async () => Promise.reject(new Error('The hub is busy.')) });
+    const files = [{ mediaType: 'image/png', data: IMG, name: 'image' }];
+    expect(await replaceFrom(session, trimmedUser, { text: 'Edited words', attachments: files })).toBe(false);
+    const back = useChatUi.getState().putBack.c1;
+    expect(back?.text).toBe('Edited words');
+    expect(back?.files.map((f) => f.data)).toEqual([IMG]);
+  });
+});

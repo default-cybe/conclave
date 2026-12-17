@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- Web: Edit and Retry no longer drop the later replies when a message's files could not be loaded or the chosen model could not be switched to, and a resend that fails puts both your words and your files back in the composer.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed
