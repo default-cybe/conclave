@@ -54,6 +54,17 @@ struct PaletteTests {
         #expect(shown == ["go:usage"])
     }
 
+    // web CommandPalette: quota and account order find Accounts and Usage fallback, for members too; Extensions has the tool tester
+    @Test func accountsAndUsageFallbackAreSearchable() {
+        for member in [false, true] {
+            let pages = Palette.pages(member: member, meetings: true)
+            let items = pages.map { Palette.Item(id: "go:" + $0.page, group: .pages, label: $0.label, text: "\($0.label) page \($0.words)") }
+            #expect(Palette.rank(items, "quota", recent: []).contains { $0.id == "go:limitfallback" })
+            #expect(Palette.rank(items, "priority", recent: []).contains { $0.id == "go:accounts" })
+        }
+        #expect(Palette.extensionActions.contains { $0.tab == "tools" && $0.label == "Test a tool call against the permission rules" })
+    }
+
     // Run a routine now, Run a workflow and the switches open a list; a sub list is ranked whole, no Recent
     @Test func subListsOpenInPlace() {
         #expect(Palette.subLists["run"] == "routine" && Palette.subLists["workflow"] == "workflow")
@@ -74,7 +85,7 @@ struct PaletteTests {
         #expect(p.json["agent"] == .string("security"))
     }
 
-    private let extensionTabs: Set<String> = ["overview", "discover", "skills", "commands", "hooks", "plugins", "mcp", "sources"]
+    private let extensionTabs: Set<String> = ["overview", "discover", "skills", "commands", "hooks", "plugins", "mcp", "tools", "sources"]
 
     // the sidebar's Inbox count: alerts, offers and what friends sent count, a note each
     @Test func inboxCountsEverythingWaiting() {
