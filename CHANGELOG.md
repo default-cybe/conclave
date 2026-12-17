@@ -13,7 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
-- Android: when a send fails after you started typing the next message, the failed message's words and files both come back in the box ahead of what you typed. Before, its words could be lost while its files mixed into the new draft. Large attachments are also packed off the main thread, so the app no longer stutters while sending them.
+- Android: a send that fails comes back whole, words and files together. Into an empty box it goes back in the box; if you already started the next message, it waits in a Not sent card over the box with Send again, Edit and dismiss, and never mixes into what you typed. Send without it now sends only the message whose file failed. A successful send in Code clears only what it sent, so words typed meanwhile stay. Before, a failed message's words could be lost while its files mixed into the new draft. Large attachments are also packed off the main thread, and the pictures of queued messages leave memory once they run.
 
 ## [0.4.147] - 2026-12-17
 

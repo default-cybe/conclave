@@ -158,12 +158,33 @@ class ComposerSendTest {
     }
 
     @Test
-    fun aRefusedSendComesBackWithoutLosingNewTyping() {
+    fun aRefusedSendComesBackWholeAndNeverMixesWithNewTyping() {
         val png = Attachment(mediaType = "image/png", data = "AA==", name = "b.png")
-        assertEquals("sent words" to listOf(pdf), PendingQueue.restore("", emptyList(), "sent words", listOf(pdf)))
-        // typed while the send was on its way: both stay, the refused words first
-        assertEquals("sent words\ntyped since" to listOf(pdf, png), PendingQueue.restore("typed since", listOf(png), "sent words", listOf(pdf)))
-        assertEquals("typed since" to listOf(pdf), PendingQueue.restore("typed since", listOf(pdf), "", listOf(pdf)))
+        val a = PendingQueue.Unsent("A", listOf(pdf))
+        // an empty box takes it back whole
+        assertEquals(Triple("A", listOf(pdf), emptyList()), PendingQueue.restore("", emptyList(), emptyList(), a))
+        assertEquals(Triple("A", listOf(pdf), emptyList()), PendingQueue.restore("  ", emptyList(), emptyList(), a))
+        // B and its picture typed while A was on its way: the box keeps only B, A waits apart with only its PDF
+        val (t, f, held) = PendingQueue.restore("B", listOf(png), emptyList(), a)
+        assertEquals("B" to listOf(png), t to f)
+        assertEquals(listOf(a), held)
+        // a file alone is typing too
+        assertEquals(listOf(a), PendingQueue.restore("", listOf(png), emptyList(), a).third)
+        // a second refusal joins the first, each its own
+        val c = PendingQueue.Unsent("C", emptyList())
+        assertEquals(listOf(a, c), PendingQueue.restore("B", listOf(png), listOf(a), c).third)
+    }
+
+    @Test
+    fun aSendClearsOnlyTheBoxItSent() {
+        val png = Attachment(mediaType = "image/png", data = "AA==", name = "b.png")
+        val a = PendingQueue.Unsent("A", listOf(pdf))
+        assertTrue(PendingQueue.isSent("A ", listOf(pdf), a))
+        // words or a file added while it went: the box stays
+        assertFalse(PendingQueue.isSent("A and more", listOf(pdf), a))
+        assertFalse(PendingQueue.isSent("A", listOf(pdf, png), a))
+        // the loss choice is about A: B in the box is never A
+        assertFalse(PendingQueue.isSent("B", listOf(png), a))
     }
 
     @Test
