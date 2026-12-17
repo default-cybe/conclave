@@ -11,9 +11,11 @@
 // kept. The password goes to the Rust side for that one request and is
 // cleared here.
 //
-// "Let the hub use this computer" is on the same form, on by default the
-// first time, so one press pairs the app and turns on the daemon the app
-// carries (src-tauri/src/computer.rs). "Run the hub on this computer" starts
+// "Let the hub use this computer" is on the same form: on by default for a
+// hub here and the hub already in use, off for a hub not paired yet, so
+// pairing never shares this computer unless the owner ticks it. Checked, one
+// press pairs the app and turns on the daemon the app carries
+// (src-tauri/src/computer.rs). "Run the hub on this computer" starts
 // a hub here instead (src-tauri/src/local.rs): the app downloads it, runs it,
 // and signs in to it with no code. ?settings=1 shows both switches again,
 // with their state, for turning them off or on later; &pair=1 opens the
@@ -33,6 +35,8 @@ let way = 'code';
 let people = false;
 /** The owner changed Start at login on the form by hand. */
 let autostartTouched = false;
+/** The owner changed "Let the hub use this computer" on the form by hand. */
+let computerTouched = false;
 
 function showError(message, id = 'error') {
   $(id).textContent = message;
@@ -151,17 +155,20 @@ async function connect() {
   showError('');
   $('open-anyway').hidden = true;
   setBusy('Connecting…');
+  let asTyped;
   try {
     // alt: the hub's other addresses from a pairing link, tried when the first does not answer.
     // open: false, so the daemon is set up before the hub loads in this window.
-    // A hub this computer runs stops first (the Rust side does it).
-    await invoke('connect', { hubUrl: $('hub').value, credential: way === 'password' ? '' : $('credential').value, alts: params.getAll('alt'), open: false });
+    // A hub this computer runs stops once the new one took the code (the Rust side does it).
+    // fp: the pairing link's fingerprint, which the address must prove before the code goes there.
+    // It answers whether the address on the form is the one it connected to.
+    asTyped = await invoke('connect', { hubUrl: $('hub').value, credential: way === 'password' ? '' : $('credential').value, alts: params.getAll('alt'), open: false, fp: params.get('fp') || null });
   } catch (err) {
     showError(String(err));
     setBusy(false);
     return;
   }
-  await connected();
+  await connected(asTyped);
 }
 
 /** A saved token can be used again: an empty code, token or password keeps it. */
@@ -292,19 +299,30 @@ function setPeople(many) {
   $('account-field').hidden = !many || way !== 'password';
 }
 
-$('hub').addEventListener('input', () => checkPeople());
+/** The sharing box follows the mode and address until the owner sets it. */
+function followShareDefault() {
+  if (!computerTouched) $('computer').checked = shareByDefault(settings, mode, $('hub').value);
+}
 
-/** Saved: the same steps after a code, a token or a password. */
-async function connected() {
-  const share = settings.daemon && $('computer').checked;
+$('hub').addEventListener('input', () => {
+  checkPeople();
+  followShareDefault();
+});
+$('computer').addEventListener('change', () => {
+  computerTouched = true;
+});
+
+/** Saved: the same steps after a code, a token or a password. `asTyped`: connected to the address on the form. */
+async function connected(asTyped = true) {
+  const share = shareAfterConnect(settings, $('computer').checked, computerTouched, asTyped);
   settings.runHub = false;
   settings.hasToken = true;
   $('connect-stops').hidden = true;
   // paired: a retry uses the saved token, the code is spent
   $('credential').value = '';
   placeholders();
-  if (settings.daemon) {
-    if (share) {
+  if (share) {
+    if (share === 'enable') {
       setBusy('Setting up this computer…');
       try {
         await invoke('computer_enable');
@@ -316,9 +334,17 @@ async function connected() {
         setBusy(false);
         return;
       }
-    } else if (settings.computer !== false) {
+    } else {
       // the owner turned it off here: say so to the Rust side (it removes a daemon it set up before)
-      await invoke('computer_disable').catch(() => {});
+      try {
+        await invoke('computer_disable');
+      } catch (err) {
+        showError(`Connected. The hub can still use this computer. ${err}`);
+        idleLabel = 'Try again';
+        $('open-anyway').hidden = false;
+        setBusy(false);
+        return;
+      }
     }
   }
   setBusy('Opening…');
@@ -343,6 +369,7 @@ function setMode(next) {
   $('local-state').hidden = true;
   // a hub here should be up after login; on by default unless the owner says otherwise
   if (!autostartTouched) $('autostart').checked = local || settings.autostart;
+  followShareDefault();
   idleLabel = local ? 'Start the hub' : way === 'password' ? 'Log in' : 'Connect';
   showError('');
   $('open-anyway').hidden = true;
@@ -756,9 +783,8 @@ async function start() {
   // a pairing code first, as before; a member with only a name and password picks Password
   setWay('code');
   $('autostart').checked = s.autostart;
-  // on until the owner says otherwise, so pairing and the daemon take one press
+  // setMode sets the box: off for a hub not paired yet
   $('computer-row').hidden = !s.daemon;
-  $('computer').checked = s.computer !== false;
   $('computer-allows').textContent = s.allows;
   $('mode-local').hidden = !s.localAvailable;
   // a pairing link is for a hub elsewhere; otherwise the form shows what the app does now
@@ -766,10 +792,19 @@ async function start() {
 
   if (params.has('settings')) return showSettings();
 
-  // Opened from a conclave://pair link: connect straight away.
-  if (params.get('auto') === '1' && $('credential').value) {
+  // Opened from a conclave://pair link: connect straight away when it carries the hub's
+  // fingerprint. Without one, the owner presses Connect after reading that it cannot be checked.
+  // While a hub runs here, the form shows that connecting stops it and waits for Connect.
+  const link = pairLink(params, s.runHub);
+  if (link === 'connect') {
     showForm();
     return connect();
+  }
+  if (link === 'ask' || link === 'confirm') {
+    $('unverified').hidden = link !== 'ask';
+    showForm();
+    $('connect').focus();
+    return;
   }
 
   // The hub runs here: wait for it to be up, then open it.
