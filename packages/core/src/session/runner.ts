@@ -765,7 +765,8 @@ export class SessionRunner {
             const canRetry = err === this.inferenceError && !this.inferenceError?.code && ['agent', 'chat', 'plan'].includes(this.session.mode);
             // one automatic retry on the next fallback model for this turn only; a failed retry gets the button below
             // a model the owner hid or turned off fails on purpose: it says so and never moves on its own
-            const from = canRetry && !next.inference && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
+            // an answer that began was sent again once in the call already: the Retry button, not another model on its own
+            const from = canRetry && !next.inference && !this.inferenceError?.afterOutput && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
             const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], this.engine.agentFor(this.session)) : undefined;
             if (from && to) {
               this.engine.notice(this.id, `${this.engine.displayModel(from)} failed (${oneLine(msg, 160)}). Retrying on ${this.engine.displayModel(to)}.`, 'warning', undefined, { type: 'provider_retry', from, to });
@@ -1282,7 +1283,7 @@ export class SessionRunner {
       }
       const mayCompact = compactions < MAX_COMPACTIONS_PER_TURN && compactionHelped;
       if (mayCompact && estimate > info.contextWindow * cfg.context.compactAt) {
-        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto');
+        const did = await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined);
         if (did) {
           compactions++;
           estimateBeforeCompaction = estimate;
@@ -1365,7 +1366,7 @@ export class SessionRunner {
             }
           }
           if (err.kind === 'context_length' && mayCompact) {
-            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto')) {
+            if (await maybeCompact(engine, this.id, currentModel, signal, 'auto', undefined, autoSwitchFrom ? { autoSwitchFrom } : undefined)) {
               compactions++;
               estimateBeforeCompaction = estimate;
               this.markSessionStart('compact');
@@ -1407,7 +1408,7 @@ export class SessionRunner {
           return end('refusal', false);
         }
         if (err instanceof ProviderError) {
-          if (err.kind === 'rate_limit' || err.kind === 'quota') {
+          if ((err.kind === 'rate_limit' || err.kind === 'quota') && !err.afterOutput) {
             limited.push(currentModel);
             const outcome = await handleLimit(engine, this, currentModel, err, limited, { sticky: !opts.oneTurnModel && !opts.refusal && !walk?.current });
             if (outcome.fallback) {
@@ -1822,7 +1823,13 @@ export class SessionRunner {
       return;
     }
     if (resolved.acp) return;
-    // no step gate here (the step cap is why this call runs), but Pause and a hard limit still hold: the stored work stands as the report
+    const session = this.session;
+    const agent = engine.agentFor(session);
+    const tools = engine.toolsFor(session, agent, mode, this.depth);
+    const toolSpecs = this.specsFor(tools, session);
+    const system = await this.systemFor(session, agent, modelRef, mode, tools.map((t) => t.name));
+    // no step gate here (the step cap is why this call runs), but Pause and a hard limit still hold: the stored work stands as the report.
+    // Read after the await above and before the reply placeholder, which would count as a model call
     if (this.pausing) return;
     const hit = checkChain(chainFor(engine, this.session));
     if (hit?.level === 'hard') {
@@ -1831,11 +1838,6 @@ export class SessionRunner {
       return;
     }
     engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
-    const session = this.session;
-    const agent = engine.agentFor(session);
-    const tools = engine.toolsFor(session, agent, mode, this.depth);
-    const toolSpecs = this.specsFor(tools, session);
-    const system = await this.systemFor(session, agent, modelRef, mode, tools.map((t) => t.name));
     const cfg = engine.config.get();
     const build = (names: Set<string>) =>
       buildProviderMessages(engine.turnMessages(this.id), {
@@ -1870,7 +1872,8 @@ export class SessionRunner {
       try {
         result = await call(toolSpecs.length > 0);
       } catch (err) {
-        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length) throw err;
+        // only a refused tool choice gets the send without tools, and not once Pause came in meanwhile
+        if (!(err instanceof ProviderError) || err.kind !== 'bad_request' || !toolSpecs.length || !/tool/i.test(`${err.message} ${err.body ?? ''}`) || this.pausing) throw err;
         log.info(`final-answer turn: tool choice rejected (${err.message}); retrying without tools`);
         result = await call(false);
       }

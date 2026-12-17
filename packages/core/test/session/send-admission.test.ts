@@ -17,7 +17,7 @@ import type { Engine } from '../../src/engine/engine';
 import { accountsOf } from '../../src/accounts/attached';
 import { routesOf } from '../../src/limits/attached';
 import { routeOf } from '../../src/limits/overflow';
-import { streamCompletion } from '../../src/session/stream';
+import { completeText, streamCompletion } from '../../src/session/stream';
 import { ProviderError, type ChatRequest, type StreamEvent } from '../../src/providers/types';
 import { startTestEngine } from '../engine/harness';
 
@@ -188,4 +188,168 @@ test('the final-answer call at the step cap is not sent past a hard limit', asyn
   const text = JSON.stringify(t.engine.getMessages(s.id));
   expect(text).not.toContain('final report');
   expect(text).toContain('reached its limit of 1 model calls');
+}, 30_000);
+
+/** An automatic call to fake/m for a session whose task allows switches to `providers`. */
+async function autoCall(engine: Engine, providers: string[]) {
+  const s = await engine.createSession({ cwd: tmpdir(), model: 'fake/m' });
+  engine.patchMeta(s.id, { limits: { fallback: { providers } } });
+  const run = () => streamCompletion(engine, 'fake/m', { system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], maxTokens: 100 }, { purpose: 'test', sessionId: s.id, autoSwitchFrom: 'gone/m' });
+  return { s, run };
+}
+
+test("an automatic call is checked against the task's fallback rules once admitted: a revocation while it waited holds", async () => {
+  const { engine, sent } = await engineWith(async function* () {
+    await Bun.sleep(50);
+    yield done;
+  });
+  oneSlot(engine);
+  const { s, run } = await autoCall(engine, ['fake']);
+  const first = run();
+  const second = run();
+  await Bun.sleep(10);
+  // both passed the check before the queue; the owner takes fake off the list while the second waits
+  engine.patchMeta(s.id, { limits: { fallback: { providers: ['other'] } } });
+  const [a, b] = await Promise.allSettled([first, second]);
+  expect(a.status).toBe('fulfilled');
+  expect(b).toMatchObject({ status: 'rejected', reason: { code: 'fallback_policy' } });
+  expect(sent).toHaveLength(1);
+});
+
+test("an automatic call's retry after a backoff is checked again, without a dollar ceiling", async () => {
+  let s: { id: string } | undefined;
+  const { engine, sent } = await engineWith(async function* () {
+    // the policy changes during the first attempt; the retry after the backoff must not go out
+    engine.patchMeta(s!.id, { limits: { fallback: { providers: ['other'] } } });
+    throw new ProviderError('server', 'boom', { status: 500 });
+  }, 1);
+  const call = await autoCall(engine, ['fake']);
+  s = call.s;
+  const err = await call.run().catch((e) => e);
+  expect(err).toMatchObject({ code: 'fallback_policy' });
+  expect(sent).toHaveLength(1);
+}, 10_000);
+
+test('a budget read that throws after admission gives the route slot back to the next waiter', async () => {
+  const { engine, sent } = await engineWith(async function* () {
+    yield done;
+  });
+  const stop = spyOn(accountsOf(engine)!, 'budgetStop');
+  stop.mockImplementationOnce(() => {
+    throw new Error('database is locked');
+  });
+  oneSlot(engine);
+  const [a, b] = await Promise.allSettled([ask(engine), Promise.race([ask(engine), Bun.sleep(2000).then(() => 'stuck')])]);
+  expect(a.status).toBe('rejected');
+  expect(b).toMatchObject({ status: 'fulfilled', value: { content: [expect.objectContaining({ text: 'answer' })] } });
+  expect(sent).toHaveLength(1);
+}, 5000);
+
+test('a notice that fails to write after the answer came never sends the request again', async () => {
+  const { engine, sent } = await engineWith(async function* () {
+    yield { type: 'text_delta', index: 0, text: 'answer' };
+    yield { type: 'done', content: [{ type: 'text', text: 'answer' }], stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 }, accessPrograms: { cyber: 'standard' } };
+  });
+  const s = await engine.createSession({ cwd: tmpdir(), model: 'fake/m' });
+  spyOn(engine, 'notice').mockImplementation(() => {
+    throw new Error('database is locked');
+  });
+  const res = await streamCompletion(engine, 'fake/m', { system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], maxTokens: 100, accessPrograms: { cyber: 'trusted' } as never }, { purpose: 'test', sessionId: s.id });
+  expect(res.content.map((b) => (b as { text?: string }).text)).toEqual(['answer']);
+  expect(sent).toHaveLength(1);
+});
+
+test("a member's finished call whose usage row cannot be written keeps its estimate on their budget", async () => {
+  const t = await startTestEngine({
+    script: [[{ text: 'unused' }]],
+    chore: () => ({ blocks: [{ text: 'ok' }], usage: { input: 1000, output: 1000 } }),
+    modelOverrides: { 'claude-sonnet-5-5': { inputPrice: 100, outputPrice: 100 } } as never,
+  });
+  cleanup.push(() => t.close());
+  const carol = t.engine.people.create({ name: 'carol', settings: { providers: { mock: { monthlyUsd: 5 } } } });
+  const insert = spyOn(t.engine.repos.usage, 'insert').mockImplementation(() => {
+    throw new Error('disk I/O error');
+  });
+  await completeText(t.engine, { prompt: 'Summarize this.', accountId: carol.id, purpose: 'test' });
+  insert.mockRestore();
+  expect(t.chores).toHaveLength(1);
+  expect(t.engine.access.reserved(carol.id, 'mock')).toBeGreaterThan(0);
+}, 30_000);
+
+test("compaction on an automatic retry's model is checked against the task's fallback rules: nothing goes to a denied one", async () => {
+  const t = await startTestEngine({
+    script: [],
+    extraProviders: { other: ['claude-sonnet-5-5'] },
+    // mock never compacts (a huge window); other does at once
+    modelOverrides: { 'claude-sonnet-5-5': { contextWindow: 1_000_000_000 } } as never,
+    overrides: { context: { compactAt: 0.01 }, limits: { maxRetries: 0, fallbacks: { 'mock/claude-sonnet-5-5': ['other/claude-sonnet-5-5'] } } } as never,
+    route: (_body, _text, provider) => (provider === 'mock' ? { status: 500, error: 'boom', type: 'api_error' } : [{ text: 'answered by other' }]),
+    // the owner's summary model (mock) fails, so compaction would move on to the retry's model
+    chore: () => 500,
+  });
+  cleanup.push(() => t.close());
+  const s = await t.engine.createSession({ cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+  for (let i = 0; i < 8; i++) t.engine.addMessage(s.id, { role: i % 2 ? 'assistant' : 'user', kind: 'normal', content: [{ type: 'text', text: `${i} ${'x'.repeat(30_000)}` }] });
+  t.engine.patchMeta(s.id, { limits: { fallback: { providers: ['mock'] } } });
+  await t.run(s.id, 'answer');
+  expect(t.requestProviders).toEqual(['mock']);
+  // one summary request, to the owner's summary model; none to the denied provider
+  expect(t.chores.filter((c) => c.includes('Conversation to summarize'))).toHaveLength(1);
+}, 30_000);
+
+test('the final-answer call is not sent once Pause came in while it was being prepared', async () => {
+  const t = await startTestEngine({
+    script: [[{ tool: 'Read', input: { file_path: '/etc/hostname' } }], [{ text: 'final report' }]],
+    overrides: { limits: { maxSteps: 1 } } as never,
+  });
+  cleanup.push(() => t.close());
+  const s = await t.engine.createSession({ cwd: t.cwd, agent: 'general-purpose', permissionMode: 'bypass' });
+  const runner = t.engine.runnerFor(s.id) as unknown as { systemFor: (...a: unknown[]) => Promise<unknown> };
+  const systemFor = runner.systemFor.bind(runner);
+  runner.systemFor = async (...a) => {
+    // the step cap was reached: Pause comes in while the final call's prompt is built
+    if (t.requests.length >= 1) t.engine.pauseSession(s.id);
+    return systemFor(...a);
+  };
+  await t.run(s.id, 'read it');
+  expect(t.requests).toHaveLength(1);
+  expect(JSON.stringify(t.engine.getMessages(s.id))).not.toContain('final report');
+}, 30_000);
+
+test('a final-answer call refused for something other than the tool choice is not sent again without tools', async () => {
+  const t = await startTestEngine({
+    script: [[{ tool: 'Read', input: { file_path: '/etc/hostname' } }]],
+    route: (body) => (body.tool_choice ? { status: 400, error: 'temperature: range: 0..1' } : undefined),
+    overrides: { limits: { maxSteps: 1, maxRetries: 0 } } as never,
+  });
+  cleanup.push(() => t.close());
+  const s = await t.engine.createSession({ cwd: t.cwd, agent: 'general-purpose', permissionMode: 'bypass' });
+  await t.run(s.id, 'read it');
+  expect(t.requests).toHaveLength(2);
+  expect(t.chores.filter((c) => c.includes('step limit'))).toHaveLength(0);
+}, 30_000);
+
+test('an answer that broke off after output is not sent to another model on its own; the Retry button stays', async () => {
+  const t = await startTestEngine({
+    script: [],
+    extraProviders: { other: ['claude-sonnet-5-5'] },
+    overrides: { limits: { maxRetries: 4, fallbacks: { 'mock/claude-sonnet-5-5': ['other/claude-sonnet-5-5'] } } } as never,
+    route: () => [{ text: 'answered by other' }],
+  });
+  cleanup.push(() => t.close());
+  let mockSends = 0;
+  t.engine.providers.get('mock')!.stream = async function* (req) {
+    // chores (a title) go here too: only the turn's sends count
+    if (req.tools?.length) mockSends++;
+    yield { type: 'text_delta', index: 0, text: 'x'.repeat(400) };
+    throw new ProviderError('network', 'connection reset');
+  };
+  const s = await t.engine.createSession({ cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+  await t.run(s.id, 'answer');
+  // the first send and its one replay; nothing to other
+  expect(mockSends).toBe(2);
+  expect(t.requestProviders).toEqual([]);
+  const notices = t.engine.getMessages(s.id).filter((m) => m.kind === 'notice');
+  expect(notices.some((m) => (m.meta as { type?: string; canRetry?: boolean } | undefined)?.canRetry)).toBe(true);
+  expect(notices.some((m) => (m.meta as { type?: string } | undefined)?.type === 'provider_retry')).toBe(false);
 }, 30_000);

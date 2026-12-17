@@ -288,6 +288,8 @@ async function streamCall(
   };
   toPlanWire();
   let switchFrom = target.autoSwitchFrom;
+  /** This call left the model it was asked for on its own: every attempt is checked against the task's fallback policy (switchFrom only logs the switch once). */
+  let automatic = !!switchFrom;
   /** The vendor of the account this attempt goes to: a prefixed id names its plan; otherwise the model's maker. */
   const signer = (): string | undefined => {
     const acct = resolved.provider === accounts?.gateway && splitAccount(resolved.model).account ? accounts.accountFor(resolved.provider, resolved.model) : undefined;
@@ -330,6 +332,7 @@ async function streamCall(
         return false;
       }
       switchFrom = `${from}/${base}`;
+      automatic = true;
       fallbackNotice(engine, target.sessionId, plan.account, `${why} Using ${plan.label} for this call.`);
       log.info(`${from}/${base}: ${why} trying ${resolved.model}`);
       stickFailover(resetAt);
@@ -348,6 +351,7 @@ async function streamCall(
       return false;
     }
     switchFrom = `${from}/${base}`;
+    automatic = true;
     // a member falls back only to a provider they may use, and pays as that one says
     if (member) {
       try {
@@ -400,9 +404,6 @@ async function streamCall(
     const inputTokens = estimateInput(req);
     const maxTokens = Math.min(outputCap(resolved.info, req.maxTokens, inputTokens), statedCap?.route === `${resolved.provider}/${resolved.model}` ? statedCap.tokens : Infinity);
     if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) throw new ProviderError('bad_request', 'Output token limit must be a positive integer.');
-    const liveSession = target.sessionId ? engine.getSession(target.sessionId) : session;
-    const check = checkFallback(engine, liveSession, resolved, inputTokens, maxTokens);
-    if (switchFrom && !check.ok) throw new ProviderError('bad_request', check.why!, { code: 'fallback_policy' });
     // Daybreak on a plan marked for a hardware-key sign-in never goes on the wire again (a failure can come after ~100k tokens): every path (pin, Delegate, roles, workflows) stops here
     const program = req.accessPrograms?.cyber ?? retiredAlias(resolved.model)?.cyber;
     const keyAcct = accounts && program && program !== 'standard' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? (splitAccount(resolved.model).account ? accounts.accountFor(resolved.provider, resolved.model) : undefined)) : undefined;
@@ -440,28 +441,32 @@ async function streamCall(
         }
       }
     }
-    // the owner's budget for an API key stops calls on it until the reset; another account may take the call.
-    // Read once admitted, on every attempt: a call queued behind another may find the budget spent by it
-    const stop = accounts?.budgetStop(resolved.provider);
-    if (stop) {
-      slot?.release();
-      slot = undefined;
-      if (fallback(resolved.provider, `${stop.label} has spent its $${stop.usd} budget.`)) {
-        fullRef = `${resolved.provider}/${resolved.model}`;
-        attempt = 0;
-        continue;
-      }
-      throw new ProviderError('quota', `${stop.label} has spent its $${stop.usd} budget. It resets ${new Date(stop.until).toLocaleString()}.`, { provider: resolved.provider, resetAt: stop.until, code: 'budget' });
-    }
     let settleBudget: ReturnType<typeof reserveFallback>;
     try {
+      // read once admitted, on every attempt: a policy or a budget may have changed while this call waited or slept
+      const liveSession = target.sessionId ? engine.getSession(target.sessionId) : session;
+      const check = checkFallback(engine, liveSession, resolved, inputTokens, maxTokens);
+      if (automatic && !check.ok) throw new ProviderError('bad_request', check.why!, { code: 'fallback_policy' });
+      // the owner's budget for an API key stops calls on it until the reset; another account may take the call.
+      // A call queued behind another may find the budget spent by it
+      const stop = accounts?.budgetStop(resolved.provider);
+      if (stop) {
+        slot?.release();
+        slot = undefined;
+        if (fallback(resolved.provider, `${stop.label} has spent its $${stop.usd} budget.`)) {
+          fullRef = `${resolved.provider}/${resolved.model}`;
+          attempt = 0;
+          continue;
+        }
+        throw new ProviderError('quota', `${stop.label} has spent its $${stop.usd} budget. It resets ${new Date(stop.until).toLocaleString()}.`, { provider: resolved.provider, resetAt: stop.until, code: 'budget' });
+      }
       settleBudget = reserveFallback(engine, liveSession, resolved, inputTokens, req.thinking ? resolved.info.maxOutput : maxTokens);
       if (switchFrom) {
         recordAutoSwitch(engine, target.sessionId, switchFrom, `${resolved.provider}/${resolved.model}`, { estimateUsd: check.estimateUsd, paid: check.paid, costUnknown: check.costUnknown });
         switchFrom = undefined;
       }
     } catch (err) {
-      // nothing went on the wire: the slot goes back
+      // nothing went on the wire (a denial, a failed read): the slot goes back
       slot?.release();
       slot = undefined;
       throw err;
@@ -488,6 +493,8 @@ async function streamCall(
       }, kiroTiming.firstTokenMs);
     }
     let final: StreamResult | undefined;
+    /** The Cyber access program asked for and the one served, when they differ: noticed after the answer is in. */
+    let servedOther: { asked: CyberProgram; served: string } | undefined;
     // when each block began, so a thinking block can say how long it took ("Thought for 12s")
     const blockStart = new Map<number, number>();
     try {
@@ -533,10 +540,9 @@ async function streamCall(
           // asked for a Cyber access program and served another (no approval on this plan): one notice per session and pair
           const asked = req.accessPrograms?.cyber;
           const served = ev.accessPrograms?.cyber;
-          if (asked && served && served !== asked && target.sessionId && !servedNoted.has(`${target.sessionId} ${asked} ${served}`)) {
-            servedNoted.add(`${target.sessionId} ${asked} ${served}`);
-            engine.notice(target.sessionId, servedNotice(asked, served), 'info');
-          }
+          if (asked && served && served !== asked) servedOther = { asked, served };
+          // the answer is in: nothing after it (a local write, the stream's close) may send the request again
+          break;
         }
       }
       if (stalled) throw stalled;
@@ -631,6 +637,7 @@ async function streamCall(
       }
       // once an answer has begun, one more try at most: each retry sends the whole prompt again
       if (output) outputBegun = true;
+      if (outputBegun) e.afterOutput = true;
       const retrying = !(outputBegun && replayed) && (shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS));
       if (retrying && outputBegun) replayed = true;
       // AIMD (spec 2.3): a rate limit halves the route, an overload takes a quarter off; quota is noted below.
@@ -730,7 +737,9 @@ async function streamCall(
             route.note('quota', { resetAt });
           }
           const why = e.code === 'spend_cap' ? `${engine.providerLabel(resolved.provider)} reached its spend limit.` : accounts.hasAccounts(resolved.provider) ? 'Your signed in plans are at their limit.' : `${engine.providerLabel(resolved.provider)} is at its limit.`;
-          if (fallback(resolved.provider, why, resetAt)) {
+          // an answer that began gets one more send at most: a failover is that send
+          if (!(outputBegun && replayed) && fallback(resolved.provider, why, resetAt)) {
+            if (outputBegun) replayed = true;
             fullRef = `${resolved.provider}/${resolved.model}`;
             attempt = 0;
             continue;
@@ -765,6 +774,7 @@ async function streamCall(
     // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
     const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
     let row: ReturnType<Engine['usage']['record']> = undefined;
+    let recorded = false;
     try {
       row = engine.usage.record({
         sessionId: target.sessionId,
@@ -787,14 +797,24 @@ async function streamCall(
         paidBy,
         ...(ownPlan ? { apiValueUsd: catalogCost(resolved.provider, resolved.model, final.usage, 'openai') } : {}),
       });
+      recorded = true;
     } catch (err) {
       log.warn(`${fullRef}: could not record the usage of a finished call`, err);
     }
     // what the call is worth at API prices: the session's stats show it beside the bill
     if (row?.apiValueUsd !== undefined) final.usage.apiValueUsd = row.apiValueUsd;
-    // the row counts now: the estimate goes
-    held.release?.();
+    // the row counts now: the estimate goes. With no row the estimate stays held on the member's budget, so the spend still counts.
+    // shortcut: held until the hub restarts, settle it against a late row if usage writes ever get a reconcile pass
+    if (recorded) held.release?.();
     held.release = undefined;
+    if (servedOther && target.sessionId && !servedNoted.has(`${target.sessionId} ${servedOther.asked} ${servedOther.served}`)) {
+      servedNoted.add(`${target.sessionId} ${servedOther.asked} ${servedOther.served}`);
+      try {
+        engine.notice(target.sessionId, servedNotice(servedOther.asked, servedOther.served), 'info');
+      } catch (err) {
+        log.warn(`${fullRef}: could not post the access program notice`, err);
+      }
+    }
     const vendor = signer();
     final.served = { provider: resolved.provider, model: resolved.model, ...(account ? { account } : {}), ...(vendor ? { vendor } : {}), ...(req.accessPrograms?.cyber ? { cyber: req.accessPrograms.cyber } : {}) };
     return final;
