@@ -196,6 +196,7 @@ fun ChatThreadScreen(
     val thoughtMs by vm.thoughtMs.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
     val btws by vm.btws.collectAsStateWithLifecycle()
+    val unsent by vm.unsent.collectAsStateWithLifecycle()
     val shared by vm.shared.collectAsStateWithLifecycle()
     val justTalk by vm.justTalk.collectAsStateWithLifecycle()
     val me by hub.me.collectAsStateWithLifecycle()
@@ -571,6 +572,10 @@ fun ChatThreadScreen(
                 askAside = (running || waitingOnYou) && s != null,
                 btws = btws,
                 onDismissBtw = vm::dismissBtw,
+                unsent = unsent,
+                onResend = vm::resendUnsent,
+                onEditUnsent = vm::editUnsent,
+                onDropUnsent = vm::dropUnsent,
                 justTalk = justTalk,
                 onJustTalk = if (shared) ({ vm.justTalk.value = it }) else null,
                 headsUp = s?.status != SessionStatus.WAITING_RESET,
