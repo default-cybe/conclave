@@ -1,6 +1,11 @@
 import '@fontsource-variable/mona-sans/standard.css';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/source-sans-3/wght.css';
+import '@fontsource-variable/source-sans-3/wght-italic.css';
+// Paper pack reading face; @font-face fetches only when a pack uses it.
+import '@fontsource-variable/source-serif-4/opsz.css';
 import './styles/index.css';
+import './styles/next-type.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

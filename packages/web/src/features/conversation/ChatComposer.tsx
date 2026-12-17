@@ -55,7 +55,8 @@ import { useNext } from '@/lib/next';
 import { ModelChip } from '@/features/next/chat/ModelChip';
 import { NextUsageLine } from '@/features/next/chat/Limits';
 import { AskStrip } from '@/features/next/chat/AskStrip';
-import { NextCard, NextChatFolderChip, NextModeChip, NextUnder, NextUpper, NX_FIELD } from '@/features/next/chat/CardChips';
+import { Fill, NextCard, NextChatFolderChip, NextModeChip, NextScope, NextUnder, NX_FIELD, usePlusItems } from '@/features/next/chat/CardChips';
+import type { SlotCtx } from '@/lib/next/theme';
 import { fileChat } from '@/features/next/side/folders';
 import { useChatAt } from '@/features/next/chat/DeviceFiles';
 import { NO_KV } from '@/features/chat/draft';
@@ -92,6 +93,8 @@ export interface SlashCommand {
 export interface ComposerTarget {
   /** The quiet row's left side: the permission mode, Code's folder and device. */
   left?: ReactNode;
+  /** The Next look: only the folder, device or repository part of `left` (the permission is `phoneLeft`). */
+  place?: ReactNode;
   /** The model and its effort, at the right of the quiet row (and in the box on phones). */
   model: string | undefined;
   /** The picker offers the coding agents the owner turned on as engines (Code). */
@@ -226,6 +229,9 @@ export function ChatComposer({
   const box = useRef<HTMLTextAreaElement>(null);
   const mobile = useIsMobile();
   const next = useNext();
+  // r8 4.6: the card and the row under it follow the theme pack's composer slots; a start (target) is Code's or Security's box
+  const ctx: SlotCtx = { surface: target ? 'code' : 'chat', phone: mobile, sessionId: session?.id };
+  const packPlus = usePlusItems(ctx);
   const [, navigate] = useLocation();
   const [sw, change] = useSwitches(session);
   // Same model for all work: a switch of this chat only, never a default for the next one; a new chat holds it until the first send
@@ -676,12 +682,11 @@ export function ChatComposer({
   );
 
   const usedModel = target ? target.model : sw.model;
-  // the Next look (r7 DESIGN.md §3): a new conversation names its folder and mode over the card; an open one has them fixed
+  // the Next look (r8 DESIGN.md §3): a new conversation says its mode on one plain line, only when it is not a chat
   const upper = next && !session && !mine && (
-    <NextUpper>
-      {target ? target.left : <NextChatFolderChip value={folder} onChange={setFolder} />}
-      <NextModeChip />
-    </NextUpper>
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden">
+      <Fill slot="composer.upper" ctx={ctx} w={{ scope: <NextScope />, 'folder.chip': !target && <NextChatFolderChip value={folder} onChange={setFolder} />, 'mode.chip': <NextModeChip /> }} />
+    </div>
   );
   const nextSend = (
     <SendStopButton
@@ -715,33 +720,48 @@ export function ChatComposer({
       field={field(mobile ? PHONE_FIELD : NX_FIELD)}
       row={
         <>
-          {!mine && (mobile ? <AddButton onFiles={(list) => void addFiles(list)} items={target ? [] : plus} /> : <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />)}
-          {!mine && modelEffort}
-          {mobile ? (target ? target.phoneOptions : talk) : !mine && chips}
-          {!mobile && talk}
+          <Fill
+            slot="composer.card.left"
+            ctx={ctx}
+            w={{
+              plus: !mine && (mobile ? <AddButton onFiles={(list) => void addFiles(list)} items={target ? packPlus : [...plus, ...packPlus]} /> : <PlusMenu items={[...plus, ...packPlus]} onFiles={(list) => void addFiles(list)} />),
+              model: !mine && modelEffort,
+            }}
+          />
           <span className="flex-1" />
-          {!mobile && askAside}
-          {steer}
-          {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className={mobile ? undefined : 'size-10 [&_svg]:size-[18px]'} />}
-          {!mobile && !mine && <ContextRing session={session} model={usedModel} />}
-          <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
-            {nextSend}
-          </Tooltip>
+          <Fill
+            slot="composer.card.right"
+            ctx={ctx}
+            w={{
+              steer,
+              mic: canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className={mobile ? undefined : 'size-10 [&_svg]:size-[18px]'} />,
+              send: (
+                <Tooltip content={running && !hasText ? (<span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span>) : running ? 'Send when this reply ends' : sendLabel}>
+                  {nextSend}
+                </Tooltip>
+              ),
+            }}
+          />
         </>
       }
     />
   );
+  // the row under the card: Edits, usage and the ring at the left; aside, talk, the place and Options (last) at the right
   const nextUnder = next && (
     <NextUnder
-      left={mine ? seatModel : <NextUsageLine session={session} model={usedModel} />}
+      left={mine ? seatModel : <Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: target?.phoneLeft, usage: <NextUsageLine session={session} model={usedModel} />, context: <ContextRing session={session} model={usedModel} /> }} />}
       right={
-        !mine &&
-        mobile && (
-          <>
-            {target?.phoneLeft}
-            {chips}
-            <ContextRing session={session} model={usedModel} />
-          </>
+        !mine && (
+          <Fill
+            slot="composer.bottom.right"
+            ctx={ctx}
+            w={{
+              aside: !mobile && askAside,
+              talk,
+              folder: !mobile && (target ? target.place : !session && <NextChatFolderChip value={folder} onChange={setFolder} />),
+              options: mobile && target ? target.phoneOptions : chips,
+            }}
+          />
         )
       }
     />

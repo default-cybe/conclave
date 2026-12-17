@@ -9,7 +9,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import {
   ArrowUp, ArrowUpRight, BookOpen, Bot, Briefcase, CalendarClock, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, ChevronRight, Clock, Code, CornerDownRight, Ellipsis, ExternalLink,
   FileCode2, FileText, FlaskConical, Folder, FolderInput, FolderMinus, FolderPlus, History, House, Inbox, Laptop, MessageCircleQuestion, Mic, Monitor, Moon, MoreHorizontal, Palette,
-  PanelRight, PenTool, Plus, RotateCw, Sailboat, Search, Send, Settings2, Shield, ShieldAlert, ShieldCheck, ShieldHalf, SlidersHorizontal, SquarePen, Star, StickyNote, Sun, Wrench, X,
+  PanelRight, PenTool, Plus, RotateCw, Sailboat, Search, Send, Settings2, Shield, ShieldAlert, ShieldCheck, ShieldHalf, SlidersHorizontal, SquarePen, Star, StickyNote, Sun, Workflow, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
 import { useThemeStore } from './store';
@@ -21,7 +21,7 @@ const LUCIDE: Record<string, LucideIcon> = {
   'folder-minus': FolderMinus, 'folder-plus': FolderPlus, history: History, house: House, inbox: Inbox, laptop: Laptop, 'message-circle-question': MessageCircleQuestion, mic: Mic,
   monitor: Monitor, moon: Moon, 'more-horizontal': MoreHorizontal, palette: Palette, 'panel-right': PanelRight, 'pen-tool': PenTool, plus: Plus, 'rotate-cw': RotateCw, sailboat: Sailboat,
   search: Search, send: Send, 'settings-2': Settings2, shield: Shield, 'shield-alert': ShieldAlert, 'shield-check': ShieldCheck, 'shield-half': ShieldHalf,
-  'sliders-horizontal': SlidersHorizontal, 'square-pen': SquarePen, star: Star, 'sticky-note': StickyNote, sun: Sun, wrench: Wrench, x: X,
+  'sliders-horizontal': SlidersHorizontal, 'square-pen': SquarePen, star: Star, 'sticky-note': StickyNote, sun: Sun, workflow: Workflow, wrench: Wrench, x: X,
 };
 
 /** Add a lucide icon under its kebab name (call at module load). */

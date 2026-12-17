@@ -263,7 +263,8 @@ function SideButton({ Icon, label, hint, onClick }: { Icon: Icon; label: string;
 }
 
 /** More: the pages without a row of their own, All conversations, then the Advanced fold (open while one of its pages is). */
-export function MoreRow({ path }: { path: string }) {
+/** `lead`: rows the Next rail moved into More (Meetings, Tools, a theme pack's actions), first; `hint`: words after "More" (a live meeting). */
+export function MoreRow({ path, lead = [], hint }: { path: string; lead?: Array<{ to: string; label: string } | { label: string; run: () => void }>; hint?: ReactNode }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [fold, setFold] = useState<boolean>();
@@ -272,10 +273,12 @@ export function MoreRow({ path }: { path: string }) {
   const pages = MORE_PAGES.filter((p) => owner || !OWNER_PAGES.has(p.to));
   const inAdvanced = MORE_ADVANCED.some((p) => isActive(p, path));
   const advanced = fold ?? inAdvanced;
-  const on = inAdvanced || pages.some((p) => isActive(p, path));
+  const leadPages = lead.filter((l): l is { to: string; label: string } => 'to' in l);
+  const on = inAdvanced || [...leadPages, ...pages].some((p) => isActive(p, path));
   const row = (p: { to: string; label: string; key?: string }): MenuItem => ({ label: p.label, hint: p.key ? `G ${p.key.toUpperCase()}` : undefined, checked: isActive(p, path) || undefined, onSelect: () => navigate(p.to) });
   const items: MenuItem[] = [
-    ...pages.map(row),
+    ...lead.map((l) => ('to' in l ? row(l) : { label: l.label, onSelect: l.run })),
+    ...pages.filter((p) => !leadPages.some((l) => l.to === p.to)).map(row),
     { separator: true, label: '' },
     // the iPad's More: filter the sidebar's list in place
     { label: 'Filter this list', onSelect: () => setSideFilter('') },
@@ -290,6 +293,7 @@ export function MoreRow({ path }: { path: string }) {
       <button ref={ref} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))} className={cn(ROW, on || open ? ROW_ON : ROW_IDLE)}>
         <Ellipsis className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
         <span className="min-w-0 flex-1 truncate">More</span>
+        {hint}
       </button>
       <Popover anchor={ref} open={open} onClose={close} placement="right-start" width={232} maxHeight={520} label="More pages">
         <MenuList items={items} onDone={close} label="More pages" />
@@ -357,7 +361,7 @@ function ModeSessions({ mode, phone, onPick, next }: { mode: SideMode; phone?: b
         )}
       </div>
       {filter !== undefined && !(next && !phone) && <SideFilter value={filter} phone={phone} />}
-      {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} />}
+      {sorting && <SortAndGroup chat={chat} by={by} sort={sort} show={show} phone={phone} nx={!!next} />}
       {groups.length === 0 && !(query && delegated.length) && <p className={cn('m-0 px-2.5 py-2 leading-[1.45] text-fg-3', phone ? 'text-[14px]' : 'text-[12.5px]')}>{empty}</p>}
       {groups.map((g) => (
         // a filter opens folded groups, so a match is never hidden
@@ -411,7 +415,7 @@ function SideFilter({ value, phone }: { value: string; phone?: boolean }) {
  * menu. The right side says what is in force ("Time, newest"); a filter
  * other than All takes its place, in signal.
  */
-function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: SideGroupBy; sort: SideSort; show: SideShow; phone?: boolean }) {
+function SortAndGroup({ chat, by, sort, show, phone, nx }: { chat: boolean; by: SideGroupBy; sort: SideSort; show: SideShow; phone?: boolean; /** The Next look (r8 §1.2 S8): a "Chats" header with a ⋯; an active filter shows dim after the word. */ nx?: boolean }) {
   const set = useUi.getState().set;
   const items: MenuItem[] = [
     { group: true, label: 'Group by' },
@@ -427,6 +431,25 @@ function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: Side
     { label: 'Filter this list', onSelect: () => setSideFilter('') },
   ];
   const size = phone ? 'text-[13px]' : 'text-[12px]';
+  const label = `Sort and group, by ${SIDE_GROUP_WORDS[by]}, ${SIDE_SORT_WORDS[sort]}${show === 'all' ? '' : `, showing ${SIDE_SHOW_WORDS[show]}`}`;
+  if (nx)
+    return (
+      <div className={cn('nx-chats-head', phone && 'nx-chats-phone')}>
+        <span>{chat ? 'Chats' : 'Sessions'}</span>
+        {show !== 'all' && <span className="nx-chats-filter">{SIDE_SHOW_WORDS[show]}</span>}
+        <span className="flex-1" />
+        <Menu
+          label="Sort and group"
+          width={220}
+          items={items}
+          trigger={({ ref, props }) => (
+            <button ref={ref} type="button" aria-label={label} title="Sort and group" {...props} className="nx-head-btn">
+              <Ellipsis className="size-4" strokeWidth={1.75} aria-hidden />
+            </button>
+          )}
+        />
+      </div>
+    );
   return (
     <Menu
       label="Sort and group"
@@ -436,7 +459,7 @@ function SortAndGroup({ chat, by, sort, show, phone }: { chat: boolean; by: Side
         <button
           ref={ref}
           type="button"
-          aria-label={`Sort and group, by ${SIDE_GROUP_WORDS[by]}, ${SIDE_SORT_WORDS[sort]}${show === 'all' ? '' : `, showing ${SIDE_SHOW_WORDS[show]}`}`}
+          aria-label={label}
           {...props}
           className={cn('flex w-full items-center gap-1.5 rounded-[6px] px-2.5 text-fg-3 transition-colors duration-[var(--dur-1)] hov:bg-side-hover hov:text-fg', phone ? 'h-11' : 'h-7', size)}
         >
