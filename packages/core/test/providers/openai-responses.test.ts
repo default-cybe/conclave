@@ -167,4 +167,18 @@ describe('OpenAIResponsesProvider', () => {
     expect(done.stopReason).toBe('max_tokens');
     expect(done.content).toEqual([{ type: 'text', text: 'partial' }]);
   });
+
+  test('a model the catalog does not know yet, whose listing advertised effort, still gets reasoning', () => {
+    const p = provider();
+    // the catalog's guess for a fresh id: no thinking; the registry's listing (supported_parameters, a plan's efforts) said it thinks
+    expect(p.model('astra-fresh-1').thinking).toBe(false);
+    const body = p.buildBody(ask('go', { model: 'astra-fresh-1', thinking: { effort: 'high' }, temperature: 0.2 })) as any;
+    expect(body.reasoning).toEqual({ effort: 'high', summary: 'auto' });
+    expect(body.include).toEqual(['reasoning.encrypted_content']);
+    expect(body.temperature).toBeUndefined();
+    // no thinking asked: nothing changes for it
+    const plain = p.buildBody(ask('go', { model: 'astra-fresh-1', temperature: 0.2 })) as any;
+    expect(plain.reasoning).toBeUndefined();
+    expect(plain.temperature).toBe(0.2);
+  });
 });

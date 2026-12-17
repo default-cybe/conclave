@@ -8,6 +8,7 @@ import { OpenAIProvider } from '../../src/providers/openai';
 import { OpenAIResponsesProvider } from '../../src/providers/openai-responses';
 import { ProviderRegistry } from '../../src/providers/registry';
 import { jsonResponse, mockServer, sseResponse } from './mock';
+import { apiValueOf } from '../../src/usage/value';
 
 const KEY_VARS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'ZAI_API_KEY', 'OPENROUTER_API_KEY', 'CLIPROXY_API_KEY', 'CONCLAVE_MODEL'];
 const saved: Record<string, string | undefined> = {};
@@ -175,5 +176,64 @@ describe('ProviderRegistry.groups, costOf, test', () => {
     expect(bad.ok).toBe(false);
     expect(bad.detail).toContain('offline');
     expect((await registry.test('missing')).ok).toBe(false);
+  });
+});
+
+describe('ProviderRegistry listing snapshot', () => {
+  test('eight cold concurrent listings ask the provider once; one that ends after a clear is not kept', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-registry-'));
+    const cfg = new ConfigStore(dir);
+    cfg.update({ providers: { slow: { type: 'openai', baseUrl: 'https://slow.test/v1', apiKey: 'k' } } as any });
+    let calls = 0;
+    let release: () => void = () => {};
+    const slowFetch = async (input: string | URL | Request) => {
+      const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (u.host !== 'slow.test') throw new TypeError(`offline: ${u.host}`);
+      calls++;
+      await new Promise<void>((r) => (release = r));
+      return jsonResponse({ data: [{ id: `slow-model-${calls}` }] });
+    };
+    const r = new ProviderRegistry(cfg, { fetch: slowFetch });
+    try {
+      const all = Array.from({ length: 8 }, () => r.groups());
+      await Bun.sleep(10);
+      release();
+      const done = await Promise.all(all);
+      expect(calls).toBe(1);
+      for (const g of done) expect(g.find((x) => x.provider === 'slow')!.models.map((m) => m.id)).toEqual(['slow-model-1']);
+
+      // a config change while a listing is on the wire: its answer is not cached, the next call asks again
+      r.invalidate();
+      const stale = r.groups();
+      await Bun.sleep(10);
+      r.invalidate();
+      release();
+      await stale;
+      const fresh = r.groups();
+      await Bun.sleep(10);
+      release();
+      expect((await fresh).find((x) => x.provider === 'slow')!.models.map((m) => m.id)).toEqual(['slow-model-3']);
+      expect(calls).toBe(3);
+    } finally {
+      r.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ProviderRegistry.costOf on a plan', () => {
+  test('the Z.ai Coding Plan records $0 and keeps its API value; a price override or a reported charge still counts', () => {
+    const info = registry.resolve('zai/glm-5.4').info;
+    const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000 };
+    expect(config.get().providers.zai?.subscription).toBe('zai-coding');
+    expect(registry.costOf(info, usage)).toBe(0);
+    expect(apiValueOf(config.get(), { provider: 'zai', model: 'glm-5.4', costUsd: 0 }, usage)).toBeGreaterThan(0);
+    expect(registry.costOf(info, { ...usage, costUsd: 0.5 })).toBe(0.5);
+    config.update({ providers: { zai: { modelOverrides: { 'glm-5.4': { inputPrice: 1, outputPrice: 2 } } } } as any });
+    try {
+      expect(registry.costOf(registry.resolve('zai/glm-5.4').info, usage)).toBeCloseTo(3, 6);
+    } finally {
+      config.update({ providers: { zai: { modelOverrides: {} } } as any });
+    }
   });
 });

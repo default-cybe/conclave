@@ -283,13 +283,16 @@ export class OpenAIResponsesProvider extends BaseProvider {
 
   buildBody(req: ChatRequest, names = new ToolNameMap()): Wire {
     const info = this.model(req.model);
+    // the engine asks for thinking only where the registry's listing says the model thinks (engine.thinkingFor);
+    // the catalog may not know a fresh model yet, so the request wins over it
+    const thinks = info.thinking || wantsThinking(req.thinking);
     const body: Wire = { model: req.model, input: responsesInput(req, names, this.seesImages(req.model, info)), store: false };
     const instructions = req.system
       .map((s) => s.text)
       .filter(Boolean)
       .join('\n\n');
     if (instructions) body.instructions = instructions;
-    if (info.thinking) body.include = ['reasoning.encrypted_content'];
+    if (thinks) body.include = ['reasoning.encrypted_content'];
     if (req.tools?.length) {
       body.tools = req.tools.map((t) => ({
         type: 'function',
@@ -303,8 +306,8 @@ export class OpenAIResponsesProvider extends BaseProvider {
       if (tc) body.tool_choice = tc === 'any' ? 'required' : typeof tc === 'object' ? { type: 'function', name: names.wire(tc.name) } : tc;
     }
     if (req.maxTokens) body.max_output_tokens = req.maxTokens;
-    if (req.temperature !== undefined && !info.thinking) body.temperature = req.temperature;
-    if (wantsThinking(req.thinking) && info.thinking) body.reasoning = { effort: effortOf(req.thinking), summary: 'auto' };
+    if (req.temperature !== undefined && !thinks) body.temperature = req.temperature;
+    if (wantsThinking(req.thinking)) body.reasoning = { effort: effortOf(req.thinking), summary: 'auto' };
     if (req.cacheKey && (this.official || this.opts.config.promptCacheKey)) body.prompt_cache_key = req.cacheKey;
     if (req.responseSchema) body.text = { format: { type: 'json_schema', name: 'response', schema: req.responseSchema, strict: false } };
     if (req.accessPrograms) body.access_programs = { cyber: req.accessPrograms.cyber };

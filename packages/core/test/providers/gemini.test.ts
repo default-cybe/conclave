@@ -247,7 +247,7 @@ describe('Gemini helpers', () => {
     });
   });
 
-  test('thinking off on Gemini 3 asks for the least thinking the model takes; 2.5 and no thinking field are unchanged', () => {
+  test('thinking off on Gemini 3 asks for the least thinking the model takes; 2.5 Pro and no thinking field are unchanged', () => {
     const off = { ...ask('x'), thinking: { off: true } } as ChatRequest;
     const cfg = (id: string, r: ChatRequest = off) => geminiThinkingConfig(id, r, lookupModel('g', id));
     expect(cfg('gemini-3.1-flash-lite')).toEqual({ thinkingLevel: 'minimal' });
@@ -256,7 +256,8 @@ describe('Gemini helpers', () => {
     expect(cfg('gemini-3.1-pro-preview')).toEqual({ thinkingLevel: 'low' });
     // 3.8 Flash refuses minimal with a 400
     expect(cfg('gemini-3.8-flash')).toEqual({ thinkingLevel: 'low' });
-    expect(cfg('gemini-2.5-flash')).toEqual({ includeThoughts: true });
+    // 2.5 Flash turns off with a zero budget (gemini-thinking.test.ts); Pro cannot
+    expect(cfg('gemini-2.5-pro')).toEqual({ includeThoughts: true });
     expect(cfg('gemini-3.1-flash-lite', ask('x'))).toEqual({ includeThoughts: true });
   });
 

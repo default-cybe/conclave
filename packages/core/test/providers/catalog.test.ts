@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -195,6 +195,26 @@ describe('LiteLLM overlay', () => {
       const empty = mkdtempSync(join(tmpdir(), 'conclave-litellm-'));
       expect((await refreshPricingFromLiteLLM(empty, { fetch: failing })).source).toBe('none');
       rmSync(empty, { recursive: true, force: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a download with no priced models ({ error }) keeps the old prices and the old file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-litellm-'));
+    try {
+      expect(await refreshPricingFromLiteLLM(dir, { fetch: async () => new Response(JSON.stringify(sample)) })).toEqual({ models: 2, source: 'network' });
+      const file = join(dir, 'litellm-prices.json');
+      const before = readFileSync(file, 'utf8');
+      for (const bad of [{ error: { message: 'rate limited' } }, {}, { 'gpt-x': { mode: 'chat', input_cost_per_token: -1 } }]) {
+        const res = await refreshPricingFromLiteLLM(dir, { force: true, fetch: async () => new Response(JSON.stringify(bad)) });
+        expect(res.source).toBe('stale-cache');
+        expect(readFileSync(file, 'utf8')).toBe(before);
+        expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+      }
+      expect(() => applyLiteLLMData({ error: { message: 'x' } })).toThrow();
+      expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+      expect(readdirSync(dir)).toEqual(['litellm-prices.json']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

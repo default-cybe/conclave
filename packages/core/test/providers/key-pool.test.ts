@@ -198,6 +198,65 @@ describe('Settings edits of provider keys', () => {
     editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { key: null });
     expect(config.secretNames().providers.filter((n) => n.startsWith('acme'))).toEqual([]);
   });
+
+  test('a blank key or an add without a key is refused and removes nothing; only key null removes', () => {
+    const r = new ProviderRegistry(config, { keyMeta: memoryMeta() });
+    for (const u of [{ key: '' }, { key: '   ' }, { key: '', index: 1 }, { key: ' ', add: true }, { key: null, add: true }] as any[]) {
+      expect(() => editProviderKeys(r.keySlots(), r.keyMeta, 'acme', u)).toThrow(KeyListError);
+      expect(r.keyPool().list('acme').map((k) => k.key)).toEqual(KEYS);
+    }
+    editProviderKeys(r.keySlots(), r.keyMeta, 'acme', { key: null, index: 1 });
+    expect(r.keyPool().list('acme').map((k) => k.key)).toEqual([KEYS[0], KEYS[2]]);
+  });
+});
+
+describe('PooledProvider one-shot calls', () => {
+  const pool = (fail: Record<string, unknown>) => {
+    const used: string[] = [];
+    const marks: Array<[string, string | undefined]> = [];
+    const make = (key: string): Provider => ({
+      id: 'acme',
+      type: 'openai',
+      listModels: async () => {
+        used.push(key);
+        if (fail[key]) throw fail[key];
+        return [{ id: key } as any];
+      },
+      model: () => ({}) as any,
+      async *stream(): AsyncIterable<StreamEvent> {},
+      embed: async () => {
+        used.push(key);
+        if (fail[key]) throw fail[key];
+        return [[1]];
+      },
+      generateImage: async () => {
+        used.push(key);
+        if (fail[key]) throw fail[key];
+        return { images: [] } as any;
+      },
+    });
+    const p = new PooledProvider(() => KEYS.map((key) => ({ key })), (k, m) => void marks.push([k, m?.status]), make);
+    return { p, used, marks };
+  };
+
+  test('a refused key moves embeddings, images and listings to the next key and marks it', async () => {
+    const rejected = new ProviderError('auth', 'acme 401', { status: 401, body: 'invalid api key' });
+    const { p, used, marks } = pool({ [KEYS[0]!]: rejected });
+    expect(await p.embed!(['x'])).toEqual([[1]]);
+    expect(used).toEqual([KEYS[0], KEYS[1]]);
+    expect(marks[0]).toEqual([KEYS[0]!, 'rejected']);
+    used.length = 0;
+    expect((await p.listModels()).map((m) => m.id)).toEqual([KEYS[1]]);
+    await p.generateImage!({ model: 'img', prompt: 'cat' } as any);
+  });
+
+  test('an image timeout (no status) never retries on another key', async () => {
+    const timeout = new ProviderError('network', 'acme timed out');
+    const { p, used, marks } = pool({ [KEYS[0]!]: timeout });
+    expect(await p.generateImage!({ model: 'img', prompt: 'cat' } as any).catch((e) => e)).toBe(timeout);
+    expect(used).toEqual([KEYS[0]]);
+    expect(marks).toEqual([]);
+  });
 });
 
 describe('PooledProvider after output', () => {

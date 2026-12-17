@@ -93,10 +93,10 @@ function openaiEffort(id: string): ModelEffort {
   return { levels: xhigh ? [...BASIC, 'xhigh'] : BASIC, off: false };
 }
 
-/** Gemini 3 and later take thinkingLevel (Pro: low or high), 2.5 a token budget. Neither turns off here. */
+/** Gemini 3 and later take thinkingLevel (Pro: low or high), 2.5 a token budget. Only 2.5 Flash and Flash-Lite turn off (budget 0). */
 function geminiEffort(id: string): ModelEffort {
   if (/^gemini-([3-9]|\d{2})/.test(id)) return { levels: id.includes('pro') ? ['low', 'high'] : BASIC, off: false, default: 'high' };
-  return { levels: BASIC, off: false };
+  return { levels: BASIC, off: /^gemini-2\.5-flash/.test(id) };
 }
 
 /**
