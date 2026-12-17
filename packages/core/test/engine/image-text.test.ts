@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG, b64 } from '../attachments/zipkit';
 import { startTestEngine, type RequestBody, type Step, type TestEngine } from './harness';
-import { VISION_MAX_PDFS_PER_REQUEST, visionModelFor } from '../../src/session/image-text';
+import { VISION_MAX_PDFS_PER_REQUEST, VISION_MAX_PER_REQUEST, visionModelFor } from '../../src/session/image-text';
 
 // the test PDFs are stubs a real pdftotext calls damaged (attachments/pdf.ts checkPdf): a fake one that opens them keeps the result the same on every host
 const fakeBin = mkdtempSync(join(tmpdir(), 'cv-image-text-bin-'));
@@ -199,6 +199,83 @@ describe('images for a model without vision', () => {
     await send(t, s.id, 'Try again?');
     expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
     expect(t.requests[1]).not.toContain('not readable by this model');
+  });
+
+  test('a blank transcription is not stored as read: the next turn tries again', async () => {
+    let blank = true;
+    t = await startTestEngine({
+      models: ['claude-sonnet-5-5', 'glm-5.3'],
+      script: [[{ text: 'Blank.' }], [{ text: 'It says 4721.' }]],
+      chore: (b, text) => (isVision(text) && blank ? [{ text: '  \n ' }] : chore(b, text)),
+    });
+    const s = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
+    await send(t, s.id, 'What are the digits?', PNG);
+    expect(t.requests[0]).toContain('not readable by this model: the transcription came back empty]');
+    blank = false;
+    await send(t, s.id, 'Try again?');
+    expect(t.chores.filter(isVision).length).toBe(2);
+    expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+  });
+
+  test('a failure note an older hub stored as the transcription is read again', async () => {
+    t = await startTestEngine({ models: ['claude-sonnet-5-5', 'glm-5.3'], script: [[{ text: 'One.' }], [{ text: 'Two.' }]], chore });
+    const s = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
+    await send(t, s.id, 'What are the digits?', PNG);
+    const m = t.engine.repos.messages.list(s.id).find((x) => x.meta?.imageText)!;
+    const key = Object.keys(m.meta!.imageText as object)[0];
+    t.engine.updateMessage(m.id, { meta: { ...m.meta, imageText: { [key]: '[image (image/png) not readable by this model: transcription by mock/claude-sonnet-5-5 failed: 503 busy]' } } });
+    await send(t, s.id, 'Again?');
+    expect(t.chores.filter(isVision).length).toBe(2);
+    expect(t.requests[1]).not.toContain('503 busy');
+    expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+  });
+
+  test('images that keep failing go after ones not tried yet, so they cannot take the whole cap', async () => {
+    const bad = Array.from({ length: VISION_MAX_PER_REQUEST }, (_, i) => b64(new Uint8Array([...PNG, 1, i])));
+    t = await startTestEngine({
+      models: ['claude-sonnet-5-5', 'glm-5.3'],
+      script: [[{ text: 'One.' }], [{ text: 'Two.' }]],
+      chore: (b, text) => (isVision(text) ? (bad.some((d) => text.includes(d)) ? 400 : chore(b, text)) : undefined),
+    });
+    const s = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
+    const runner = t.engine.runnerFor(s.id);
+    const attachments = [...bad.map((data, i) => ({ mediaType: 'image/png', data, name: `bad${i}.png` })), { mediaType: 'image/png', data: b64(PNG), name: 'digits.png' }];
+    await t.engine.send(s.id, { text: 'Read all.', attachments });
+    await Promise.race([runner.waitIdle(), Bun.sleep(30_000)]);
+    expect(t.requests[0]).toContain(`more than ${VISION_MAX_PER_REQUEST} new images in one request`);
+    await send(t, s.id, 'And the last one?');
+    expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+  });
+
+  test('the same image after a compaction reuses the transcription made before it', async () => {
+    t = await startTestEngine({ models: ['claude-sonnet-5-5', 'glm-5.3'], script: [[{ text: 'One.' }], [{ text: 'Two.' }]], chore });
+    const s = await t.engine.createSession({ title: 'glm', agent: 'coder', cwd: t.cwd, model: 'mock/glm-5.3' });
+    await send(t, s.id, 'What are the digits?', PNG);
+    const covered = t.engine.repos.messages.list(s.id).at(-1)!.seq;
+    t.engine.addMessage(s.id, { role: 'user', kind: 'summary', content: [{ type: 'text', text: 'Summary: the user sent a picture of digits.' }], meta: { coversThroughSeq: covered } });
+    await send(t, s.id, 'Same picture again', PNG);
+    expect(t.chores.filter(isVision).length).toBe(1);
+    expect(t.requests[1]).toContain('transcribed by mock/claude-sonnet-5-5:\\n4721\\n]');
+  });
+
+  test('a prompt without the Skill tool does not read the transcript for the first message', async () => {
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Hi.' }]] });
+    const s = await t.engine.createSession({ title: 'c', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    const repo = t.engine.repos.messages;
+    const list = repo.list.bind(repo);
+    let n = 0;
+    repo.list = ((...args: Parameters<typeof list>) => {
+      if (args[0] === s.id) n++;
+      return list(...args);
+    }) as typeof repo.list;
+    const session = t.engine.getSession(s.id)!;
+    const agent = t.engine.agentFor(session);
+    await t.engine.systemPromptParts(session, agent, 'mock/claude-sonnet-5-5', session.mode, ['Read']);
+    const without = n;
+    await t.engine.systemPromptParts(session, agent, 'mock/claude-sonnet-5-5', session.mode, ['Read', 'Skill']);
+    repo.list = list;
+    expect(without).toBe(0);
+    expect(n).toBe(1);
   });
 
   test('a member with no vision model they may use gets the note', async () => {

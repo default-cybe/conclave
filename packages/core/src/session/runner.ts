@@ -26,7 +26,7 @@ import { delegateCatalog } from '../engine/delegate';
 import { flattenLastToolTurn, isTranscriptShapeError } from './pairing';
 import { dropThinking, streamCompletion, takeCallTimings, type Served } from './stream';
 import { isTextOnlyImageError, transcribeImages } from './image-text';
-import { dropImage, dropPdf, withoutImages } from './bad-image';
+import { dropImage, dropPdf, IMAGE_UNREADABLE, withoutImages } from './bad-image';
 import { isThinkingBoundError, isUnreadableImageError, isUnreadablePdfError } from '../providers/errors';
 import { seesImages } from '../providers/common';
 import { pickedName } from '../attachments/prepare';
@@ -1258,7 +1258,7 @@ export class SessionRunner {
       if (engine.sharedTurns.shared(this.id)) stored = engine.turnMessages(this.id);
       // the receipts say whether this request carried each attachment; another model may differ
       const pdf = engine.registryFor(this.session).get(resolved.provider)?.readsPdf?.(resolved.model) ?? true;
-      markAttachmentInclusion(engine, stored, !imageText, pdf);
+      markAttachmentInclusion(engine, stored, !imageText && !imagesLeftOut, pdf, imagesLeftOut ? 'the model could not read a picture in this turn' : undefined);
       let messages: ProviderMessage[] = buildProviderMessages(stored, {
         modelRef: currentModel,
         toolNames: new Set(tools.map((t) => t.name)),
@@ -1347,7 +1347,7 @@ export class SessionRunner {
           // a picture the API could not decode stays in every later request: take the one the error names out of the history, else send this turn without pictures, and retry once
           if (!imageRetried && isUnreadableImageError(err)) {
             imageRetried = true;
-            const name = err.imageData ? dropImage(activeMessages(activeStored(engine.repos.messages, this.id)), (id, content) => engine.updateMessage(id, { content }), err.imageData) : undefined;
+            const name = err.imageData ? dropImage(activeMessages(activeStored(engine.repos.messages, this.id)), (id, content, meta) => engine.updateMessage(id, { content, ...(meta ? { meta } : {}) }), err.imageData) : undefined;
             if (name || messages.some((m) => m.content.some((b) => b.type === 'image' || (b.type === 'tool_result' && typeof b.content !== 'string' && b.content.some((c) => c.type === 'image'))))) {
               this.meter = undefined;
               imagesLeftOut = !name;
@@ -1696,7 +1696,7 @@ export class SessionRunner {
         engine.audit(this.id, 'loop_guard', `${halt?.verdict.code}: ${oneLine(guardStop, 200)}`);
         engine.notice(this.id, `Loop guard stopped the turn: ${guardStop}`, 'warning');
         // no more tools, but one toolless call so the turn (and a subagent's result) ends with a report
-        await this.finalAnswerTurn(currentModel, mode, signal, loopStopReminder(guardStop), { loopGuard: halt?.verdict.code ?? 'stopped' });
+        await this.finalAnswerTurn(currentModel, mode, signal, loopStopReminder(guardStop), { loopGuard: halt?.verdict.code ?? 'stopped' }, imagesLeftOut);
         return end('loop_capped', false);
       }
       if (structuredDone) return end('hook', true);
@@ -1707,7 +1707,7 @@ export class SessionRunner {
       if (this.session.status === 'waiting_reset') return end('rate_limit', false);
     }
     // at the cap: one more call that may not use tools, so the model reports instead of stopping mid-task
-    await this.finalAnswerTurn(currentModel, mode, signal, stepLimitReminder(maxSteps), { stepLimit: maxSteps });
+    await this.finalAnswerTurn(currentModel, mode, signal, stepLimitReminder(maxSteps), { stepLimit: maxSteps }, imagesLeftOut);
     engine.notice(this.id, `Stopped after ${maxSteps} steps.`, 'warning');
     return end('step_limit', false);
   }
@@ -1814,8 +1814,9 @@ export class SessionRunner {
    * Anthropic the new tool choice means the messages are read again once. A provider that
    * rejects the tool choice gets one retry with tools left out. Tool calls in
    * the reply are dropped. Failures only log: the caller still posts the notice.
+   * `imagesLeftOut`: the turn's pictures go as a note, as in its other requests (session/bad-image.ts withoutImages).
    */
-  private async finalAnswerTurn(modelRef: string, mode: SessionMode, signal: AbortSignal, note: string, meta: Record<string, unknown>): Promise<void> {
+  private async finalAnswerTurn(modelRef: string, mode: SessionMode, signal: AbortSignal, note: string, meta: Record<string, unknown>, imagesLeftOut = false): Promise<void> {
     const engine = this.engine;
     if (signal.aborted) throw new Error('aborted');
     let resolved;
@@ -1832,13 +1833,15 @@ export class SessionRunner {
     const toolSpecs = this.specsFor(tools, session);
     const system = await this.systemFor(session, agent, modelRef, mode, tools.map((t) => t.name));
     const cfg = engine.config.get();
-    const build = (names: Set<string>) =>
-      buildProviderMessages(engine.turnMessages(this.id), {
+    const build = (names: Set<string>) => {
+      const messages = buildProviderMessages(engine.turnMessages(this.id), {
         modelRef,
         toolNames: names,
         cache: cfg.context.promptCaching,
         imageText: !seesImages(resolved.model, resolved.info, cfg.providers[resolved.provider]),
       });
+      return imagesLeftOut ? withoutImages(messages) : messages;
+    };
     const assistant = engine.addMessage(this.id, { role: 'assistant', kind: 'normal', content: [], model: modelRef, agent: agent.name });
     const call = (withTools: boolean) =>
       streamCompletion(
@@ -2304,21 +2307,24 @@ export function turnErrorText(engine: Engine, err: unknown): string {
  * included in the request, never that the model read it, and is rewritten
  * when a failover or a switch changes the model's reach.
  */
-function markAttachmentInclusion(engine: Engine, stored: Message[], vision: boolean, pdf: boolean): void {
+function markAttachmentInclusion(engine: Engine, stored: Message[], vision: boolean, pdf: boolean, imageReason = 'this model cannot see pictures'): void {
   const msg = [...stored].reverse().find((m) => m.role === 'user' && Array.isArray(m.meta?.attachments));
   if (!msg) return;
   const rows = msg.meta!.attachments as AttachmentReceipt[];
-  const reasonFor = (p: 'image' | 'pdf') => (p === 'image' ? 'this model cannot see pictures' : 'this model cannot read PDFs');
+  const reasonFor = (p: 'image' | 'pdf') => (p === 'image' ? imageReason : 'this model cannot read PDFs');
   let changed = false;
   const next = rows.map((r) => {
-    if (r.state !== 'prepared') return r;
+    // a picture the API could not decode is a note in the history now (session/bad-image.ts dropImage)
+    if (r.state !== 'prepared' || r.reason === IMAGE_UNREADABLE) return r;
     const parts = r.parts ?? ['text'];
     const carried = parts.some((p) => (p === 'image' ? vision : p === 'pdf' ? pdf : true));
     const bad = parts.find((p) => p !== 'text') as 'image' | 'pdf' | undefined;
     const reason = carried ? undefined : reasonFor(bad ?? 'image');
     if (r.included === carried && r.reason === reason) return r;
     changed = true;
-    return { ...r, included: carried, ...(reason ? { reason } : {}) };
+    // a carried row drops the reason an earlier request gave
+    const { reason: _was, ...row } = r;
+    return { ...row, included: carried, ...(reason ? { reason } : {}) };
   });
   if (changed) engine.updateMessage(msg.id, { meta: { ...msg.meta, attachments: next } });
 }

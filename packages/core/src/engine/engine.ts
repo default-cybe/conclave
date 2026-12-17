@@ -2767,7 +2767,8 @@ export class Engine implements EngineApi {
     const skills = this.skillsFor(this.accountOf(session), session.cwd).filter((s) => !s.group || agent.skills?.includes(s.name));
     // the skills section matches skills against the first message, which holds until a compaction, so the section holds too
     const textOf = (m: Message) => m.content.filter((b) => b.type === 'text' && !isReminder(b)).map((b) => (b as { text: string }).text).join('\n');
-    const firstMessage = activeMessages(activeStored(this.repos.messages, session.id))
+    // only the skills section reads it (session/prompt.ts), so a prompt without the Skill tool skips the transcript read
+    const firstMessage = !skills.length || !toolNames.includes('Skill') ? undefined : activeMessages(activeStored(this.repos.messages, session.id))
       .filter((m) => m.role === 'user' || m.kind === 'summary')
       .map(textOf)
       .find((t) => t.trim())

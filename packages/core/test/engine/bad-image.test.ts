@@ -11,6 +11,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG, b64, makePdf } from '../attachments/zipkit';
 import { startTestEngine, type RequestBody, type TestEngine } from './harness';
+import { dropImage, IMAGE_UNREADABLE } from '../../src/session/bad-image';
+import type { AttachmentReceipt, ContentBlock, Message } from '../../src/types';
 
 let t: TestEngine | undefined;
 afterEach(async () => {
@@ -44,6 +46,9 @@ async function send(t: TestEngine, id: string, text: string, attachments?: Array
   await t.engine.send(id, { text, ...(attachments ? { attachments } : {}) });
   await Promise.race([runner.waitIdle(), Bun.sleep(30_000)]);
 }
+
+const receipts = (t: TestEngine, id: string) =>
+  ((t.engine.repos.messages.list(id).find((m) => Array.isArray(m.meta?.attachments))?.meta?.attachments ?? []) as AttachmentReceipt[]).map((r) => [r.name, r.included, r.reason]);
 
 const notices = (t: TestEngine, id: string) =>
   t.engine.repos.messages
@@ -112,6 +117,81 @@ describe('a picture the model could not read', () => {
     expect(t.requests.at(-1)).not.toContain('"type":"image"');
     const results = t.engine.repos.messages.list(s.id).flatMap((m) => m.content).filter((b) => b.type === 'tool_result');
     expect(JSON.stringify(results)).toContain('"type":"image"');
+  });
+
+  test('two attachments with the same bytes: the named one and its copy both leave, so the retry goes through', async () => {
+    const BAD = b64(PNG);
+    const GOOD = b64(new Uint8Array([...PNG, 0]));
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done without them.' }]], route: refuseImageNamed(BAD) });
+    const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    await send(t, s.id, 'What is this?', [
+      { mediaType: 'image/png', data: BAD, name: 'p0.png' },
+      { mediaType: 'image/png', data: BAD, name: 'p1.png' },
+      { mediaType: 'image/png', data: GOOD, name: 'fine.png' },
+    ]);
+    expect(t.requests.length).toBe(2);
+    expect(t.requests[1]).not.toContain(BAD);
+    expect(t.requests[1]).toContain('[image p0.png left out: not a format the model can read]');
+    expect(t.requests[1]).toContain('[image p1.png left out: not a format the model can read]');
+    expect(storedImages(t, s.id)).toEqual([GOOD]);
+    expect(t.engine.repos.messages.list(s.id).filter((m) => m.role === 'assistant').at(-1)?.stopReason).not.toBe('error');
+  });
+
+  test('dropImage replaces every copy, attached or in a tool result, and names each by its own receipt', () => {
+    const BAD = b64(PNG);
+    const GOOD = b64(new Uint8Array([...PNG, 0]));
+    const img = (data: string) => ({ type: 'image' as const, mediaType: 'image/png', data });
+    const msgs = [
+      { id: 'u1', role: 'user', content: [img(GOOD), img(BAD)], meta: { attachments: [{ name: 'good.png', state: 'prepared', parts: ['image'] }, { name: 'bad.png', state: 'prepared', parts: ['image'], included: true }] } },
+      { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/w/shot.png' } }] },
+      { id: 'u2', role: 'user', content: [{ type: 'tool_result', toolUseId: 't1', content: [img(BAD)] }] },
+    ] as unknown as Message[];
+    const updates: Array<{ id: string; content: ContentBlock[]; meta?: Message['meta'] }> = [];
+    const name = dropImage(msgs, (id, content, meta) => updates.push({ id, content, meta }), BAD);
+    expect(name).toBe('bad.png, shot.png');
+    expect(updates.map((u) => u.id)).toEqual(['u1', 'u2']);
+    expect(JSON.stringify(updates)).not.toContain(BAD);
+    expect(updates[0].content[0]).toEqual(img(GOOD));
+    const rows = updates[0].meta?.attachments as AttachmentReceipt[];
+    expect(rows.map((r) => [r.name, r.included, r.reason])).toEqual([['good.png', undefined, undefined], ['bad.png', false, IMAGE_UNREADABLE]]);
+  });
+
+  test('receipts: the picture left out says not included, the good one stays included', async () => {
+    const BAD = b64(PNG);
+    const GOOD = b64(new Uint8Array([...PNG, 0]));
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done.' }], [{ text: 'Next.' }]], route: refuseImageNamed(BAD) });
+    const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    await send(t, s.id, 'What is this?', [
+      { mediaType: 'image/png', data: BAD, name: 'broken.png' },
+      { mediaType: 'image/png', data: GOOD, name: 'fine.png' },
+    ]);
+    await send(t, s.id, 'And now?');
+    expect(receipts(t, s.id)).toEqual([['broken.png', false, IMAGE_UNREADABLE], ['fine.png', true, undefined]]);
+  });
+
+  test('receipts: a turn without pictures says so, and the next turn that carries them clears it', async () => {
+    t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'Done.' }], [{ text: 'Next.' }]], route: refuseImages(1) });
+    const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    await send(t, s.id, 'What is this?', [{ mediaType: 'image/png', data: b64(PNG), name: 'a.png' }]);
+    expect(receipts(t, s.id)).toEqual([['a.png', false, 'the model could not read a picture in this turn']]);
+    await send(t, s.id, 'And now?');
+    expect(receipts(t, s.id)).toEqual([['a.png', true, undefined]]);
+  });
+
+  test('the step-limit report of a turn sent without pictures goes without them too', async () => {
+    t = await startTestEngine({
+      models: ['claude-sonnet-5-5'],
+      script: [[{ tool: 'Read', input: { file_path: 'a.txt' } }]],
+      route: (body, text) => (body.tool_choice ? [{ text: 'Report.' }] : refuseImages(1)(body, text)),
+      overrides: { limits: { maxSteps: 2 } } as never,
+    });
+    writeFileSync(join(t.cwd, 'a.txt'), 'hello');
+    const s = await t.engine.createSession({ title: 'pic', agent: 'coder', cwd: t.cwd, model: 'mock/claude-sonnet-5-5' });
+    await send(t, s.id, 'Read a.txt', [{ mediaType: 'image/png', data: b64(PNG), name: 'a.png' }]);
+    const wrap = t.requests.at(-1)!;
+    expect(JSON.parse(wrap).tool_choice).toEqual({ type: 'none' });
+    expect(wrap).not.toContain('"type":"image"');
+    expect(wrap).toContain(LEFT_OUT);
   });
 
   test('retried once per turn: a second refusal ends the turn with the error', async () => {

@@ -80,6 +80,15 @@ export async function transcribeImages(engine: Engine, sessionId: string, accoun
   let changed = false;
   const known = new Map<string, string>();
   for (const m of all) for (const [k, v] of Object.entries(textsOf(m))) known.set(k, v);
+  // the same bytes read before the last summary: the whole session is read only for an image `all` has no text for
+  let older: Map<string, string> | undefined;
+  const readBefore = (key: string) => {
+    if (!older) {
+      older = new Map();
+      for (const m of engine.repos.messages.list(sessionId)) for (const [k, v] of Object.entries(textsOf(m))) older.set(k, v);
+    }
+    return older.get(key);
+  };
   const files = new Map<string, string>();
   for (const m of all) {
     for (const b of m.content) {
@@ -90,6 +99,8 @@ export async function transcribeImages(engine: Engine, sessionId: string, accoun
   const models: Partial<Record<'image' | 'PDF', string | null>> = {};
   const made = { image: 0, PDF: 0 };
   const cap = { image: VISION_MAX_PER_REQUEST, PDF: VISION_MAX_PDFS_PER_REQUEST };
+  const state = new Map<string, { m: Message; own: Record<string, string>; add: Record<string, string>; notes: Record<string, string>; notesBefore: string }>();
+  const work: Array<{ m: Message; img: ImageBlock | DocumentBlock; name?: string; key: string }> = [];
   for (const m of activeMessages(all)) {
     if (m.role !== 'user') continue;
     const found: Array<{ img: ImageBlock | DocumentBlock; name?: string }> = [];
@@ -99,49 +110,57 @@ export async function transcribeImages(engine: Engine, sessionId: string, accoun
         for (const c of b.content) if (readable(c)) found.push({ img: c, name: files.get(b.toolUseId) });
       }
     }
-    const own = textsOf(m);
-    const add: Record<string, string> = {};
+    if (!found.length) continue;
     const notes = { ...((m.meta?.imageNote as Record<string, string> | undefined) ?? {}) };
-    const notesBefore = JSON.stringify(notes);
-    for (const { img, name } of found) {
-      const key = imageKey(img);
-      if (own[key] || add[key] || tried.has(key)) continue;
-      let text = known.get(key);
-      if (text === undefined) {
-        const kind = img.type === 'document' ? 'PDF' : 'image';
-        const model = (models[kind] ??= visionModelFor(engine, accountId, kind === 'PDF') ?? null);
-        if (!model) continue;
-        const label = name ? `${kind} ${name} (${img.mediaType})` : `${kind} (${img.mediaType})`;
-        const note = (why: string) => `[${label} not readable by this model: ${why}]`;
-        if ((img.data?.length ?? 0) > VISION_MAX_CHARS) text = note('too large to transcribe');
-        else if (made[kind] >= cap[kind]) {
-          // a later request reads it, so it is not stored as the transcription
-          notes[key] = note(`more than ${cap[kind]} new ${kind}s in one request`);
+    state.set(m.id, { m, own: textsOf(m), add: {}, notes, notesBefore: JSON.stringify(notes) });
+    for (const f of found) work.push({ m, ...f, key: imageKey(f.img) });
+  }
+  // images whose call failed on an earlier turn go last, so ones that keep failing cannot take the whole cap (stable sort)
+  const failedBefore = (w: (typeof work)[number]) => Number(FAILED.test(state.get(w.m.id)!.notes[w.key] ?? ''));
+  work.sort((a, b) => failedBefore(a) - failedBefore(b));
+  for (const { m, img, name, key } of work) {
+    const { own, add, notes } = state.get(m.id)!;
+    if (own[key] || add[key] || tried.has(key)) continue;
+    const kind = img.type === 'document' ? 'PDF' : 'image';
+    let text = known.get(key);
+    const model = text === undefined ? (models[kind] ??= visionModelFor(engine, accountId, kind === 'PDF') ?? null) : null;
+    if (text === undefined && !model) continue;
+    text ??= readBefore(key);
+    if (text === undefined) {
+      if (!model) continue;
+      const label = name ? `${kind} ${name} (${img.mediaType})` : `${kind} (${img.mediaType})`;
+      const note = (why: string) => `[${label} not readable by this model: ${why}]`;
+      if ((img.data?.length ?? 0) > VISION_MAX_CHARS) text = note('too large to transcribe');
+      else if (made[kind] >= cap[kind]) {
+        // a later request reads it, so it is not stored as the transcription
+        notes[key] = note(`more than ${cap[kind]} new ${kind}s in one request`);
+        continue;
+      } else {
+        made[kind]++;
+        const out = await transcribe(engine, model, img, sessionId, accountId, signal).then(
+          // an empty reply may be a blip too
+          (out) => (out ? { ok: true, text: `[${label}, transcribed by ${model}:\n${defuseFrameworkTags(out)}\n]` } : { ok: false, text: note('the transcription came back empty') }),
+          (err) => {
+            if (signal?.aborted || (err instanceof ProviderError && err.kind === 'aborted')) throw err;
+            const why = oneLine((err as Error)?.message ?? String(err), 160);
+            log.warn(`${sessionId}: ${model} could not transcribe an ${kind}: ${why}`);
+            return { ok: false, text: note(`transcription by ${model} failed: ${why}`) };
+          },
+        );
+        if (!out.ok) {
+          // a failed call may be a blip: the next turn tries again
+          tried.add(key);
+          notes[key] = out.text;
           continue;
-        } else {
-          made[kind]++;
-          const out = await transcribe(engine, model, img, sessionId, accountId, signal).then(
-            (out) => ({ ok: true, text: out ? `[${label}, transcribed by ${model}:\n${defuseFrameworkTags(out)}\n]` : note('the transcription came back empty') }),
-            (err) => {
-              if (signal?.aborted || (err instanceof ProviderError && err.kind === 'aborted')) throw err;
-              const why = oneLine((err as Error)?.message ?? String(err), 160);
-              log.warn(`${sessionId}: ${model} could not transcribe an ${kind}: ${why}`);
-              return { ok: false, text: note(`transcription by ${model} failed: ${why}`) };
-            },
-          );
-          if (!out.ok) {
-            // a failed call may be a blip: the next turn tries again
-            tried.add(key);
-            notes[key] = out.text;
-            continue;
-          }
-          text = out.text;
         }
+        text = out.text;
       }
-      add[key] = text;
-      known.set(key, text);
-      delete notes[key];
     }
+    add[key] = text;
+    known.set(key, text);
+    delete notes[key];
+  }
+  for (const { m, own, add, notes, notesBefore } of state.values()) {
     if (!Object.keys(add).length && JSON.stringify(notes) === notesBefore) continue;
     const { imageNote: _note, ...meta } = m.meta ?? {};
     engine.updateMessage(m.id, { meta: { ...meta, imageText: { ...own, ...add }, ...(Object.keys(notes).length ? { imageNote: notes } : {}) } });
@@ -157,8 +176,15 @@ export function isTextOnlyImageError(err: unknown): boolean {
   return /image/i.test(text) && /text[- ]only|(does not|doesn't|cannot) (support|accept|read) (image|vision)|image (input|content)s? (is |are )?not supported/i.test(text);
 }
 
+/** A failed-call or empty-reply note (meta.imageNote); older hubs stored these in meta.imageText. */
+const FAILED = /^\[[^\n]* not readable by this model: (?:transcription by [^\n]* failed: |the transcription came back empty\]$)/;
+/** A per-request cap note, which older hubs stored in meta.imageText too. */
+const OVER_CAP = /^\[[^\n]* not readable by this model: more than \d+ new (?:image|PDF)s in one request\]$/;
+
+/** The stored transcriptions; a failure or cap note an older hub stored there is left out, so that image is read again. */
 function textsOf(m: Message): Record<string, string> {
-  return (m.meta?.imageText as Record<string, string> | undefined) ?? {};
+  const texts = (m.meta?.imageText as Record<string, string> | undefined) ?? {};
+  return Object.fromEntries(Object.entries(texts).filter(([, v]) => !FAILED.test(v) && !OVER_CAP.test(v)));
 }
 
 async function transcribe(engine: Engine, model: string, img: ImageBlock | DocumentBlock, sessionId: string, accountId: string | undefined, signal?: AbortSignal): Promise<string> {
