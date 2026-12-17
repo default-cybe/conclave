@@ -83,6 +83,28 @@ struct NextTones: Sendable {
             accents: ["chat": (0x416219, 0xC1DF80), "assistant": (0x0E6058, 0x83E2CC), "code": (0x3E507B, 0xADCBFF), "security": (0x873D21, 0xFFB483), "canvas": (0x763F69, 0xEDB3D5)]),
     ]
 
+    /// A custom theme pack's tones (r8 DESIGN 4.11), mapped as web next.css maps --p-* onto the tokens;
+    /// nil when it lacks a key the mapping needs in either polarity (the palette table paints then).
+    /// shortcut: sRGB mixes and alpha dropped; the web mixes in oklab. Upgrade if packs look off here.
+    static func from(_ pack: NativePack) -> NextTones? {
+        func pair(_ k: String) -> P? {
+            guard let l = pack.colors?.light?[k].flatMap(ThemePack.rgba), let d = pack.colors?.dark?[k].flatMap(ThemePack.rgba) else { return nil }
+            return (l.rgb, d.rgb)
+        }
+        func mix(_ a: P, _ b: P, _ t: Double) -> P { (ThemePack.mix(a.0, b.0, t), ThemePack.mix(a.1, b.1, t)) }
+        guard let page = pair("page"), let rail = pair("rail"), let lift = pair("lift"), let sel = pair("sel"),
+              let rule = pair("rule"), let ink = pair("ink"), let dim = pair("dim"), let base = pair("base") else { return nil }
+        let rule2 = mix(rule, ink, 0.14)
+        var accents: [String: P] = [:]
+        for m in ["chat", "assistant", "code", "security", "canvas"] { accents[m] = pair(m) ?? base }
+        return NextTones(
+            bg: page, sunk: mix(page, ink, 0.03), raise: lift, hover: mix(page, ink, 0.05), surface2: mix(page, ink, 0.07),
+            side: rail, sideHover: mix(rail, ink, 0.05), sideActive: sel, card: lift, rule: rule, rule2: rule2, edge: dim,
+            fg: ink, fg2: dim, fg3: mix(dim, page, 0.22), fg4: mix(dim, page, 0.40), signal: base,
+            ok: pair("ok") ?? (0x175A3F, 0x8DE4B4), warn: pair("warn") ?? (0x794400, 0xFFCF7C), fault: pair("fault") ?? (0x95263D, 0xFFADB3),
+            accents: accents)
+    }
+
     /// Names in Settings, in NextPrefs.palettes order.
-    static let names = ["magenta": "Purple Magenta", "black": "Classic Black", "dusk": "Dusk", "orbit": "Orbit", "bindery": "Bindery", "cyanotype": "Cyanotype", "persimmon": "Persimmon", "lichen": "Lichen"]
+    static let names = ["magenta": "Purple Magenta", "black": "Classic Black", "dusk": "Dusk", "orbit": "Orbit", "bindery": "Paper", "cyanotype": "Sea", "persimmon": "Ember", "lichen": "Lichen"]
 }

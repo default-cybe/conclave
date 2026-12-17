@@ -23,6 +23,8 @@ import dev.conclave.client.chatInvites
 import dev.conclave.client.importOffers
 import dev.conclave.client.sharedChats
 import dev.conclave.client.chatFolders
+import dev.conclave.client.nextTheme
+import dev.conclave.client.nextThemeFile
 import dev.conclave.client.logic.NextLook
 import dev.conclave.client.model.ChatFolder
 import dev.conclave.client.model.ChatInviteCard
@@ -160,6 +162,8 @@ class HubRepository(
     private val online: StateFlow<Boolean> = MutableStateFlow(true),
     /** Ticks when the phone moves to another network: reconnect at once, the old path may be gone. */
     private val networkChanges: StateFlow<Int> = MutableStateFlow(0),
+    /** Where a theme pack's own font files go (the app's cache); null: packs use the faces the app ships. */
+    private val packDir: java.io.File? = null,
 ) {
     val cleartext = CleartextPolicy()
     val http = HttpClients.create(cleartext)
@@ -229,14 +233,56 @@ class HubRepository(
     /** The owner's chat folders (Next look, NextLook); always empty for anyone the hub does not open Next to. */
     val chatFolders = MutableStateFlow<List<ChatFolder>>(emptyList())
 
+    /** The Next look's theme pack (r8 DESIGN 4.11): GET /api/next/themes/<pack>; null until loaded, or on a hub without packs (the built-in table paints). */
+    val nextPack = MutableStateFlow<dev.conclave.client.logic.NativePack?>(null)
+    /** The pack's own UI face as files by weight (400, 600), when it ships a ttf or otf; empty otherwise. */
+    val nextPackFonts = MutableStateFlow<Map<Int, java.io.File>>(emptyMap())
+
     init {
         // the look for the first frame of the next start, kept for this hub only; a member or Classic clears it
         scope.launch {
             me.filterNotNull().collect { m ->
                 settings.setNextLook(NextLook.cache(settings.state.value?.hubUrl, NextLook.shown(m)))
                 if (!NextLook.allowed(m)) chatFolders.value = emptyList()
+                val want = NextLook.shown(m)?.let { dev.conclave.client.logic.ThemePack.idOf(NextLook.prefs(m)) }
+                if (want == null) {
+                    nextPack.value = null
+                    nextPackFonts.value = emptyMap()
+                } else if (want != nextPack.value?.id) {
+                    loadPack(want)
+                }
             }
         }
+    }
+
+    /**
+     * Fetch the pack and keep it for the next start. Any failure (a hub without
+     * packs, an invalid pack, offline) keeps what paints now: the kept pack or
+     * the built-in palette table. Never an error line: the look is not work.
+     */
+    private fun loadPack(id: String) = scope.launch {
+        val c = _client.value ?: return@launch
+        val pack = runCatching { c.nextTheme(id) }.getOrNull() ?: return@launch
+        nextPack.value = pack
+        settings.setNextPack(dev.conclave.client.logic.ThemePack.cache(settings.state.value?.hubUrl, pack))
+        nextPackFonts.value = runCatching { packFonts(c, pack) }.getOrDefault(emptyMap())
+    }
+
+    /** The ui role's face files at 400 and 600, downloaded once per pack rev. */
+    private suspend fun packFonts(c: ConclaveClient, pack: dev.conclave.client.logic.NativePack): Map<Int, java.io.File> {
+        val dir = packDir ?: return emptyMap()
+        val family = pack.fonts.roles["ui"]?.family ?: return emptyMap()
+        return listOf(400, 600).mapNotNull { w ->
+            val path = dev.conclave.client.logic.ThemePack.fontFile(pack, family, w) ?: return@mapNotNull null
+            val f = java.io.File(dir, "${pack.id}-${pack.rev}-" + path.substringAfterLast('/'))
+            if (!f.exists()) {
+                dir.mkdirs()
+                val tmp = java.io.File(dir, f.name + ".part")
+                tmp.writeBytes(c.nextThemeFile(pack.id, path, pack.rev))
+                tmp.renameTo(f)
+            }
+            w to f
+        }.toMap()
     }
     val tasks = MutableStateFlow<List<Task>>(emptyList())
     val hubInfo = MutableStateFlow<HubInfo?>(null)
@@ -522,8 +568,13 @@ class HubRepository(
         pinnedModels.value = emptyList()
         me.value = null
         chatFolders.value = emptyList()
+        nextPack.value = null
+        nextPackFonts.value = emptyMap()
         // another hub or account starts in Classic until its /api/me says otherwise
-        scope.launch { settings.setNextLook(null) }
+        scope.launch {
+            settings.setNextLook(null)
+            settings.setNextPack(null)
+        }
         tasks.value = emptyList()
         hubInfo.value = null
         syncedAt.value = null
@@ -724,6 +775,7 @@ class HubRepository(
             is EngineEvent.DeviceDeleted -> devices.update { list -> list.filterNot { it.id == e.deviceId } }
             is EngineEvent.ProjectUpdated -> projects.update { list -> list.filterNot { it.id == e.project.id } + e.project }
             is EngineEvent.ChatFoldersUpdated -> if (NextLook.allowed(me.value)) chatFolders.value = e.folders
+            is EngineEvent.ThemesUpdated -> NextLook.shown(me.value)?.let { NextLook.prefs(me.value) }?.let { dev.conclave.client.logic.ThemePack.idOf(it) }?.takeIf { it in e.ids }?.let { loadPack(it) }
             is EngineEvent.TaskUpdated -> tasks.update { list -> list.filterNot { it.id == e.task.id } + e.task }
             is EngineEvent.TaskDeleted -> tasks.update { list -> list.filterNot { it.id == e.taskId } }
             is EngineEvent.RemoteUpdated -> onRemote(e.remote, c)

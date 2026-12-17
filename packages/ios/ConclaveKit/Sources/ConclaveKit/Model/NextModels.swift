@@ -15,6 +15,8 @@ public struct NextPrefs: Sendable, Hashable, Codable {
     /// The web's pet: on, quiet or off. Kept so a save from here never resets it.
     public var pet = "on"
     public var petHidden: [String] = []
+    /// The theme pack (r8 DESIGN 4.1); nil: the palette's built-in pack. Only a hub with packs sends it.
+    public var pack: String?
 
     public init(look: String = "classic", theme: String = "orbit", adaptive: Bool = false) {
         self.look = look
@@ -29,18 +31,22 @@ public struct NextPrefs: Sendable, Hashable, Codable {
         let a: Bool? = try? c.opt(.adaptive)
         let p: String? = try? c.opt(.pet)
         let h: [String]? = try? c.opt(.petHidden)
+        let k: String? = try? c.opt(.pack)
         look = l == "next" ? "next" : "classic"
         theme = t.flatMap { Self.palettes.contains($0) ? $0 : nil } ?? "orbit"
         adaptive = a ?? false
         pet = p ?? "on"
         petHidden = h ?? []
+        pack = k
     }
 
     public var on: Bool { look == "next" }
 
-    /// The PATCH /api/me body: `{ next: { look, theme, adaptive } }`, the fields this app changes.
+    /// The PATCH /api/me body: `{ next: { look, theme, adaptive } }`, the fields this app changes; `pack` only when set.
     public var patch: JSONObject {
-        ["next": .object(["look": .string(look), "theme": .string(theme), "adaptive": .bool(adaptive)])]
+        var n: JSONObject = ["look": .string(look), "theme": .string(theme), "adaptive": .bool(adaptive)]
+        if let pack { n["pack"] = .string(pack) }
+        return ["next": .object(n)]
     }
 }
 
