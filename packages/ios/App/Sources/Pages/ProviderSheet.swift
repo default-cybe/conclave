@@ -188,7 +188,7 @@ struct ProviderSheet: View {
         do {
             keys = try await hub.client.editProviderKeys(id, u)
             line = nil
-            await hub.loadModels()
+            await hub.loadModels(force: true)
             done()
             return true
         } catch {
@@ -203,7 +203,7 @@ struct ProviderSheet: View {
         do {
             try await hub.client.patchConfig(.object(["providers": .object([id: .object(p)])]))
             line = nil
-            await hub.loadModels()
+            await hub.loadModels(force: true)
             done()
         } catch {
             line = "Could not save. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)

@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.model.Session
 import dev.conclave.client.model.SwitchEstimate
 import dev.conclave.client.model.SwitchMath
 import java.util.Locale
@@ -40,6 +41,12 @@ object SwitchWords {
     }
 
     fun askLine(e: SwitchEstimate, name: String): String = "One answer from $name, about ${usd(e.askUsd)}"
+
+    /**
+     * A chat takes a new model at once only when it is known empty: the hub's count says none and none are
+     * loaded. History not loaded yet (or that failed to load) is not an empty chat, as the web's ChatComposer.
+     */
+    fun takesAtOnce(s: Session?, loaded: Int): Boolean = s?.stats?.messages == 0L && loaded == 0
 
     const val BRIEF_DETAIL = "A summary and the recent turns, with old tool output cleared. The full chat stays stored."
 }

@@ -574,6 +574,9 @@ extension CanvasWords {
     /// A program's list row, under its folder's name.
     public static func program(_ name: String, in s: Session) -> File { program(name, sessionId: s.id, cwd: s.cwd) }
 
+    /// A workflow with declared args asks for them before Run (Android askArgs); one without runs at once.
+    public static func asksArgs(_ w: WorkflowSummary?) -> Bool { !(w?.argsSchema ?? []).isEmpty }
+
     public static func program(_ name: String, sessionId: String, cwd: String) -> File {
         File(workflowId: name, title: "\(name).flow.ts", group: FolderWords.baseName(cwd), runId: nil, live: false, failed: false, sessionId: sessionId)
     }
@@ -660,8 +663,16 @@ extension ConclaveClient {
     public func restoreFlow(_ sessionId: String, _ name: String, sha: String, baseSha: String) async throws -> FlowEditResult {
         try await send("POST", ["api", "sessions", sessionId, "flows", name, "graph", "restore"], JSONValue.object(["sha": .string(sha), "baseSha": .string(baseSha)]))
     }
-    /// Run a workflow from Canvas: it waits in the hub's queue when another file runs.
-    public func queueWorkflowRun(_ workflow: String) async throws { try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["workflow": .string(workflow)])) }
+    /// Run a workflow from Canvas with its args: it waits in the hub's queue when another file runs.
+    public func queueWorkflowRun(_ workflow: String, args: JSONValue? = nil) async throws {
+        var b: JSONObject = ["workflow": .string(workflow)]
+        if let args { b["args"] = args }
+        try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(b))
+    }
+    /// Run a program again once its running run ends (web and Android Queue on a busy file).
+    public func queueFlowRun(_ sessionId: String, _ flow: String) async throws {
+        try await sendUnit("POST", ["api", "canvas", "queue"], JSONValue.object(["sessionId": .string(sessionId), "flow": .string(flow)]))
+    }
 
     public func workflowGraph(_ id: String) async throws -> WorkflowGraphView { try await get(["api", "workflows", id, "graph"]) }
     /// A library workflow copied into your workflows under the same name, so the same id then opens the copy.

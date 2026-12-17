@@ -54,4 +54,12 @@ class UsageByChatTest {
         assertEquals(null, ChatUsageWords.modelsFor("f:Opus", week))
         assertEquals(null, ChatUsageWords.modelsFor("a:gpt1", week))
     }
+
+    @Test
+    fun readShareIsReadsOverAllPromptTokens() {
+        // reads / (input + reads + writes), as the web's cacheRate: 25 / (60 + 25 + 15)
+        assertEquals(0.25, ChatUsageWords.readShare(UsageBucket(inputTokens = 60, cacheReadTokens = 25, cacheWriteTokens = 15, outputTokens = 999)))
+        assertEquals(0.0, ChatUsageWords.readShare(UsageBucket(inputTokens = 10)))
+        assertEquals(null, ChatUsageWords.readShare(UsageBucket(outputTokens = 5, calls = 1)))
+    }
 }

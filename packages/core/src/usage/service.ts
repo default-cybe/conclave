@@ -60,17 +60,17 @@ const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Usage by chat: the range's calls grouped by session, model and account, each
- * session walked up its parent_id chain to its top-level chat. The range
- * comes from usage_ts. The root and child sessions must be the caller's
- * ($acct), so a member never sees another person's title.
+ * session walked up its parent_id chain to its top-level chat. One person's
+ * range comes from usage_person_ts (account_id, ts), everyone's from usage_ts.
+ * The root and child sessions must be the caller's ($acct), so a member never
+ * sees another person's title.
  */
-const BY_CHAT_SQL = `
+export const byChatSql = (scoped: boolean) => `
 WITH RECURSIVE
   g AS (
     SELECT session_id AS sid, model, COALESCE(account, '') AS acc,
-      SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
-    FROM usage INDEXED BY usage_ts
-    WHERE ts >= $from AND ts < $to AND ($acct IS NULL OR account_id = $acct)
+      SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cache_read_tokens) AS tcr, SUM(cache_write_tokens) AS tcw, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
+    FROM usage ${scoped ? 'WHERE account_id = $acct AND' : 'INDEXED BY usage_ts WHERE'} ts >= $from AND ts < $to
       AND ($models IS NULL OR model IN (SELECT value FROM json_each($models)))
       AND ($plan IS NULL OR account = $plan)
     GROUP BY session_id, model, account
@@ -93,6 +93,8 @@ interface ByChatRow {
   acc: string;
   tin: number;
   tout: number;
+  tcr: number;
+  tcw: number;
   cost: number;
   calls: number;
   last: number;
@@ -104,13 +106,15 @@ interface ByChatRow {
 }
 
 /** A usage row being summed, with its models as a map until it is sent. */
-type Sum = Omit<ChatUsageRowDto, 'models'> & { models: Map<string, number> };
+type Sum = Omit<ChatUsageRowDto, 'models'> & { cacheReadTokens: number; cacheWriteTokens: number; models: Map<string, number> };
 
-const newSum = (title: string, id?: string): Sum => ({ ...(id ? { id } : {}), title, inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0, lastTs: 0, models: new Map() });
+const newSum = (title: string, id?: string): Sum => ({ ...(id ? { id } : {}), title, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, calls: 0, lastTs: 0, models: new Map() });
 
 function addTo(s: Sum, r: ByChatRow): void {
   s.inputTokens += r.tin;
   s.outputTokens += r.tout;
+  s.cacheReadTokens += r.tcr;
+  s.cacheWriteTokens += r.tcw;
   s.costUsd += r.cost;
   s.calls += r.calls;
   s.lastTs = Math.max(s.lastTs, r.last);
@@ -321,7 +325,7 @@ export class UsageService {
     const to = q.to ?? Date.now();
     const from = q.from ?? to - 30 * DAY;
     const rows = this.repos.db
-      .query(BY_CHAT_SQL)
+      .query(byChatSql(q.accountId != null))
       .all({ from, to, acct: q.accountId ?? null, models: q.models?.length ? JSON.stringify(q.models) : null, plan: q.account ?? null } as any) as ByChatRow[];
     const chats = new Map<string, { sum: Sum; kind: ChatUsageDto['kind']; accounts: Map<string, number>; kids: Map<string, Sum> }>();
     let totalTokens = 0;
