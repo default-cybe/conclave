@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
+- A reply is no longer bought twice when saving its usage fails, an answer that breaks off is retried once instead of up to four times, and an API key's budget, a task's fallback rules and hard limits are checked right before each request goes out.
 
 ## [0.4.146] - 2026-12-17
 

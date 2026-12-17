@@ -523,7 +523,8 @@ async function compact(engine: Engine, sessionId: string, modelRef: string, sign
               maxTokens: 4000,
               signal: AbortSignal.any([signal, AbortSignal.timeout(COMPACTION_TIMEOUT_MS)]),
             },
-            { sessionId, purpose: 'compaction' },
+            // a limit fallback past the owner's summary model and the session's own is an automatic switch: the task's fallback policy checks it at send
+            { sessionId, purpose: 'compaction', ...(candidate !== modelRef && candidate !== engine.config.get().smallModel ? { autoSwitchFrom: modelRef } : {}) },
           );
           candidateIdx = i;
           return { text: res.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('').trim(), model: candidate };

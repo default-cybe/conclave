@@ -38,7 +38,7 @@ import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
 import { applyClearing } from './context-edit';
 import { afterWokenTurn, handleLimit, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
-import { recordAutoSwitch } from './limit-tree';
+import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
@@ -205,6 +205,8 @@ interface Queued {
   resume?: boolean;
   /** Resume only a failed native inference, without submitting a user turn again. */
   inference?: boolean;
+  /** The model an automatic retry moved away from: the destination is checked against the task's fallback policy at send. */
+  autoSwitchFrom?: string;
   /** Started to show pending notes to an idle session. */
   forNotes?: boolean;
   /** Sent by a person while the session was busy: apps show it until it joins the transcript (session.queue). */
@@ -745,7 +747,7 @@ export class SessionRunner {
             this.engine.setStatus(this.id, 'running');
             // a resumed jury or debate turn goes on as the agent loop it was cut in
             const mode = this.session.mode === 'jury' || this.session.mode === 'debate' ? 'agent' : this.session.mode;
-            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true } : undefined);
+            await this.agentLoop(next.input.model ?? this.session.model, mode, signal, next.input.model ? { oneTurnModel: true, ...(next.autoSwitchFrom ? { autoSwitchFrom: next.autoSwitchFrom } : {}) } : undefined);
             if (this.session.status === 'running') this.engine.setStatus(this.id, 'idle');
             this.engine.afterTurn(this.id, Date.now() - this.turnStartedAt);
           });
@@ -767,7 +769,7 @@ export class SessionRunner {
             const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], this.engine.agentFor(this.session)) : undefined;
             if (from && to) {
               this.engine.notice(this.id, `${this.engine.displayModel(from)} failed (${oneLine(msg, 160)}). Retrying on ${this.engine.displayModel(to)}.`, 'warning', undefined, { type: 'provider_retry', from, to });
-              retry = { input: { text: '', model: to }, auto: true, inference: true };
+              retry = { input: { text: '', model: to }, auto: true, inference: true, autoSwitchFrom: from };
             } else {
               const unsafe = err === this.inferenceError && !canRetry ? ' Alternate-model retry is unavailable for this session mode because its orchestration cannot safely resume at the failed inference.' : '';
               const notice = this.engine.notice(this.id, `Error: ${msg}${unsafe}`, 'error', undefined, canRetry ? { type: 'provider_error', canRetry: true } : undefined);
@@ -1820,6 +1822,14 @@ export class SessionRunner {
       return;
     }
     if (resolved.acp) return;
+    // no step gate here (the step cap is why this call runs), but Pause and a hard limit still hold: the stored work stands as the report
+    if (this.pausing) return;
+    const hit = checkChain(chainFor(engine, this.session));
+    if (hit?.level === 'hard') {
+      engine.audit(this.id, 'limit', `${hit.node.key} ${hit.kind}: ${hit.used} of ${hit.limit}`);
+      engine.notice(this.id, `${limitText(hit)} The work so far is above.`, 'warning');
+      return;
+    }
     engine.addMessage(this.id, { role: 'user', kind: 'normal', content: [reminder(note)], meta: { auto: true, ...meta } });
     const session = this.session;
     const agent = engine.agentFor(session);

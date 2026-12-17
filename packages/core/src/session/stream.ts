@@ -372,12 +372,6 @@ async function streamCall(
     return true;
   };
 
-  // the owner's budget for an API key stops calls on it until the reset; another account may take the call
-  const stop = accounts?.budgetStop(resolved.provider);
-  if (stop && !fallback(resolved.provider, `${stop.label} has spent its $${stop.usd} budget.`)) {
-    throw new ProviderError('quota', `${stop.label} has spent its $${stop.usd} budget. It resets ${new Date(stop.until).toLocaleString()}.`, { provider: resolved.provider, resetAt: stop.until, code: 'budget' });
-  }
-
   const maxRetries = engine.config.get().limits.maxRetries;
   let fullRef = `${resolved.provider}/${resolved.model}`;
   let attempt = 0;
@@ -386,6 +380,9 @@ async function streamCall(
   let shortTries = 0;
   /** The output limit a 400 stated for this route ("max_tokens is too large"): asked for once more at this size. */
   let statedCap: { route: string; tokens: number } | undefined;
+  /** An attempt already wrote part of an answer: one more try at most, since each replays the whole prompt. */
+  let outputBegun = false;
+  let replayed = false;
   // last line before the wire: ends with a user turn, every tool_use paired with its result
   const guarded = guardTranscript(req.messages);
   if (guarded.repairs.length) {
@@ -443,6 +440,19 @@ async function streamCall(
         }
       }
     }
+    // the owner's budget for an API key stops calls on it until the reset; another account may take the call.
+    // Read once admitted, on every attempt: a call queued behind another may find the budget spent by it
+    const stop = accounts?.budgetStop(resolved.provider);
+    if (stop) {
+      slot?.release();
+      slot = undefined;
+      if (fallback(resolved.provider, `${stop.label} has spent its $${stop.usd} budget.`)) {
+        fullRef = `${resolved.provider}/${resolved.model}`;
+        attempt = 0;
+        continue;
+      }
+      throw new ProviderError('quota', `${stop.label} has spent its $${stop.usd} budget. It resets ${new Date(stop.until).toLocaleString()}.`, { provider: resolved.provider, resetAt: stop.until, code: 'budget' });
+    }
     let settleBudget: ReturnType<typeof reserveFallback>;
     try {
       settleBudget = reserveFallback(engine, liveSession, resolved, inputTokens, req.thinking ? resolved.info.maxOutput : maxTokens);
@@ -477,10 +487,10 @@ async function streamCall(
         ctrl!.abort(stalled);
       }, kiroTiming.firstTokenMs);
     }
+    let final: StreamResult | undefined;
+    // when each block began, so a thinking block can say how long it took ("Thought for 12s")
+    const blockStart = new Map<number, number>();
     try {
-      let final: StreamResult | undefined;
-      // when each block began, so a thinking block can say how long it took ("Thought for 12s")
-      const blockStart = new Map<number, number>();
       // the session id rides along, so a gateway with session affinity keeps this conversation on one account
       for await (const ev of provider!.stream({ ...req, signal, ...(kiro ? { idleTimeoutMs: kiroTiming.idleMs, onHeaders: () => { log.info('kiro headers', { ...lifecycle, ms: Date.now() - started }); req.onHeaders?.(); } } : {}), messages: dropForeignThinking(req.messages, signer()), model: resolved.model, maxTokens, session: req.session ?? target.sessionId })) {
         if (req.signal?.aborted) throw new ProviderError('aborted', 'aborted');
@@ -532,45 +542,8 @@ async function streamCall(
       if (stalled) throw stalled;
       if (!final) throw new ProviderError('network', 'Stream ended without a final event');
       if (kiro) log.info('kiro end', { ...lifecycle, ms: Date.now() - started });
-      slot?.release(final.latencyMs);
-      route?.observe([], final.usage.inputTokens + final.usage.outputTokens);
-      timeThinking(final.content, blockStart, started);
-      const costUsd = engine.providers.costOf(resolved.info, final.usage);
-      final.usage.costUsd = costUsd;
-      settleBudget?.(costUsd);
-      const account = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
-      if (account && session && !member) keepBound(engine, session.id, modelRef, account);
-      // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
-      const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
-      const row = engine.usage.record({
-        sessionId: target.sessionId,
-        // calls for a chat (its turns, its title) count under their own source on the Usage page
-        source: session?.kind === 'chat' ? 'chat' : 'api',
-        provider: resolved.provider,
-        model: resolved.model,
-        inputTokens: final.usage.inputTokens,
-        outputTokens: final.usage.outputTokens,
-        cacheReadTokens: final.usage.cacheReadTokens ?? 0,
-        cacheWriteTokens: final.usage.cacheWriteTokens ?? 0,
-        ...(final.usage.cacheWrite1hTokens ? { cacheWrite1hTokens: final.usage.cacheWrite1hTokens } : {}),
-        reasoningTokens: final.usage.reasoningTokens ?? 0,
-        costUsd,
-        latencyMs: final.latencyMs,
-        purpose: target.purpose,
-        ...(account ? { account } : {}),
-        ...(session ? { device: session.device, cwd: session.cwd } : {}),
-        accountId,
-        paidBy,
-        ...(ownPlan ? { apiValueUsd: catalogCost(resolved.provider, resolved.model, final.usage, 'openai') } : {}),
-      });
-      // what the call is worth at API prices: the session's stats show it beside the bill
-      if (row?.apiValueUsd !== undefined) final.usage.apiValueUsd = row.apiValueUsd;
-      // the row counts now: the estimate goes
-      held.release?.();
-      held.release = undefined;
-      const vendor = signer();
-      final.served = { provider: resolved.provider, model: resolved.model, ...(account ? { account } : {}), ...(vendor ? { vendor } : {}), ...(req.accessPrograms?.cyber ? { cyber: req.accessPrograms.cyber } : {}) };
-      return final;
+      // input-token windows count cache writes (Anthropic ITPM): fresh input plus writes, output kept apart
+      route?.observe([], final.usage.inputTokens + (final.usage.cacheWriteTokens ?? 0), final.usage.outputTokens);
     } catch (err) {
       clearTimeout(deadline);
       const e = stalled ?? (err instanceof ProviderError ? err : new ProviderError('network', (err as Error)?.message ?? String(err)));
@@ -578,16 +551,15 @@ async function streamCall(
         ctrl!.abort(e);
         log.warn(stalled ? 'kiro stalled before first token' : 'kiro error', { ...lifecycle, ms: Date.now() - started, kind: e.kind, status: e.status });
       }
-      // the slot goes back before any retry sleep; the next attempt queues again
-      slot?.release();
-      slot = undefined;
       // An errored attempt may have been billed even without a streamed event; retain its full bound.
       // A limit or a refused sign in before any event is a rejection the provider does not bill.
       settleBudget?.(!begun && (e.kind === 'rate_limit' || e.kind === 'quota' || e.kind === 'auth') ? 0 : undefined);
       // a member's call on the hub's key that ended mid-answer (Stop, a dropped connection) still cost the hub its
-      // input and what was written: count an estimate, so Stop is no way around the budget (docs/design/ACCOUNTS.md 6)
-      if (begun && member && paidBy === 'hub') {
+      // input and what was written: count an estimate, so Stop is no way around the budget (docs/design/ACCOUNTS.md 6).
+      // Any other begun attempt gets the same token estimate with no cost: the Usage page shows the work a retry threw away
+      if (begun) {
         const usage: Usage = { inputTokens: estimateInput(req), outputTokens: Math.ceil(written / 4), cacheReadTokens: 0, cacheWriteTokens: 0 };
+        const billed = member && paidBy === 'hub';
         try {
           engine.usage.record({
             sessionId: target.sessionId,
@@ -599,9 +571,10 @@ async function streamCall(
             cacheReadTokens: 0,
             cacheWriteTokens: 0,
             reasoningTokens: 0,
-            costUsd: engine.providers.costOf(resolved.info, usage),
+            costUsd: billed ? engine.providers.costOf(resolved.info, usage) : 0,
+            ...(billed ? {} : { apiValueUsd: 0 }),
             latencyMs: Date.now() - started,
-            purpose: `${target.purpose} (stopped, estimated)`,
+            purpose: `${target.purpose} (${req.signal?.aborted || e.kind === 'aborted' ? 'stopped' : 'partial'}, estimated)`,
             ...(session ? { device: session.device, cwd: session.cwd } : {}),
             accountId,
             paidBy,
@@ -656,10 +629,16 @@ async function streamCall(
         e.kind = 'rate_limit';
         e.resetAt ??= Date.now() + e.retryAfterMs;
       }
-      const retrying = shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS);
+      // once an answer has begun, one more try at most: each retry sends the whole prompt again
+      if (output) outputBegun = true;
+      const retrying = !(outputBegun && replayed) && (shortWait !== undefined || (e.code !== 'short_limit' && e.retryable && attempt < maxRetries && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS));
+      if (retrying && outputBegun) replayed = true;
       // AIMD (spec 2.3): a rate limit halves the route, an overload takes a quarter off; quota is noted below.
       // Only a request that tries again pauses the route, for the backoff it chose: one that fails over to the next plan must not wait on it
       if (route && (e.kind === 'rate_limit' || e.kind === 'overloaded') && (e.retryAfterMs ?? 0) <= MAX_RETRY_WAIT_MS) route.note(e.kind === 'rate_limit' ? 'rate' : 'overload', retrying ? { retryAfterMs: shortWait ?? e.retryAfterMs ?? Math.min(30_000, 1000 * 2 ** attempt) } : { pause: false });
+      // the slot goes back after the route took this outcome (a pause set first holds the next waiter) and before any retry sleep
+      slot?.release();
+      slot = undefined;
       // one retry layer: a route's rate retries stay within 10 % of its recent requests; the owner's own turn is never cut off by it
       if (retrying && route && gate && gate.cls > 0 && (e.kind === 'rate_limit' || e.kind === 'overloaded') && !route.allowRetry()) {
         throw new ProviderError('rate_limit', `${route.label}: route retry budget spent. Try again in a few minutes.`, { provider: resolved.provider, status: e.status, code: 'short_limit' });
@@ -772,7 +751,53 @@ async function streamCall(
       throw e;
     } finally {
       clearTimeout(deadline);
+      // every exit returns the slot: the answer (with its time), a failover, an error
+      slot?.release(final?.latencyMs);
+      slot = undefined;
     }
+    // the answer is in: nothing below sends the request again, a failed local write is logged instead
+    timeThinking(final.content, blockStart, started);
+    const costUsd = engine.providers.costOf(resolved.info, final.usage);
+    final.usage.costUsd = costUsd;
+    settleBudget?.(costUsd);
+    const account = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
+    if (account && session && !member) keepBound(engine, session.id, modelRef, account);
+    // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
+    const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
+    let row: ReturnType<Engine['usage']['record']> = undefined;
+    try {
+      row = engine.usage.record({
+        sessionId: target.sessionId,
+        // calls for a chat (its turns, its title) count under their own source on the Usage page
+        source: session?.kind === 'chat' ? 'chat' : 'api',
+        provider: resolved.provider,
+        model: resolved.model,
+        inputTokens: final.usage.inputTokens,
+        outputTokens: final.usage.outputTokens,
+        cacheReadTokens: final.usage.cacheReadTokens ?? 0,
+        cacheWriteTokens: final.usage.cacheWriteTokens ?? 0,
+        ...(final.usage.cacheWrite1hTokens ? { cacheWrite1hTokens: final.usage.cacheWrite1hTokens } : {}),
+        reasoningTokens: final.usage.reasoningTokens ?? 0,
+        costUsd,
+        latencyMs: final.latencyMs,
+        purpose: target.purpose,
+        ...(account ? { account } : {}),
+        ...(session ? { device: session.device, cwd: session.cwd } : {}),
+        accountId,
+        paidBy,
+        ...(ownPlan ? { apiValueUsd: catalogCost(resolved.provider, resolved.model, final.usage, 'openai') } : {}),
+      });
+    } catch (err) {
+      log.warn(`${fullRef}: could not record the usage of a finished call`, err);
+    }
+    // what the call is worth at API prices: the session's stats show it beside the bill
+    if (row?.apiValueUsd !== undefined) final.usage.apiValueUsd = row.apiValueUsd;
+    // the row counts now: the estimate goes
+    held.release?.();
+    held.release = undefined;
+    const vendor = signer();
+    final.served = { provider: resolved.provider, model: resolved.model, ...(account ? { account } : {}), ...(vendor ? { vendor } : {}), ...(req.accessPrograms?.cyber ? { cyber: req.accessPrograms.cyber } : {}) };
+    return final;
   }
 }
 
