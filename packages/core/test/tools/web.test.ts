@@ -130,6 +130,17 @@ describe('WebFetch', () => {
     expect(host.completions.length).toBe(2);
   });
 
+  test('a caller that already aborted gets no reused answer', async () => {
+    const host = fakeHost();
+    await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host }));
+    const quit = new AbortController();
+    quit.abort();
+    const out = await WebFetchTool.run({ url: `${base}/article`, prompt: 'Q' }, makeCtx({ cwd: '/', host, signal: quit.signal }));
+    expect(out.isError).toBe(true);
+    expect(text(out)).toContain('Interrupted.');
+    expect(host.completions.length).toBe(1);
+  });
+
   test('answers are never shared across accounts', async () => {
     const f = fakeFetch(() => new Response('public page text', { headers: { 'content-type': 'text/plain' } }));
     try {

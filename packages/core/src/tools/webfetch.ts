@@ -114,8 +114,8 @@ async function sharedAnswer(key: string, until: number, signal: AbortSignal, run
     answers.delete(key);
     e = undefined;
   }
-  if (e?.text !== undefined) return e.text;
   if (signal.aborted) throw new Error('Interrupted.');
+  if (e?.text !== undefined) return e.text;
   if (!e) {
     const ctl = new AbortController();
     const entry: Answer = { until, ctl, waiters: 0, pending: undefined as unknown as Promise<string> };
