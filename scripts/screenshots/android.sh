@@ -308,6 +308,11 @@ if mkdir -p "$(field home)/.conclave" && touch "$(field home)/.conclave/ui-next"
     { open_link "conclave://session/$chat" && sleep 4 && shot "next-chat-$t.png"; } || true
   done
   curl -fsS -X PATCH -H "authorization: Bearer $token" -H 'content-type: application/json' -d '{"next":{"look":"classic"}}' "$hub/api/me" >/dev/null || true
+  rm -f "$(field home)/.conclave/ui-next"
+  # the running app keeps the look it read until it loads /api/me again: restart it so the Classic pass has its mode switch
+  adb shell am force-stop "$pkg"
+  adb shell am start -W -n "$activity" >/dev/null
+  await_text Menu 30 || true
 fi
 
 for t in light dark; do
