@@ -811,7 +811,7 @@ class ChatThreadViewModel(
 
     /** An empty chat takes the model at once; a chat with history switches as Code does: the price first when the hub says so. */
     fun setModel(ref: String) = action {
-        if (transcript.value.messages.isEmpty()) return@action rememberDefaults(patchNow(SessionPatch(model = ref)))
+        if (dev.conclave.client.logic.SwitchWords.takesAtOnce(_session.value, transcript.value.messages.size)) return@action rememberDefaults(patchNow(SessionPatch(model = ref)))
         if (ref == _session.value?.model) return@action
         val estimate = try {
             hub.api { it.switchEstimate(sessionId, ref) }

@@ -259,9 +259,15 @@ export function ChatComposer({
   const [justTalk, setJustTalk] = useState(false);
   const own = mine ? seat : session;
   // a chat with history switches its model as Code does (SwitchChoice.tsx): the price first in a big chat; an empty one takes it at once
-  const populated = useHub((s) => !!session && !!s.messages[session.id]?.length);
-  // the next chat's model follows only a switch that went through
-  const switched = (s: Session) => saveDefaults({ model: s.model });
+  // the hub's count says so before the history loads, as the hub decides (engine.ts updateSession)
+  const populated = useHub((s) => !!session && (session.stats.messages > 0 || !!s.messages[session.id]?.length));
+  // the next chat's model follows only a switch that went through; Effort moves to the nearest level the new model has, as change() does
+  const switched = (s: Session) => {
+    const was = s.chat?.thinking;
+    const thinking = was && effortForModel(was, effortOf(useHub.getState().models, s.model));
+    saveDefaults(thinking !== was ? { model: s.model, thinking } : { model: s.model });
+    if (thinking !== was) void patchChat(s.id, { chat: { thinking: thinking ?? null } });
+  };
   // "/model <name>" in a big chat: its price step, as the picker shows it
   const [slashSwitch, setSlashSwitch] = useState<{ model: string; estimate: SwitchEstimate } | null>(null);
   // waiting on you (an approval or a question) is still a reply in flight: Stop stays, the Rim breathes amber
@@ -279,6 +285,7 @@ export function ChatComposer({
     setText(drafts.get(chatId) ?? '');
     setFiles([]);
     walk.current = RECALL_IDLE;
+    setSlashSwitch(null);
   }, [chatId]);
   useEffect(() => {
     drafts.set(chatId, text);
@@ -389,7 +396,8 @@ export function ChatComposer({
         if (!populated) return change({ model: arg });
         if (arg === session.model) return;
         const estimate = await switchEstimate(session, arg);
-        if (estimate?.confirm) return setSlashSwitch({ model: arg, estimate });
+        // the price step only in the chat it was asked for, never the one shown now
+        if (estimate?.confirm) return shownId.current === session.id && setSlashSwitch({ model: arg, estimate });
         const s = await switchSession(session, arg);
         return s && switched(s);
       }
@@ -420,7 +428,8 @@ export function ChatComposer({
 
   const hasText = !!text.trim() || files.length > 0 || !!target?.sendEmpty;
   // the hub steers only a reply that is running (runner.ts enqueue), not one waiting on you; someone else's chat sends on your seat
-  const canSteer = !!session && !target && !mine && own?.status === 'running';
+  // Just talk never reaches the AI, so it never steers
+  const canSteer = !!session && !target && !mine && !(shared && justTalk) && own?.status === 'running';
 
   // the Next look: the chat folder a new chat goes in once it exists
   const [folder, setFolder] = useState<string | null>(null);
@@ -450,9 +459,9 @@ export function ChatComposer({
       clearDraft();
       announceSent(session.id);
       const r = await attempt(() => api().command(session.id, out.text));
-      // refused: the words come back to this chat's box, wherever it is now
-      if (!r) return void setRestore(session.id, out.text);
-      if (r.output) toast({ title: `/${skill}`, body: r.output, level: 'info' });
+      // refused (an output is the hub saying why it did not run): the words come back to this chat's box, wherever it is now
+      if (r?.output) toast({ title: `/${skill}`, body: r.output, level: 'info' });
+      if (!r || r.output) setRestore(session.id, out.text);
       return;
     }
     if (target?.prepare && !target.prepare(out)) return;
@@ -476,10 +485,11 @@ export function ChatComposer({
           : await startChat(out, { command: isSkill, model: sw.model, incognito: priv.incognito, chat: { webSearch: sw.webSearch, ...memoryChat(priv.memory), ...(sw.thinking ? { thinking: sw.thinking } : {}), ...(sw.cyber ? { cyber: sw.cyber } : {}), ...(heldSame ? { sameModel: true } : {}) }, onUndelivered: (id) => (back = id) }, navigate);
     } finally {
       // a throw must not leave the toggle hidden
-      if (!session) firstSend(ok);
+      // a chat made whose first message did not go still used up this one-shot Incognito
+      if (!session) firstSend(ok || back !== chatId);
     }
-    // startChat leaves the page on /chat/<id> once the chat exists
-    const made = ok && next && folder && !session && !target ? /^\/chat\/([^/]+)$/.exec(window.location.pathname)?.[1] : undefined;
+    // startChat leaves the page on /chat/<id> once the chat exists; a made chat goes in the folder even when its first message did not go
+    const made = next && folder && !session && !target ? (back !== chatId ? back : ok ? /^\/chat\/([^/]+)$/.exec(window.location.pathname)?.[1] : undefined) : undefined;
     if (made) void fileChat(made, folder, { quiet: true });
     if (!ok) {
       if (alive.current && back === chatId) {
@@ -690,7 +700,8 @@ export function ChatComposer({
   const modelEffort = target ? (
     <Picker model={target.model} value={target.effort} follow={target.follow} onModel={target.onModel} onEffort={target.onEffort} harnesses={target.harnesses} sameModel={!!same.sameModel} onSameModel={same.onSameModel} />
   ) : (
-    <Picker session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} switchOf={populated ? session : undefined} onSwitched={switched} />
+    // keyed by chat: a price step asked for in one chat never opens over the next one
+    <Picker key={session?.id} session={session} model={sw.model} value={sw.thinking} onModel={(m) => change({ model: m })} onEffort={(v) => change({ thinking: v })} sameModel={!!same.sameModel} onSameModel={same.onSameModel} switchOf={populated ? session : undefined} onSwitched={switched} />
   );
   const slashStep = session && slashSwitch && (
     <Popover anchor={box} open onClose={() => setSlashSwitch(null)} placement="top-start" width={400} label="Switch model" sheetTitle="Switch model">

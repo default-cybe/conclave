@@ -123,7 +123,7 @@ export async function startChat(
     // an output is the hub saying why it did not run: no turn, so no pending bubble
     if (!r || r.output) setPending(s.id, undefined);
     if (r?.output) toast({ title: out.text.split(/\s/)[0], body: r.output, level: 'info' });
-    if (!r) {
+    if (!r || r.output) {
       opts.onUndelivered?.(s.id);
       return false;
     }
