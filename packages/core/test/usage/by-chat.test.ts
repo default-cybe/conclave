@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { openDb } from '../../src/storage/db';
 import { Repos } from '../../src/storage/repos';
 import { EventBus } from '../../src/util/bus';
-import { UsageService } from '../../src/usage/service';
+import { UsageService, byChatSql } from '../../src/usage/service';
 import { usageSummary } from '../../src/people/access';
 import type { Session } from '../../src/types';
 
@@ -64,6 +64,20 @@ describe('UsageService.byChat', () => {
   test('reads the range through usage_ts; no extra index is built at open', () => {
     const { repos } = setup();
     expect(repos.db.query("SELECT 1 FROM sqlite_master WHERE name = 'usage_chat'").get()).toBeNull();
+  });
+
+  test('one person’s range reads usage_person_ts, everyone’s reads usage_ts', () => {
+    const { repos } = setup();
+    const plan = (scoped: boolean) => {
+      const st = repos.db.prepare(`EXPLAIN QUERY PLAN ${byChatSql(scoped)}`);
+      try {
+        return (st.all({ from: 0, to: 2000, acct: scoped ? 'owner' : null, models: null, plan: null } as any) as { detail: string }[]).map((r) => r.detail).join('\n');
+      } finally {
+        st.finalize();
+      }
+    };
+    expect(plan(true)).toMatch(/SEARCH usage USING INDEX usage_person_ts \(account_id=\? AND ts>\? AND ts<\?\)/);
+    expect(plan(false)).toMatch(/SEARCH usage USING INDEX usage_ts \(ts>\? AND ts<\?\)/);
   });
 
   test('period bounds: from is in, to is out', () => {
@@ -127,13 +141,14 @@ describe('UsageService.byChat', () => {
 describe('usageSummary (People)', () => {
   test('one person’s week and month carry cache reads, writes and calls beside tokens (in + out)', () => {
     const { repos, svc } = setup();
-    const now = Date.now();
+    // a fixed local midday, so both calls sit in the same week and month whenever the test runs
+    const now = new Date(2026, 11, 16, 12).getTime();
     svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 10, outputTokens: 5, cacheReadTokens: 4000, cacheWriteTokens: 300, costUsd: 0.25, ts: now - 1000, accountId: 'acc_m' } as any);
     svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1, cacheReadTokens: 50, cacheWriteTokens: 7, ts: now - 500, accountId: 'acc_m' } as any);
     // someone else's call is not theirs
     svc.record({ source: 'api', provider: 'p', model: 'm', inputTokens: 99, outputTokens: 0, cacheReadTokens: 99, cacheWriteTokens: 99, ts: now - 500, accountId: 'owner' } as any);
     const u = usageSummary(repos.db, 'acc_m', now);
-    expect(u.week).toMatchObject({ tokens: 17, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2, costUsd: 0.25 });
-    expect(u.month).toMatchObject({ tokens: 17, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2 });
+    expect(u.week).toMatchObject({ tokens: 17, inputTokens: 11, outputTokens: 6, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2, costUsd: 0.25 });
+    expect(u.month).toMatchObject({ tokens: 17, inputTokens: 11, outputTokens: 6, cacheReadTokens: 4050, cacheWriteTokens: 307, calls: 2 });
   });
 });

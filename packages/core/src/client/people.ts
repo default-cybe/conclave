@@ -211,11 +211,13 @@ export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown
   return out;
 }
 
-/** tokens is input plus output; cache reads and writes are beside it (hubs before them leave them and calls out). */
+/** tokens is input plus output; input, output, cache reads and writes are beside it (hubs before them leave them and calls out). */
 export interface AccountUsagePeriod {
   from: number;
   tokens: number;
   costUsd: number;
+  inputTokens?: number;
+  outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   calls?: number;

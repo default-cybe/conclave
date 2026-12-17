@@ -29,7 +29,8 @@ import { asPng, pictureType } from '@/lib/pasteFiles';
 import { toast, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { bytes, compact, usd } from '@/lib/format';
-import { tokensIn, worthLine } from '@/features/usage/value';
+import { cacheWords, tokensIn, worthLine } from '@/features/usage/value';
+import { useNext } from '@/lib/next/prefs';
 import { useIsMobile } from '@/lib/hooks';
 import { modelName } from '@/lib/models';
 import { effortLabel, effortMenu, shownEffort, useModelEffort, type EffortSetting, type ModelEffort as EffortLevels } from '@/lib/effort';
@@ -264,7 +265,7 @@ function useContextUse(session: Session | undefined, model: string | undefined) 
     const window = info?.contextWindow ?? 0;
     const st = session?.stats;
     const word = st ? costWord(st, session?.model, info) : usd(0);
-    return { used, window, share: window ? Math.min(1, used / window) : 0, tokensIn: st ? tokensIn(st) : 0, tokensOut: st?.outputTokens ?? 0, cacheRead: st?.cacheReadTokens ?? 0, cacheWrite: st?.cacheWriteTokens ?? 0, word, cost: `${word}${worthLine(st) ? `, ${worthLine(st)}` : ''}` };
+    return { used, window, share: window ? Math.min(1, used / window) : 0, tokensIn: st ? tokensIn(st) : 0, tokensOut: st?.outputTokens ?? 0, fresh: st?.inputTokens ?? 0, cache: st ? cacheWords(st) : '', word, cost: `${word}${worthLine(st) ? `, ${worthLine(st)}` : ''}` };
   }, [messages, groups, session, model]);
 }
 
@@ -290,23 +291,31 @@ export function ContextRing({ session, model }: { session?: Session; model?: str
   );
 }
 
-/** The ring's popover (a sheet on phones): context, tokens, cost and state, and Usage. */
-function ContextDetails({ anchor, open, onClose, session, model }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; session?: Session; model?: string }) {
+/** The popover's numbers. Next says the last reply's context apart from the session's tokens, and splits tokens in into fresh, cache read and written; Classic keeps its rows. */
+export function ContextRows({ session, model, next }: { session?: Session; model?: string; next: boolean }) {
   const u = useContextUse(session, model);
   const pct = Math.round(u.share * 100);
   return (
+    <dl className="m-0 space-y-1.5 p-3 text-[13px] phone:text-[15px]">
+      <Row k={next ? 'Last reply' : 'Context'}>{u.window ? `${compact(u.used)} of ${compact(u.window)}${u.used ? `, ${pct}%` : ''}` : u.used ? compact(u.used) : 'Nothing used yet'}</Row>
+      {session && (
+        <>
+          <Row k={next ? 'This chat' : 'Tokens'}>{`${compact(u.tokensIn)} in, ${compact(u.tokensOut)} out`}</Row>
+          {next && u.cache && <Row k="Tokens in">{`${compact(u.fresh)} fresh, ${u.cache}`}</Row>}
+          <Row k="Cost">{u.cost}</Row>
+          <Row k="State">{stateWord(session.status, session.resumeAt).word}</Row>
+        </>
+      )}
+    </dl>
+  );
+}
+
+/** The ring's popover (a sheet on phones): context, tokens, cost and state, and Usage. */
+function ContextDetails({ anchor, open, onClose, session, model }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; session?: Session; model?: string }) {
+  const next = useNext();
+  return (
     <Popover anchor={anchor} open={open} onClose={onClose} placement="top-end" width={340} maxHeight={520} label="Context" sheetTitle="Context">
-      <dl className="m-0 space-y-1.5 p-3 text-[13px] phone:text-[15px]">
-        <Row k="Context">{u.window ? `${compact(u.used)} of ${compact(u.window)}${u.used ? `, ${pct}%` : ''}` : u.used ? compact(u.used) : 'Nothing used yet'}</Row>
-        {session && (
-          <>
-            <Row k="Tokens">{`${compact(u.tokensIn)} in, ${compact(u.tokensOut)} out`}</Row>
-            {(u.cacheRead > 0 || u.cacheWrite > 0) && <Row k="Cache">{`${compact(u.cacheRead)} read, ${compact(u.cacheWrite)} written`}</Row>}
-            <Row k="Cost">{u.cost}</Row>
-            <Row k="State">{stateWord(session.status, session.resumeAt).word}</Row>
-          </>
-        )}
-      </dl>
+      <ContextRows session={session} model={model} next={next} />
       <div className="flex items-center gap-4 border-t border-rule px-3 py-2 text-[12px] phone:text-[13px]">
         {/* /compact where the context shows: older messages become a summary, the chat stays */}
         {session && session.stats.messages > 0 && (

@@ -371,7 +371,7 @@ function CostSheet({ session }: { session: Session }) {
   const info = models.flatMap((g) => g.models).find((m) => m.ref === session.model);
   const local = /^(ollama|lmstudio|llamacpp|local)\//.test(session.model);
   const costWord = st.costUsd ? usd(st.costUsd) : local ? 'local' : harnessId(session.model) || !info || (info.inputPrice === 0 && info.outputPrice === 0) ? 'plan' : usd(0);
-  const base = st.inputTokens + st.cacheReadTokens;
+  const base = tokensIn(st);
   const cachePct = base ? Math.round((st.cacheReadTokens / base) * 100) : 0;
   const byModel = useMemo(() => {
     const out = new Map<string, { input: number; output: number; cost: number; value: number; replies: number }>();

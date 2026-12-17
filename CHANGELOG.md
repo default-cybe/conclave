@@ -11,7 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- A chat's token count in the composer's context popover, the session panel and the agents list now includes cache writes, as Usage does, and the popover shows cache reads and writes; the hub's usage by chat and per person now also carry cache reads, cache writes and calls, and a person's usage loads faster.
+- A chat's token count and cache share in the composer's context popover, the session panel, the Cost sheet, subagent lines and the agents list now include cache writes, as Usage does. In the Next look the popover says the last reply's context apart from the chat's totals and splits tokens in into fresh, cache read and written. Usage by chat and People show cache reads and writes (People also input, output and calls), and one person's usage and usage by chat load faster.
 
 ## [0.4.147] - 2026-12-17
 

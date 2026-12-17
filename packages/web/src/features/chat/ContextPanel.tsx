@@ -310,7 +310,7 @@ function ContextCard({ session, onDetails }: { session: Session; onDetails: () =
   const lastUsage = [...(messages ?? [])].reverse().find((m) => m.usage)?.usage;
   const ctxUsed = lastUsage ? tokensIn(lastUsage) : 0;
   const pct = contextPercent(ctxUsed, info?.contextWindow);
-  const cacheBase = session.stats.inputTokens + session.stats.cacheReadTokens;
+  const cacheBase = tokensIn(session.stats);
   const cachePct = cacheBase ? Math.round((session.stats.cacheReadTokens / cacheBase) * 100) : 0;
   const tokensTotal = tokensIn(session.stats) + session.stats.outputTokens;
   // subscriptions and harness plans have no per-token price, so a zero cost reads "plan"

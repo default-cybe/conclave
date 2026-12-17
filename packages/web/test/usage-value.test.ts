@@ -5,7 +5,7 @@
  * saved.
  */
 import { describe, expect, test } from 'bun:test';
-import { billedWords, planServed, saved, savedDetail, savedSentence, tokensIn, worth, worthLine } from '../src/features/usage/value';
+import { billedWords, cacheWords, planServed, saved, savedDetail, savedSentence, tokensIn, worth, worthLine } from '../src/features/usage/value';
 
 describe('tokens in', () => {
   test('counts fresh input, cache reads and cache writes, as Usage does', () => {
@@ -13,6 +13,12 @@ describe('tokens in', () => {
     // a session from before cache writes were kept reads them as 0
     expect(tokensIn({ inputTokens: 10, cacheReadTokens: 4000 })).toBe(4010);
     expect(tokensIn({ inputTokens: 7 })).toBe(7);
+  });
+
+  test('cache words: reads and writes, nothing without them', () => {
+    expect(cacheWords({ cacheReadTokens: 4050, cacheWriteTokens: 307 })).toBe('4K cache read, 307 written');
+    expect(cacheWords({ cacheReadTokens: 0, cacheWriteTokens: 0 })).toBe('');
+    expect(cacheWords({})).toBe('');
   });
 });
 

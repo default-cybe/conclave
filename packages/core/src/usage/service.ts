@@ -60,18 +60,17 @@ const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Usage by chat: the range's calls grouped by session, model and account, each
- * session walked up its parent_id chain to its top-level chat. The range
- * comes from usage_ts. The root and child sessions must be the caller's
- * ($acct), so a member never sees another person's title.
+ * session walked up its parent_id chain to its top-level chat. One person's
+ * range comes from usage_person_ts (account_id, ts), everyone's from usage_ts.
+ * The root and child sessions must be the caller's ($acct), so a member never
+ * sees another person's title.
  */
-const BY_CHAT_SQL = `
+export const byChatSql = (scoped: boolean) => `
 WITH RECURSIVE
   g AS (
     SELECT session_id AS sid, model, COALESCE(account, '') AS acc,
       SUM(input_tokens) AS tin, SUM(output_tokens) AS tout, SUM(cache_read_tokens) AS tcr, SUM(cache_write_tokens) AS tcw, SUM(cost_usd) AS cost, COUNT(*) AS calls, MAX(ts) AS last
-    -- kept: the "$acct IS NULL OR" filter stops the planner from using usage_person_ts
-    FROM usage INDEXED BY usage_ts
-    WHERE ts >= $from AND ts < $to AND ($acct IS NULL OR account_id = $acct)
+    FROM usage ${scoped ? 'WHERE account_id = $acct AND' : 'INDEXED BY usage_ts WHERE'} ts >= $from AND ts < $to
       AND ($models IS NULL OR model IN (SELECT value FROM json_each($models)))
       AND ($plan IS NULL OR account = $plan)
     GROUP BY session_id, model, account
@@ -319,7 +318,7 @@ export class UsageService {
     const to = q.to ?? Date.now();
     const from = q.from ?? to - 30 * DAY;
     const rows = this.repos.db
-      .query(BY_CHAT_SQL)
+      .query(byChatSql(q.accountId != null))
       .all({ from, to, acct: q.accountId ?? null, models: q.models?.length ? JSON.stringify(q.models) : null, plan: q.account ?? null } as any) as ByChatRow[];
     const chats = new Map<string, { sum: Sum; kind: ChatUsageDto['kind']; accounts: Map<string, number>; kids: Map<string, Sum> }>();
     let totalTokens = 0;
