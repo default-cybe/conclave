@@ -125,7 +125,7 @@ internal fun LazyListScope.nextFolders(
 private fun LazyItemScope.FolderRow(f: ChatFolder, open: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = Conclave.colors
     Row(
-        Modifier.animateItem().fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+        Modifier.animateItem().fillMaxWidth().heightIn(min = dev.conclave.app.ui.theme.packRow(44.dp)).clip(RoundedCornerShape(dev.conclave.app.ui.theme.packRadius("row", 10.dp)))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Folder actions")
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -143,7 +143,7 @@ private fun LazyItemScope.ChatRow(title: String, selected: Boolean, onClick: () 
     val c = Conclave.colors
     Text(
         title, style = ConclaveType.body, color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.animateItem().fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+        modifier = Modifier.animateItem().fillMaxWidth().heightIn(min = dev.conclave.app.ui.theme.packRow(44.dp)).clip(RoundedCornerShape(dev.conclave.app.ui.theme.packRadius("row", 10.dp)))
             .background(if (selected) c.surface2 else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Actions")
             .padding(start = 40.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),

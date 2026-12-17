@@ -13,6 +13,9 @@ import { Popover } from '@/components/ui/Overlay';
 import { modelName } from '@/lib/models';
 import { averageSpeed, rateWords1, replyTurns, secs, turnSpeed, type AverageSpeed } from '@/lib/speed';
 import { cn } from '@/lib/text';
+// the chat's average also sits at the top of the right panel's Details (rightpanel.details.top)
+import '@/features/next/panel/register';
+import './ledger.css';
 
 function Line({ label, a, note }: { label: string; a?: AverageSpeed | { rate: number; n?: number }; note?: string }) {
   return (

@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
@@ -32,7 +33,10 @@ import androidx.compose.runtime.setValue
 import dev.conclave.app.ui.motion.Motion
 import dev.conclave.app.ui.motion.rememberSystemReducedMotion
 import dev.conclave.client.logic.Appearance
+import dev.conclave.client.logic.NativePack
 import dev.conclave.client.logic.NextLook
+import dev.conclave.client.logic.ThemePack
+import dev.conclave.client.logic.TypeStep
 import dev.conclave.client.logic.TextSize
 
 /**
@@ -201,19 +205,29 @@ fun nextSwatch(palette: String, dark: Boolean): Pair<Color, Color> {
     return hex(v[0]) to hex(v[7])
 }
 
+private val PALETTE_KEYS = listOf("page", "rail", "lift", "sel", "rule", "ink", "dim", "base", "chat", "assistant", "code", "security", "canvas")
+
 /**
  * Classic's tokens with a Next palette on top (web next.css maps --p-* onto
  * Classic's names the same way). [mode] picks the accent when [adaptive]:
- * chat, assistant, code, security or canvas.
+ * chat, assistant, code, security or canvas. [pack] is the theme pack's
+ * colours for this polarity (#rrggbbaa from the hub); each key it has wins
+ * over the built-in table, which stays the offline fallback (r8 DESIGN 4.11).
  */
-fun nextTokens(palette: String, dark: Boolean, adaptive: Boolean = false, mode: String = "chat"): ConclaveColors {
+fun nextTokens(palette: String, dark: Boolean, adaptive: Boolean = false, mode: String = "chat", pack: Map<String, String>? = null): ConclaveColors {
     val base = if (dark) DarkTokens else LightTokens
-    val v = NEXT_HEX[palette]?.let { if (dark) it.second else it.first }?.takeIf { it.isNotEmpty() } ?: return base
-    val page = hex(v[0]); val lift = hex(v[2]); val rule = hex(v[4]); val ink = hex(v[5]); val dim = hex(v[6])
-    val accent = if (adaptive) hex(v[8 + listOf("chat", "assistant", "code", "security", "canvas").indexOf(mode).coerceAtLeast(0)]) else hex(v[7])
-    val ok = if (dark) Color(0xFF8DE4B4) else Color(0xFF175A3F)
-    val warn = if (dark) Color(0xFFFFCF7C) else Color(0xFF794400)
-    val fault = if (dark) Color(0xFFFFADB3) else Color(0xFF95263D)
+    val table = NEXT_HEX[palette]?.let { if (dark) it.second else it.first } ?: LongArray(0)
+    val p = PALETTE_KEYS.zip(table.map(::hex)).toMap() +
+        pack.orEmpty().mapNotNull { (k, v) -> ThemePack.argb(v)?.let { k to Color(it) } }
+    val page = p["page"] ?: return base
+    val lift = p["lift"] ?: return base
+    val rule = p["rule"] ?: return base
+    val ink = p["ink"] ?: return base
+    val dim = p["dim"] ?: return base
+    val accent = (if (adaptive) p[mode] else null) ?: p["base"] ?: return base
+    val ok = p["ok"] ?: if (dark) Color(0xFF8DE4B4) else Color(0xFF175A3F)
+    val warn = p["warn"] ?: if (dark) Color(0xFFFFCF7C) else Color(0xFF794400)
+    val fault = p["fault"] ?: if (dark) Color(0xFFFFADB3) else Color(0xFF95263D)
     return base.copy(
         bg = page,
         bgSunk = mix(page, ink, 0.03f),
@@ -255,6 +269,21 @@ private fun ConclaveColors.towards(b: ConclaveColors, t: Float): ConclaveColors 
 
 /** The Next look as painted now (null: Classic), for the few places that change under it. */
 val LocalNext = staticCompositionLocalOf<NextLook.Shown?> { null }
+
+/** The Next look's theme pack (radii, density, composer slots); null in Classic or before the hub sends one. */
+val LocalNextPack = staticCompositionLocalOf<NativePack?> { null }
+
+/** A radius of the pack ("composer", "send", "chip", "row"...) under Next, else [classic]. */
+@Composable
+@ReadOnlyComposable
+fun packRadius(name: String, classic: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    LocalNextPack.current?.shape?.radius?.get(name)?.takeIf { LocalNext.current != null }?.let { androidx.compose.ui.unit.Dp(it) } ?: classic
+
+/** The pack's touch row height under Next ([space.rowTouch], 40 to 64), else [classic]. */
+@Composable
+@ReadOnlyComposable
+fun packRow(classic: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    LocalNextPack.current?.space?.rowTouch?.takeIf { LocalNext.current != null }?.let { androidx.compose.ui.unit.Dp(it.coerceIn(40f, 64f)) } ?: classic
 
 /** Semantic colors Material does not have, derived from the tokens. */
 @Immutable
@@ -354,39 +383,69 @@ val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
 )
 
-private fun mona(size: Float, lineHeight: Float, weight: FontWeight, tracking: TextUnit = 0.em, numbers: Boolean = false) =
-    TextStyle(
-        fontFamily = MonaSans,
-        fontWeight = weight,
-        fontSize = size.sp,
-        lineHeight = (size * lineHeight).sp,
-        letterSpacing = tracking,
-        fontFeatureSettings = if (numbers) "tnum" else null,
-    )
+/**
+ * Source Sans 3 (Adobe, SIL OFL 1.1): the Next look's UI and reading face
+ * (r8 DESIGN.md 2.1). Static Regular, Semibold and Italic; Next uses 400 and
+ * 600 only, so Medium and Bold draw at Semibold.
+ */
+val SourceSans3 = FontFamily(
+    Font(R.font.source_sans_3_regular, FontWeight.Normal),
+    Font(R.font.source_sans_3_italic, FontWeight.Normal, FontStyle.Italic),
+    Font(R.font.source_sans_3_semibold, FontWeight.Medium),
+    Font(R.font.source_sans_3_semibold, FontWeight.SemiBold),
+    Font(R.font.source_sans_3_semibold, FontWeight.Bold),
+)
 
-/** The spec's type roles at phone sizes (spec 4.2). */
-object ConclaveType {
-    val wordmarkXl = mona(64f, 0.95f, FontWeight.SemiBold, (-0.035).em)
-    val status = mona(23f, 1.15f, FontWeight.Medium, (-0.02).em)
-    val verdict = mona(34f, 1.1f, FontWeight.SemiBold, (-0.025).em)
-    val stepTitle = mona(24f, 1.15f, FontWeight.SemiBold, (-0.02).em)
-    val pageTitle = mona(20f, 1.25f, FontWeight.SemiBold, (-0.012).em)
-    val title = mona(17f, 1.3f, FontWeight.SemiBold, (-0.01).em)
+/**
+ * One set of the spec's type roles. Classic is Mona Sans at the spec's sizes
+ * and tracking; Next is the pack's UI face (Source Sans 3 by default) with
+ * tracking 0 and the pack's phone sizes for meta, ui, title, greeting and
+ * figure (r8 DESIGN.md 2.2), everything else at Classic's size.
+ */
+@Immutable
+class TypeSet(private val family: FontFamily = MonaSans, private val next: Boolean = false, private val steps: Map<String, TypeStep> = emptyMap()) {
+    private fun style(size: Float, lineHeight: Float, weight: FontWeight, tracking: TextUnit = 0.em, numbers: Boolean = false) =
+        TextStyle(
+            fontFamily = family,
+            fontWeight = weight,
+            fontSize = size.sp,
+            lineHeight = (size * lineHeight).sp,
+            letterSpacing = if (next) 0.em else tracking,
+            // Source Sans 3 figures are tabular already; Next asks for it everywhere numbers sit (no monospace for numbers)
+            fontFeatureSettings = if (numbers || next) "tnum" else null,
+        )
+
+    /** A role from the pack (phoneSize, phoneLine in px, weight), else [size] and [lineHeight] (a ratio) as given. */
+    private fun step(role: String, size: Float, lineHeight: Float, weight: FontWeight, strong: Boolean = false, tracking: TextUnit = 0.em, numbers: Boolean = false): TextStyle {
+        val t = steps[role]?.takeIf { next } ?: return style(size, lineHeight, weight, tracking, numbers)
+        val s = t.phoneSize ?: t.size ?: size
+        val l = (t.phoneLine ?: t.line)?.let { it / s } ?: lineHeight
+        val w = (if (strong) t.strong else t.weight)?.let { FontWeight(it.coerceIn(100, 900)) } ?: weight
+        return style(s, l, w, tracking, numbers)
+    }
+
+    val wordmarkXl = style(64f, 0.95f, FontWeight.SemiBold, (-0.035).em)
+    val status = style(23f, 1.15f, FontWeight.Medium, (-0.02).em)
+    val verdict = style(34f, 1.1f, FontWeight.SemiBold, (-0.025).em)
+    val stepTitle = style(24f, 1.15f, FontWeight.SemiBold, (-0.02).em)
+    val pageTitle = style(20f, 1.25f, FontWeight.SemiBold, (-0.012).em)
+    val title = step("title", 17f, 1.3f, FontWeight.SemiBold, tracking = (-0.01).em)
     /** Tabular readouts. */
-    val stat = mona(20f, 1.1f, FontWeight.Medium, (-0.01).em, numbers = true)
-    val section = mona(14f, 1.3f, FontWeight.SemiBold)
-    val rowTitle = mona(15f, 1.35f, FontWeight.Medium)
-    val body = mona(15f, 1.45f, FontWeight.Normal)
-    val prose = mona(15.5f, 1.6f, FontWeight.Normal)
+    val stat = step("figure", 20f, 1.1f, FontWeight.Medium, tracking = (-0.01).em, numbers = true)
+    val section = style(14f, 1.3f, FontWeight.SemiBold)
+    val rowTitle = step("ui", 15f, 1.35f, FontWeight.Medium, strong = true)
+    val body = step("ui", 15f, 1.45f, FontWeight.Normal)
+    val prose = style(15.5f, 1.6f, FontWeight.Normal)
     /** Chat messages on the phone (MOBILE-V2 5, 16/1.55, as in Claude's Android app), times the Text size in a transcript ([chatDensity]). */
-    val chat = mona(TextSize.CHAT_BODY, 1.55f, FontWeight.Normal)
+    val chat = style(TextSize.CHAT_BODY, 1.55f, FontWeight.Normal)
     /** The empty chat page greeting (t-page at 26). */
-    val greeting = mona(26f, 1.2f, FontWeight.Medium, (-0.015).em)
-    val meta = mona(13f, 1.4f, FontWeight.Normal)
+    val greeting = step("greeting", 26f, 1.2f, FontWeight.Medium, tracking = (-0.015).em)
+    val meta = step("meta", 13f, 1.4f, FontWeight.Normal)
     /** Meta with tabular figures, for times, counts and percents in columns. */
-    val metaNum = mona(13f, 1.4f, FontWeight.Normal, numbers = true)
-    val micro = mona(11f, 1.3f, FontWeight.Normal)
-    val button = mona(15f, 1.3f, FontWeight.Medium)
+    val metaNum = step("meta", 13f, 1.4f, FontWeight.Normal, numbers = true)
+    val micro = style(11f, 1.3f, FontWeight.Normal)
+    val button = style(15f, 1.3f, FontWeight.Medium)
+    val label = style(13f, 1.35f, FontWeight.Medium)
     val code = TextStyle(
         fontFamily = JetBrainsMono,
         fontWeight = FontWeight.Normal,
@@ -395,30 +454,65 @@ object ConclaveType {
         letterSpacing = (-0.01).em,
         fontFeatureSettings = "zero",
     )
+
+    val typography = Typography(
+        displayLarge = wordmarkXl,
+        displayMedium = verdict,
+        displaySmall = stepTitle,
+        headlineLarge = status,
+        headlineMedium = pageTitle,
+        // Dialog titles use headlineSmall: the spec's `title` role.
+        headlineSmall = title,
+        // Top app bar titles use titleLarge: the spec's `page-title` role.
+        titleLarge = pageTitle,
+        titleMedium = title,
+        titleSmall = rowTitle,
+        bodyLarge = prose,
+        bodyMedium = body,
+        bodySmall = meta,
+        labelLarge = button,
+        labelMedium = label,
+        labelSmall = micro,
+    )
 }
 
-val ConclaveTypography = Typography(
-    displayLarge = ConclaveType.wordmarkXl,
-    displayMedium = ConclaveType.verdict,
-    displaySmall = ConclaveType.stepTitle,
-    headlineLarge = ConclaveType.status,
-    headlineMedium = ConclaveType.pageTitle,
-    // Dialog titles use headlineSmall: the spec's `title` role.
-    headlineSmall = ConclaveType.title,
-    // Top app bar titles use titleLarge: the spec's `page-title` role.
-    titleLarge = ConclaveType.pageTitle,
-    titleMedium = ConclaveType.title,
-    titleSmall = ConclaveType.rowTitle,
-    bodyLarge = ConclaveType.prose,
-    bodyMedium = ConclaveType.body,
-    bodySmall = ConclaveType.meta,
-    labelLarge = ConclaveType.button,
-    labelMedium = mona(13f, 1.35f, FontWeight.Medium),
-    labelSmall = ConclaveType.micro,
-)
+private val ClassicType = TypeSet()
+
+/**
+ * The spec's type roles at phone sizes (spec 4.2), from the set the theme
+ * paints with now ([ConclaveTheme] sets [set]); Classic until then. A
+ * snapshot state, so text redraws when the Next look or its pack changes.
+ */
+object ConclaveType {
+    var set: TypeSet by mutableStateOf(ClassicType)
+    val wordmarkXl get() = set.wordmarkXl
+    val status get() = set.status
+    val verdict get() = set.verdict
+    val stepTitle get() = set.stepTitle
+    val pageTitle get() = set.pageTitle
+    val title get() = set.title
+    /** Tabular readouts. */
+    val stat get() = set.stat
+    val section get() = set.section
+    val rowTitle get() = set.rowTitle
+    val body get() = set.body
+    val prose get() = set.prose
+    /** Chat messages on the phone (MOBILE-V2 5, 16/1.55), times the Text size in a transcript ([chatDensity]). */
+    val chat get() = set.chat
+    /** The empty chat page greeting. */
+    val greeting get() = set.greeting
+    val meta get() = set.meta
+    /** Meta with tabular figures, for times, counts and percents in columns. */
+    val metaNum get() = set.metaNum
+    val micro get() = set.micro
+    val button get() = set.button
+    val code get() = set.code
+}
+
+val ConclaveTypography get() = ConclaveType.set.typography
 
 /** Monospace style for code, diffs, paths and ids. */
-val CodeStyle = ConclaveType.code
+val CodeStyle = ClassicType.code
 
 enum class ThemeMode(val wire: String, val label: String) {
     SYSTEM("system", "System"),
@@ -469,6 +563,10 @@ fun ConclaveTheme(
     next: NextLook.Shown? = null,
     /** The mode for Next's adaptive accent: chat, assistant, code, security or canvas. */
     nextMode: String = "chat",
+    /** The Next look's theme pack from the hub (or the last one kept); null: the built-in palette table. */
+    pack: NativePack? = null,
+    /** The pack's own UI face, loaded from its ttf/otf files; null: the family the pack names, if the app ships it. */
+    packFont: FontFamily? = null,
     content: @Composable () -> Unit,
 ) {
     // Density, Compact: the whole app's text a step smaller, on top of the phone's font size
@@ -479,7 +577,19 @@ fun ConclaveTheme(
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
-    val target = if (next == null) (if (dark) DarkTokens else LightTokens) else remember(next, dark, nextMode) { nextTokens(next.palette, dark, next.adaptive, nextMode) }
+    val p = pack?.takeIf { next != null }
+    val target = if (next == null) (if (dark) DarkTokens else LightTokens) else remember(next, dark, nextMode, p) {
+        nextTokens(next.palette, dark, next.adaptive || p?.behavior?.adaptiveAccent == true, nextMode, p?.colors?.let { if (dark) it.dark else it.light })
+    }
+    // Next's type: the pack's UI face (Source Sans 3 unless it names another the app has) at its sizes; Classic is Mona Sans as before
+    val type = remember(next != null, p, packFont) {
+        if (next == null) ClassicType else TypeSet(packFont ?: when (p?.fonts?.roles?.get("ui")?.family) {
+            "Mona Sans" -> MonaSans
+            "system-ui" -> FontFamily.Default
+            else -> SourceSans3
+        }, next = true, steps = p?.type.orEmpty())
+    }
+    ConclaveType.set = type
     val tokens = morphed(target, still = Appearance.reduced(motion, rememberSystemReducedMotion()))
     val extra = remember(tokens) { tokens.extra() }
     val scheme = remember(tokens) { tokens.scheme() }
@@ -491,8 +601,9 @@ fun ConclaveTheme(
         LocalMotionPref provides motion,
         LocalDensity provides appDensity,
         LocalNext provides next,
+        LocalNextPack provides p,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = ConclaveTypography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = type.typography, content = content)
     }
 }
 

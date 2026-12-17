@@ -1,0 +1,53 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "bindery",
+  "name": "Paper",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "description": "Paper and green ink, with a serif for reading.",
+  "fonts": {
+    "roles": {
+      "reading": {
+        "family": "Source Serif 4",
+        "fallback": "Georgia, 'Times New Roman', serif"
+      }
+    }
+  },
+  "art": {
+    "nightTint": "#97DBB4"
+  },
+  "colors": {
+    "light": {
+      "page": "#FFFCF3",
+      "rail": "#F0EBDD",
+      "lift": "#FFFFFB",
+      "sel": "#E1EADF",
+      "rule": "#DAD5C6",
+      "ink": "#24271F",
+      "dim": "#575B50",
+      "base": "#205C46",
+      "chat": "#205C46",
+      "assistant": "#66501B",
+      "code": "#2E5281",
+      "security": "#903C26",
+      "canvas": "#7F3E60"
+    },
+    "dark": {
+      "page": "#20231F",
+      "rail": "#161915",
+      "lift": "#2A2F29",
+      "sel": "#304137",
+      "rule": "#40483E",
+      "ink": "#F4F1E5",
+      "dim": "#C1C8B8",
+      "base": "#97DBB4",
+      "chat": "#97DBB4",
+      "assistant": "#EDD589",
+      "code": "#A6CCF9",
+      "security": "#FFB188",
+      "canvas": "#EDB1D3"
+    }
+  }
+}

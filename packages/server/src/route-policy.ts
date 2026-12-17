@@ -185,6 +185,18 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'PUT /api/chat-folders/items/:sessionId': 'self',
   // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
   'GET /api/next/model-speed': 'self',
+  // theme packs (routes-themes.ts): 404 unless the owner with ui.next on
+  'GET /api/next/themes': 'self',
+  'GET /api/next/themes/schema': 'self',
+  'GET /api/next/themes/reference': 'self',
+  'POST /api/next/themes/validate': 'self',
+  'POST /api/next/themes/import': 'self',
+  'GET /api/next/themes/:id': 'self',
+  'GET /api/next/themes/:id/export': 'self',
+  'GET /api/next/themes/:id/files/*': 'self',
+  'PUT /api/next/themes/:id': 'self',
+  'PATCH /api/next/themes/:id': 'self',
+  'DELETE /api/next/themes/:id': 'self',
   'GET /api/projects': 'self',
   // the route checks the device is the caller's own (scope.ts ownDevice)
   'POST /api/projects': 'self',

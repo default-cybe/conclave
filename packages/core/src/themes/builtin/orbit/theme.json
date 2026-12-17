@@ -1,0 +1,44 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "orbit",
+  "name": "Orbit",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": "#A6CAFF"
+  },
+  "colors": {
+    "light": {
+      "page": "#FCFAFB",
+      "rail": "#EBE2E7",
+      "lift": "#FFFFFF",
+      "sel": "#F8F2F6",
+      "rule": "#D9CFD5",
+      "ink": "#27212B",
+      "dim": "#625661",
+      "base": "#813E60",
+      "chat": "#813E60",
+      "assistant": "#126354",
+      "code": "#344E9F",
+      "security": "#913C22",
+      "canvas": "#713B89"
+    },
+    "dark": {
+      "page": "#192236",
+      "rail": "#101829",
+      "lift": "#232F46",
+      "sel": "#293C57",
+      "rule": "#38475E",
+      "ink": "#F1F4FC",
+      "dim": "#BCCBE0",
+      "base": "#A6CAFF",
+      "chat": "#A6CAFF",
+      "assistant": "#77DEBC",
+      "code": "#B5BAFF",
+      "security": "#FFC47D",
+      "canvas": "#F4ACE2"
+    }
+  }
+}
