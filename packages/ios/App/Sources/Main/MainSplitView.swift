@@ -25,6 +25,9 @@ struct MainSplitView: View {
     @State private var visibility = NavigationSplitViewVisibility.automatic
     @AppStorage("theme") private var theme = "system"
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    /// This window's banner route (DeviceNotices.route).
+    @State private var routeId = UUID()
 
     /// `chat`: the one a new window opens on.
     init(chat: String? = nil) { _selection = State(initialValue: chat) }
@@ -165,14 +168,17 @@ struct MainSplitView: View {
             .environment(\.showSplit) { page = .split }
             .onChange(of: selection, initial: true) { _, s in
                 if s != nil { page = nil; column = .detail }
-                DeviceNotices.shared.visible = page == nil ? s : nil
             }
-            // a tapped banner opens its chat
-            .onAppear {
-                DeviceNotices.shared.onOpen = { open($0) }
-                // a banner's Allow or Deny answers without opening the app (Android's notification actions)
-                DeviceNotices.shared.resolve = { id, r in try? await hub.client.resolveApproval(id, r) }
+            // a tapped banner opens its chat in the window in front, not the one that appeared last
+            // and none in a window gone to the background or closed
+            .onChange(of: phase, initial: true) { _, p in
+                if p == .background { DeviceNotices.shared.unroute(routeId) }
+                guard p == .active else { return }
+                // a banner's Allow or Deny answers without opening the app (Android's notification actions);
+                // one the hub did not take opens its chat instead
+                DeviceNotices.shared.route(routeId, open: { open($0) }, resolve: { id, r in (try? await hub.client.resolveApproval(id, r)) != nil })
             }
+            .onDisappear { DeviceNotices.shared.unroute(routeId) }
             .onChange(of: page, initial: true) { _, p in
                 if p != nil { column = .detail }
                 if p != .search { searchSeed = "" }

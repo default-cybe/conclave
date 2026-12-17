@@ -33,6 +33,8 @@ struct MeetingLivePanel: View {
             listener = MeetingListener.of(meeting.id, client: hub.client)
             await poll()
         }
+        // the answers stream into the meeting session's chat: its live text comes while this shows
+        .showsLive(hub, meeting.sessionId.isEmpty ? nil : meeting.sessionId)
         // a start still waiting on a permission or the hub stops too: the mic never opens off screen
         .onDisappear { if phase == .listening || phase == .starting { Task { await listener?.leave() } } }
         // the app has no background audio: iOS cuts the mic, so it pauses and Resume starts it again

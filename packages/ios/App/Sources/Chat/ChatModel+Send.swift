@@ -216,6 +216,8 @@ extension ChatModel {
     /// Retry: the hub drops `user` and what came after it, and its words and files go again (Android retryFrom).
     func retry(_ user: Message, busy: Bool) async {
         if let why = SessionActions.retryRefusal(transcript.messages) { sendError = why; return }
+        holds += 1
+        defer { holds -= 1 }
         guard let text = await words(of: user) else { return }
         // before the rewind: a file a trimmed page left out is read from the message the rewind drops;
         // one that cannot be read stops it, so the turn is never replaced without its files
@@ -238,6 +240,9 @@ extension ChatModel {
     /// Edit: the hub drops `user` and what came after it, and its words and files come back to the composer (the web's Turn.tsx edit).
     /// [textOnly]: the owner chose to edit the words without files that could not be read back.
     func edit(_ user: Message, busy: Bool, textOnly: Bool = false) async {
+        // kept in memory until the words are back in the box (HubModel.chat lets clean chats go)
+        holds += 1
+        defer { holds -= 1 }
         guard let text = await words(of: user) else { return }
         var files: [Attachment] = []
         if !textOnly {
@@ -313,6 +318,8 @@ extension ChatModel {
     /// Takes a waiting message off; [edit] puts its words and files back in the composer. A message with
     /// files this device does not hold stays queued unless the owner chose [textOnly].
     func unqueue(_ item: QueuedMessage, edit: Bool, textOnly: Bool = false) async {
+        holds += 1
+        defer { holds -= 1 }
         let files = edit && !textOnly ? SendFlow.queuedFiles(item, held: queuedFiles[item.id]) : []
         guard let files else {
             let words = SendFlow.offersTextOnly(item.text) ? "Edit the text only, or take it off with x." : "Take it off with x to drop it."
@@ -365,14 +372,15 @@ extension ChatModel {
     }
 
     /// Approvals, questions and the queue waiting here when the chat opens; later ones come as events.
-    func loadWaiting() async {
+    /// `asks`: the hub's lists, already read for every chat; nil reads them here.
+    func loadWaiting(asks: ([ApprovalRequest], [QuestionRequest])? = nil) async {
         let version = transcript.queueVersion
         let asked = nowMs()
         if let list = try? await client.queue(sessionId) {
             transcript = TranscriptReducer.loadedQueue(transcript, list, askedAt: asked, version: version)
         }
         if let todos = try? await client.todos(sessionId) { transcript.todos = todos }
-        if let a = try? await client.approvals() { transcript.approvals = Asks.of(a, sessionId) }
-        if let q = try? await client.questions() { transcript.questions = Asks.of(q, sessionId) }
+        if let a = asks?.0 { transcript.approvals = Asks.of(a, sessionId) } else if let a = try? await client.approvals() { transcript.approvals = Asks.of(a, sessionId) }
+        if let q = asks?.1 { transcript.questions = Asks.of(q, sessionId) } else if let q = try? await client.questions() { transcript.questions = Asks.of(q, sessionId) }
     }
 }

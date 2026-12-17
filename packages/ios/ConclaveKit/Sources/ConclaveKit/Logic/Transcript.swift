@@ -68,6 +68,9 @@ public enum TranscriptReducer {
         for m in fetched {
             if !m.sessionId.isEmpty && m.sessionId != t.sessionId { continue }
             if m.stopReason == nil && byId[m.id]?.stopReason != nil { continue }
+            var m = m
+            // the hub keeps a running reply's row empty until it ends: the text streamed here stays
+            if m.stopReason == nil, m.content.isEmpty, m.role == .assistant, let held = byId[m.id] { m.content = held.content }
             if byId.updateValue(m, forKey: m.id) == nil { order.append(m.id) }
         }
         var out = t
@@ -230,7 +233,8 @@ public enum TranscriptReducer {
 
     /// Append streamed text to block [index] of the right message.
     private static func applyDelta(_ t: Transcript, _ d: MessageDelta) -> Transcript {
-        let idx = t.messages.firstIndex { $0.id == d.messageId }
+        // from the newest: the streaming reply is nearly always the last one (ids are unique)
+        let idx = t.messages.lastIndex { $0.id == d.messageId }
         // a delta for a message not seen yet starts a placeholder at the end
         var m = idx.map { t.messages[$0] }
             ?? Message(id: d.messageId, sessionId: d.sessionId, seq: t.lastSeq + 1, role: .assistant, kind: .normal, createdAt: nowMs())
