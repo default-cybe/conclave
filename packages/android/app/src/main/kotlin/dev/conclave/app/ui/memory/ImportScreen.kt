@@ -134,6 +134,8 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
     val batches by vm.batches.collectAsStateWithLifecycle()
     val notLearned by vm.notLearned.collectAsStateWithLifecycle()
     val acting by vm.acting.collectAsStateWithLifecycle()
+    val review by vm.review.collectAsStateWithLifecycle()
+    val answering by vm.answering.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     var undoing by remember { mutableStateOf<ImportBatch?>(null) }
@@ -312,6 +314,33 @@ fun ImportScreen(onBack: () -> Unit, device: String? = null) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${ImportWords.plural(notLearned, "imported chat")} ${if (notLearned == 1) "is" else "are"} not learned from yet.", style = ConclaveType.body, color = c.fg2)
                         OutlinedButton(onClick = { vm.learnNotLearned() }, enabled = memoryOn) { Text("Learn from ${ImportWords.plural(notLearned, "chat")}") }
+                    }
+                }
+            }
+
+            // web import/Review.tsx: what was learned from one chat only waits here; agents do not see it until accepted
+            if (review.isNotEmpty()) {
+                item(key = "review") {
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionHeader("To review ${review.size}")
+                        Text(
+                            "Memories learned from one past chat only. Agents do not see them until you accept them.",
+                            style = ConclaveType.meta,
+                            color = c.fg3,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        review.take(5).forEach { r ->
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                Text(r.memory.content, style = ConclaveType.body, color = c.fg, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                (r.evidence ?: r.sessionTitle)?.let { Text(it, style = ConclaveType.meta, color = c.fg3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                        if (review.size > 5) Text("And ${review.size - 5} more.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            val ids = review.map { it.memory.id }
+                            TextButton(onClick = { vm.answerReview(ids, accept = true) }, enabled = !answering) { Text("Accept all") }
+                            TextButton(onClick = { vm.answerReview(ids, accept = false) }, enabled = !answering) { Text("Reject all", color = c.fault) }
+                        }
                     }
                 }
             }

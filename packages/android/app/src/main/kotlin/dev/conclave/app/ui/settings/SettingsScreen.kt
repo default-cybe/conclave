@@ -287,6 +287,7 @@ fun SettingsScreen(
             NavRow("Refusal fallback", "The models to try when one refuses", onClick = { onOpen("refusal-fallback") })
             if (isOwner) NavRow("Gateway keys", "One key per CLI and computer", onClick = { onOpen("gateway") })
             NavRow("Secrets", "Named values for MCP servers", onClick = { onOpen("secrets") })
+            NavRow("Connected apps", "Apps that reach your memory, such as claude.ai", onClick = { onOpen("connected-apps") })
 
             // the hub's defaults for the owner, a member's own (web Settings > Defaults)
             NavRow("Defaults", if (isOwner) "Models, tiers, limits and memory for new sessions" else "Your models, computer and memory", onClick = onOpenDefaults)

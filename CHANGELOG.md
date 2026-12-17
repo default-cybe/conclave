@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Android: you can now create, copy, edit and delete agents, accept or reject memories waiting for review after an import, manage the people in a shared chat, revoke connected apps, and browse a device's files, as on the web and iPad apps.
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
 

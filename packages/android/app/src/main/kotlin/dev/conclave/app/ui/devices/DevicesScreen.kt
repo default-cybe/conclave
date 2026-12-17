@@ -161,7 +161,7 @@ class DevicesViewModel(hub: HubRepository) : HubViewModel(hub) {
  * the device agent's update (web DevicesPage DeviceDetail).
  */
 @Composable
-fun DevicesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}, onImport: (String) -> Unit = {}) {
+fun DevicesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}, onImport: (String) -> Unit = {}, onFiles: (String) -> Unit = {}) {
     val hub = LocalAppContainer.current.hub
     val vm: DevicesViewModel = viewModel { DevicesViewModel(hub) }
     val pair: PairViewModel = viewModel { PairViewModel(hub) }
@@ -217,6 +217,7 @@ fun DevicesScreen(onBack: () -> Unit, onOpenSession: (String) -> Unit = {}, onIm
                             vm = vm,
                             onOpenSession = onOpenSession,
                             onImport = onImport,
+                            onFiles = onFiles,
                         )
                     }
                 }
@@ -237,6 +238,7 @@ private fun DeviceCard(
     vm: DevicesViewModel,
     onOpenSession: (String) -> Unit,
     onImport: (String) -> Unit,
+    onFiles: (String) -> Unit,
 ) {
     val extra = LocalExtraColors.current
     val c = Conclave.colors
@@ -269,10 +271,13 @@ private fun DeviceCard(
                 } else {
                     Pill(d.lastSeenAt?.let { "Seen ${Format.relative(it)}" } ?: "Offline", MaterialTheme.colorScheme.outline)
                 }
-                if (canRename || !hubDevice) {
+                // the hub's own computer is the owner's alone: a member gets no Files there (web FilesView offLimits)
+                val canBrowse = !hubDevice || ownerRole
+                if (canRename || !hubDevice || canBrowse) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, contentDescription = "${d.name} actions") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (canBrowse) DropdownMenuItem(text = { Text("Files") }, enabled = d.online, onClick = { menu = false; onFiles(d.id) })
                             if (canRename) DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
                             if (!hubDevice) {
                                 DropdownMenuItem(text = { Text("Edit roots") }, onClick = { menu = false; editingRoots = true })

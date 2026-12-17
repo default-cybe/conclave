@@ -19,7 +19,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import dev.conclave.app.ui.common.ConfirmDialog
+import dev.conclave.client.agentsJson
+import dev.conclave.client.logic.AgentEdit
+import dev.conclave.client.model.AgentDef
+import dev.conclave.client.saveAgentDef
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +74,22 @@ class AgentsViewModel(hub: HubRepository) : HubViewModel(hub) {
         val s = hub.api { it.createSession(CreateSessionInput(agent = agent)) }
         onCreated(s.id)
     }
+
+    /** [from]: the agent it was made from, whose fields this app does not know are kept. */
+    fun save(def: AgentDef, from: String, onSaved: (String) -> Unit) = action {
+        val raw = hub.api { it.agentsJson() }.firstOrNull { (it["name"] as? JsonPrimitive)?.content == from }
+        val saved = hub.api { it.saveAgentDef(def, AgentEdit.scope(def), raw) }
+        hub.agents.value = hub.api { it.agents() }
+        say("Saved ${saved.name}.")
+        onSaved(saved.name)
+    }
+
+    fun delete(name: String, onDone: () -> Unit) = action {
+        hub.api { it.deleteAgent(name) }
+        hub.agents.value = hub.api { it.agents() }
+        say("Deleted $name.")
+        onDone()
+    }
 }
 
 @Composable
@@ -70,10 +100,17 @@ fun AgentsScreen(onBack: () -> Unit, onOpenAgent: (String) -> Unit) {
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     LaunchedEffect(Unit) { vm.refresh() }
+    var creating by remember { mutableStateOf(false) }
+    if (creating) {
+        AgentEditorSheet(BLANK_AGENT, isNew = true, taken = agents.map { it.name }, replaces = null, onDismiss = { creating = false }, onSave = { d ->
+            creating = false
+            vm.save(d, d.name, onOpenAgent)
+        })
+    }
 
     Scaffold(
         topBar = {
-            TopBar("Agents", onBack = onBack)
+            TopBar("Agents", onBack = onBack, actions = { TextButton(onClick = { creating = true }) { Text("New", color = Conclave.colors.fg2) } })
         },
         snackbarHost = { ToastHost(snackbar) },
     ) { padding ->
@@ -117,17 +154,50 @@ private fun AgentRow(a: dev.conclave.client.model.AgentDef, onClick: () -> Unit)
 }
 
 @Composable
-fun AgentDetailScreen(name: String, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
+fun AgentDetailScreen(name: String, onBack: () -> Unit, onOpenChat: (String) -> Unit, onOpenAgent: (String) -> Unit = {}) {
     val hub = LocalAppContainer.current.hub
     val vm: AgentsViewModel = viewModel { AgentsViewModel(hub) }
     val agents by hub.agents.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     val agent = agents.firstOrNull { it.name == name }
+    // built in, plugin and other CLIs' agents are read only: Copy makes an own one (web AgentEditor)
+    val readOnly = agent == null || AgentEdit.readOnly(agent.source)
+    var menu by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<AgentDef?>(null) }
+    var copying by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    editing?.let { d ->
+        AgentEditorSheet(d, isNew = copying, taken = agents.map { it.name }, replaces = name.takeIf { copying && readOnly }, onDismiss = { editing = null }, onSave = { saved ->
+            editing = null
+            vm.save(saved, name) { n -> if (n != name) onOpenAgent(n) }
+        })
+    }
+    if (deleting) {
+        ConfirmDialog(
+            title = "Delete $name?",
+            text = "Its file is deleted on the hub. Sessions that used it keep their messages.",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = { deleting = false; vm.delete(name, onBack) },
+            onDismiss = { deleting = false },
+        )
+    }
 
     Scaffold(
         topBar = {
-            TopBar(name, onBack = onBack)
+            TopBar(name, onBack = onBack, actions = {
+                if (agent != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, contentDescription = "$name actions") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (!readOnly) DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; copying = false; editing = agent })
+                            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; copying = true; editing = AgentEdit.copyOf(agent) })
+                            if (!readOnly) DropdownMenuItem(text = { Text("Delete", color = Conclave.colors.fault) }, onClick = { menu = false; deleting = true })
+                        }
+                    }
+                }
+            })
         },
         snackbarHost = { ToastHost(snackbar) },
     ) { padding ->
