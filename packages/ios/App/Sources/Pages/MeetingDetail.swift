@@ -47,14 +47,21 @@ struct MeetingDetail: View {
             MeetingPrepPanel(hub: hub, meeting: meeting, ahead: ahead)
         }
         .task(id: meeting.id) { await load() }
-        .task(id: meeting.status) { if meeting.status == "ended", notes == nil { await loadNotes() } }
+        .task(id: meeting.status) {
+            if meeting.status == "ended", notes == nil { await loadNotes() }
+            // the live part (and its poll) goes at ending: read again slowly until the notes are written
+            while meeting.status == "ending", !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled, let d = try? await hub.client.meetingLive(meeting.id) { detail = d; meeting = d.meeting }
+            }
+        }
         .alert("Delete this meeting?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { Task { await delete() } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("The transcript, answers, session and its memory entry go. The notes file in the project and its tasks stay.") }
         .sheet(isPresented: $adding) { MeetingAddToChat(hub: hub) { id in Task { await addTo(id) } } }
         .sheet(isPresented: $editing) {
-            NewMeetingSheet(hub: hub, editing: meeting) { Task { await load(); changed() } }
+            NewMeetingSheet(hub: hub, editing: meeting, files: detail?.files ?? []) { Task { await load(); changed() } }
         }
     }
 

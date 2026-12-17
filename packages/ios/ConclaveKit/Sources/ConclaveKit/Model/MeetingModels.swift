@@ -194,6 +194,12 @@ public enum MeetingWords {
 
     public static func pastKey(_ m: Meeting) -> Int64 { m.startedAt ?? m.scheduledAt ?? m.createdAt }
 
+    /// Past comes a page at a time (web MeetingsList PAST_PAGE); Older reads the page before the last one's pastKey.
+    public static let pastPage = 20
+
+    /// The hub events that can change a meeting's prep: not each line heard or answer streamed.
+    public static func touchesPrep(_ eventType: String) -> Bool { eventType == "meeting.updated" || eventType == "meeting.prep" }
+
     /// The sidebar's Meetings row hint (web time.ts sideHint): a live or paused meeting, else the
     /// nearest scheduled or ready one starting within the hour.
     public static func sideHint(_ list: [Meeting], now: Int64) -> (live: Meeting?, next: Meeting?) {
@@ -295,6 +301,21 @@ extension ConclaveClient {
         let r: MeetingList = try await get(["api", "meetings"], query: [("view", "all"), ("limit", "100")])
         return r.meetings
     }
+
+    /// One part of the Meetings page (core store listView): now, upcoming, or past paged with `before` (pastKey).
+    public func meetings(view: String, limit: Int, before: Int64? = nil) async throws -> [Meeting] {
+        let r: MeetingList = try await get(["api", "meetings"], query: [("view", view), ("limit", String(limit)), ("before", before.map { String($0) })])
+        return r.meetings
+    }
+
+    /// POST /api/meetings/:id/files: one file as multipart (field "file"); the hub keeps its text.
+    public func addMeetingFile(_ id: String, name: String, type: String, data: Data) async throws -> MeetingLive.MeetingFile {
+        let boundary = "conclave-" + UUID().uuidString
+        return try await call("POST", ["api", "meetings", id, "files"], body: MeetingFileForm.body(name: name, type: type, data: data, boundary: boundary),
+                              contentType: "multipart/form-data; boundary=" + boundary)
+    }
+
+    public func deleteMeetingFile(_ id: String, fileId: String) async throws { try await sendUnit("DELETE", ["api", "meetings", id, "files", fileId]) }
 
     /// A meeting scheduled at `scheduledAt`, or prepared now without one ("Start now").
     public func createMeeting(title: String, agenda: String?, device: String?, cwd: String?, scheduledAt: Int64?, durationMin: Int?,

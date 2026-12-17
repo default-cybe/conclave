@@ -11,6 +11,7 @@ struct MeetingLivePanel: View {
     @State private var live: MeetingLive?
     @State private var question = ""
     @State private var line: String?
+    @Environment(\.scenePhase) private var scene
 
     private var phase: MeetingListener.Phase { listener?.phase ?? .idle }
     private var holder: String? { live?.audioClientId }
@@ -27,7 +28,9 @@ struct MeetingLivePanel: View {
             .padding(14)
         }
         .task(id: meeting.id) { await poll() }
-        .onDisappear { if phase == .listening { Task { await listener?.pause() } } }
+        // a start still waiting on a permission or the hub stops too: the mic never opens off screen
+        .onDisappear { if phase == .listening || phase == .starting { Task { await listener?.leave() } } }
+        .onChange(of: scene) { _, s in if s == .background, phase == .starting { Task { await listener?.leave() } } }
     }
 
     @ViewBuilder private var controls: some View {
@@ -52,7 +55,10 @@ struct MeetingLivePanel: View {
                     } else {
                         Button("Resume") { Task { await listen() } }.buttonStyle(CVButton(look: .solid, height: 34))
                     }
-                    Button("End meeting") { Task { await end() } }.buttonStyle(CVButton(look: .quietFault, height: 34))
+                    Button((listener?.unsent ?? 0) > 0 ? "Retry" : "End meeting") { Task { await end() } }.buttonStyle(CVButton(look: .quietFault, height: 34))
+                    if (listener?.unsent ?? 0) > 0 {
+                        Button("End without them") { Task { await end(force: true) } }.buttonStyle(CVButton(look: .quiet, height: 34))
+                    }
                 }
             }
         }
@@ -131,8 +137,8 @@ struct MeetingLivePanel: View {
         await l.start(meeting)
     }
 
-    private func end() async {
-        if let listener { await listener.end() } else {
+    private func end(force: Bool = false) async {
+        if let listener { await listener.end(force: force) } else {
             do { try await hub.client.endMeeting(meeting.id) } catch { line = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
         }
         if let l = try? await hub.client.meetingLive(meeting.id) { live = l; meeting = l.meeting }
