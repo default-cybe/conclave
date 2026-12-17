@@ -854,15 +854,21 @@ fn get_settings(app: AppHandle) -> SettingsView {
 /// `alts` are the other addresses from a pairing link, tried in order when the first does not answer.
 /// `open: false` saves without loading the hub, so the page can turn the daemon on first.
 /// `fp`, the pairing link's fingerprint: the address must prove that key before the code goes there.
-/// A hub this computer runs stops only once the new one answered and took the code.
+/// A hub this computer runs stops only once the new one answered, took the code and was saved (switch_hub).
+/// Answers whether it connected to `hub_url` itself rather than one of `alts`.
 #[tauri::command]
-async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Option<Vec<String>>, open: Option<bool>, fp: Option<String>) -> Result<(), String> {
+async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Option<Vec<String>>, open: Option<bool>, fp: Option<String>) -> Result<bool, String> {
     let first = hub::normalize(&hub_url)?;
+    let typed = first.clone();
     let credential = credential.trim().to_string();
     let fp = fp.filter(|f| !f.trim().is_empty());
     // a password login still waiting on its fingerprint is not kept
     drop_pending_login(&app);
     let previous = state(&app).settings.lock().unwrap().clone();
+    // the hub here is replaced only by one the app can sign in to: no saved token is for another hub
+    if previous.run_hub && credential.is_empty() {
+        return Err(NEEDS_CODE.into());
+    }
     let alts: Vec<Url> = alts.unwrap_or_default().iter().filter_map(|u| hub::normalize(u).ok()).collect();
     let (base, token, addresses) = tauri::async_runtime::spawn_blocking(move || -> Result<(Url, Option<String>, Vec<String>), String> {
         // the first address that answers; the error names the first one
@@ -888,18 +894,36 @@ async fn connect(app: AppHandle, hub_url: String, credential: String, alts: Opti
     })
     .await
     .map_err(|e| e.to_string())??;
-    leave_local_hub(&app).await?;
-    use_hub(&app, base, token, addresses, open.unwrap_or(true))
+    let as_typed = base == typed;
+    switch_hub(&app, base, token, addresses, open.unwrap_or(true)).await?;
+    Ok(as_typed)
 }
 
-/// Connecting to a hub elsewhere: this computer stops running one.
-async fn leave_local_hub(app: &AppHandle) -> Result<(), String> {
-    if !state(app).settings.lock().unwrap().run_hub {
-        return Ok(());
+const NEEDS_CODE: &str = "Enter a pairing code or token from the other hub. Connecting stops the hub on this computer.";
+const THIS_COMPUTERS_HUB: &str = "This is the hub this computer runs. To keep using it, pick \"Run the hub on this computer\".";
+
+/// Use the hub at `base`. A hub this computer runs stops only after the new one is
+/// saved, so a failed save leaves it running and set up as it was; the hub here
+/// itself, at any of its addresses, is refused rather than stopped.
+async fn switch_hub(app: &AppHandle, base: Url, token: Option<String>, addresses: Vec<String>, open: bool) -> Result<(), String> {
+    let was_local = state(app).settings.lock().unwrap().run_hub;
+    if was_local {
+        let keys = local::keys(&local_setup(app)?);
+        let at = base.clone();
+        if tauri::async_runtime::spawn_blocking(move || local::who_answers(&at, &keys).is_some()).await.map_err(|e| e.to_string())? {
+            return Err(THIS_COMPUTERS_HUB.into());
+        }
     }
-    set_run_hub(app, false)?;
-    let local_hub = state(app).local_hub.clone();
-    tauri::async_runtime::spawn_blocking(move || local_hub.stop(Duration::from_secs(20))).await.map_err(|e| e.to_string())?;
+    // saves run_hub off with the new hub, in one write
+    use_hub(app, base, token, addresses, open)?;
+    if was_local {
+        let local_hub = state(app).local_hub.clone();
+        let stopped = tauri::async_runtime::spawn_blocking(move || local_hub.stop(Duration::from_secs(20))).await.map_err(|e| e.to_string())?;
+        if !stopped {
+            // switched off already: its supervisor ends once the process exits
+            eprintln!("conclave: the hub on this computer is still stopping");
+        }
+    }
     Ok(())
 }
 
@@ -973,8 +997,7 @@ async fn login(app: AppHandle, hub_url: String, account: Option<String>, passwor
 #[tauri::command]
 async fn login_confirm(app: AppHandle, open: Option<bool>) -> Result<(), String> {
     let pending = state(&app).pending_login.lock().unwrap().take().ok_or_else(|| "Log in again.".to_string())?;
-    leave_local_hub(&app).await?;
-    use_hub(&app, pending.base, Some(pending.token), pending.addresses, open.unwrap_or(true))
+    switch_hub(&app, pending.base, Some(pending.token), pending.addresses, open.unwrap_or(true)).await
 }
 
 /// Not the hub, or the person went back: the login's token is signed out on the hub and forgotten.
@@ -2337,17 +2360,26 @@ mod tests {
     }
 
     #[test]
-    fn connecting_elsewhere_stops_the_hub_here_only_after_the_new_one_took_the_code() {
+    fn connecting_elsewhere_stops_the_hub_here_only_after_the_new_one_is_saved() {
         let main = include_str!("main.rs");
-        let connect = &main[main.find("async fn connect(").unwrap()..main.find("async fn leave_local_hub").unwrap()];
+        let connect = &main[main.find("async fn connect(").unwrap()..main.find("async fn switch_hub").unwrap()];
+        let guard = connect.find("if previous.run_hub && credential.is_empty()").unwrap();
         let proof = connect.find("hub::prove_fingerprint(&base, fp)?").unwrap();
         let paired = connect.find("hub::pair(&base, &credential)?").unwrap();
         let checked = connect.find("hub::check_token(&base, &credential)?").unwrap();
-        let leave = connect.find("leave_local_hub(&app).await?").unwrap();
-        let saved = connect.find("use_hub(&app,").unwrap();
-        // the fingerprint before the code is sent; every check before the hub here stops; then save
-        assert!(proof < paired && paired < leave && checked < leave && leave < saved);
-        assert_eq!(connect.matches("leave_local_hub(").count(), 1);
+        let switch = connect.find("switch_hub(&app, base,").unwrap();
+        // no code or token, no switch from the hub here; the fingerprint before the code; every check before the switch
+        assert!(guard < proof && proof < paired && paired < switch && checked < switch);
+        assert!(!connect.contains("use_hub(") && !connect.contains("local_hub.stop"));
+        // the hub here itself is refused; otherwise the new hub is saved, then the hub here stops
+        let switch_fn = &main[main.find("async fn switch_hub").unwrap()..main.find("fn use_hub(").unwrap()];
+        let ours = switch_fn.find("local::who_answers(&at, &keys)").unwrap();
+        let saved = switch_fn.find("use_hub(app, base,").unwrap();
+        let stop = switch_fn.find("local_hub.stop(").unwrap();
+        assert!(ours < saved && saved < stop);
+        assert!(!switch_fn.contains("set_run_hub("));
+        let confirm = &main[main.find("async fn login_confirm").unwrap()..main.find("fn login_cancel").unwrap()];
+        assert!(confirm.contains("switch_hub(&app,") && !confirm.contains("use_hub("));
         // the pairing link hands its fingerprint to the setup page
         let link = &main[main.find("fn handle_deep_link").unwrap()..main.find("fn build_tray").unwrap()];
         assert!(link.contains("(\"fp\", fp.as_str())"));
