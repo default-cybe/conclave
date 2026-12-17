@@ -67,6 +67,7 @@ import dev.conclave.client.model.obj
 import dev.conclave.client.model.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -91,7 +92,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 sealed class AuthState {
     data object Loading : AuthState()
     data object Unpaired : AuthState()
-    data class Paired(val url: String, val hubName: String?) : AuthState()
+    /** [account] goes up at every sign in and account switch (never a secret): the app's screens start over when it changes. */
+    data class Paired(val url: String, val hubName: String?, val account: Int) : AuthState()
 }
 
 /** Why the app cannot reach the hub right now, in words that say what to do next. */
@@ -336,6 +338,10 @@ class HubRepository(
     @Volatile
     private var lastSeq = 0L
 
+    /** The sign in in use ([AuthState.Paired.account]): a reply for an older one is dropped. */
+    @Volatile
+    private var account = 0
+
     private val recovery = AddressRecovery(::answers)
 
     val deviceName: String
@@ -381,7 +387,7 @@ class HubRepository(
         val token = if (url != null) tokens.load() else null
         if (url != null && token != null) {
             _client.value = newClient(url, token, guard(tokens.loadHubKey()))
-            _auth.value = AuthState.Paired(url, s.hubName)
+            _auth.value = AuthState.Paired(url, s.hubName, account)
         } else {
             _auth.value = AuthState.Unpaired
         }
@@ -476,11 +482,12 @@ class HubRepository(
         // the code's fingerprint just proved this address: no second check before the first request
         if (proven && key != null) guard.trust(url)
         lastSeq = 0
+        account++
         problem.value = null
         recovery.reset()
         hubInfo.value = res.hub
         _client.value = newClient(url, res.token, guard)
-        _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null })
+        _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null }, account)
     }
 
     /** The other sign ins this phone keeps (Your account, Accounts on this phone), newest first. */
@@ -520,7 +527,7 @@ class HubRepository(
         settings.setPairing(s.url, s.addresses, s.hubName, s.clientId, null)
         reset()
         _client.value = newClient(s.url, s.token, guard(s.hubKey))
-        _auth.value = AuthState.Paired(s.url, s.hubName)
+        _auth.value = AuthState.Paired(s.url, s.hubName, account)
     }
 
     /**
@@ -547,6 +554,7 @@ class HubRepository(
         _client.value = null
         newSignIn.value = null
         lastSeq = 0
+        account++
         sessions.value = emptyList()
         approvals.value = emptyList()
         questions.value = emptyList()
@@ -610,7 +618,8 @@ class HubRepository(
         recovery.reset()
         // the same pairing: the same pinned key, and the new address proves it before the first request
         _client.value = newClient(url, token, c.identity)
-        _auth.value = AuthState.Paired(url, (auth.value as? AuthState.Paired)?.hubName)
+        // the same sign in at a new address: the screens stay
+        _auth.value = (auth.value as? AuthState.Paired)?.copy(url = url) ?: AuthState.Paired(url, null, account)
         _moved.tryEmit(url)
     }
 
@@ -730,7 +739,7 @@ class HubRepository(
                 }
                 is LiveEvent.Event -> {
                     if (ev.envelope.seq > lastSeq) lastSeq = ev.envelope.seq
-                    apply(ev.envelope.event, c)
+                    apply(ev.envelope.event, c, this@coroutineScope)
                     _events.emit(ev.envelope.event)
                 }
                 // no event seen yet: the next connect still replays what it missed
@@ -750,7 +759,8 @@ class HubRepository(
         }
     }
 
-    private fun apply(e: EngineEvent, c: ConclaveClient) {
+    /** [live] is the socket's scope: what an event starts ends with it, so nothing lands after a switch. */
+    private fun apply(e: EngineEvent, c: ConclaveClient, live: CoroutineScope) {
         when (e) {
             is EngineEvent.SessionCreated -> putSession(e.session)
             is EngineEvent.SessionUpdated -> putSession(e.session)
@@ -783,7 +793,7 @@ class HubRepository(
                 val was = friends.value.firstOrNull { it.id == e.friend.id }
                 putFriend(e.friend)
                 // a friend's read mark moved, here or on another device: the share cards' read flags follow it
-                if (was != null && (was.readAt != e.friend.readAt || was.unreadShares != e.friend.unreadShares)) scope.launch { load { receivedShares.value = c.receivedShares() } }
+                if (was != null && (was.readAt != e.friend.readAt || was.unreadShares != e.friend.unreadShares)) live.launch { load { receivedShares.value = c.receivedShares() } }
                 // they accepted our request, or we accepted theirs on another device: the knot ties by their name
                 if (was?.isPending == true && e.friend.isActive) FriendMoments.friendAdded(e.friend.id)
             }
@@ -796,7 +806,7 @@ class HubRepository(
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
             is EngineEvent.FriendProject -> putSharedProject(e.project, gone = e.change == "forgotten")
             is EngineEvent.ImportOffered -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
-            is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
+            is EngineEvent.ConfigUpdated -> live.launch { refreshCatalog(c) }
             else -> Unit
         }
     }
@@ -813,16 +823,23 @@ class HubRepository(
     }
 
     private suspend fun refreshAll(c: ConclaveClient) = coroutineScope {
+        val g = account
         launch {
             load {
+                // the main list first; the imported and delegated groups keep what they showed until theirs land
+                val top = c.topLevelSessions(archived = false)
+                if (account != g) return@load
+                sessions.update { prev -> SharedSessions.mainFirst(top, prev, sharedChats.value.map { it.chatId }.toSet()) }
+                syncedAt.value = System.currentTimeMillis()
                 // imported chats not continued yet sit archived in a group of their own (client logic/Imported.kt)
-                val imported = runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) }
+                val imported = async { runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) } }
                 // delegated work has a group of its own; other children load with their parent (ChatViewModel)
-                val delegated = runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList())
-                val fresh = c.topLevelSessions(archived = false) + delegated + imported
+                val delegated = async { runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList()) }
+                val fresh = top + delegated.await() + imported.await()
+                // a reply for the account before a switch is dropped
+                if (account != g) return@load
                 // a shared chat's session fetched in parallel (reloadSharedChats) stays, whichever lands last
                 sessions.update { prev -> SharedSessions.merge(fresh, prev, sharedChats.value.map { it.chatId }.toSet()) }
-                syncedAt.value = System.currentTimeMillis()
             }
         }
         launch { load { approvals.value = c.approvals() } }

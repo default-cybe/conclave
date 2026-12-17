@@ -54,6 +54,19 @@ object AppLock {
     const val RELOCK_AFTER_MS = 60_000L
     val unlocked = MutableStateFlow(false)
     var backgroundedAt = 0L
+
+    /** Why the prompt could not show; null while it can. The lock screen says it and offers Try again. */
+    val blocked = MutableStateFlow<Step?>(null)
+
+    /** What the lock does with BiometricManager.canAuthenticate's answer. None of them opens the app: only a passed prompt does. */
+    enum class Step { PROMPT, SET_SCREEN_LOCK, RETRY }
+
+    fun step(can: Int): Step = when (can) {
+        BiometricManager.BIOMETRIC_SUCCESS -> Step.PROMPT
+        // no screen lock (or no way to check one) on this phone: setting one opens the app again
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED, BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> Step.SET_SCREEN_LOCK
+        else -> Step.RETRY
+    }
 }
 
 // The scrims enableEdgeToEdge uses by default for three button navigation.
@@ -127,7 +140,14 @@ class MainActivity : FragmentActivity() {
                     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         when {
                             s == null -> Unit
-                            s.biometricLock && !unlocked -> LockScreen(onUnlock = { authenticate() })
+                            s.biometricLock && !unlocked -> {
+                                val blocked by AppLock.blocked.collectAsStateWithLifecycle()
+                                LockScreen(
+                                    blocked = blocked,
+                                    onUnlock = { authenticate() },
+                                    onSecuritySettings = { runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) } },
+                                )
+                            }
                             else -> kept.SaveableStateProvider("app") { AppRoot() }
                         }
                     }
@@ -213,12 +233,10 @@ class MainActivity : FragmentActivity() {
     /** Biometric or device credential prompt for the app lock. */
     fun authenticate() {
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        val can = BiometricManager.from(this).canAuthenticate(authenticators)
-        if (can != BiometricManager.BIOMETRIC_SUCCESS) {
-            // No screen lock on this device: the app lock cannot be stronger than the device.
-            AppLock.unlocked.value = true
-            return
-        }
+        val step = AppLock.step(BiometricManager.from(this).canAuthenticate(authenticators))
+        // the prompt cannot show: the app stays locked, the lock screen says why and offers Try again
+        AppLock.blocked.value = step.takeIf { it != AppLock.Step.PROMPT }
+        if (step != AppLock.Step.PROMPT) return
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),

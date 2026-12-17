@@ -139,6 +139,15 @@ class PaletteTest {
         assertEquals(listOf("Renamed"), SharedSessions.merge(listOf(renamed), listOf(shared), setOf("sh")).filter { it.id == "sh" }.map { it.title })
     }
 
+    // the main list loads before the delegated and imported groups: those do not blink out meanwhile
+    @Test fun mainListFirstKeepsTheOtherGroups() {
+        val delegated = Session(id = "d", tags = listOf("delegated"))
+        val imported = Session(id = "i", tags = listOf("imported"), archived = true)
+        val old = Session(id = "old")
+        val top = listOf(Session(id = "1"))
+        assertEquals(listOf("1", "d", "i"), SharedSessions.mainFirst(top, listOf(old, delegated, imported), emptySet()).map { it.id })
+    }
+
     // a member never finds Shares, Friends or Remote access, not even under Recent
     @Test fun memberSearchLeavesOutOwnerPages() {
         val keys = { owner: Boolean -> Palette.pages(owner, meetings = true).map { it.first } }

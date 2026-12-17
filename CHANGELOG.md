@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- Android: the app lock stays locked when the phone cannot check your fingerprint, face or screen lock, and offers Try again instead. Incognito chat drafts stay in memory and are never saved on the phone. Signing out from Your account clears saved drafts, switching accounts starts every screen fresh, and the chat list shows up before imported and delegated chats finish loading.
 
 ## [0.4.147] - 2026-12-17
 

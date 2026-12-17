@@ -45,6 +45,10 @@ object Commands {
 object SharedSessions {
     fun merge(fresh: List<Session>, previous: List<Session>, shared: Set<String>): List<Session> =
         (fresh + previous.filter { it.id in shared }).distinctBy { it.id }
+
+    /** The main list landed before the imported and delegated groups: those keep what they showed until their own reload. */
+    fun mainFirst(top: List<Session>, previous: List<Session>, shared: Set<String>): List<Session> =
+        merge(top + previous.filter { "delegated" in it.tags || Imported.inImported(it) }, previous, shared)
 }
 
 /** A message search hit opens its chat at that message: the ids each row of the list shows. */

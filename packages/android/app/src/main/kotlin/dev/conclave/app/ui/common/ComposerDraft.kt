@@ -16,7 +16,9 @@ import kotlin.concurrent.thread
  * Keeps a composer's [text] and [files] for [sessionId] in [drafts], so they
  * survive Android closing the app: read back once, then every change is
  * saved (text after a 300 ms pause). Used by the session screen and the Chat
- * tab. [failed] shows why a draft could not be kept.
+ * tab. [failed] shows why a draft could not be kept. [incognito] is the
+ * chat's privacy, null while not known yet: an incognito draft stays in
+ * memory only and any older copy on disk goes, as the web's (chat/draft.ts).
  */
 class ComposerDraft(
     scope: CoroutineScope,
@@ -24,6 +26,7 @@ class ComposerDraft(
     private val sessionId: String,
     private val text: MutableStateFlow<String>,
     private val files: MutableStateFlow<List<Attachment>>,
+    private val incognito: () -> Boolean?,
     private val failed: (String) -> Unit,
 ) {
     /** True once the saved draft is read, false again when the chat is deleted: nothing writes the disk outside that. */
@@ -43,6 +46,7 @@ class ComposerDraft(
             // anything typed or attached before the read wins
             text.compareAndSet("", t)
             files.compareAndSet(emptyList(), f)
+            if (incognito() == true) drafts.clear(sessionId)
             keep = true
             ready.value = true
             // a send clears the box and a failed send puts it back, so both reach the disk from here
@@ -60,11 +64,11 @@ class ComposerDraft(
     fun flush() {
         if (!keep) return
         val t = text.value
-        thread(name = "draft-flush") { runCatching { drafts.saveText(sessionId, t, generation) } }
+        thread(name = "draft-flush") { runCatching { if (onDisk()) drafts.saveText(sessionId, t, generation) } }
     }
 
     private fun save(write: () -> Unit) {
-        if (!keep) return
+        if (!keep || !onDisk()) return
         try {
             write()
         } catch (e: CancellationException) {
@@ -73,5 +77,13 @@ class ComposerDraft(
             // Throwable: encoding many big files can run out of memory, which must not crash the app
             failed("Draft not kept: the phone could not store it (too big, or storage is full). Send it before you close the app.")
         }
+    }
+
+    /** Only a chat known not to be incognito is written; not known yet, it stays in memory until it is. */
+    private fun onDisk(): Boolean {
+        val secret = incognito() ?: return false
+        // clear also refuses the chat's later saves (its line comments too) and removes an older copy
+        if (secret) drafts.clear(sessionId)
+        return !secret
     }
 }
