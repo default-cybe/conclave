@@ -1,55 +1,24 @@
 /**
  * Settings > Themes talks to the hub's theme routes (r8 DESIGN.md §4.4) and
- * to the engine's runtime (§4.5) through this one file, so a name that
- * differs at merge is fixed here only. Types follow the spec's route table.
+ * to the engine's runtime (§4.5) through this one file. Types are core's
+ * (packages/core/src/themes/types.ts), the hub's own wire shapes.
  */
 import { useCallback, useEffect, useState } from 'react';
-import type { NextPrefs } from '@conclave/core/client/people';
+import type { NextPalette, NextPrefs } from '@conclave/core/client/people';
+import type { ResolvedPack, ThemeDetail, ThemeIssue, ThemeListItem } from '@conclave/core/themes/types';
 import { api, loadConnection, MOCK } from '@/lib/api';
 import { registerNextEvent, setNext } from '@/lib/next';
 import { morph } from '@/lib/next/switch';
+import { useThemeStore } from '@/lib/next/theme/store';
 import { useUi } from '@/store/ui';
 import { toast } from '@/store/store';
 import type { PackBody, PackPatch } from './packfiles';
 
-export interface Problem {
-  path: string;
-  message: string;
-  severity: 'error' | 'warning';
-}
-
-export interface PackSummary {
-  id: string;
-  name: string;
-  builtin: boolean;
-  extends?: string;
-  rev: string;
-  updatedAt?: number | string;
-  size?: number;
-  files?: number;
-  valid: boolean;
-  error?: string;
-}
-
-type Palette = Partial<Record<'page' | 'rail' | 'lift' | 'ink' | 'dim' | 'base' | 'rule', string>>;
-/** The bits of a resolved pack this group reads; the engine's type has more. */
-export interface Resolved {
-  id?: string;
-  name?: string;
-  colors?: { light?: Palette; dark?: Palette };
-  fonts?: { roles?: { ui?: { family?: string; fallback?: string } } };
-  [k: string]: unknown;
-}
-
-export interface PackDetail {
-  theme: Record<string, unknown>;
-  resolved: Resolved | null;
-  files: Array<{ path: string; size: number; type?: string; sha256: string }>;
-  rev: string;
-  warnings?: Problem[];
-  errors?: Problem[];
-}
-
+export type Problem = ThemeIssue;
+export type PackSummary = ThemeListItem;
+export type Resolved = ResolvedPack;
+export type PackDetail = ThemeDetail;
+/** POST /api/next/themes/validate */
 export interface Checked {
   errors: Problem[];
   warnings: Problem[];
@@ -72,7 +41,7 @@ export const validatePack = (body: Partial<PackBody> & { base?: string }) => api
  * A call whose body or answer is not JSON (zip in, zip or a file out). The
  * client's own request() runs first so a pinned hub is proven before the
  * token goes out (core client guard()); its answer is cached for a while.
- * shortcut: no public raw call on ConclaveClient yet; move these into core/client/themes.ts when the engine adds them.
+ * shortcut: ConclaveClient has no zip call yet; move import/export there when one is added.
  */
 async function raw(method: string, path: string, body?: BodyInit, type?: string): Promise<Response> {
   await api().request('GET', BASE);
@@ -97,42 +66,16 @@ async function raw(method: string, path: string, body?: BodyInit, type?: string)
 
 export const importZip = async (zip: Blob): Promise<PackDetail & { id?: string }> => (await raw('POST', `${BASE}/import`, zip, 'application/zip')).json();
 export const exportZip = async (id: string): Promise<Blob> => (await raw('GET', `${at(id)}/export`)).blob();
-export const packFile = async (id: string, path: string, rev: string): Promise<Blob> => (await raw('GET', `${at(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}?rev=${rev}`)).blob();
+export const packFile = (id: string, path: string, rev: string): Promise<Blob> => api().themeFile(id, path, rev);
 
 // ---- the engine's runtime (lib/next/theme) --------------------------------
 
-interface Engine {
-  previewPack?: (p: Resolved | null) => void;
-  /** the contract's zustand store (lib/next/theme/store.ts): { list, active, draft, error, … } */
-  useThemeStore?: (<T>(sel: (s: { error?: { message: string } | null }) => T) => T) & { setState: (s: { draft: unknown }) => void };
-}
-// glob: the engine lands in parallel (§6); with it missing the glob is empty and the fallback below runs
-const found = import.meta.glob<Engine>(['/src/lib/next/theme/runtime.ts', '/src/lib/next/theme/store.ts'], { eager: true });
-const engine: Engine = Object.assign({}, ...Object.values(found));
+/** Show a draft over the running app without saving (colours, fonts, motion, slots); null reverts. */
+export { previewPack } from '@/lib/next/theme/runtime';
 
-let previewStyle: HTMLStyleElement | null = null;
-/**
- * Show a draft over the running app without saving; null reverts.
- * shortcut: without the engine only colours preview (as --p-* vars); fonts, motion and slots need its previewPack.
- */
-export function previewPack(p: Resolved | null): void {
-  if (engine.previewPack) return engine.previewPack(p);
-  // the contract's store has draft; its runtime applies it once that lands
-  engine.useThemeStore?.setState({ draft: p });
-  if (!p?.colors) {
-    previewStyle?.remove();
-    previewStyle = null;
-    return;
-  }
-  const vars = (c?: Palette) => Object.entries(c ?? {}).map(([k, v]) => `--p-${k}:${v};`).join('');
-  previewStyle ??= document.head.appendChild(Object.assign(document.createElement('style'), { id: 'nx-pack-preview' }));
-  previewStyle.textContent = `:root[data-look='next'][data-theme='light']{${vars(p.colors.light)}}:root[data-look='next'][data-theme='dark']{${vars(p.colors.dark)}}`;
-}
-
-const noError = () => undefined;
-/** The engine's load error of the active pack, for the fallback line (§4.5). The store is there or not for the whole run. */
+/** The engine's load error of the active pack, for the fallback line (§4.5). */
 export function usePackError(): string | undefined {
-  return (engine.useThemeStore ?? noError)((s) => s.error?.message);
+  return useThemeStore((s) => s.error?.message);
 }
 
 // ---- the choice -----------------------------------------------------------
@@ -141,11 +84,11 @@ export function usePackError(): string | undefined {
 export const BUILTINS: Record<string, string> = { magenta: 'Purple Magenta', black: 'Classic Black', dusk: 'Dusk', orbit: 'Orbit', bindery: 'Paper', cyanotype: 'Sea', persimmon: 'Ember', lichen: 'Lichen', adaptive: 'Adaptive' };
 export const BUILTIN_IDS: readonly string[] = Object.keys(BUILTINS);
 /** A hub without the theme routes still has the palettes: the list they would answer, minus Adaptive (that one is the toggle there). */
-export const OFFLINE_LIST: PackSummary[] = BUILTIN_IDS.filter((id) => id !== 'adaptive').map((id) => ({ id, name: BUILTINS[id]!, builtin: true, rev: 'css', valid: true }));
+export const OFFLINE_LIST: PackSummary[] = BUILTIN_IDS.filter((id) => id !== 'adaptive').map((id) => ({ id, name: BUILTINS[id]!, builtin: true, rev: 'css', size: 0, files: 1, valid: true }));
 
 /** The pack in use: next.pack, else next.theme (§4.1 Prefs). */
 export function useActivePack(): string {
-  return useUi((s) => (s.next as NextPrefs & { pack?: string }).pack ?? s.next.theme);
+  return useUi((s) => s.next.pack ?? s.next.theme);
 }
 
 /**
@@ -159,8 +102,9 @@ export function choosePack(id: string, list: PackSummary[]): Promise<void> {
     cur = list.find((p) => p.id === theme);
   }
   if (!BUILTIN_IDS.includes(theme) || theme === 'adaptive') theme = theme === 'adaptive' ? 'dusk' : 'magenta';
-  // pack is the engine's new pref (§4.1), cast until people.ts has it; a hub without the routes refuses it
-  const p = (list === OFFLINE_LIST ? { theme } : { theme, pack: id }) as Partial<NextPrefs>;
+  // a hub without the routes refuses pack
+  const palette = theme as NextPalette; // checked against BUILTIN_IDS above
+  const p: Partial<NextPrefs> = list === OFFLINE_LIST ? { theme: palette } : { theme: palette, pack: id };
   void morph('palette', () => useUi.setState((s) => ({ next: { ...s.next, ...p } })));
   return setNext(p).catch(() => void toast({ title: 'Could not save the theme on the hub. Try again.', level: 'error' }));
 }

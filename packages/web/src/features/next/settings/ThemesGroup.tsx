@@ -20,7 +20,7 @@ const fail = (title: string) => (e: unknown) => toast({ title, body: e instanceo
 /** Copy a pack under a new id: a built-in as a small override, a custom one with its files. */
 async function duplicate(p: PackSummary, list: PackSummary[]): Promise<string> {
   const d = p.builtin ? undefined : await detailOf(p);
-  const theme = duplicateTheme({ ...p, theme: d?.theme }, list.map((x) => x.id));
+  const theme = duplicateTheme({ ...p, theme: d?.theme as Record<string, unknown> | undefined }, list.map((x) => x.id));
   const files: Record<string, string> = {};
   for (const f of d?.files ?? []) if (f.path !== 'theme.json') files[f.path] = toBase64(new Uint8Array(await (await packFile(p.id, f.path, d!.rev)).arrayBuffer()));
   await putPack(theme.id as string, { theme, files });

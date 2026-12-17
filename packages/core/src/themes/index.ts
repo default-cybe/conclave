@@ -15,7 +15,7 @@ export const ICON_IDS = [
   'arrow-up', 'arrow-up-right', 'book-open', 'bot', 'briefcase', 'calendar-clock', 'calendar-days', 'chart-no-axes-column', 'check', 'chevron-down', 'chevron-right', 'clock', 'code',
   'corner-down-right', 'ellipsis', 'external-link', 'file-code-2', 'file-text', 'flask-conical', 'folder', 'folder-input', 'folder-minus', 'folder-plus', 'history', 'house', 'inbox',
   'laptop', 'message-circle-question', 'mic', 'monitor', 'moon', 'more-horizontal', 'palette', 'panel-right', 'pen-tool', 'plus', 'rotate-cw', 'sailboat', 'search', 'send', 'settings-2',
-  'shield', 'shield-alert', 'shield-check', 'shield-half', 'sliders-horizontal', 'square-pen', 'star', 'sticky-note', 'sun', 'wrench', 'x',
+  'shield', 'shield-alert', 'shield-check', 'shield-half', 'sliders-horizontal', 'square-pen', 'star', 'sticky-note', 'sun', 'workflow', 'wrench', 'x',
 ];
 
 /** GET /api/next/themes/reference: what a pack author can name. THEMES.md's tables come from this. */
