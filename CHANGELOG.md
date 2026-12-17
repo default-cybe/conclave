@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Changed
+
+- WebFetch asked the same question about the same page again within 15 minutes, or at the same time, now reuses the first answer instead of paying the small model again. Answers are never shared between accounts, and failed answers are not kept.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed
