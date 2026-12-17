@@ -1,0 +1,180 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "magenta",
+  "name": "Purple Magenta",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "description": "The default. Purple ink, magenta accent. Every pack starts from this one.",
+  "fonts": {
+    "roles": {
+      "ui": {
+        "family": "Source Sans 3",
+        "fallback": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
+      },
+      "reading": {
+        "family": "Source Sans 3",
+        "fallback": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
+      },
+      "heading": {
+        "family": "Source Sans 3",
+        "fallback": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
+      },
+      "numbers": {
+        "family": "Source Sans 3",
+        "fallback": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+        "features": "\"tnum\", \"lnum\""
+      },
+      "code": {
+        "family": "JetBrains Mono",
+        "fallback": "ui-monospace, 'SFMono-Regular', Menlo, monospace"
+      }
+    }
+  },
+  "type": {
+    "meta": {
+      "size": 12.5,
+      "line": 17,
+      "weight": 400,
+      "strong": 600,
+      "phoneSize": 13,
+      "phoneLine": 18
+    },
+    "ui": {
+      "size": 14,
+      "line": 20,
+      "weight": 400,
+      "strong": 600,
+      "phoneSize": 15,
+      "phoneLine": 22
+    },
+    "body": {
+      "weight": 400,
+      "strong": 600
+    },
+    "reading": {
+      "size": 16,
+      "line": 26,
+      "weight": 400,
+      "strong": 600
+    },
+    "title": {
+      "size": 15,
+      "line": 22,
+      "weight": 600,
+      "phoneSize": 16,
+      "phoneLine": 22
+    },
+    "page": {
+      "size": 17,
+      "line": 24,
+      "weight": 600
+    },
+    "greeting": {
+      "size": 20,
+      "line": 26,
+      "weight": 600,
+      "phoneSize": 18,
+      "phoneLine": 24
+    },
+    "figure": {
+      "size": 20,
+      "line": 26,
+      "weight": 600
+    }
+  },
+  "shape": {
+    "radius": {
+      "control": 8,
+      "row": 6,
+      "chip": 8,
+      "card": 12,
+      "composer": 14,
+      "send": 10,
+      "menu": 10,
+      "sheet": 16,
+      "bubble": 14
+    },
+    "border": {
+      "width": 1,
+      "composer": 1,
+      "sheetRing": false
+    },
+    "shadow": {
+      "menu": "0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.1)",
+      "composer": "0 1px 2px rgb(0 0 0 / 0.04)",
+      "composerHome": "none",
+      "card": "none",
+      "dialog": "0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.1)"
+    }
+  },
+  "space": {
+    "density": "compact",
+    "row": 32,
+    "rowTouch": 44,
+    "rail": 248,
+    "column": 720,
+    "gutter": 16
+  },
+  "icons": {
+    "stroke": 1.75
+  },
+  "motion": {
+    "easing": {
+      "out": "cubic-bezier(0.2, 0.7, 0.2, 1)",
+      "standard": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "emphasis": "cubic-bezier(0.2, 0, 0, 1)"
+    },
+    "use": {
+      "theme.switch": {
+        "keyframes": "crossfade",
+        "duration": 500,
+        "easing": "standard"
+      },
+      "nextgen.switch": {
+        "duration": 360,
+        "easing": "emphasis"
+      }
+    },
+    "reduce": "respect"
+  },
+  "behavior": {
+    "adaptiveAccent": false,
+    "polarity": "both"
+  },
+  "art": {
+    "nightTint": "#F08BE0"
+  },
+  "colors": {
+    "light": {
+      "page": "#FDF9FD",
+      "rail": "#F3E6F3",
+      "lift": "#FFFFFF",
+      "sel": "#F6E3F4",
+      "rule": "#E2CFE0",
+      "ink": "#2A1730",
+      "dim": "#6A5070",
+      "base": "#9A1F8C",
+      "chat": "#9A1F8C",
+      "assistant": "#6B3FB8",
+      "code": "#5B3FC4",
+      "security": "#A3324A",
+      "canvas": "#C02A7A"
+    },
+    "dark": {
+      "page": "#1A1220",
+      "rail": "#120C17",
+      "lift": "#24192C",
+      "sel": "#33203D",
+      "rule": "#3E2C48",
+      "ink": "#F7EEF8",
+      "dim": "#CDB6D3",
+      "base": "#F08BE0",
+      "chat": "#F08BE0",
+      "assistant": "#C3A6FF",
+      "code": "#B4A8FF",
+      "security": "#FFB3A8",
+      "canvas": "#FF9ACB"
+    }
+  }
+}

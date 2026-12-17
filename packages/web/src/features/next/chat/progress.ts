@@ -62,6 +62,76 @@ export interface Sample {
   done: number;
 }
 
+/** One transfer in a command's output: its newest progress, and the file it names when it names one. */
+export interface Transfer extends Progress {
+  name?: string;
+}
+
+const FILE = /(?:^|[\s'"‘“(])([\w@+-][\w.@+-]*\.[A-Za-z][\w]{0,7})(?=$|[\s'"’”):,])/;
+const LAYER = /^\s*([0-9a-f]{12}):/;
+const NAMED = [
+  /Saving to:\s*['"‘“]?([^'"’”\s]+)/, // wget
+  /\b(?:Downloading|Collecting|Fetching|Receiving|Copying|Uploading|Extracting)\s+(?:file\s+)?['"‘“]?([^\s'"’”(]+)/,
+];
+
+const base = (p: string) => p.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || undefined;
+
+/** A file a line names: a docker layer id, or the first thing that looks like file.ext. */
+function nameIn(line: string): string | undefined {
+  return LAYER.exec(line)?.[1] ?? FILE.exec(line)?.[1];
+}
+
+/** The file a transfer is about, from its output ("Saving to: 'x'", "Downloading x"), else from the command (curl -o, the URL's last part). */
+export function transferName(command: string | undefined, output: string): string | undefined {
+  const lines = output.split(/\r\n|\r|\n/);
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 60); i--) {
+    for (const re of NAMED) {
+      const m = re.exec(lines[i]);
+      if (m && /[\w]/.test(m[1])) return base(m[1]);
+    }
+  }
+  const c = command ?? '';
+  const out = /\s(?:-o|--output|-O)\s+['"]?([^\s'"|;&]+)/.exec(c);
+  if (out && !/^https?:/.test(out[1])) return base(out[1]);
+  const url = /https?:\/\/[^\s'"|;&]+/.exec(c);
+  const last = url ? base(url[0]) : undefined;
+  return last && /\.\w{1,8}$/.test(last) ? last : undefined;
+}
+
+/**
+ * Every transfer in the output's last 40 lines, newest progress each, in the
+ * order they first showed. Lines are told apart by the file they name (a
+ * docker layer, "a.whl"); lines that name none are one transfer.
+ */
+export function parseTransfers(output: string): Transfer[] {
+  const lines = output.split(/\r\n|\r|\n/).filter((l) => l.trim());
+  // a Map keeps first-insert order and set() on a known key keeps its place, so rows stay still
+  const by = new Map<string, Transfer>();
+  for (const line of lines.slice(-40)) {
+    const p = lineProgress(line);
+    if (!p) continue;
+    const name = nameIn(line);
+    by.set(name ?? '', { ...p, ...(name ? { name } : {}) });
+  }
+  return [...by.values()];
+}
+
+/** The rows a stack shows: unfinished first, at most `max`, and how many more. */
+export function shownTransfers(list: readonly Transfer[], max = 3): { shown: Transfer[]; more: number } {
+  const order = [...list].sort((a, b) => Number(a.done >= a.total) - Number(b.done >= b.total));
+  return { shown: order.slice(0, max), more: Math.max(0, order.length - max) };
+}
+
+/** "Downloaded", "Copied"... once a transfer ends well. */
+export function pastVerb(verb: string): string {
+  return ({ Downloading: 'Downloaded', Copying: 'Copied', Installing: 'Installed', Uploading: 'Uploaded', Unpacking: 'Unpacked' } as Record<string, string>)[verb] ?? 'Done';
+}
+
+/** "download", "copy"...: what Stop cancels, for its label. */
+export function verbNoun(verb: string): string {
+  return ({ Downloading: 'download', Copying: 'copy', Installing: 'install', Uploading: 'upload', Unpacking: 'unpack' } as Record<string, string>)[verb] ?? 'command';
+}
+
 /** Seconds left from what was seen: only after 3 s of positive throughput, else undefined. */
 export function etaSeconds(samples: readonly Sample[], total: number): number | undefined {
   const first = samples.find((s) => s.done > 0);

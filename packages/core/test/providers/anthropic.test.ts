@@ -66,6 +66,26 @@ const server = mockServer((req, body, n) => {
     const usage = { input_tokens: 4, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 } };
     return sseResponse([ev('message_start', { message: { id: 'msg_c', model: 'claude-sonnet-5-5', usage } }), ...textStream.slice(3)]);
   }
+  if (scenario === 'toolstart') {
+    // a tool_use block opened, then a clean EOF: no content_block_stop, message_delta or message_stop
+    return sseResponse([toolStream[0], ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_x', name: 'Read', input: {} } })]);
+  }
+  if (scenario === 'unclosed') {
+    // the reply ended (message_stop) but the call's block never closed
+    return sseResponse([toolStream[0], ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_u', name: 'Read', input: {} } }), ev('message_stop', {})]);
+  }
+  if (scenario === 'textcut') {
+    return sseResponse(textStream.slice(0, 5));
+  }
+  if (scenario === 'noargs') {
+    return sseResponse([
+      toolStream[0],
+      ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_y', name: 'Read', input: {} } }),
+      ev('content_block_stop', { index: 0 }),
+      ev('message_delta', { delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } }),
+      ev('message_stop', {}),
+    ]);
+  }
   if (scenario === 'midstream') {
     return sseResponse([textStream[0], ev('error', { error: { type: 'overloaded_error', message: 'Overloaded' } })]);
   }
@@ -162,6 +182,31 @@ describe('AnthropicProvider streaming', () => {
     expect(err.retryAfterMs).toBe(12_000);
   });
 
+  test('a tool call cut by a clean EOF before message_stop is a network error, never a tool_use', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const err = await expectReject(collect(provider().stream(base({ tools, userId: 'toolstart' }))));
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(err.kind).toBe('network');
+  });
+
+  test('a call whose block never closed is a network error, even after message_stop', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const err = await expectReject(collect(provider().stream(base({ tools, userId: 'unclosed' }))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before message_stop is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(base({ userId: 'textcut' }))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty input still runs', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const done = doneOf(await collect(provider().stream(base({ tools, userId: 'noargs' }))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'toolu_y', name: 'Read', input: {} }]);
+  });
+
   test('mid-stream error event', async () => {
     const err = await expectReject(collect(provider().stream(base({ userId: 'midstream' }))));
     expect(err.kind).toBe('overloaded');
@@ -227,6 +272,27 @@ describe('signed thinking replay evidence', () => {
       expect(raw).not.toContain('PrivateTool');
       expect(cleanFields(fields)).toEqual(fields);
       expect(fields.requestHash).toMatch(/^[a-f0-9]{16}(:[a-f0-9]{16}){3}$/);
+    });
+  });
+
+  test('the request body is serialized once, and the replay hash is of the bytes sent', async () => {
+    await capture(async (p, logs, reject) => {
+      const req = request();
+      reject();
+      const stringify = JSON.stringify;
+      const bodies: string[] = [];
+      JSON.stringify = ((value: any, ...rest: any[]) => {
+        const out = (stringify as any)(value, ...rest);
+        if (value && typeof value === 'object' && value.stream === true && Array.isArray(value.messages)) bodies.push(out);
+        return out;
+      }) as typeof JSON.stringify;
+      try {
+        await expectReject(collect(p.stream(req)));
+      } finally {
+        JSON.stringify = stringify;
+      }
+      expect(bodies).toHaveLength(1);
+      expect(logs[0].fields.requestHash).toBe(createHash('sha256').update(bodies[0]).digest('hex').match(/.{16}/g)!.join(':'));
     });
   });
 

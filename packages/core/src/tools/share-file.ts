@@ -6,7 +6,7 @@
  * (UNTRUSTED_DENY): a web page must not put files in front of the owner.
  */
 import { isAbsolute, resolve } from 'node:path';
-import { usesOutputs } from '../files/share';
+import { isWindowsPath, usesOutputs } from '../files/share';
 import type { Tool } from './types';
 import { fail } from './util';
 
@@ -39,13 +39,14 @@ Only files in the session folder, the outputs folder, or the folder of a job you
   },
   readOnly: true,
   timeoutMs: 30_000,
-  summarize: (i) => `Share ${String(i.path ?? '').split('/').pop()}`,
+  summarize: (i) => `Share ${String(i.path ?? '').split(/[\\/]/).pop()}`,
   async run(input, ctx) {
     if (!ctx.host.shareCheck) return fail('Sharing files is not available here.');
     const raw = String(input.path ?? '').trim();
     if (!raw) return fail('Give the path of the file to share.');
     const base = usesOutputs(ctx.session) && ctx.host.outputsDir ? ctx.host.outputsDir() : undefined;
-    const abs = base && !isAbsolute(raw) && !raw.startsWith('~') ? resolve(base, raw) : ctx.machine.resolve(raw, ctx.cwd);
+    // a Windows path names a file on a delegated Windows device: never resolve it against the hub (files/share.ts checkWindows)
+    const abs = isWindowsPath(raw) ? raw : base && !isAbsolute(raw) && !raw.startsWith('~') ? resolve(base, raw) : ctx.machine.resolve(raw, ctx.cwd);
     const check = await ctx.host.shareCheck(abs);
     if (!check.ok) return fail(check.message, { code: `SHARE_${check.code.toUpperCase()}` });
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : undefined;

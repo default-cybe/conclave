@@ -2296,6 +2296,9 @@ export class ConclaveClient {
   watchImage = (routineId: string, itemId: string): Promise<Blob> => this.blob(`/api/watches/${encodeURIComponent(routineId)}/items/${encodeURIComponent(itemId)}/image`);
   /** The photo on a chat's item card (an item that chat reported). */
   chatItemImage = (sessionId: string, itemId: string): Promise<Blob> => this.blob(`/api/watches/sessions/${encodeURIComponent(sessionId)}/items/${encodeURIComponent(itemId)}/image`);
+  /** One file of a Next theme pack (GET /api/next/themes/:id/files/*); rev makes it cacheable. */
+  themeFile = (id: string, path: string, rev?: string): Promise<Blob> =>
+    this.blob(`/api/next/themes/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}${rev ? `?rev=${encodeURIComponent(rev)}` : ''}`);
   browserStatus = () => this.request<BrowserStatusDto>('GET', '/api/browser');
   /** Open a remote view of a profile's page to sign in to a site. */
   openSignIn = (profile: string, url: string) => this.request<SignInViewDto>('POST', '/api/browser/signin', { profile, url });

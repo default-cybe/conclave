@@ -12,21 +12,40 @@ import { useUi } from '@/store/ui';
 import { useCurrentMode } from '@/features/home/ModeSwitch';
 import { hydrateNext, useNext, useNextAllowed } from './prefs';
 import { NextAnnouncer } from './switch';
+import { registerNextEvent } from './events';
+import { applyPack, forgetPack, loadList, selectPack } from './theme/runtime';
+import { shownPack, useThemeStore } from './theme/store';
 
 export function NextRoot() {
   const me = useHub((s) => s.me);
   useEffect(() => hydrateNext(me), [me]);
   const allowed = useNextAllowed();
   const next = useNext();
-  const { theme, adaptive } = useUi((s) => s.next);
+  const { theme, adaptive, pack } = useUi((s) => s.next);
   const mode = useCurrentMode();
+  const packAdaptive = useThemeStore((s) => shownPack(s)?.behavior?.adaptiveAccent === true);
+  // the theme pack (theme/runtime.ts): loaded while Next is on, every trace removed when it is off
+  useEffect(() => {
+    if (!next) return applyPack(null);
+    void selectPack(pack, theme);
+    void loadList();
+    return registerNextEvent('themes.updated', (e) => {
+      void loadList();
+      const ids = (e.ids as string[] | undefined) ?? [];
+      const chain = useThemeStore.getState().active?.chain ?? [pack || theme];
+      if (ids.some((id) => chain.includes(id) || id === (pack || theme))) {
+        ids.forEach(forgetPack);
+        void selectPack(pack, theme);
+      }
+    });
+  }, [next, pack, theme]);
   useLayoutEffect(() => {
     const d = document.documentElement.dataset;
     if (next) {
       d.look = 'next';
       d.nextTheme = theme;
       d.mode = mode;
-      if (adaptive) d.nextAdaptive = '';
+      if (adaptive || packAdaptive) d.nextAdaptive = '';
       else delete d.nextAdaptive;
     } else {
       delete d.look;
@@ -34,6 +53,6 @@ export function NextRoot() {
       delete d.nextAdaptive;
       delete d.mode;
     }
-  }, [next, theme, adaptive, mode]);
+  }, [next, theme, adaptive, packAdaptive, mode]);
   return allowed ? <NextAnnouncer /> : null;
 }

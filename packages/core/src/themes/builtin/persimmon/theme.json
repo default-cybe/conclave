@@ -1,0 +1,44 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "persimmon",
+  "name": "Ember",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": "#FFA486"
+  },
+  "colors": {
+    "light": {
+      "page": "#FFF9F3",
+      "rail": "#F5E6DC",
+      "lift": "#FFFDFC",
+      "sel": "#F5DCD1",
+      "rule": "#E5CFC1",
+      "ink": "#37211F",
+      "dim": "#694F47",
+      "base": "#963820",
+      "chat": "#963820",
+      "assistant": "#665016",
+      "code": "#285770",
+      "security": "#802F47",
+      "canvas": "#713B74"
+    },
+    "dark": {
+      "page": "#281C1D",
+      "rail": "#1B1316",
+      "lift": "#352526",
+      "sel": "#482C2A",
+      "rule": "#59403D",
+      "ink": "#FFF0E5",
+      "dim": "#EBCDC3",
+      "base": "#FFA486",
+      "chat": "#FFA486",
+      "assistant": "#F3D77A",
+      "code": "#94D6F7",
+      "security": "#FFB1C3",
+      "canvas": "#EBC0FC"
+    }
+  }
+}

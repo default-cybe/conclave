@@ -1,0 +1,44 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "black",
+  "name": "Classic Black",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": null
+  },
+  "colors": {
+    "light": {
+      "page": "oklch(0.982 0.002 286)",
+      "rail": "oklch(0.958 0.003 286)",
+      "lift": "oklch(1 0 0)",
+      "sel": "oklch(0.912 0.005 286)",
+      "rule": "oklch(0.905 0.005 286)",
+      "ink": "oklch(0.205 0.01 286)",
+      "dim": "oklch(0.405 0.012 286)",
+      "base": "oklch(0.52 0.17 300)",
+      "chat": "oklch(0.52 0.17 300)",
+      "assistant": "#126354",
+      "code": "#344E9F",
+      "security": "#913C22",
+      "canvas": "#713B89"
+    },
+    "dark": {
+      "page": "oklch(0.163 0.005 286)",
+      "rail": "oklch(0.142 0.005 286)",
+      "lift": "oklch(0.198 0.006 286)",
+      "sel": "oklch(0.235 0.007 286)",
+      "rule": "oklch(0.262 0.007 286)",
+      "ink": "oklch(0.945 0.004 286)",
+      "dim": "oklch(0.72 0.01 286)",
+      "base": "oklch(0.775 0.125 303)",
+      "chat": "oklch(0.775 0.125 303)",
+      "assistant": "#77DEBC",
+      "code": "#B5BAFF",
+      "security": "#FFC47D",
+      "canvas": "#F4ACE2"
+    }
+  }
+}

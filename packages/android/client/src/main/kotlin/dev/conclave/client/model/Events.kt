@@ -217,6 +217,11 @@ sealed class EngineEvent {
     @SerialName("chatfolders.updated")
     data class ChatFoldersUpdated(val accountId: String = "", val folders: List<ChatFolder> = emptyList()) : EngineEvent()
 
+    /** The owner's theme packs changed (Next look, r8 DESIGN 4.4): refetch the active one when its id is in [ids]. */
+    @Serializable
+    @SerialName("themes.updated")
+    data class ThemesUpdated(val accountId: String = "", val ids: List<String> = emptyList(), val rev: String? = null) : EngineEvent()
+
     /** A session moved to another device or folder. */
     @Serializable
     @SerialName("session.moved")
