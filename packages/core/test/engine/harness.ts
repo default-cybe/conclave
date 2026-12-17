@@ -23,7 +23,7 @@ export type Step = Block[] | StepSpec;
 export interface StepSpec {
   blocks: Block[];
   stop?: string;
-  usage?: { input?: number; output?: number };
+  usage?: { input?: number; output?: number; cacheWrite?: number };
   delayMs?: number;
   /** Hold the reply until this settles (a test releases it by hand, no timing). */
   gate?: Promise<unknown>;
@@ -40,7 +40,7 @@ function stepOf(step: Step): StepSpec {
 
 function sse(step: Step, turn: number): string {
   const { blocks, stop: stopOverride, usage } = stepOf(step);
-  const events: unknown[] = [{ type: 'message_start', message: { id: `msg_${turn}`, model: 'claude-sonnet-5-5', usage: { input_tokens: usage?.input ?? 10, output_tokens: 0 } } }];
+  const events: unknown[] = [{ type: 'message_start', message: { id: `msg_${turn}`, model: 'claude-sonnet-5-5', usage: { input_tokens: usage?.input ?? 10, output_tokens: 0, ...(usage?.cacheWrite ? { cache_creation_input_tokens: usage.cacheWrite } : {}) } } }];
   blocks.forEach((b, index) => {
     if ('text' in b) {
       events.push({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } });

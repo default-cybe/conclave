@@ -9,8 +9,18 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
+- When the model cannot read one picture in a chat, Conclave no longer deletes a different, good picture: it removes only the one the model named, or answers that turn without pictures and keeps them all. For models without vision, a picture whose description failed or did not fit in one request is described again on a later message instead of staying unreadable for good.
+- The attachment list now shows a picture the model could not read as not sent, and the step-limit report of such a turn no longer fails on it. Copies of a broken picture leave together. For models without vision, a blank description is retried, older chats with a failed description recover, and a picture already described before a compaction is not described again.
+- The iPhone and iPad app now shows replies and approvals that came while it was in the background. On iPad, one window going to the background no longer stops live updates in the others. A failed Allow or Deny on a banner opens the chat instead of looking done, and a failed refresh no longer empties the Inbox. The app also downloads less while several chats run: it only streams the chats on screen. A chat with an edit on its way or an unread /btw answer is no longer dropped from memory, and a streaming reply keeps its text when you come back to it.
+
+## [0.4.148] - 2026-12-17
+
 ### Changed
 
+- Android: the top bar shows the chat title again; switch between Chat, Assistant and Code in the side panel.
 - WebFetch asked the same question about the same page again within 15 minutes, or at the same time, now reuses the first answer instead of paying the small model again. Answers are never shared between accounts, and failed answers are not kept.
 
 ### Fixed
@@ -26,7 +36,6 @@ like `## [0.4.16] - 2026-10-24`.
 - A reply whose connection drops in the middle of a tool call or its text no longer runs that tool with empty input or counts as a finished answer; the reply is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
-- The iPhone and iPad app now shows replies and approvals that came while it was in the background. On iPad, one window going to the background no longer stops live updates in the others. A failed Allow or Deny on a banner opens the chat instead of looking done, and a failed refresh no longer empties the Inbox. The app also downloads less while several chats run: it only streams the chats on screen. A chat with an edit on its way or an unread /btw answer is no longer dropped from memory, and a streaming reply keeps its text when you come back to it.
 - On iPhone and iPad, Canvas now asks for a workflow's inputs before it runs and can queue a program that is already running, the Canvas list loads faster with many folders, and Import past chats shows memories waiting for review with Accept and Reject, one at a time or all at once.
 - iPad and iPhone: the model picker shows the plans and variants behind the chosen model and switches to the exact one you tap. The model list updates after a refresh or an account change. A switch whose price check fails asks first (Stay, Full history, Retry) instead of quietly sending the whole chat. Usage reads only the range's numbers when you change the range, ranks models by plan value with each one's cache share, and Search finds Accounts and Usage fallback. Extensions has a Tools tab to test a tool call against the permission rules, and Hub settings has adaptive limits and busy-model overflow.
 - iPad and iPhone: a message you send is no longer marked as sent by activity in another chat, and the chat no longer stays busy when the hub's copy is late. A send that fails while you are typing the next one now stays as its own row with Retry, Edit and Discard instead of mixing into your new draft. Edit and Retry stop and say so when a file cannot be read back, instead of dropping it. A send the hub never shows stays as a row instead of vanishing, Retry on a failed row keeps its Just talk or Steer mode, Edit and Retry read back the whole of a very long message, and "Edit text only" is no longer offered for a message with no words. Keyboard Send stops dictation, dictation stops instead of writing over words an Edit put in the box, and a file over 45 MB is refused before it is loaded.
