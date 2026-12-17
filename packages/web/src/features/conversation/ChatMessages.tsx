@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, startTransition, type CSSProperties, type ReactNode } from 'react';
 import type { Message, Session } from '@conclave/core/types';
-import { loadMessages, toolResultsFor, useHub, useQueue, type HubState } from '@/store/store';
+import { loadMessages, toolResultsFor, useHub, useQueue } from '@/store/store';
 import { pendingIdsOf } from '@/store/queue';
 import { useIsMobile, useReducedMotion } from '@/lib/hooks';
 import { cn } from '@/lib/text';
@@ -27,7 +27,7 @@ import { PendingMessage, QueuedBubble, UserMessage } from './UserMessage';
 import { asideTargets, patchPending, rememberAside, setAsking, setPending, setScrolled, useChatUi, type Pending } from './state';
 import { KeepPlace, keepHeights, useAnchoring, whenIdle } from '@/features/chat/MessageList';
 import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, type Direction, type Span } from '@/features/chat/window';
-import { buildUnits, livePhase, replyEnded, rowIndexOf, sameRuns, type Unit } from './units';
+import { buildUnits, livePhase, replyEnded, replyRuns, rowIndexOf, type Unit } from './units';
 
 const EMPTY: Message[] = [];
 /** When this tab first saw each turn start: counters use the client clock, never the hub's. */
@@ -482,13 +482,6 @@ function Asks({ sessionId }: { sessionId: string }) {
       {(it) => (it.kind === 'question' ? <QuestionCard question={it.q} inSession here={sessionId} className="py-0" /> : <ApprovalCard approval={it.a} inSession here={sessionId} />)}
     </GapList>
   );
-}
-
-/** The runs the replies read: a tool's output chunk keeps the previous object, so no reply draws again for it. */
-let shownRuns: HubState['tools'] = {};
-function replyRuns(s: HubState): HubState['tools'] {
-  if (!sameRuns(shownRuns, s.tools)) shownRuns = s.tools;
-  return shownRuns;
 }
 
 /** The previous object while its keys hold the same values (a streamed chunk rebuilds the store's records). */

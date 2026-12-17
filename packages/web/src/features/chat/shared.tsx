@@ -57,13 +57,23 @@ export function useSharedChat(session: Session | undefined) {
 
 /**
  * Each chat's people, one copy for every view of it (header, composer, sheet), so they never disagree.
- * `n` numbers the asks: only the newest answer lands.
+ * `n` numbers the asks: only the newest answer lands. Kept per client: another sign-in (/connect) never sees
+ * this one's rows or shares its fetch.
  */
-const people = new Map<string, { rows?: ChatParticipantDto[]; asking?: Promise<void>; n: number }>();
+type People = Map<string, { rows?: ChatParticipantDto[]; asking?: Promise<void>; n: number }>;
+const peopleByClient = new WeakMap<object, People>();
 const peopleWatchers = new Set<() => void>();
+
+function peopleNow(): People {
+  const c = api();
+  let m = peopleByClient.get(c);
+  if (!m) peopleByClient.set(c, (m = new Map()));
+  return m;
+}
 
 /** Fetch a chat's people; views that ask while a fetch runs share it, `fresh` starts a new one (the people changed). */
 function askPeople(sessionId: string, fresh: boolean): Promise<void> {
+  const people = peopleNow();
   let p = people.get(sessionId);
   if (!p) people.set(sessionId, (p = { n: 0 }));
   if (p.asking && !fresh) return p.asking;
@@ -82,14 +92,14 @@ function askPeople(sessionId: string, fresh: boolean): Promise<void> {
 
 /** Fetch this chat's people again for every view (an invite from the chat menu shows the header pill at once). */
 export function peopleChanged(sessionId: string) {
-  if (people.has(sessionId)) void askPeople(sessionId, true);
+  if (peopleNow().has(sessionId)) void askPeople(sessionId, true);
 }
 
 const watchPeople = (f: () => void) => (peopleWatchers.add(f), () => void peopleWatchers.delete(f));
 
 /** The chat's people, fetched on open (GET /api/sessions/:id/participants). */
 export function useParticipants(sessionId: string, enabled: boolean) {
-  const rows = useSyncExternalStore(watchPeople, () => (enabled ? people.get(sessionId)?.rows : undefined));
+  const rows = useSyncExternalStore(watchPeople, () => (enabled ? peopleNow().get(sessionId)?.rows : undefined));
   useEffect(() => {
     if (enabled) void askPeople(sessionId, false);
   }, [sessionId, enabled]);
@@ -133,7 +143,7 @@ export function PeopleControl({ session }: { session: Session }) {
   const mine = shown.some((r) => r.accountId === meId && r.state === 'active');
   return (
     <>
-      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => (reload(), void reloadSharedChats())} />
+      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => void reloadSharedChats()} />
       {/* the avatars need more room than an icon button: a quiet pill with them and the count */}
       <button
         ref={ref}
@@ -170,7 +180,7 @@ export function PeopleSheet({ session, open, onClose }: { session: Session; open
       <Sheet open={open} onClose={onClose} title="People in this chat">
         {open && <PeopleList session={session} rows={shown} meId={meId} mine={mine} onChanged={reload} onAdd={() => (onClose(), setAdd(true))} />}
       </Sheet>
-      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => (reload(), void reloadSharedChats())} />
+      <AddPeopleDialog session={session} taken={shown} open={add} onClose={() => setAdd(false)} onAdded={() => void reloadSharedChats()} />
     </>
   );
 }

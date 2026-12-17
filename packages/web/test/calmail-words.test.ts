@@ -1,6 +1,6 @@
 /** Words for calendar events, proposals and Settings > Calendar and mail. */
 import { describe, expect, test } from 'bun:test';
-import type { GoogleOAuthStatus, OAuthFlowDto, ProposalDto } from '@conclave/core/client';
+import { ApiError, type GoogleOAuthStatus, type OAuthFlowDto, type ProposalDto } from '@conclave/core/client';
 import { approveWords, clock, eventRange, eventWhen, inviteWords, nextEventLine, outcomeWords, proposalQuestion } from '../src/features/home/proposalWords';
 import { AUTO_DRAFT_HELP, SIGNATURE_HELP, accountKind, checkWords, googleChoice, googleWaitWords, hubOrigin, onHubMachine, pastedCallback, pollFlow, scopeWords } from '../src/features/settings/calmailWords';
 
@@ -156,11 +156,22 @@ describe('waiting for a sign-in', () => {
 
   test('it stops once the sign-in expired, or a newer one took over', async () => {
     let asks = 0;
-    await pollFlow(flow('waiting', Date.now() - 1), async () => (asks++, Promise.reject(new Error('gone'))), () => {}, () => true, async () => {});
+    const shown: OAuthFlowDto[] = [];
+    await pollFlow(flow('waiting', Date.now() - 1), async () => (asks++, Promise.reject(new Error('offline'))), (f) => shown.push(f), () => true, async () => {});
     expect(asks).toBe(1);
+    // the page says it failed instead of waiting forever
+    expect(shown.map((f) => [f.state, f.error])).toEqual([['failed', 'This sign-in expired. Start it again.']]);
     let live = true;
     const seen: string[] = [];
     await pollFlow(flow('waiting'), async () => ((live = false), flow('done')), (f) => seen.push(f.state), () => live, async () => {});
     expect(seen).toEqual([]);
+  });
+
+  test('a sign-in the hub no longer knows (it restarted) ends at once and shows why', async () => {
+    let asks = 0;
+    const shown: OAuthFlowDto[] = [];
+    await pollFlow(flow('waiting'), async () => (asks++, Promise.reject(new ApiError(404, 'That sign-in is unknown or too old.'))), (f) => shown.push(f), () => true, async () => {});
+    expect(asks).toBe(1);
+    expect(shown.map((f) => [f.state, f.error])).toEqual([['failed', 'That sign-in is unknown or too old.']]);
   });
 });

@@ -209,6 +209,17 @@ export function sameRuns(a: Record<string, ToolRun>, b: Record<string, ToolRun>)
   });
 }
 
+/** The runs the replies read (ChatMessages subscribes with this): a tool's output chunk keeps the previous object, so no reply draws again for it. */
+let shownRuns: Record<string, ToolRun> = {};
+/** The store's map last compared: other store updates leave it as is and skip the scan. */
+let seenRuns: Record<string, ToolRun> | undefined;
+export function replyRuns(s: { tools: Record<string, ToolRun> }): Record<string, ToolRun> {
+  if (s.tools === seenRuns) return shownRuns;
+  seenRuns = s.tools;
+  if (!sameRuns(shownRuns, s.tools)) shownRuns = s.tools;
+  return shownRuns;
+}
+
 export function livePhase(messages: Message[], streaming: Record<string, true>, tools: Record<string, ToolRun>, results: Record<string, ToolResultBlock>): Phase {
   if (finishedInText(messages, tools)) return 'finishing';
   let last: { block: ContentBlock; msg: Message } | undefined;

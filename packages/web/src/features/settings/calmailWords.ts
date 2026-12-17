@@ -3,7 +3,7 @@
  * sign-in may do, and which Google sign-in fits where this page is open.
  * Plain functions, so they have tests.
  */
-import type { GoogleOAuthStatus, OAuthFlowDto, PimAccountDto } from '@conclave/core/client';
+import { ApiError, type GoogleOAuthStatus, type OAuthFlowDto, type PimAccountDto } from '@conclave/core/client';
 
 const PRESET: Record<string, string> = { nextcloud: 'Nextcloud', icloud: 'iCloud', fastmail: 'Fastmail', gmail: 'Gmail', yahoo: 'Yahoo', other: '' };
 
@@ -112,8 +112,13 @@ export async function pollFlow(f: OAuthFlowDto, get: (id: string) => Promise<OAu
       seen(next);
       if (next.state !== 'waiting') return;
       ms = 2_000;
-    } catch {
-      if (Date.now() > f.expiresAt) return;
+    } catch (e) {
+      // the hub no longer knows it (restarted, or too old): waiting longer cannot help, so say so
+      const gone = e instanceof ApiError && e.status === 404;
+      if (gone || Date.now() > f.expiresAt) {
+        if (live()) seen({ ...f, state: 'failed', error: gone ? e.message : 'This sign-in expired. Start it again.' });
+        return;
+      }
       ms = Math.min(ms * 2, 30_000);
     }
   }

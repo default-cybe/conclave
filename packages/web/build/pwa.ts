@@ -56,6 +56,19 @@ export function entryFiles(bundle: Rollup.OutputBundle): string[] {
   return [...out];
 }
 
+/** Every other page's JS and CSS, fetched after the shell so lazy pages open offline too. The dev galleries are left out. */
+export function warmFiles(bundle: Rollup.OutputBundle, shell: Set<string>): string[] {
+  const dev = new Set<string>();
+  for (const c of Object.values(bundle)) {
+    if (c.type !== 'chunk' || !c.facadeModuleId?.includes('/components/dev/')) continue;
+    dev.add(c.fileName);
+    for (const css of c.viteMetadata?.importedCss ?? []) dev.add(css);
+  }
+  return Object.keys(bundle)
+    .filter((name) => /\.(js|css)$/.test(name) && !dev.has(name) && !shell.has('/' + name))
+    .map((name) => '/' + name);
+}
+
 export function pwa(): Plugin {
   return {
     name: 'conclave-pwa',
@@ -77,7 +90,8 @@ export function pwa(): Plugin {
       const version = Date.now().toString(36);
       const sw = readFileSync(SW_TEMPLATE, 'utf8')
         .replace('__VERSION__', version)
-        .replace('__PRECACHE__', JSON.stringify([...shell], null, 2));
+        .replace('__PRECACHE__', JSON.stringify([...shell], null, 2))
+        .replace('__WARM__', JSON.stringify(warmFiles(bundle, shell), null, 2));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
     },
   };

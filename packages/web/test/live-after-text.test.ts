@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { ContentBlock, Message } from '@conclave/core/types';
-import { finishedInText, livePhase, sameRuns, trailingEmptyThought } from '../src/features/conversation/units';
+import { finishedInText, livePhase, replyRuns, sameRuns, trailingEmptyThought } from '../src/features/conversation/units';
 import { activityKey } from '../src/features/chat/MessageList';
 import { turnPieces } from '../src/features/chat/Turn';
 import { piecesOf } from '../src/features/conversation/Reply';
@@ -85,5 +85,19 @@ describe('tool output while a tool runs', () => {
     expect(sameRuns(before, { t1: run({ status: 'ok', finishedAt: 2 }) })).toBe(false);
     expect(sameRuns(before, { ...before, t2: run() })).toBe(false);
     expect(sameRuns(before, {})).toBe(false);
+  });
+
+  test('after an output chunk, store updates that leave the runs alone do not compare them again', () => {
+    const first = { t1: run(), t2: run({ status: 'ok', finishedAt: 2 }) };
+    expect(replyRuns({ tools: first })).toBe(first);
+    let scans = 0;
+    const chunk = new Proxy({ ...first, t1: { ...first.t1, progress: 'line 1\n' } }, { ownKeys: (t) => (scans++, Reflect.ownKeys(t)) });
+    expect(replyRuns({ tools: chunk })).toBe(first);
+    const after = scans;
+    expect(after).toBeGreaterThan(0);
+    // a message delta or anything else: the same tools map, no scan
+    expect(replyRuns({ tools: chunk })).toBe(first);
+    expect(replyRuns({ tools: chunk })).toBe(first);
+    expect(scans).toBe(after);
   });
 });
