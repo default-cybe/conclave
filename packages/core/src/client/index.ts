@@ -571,13 +571,16 @@ export interface UsageSummary {
   savedUsd?: number;
 }
 
-/** One session's (or one chat's) usage in GET /api/usage/chats. Tokens are input plus output, cache left out. */
+/** One session's (or one chat's) usage in GET /api/usage/chats. Ranking and shares use input plus output; cache reads and writes are beside them. */
 export interface ChatUsageRowDto {
   /** The session; left out for the Incognito and "Not in a chat" lines. */
   id?: string;
   title: string;
   inputTokens: number;
   outputTokens: number;
+  /** Hubs before them leave these out. */
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   /** What was billed; $0 when plans served every call. */
   costUsd: number;
   calls: number;

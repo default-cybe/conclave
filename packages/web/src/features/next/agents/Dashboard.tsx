@@ -14,6 +14,7 @@ import type { WorkflowRun } from '@conclave/core/client';
 import { useHub } from '@/store/store';
 import { useNow } from '@/lib/hooks';
 import { compact, durationShort, folderName, hhmm, usd } from '@/lib/format';
+import { tokensIn } from '@/features/usage/value';
 import { modelName } from '@/lib/models';
 import { cn } from '@/lib/text';
 import { usePageHeader } from '@/components/ui/Page';
@@ -69,7 +70,7 @@ function sessionRow(s: Session, devices: Record<string, { name: string }>, now: 
     time: now - s.updatedAt,
     timeWord: ago(s.updatedAt, now),
     cost: st?.costUsd ?? 0,
-    tokens: st ? st.inputTokens + st.outputTokens + st.cacheReadTokens : 0,
+    tokens: st ? tokensIn(st) + st.outputTokens : 0,
     href: `/s/${s.id}`,
     model: s.model,
     agent: s.agent,
