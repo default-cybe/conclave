@@ -202,6 +202,7 @@ fun ChatThreadScreen(
     val thoughtMs by vm.thoughtMs.collectAsStateWithLifecycle()
     val nextFor by vm.nextFor.collectAsStateWithLifecycle()
     val btws by vm.btws.collectAsStateWithLifecycle()
+    val unsent by vm.unsent.collectAsStateWithLifecycle()
     val shared by vm.shared.collectAsStateWithLifecycle()
     val justTalk by vm.justTalk.collectAsStateWithLifecycle()
     val me by hub.me.collectAsStateWithLifecycle()
@@ -577,6 +578,10 @@ fun ChatThreadScreen(
                 askAside = (running || waitingOnYou) && s != null,
                 btws = btws,
                 onDismissBtw = vm::dismissBtw,
+                unsent = unsent,
+                onResend = vm::resendUnsent,
+                onEditUnsent = vm::editUnsent,
+                onDropUnsent = vm::dropUnsent,
                 justTalk = justTalk,
                 onJustTalk = if (shared) ({ vm.justTalk.value = it }) else null,
                 headsUp = s?.status != SessionStatus.WAITING_RESET,
@@ -675,6 +680,17 @@ fun ChatThreadScreen(
                 }
             },
             onDismiss = { pick = null },
+        )
+    }
+    // a big chat's switch: the price, Full history or Short handover, and Ask once (as in Code)
+    val switchStep by vm.switchStep.collectAsStateWithLifecycle()
+    switchStep?.let { st ->
+        dev.conclave.app.ui.chat.SwitchSheet(
+            model = st.model,
+            estimate = st.estimate,
+            onSwitch = { brief -> vm.switchTo(st.model, brief) },
+            onAskOnce = { vm.askOnce(st.model) },
+            onDismiss = { vm.switchStep.value = null },
         )
     }
     confirmReplace?.let { r ->

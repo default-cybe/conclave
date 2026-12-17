@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { createHash } from 'node:crypto';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import { ProviderError } from '@conclave/core/providers/types.ts';
+import { uploadMaxBytes } from '@conclave/core/attachments/uploads.ts';
 import type { HonoEnv } from './context';
 import { isLoopback } from './remote/lan';
 
@@ -75,6 +76,8 @@ export async function readJsonCapped<T = unknown>(res: Response, max: number): P
 export const PUBLIC_BODY_MAX = 64 * 1024;
 /** A signed-in app's JSON body (a message with pictures). Bun's own limit for any request is 128 MB. */
 export const JSON_BODY_MAX = 64 * 1024 * 1024;
+/** Bun's cap for any request body (app.ts maxRequestBodySize): an upload of up to server.uploadMaxMb streams through it, and so does a restore. */
+export const requestBodyMax = (uploadMaxMb: number | undefined): number => Math.max(128 * 1024 * 1024, uploadMaxBytes(uploadMaxMb) + 1024 * 1024);
 
 function tooLarge(max: number): HttpError {
   return new HttpError(413, `The request body is ${max >= 1024 * 1024 ? `${max / 1024 / 1024} MB` : `${max / 1024} KB`} at most.`);

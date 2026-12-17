@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { realpathSync } from 'node:fs';
 import { BashTool } from '../../src/tools/bash';
-import { agentCommandGate } from '../../src/tools/heavy-gate';
+import { agentCommandGate, heavyGate } from '../../src/tools/heavy-gate';
 import { shellRegistry } from '../../src/tools/shells';
 import { LocalMachine } from '../../src/machine/local';
 import { DEFAULT_CONFIG } from '../../src/config/schema';
@@ -88,6 +88,61 @@ describe('agent command gate', () => {
     const t0 = performance.now();
     expect(text(await a)).toContain('interrupted');
     expect(performance.now() - t0).toBeLessThan(5_000);
+  });
+
+  test('a suite waiting for the heavy gate holds no agent slot, so a quick command runs', async () => {
+    const host = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 2, heavyCommands: 1 } } });
+    const suite = (label: string, secs: number) => `bun() { sleep ${secs}; echo ${label}; }; bun test`;
+    const a = BashTool.run({ command: suite('A', 0.6) }, makeCtx({ cwd: dir, host, depth: 1 }));
+    await Bun.sleep(100);
+    const b = BashTool.run({ command: suite('B', 0) }, makeCtx({ cwd: dir, host, depth: 1 }));
+    await Bun.sleep(50);
+    expect(agentCommandGate.active).toBe(1);
+    const t0 = performance.now();
+    expect(text(await BashTool.run({ command: 'echo C' }, makeCtx({ cwd: dir, host, depth: 1 })))).toContain('C');
+    expect(performance.now() - t0).toBeLessThan(300);
+    expect(text(await a)).toContain('A');
+    expect(text(await b)).toContain('B');
+    expect(agentCommandGate.active).toBe(0);
+  });
+
+  test("an agent's suite waiting for an agent slot holds no heavy slot, so the owner's build runs", async () => {
+    const host = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 1, heavyCommands: 1 } } });
+    const suite = (label: string) => `bun() { echo ${label}; }; bun test`;
+    // a background shell fills the one agent slot
+    const shell = agentCommandGate.hold();
+    try {
+      const a = BashTool.run({ command: suite('A') }, makeCtx({ cwd: dir, host, depth: 1 }));
+      await Bun.sleep(50);
+      expect(heavyGate.active).toBe(0);
+      const t0 = performance.now();
+      expect(text(await BashTool.run({ command: suite('O') }, makeCtx({ cwd: dir, host, depth: 0 })))).toContain('O');
+      expect(performance.now() - t0).toBeLessThan(300);
+      shell();
+      expect(text(await a)).toContain('A');
+    } finally {
+      shell();
+    }
+    expect(agentCommandGate.active).toBe(0);
+    expect(heavyGate.active).toBe(0);
+  });
+
+  test("stopping an agent's suite while it waits for both slots leaves no slot held", async () => {
+    const host = fakeHost({ cfg: { server: { ...DEFAULT_CONFIG.server, agentCommands: 1, heavyCommands: 1 } } });
+    const shell = agentCommandGate.hold();
+    const ac = new AbortController();
+    try {
+      const a = BashTool.run({ command: 'bun() { echo A; }; bun test' }, makeCtx({ cwd: dir, host, depth: 1, signal: ac.signal }));
+      await Bun.sleep(50);
+      ac.abort();
+      expect(text(await a)).toContain('never ran');
+      expect(agentCommandGate.waiting).toBe(0);
+      expect(heavyGate.waiting).toBe(0);
+      expect(heavyGate.active).toBe(0);
+    } finally {
+      shell();
+    }
+    expect(agentCommandGate.active).toBe(0);
   });
 
   test('agentCommands 0 turns the gate off', async () => {

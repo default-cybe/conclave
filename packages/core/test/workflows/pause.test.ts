@@ -54,6 +54,20 @@ test('pause stops the running agent before its next model call and starts no new
   expect(lastUserText(next)).toContain('slow one');
 });
 
+test('a Resume before the agent reaches its pause point does not leave the call waiting for another Resume', async () => {
+  const svc = svcOf(t.engine);
+  const s = await t.engine.createSession({ cwd: t.cwd });
+  const before = t.requests.filter((x) => x.includes('slow one')).length;
+  const run = await svc.startRun({ script: SCRIPT, sessionId: s.id });
+  const child = () => svc.live.get(run.id)?.calls.get(1)?.childSessionId;
+  expect(await until(() => !!child() && t.requests.filter((x) => x.includes('slow one')).length === before + 1, 10_000)).toBe(true);
+  // the agent is inside its turn: Pause is asked, then taken back before it stops
+  svc.pause(run.id);
+  await svc.resume(run.id);
+  expect(await until(() => svc.store.getRun(run.id)?.status === 'done', 10_000)).toBe(true);
+  expect(svc.store.getRun(run.id)?.result).toEqual(['one', 'two']);
+}, 20_000);
+
 test('a run paused when the hub stops stays paused at boot and resumes from its journal', async () => {
   const svc = svcOf(t.engine);
   const s = await t.engine.createSession({ cwd: t.cwd });

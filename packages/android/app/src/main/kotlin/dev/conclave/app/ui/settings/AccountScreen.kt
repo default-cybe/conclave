@@ -60,7 +60,8 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun AccountScreen(onBack: () -> Unit, onOpenRemote: () -> Unit, onOpenDefaults: () -> Unit) {
-    val hub = LocalAppContainer.current.hub
+    val container = LocalAppContainer.current
+    val hub = container.hub
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = rememberToasts()
@@ -264,7 +265,11 @@ fun AccountScreen(onBack: () -> Unit, onOpenRemote: () -> Unit, onOpenDefaults: 
             onDismiss = { leaving = false },
             onConfirm = {
                 leaving = false
-                scope.launch { hub.signOutHere() }
+                scope.launch {
+                    // no draft outlives the account, as Settings' sign out (ConclaveApp.signOut)
+                    withContext(Dispatchers.IO) { container.drafts.clearAll() }
+                    hub.signOutHere()
+                }
             },
         )
     }

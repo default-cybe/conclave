@@ -74,10 +74,10 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** Composer draft lives here so it survives configuration changes, and on disk ([DraftStore]) so it survives Android closing the app. */
     val draft = MutableStateFlow("")
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
-    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments) { say(it) }
+    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments, _session.map { it?.isIncognito }) { say(it) }
 
     /** Comments on diff lines, in the tray over the composer (LineComments.kt). */
-    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId)
+    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId, incognito = _session.map { it?.isIncognito })
 
     /** Send to agent: the tray's comments as one message, queued while a turn runs. */
     fun sendComments(busy: Boolean) {
@@ -87,6 +87,12 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** A file the hub could not read: its words, while the owner chooses to send without it. */
     val lossAsk = MutableStateFlow<String?>(null)
+
+    /** The message [lossAsk] is about: Send without it sends this one, never the box as it is now. */
+    private var lossFor: PendingQueue.Unsent? = null
+
+    /** Sends the hub refused while the box held newer typing: each waits whole over the box. */
+    val unsent = MutableStateFlow<List<PendingQueue.Unsent>>(emptyList())
 
     val items: StateFlow<List<ChatItem>> = transcript
         .map { ChatItems.build(it.messages) }
@@ -110,6 +116,12 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** The files this app sent with a waiting message, so its bubble shows the pictures before the hub has stored them. */
     val previews = MutableStateFlow<Map<String, List<Attachment>>>(emptyMap())
+
+    init {
+        // a queue event, a load or the message that took one: files of messages no longer waiting (ran or left) go
+        // checked against the transcript now, not the list emitted, so a send made since keeps its files
+        viewModelScope.launch { pending.collect { previews.update { m -> PendingQueue.livePreviews(m, transcript.value.pending) } } }
+    }
 
     /** /btw answers over the composer (web BtwCards). */
     val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
@@ -239,12 +251,15 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
     }
 
-    fun send() {
-        val text = draft.value.trim()
-        val files = attachments.value
+    fun send() = send(held = null)
+
+    /** Sends the box, or [held] as it went (a held message, or the one a loss choice is about). */
+    private fun send(held: PendingQueue.Unsent?, loss: String? = null) {
+        val text = held?.text ?: draft.value.trim()
+        val files = held?.files ?: attachments.value
         if (text.isEmpty() && files.isEmpty()) return
         // /btw: a side question, never the turn or the queue; the answer shows as a line
-        val btw = if (files.isEmpty()) PendingQueue.btwQuestion(text) else null
+        val btw = if (held == null && files.isEmpty()) PendingQueue.btwQuestion(text) else null
         if (btw != null) {
             draft.value = ""
             askBtw(btw)
@@ -254,21 +269,34 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         PendingQueue.asideRefusal(text, files.size)?.let { return say(it) }
         // a turn runs or waits on you: the message shows at once, Queued, until its turn takes it
         val status = _session.value?.status
-        if (running.value || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT) return sendQueued(text, files)
+        if (running.value || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT) return sendQueued(text, files, held = held)
+        // a held one leaves the cards while it goes; from the box it stays there until the hub takes it
+        val wasHeld = held != null && held in unsent.value
+        if (held != null) unsent.update { it - held }
+        val u = held ?: PendingQueue.Unsent(text, files)
         sending.value = true
         viewModelScope.launch {
             try {
                 val busy = running.value
                 hub.api {
-                    it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = if (busy) "queue" else null))
+                    it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, whenBusy = if (busy) "queue" else null, attachmentLoss = loss))
                 }
-                draft.value = ""
-                attachments.value = emptyList()
+                // only what went leaves the box: words typed while it was on its way stay
+                if (PendingQueue.isSent(draft.value, attachments.value, u)) {
+                    draft.value = ""
+                    attachments.value = emptyList()
+                }
             } catch (e: Exception) {
                 val msg = errorText(e)
-                // the hub will not drop a file on its own: the choice is the owner's
+                val back = if (wasHeld) giveBack(u) else ""
+                // the hub will not drop a file on its own: the choice is the owner's, about this message only
                 val lost = Attach.lostWords(msg)
-                if (lost != null) lossAsk.value = lost else say(msg)
+                if (lost != null) {
+                    lossFor = u
+                    lossAsk.value = lost
+                } else {
+                    say(msg + back)
+                }
             } finally {
                 sending.value = false
             }
@@ -277,28 +305,36 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
 
     /** The owner chose to send the message without the file the hub could not read. */
     fun sendWithoutLost() {
-        val text = draft.value.trim()
-        val files = attachments.value
         lossAsk.value = null
-        if (text.isEmpty() && files.isEmpty()) return
-        sending.value = true
-        viewModelScope.launch {
-            try {
-                hub.api {
-                    it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, attachmentLoss = "drop"))
-                }
-                draft.value = ""
-                attachments.value = emptyList()
-            } catch (e: Exception) {
-                say(errorText(e))
-            } finally {
-                sending.value = false
-            }
-        }
+        // only the message the hub refused goes, never what was typed since
+        lossFor?.let { send(held = it, loss = "drop") }
+        lossFor = null
     }
 
     fun dismissLossAsk() {
         lossAsk.value = null
+        lossFor = null
+    }
+
+    /** Send a held message again, as it went. */
+    fun resendUnsent(u: PendingQueue.Unsent) = send(held = u)
+
+    /** A held message into the box, after what is typed there (as Edit on a waiting one). */
+    fun editUnsent(u: PendingQueue.Unsent) {
+        unsent.update { it - u }
+        draft.value = PendingQueue.editInto(draft.value, u.text)
+        attachments.update { it + u.files }
+    }
+
+    fun dropUnsent(u: PendingQueue.Unsent) = unsent.update { it - u }
+
+    /** A send that did not go comes back whole (PendingQueue.restore): the line that says where. */
+    private fun giveBack(u: PendingQueue.Unsent): String {
+        val (t, f, held) = PendingQueue.restore(draft.value, attachments.value, unsent.value, u)
+        draft.value = t
+        attachments.value = f
+        unsent.value = held
+        return if (held.isEmpty() || held.last() !== u) " Your message is back in the box." else " Your message waits over the box."
     }
 
     /** A side question: its card shows at once and gets the answer, or goes with a line when the hub refuses. */
@@ -330,23 +366,23 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
         sendQueued(text, files, "steer")
     }
 
-    private fun sendQueued(text: String, files: List<Attachment>, whenBusy: String = "queue") {
+    private fun sendQueued(text: String, files: List<Attachment>, whenBusy: String = "queue", held: PendingQueue.Unsent? = null) {
         val id = PendingQueue.newId()
         transcript.update { TranscriptReducer.sent(it, PendingQueue.item(id, text, files, whenBusy, System.currentTimeMillis())) }
         if (files.isNotEmpty()) previews.update { it + (id to files) }
-        // the box clears in the same frame; if the hub refuses, the words come back
-        draft.value = ""
-        attachments.value = emptyList()
+        // the box clears in the same frame (a held one: only when the box shows it whole); if the hub refuses, the message comes back whole
+        if (held != null) unsent.update { it - held }
+        if (held == null || PendingQueue.isSent(draft.value, attachments.value, held)) {
+            draft.value = ""
+            attachments.value = emptyList()
+        }
         viewModelScope.launch {
             val r = try {
                 hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, whenBusy)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
-                draft.value = t
-                attachments.value = f
-                say(errorText(e) + " Your message is back in the box.")
+                say(errorText(e) + giveBack(PendingQueue.Unsent(text, files)))
                 null
             }
             transcript.update { TranscriptReducer.answered(it, id, r) }
@@ -360,7 +396,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
     fun editQueued(item: QueuedMessage) {
         // unqueue drops the hub's copy of its files: edit only what this app can put back whole
-        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
+        val files = previews.value[item.id]
+        if (!PendingQueue.canEdit(item, files)) return say("Its files are on the hub only. Remove it and send again instead.")
         val before = transcript.value
         transcript.update { TranscriptReducer.removed(it, item.id) }
         viewModelScope.launch {
@@ -373,12 +410,14 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
                 if (e is ConclaveApiException && (e.status == 404 || e.status == 409)) say("That message already started.")
                 else {
                     transcript.update { TranscriptReducer.unremoved(it, before, item.id) }
+                    files?.let { f -> previews.update { PendingQueue.livePreviews(it + (item.id to f), transcript.value.pending) } }
                     say(errorText(e))
                 }
                 return@launch
             }
             draft.value = PendingQueue.editInto(draft.value, item.text)
-            previews.value[item.id]?.let { files -> attachments.update { it + files } }
+            // held from the tap: a queue event while unqueue was out may have pruned the preview
+            files?.let { f -> attachments.update { it + f } }
             previews.update { it - item.id }
         }
     }
@@ -396,6 +435,8 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
     /** Take a waiting message off before it runs. It leaves at once; if the hub refuses, it comes back and a line says why. */
     fun removeQueued(id: String) {
         val before = transcript.value
+        // held from the tap: leaving the list prunes its preview, and a refused remove brings it back
+        val files = previews.value[id]
         transcript.update { TranscriptReducer.removed(it, id) }
         viewModelScope.launch {
             try {
@@ -407,6 +448,7 @@ class ChatViewModel(hub: HubRepository, val sessionId: String, drafts: DraftStor
                 // its turn started (it is in the transcript now), or it is gone already
                 if (e is ConclaveApiException && (e.status == 404 || e.status == 409)) return@launch
                 transcript.update { TranscriptReducer.unremoved(it, before, id) }
+                files?.let { f -> previews.update { PendingQueue.livePreviews(it + (id to f), transcript.value.pending) } }
                 say(errorText(e))
             }
         }

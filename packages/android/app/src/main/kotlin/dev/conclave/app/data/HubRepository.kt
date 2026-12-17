@@ -67,6 +67,7 @@ import dev.conclave.client.model.obj
 import dev.conclave.client.model.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -92,7 +93,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 sealed class AuthState {
     data object Loading : AuthState()
     data object Unpaired : AuthState()
-    data class Paired(val url: String, val hubName: String?) : AuthState()
+    /** [account] goes up at every sign in and account switch (never a secret): the app's screens start over when it changes. */
+    data class Paired(val url: String, val hubName: String?, val account: Int) : AuthState()
 }
 
 /** Why the app cannot reach the hub right now, in words that say what to do next. */
@@ -165,6 +167,8 @@ class HubRepository(
     private val networkChanges: StateFlow<Int> = MutableStateFlow(0),
     /** Where a theme pack's own font files go (the app's cache); null: packs use the faces the app ships. */
     private val packDir: java.io.File? = null,
+    /** The composer drafts: each sign in uses its own folder from the moment it is in use. */
+    private val drafts: dev.conclave.client.logic.DraftStore? = null,
 ) {
     val cleartext = CleartextPolicy()
     val http = HttpClients.create(cleartext)
@@ -264,10 +268,11 @@ class HubRepository(
      */
     private fun loadPack(id: String) = scope.launch {
         val c = _client.value ?: return@launch
+        val g = accountOf(c) ?: return@launch
         val pack = runCatching { c.nextTheme(id) }.getOrNull() ?: return@launch
-        nextPack.value = pack
+        if (!gate.publish(g) { nextPack.value = pack }) return@launch
         settings.setNextPack(dev.conclave.client.logic.ThemePack.cache(settings.state.value?.hubUrl, pack))
-        nextPackFonts.value = runCatching { packFonts(c, pack) }.getOrDefault(emptyMap())
+        put(g, runCatching { packFonts(c, pack) }.getOrDefault(emptyMap())) { nextPackFonts.value = it }
     }
 
     /** The ui role's face files at 400 and 600, downloaded once per pack rev. */
@@ -338,6 +343,22 @@ class HubRepository(
     @Volatile
     private var lastSeq = 0L
 
+    /** The sign in in use ([AuthState.Paired.account]): a reply for an older one is dropped. */
+    private val gate = dev.conclave.client.logic.SignInGate()
+    private val account: Int get() = gate.current
+
+    /** The sign in [c] works for, while it is still the client in use; null once another took over. */
+    private fun accountOf(c: ConclaveClient): Int? {
+        val g = gate.current
+        // reset() lets go of the client before it moves the gate: read in this order, a stale client never gets the new one
+        return g.takeIf { _client.value === c }
+    }
+
+    /** Shows [v] through [write] only while the sign in [g] is in use; a switch never lands between the check and the write. */
+    private fun <T> put(g: Int, v: T, write: (T) -> Unit) {
+        gate.publish(g) { write(v) }
+    }
+
     private val recovery = AddressRecovery(::answers)
 
     val deviceName: String
@@ -382,9 +403,11 @@ class HubRepository(
         val url = s.hubUrl
         val token = if (url != null) tokens.load() else null
         if (url != null && token != null) {
+            drafts?.use(token)
             _client.value = newClient(url, token, guard(tokens.loadHubKey()))
-            _auth.value = AuthState.Paired(url, s.hubName)
+            _auth.value = AuthState.Paired(url, s.hubName, account)
         } else {
+            drafts?.use(null)
             _auth.value = AuthState.Unpaired
         }
     }
@@ -477,12 +500,13 @@ class HubRepository(
         val guard = guard(key)
         // the code's fingerprint just proved this address: no second check before the first request
         if (proven && key != null) guard.trust(url)
-        lastSeq = 0
-        problem.value = null
+        // a pairing over another one (Settings, Scan code) lets go of all the last one showed, as a switch does
+        reset()
         recovery.reset()
+        drafts?.use(res.token)
         hubInfo.value = res.hub
         _client.value = newClient(url, res.token, guard)
-        _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null })
+        _auth.value = AuthState.Paired(url, res.hub.name.ifBlank { null }, account)
     }
 
     /** The other sign ins this phone keeps (Your account, Accounts on this phone), newest first. */
@@ -521,8 +545,9 @@ class HubRepository(
         // shortcut: a kept sign in to plain http on a public address needs the pairing screen's yes again; switching does not carry it
         settings.setPairing(s.url, s.addresses, s.hubName, s.clientId, null)
         reset()
+        drafts?.use(s.token)
         _client.value = newClient(s.url, s.token, guard(s.hubKey))
-        _auth.value = AuthState.Paired(s.url, s.hubName)
+        _auth.value = AuthState.Paired(s.url, s.hubName, account)
     }
 
     /**
@@ -549,6 +574,9 @@ class HubRepository(
         _client.value = null
         newSignIn.value = null
         lastSeq = 0
+        // waits for a reply's write in progress; every later one for the last sign in is dropped
+        gate.next()
+        drafts?.use(null)
         sessions.value = emptyList()
         approvals.value = emptyList()
         questions.value = emptyList()
@@ -612,7 +640,8 @@ class HubRepository(
         recovery.reset()
         // the same pairing: the same pinned key, and the new address proves it before the first request
         _client.value = newClient(url, token, c.identity)
-        _auth.value = AuthState.Paired(url, (auth.value as? AuthState.Paired)?.hubName)
+        // the same sign in at a new address: the screens stay
+        _auth.value = (auth.value as? AuthState.Paired)?.copy(url = url) ?: AuthState.Paired(url, null, account)
         _moved.tryEmit(url)
     }
 
@@ -636,10 +665,12 @@ class HubRepository(
 
     /** The hub's remote access status: keep its address list, and follow it to a new tunnel address. */
     private fun onRemote(s: RemoteStatus, from: ConclaveClient) {
-        remote.value = s
+        // another sign in's addresses never land in this one's settings
+        val g = accountOf(from) ?: return
+        put(g, s) { remote.value = it }
         val list = HubAddresses.fromStatus(s)
         scope.launch {
-            if (list.isNotEmpty()) settings.setHubAddresses(list)
+            if (list.isNotEmpty() && account == g) settings.setHubAddresses(list)
             val next = HubAddresses.moveTo(from.baseUrl, s) ?: return@launch
             // the new tunnel can take a few seconds to answer everywhere; the old one serves for 20 more
             val until = System.currentTimeMillis() + 15_000
@@ -660,8 +691,9 @@ class HubRepository(
     /** Quiet: an older hub (404) or a member (403) has no accounts list, and limits still show without it. */
     suspend fun loadAccounts(c: ConclaveClient? = _client.value) {
         if (c == null) return
+        val g = accountOf(c) ?: return
         try {
-            accounts.value = c.accounts()
+            put(g, c.accounts()) { accounts.value = it }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -711,7 +743,9 @@ class HubRepository(
         _connection.value = state
     }
 
-    private suspend fun runLive(c: ConclaveClient) = coroutineScope {
+    private suspend fun runLive(c: ConclaveClient): Unit = coroutineScope {
+        // what the socket brings lands only while c's sign in is in use
+        val g = accountOf(c) ?: return@coroutineScope
         c.live(
             startSeq = lastSeq,
             active = visible,
@@ -735,21 +769,22 @@ class HubRepository(
                 }
                 is LiveEvent.Event -> {
                     val e = ev.envelope.event
-                    apply(e, c)
-                    // streamed text and progress may be skipped for a slow screen (the message's update carries it); everything else waits
-                    if (e is EngineEvent.MessageDelta || e is EngineEvent.ToolProgress) _events.tryEmit(e) else _events.emit(e)
-                    // the next connect replays from here: only past what every screen was handed
-                    if (ev.envelope.seq > lastSeq) lastSeq = ev.envelope.seq
+                    if (gate.publish(g) { apply(e, c, this@coroutineScope) }) {
+                        // streamed text and progress may be skipped for a slow screen (the message's update carries it); everything else waits
+                        if (e is EngineEvent.MessageDelta || e is EngineEvent.ToolProgress) _events.tryEmit(e) else _events.emit(e)
+                        // the next connect replays from here: only past what every screen was handed
+                        put(g, ev.envelope.seq) { if (it > lastSeq) lastSeq = it }
+                    }
                 }
                 // no event seen yet: the next connect still replays what it missed
-                is LiveEvent.Hello -> if (lastSeq == 0L) lastSeq = ev.seq
+                is LiveEvent.Hello -> put(g, ev.seq) { if (lastSeq == 0L) lastSeq = it }
                 is LiveEvent.Resync -> {
                     launch { refreshAll(c) }
                     // open chats replace their history (a rewind or delete may be among what was missed); other screens read again
                     _events.emit(EngineEvent.Resync())
                     _events.emit(EngineEvent.ConfigUpdated())
                     // only once both were handed over: cancelled before, the next connect hears resync again
-                    lastSeq = ev.seq
+                    put(g, ev.seq) { lastSeq = it }
                 }
                 is LiveEvent.Rejected -> {
                     val text = RemoteWords.refusal(ev.status, ev.message, ev.retryAfterSeconds)
@@ -761,7 +796,8 @@ class HubRepository(
         }
     }
 
-    private fun apply(e: EngineEvent, c: ConclaveClient) {
+    /** [live] is the socket's scope: what an event starts ends with it, so nothing lands after a switch. */
+    private fun apply(e: EngineEvent, c: ConclaveClient, live: CoroutineScope) {
         when (e) {
             is EngineEvent.SessionCreated -> putSession(e.session)
             is EngineEvent.SessionUpdated -> putSession(e.session)
@@ -794,7 +830,7 @@ class HubRepository(
                 val was = friends.value.firstOrNull { it.id == e.friend.id }
                 putFriend(e.friend)
                 // a friend's read mark moved, here or on another device: the share cards' read flags follow it
-                if (was != null && (was.readAt != e.friend.readAt || was.unreadShares != e.friend.unreadShares)) scope.launch { load { receivedShares.value = c.receivedShares() } }
+                if (was != null && (was.readAt != e.friend.readAt || was.unreadShares != e.friend.unreadShares)) live.launch { accountOf(c)?.let { g -> load { put(g, c.receivedShares()) { receivedShares.value = it } } } }
                 // they accepted our request, or we accepted theirs on another device: the knot ties by their name
                 if (was?.isPending == true && e.friend.isActive) FriendMoments.friendAdded(e.friend.id)
             }
@@ -807,7 +843,7 @@ class HubRepository(
             is EngineEvent.FriendShareSent -> putSentShare(e.share)
             is EngineEvent.FriendProject -> putSharedProject(e.project, gone = e.change == "forgotten")
             is EngineEvent.ImportOffered -> importOffers.update { list -> list.filterNot { it.device == e.device } + listOfNotNull(e.offer) }
-            is EngineEvent.ConfigUpdated -> scope.launch { _client.value?.let { refreshCatalog(it) } }
+            is EngineEvent.ConfigUpdated -> live.launch { refreshCatalog(c) }
             else -> Unit
         }
     }
@@ -823,38 +859,44 @@ class HubRepository(
         _client.value?.let { refreshCatalog(it) }
     }
 
-    private suspend fun refreshAll(c: ConclaveClient) = coroutineScope {
+    private suspend fun refreshAll(c: ConclaveClient): Unit = coroutineScope {
+        // every reply lands only while c's sign in is in use: one for the account before a switch is dropped
+        val g = accountOf(c) ?: return@coroutineScope
         launch {
             load {
+                // the main list first; the imported and delegated groups keep what they showed until theirs land
+                val top = c.topLevelSessions(archived = false)
+                put(g, top) { t ->
+                    sessions.update { prev -> SharedSessions.mainFirst(t, prev, sharedChats.value.map { it.chatId }.toSet()) }
+                    syncedAt.value = System.currentTimeMillis()
+                }
                 // imported chats not continued yet sit archived in a group of their own (client logic/Imported.kt)
-                val imported = runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) }
+                val imported = async { runCatching { c.listSessions(archived = true, tag = "imported", limit = 1000) }.getOrDefault(emptyList()).filter { Imported.inImported(it) } }
                 // delegated work has a group of its own; other children load with their parent (ChatViewModel)
-                val delegated = runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList())
-                val fresh = c.topLevelSessions(archived = false) + delegated + imported
-                // a shared chat's session fetched in parallel (reloadSharedChats) stays, whichever lands last
-                sessions.update { prev -> SharedSessions.merge(fresh, prev, sharedChats.value.map { it.chatId }.toSet()) }
-                syncedAt.value = System.currentTimeMillis()
+                val delegated = async { runCatching { c.listSessions(archived = false, tag = "delegated", limit = 200) }.getOrDefault(emptyList()) }
+                // only the groups: a chat made or deleted live since the main list landed stays as it is
+                put(g, delegated.await() + imported.await()) { groups -> sessions.update { prev -> SharedSessions.groupsLanded(groups, prev) } }
             }
         }
-        launch { load { approvals.value = c.approvals() } }
-        launch { load { questions.value = c.questions() } }
-        launch { load { alerts.value = c.alerts() } }
+        launch { load { put(g, c.approvals()) { approvals.value = it } } }
+        launch { load { put(g, c.questions()) { questions.value = it } } }
+        launch { load { put(g, c.alerts()) { alerts.value = it } } }
         // friends and shares: a hub without them answers 404, which is not an error here
-        launch { optional { friends.value = c.friends().filterNot { it.isRemoved } } }
-        launch { optional { friendNotes.value = c.friendInbox() } }
-        launch { optional { receivedShares.value = c.receivedShares() } }
-        launch { optional { sentShares.value = c.sentShares() } }
+        launch { optional { put(g, c.friends().filterNot { it.isRemoved }) { friends.value = it } } }
+        launch { optional { put(g, c.friendInbox()) { friendNotes.value = it } } }
+        launch { optional { put(g, c.receivedShares()) { receivedShares.value = it } } }
+        launch { optional { put(g, c.sentShares()) { sentShares.value = it } } }
         // the owner's only, as the web's ownerOnly: a member's hub answers 403, never an error line
-        launch { runCatching { c.sharedProjects() }.onSuccess { sharedProjects.value = it } }
+        launch { runCatching { c.sharedProjects() }.onSuccess { put(g, it) { v -> sharedProjects.value = v } } }
         // as the web's settle(): a hub or role without offers has none, never an error line
-        launch { runCatching { c.importOffers() }.onSuccess { importOffers.value = it } }
+        launch { runCatching { c.importOffers() }.onSuccess { put(g, it) { v -> importOffers.value = v } } }
         launch { reloadSharedChats(c) }
-        launch { load { limits.value = c.limits() } }
+        launch { load { put(g, c.limits()) { limits.value = it } } }
         launch { loadAccounts(c) }
-        launch { load { devices.value = c.devices() } }
-        launch { optional { projects.value = c.projects() } }
-        launch { load { tasks.value = c.tasks() } }
-        launch { load { hubInfo.value = c.info() } }
+        launch { load { put(g, c.devices()) { devices.value = it } } }
+        launch { optional { put(g, c.projects()) { projects.value = it } } }
+        launch { load { put(g, c.tasks()) { tasks.value = it } } }
+        launch { load { put(g, c.info()) { hubInfo.value = it } } }
         launch { loadRemote(c) }
         launch { refreshCatalog(c) }
     }
@@ -865,32 +907,38 @@ class HubRepository(
     }
 
     private suspend fun reloadSharedChats(c: ConclaveClient) {
+        val g = accountOf(c) ?: return
         // as the web's settle(): a hub without shared chats has no group, never an error line
-        runCatching { c.chatInvites() }.onSuccess { chatInvites.value = it }
+        runCatching { c.chatInvites() }.onSuccess { put(g, it) { v -> chatInvites.value = v } }
         val shared = runCatching { c.sharedChats() }.getOrNull() ?: return
-        sharedChats.value = shared
-        for (x in shared) if (sessions.value.none { it.id == x.chatId }) runCatching { c.getSession(x.chatId) }.getOrNull()?.let { putSession(it) }
+        put(g, shared) { sharedChats.value = it }
+        for (x in shared) if (sessions.value.none { it.id == x.chatId }) runCatching { c.getSession(x.chatId) }.getOrNull()?.let { put(g, it) { s -> putSession(s) } }
     }
 
-    private suspend fun refreshCatalog(c: ConclaveClient) = coroutineScope {
-        launch { load { agents.value = c.agents() } }
-        launch { load { models.value = c.models() } }
+    private suspend fun refreshCatalog(c: ConclaveClient): Unit = coroutineScope {
+        val g = accountOf(c) ?: return@coroutineScope
+        launch { load { put(g, c.agents()) { agents.value = it } } }
+        launch { load { put(g, c.models()) { models.value = it } } }
         // a hub from before pins (or before accounts) has none: the picker shows no Pinned
         launch {
             optional {
                 val m = c.me()
-                me.value = m
-                pinnedModels.value = m.preferences.pinnedModels
-                if (NextLook.allowed(m)) chatFolders.value = c.chatFolders()
+                put(g, m) {
+                    me.value = it
+                    pinnedModels.value = it.preferences.pinnedModels
+                }
+                if (NextLook.allowed(m)) put(g, c.chatFolders()) { chatFolders.value = it }
             }
         }
         // config changes (config.updated) can rename the owner too
         launch {
             load {
                 val ui = c.config().config.obj("ui")
-                ownerName.value = ui?.string("name")?.trim()?.ifBlank { null }
-                limitWarn.value = (ui?.get("limitWarn") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 70
-                limitFault.value = (ui?.get("limitFault") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 90
+                put(g, ui) {
+                    ownerName.value = it?.string("name")?.trim()?.ifBlank { null }
+                    limitWarn.value = (it?.get("limitWarn") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 70
+                    limitFault.value = (it?.get("limitFault") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toInt() ?: 90
+                }
             }
         }
     }
@@ -924,17 +972,22 @@ class HubRepository(
 
     /** Pin or unpin a model: at once on screen, then on the hub (PATCH /api/me pinnedModels); a refusal puts the old list back. */
     fun togglePin(ref: String) {
+        val c = _client.value ?: return
+        val g = accountOf(c) ?: return
         val before = pinnedModels.value
         val next = PickerTabs.togglePin(before, ref)
         pinnedModels.value = next
         scope.launch {
             try {
-                api { it.updateMe(MePatch(pinnedModels = next)) }
+                c.updateMe(MePatch(pinnedModels = next))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                pinnedModels.value = before
-                lastError.value = e.message ?: "Could not save the pin"
+                // a refusal after a switch leaves the next account's pins alone
+                put(g, before) {
+                    pinnedModels.value = it
+                    lastError.value = e.message ?: "Could not save the pin"
+                }
             }
         }
     }

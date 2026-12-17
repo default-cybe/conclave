@@ -358,7 +358,12 @@ function runnerDepthOf(engine: Engine, session: Session): number {
 const MAX_SUBAGENT_STOP_CONTINUES = 3;
 
 /** prompt undefined: Resume after Pause, the cut turn goes on from the stored transcript. */
-async function driveSubagent(
+function driveSubagent(...args: Parameters<typeof driveOwned>): ReturnType<typeof driveOwned> {
+  // the run is the child's one writer: a message sent to it meanwhile runs after, not as a second loop (runner.own)
+  return args[0].runnerFor(args[1]).own(() => driveOwned(...args));
+}
+
+async function driveOwned(
   engine: Engine,
   sessionId: string,
   prompt: string | undefined,
