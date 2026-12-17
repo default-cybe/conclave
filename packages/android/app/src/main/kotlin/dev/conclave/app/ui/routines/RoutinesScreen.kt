@@ -85,7 +85,12 @@ import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.LocalExtraColors
+import dev.conclave.client.ConclaveApiException
+import dev.conclave.client.WatchDetail
+import dev.conclave.client.WatchSummary
 import dev.conclave.client.addRoutineSuggestion
+import dev.conclave.client.watch
+import dev.conclave.client.watches
 import dev.conclave.client.logic.DayMark
 import dev.conclave.client.logic.RoutineDraft
 import dev.conclave.client.logic.RoutineSuggest
@@ -114,6 +119,10 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
     val templates = MutableStateFlow<List<RoutineTemplate>?>(null)
     val suggestions = MutableStateFlow<RoutineSuggestions?>(null)
     val suggestError = MutableStateFlow<String?>(null)
+    /** GET /api/watches by routine id; null until it answers. */
+    val watches = MutableStateFlow<Map<String, WatchSummary>?>(null)
+    /** The hub answered 404: a hub from before watches. */
+    val watchesMissing = MutableStateFlow(false)
 
     init {
         refresh()
@@ -140,6 +149,7 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
                 loaded.value = true
                 // today's axis and each row's last outcome read the runs
                 routines.value.filter { it.id !in runs.value }.forEach { r -> launch { runCatching { hub.api { it.routineRuns(r.id) } }.onSuccess { list -> runs.update { m -> m + (r.id to list) } } } }
+                if (routines.value.any { it.watch != null }) launch { loadWatches() }
             } catch (e: Exception) {
                 say(errorText(e))
             } finally {
@@ -148,6 +158,19 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
         }
         loadSuggestions()
     }
+
+    private suspend fun loadWatches() {
+        try {
+            watches.value = hub.api { it.watches() }.associateBy { it.routineId }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is ConclaveApiException && e.status == 404) watchesMissing.value = true else say(errorText(e))
+        }
+    }
+
+    /** One watch's items, for its sheet. */
+    suspend fun watch(id: String): WatchDetail = hub.api { it.watch(id) }
 
     fun loadSuggestions() {
         viewModelScope.launch {
@@ -238,6 +261,9 @@ fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit, suggest: St
     var templatesOpen by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<RoutineSuggestion?>(null) }
     var deleting by remember { mutableStateOf<Routine?>(null) }
+    var watching by remember { mutableStateOf<Routine?>(null) }
+    val watches by vm.watches.collectAsStateWithLifecycle()
+    val watchesMissing by vm.watchesMissing.collectAsStateWithLifecycle()
     var suggestShown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(suggestions) {
         if (suggest == null || suggestShown) return@LaunchedEffect
@@ -331,6 +357,8 @@ fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit, suggest: St
                                 )
                             }
                         }
+                        val watched = routines.filter { it.watch != null }
+                        if (watched.isNotEmpty()) item(key = "watches") { WatchesSection(watched, watches, watchesMissing, onOpen = { watching = it }) }
                         item { SuggestedSection(suggestions, vm, devices, routineList, limit = null, heading = "Suggested", onAdd = { adding = it }) }
                     }
                 }
@@ -364,6 +392,7 @@ fun RoutinesScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit, suggest: St
         }
     }
     adding?.let { s -> AddSuggestionSheet(s, vm, devices, suggestions?.hubRepos == true, routineList, onOpen = { r -> adding = null; editing = Editing(r, RoutineDraft.of(r)) }, onDismiss = { adding = null }) }
+    watching?.let { r -> WatchSheet(r, load = { vm.watch(r.id) }, onDismiss = { watching = null }) }
     deleting?.let { r ->
         val n = runs[r.id]?.size ?: 0
         ConfirmDialog(

@@ -190,6 +190,10 @@ object Routes {
     const val GATEWAY = "gateway"
     const val SECRETS = "secrets"
 
+    /** Settings, Backup and restore and Audit log (owner). */
+    const val BACKUP = "backup"
+    const val AUDIT = "audit"
+
     /** Settings, Workflows and subagents (owner). */
     const val WORKFLOW_SETTINGS = "workflow-settings"
 
@@ -985,6 +989,8 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REFUSAL_FALLBACK) { dev.conclave.app.ui.settings.FallbackScreen(limit = false, onBack = back, onOpenAccounts = { push(Routes.ACCOUNTS) }) }
             composable(Routes.GATEWAY) { dev.conclave.app.ui.settings.GatewayScreen(onBack = back) }
             composable(Routes.SECRETS) { dev.conclave.app.ui.settings.SecretsScreen(onBack = back) }
+            composable(Routes.BACKUP) { dev.conclave.app.ui.settings.BackupScreen(onBack = back) }
+            composable(Routes.AUDIT) { dev.conclave.app.ui.settings.AuditScreen(onBack = back) }
             composable(Routes.REMOTE) { RemoteScreen(onBack = back) }
             composable(Routes.PAIR) { PairingScreen(onDone = back) }
             composable(Routes.MAP) {

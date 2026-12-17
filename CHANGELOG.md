@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- The Android app now shows watch items with their photos in Routines, and lets the hub's owner back up and restore the hub, read the audit log and set automatic hub updates in Settings, as the web and iPad apps do.
 
 ## [0.4.147] - 2026-12-17
 
