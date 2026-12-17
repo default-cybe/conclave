@@ -1,5 +1,5 @@
 import type { ContentBlock, ImageBlock, StopReason, Usage } from '../types';
-import { BaseProvider, capImageBytes, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, wantsThinking } from './common';
+import { BaseProvider, capImageBytes, cutBeforeEnd, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, wantsThinking } from './common';
 import { classifyStreamError, parseRateLimitHeaders } from './errors';
 import { hostOf, openStream, trimSlash } from './http';
 import { OPENAI_DEFAULT_BASE, listOpenAIModels, openaiEmbed, openaiGenerateImage, openaiHeaders, openaiUsage } from './openai-shared';
@@ -64,7 +64,11 @@ export function responsesInput(req: ChatRequest, names: ToolNameMap, vision = tr
       };
       for (const b of m.content) {
         if (b.type === 'text') {
-          if (b.text) text.push(b.text);
+          // a phased item (commentary, final_answer) goes back as its own item with its phase, as the API asks
+          if (b.phase && b.text) {
+            flush();
+            items.push({ type: 'message', role: 'assistant', phase: b.phase, content: [{ type: 'output_text', text: b.text }] });
+          } else if (b.text) text.push(b.text);
         } else if (b.type === 'thinking') {
           const r = decodeReasoning(b.signature, req.model);
           if (!r) continue;
@@ -109,6 +113,10 @@ class ResponsesStream {
   private stop?: StopReason;
   private accessPrograms?: Record<string, string>;
   private started = false;
+  /** response.completed or response.incomplete arrived: the reply is whole. */
+  private ended = false;
+  /** Calls whose final arguments came (arguments.done, output_item.done or the final response's output). */
+  private closed = new Set<number>();
 
   constructor(
     private provider: string,
@@ -169,7 +177,7 @@ class ResponsesStream {
         if (item.type === 'reasoning') {
           this.blocks.set(this.alloc(data, item.id), { type: 'thinking', thinking: '' });
         } else if (item.type === 'message') {
-          this.blocks.set(this.alloc(data, item.id), { type: 'text', text: '' });
+          this.blocks.set(this.alloc(data, item.id), { type: 'text', text: '', ...(typeof item.phase === 'string' ? { phase: item.phase } : {}) });
         } else if (item.type === 'function_call') {
           const idx = this.alloc(data, item.id);
           const id = item.call_id ?? item.id ?? `call_${idx}`;
@@ -215,12 +223,20 @@ class ResponsesStream {
       }
       case 'response.function_call_arguments.done': {
         const idx = this.indexOf(data);
-        if (idx !== undefined && typeof data.arguments === 'string') this.args.set(idx, data.arguments);
+        if (idx !== undefined && typeof data.arguments === 'string') {
+          this.args.set(idx, data.arguments);
+          this.closed.add(idx);
+        }
         break;
       }
       case 'response.output_item.done': {
         const item = data.item ?? {};
-        const idx = typeof item.id === 'string' && this.byItem.has(item.id) ? this.byItem.get(item.id) : this.indexOf(data);
+        let idx = typeof item.id === 'string' && this.byItem.has(item.id) ? this.byItem.get(item.id) : this.indexOf(data);
+        // a message that came only as done (no added, no deltas) is still part of the reply
+        if (idx === undefined && item.type === 'message') {
+          idx = this.alloc(data, item.id);
+          this.blocks.set(idx, { type: 'text', text: '' });
+        }
         if (idx === undefined) break;
         const b = this.blocks.get(idx);
         if (!b) break;
@@ -231,16 +247,29 @@ class ResponsesStream {
           // a refusal part (type "refusal") is the model saying no, even when it came without deltas
           if (item.content.some((c: { type?: string; refusal?: unknown }) => c.type === 'refusal' || typeof c.refusal === 'string')) this.stop = 'refusal';
           if (!b.text) b.text = item.content.map((c: { text?: string; refusal?: string }) => c.text ?? c.refusal ?? '').join('');
+          if (typeof item.phase === 'string') b.phase = item.phase;
         } else if (b.type === 'tool_use' && item.type === 'function_call') {
-          if (typeof item.arguments === 'string') this.args.set(idx, item.arguments);
+          if (typeof item.arguments === 'string') {
+            this.args.set(idx, item.arguments);
+            this.closed.add(idx);
+          }
           if (item.call_id) b.id = item.call_id;
         }
         break;
       }
       case 'response.completed':
       case 'response.incomplete': {
+        this.ended = true;
         const r = data.response ?? {};
         if (r.usage) this.usage = openaiUsage(r.usage);
+        // the final output carries every call's final arguments: they win over what the deltas built
+        for (const item of Array.isArray(r.output) ? r.output : []) {
+          if (item?.type !== 'function_call' || typeof item.arguments !== 'string') continue;
+          const idx = typeof item.id === 'string' && this.byItem.has(item.id) ? this.byItem.get(item.id)! : [...this.blocks].find(([, b]) => b.type === 'tool_use' && b.id === item.call_id)?.[0];
+          if (idx === undefined) continue;
+          this.args.set(idx, item.arguments);
+          this.closed.add(idx);
+        }
         // the access program that served the answer (a ChatGPT plan asked for Daybreak Blue may be served standard)
         if (r.access_programs && typeof r.access_programs === 'object') this.accessPrograms = r.access_programs;
         if (type === 'response.incomplete' && this.stop !== 'refusal') {
@@ -253,6 +282,9 @@ class ResponsesStream {
   }
 
   finish(): StreamEvent[] {
+    // a call that never got its final arguments is unfinished even in a whole reply (a cut or refused one never runs its calls anyway)
+    const open = this.stop !== 'max_tokens' && this.stop !== 'refusal' && [...this.blocks].some(([i, b]) => b.type === 'tool_use' && !this.closed.has(i));
+    if ((this.blocks.size && !this.ended) || open) throw cutBeforeEnd(this.provider);
     const out = this.startEvents();
     const content: ContentBlock[] = [];
     for (const [idx, b] of [...this.blocks.entries()].sort((a, c) => a[0] - c[0])) {
@@ -283,13 +315,16 @@ export class OpenAIResponsesProvider extends BaseProvider {
 
   buildBody(req: ChatRequest, names = new ToolNameMap()): Wire {
     const info = this.model(req.model);
+    // the engine asks for thinking only where the registry's listing says the model thinks (engine.thinkingFor);
+    // the catalog may not know a fresh model yet, so the request wins over it
+    const thinks = info.thinking || wantsThinking(req.thinking);
     const body: Wire = { model: req.model, input: responsesInput(req, names, this.seesImages(req.model, info)), store: false };
     const instructions = req.system
       .map((s) => s.text)
       .filter(Boolean)
       .join('\n\n');
     if (instructions) body.instructions = instructions;
-    if (info.thinking) body.include = ['reasoning.encrypted_content'];
+    if (thinks) body.include = ['reasoning.encrypted_content'];
     if (req.tools?.length) {
       body.tools = req.tools.map((t) => ({
         type: 'function',
@@ -303,8 +338,8 @@ export class OpenAIResponsesProvider extends BaseProvider {
       if (tc) body.tool_choice = tc === 'any' ? 'required' : typeof tc === 'object' ? { type: 'function', name: names.wire(tc.name) } : tc;
     }
     if (req.maxTokens) body.max_output_tokens = req.maxTokens;
-    if (req.temperature !== undefined && !info.thinking) body.temperature = req.temperature;
-    if (wantsThinking(req.thinking) && info.thinking) body.reasoning = { effort: effortOf(req.thinking), summary: 'auto' };
+    if (req.temperature !== undefined && !thinks) body.temperature = req.temperature;
+    if (wantsThinking(req.thinking)) body.reasoning = { effort: effortOf(req.thinking), summary: 'auto' };
     if (req.cacheKey && (this.official || this.opts.config.promptCacheKey)) body.prompt_cache_key = req.cacheKey;
     if (req.responseSchema) body.text = { format: { type: 'json_schema', name: 'response', schema: req.responseSchema, strict: false } };
     if (req.accessPrograms) body.access_programs = { cyber: req.accessPrograms.cyber };

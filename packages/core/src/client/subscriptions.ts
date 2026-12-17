@@ -125,6 +125,9 @@ export interface ModelFinding {
   note?: string;
   firstSeen: number;
   checkedAt: number;
+  /** The last real probe, and the account and CLIProxyAPI version it ran on: the same answer there is not asked again soon. */
+  probedAt?: number;
+  probedOn?: string;
   research?: ModelResearch;
   /** The owner pressed Wait: the 3-hourly run checks it again. */
   waiting?: boolean;

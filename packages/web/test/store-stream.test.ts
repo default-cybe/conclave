@@ -44,6 +44,23 @@ describe('streamed chunks', () => {
     expect(s.streaming.m1).toBe(true);
   });
 
+  test('a chunk for the last message updates it in place without walking the rest', () => {
+    let reads = 0;
+    const older = Array.from({ length: 200 }, (_, i) => msg(`o${i}`, 'user', i + 1));
+    for (const m of older) {
+      const id = m.id;
+      Object.defineProperty(m, 'id', { get: () => (reads++, id), enumerable: true });
+    }
+    useHub.setState({ messages: { s1: [...older, { ...msg('m1', 'assistant', 201), content: [{ type: 'text', text: 'Hel' }] }] }, messagesLoaded: { s1: true } });
+    reads = 0;
+    delta('text', 'lo');
+    const list = useHub.getState().messages.s1;
+    expect(reads).toBe(0);
+    expect(list).toHaveLength(201);
+    expect(list[200].content).toEqual([{ type: 'text', text: 'Hello' }]);
+    expect(list.slice(0, 200)).toEqual(older);
+  });
+
   test('the record changes only when a message stops streaming', () => {
     delta('text', 'Done.');
     const live = useHub.getState().streaming;

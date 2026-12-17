@@ -20,6 +20,8 @@ export interface ValueRow {
   costUsd: number;
 }
 
+const PRICE_FIELDS = ['inputPrice', 'outputPrice', 'cacheReadPrice', 'cacheWritePrice', 'cacheWrite1hPrice'] as const;
+
 /**
  * True when a plan served the call: its provider bills as a subscription and
  * no price override names the model (an override is the price the owner
@@ -27,7 +29,9 @@ export interface ValueRow {
  */
 export function isPlanCall(config: Pick<ConclaveConfig, 'providers' | 'models'>, row: Pick<ValueRow, 'provider' | 'model' | 'account'>): boolean {
   const cfg = config.providers?.[row.provider];
-  if (cfg?.subscription && !cfg.modelOverrides?.[row.model]) return true;
+  // only a price in the override is what the owner pays; a context or vision override changes no bill
+  const o = cfg?.modelOverrides?.[row.model];
+  if (cfg?.subscription && !(o && PRICE_FIELDS.some((k) => o[k] !== undefined))) return true;
   if (!row.account) return false;
   return (config.models?.accounts ?? []).some((a) => a.id === row.account && a.kind === 'subscription');
 }

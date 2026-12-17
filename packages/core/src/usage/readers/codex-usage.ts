@@ -47,11 +47,14 @@ function windowsOf(limit: Record<string, any> | undefined, now: number, scope = 
     const seconds = num(w.limit_window_seconds ?? w.limitWindowSeconds);
     const resetsAt = resetOf(w, now);
     let used = num(w.used_percent ?? w.usedPercent);
-    if (used === undefined && reached && resetsAt) used = 100;
+    const inferred = used === undefined && reached && !!resetsAt;
+    if (inferred) used = 100;
     if (used === undefined && resetsAt === undefined) continue;
     out.push({
       name: `${lengthName(seconds, fallback)}${scope ? ` ${scope}` : ''}`,
-      ...(used !== undefined ? { usedPercent: Math.round(used * 10) / 10 } : {}),
+      // rounding never makes a window full: 99.96 stays 99.9
+      ...(used !== undefined ? { usedPercent: used < 100 ? Math.min(99.9, Math.round(used * 10) / 10) : Math.round(used * 10) / 10 } : {}),
+      ...(inferred ? { inferred: true } : {}),
       ...(resetsAt ? { resetsAt } : {}),
       ...(seconds ? { windowMs: seconds * 1000 } : {}),
     });

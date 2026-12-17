@@ -1,6 +1,7 @@
 //! Talking to the hub: saved settings, URL handling, and the few HTTP calls the
 //! connection page needs (health check, pairing, password login, token check).
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path, time::Duration};
 use tauri::Url;
@@ -21,8 +22,8 @@ pub struct Settings {
     /// app tries these when hub_url stops answering.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addresses: Vec<String>,
-    /// "Let the hub use this computer": None until the owner chose, which
-    /// shows the switch on at first connect.
+    /// "Let the hub use this computer": None until the owner chose. The setup
+    /// page shows it on for a hub here or the hub in use, off for a new hub (src/start.js).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<bool>,
     /// "Run the hub on this computer" (local.rs): the app runs the hub and uses it.
@@ -359,6 +360,18 @@ pub fn devices(base: &Url, token: &str) -> Result<Vec<DeviceReply>, String> {
         .map_err(|e| format!("Unexpected reply from the hub: {e}"))
 }
 
+/// GET /api/update: the hub's `idle` (nothing its restart would cut runs). None from a hub too old to say.
+pub fn hub_idle(base: &Url, token: &str) -> Result<Option<bool>, String> {
+    let reply: serde_json::Value = agent()
+        .get(&endpoint(base, "api/update")?)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| describe(base, e))?
+        .into_json()
+        .map_err(|e| format!("Unexpected reply from the hub: {e}"))?;
+    Ok(reply.get("idle").and_then(serde_json::Value::as_bool))
+}
+
 /// GET /api/sessions?status=<status>&limit=1: some session has that status.
 pub fn has_session(base: &Url, token: &str, status: &str) -> Result<bool, String> {
     let list: Vec<serde_json::Value> = agent()
@@ -506,6 +519,40 @@ pub fn pair(base: &Url, code: &str) -> Result<(String, Vec<String>), String> {
     Ok((reply.token, reply.addresses))
 }
 
+/// The address did not prove the pairing link's fingerprint (the iOS app's words).
+pub const NOT_THE_CODES_HUB: &str = "This address is not the hub that made the code. Conclave did not send the code.";
+
+/// A reply of GET /api/identity?nonce=… proves a key with fingerprint `fp` (the
+/// pairing link's): the key hashes to it (packages/server/src/identity.ts) and
+/// signs the nonce. `fp` may have spaces, colons or capitals.
+pub fn proves_fingerprint(fp: &str, nonce: &str, reply: &serde_json::Value) -> bool {
+    let want: String = fp.chars().filter(|c| !c.is_whitespace() && *c != ':' && *c != '-').collect::<String>().to_ascii_lowercase();
+    let key = reply.get("publicKey").and_then(|v| v.as_str()).and_then(|s| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok());
+    let Some(key) = key.filter(|k| k.len() == 32) else { return false };
+    let digest = ring::digest::digest(&ring::digest::SHA256, &key);
+    let have: String = digest.as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
+    want.len() == 32 && want == have && crate::local::proves(&key, nonce, reply)
+}
+
+/// The hub at `base` proves it holds the key with fingerprint `fp` (GET
+/// /api/identity with a fresh nonce), before a pairing code goes there. Sends
+/// nothing secret. A 5xx or 429 is the hub's trouble, not a stranger.
+pub fn prove_fingerprint(base: &Url, fp: &str) -> Result<(), String> {
+    let nonce = crate::local::new_nonce();
+    let mut url = base.join("api/identity").map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("nonce", &nonce);
+    let reply = match agent().get(url.as_str()).call() {
+        Ok(resp) => resp.into_json::<serde_json::Value>().ok(),
+        Err(ureq::Error::Status(status, resp)) if status >= 500 || status == 429 => return Err(said(base, ureq::Error::Status(status, resp))),
+        Err(e @ ureq::Error::Transport(_)) => return Err(said(base, e)),
+        Err(_) => None,
+    };
+    match reply {
+        Some(r) if proves_fingerprint(fp, &nonce, &r) => Ok(()),
+        _ => Err(NOT_THE_CODES_HUB.into()),
+    }
+}
+
 /// A password goes only over https, or to this computer or a private network
 /// (docs/design/HUB-LOGIN-AND-IDENTITY.md 1): loopback, 10/8, 172.16/12,
 /// 192.168/16, 100.64/10 (Tailscale), fd00::/8, *.local and *.ts.net.
@@ -644,6 +691,51 @@ mod tests {
         let got = ipv4_first(vec![a("[2606:4700::1]:443"), a("104.21.0.1:443"), a("[2606:4700::2]:443"), a("172.67.0.1:443")]);
         assert_eq!(got, vec![a("104.21.0.1:443"), a("172.67.0.1:443"), a("[2606:4700::1]:443"), a("[2606:4700::2]:443")]);
         assert_eq!(ipv4_first(vec![a("[::1]:1")]), vec![a("[::1]:1")]);
+    }
+
+    // the key and signature of local.rs's fixture (made by node:crypto as the hub makes its key)
+    const FIXTURE_PUBLIC: &str = "julIIIdU_MQWrCl_L17QIz9HxrWRtvpDhiR4bquAYJM";
+    const FIXTURE_FP: &str = "70ebce543c957e2c118a4a21200684ea";
+    const FIXTURE_NONCE: &str = "abcdefghijklmnopqrstuvwx";
+    const FIXTURE_SIGNATURE: &str = "8uWmFeNOURG0Sd0-GniqesiVTrJltwjJAFEsxXHzwyvpa9R6TwrmMB_JmFpYR7VD3jvRFv0hPAdpDrLO-5TXAg";
+
+    #[test]
+    fn a_pairing_link_fingerprint_needs_the_hubs_signed_key() {
+        let reply = serde_json::json!({ "publicKey": FIXTURE_PUBLIC, "fingerprint": FIXTURE_FP, "signature": FIXTURE_SIGNATURE });
+        assert!(proves_fingerprint(FIXTURE_FP, FIXTURE_NONCE, &reply));
+        // as people copy it from Settings: groups, capitals
+        assert!(proves_fingerprint("70EB CE54 3C95 7E2C 118A 4A21 2006 84EA", FIXTURE_NONCE, &reply));
+        // another fingerprint, a short one, none: no
+        assert!(!proves_fingerprint("00ebce543c957e2c118a4a21200684ea", FIXTURE_NONCE, &reply));
+        assert!(!proves_fingerprint("70ebce54", FIXTURE_NONCE, &reply));
+        assert!(!proves_fingerprint("", FIXTURE_NONCE, &reply));
+        // a replayed answer (another nonce), a reply that only claims the fingerprint, no signature
+        assert!(!proves_fingerprint(FIXTURE_FP, "abcdefghijklmnopqrstuvwy", &reply));
+        let other = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let other = ring::signature::Ed25519KeyPair::from_pkcs8(other.as_ref()).unwrap();
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let theirs = b64.encode(ring::signature::KeyPair::public_key(&other).as_ref());
+        let signed = b64.encode(other.sign(format!("conclave-hub-identity-v1\n{FIXTURE_NONCE}").as_bytes()).as_ref());
+        assert!(!proves_fingerprint(FIXTURE_FP, FIXTURE_NONCE, &serde_json::json!({ "publicKey": theirs, "fingerprint": FIXTURE_FP, "signature": signed })));
+        assert!(!proves_fingerprint(FIXTURE_FP, FIXTURE_NONCE, &serde_json::json!({ "publicKey": FIXTURE_PUBLIC, "fingerprint": FIXTURE_FP })));
+        assert!(!proves_fingerprint(FIXTURE_FP, FIXTURE_NONCE, &serde_json::json!({ "ok": true })));
+    }
+
+    #[test]
+    fn a_stranger_at_the_address_gets_no_pairing_code() {
+        use std::io::Read;
+        // answers every request with a page that is not a proof (a captive portal, another server)
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}");
+            }
+        });
+        let base = normalize(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert_eq!(prove_fingerprint(&base, FIXTURE_FP), Err(NOT_THE_CODES_HUB.to_string()));
     }
 
     #[test]

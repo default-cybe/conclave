@@ -93,10 +93,10 @@ function openaiEffort(id: string): ModelEffort {
   return { levels: xhigh ? [...BASIC, 'xhigh'] : BASIC, off: false };
 }
 
-/** Gemini 3 and later take thinkingLevel (Pro: low or high), 2.5 a token budget. Neither turns off here. */
+/** Gemini 3 and later take thinkingLevel (Pro: low or high), 2.5 a token budget. Only 2.5 Flash and Flash-Lite turn off (budget 0). */
 function geminiEffort(id: string): ModelEffort {
   if (/^gemini-([3-9]|\d{2})/.test(id)) return { levels: id.includes('pro') ? ['low', 'high'] : BASIC, off: false, default: 'high' };
-  return { levels: BASIC, off: false };
+  return { levels: BASIC, off: /^gemini-2\.5-flash/.test(id) };
 }
 
 /**
@@ -143,6 +143,19 @@ export function clampEffort(setting: EffortSetting | undefined, e: ModelEffort |
     if (d < bd || (d === bd && EFFORTS.indexOf(l) < EFFORTS.indexOf(best))) best = l;
   }
   return best;
+}
+
+/**
+ * A request's thinking fitted to the model that serves it (a fallback route
+ * can differ from the one it was set for): none where the model does not
+ * think, Off only where it turns off, else its nearest level.
+ */
+export function fitThinking<T extends { effort?: Effort; off?: boolean }>(t: T | undefined, info: { thinking: boolean; effort?: ModelEffort }): T | undefined {
+  if (!t || !info.thinking) return undefined;
+  if (t.off) return info.effort && !info.effort.off ? undefined : t;
+  if (!t.effort || !info.effort) return t;
+  const level = clampEffort(t.effort, info.effort);
+  return level && level !== 'off' ? { ...t, effort: level } : undefined;
 }
 
 /** The settings a menu lists for a model, lowest first: Off when it exists, then its levels. */

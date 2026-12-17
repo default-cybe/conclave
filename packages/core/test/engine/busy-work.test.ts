@@ -84,6 +84,22 @@ describe('busyWork and isIdle', () => {
     expect(t.engine.isIdle()).toBe(true);
   });
 
+  test('a live or paused meeting and a calendar or mail write being applied block the hub, of any account; not a device', () => {
+    const db = t.engine.repos.db;
+    db.query(`INSERT INTO meetings (id, account_id, session_id, device, cwd, title, status, created_at) VALUES ('mt_1', 'acct_member', 's1', 'local', '/', 'standup', 'live', 1), ('mt_2', 'owner', 's2', 'local', '/', 'old', 'done', 1)`).run();
+    db.query(`INSERT INTO pim_proposals (id, kind, status, payload, created_at, account_id) VALUES ('pp_1', 'event', 'applying', '{}', 1, 'owner'), ('pp_2', 'mail', 'pending', '{}', 1, 'owner')`).run();
+    expect(t.engine.busyWork()).toEqual([
+      { kind: 'meeting', id: 'mt_1', name: 'standup', status: 'live' },
+      { kind: 'write', id: 'pp_1', name: 'calendar change' },
+    ]);
+    expect(t.engine.isIdle('dev_pc')).toBe(true);
+    db.query(`UPDATE meetings SET status = 'paused' WHERE id = 'mt_1'`).run();
+    expect(kinds()).toEqual(['meeting', 'write']);
+    db.query(`UPDATE meetings SET status = 'done' WHERE id = 'mt_1'`).run();
+    db.query(`UPDATE pim_proposals SET status = 'applied' WHERE id = 'pp_1'`).run();
+    expect(t.engine.isIdle()).toBe(true);
+  });
+
   test('with a device, only work on that device counts', async () => {
     const s = await t.engine.createSession({ title: 'remote', cwd: t.cwd });
     set(s, { status: 'running', device: 'dev_pc' });

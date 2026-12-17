@@ -61,6 +61,12 @@ describe('By chat', () => {
     expect(render(<ChatList data={{ ...data, chats: [] }} accountLabel={(x) => x} />)).toContain('No chat used these models');
   });
 
+  test('cache reads and writes show beside a chat; an older hub without them shows none', () => {
+    const cached = { ...data, chats: [{ ...data.chats[0], cacheReadTokens: 4_000_000, cacheWriteTokens: 300_000 }] };
+    expect(render(<ChatList data={cached} accountLabel={(x) => x} />)).toContain('4M cache read, 300K written');
+    expect(render(<ChatList data={data} accountLabel={(x) => x} />)).not.toContain('cache read');
+  });
+
   test('families group plan-prefixed models, most used first', () => {
     const f = familiesOf([row('claude-opus-5-5', 10), row('personal-gpt/gpt-6.1-sol', 50), row('gpt-6.2-sol', 20), row('glm-5.3', 5)]);
     expect([...f.keys()]).toEqual(['GPT', 'Opus', 'GLM']);
