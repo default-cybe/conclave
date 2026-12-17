@@ -575,7 +575,8 @@ public struct SwitchEstimate: Sendable, Hashable, Codable {
         full = try c.or(.full, SwitchMath())
         brief = try c.opt(.brief)
         askUsd = try c.or(.askUsd, 0)
-        confirm = try c.or(.confirm, false)
+        // required: a reply without a Boolean confirm throws, so the switch asks instead of handing over the full chat
+        confirm = try c.decode(Bool.self, forKey: .confirm)
         suggestBrief = try c.or(.suggestBrief, false)
     }
 }

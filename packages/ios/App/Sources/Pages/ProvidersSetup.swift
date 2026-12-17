@@ -389,7 +389,10 @@ struct SubscriptionsSetup: View {
             let r = try await hub.client.refreshModels()
             let failed = r["failed"]?.array?.compactMap(\.string) ?? []
             status = (try? await hub.client.subscriptions()) ?? status
-            await hub.loadModels(force: true)
+            guard await hub.loadModels(force: true) else {
+                line = "The hub read its models, but this list did not load. The picker tries again when you open it."
+                return
+            }
             line = failed.isEmpty ? "Read again." : "Read again. Could not ask \(failed.map { String($0.split(separator: ":").first ?? "") }.joined(separator: ", "))."
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)

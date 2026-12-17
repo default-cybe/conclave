@@ -401,7 +401,10 @@ struct ToolCheckTab: View {
     @State private var json = ""
     @State private var busy = false
     @State private var err: String?
-    @State private var result: (tool: String, r: ToolCheckResult)?
+    /// `key`: the call it answers; it shows only while the form still asks that call.
+    @State private var result: (key: String, tool: String, r: ToolCheckResult)?
+
+    private var key: String { ToolCheckWords.key(tool: tool, command: command, json: json, agent: agent, mode: mode, cwd: cwd) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -445,7 +448,7 @@ struct ToolCheckTab: View {
                 .buttonStyle(CVButton(look: .solid, height: 32)).disabled(busy)
                 .accessibilityIdentifier("tool-check")
             if let err { Text(err).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true) }
-            if let result {
+            if let result, result.key == key {
                 CardSection(title: ToolCheckWords.word(result.r)) {
                     ForEach(ToolCheckWords.lines(result.r, tool: result.tool), id: \.0) { l in CardRow(label: l.0, detail: l.1) { EmptyView() } }
                 }
@@ -466,14 +469,19 @@ struct ToolCheckTab: View {
         let input: JSONObject
         switch ToolCheckWords.input(tool: tool, command: command, json: json) {
         case .success(let v): input = v
-        case .failure(let e): err = e.message; return
+        case .failure(let e): result = nil; err = e.message; return
         }
+        let asked = key
         busy = true
         defer { busy = false }
         do {
-            result = (tool, try await hub.client.checkTool(tool, input: input, agent: agent, mode: mode, cwd: cwd))
+            let r = try await hub.client.checkTool(tool, input: input, agent: agent, mode: mode, cwd: cwd)
+            // the form moved on while the hub answered: that answer is for another call
+            guard asked == key else { return }
+            result = (asked, tool, r)
             err = nil
         } catch {
+            guard asked == key else { return }
             result = nil
             err = "Could not check the call. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)
         }

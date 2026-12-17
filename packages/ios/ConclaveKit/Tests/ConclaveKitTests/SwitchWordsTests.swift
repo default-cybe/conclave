@@ -31,4 +31,17 @@ struct SwitchWordsTests {
         #expect(SwitchWords.onEstimateError(ConclaveAPIError(status: 500, message: "HTTP 500")) == .ask)
         #expect(SwitchWords.onEstimateError(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad"))) == .ask)
     }
+
+    // a reply with no Boolean confirm is not "no need to ask": it fails to decode, so the sheet asks
+    @Test func anEstimateWithoutConfirmAsks() {
+        for json in [#"{}"#, #"{"tokens":182000,"confirm":null}"#] {
+            do {
+                _ = try JSONDecoder().decode(SwitchEstimate.self, from: Data(json.utf8))
+                Issue.record("decoded \(json)")
+            } catch {
+                #expect(SwitchWords.onEstimateError(error) == .ask)
+            }
+        }
+        #expect((try? JSONDecoder().decode(SwitchEstimate.self, from: Data(#"{"confirm":false}"#.utf8)))?.confirm == false)
+    }
 }

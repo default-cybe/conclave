@@ -10,23 +10,21 @@ struct UsageView: View {
     let hub: HubModel
     var open: (String) -> Void = { _ in }
     @State private var range = UsageRange.month
-    @State private var summary: UsageSummary?
+    /// The range's totals, comparison and By chat, read together; shown only while its range is picked.
+    @State private var data: UsageRangeData?
     /// This calendar month, for the savings line whatever the range.
     @State private var month: UsageSummary?
     @State private var limits: [LimitState]?
     /// The newest calls (GET /api/usage/recent), for the Recap whatever the range.
     @State private var recent: [UsageRecord]?
-    /// The same length just before the range, for the change on the tiles.
-    @State private var prev: UsageSummary?
     @State private var accounts: AccountsStatus?
     /// The first model of an on Usage fallback list: where a blocked vendor's calls go.
     @State private var fallback: String?
-    @State private var chats: UsageByChat?
     @State private var requests = false
     @State private var table = false
     @State private var showRecent = false
+    @State private var allModels = false
     @State private var pageError: String?
-    @State private var rangeError: String?
     @State private var reading = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -37,9 +35,11 @@ struct UsageView: View {
                 .disabled(reading)
                 .accessibilityIdentifier("usage-refresh")
         } content: {
+            let shown = data?.shown(for: range)
+            let rangeError = shown?.error
             Segmented(options: UsageRange.allCases.map { ($0, $0.label) }, selection: $range)
             if let error = rangeError ?? pageError { ErrorBox(message: error) { Task { await loadPage(); await loadRange() } } }
-            if summary == nil && limits == nil {
+            if shown?.summary == nil && limits == nil {
                 if (rangeError ?? pageError) == nil { LoadingLine() }
             } else {
                 if let totals = month?.totals, let line = ApiValue.savedSentence(totals) {
@@ -59,7 +59,7 @@ struct UsageView: View {
                         }
                     }
                 }
-                if let s = summary { totals(s) }
+                if let shown, let s = shown.summary { totals(s, prev: shown.prev, chats: shown.chats) } else if shown == nil { LoadingLine() }
             }
         }
         // a pull re-reads the plans' limits too, as Refresh limits does (Android's pull)
@@ -69,7 +69,7 @@ struct UsageView: View {
         .task(id: range) { await loadRange() }
     }
 
-    @ViewBuilder private func totals(_ s: UsageSummary) -> some View {
+    @ViewBuilder private func totals(_ s: UsageSummary, prev: UsageSummary?, chats: UsageByChat?) -> some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: Metrics(sizeClass).compact ? 2 : 4)
         VStack(alignment: .leading, spacing: 8) {
             Heading(text: "Totals")
@@ -105,7 +105,8 @@ struct UsageView: View {
         }
         if !s.byModel.isEmpty {
             // plans bill $0: rank by what the calls are worth, then by calls
-            let models = UsageWords.modelRows(s.byModel)
+            let every = UsageWords.modelRows(s.byModel, limit: .max)
+            let models = allModels ? every : Array(every.prefix(12))
             let top = Self.top(models)
             CardSection(title: "By model") {
                 ForEach(models, id: \.key) { m in
@@ -120,6 +121,10 @@ struct UsageView: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
+                if every.count > 12 {
+                    Button(allModels ? "Show the top 12" : "Show all \(every.count) models") { allModels.toggle() }
+                        .buttonStyle(CVButton(look: .quiet, height: 32)).padding(.horizontal, 8)
+                }
             }
         }
         // plan accounts bill $0: each one's bill beside what its calls are worth at API prices
@@ -128,7 +133,7 @@ struct UsageView: View {
         if !accounts.isEmpty {
             CardSection(title: "By account") {
                 ForEach(accounts, id: \.key) { a in
-                    CardRow(label: a.key, detail: "\(ApiValue.billedLine(a.costUsd, a.apiValueUsd)), \(a.calls) calls") { EmptyView() }
+                    CardRow(label: a.key, detail: UsageWords.accountLine(a)) { EmptyView() }
                 }
             }
         }
@@ -248,10 +253,7 @@ struct UsageView: View {
         async let ch = attempt { try await client.usageByChat(from: b.from, to: b.to) }
         let (rs, rp, rch) = await (s, p, ch)
         guard !Task.isCancelled, asked == range else { return }
-        // a failed comparison is no comparison, not the last range's
-        if case .success(let v) = rp { prev = v } else { prev = nil }
-        if case .success(let v) = rch { chats = v }
-        switch rs { case .success(let v): summary = v; rangeError = nil; case .failure(let e): rangeError = e.localizedDescription }
+        data = UsageRangeData(asked, summary: rs, prev: rp, chats: rch, last: data)
     }
 
     /// The hub reads every plan again (up to 8 s). A member gets 403 and keeps the stored values quietly.

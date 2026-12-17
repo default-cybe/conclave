@@ -338,6 +338,7 @@ struct MemberProviderKeys: View {
             try await hub.client.setProviderKey(p.provider, value)
             keys[p.provider] = nil
             if let me = try? await hub.client.me() { hub.setMe(me) }
+            await hub.loadModels(force: true)
             line = nil
         } catch { line = failed(error) }
     }

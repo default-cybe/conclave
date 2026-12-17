@@ -308,11 +308,11 @@ struct SubscriptionsView: View {
     }
 
     private func remove(_ a: SubscriptionAccount) async {
-        do { status = try await hub.client.removeSubscriptionAccount(a.name) } catch { line = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+        do { status = try await hub.client.removeSubscriptionAccount(a.name); await hub.loadModels(force: true) } catch { line = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
     }
 
     private func refresh(_ a: SubscriptionAccount) async {
-        do { status = try await hub.client.refreshSubscriptionAccount(a.name) } catch { line = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
+        do { status = try await hub.client.refreshSubscriptionAccount(a.name); await hub.loadModels(force: true) } catch { line = (error as? ConclaveAPIError)?.message ?? error.localizedDescription }
     }
 }
 

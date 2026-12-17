@@ -85,7 +85,7 @@ struct PaletteTests {
         #expect(p.json["agent"] == .string("security"))
     }
 
-    private let extensionTabs: Set<String> = ["overview", "discover", "skills", "commands", "hooks", "plugins", "mcp", "sources"]
+    private let extensionTabs: Set<String> = ["overview", "discover", "skills", "commands", "hooks", "plugins", "mcp", "tools", "sources"]
 
     // the sidebar's Inbox count: alerts, offers and what friends sent count, a note each
     @Test func inboxCountsEverythingWaiting() {

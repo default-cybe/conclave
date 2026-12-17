@@ -124,6 +124,12 @@ public enum ToolCheckWords {
         return .success(o)
     }
 
+    /// The call a result answers: any edit to the tool, its input, the agent, the mode or the folder makes a new one.
+    public static func key(tool: String, command: String, json: String, agent: String, mode: String, cwd: String?) -> String {
+        let input = (tool == "Bash" ? command : json).trimmingCharacters(in: .whitespacesAndNewlines)
+        return [tool, input, agent, mode, cwd ?? ""].joined(separator: "\u{0}")
+    }
+
     /// "Allowed", "Asks first" or "Denied".
     public static func word(_ r: ToolCheckResult) -> String { r.decision == "allow" ? "Allowed" : r.decision == "ask" ? "Asks first" : "Denied" }
 

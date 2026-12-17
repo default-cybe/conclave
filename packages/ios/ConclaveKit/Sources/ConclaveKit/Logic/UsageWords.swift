@@ -16,6 +16,33 @@ public enum UsageRange: Int, Sendable, CaseIterable, Hashable {
     }
 }
 
+/// One range's reads, published together so the totals, the comparison and By chat never mix two ranges.
+public struct UsageRangeData: Sendable, Hashable {
+    public var range: UsageRange
+    public var summary: UsageSummary?
+    public var prev: UsageSummary?
+    public var chats: UsageByChat?
+    public var error: String?
+
+    /// A failed comparison or By chat is left out, never the last range's. A failed summary keeps the
+    /// last one only when it was for this same range (a refresh), and says why.
+    public init(_ range: UsageRange, summary: Result<UsageSummary, any Error>, prev: Result<UsageSummary, any Error>,
+                chats: Result<UsageByChat, any Error>, last: UsageRangeData?) {
+        self.range = range
+        self.prev = try? prev.get()
+        self.chats = try? chats.get()
+        switch summary {
+        case .success(let v): self.summary = v
+        case .failure(let e):
+            self.summary = last?.range == range ? last?.summary : nil
+            error = e.localizedDescription
+        }
+    }
+
+    /// What to show while `range` is picked: nil until that range's own reads arrived.
+    public func shown(for range: UsageRange) -> UsageRangeData? { self.range == range ? self : nil }
+}
+
 /// Numbers and words of the Usage page (Android logic/Format.kt, logic/Home.kt percent, web Meter.tsx windowLabel).
 public enum UsageWords {
     /// "4h 12m", "2m 05s", "45s", "2d 3h"; zero or less is "now".
@@ -162,6 +189,11 @@ public enum UsageWords {
     public static func modelLine(_ b: UsageBucket) -> String {
         "\(b.calls) calls, \(tokens(b.inputTokens)) in, \(tokens(b.outputTokens)) out" + (cacheShare(b).map { ", \(percent($0)) read from cache" } ?? "")
             + (ApiValue.worthLine(b.costUsd, b.apiValueUsd).map { ", \($0)" } ?? "")
+    }
+
+    /// A By account row: the bill beside its worth, the calls and its cache read share.
+    public static func accountLine(_ b: UsageBucket) -> String {
+        "\(ApiValue.billedLine(b.costUsd, b.apiValueUsd)), \(b.calls) calls" + (cacheShare(b).map { ", \(percent($0)) read from cache" } ?? "")
     }
 
     /// Cache reads over all prompt tokens (web UsagePage cacheRate); nil with no prompt tokens.

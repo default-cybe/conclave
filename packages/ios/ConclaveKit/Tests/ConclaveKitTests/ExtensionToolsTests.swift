@@ -53,4 +53,19 @@ struct ToolCheckTests {
         #expect(ToolCheckWords.lines(d, tool: "Bash").map(\.0) == ["Reason", "Rule", "Dangerous command guard", "Hooks"])
         #expect(ToolCheckWords.lines(d, tool: "Bash")[2].1.hasPrefix("Fired. Deletes files."))
     }
+
+    // an Allowed for git status must not stay on screen once the command, agent, mode or folder changes
+    @Test func aResultBelongsToItsCall() {
+        let k = { (c: String, j: String, a: String, m: String, w: String?) in ToolCheckWords.key(tool: "Bash", command: c, json: j, agent: a, mode: m, cwd: w) }
+        let allowed = k("git status", "", "", "default", "/p")
+        #expect(k(" git status ", "", "", "default", "/p") == allowed)
+        #expect(k("git status", "{\"x\":1}", "", "default", "/p") == allowed)
+        #expect(k("git status && rm -rf /", "", "", "default", "/p") != allowed)
+        #expect(k("git status", "", "security", "default", "/p") != allowed)
+        #expect(k("git status", "", "", "bypass", "/p") != allowed)
+        #expect(k("git status", "", "", "default", "/q") != allowed)
+        #expect(k("git status", "", "", "default", nil) != allowed)
+        #expect(ToolCheckWords.key(tool: "Read", command: "", json: "{}", agent: "", mode: "default", cwd: nil)
+            != ToolCheckWords.key(tool: "Read", command: "", json: #"{"file_path":"/etc/shadow"}"#, agent: "", mode: "default", cwd: nil))
+    }
 }

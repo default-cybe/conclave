@@ -118,6 +118,12 @@ struct HubSettingsSections: View {
                                                                  set: { v in Task { await set("models.overflow.mode", .string(v ? "tier" : "off")) } }))
                     .labelsHidden().tint(Tone.signal).disabled(!adaptive)
             }
+            // web BusyGroup: whether overflow may spend API credit, and how long a busy route is waited for
+            if adaptive && ConfigPath.value(c, "models.overflow.mode")?.string != "off" {
+                toggle(c, "Also use pay-per-token keys", "models.overflow.metered", def: false, help: "Off: only plans take overflow. On: an API key may too, within its spend limits.")
+                NumberRow(label: "Wait before switching", unit: "s", help: "A home route with a shorter expected wait keeps the agent. 0 switches at once.",
+                          saved: ConfigPath.value(c, "models.overflow.waitSec")?.number ?? 15) { await set("models.overflow.waitSec", .number($0)) }
+            }
         }
         // web settings/workflows.tsx: the caps on workflow agents (WORKFLOW_LIMITS defaults and maxima)
         CardSection(title: "Workflow agents at once", note: "Only workflow agents count here. Extra calls wait in a queue and still finish. A higher number can hit a plan's rate limits sooner.") {
