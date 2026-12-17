@@ -131,12 +131,16 @@ struct LiveSyncTests {
     @Test func oneWindowInTheBackgroundLeavesTheOthersLive() {
         var f = ForegroundScenes()
         let a = UUID(), b = UUID()
-        #expect(f.set(a, foreground: true))
-        #expect(f.set(b, foreground: true))
-        #expect(f.set(b, foreground: false))
-        #expect(!f.set(a, foreground: false))
+        // #expect cannot call a mutating member: each result is read first
+        let one = f.set(a, foreground: true)
+        let two = f.set(b, foreground: true)
+        let bGone = f.set(b, foreground: false)
+        let aGone = f.set(a, foreground: false)
+        #expect(one && two && bGone)
+        #expect(!aGone)
         // a window closing that was never in front changes nothing
-        #expect(!f.set(UUID(), foreground: false))
+        let stranger = f.set(UUID(), foreground: false)
+        #expect(!stranger)
     }
 
     @Test func aBodyOfTheWrongShapeIsStillAnEventWithItsSeq() throws {
