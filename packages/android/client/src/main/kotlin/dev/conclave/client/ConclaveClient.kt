@@ -131,6 +131,9 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import okio.buffer
+import okio.sink
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -289,6 +292,20 @@ class ConclaveClient(
             throw ConclaveApiException(response.code, msg, text, retryAfter(response.header("retry-after")))
         }
         return bytes to response.header(header)
+    }
+
+    /** [getBytes] streamed into [file] as it arrives (a hub backup), so a large body never sits in memory. */
+    internal suspend fun getTo(segments: List<String>, query: Map<String, Any?>, file: File) {
+        val reqBuilder = Request.Builder().url(url(segments, query)).get()
+        if (token != null) {
+            identity?.ensure(this)
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+        val (response, text) = http.newCall(reqBuilder.build()).readTo(file)
+        if (!response.isSuccessful) {
+            val msg = errorMessage(text) ?: response.message.ifBlank { "HTTP ${response.code}" }
+            throw ConclaveApiException(response.code, msg, text, retryAfter(response.header("retry-after")))
+        }
     }
 
     /** [method] with raw [bytes] of [contentType] as the body (a profile picture), the reply as [de]. The same checks as [call]. */
@@ -1209,6 +1226,33 @@ internal suspend fun Call.readBytes(): Pair<Response, ByteArray> = suspendCancel
                 return
             }
             if (cont.isActive) cont.resume(response to bytes)
+        }
+    })
+}
+
+/** [readBytes] for a large body: a 2xx body goes into [file], any other is read as the error text. */
+internal suspend fun Call.readTo(file: File): Pair<Response, String> = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (cont.isActive) cont.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val text = try {
+                response.use { r ->
+                    if (r.isSuccessful) {
+                        file.sink().buffer().use { it.writeAll(r.body.source()) }
+                        ""
+                    } else {
+                        r.body.string()
+                    }
+                }
+            } catch (e: IOException) {
+                onFailure(call, e)
+                return
+            }
+            if (cont.isActive) cont.resume(response to text)
         }
     })
 }
