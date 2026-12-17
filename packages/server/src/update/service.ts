@@ -98,6 +98,8 @@ const KIND_WORDS: Record<BusyWorkDto['kind'], [string, string]> = {
   queued: ['queued message', 'queued messages'],
   workflow: ['workflow run', 'workflow runs'],
   routine: ['routine run', 'routine runs'],
+  meeting: ['meeting', 'meetings'],
+  write: ['calendar or mail write', 'calendar or mail writes'],
 };
 
 /** "2 sessions, 1 workflow run running: A, B, W." */
@@ -215,6 +217,7 @@ export class UpdateService {
       keyMissing: !key.ok,
       auto: { on: this.auto, window: this.window, hours: WINDOW_WORDS },
       ...(this.whenIdle ? { whenIdle: this.whenIdle } : {}),
+      idle: this.engine.isIdle(),
       ...(this.job ? { job: { ...this.job } } : {}),
     };
   }
@@ -446,6 +449,12 @@ export class UpdateService {
     }
     const latest = this.latest;
     if (!latest || !isNewer(latest.version, this.engine.version) || !this.install.canUpdate || this.running()) return;
+    // "Update when idle" was for that version: a newer release needs the owner again (or automatic updates)
+    if (whenIdle && whenIdle !== latest.version) {
+      this.engine.repos.kv.delete(WHEN_IDLE_KEY);
+      whenIdle = '';
+      if (!autoNow) return;
+    }
     // a version that failed or was rolled back is not tried again by itself (state.json keeps it over the restart)
     const failed = this.triedAuto.has(latest.version) || (this.job?.version === latest.version && this.job.phase !== 'done');
     if (!whenIdle && failed) return;

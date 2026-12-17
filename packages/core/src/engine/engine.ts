@@ -1151,7 +1151,9 @@ export class Engine implements EngineApi {
   /**
    * Work an update's restart would cut (server update/service.ts): sessions
    * running or waiting for the owner, background tasks, messages waiting to
-   * be sent, workflow runs and routine runs. With a device, only work there.
+   * be sent, workflow runs, routine runs, and on the hub itself live or
+   * paused meetings and calendar or mail writes being applied, every
+   * account's. With a device, only work there.
    * A session parked for a usage limit (waiting_reset) does not count: boot
    * keeps its status and its session.resume job is in the jobs table.
    */
@@ -1179,6 +1181,11 @@ export class Engine implements EngineApi {
     this.workflowRuns ??= new WorkflowStore(this.repos.db);
     for (const w of this.workflowRuns.listRuns({ statuses: ['running', 'queued'], limit: 100 })) if (on(w.device)) out.push({ kind: 'workflow', id: w.id, name: w.name, device: w.device, status: w.status });
     for (const r of this.routines.running?.() ?? []) if (on(r.device)) out.push({ kind: 'routine', id: r.id, name: r.name, ...(r.device ? { device: r.device } : {}) });
+    if (device) return out;
+    // the restart ends a meeting's streams, and a provider write cut midway is never retried (pim/store.ts)
+    const has = (table: string) => !!this.repos.db.query(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
+    if (has('meetings')) for (const m of this.repos.db.query(`SELECT id, title, status FROM meetings WHERE status IN ('live', 'paused')`).all() as Array<{ id: string; title: string; status: string }>) out.push({ kind: 'meeting', id: m.id, name: m.title, status: m.status });
+    if (has('pim_proposals')) for (const p of this.repos.db.query(`SELECT id, kind FROM pim_proposals WHERE status = 'applying'`).all() as Array<{ id: string; kind: string }>) out.push({ kind: 'write', id: p.id, name: p.kind === 'event' ? 'calendar change' : 'mail' });
     return out;
   }
   private workflowRuns?: WorkflowStore;

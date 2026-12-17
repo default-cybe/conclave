@@ -588,6 +588,7 @@ describe('automatic updates', () => {
     return {
       engine,
       svc,
+      releases,
       started,
       starts: () => starts,
       onFetch: (h: (url: string) => void) => (onFetch = h),
@@ -681,6 +682,34 @@ describe('automatic updates', () => {
       expect(a.svc.status().job).toMatchObject({ version: '0.5.0', by: 'auto' });
       await waitFor(() => a.starts() === 1, 3000, 'handed off');
       expect(a.svc.status().whenIdle).toBeUndefined();
+    } finally {
+      a.done();
+    }
+  });
+
+  test('Update when idle is for the version picked: a newer release that comes out meanwhile needs the owner again', async () => {
+    const a = auto({ updates: { auto: false } });
+    try {
+      a.engine.busyWork = () => [WORK];
+      await a.svc.applyWhenIdle('0.5.0', 'owner');
+      a.releases.publish('0.6.0', buildArchive('0.6.0'));
+      await a.svc.check();
+      a.engine.busyWork = () => [];
+      for (let i = 0; i < 3; i++) await a.svc.tick();
+      expect(a.started()).toBeUndefined();
+      expect(a.starts()).toBe(0);
+      expect(a.svc.status().whenIdle).toBeUndefined();
+    } finally {
+      a.done();
+    }
+  });
+
+  test('status says whether the hub is idle: the desktop app asks it before it updates and stops its hub', () => {
+    const a = auto();
+    try {
+      expect(a.svc.status().idle).toBe(true);
+      a.engine.busyWork = () => [WORK];
+      expect(a.svc.status().idle).toBe(false);
     } finally {
       a.done();
     }
