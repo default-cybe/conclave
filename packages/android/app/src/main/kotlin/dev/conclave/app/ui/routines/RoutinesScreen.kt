@@ -91,6 +91,7 @@ import dev.conclave.client.WatchSummary
 import dev.conclave.client.addRoutineSuggestion
 import dev.conclave.client.watch
 import dev.conclave.client.watches
+import dev.conclave.client.watchesStale
 import dev.conclave.client.logic.DayMark
 import dev.conclave.client.logic.RoutineDraft
 import dev.conclave.client.logic.RoutineSuggest
@@ -128,6 +129,7 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
         refresh()
         viewModelScope.launch {
             hub.events.collect { e ->
+                if (watchesStale(e, routines.value)) launch { loadWatches() }
                 when (e) {
                     is EngineEvent.RoutineUpdated -> upsert(e.routine)
                     is EngineEvent.RoutineDeleted -> routines.update { list -> list.filterNot { it.id == e.routineId } }
@@ -162,6 +164,7 @@ class RoutinesViewModel(hub: HubRepository) : HubViewModel(hub) {
     private suspend fun loadWatches() {
         try {
             watches.value = hub.api { it.watches() }.associateBy { it.routineId }
+            watchesMissing.value = false
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

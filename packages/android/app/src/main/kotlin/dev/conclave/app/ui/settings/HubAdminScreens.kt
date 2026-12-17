@@ -1,5 +1,6 @@
 package dev.conclave.app.ui.settings
 
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +42,10 @@ import dev.conclave.client.model.AuditEntry
 import dev.conclave.client.restore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 
@@ -67,40 +71,67 @@ fun BackupScreen(onBack: () -> Unit) {
     var sessions by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    // fetched before the picker opens, so a failed backup never leaves an empty file
-    var pending by remember { mutableStateOf<ByteArray?>(null) }
-    var picked by remember { mutableStateOf<Pair<ByteArray, BackupPreview>?>(null) }
+    // fetched into a fixed private file before the picker opens, so a failed backup never leaves an empty file
+    // and the picker's answer still finds it after the activity is recreated
+    val pending = remember(context) { File(context.cacheDir, "backup-save.json") }
+    // the picked file, copied once: the preview and the restore read the same bytes
+    val staged = remember(context) { File(context.cacheDir, "backup-restore.json") }
+    var picked by remember { mutableStateOf<Pair<File, BackupPreview>?>(null) }
     var settings by remember { mutableStateOf(true) }
-    var confirming by remember { mutableStateOf(false) }
+    // the selection the dialog asked about; a new pick clears it
+    var confirming by remember { mutableStateOf<Pair<File, BackupPreview>?>(null) }
     var done by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(staged) { onDispose { staged.delete() } }
 
     fun fail(e: Throwable) {
         problem = adminError(e, "backup and restore")
     }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val bytes = pending
-        pending = null
-        if (uri != null && bytes != null) scope.launch {
+        if (uri == null) {
+            pending.delete()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
             try {
-                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IOException("Could not write the file.") }
+                withContext(Dispatchers.IO) {
+                    if (!pending.exists()) throw IOException("The backup was lost before it was saved. Save a backup again.")
+                    context.contentResolver.openOutputStream(uri)?.use { out -> pending.inputStream().use { it.copyTo(out) } } ?: throw IOException("Could not write the file.")
+                }
                 snackbar.showSnackbar("Backup saved.")
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
+                // the picker already made the file: an empty or partial one must not pass for a backup
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) } }
+                if (e is CancellationException) throw e
                 fail(e)
+            } finally {
+                pending.delete()
             }
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri == null) return@rememberLauncherForActivityResult
+        // the old file and its dialog go before the new one is read, so they can never be restored in its place
+        picked = null
+        confirming = null
+        done = null
+        problem = null
+        busy = true
+        scope.launch {
             try {
-                val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("The file could not be read.") }
-                BackupWords.preview(bytes).onSuccess { p -> picked = bytes to p; settings = p.hasConfig; done = null; problem = null }.onFailure { problem = it.message }
+                val p = withContext(Dispatchers.IO) {
+                    (context.contentResolver.openInputStream(uri) ?: throw IOException("The file could not be read.")).use { input -> staged.outputStream().use { input.copyTo(it) } }
+                    staged.inputStream().buffered().use { BackupWords.preview(it) }
+                }
+                p.onSuccess { picked = staged to it; settings = it.hasConfig }.onFailure { staged.delete(); problem = it.message }
             } catch (e: CancellationException) {
+                staged.delete()
                 throw e
             } catch (e: Exception) {
+                staged.delete()
                 fail(e)
+            } finally {
+                busy = false
             }
         }
     }
@@ -122,11 +153,13 @@ fun BackupScreen(onBack: () -> Unit) {
                 problem = null
                 scope.launch {
                     try {
-                        pending = hub.api { it.backup(secrets = secrets, sessions = sessions) }
+                        hub.api { it.backup(pending, secrets = secrets, sessions = sessions) }
                         save.launch(BackupWords.fileName(info?.name.orEmpty(), LocalDate.now().toString()))
                     } catch (e: CancellationException) {
+                        pending.delete()
                         throw e
                     } catch (e: Exception) {
+                        pending.delete()
                         fail(e)
                     } finally {
                         busy = false
@@ -135,34 +168,34 @@ fun BackupScreen(onBack: () -> Unit) {
             })
 
             Group("Restore")
-            Note("Pick a file a backup saved. Sessions, notes and tasks this hub already has stay as they are; agents and routines from the file replace ones with the same name.")
-            NavRow(if (picked == null) "Choose a backup file" else "Choose another file", null, onClick = { open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) })
-            picked?.let { (_, p) ->
+            Note("Pick a file a backup saved. Sessions, notes and tasks this hub already has stay as they are; agents from the file replace ones with the same file name, routines ones with the same ID, and keys ones with the same name.")
+            NavRow(if (picked == null) "Choose a backup file" else "Choose another file", null, onClick = { if (!busy) open.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) })
+            picked?.let { sel ->
+                val p = sel.second
                 Note("From ${p.hubName.ifBlank { "a hub" }}, ${Format.relative(p.createdAt)}." + if (p.includesSecrets) " It holds keys and secrets." else " Keys were left out.")
                 if (p.hasConfig) ToggleRow("Restore settings too", "Merges the file's settings into this hub. The address, port and token never change.", settings) { settings = it }
-                NavRow(if (busy) "Restoring" else "Restore", BackupWords.sections(p, settings).joinToString(", ").ifEmpty { null }, chevron = false, onClick = { if (!busy) confirming = true })
+                NavRow(if (busy) "Restoring" else "Restore", BackupWords.sections(p, settings).joinToString(", ").ifEmpty { null }, chevron = false, onClick = { if (!busy) confirming = sel })
             }
             done?.let { Note(it, color = c.fg2) }
         }
     }
 
-    val sel = picked
-    if (confirming && sel != null) {
-        val parts = BackupWords.sections(sel.second, settings)
+    confirming?.let { sel ->
+        val config = settings
         ConfirmDialog(
             title = "Restore this backup?",
-            text = (if (parts.isEmpty()) "The file adds nothing this hub lacks." else "This hub gets: ${parts.joinToString(", ")}.") +
-                " Agents and routines with the same name are replaced. This cannot be undone.",
+            text = BackupWords.confirm(sel.second, config),
             confirmLabel = "Restore",
             destructive = true,
             onConfirm = {
-                confirming = false
+                confirming = null
                 busy = true
                 scope.launch {
                     try {
-                        val r = hub.api { it.restore(sel.first, config = settings) }
+                        val r = hub.api { it.restore(sel.first, config = config) }
                         done = BackupWords.result(r) + (if (r.missingKeys.isNotEmpty()) " Still without a key: ${r.missingKeys.joinToString(", ")}." else "")
                         picked = null
+                        sel.first.delete()
                         runCatching { hub.refreshAll() }
                     } catch (e: CancellationException) {
                         throw e
@@ -173,7 +206,7 @@ fun BackupScreen(onBack: () -> Unit) {
                     }
                 }
             },
-            onDismiss = { confirming = false },
+            onDismiss = { confirming = null },
         )
     }
 }

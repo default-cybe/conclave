@@ -1,14 +1,24 @@
 package dev.conclave.client
 
+import dev.conclave.client.model.EngineEvent
+import dev.conclave.client.model.Routine
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.put
+import java.io.File
+import java.io.InputStream
 
 // Watches in Routines (web features/watches), hub backup and restore (web
 // settings/backup.tsx) and automatic hub updates (web settings/updates.tsx):
@@ -64,6 +74,13 @@ suspend fun ConclaveClient.watches(): List<WatchSummary> = get(p("api", "watches
 
 suspend fun ConclaveClient.watch(routineId: String): WatchDetail = get(p("api", "watches", routineId), WatchDetail.serializer())
 
+/** Whether [e] leaves Routines' watch counts stale: a watch routine added or changed, or one of its runs finished. */
+fun watchesStale(e: EngineEvent, routines: List<Routine>): Boolean = when (e) {
+    is EngineEvent.RoutineUpdated -> e.routine.watch != null
+    is EngineEvent.RoutineRunEvent -> e.run.status != "running" && routines.any { it.id == e.run.routineId && it.watch != null }
+    else -> false
+}
+
 /** An item's photo, fetched and kept by the hub (404 when it has none). */
 suspend fun ConclaveClient.watchImage(routineId: String, itemId: String): ByteArray =
     getBytes(p("api", "watches", routineId, "items", itemId, "image")).first
@@ -71,13 +88,14 @@ suspend fun ConclaveClient.watchImage(routineId: String, itemId: String): ByteAr
 /**
  * GET /api/backup (owner only): the hub's state as the JSON file to save.
  * Keys stay out unless [secrets]; [sessions] false leaves sessions and messages out.
+ * Streamed into [to] so a large backup never sits in memory; [to] may be partial when it throws.
  */
-suspend fun ConclaveClient.backup(secrets: Boolean = false, sessions: Boolean = true): ByteArray =
-    getBytes(p("api", "backup"), mapOf("secrets" to if (secrets) 1 else null, "sessions" to if (sessions) null else 0)).first
+suspend fun ConclaveClient.backup(to: File, secrets: Boolean = false, sessions: Boolean = true) =
+    getTo(p("api", "backup"), mapOf("secrets" to if (secrets) 1 else null, "sessions" to if (sessions) null else 0), to)
 
-/** POST /api/restore (owner only) with the file [backup] saved; [config] false keeps this hub's settings. */
-suspend fun ConclaveClient.restore(backup: ByteArray, config: Boolean = true): RestoreResult =
-    sendBytes("POST", p("api", "restore"), backup, "application/json", RestoreResult.serializer(), mapOf("config" to if (config) null else 0))
+/** POST /api/restore (owner only) with the file [backup] saved, streamed from disk; [config] false keeps this hub's settings. */
+suspend fun ConclaveClient.restore(backup: File, config: Boolean = true): RestoreResult =
+    sendBody("POST", p("api", "restore"), uploadBody(backup.length(), contentType = "application/json") { backup.inputStream() }, RestoreResult.serializer(), mapOf("config" to if (config) null else 0))
 
 /** PUT /api/update/settings (owner only): [auto] on or off, [window] idle or night. Answers the update status, as hubUpdate. */
 suspend fun ConclaveClient.setAutoUpdate(auto: Boolean? = null, window: String? = null): JsonObject =
@@ -115,6 +133,37 @@ data class BackupPreview(
     val hasConfig: Boolean,
 )
 
+/** A list read one element at a time and only counted, so a backup's sessions never sit in memory together. */
+private object CountedList : KSerializer<Int> {
+    private val list = ListSerializer(JsonElement.serializer())
+    override val descriptor = list.descriptor
+
+    override fun deserialize(decoder: Decoder): Int {
+        val d = decoder.beginStructure(descriptor)
+        var n = 0
+        while (d.decodeElementIndex(descriptor) != CompositeDecoder.DECODE_DONE) d.decodeSerializableElement(descriptor, n++, JsonElement.serializer())
+        d.endStructure(descriptor)
+        return n
+    }
+
+    override fun serialize(encoder: Encoder, value: Int) = throw SerializationException("read only")
+}
+
+/** The parts of a backup file a preview reads; messages and every other key are skipped unread. */
+@Serializable
+private class BackupFile(
+    val format: String = "",
+    val createdAt: Long = 0,
+    val hub: JsonObject? = null,
+    val config: JsonObject? = null,
+    val secrets: JsonObject? = null,
+    @Serializable(CountedList::class) val agents: Int = 0,
+    @Serializable(CountedList::class) val routines: Int = 0,
+    @Serializable(CountedList::class) val tasks: Int = 0,
+    @Serializable(CountedList::class) val memories: Int = 0,
+    @Serializable(CountedList::class) val sessions: Int = 0,
+)
+
 /** The words of Backup and restore, the same as the web's backup.tsx. */
 object BackupWords {
     /** Same name the hub puts in Content-Disposition (web backupFileName). */
@@ -123,19 +172,37 @@ object BackupWords {
         return "conclave-backup-$name-$day.json"
     }
 
-    /** The file as a backup, or the reason it is not one. */
-    fun preview(bytes: ByteArray): Result<BackupPreview> = runCatching {
-        val o = runCatching { ConclaveJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()
-            ?: error("This is not a JSON file. Pick the .json file that a backup saved.")
-        if ((o["format"] as? JsonPrimitive)?.contentOrNull != "conclave-backup") error("This is not a Conclave backup. Pick the .json file that a backup saved.")
-        val counts = o["counts"]?.let { runCatching { ConclaveJson.decodeFromJsonElement(BackupCounts.serializer(), it) }.getOrNull() } ?: BackupCounts()
+    /**
+     * The file as a backup, or the reason it is not one. Counts and keys come from the sections a
+     * restore reads (core restoreBackup), not the file's own counts and includesSecrets, which may be missing or wrong.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun preview(input: InputStream): Result<BackupPreview> = runCatching {
+        val f = try {
+            ConclaveJson.decodeFromStream(BackupFile.serializer(), input)
+        } catch (_: IllegalArgumentException) {
+            // SerializationException is one
+            error("This is not a JSON file, or it is damaged. Pick the .json file that a backup saved.")
+        }
+        if (f.format != "conclave-backup") error("This is not a Conclave backup. Pick the .json file that a backup saved.")
         BackupPreview(
-            hubName = ((o["hub"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull.orEmpty(),
-            createdAt = (o["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0,
-            includesSecrets = (o["includesSecrets"] as? JsonPrimitive)?.booleanOrNull == true,
-            counts = counts,
-            hasConfig = (o["config"] as? JsonObject)?.isNotEmpty() == true,
+            hubName = (f.hub?.get("name") as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            createdAt = f.createdAt,
+            // core writes every non-empty string under secrets.providers and secrets.values
+            includesSecrets = listOf("providers", "values").any { k -> (f.secrets?.get(k) as? JsonObject)?.values?.any { (it as? JsonPrimitive)?.let { p -> p.isString && p.content.isNotEmpty() } == true } == true },
+            counts = BackupCounts(agents = f.agents, routines = f.routines, tasks = f.tasks, memories = f.memories, sessions = f.sessions),
+            hasConfig = f.config?.isNotEmpty() == true,
         )
+    }
+
+    fun preview(bytes: ByteArray): Result<BackupPreview> = preview(bytes.inputStream())
+
+    /** The confirmation's text: what the restore adds, and what it replaces (core restoreBackup matches agents by file and routines by id). */
+    fun confirm(p: BackupPreview, config: Boolean): String {
+        val parts = sections(p, config)
+        return (if (parts.isEmpty()) "The file adds nothing this hub lacks." else "This hub gets: ${parts.joinToString(", ")}.") +
+            (if (p.includesSecrets) " Keys in the file replace this hub's keys of the same name." else "") +
+            " Agents with the same file name and routines with the same ID are replaced. This cannot be undone."
     }
 
     private fun many(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"

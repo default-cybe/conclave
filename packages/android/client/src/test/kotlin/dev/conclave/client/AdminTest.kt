@@ -1,13 +1,20 @@
 package dev.conclave.client
 
+import dev.conclave.client.model.EngineEvent
+import dev.conclave.client.model.Routine
+import dev.conclave.client.model.RoutineRun
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -46,38 +53,73 @@ class AdminTest {
         assertEquals("/api/watches/r1/items/i%2F1/image", server.takeRequest().url.encodedPath)
     }
 
+    private fun temp(text: String? = null) = File.createTempFile("backup", ".json").apply { deleteOnExit(); text?.let { writeText(it) } }
+
     @Test
-    fun backupLeavesKeysOutUnlessAsked() = runBlocking {
+    fun backupLeavesKeysOutUnlessAskedAndStreamsIntoTheFile() = runBlocking {
         repeat(3) { server.enqueue(MockResponse(body = """{"format":"conclave-backup"}""")) }
         val c = client()
-        c.backup()
+        val out = temp()
+        c.backup(out)
         server.takeRequest().let {
             assertEquals("GET", it.method)
             assertEquals("/api/backup", it.url.encodedPath)
             assertNull(it.url.encodedQuery)
         }
-        c.backup(secrets = true)
+        assertEquals("""{"format":"conclave-backup"}""", out.readText())
+        c.backup(out, secrets = true)
         assertEquals("secrets=1", server.takeRequest().url.encodedQuery)
-        c.backup(sessions = false)
+        c.backup(out, sessions = false)
         assertEquals("sessions=0", server.takeRequest().url.encodedQuery)
+        server.enqueue(MockResponse(code = 403, body = """{"error":"Only the owner token"}"""))
+        assertEquals("Only the owner token", assertFailsWith<ConclaveApiException> { c.backup(out, secrets = true) }.message)
     }
 
     @Test
-    fun restorePostsTheFileAsIsAndConfigZeroKeepsSettings() = runBlocking {
-        val file = """{"format":"conclave-backup","counts":{"sessions":2}}"""
+    fun restoreStreamsTheFileAsIsAndConfigZeroKeepsSettings() = runBlocking {
+        val text = """{"format":"conclave-backup","sessions":[{},{}]}"""
+        val file = temp(text)
         repeat(2) { server.enqueue(MockResponse(body = """{"config":true,"secrets":0,"restored":{"sessions":2},"skipped":{},"missingKeys":[],"redacted":[]}""")) }
         val c = client()
-        val r = c.restore(file.encodeToByteArray())
+        val r = c.restore(file)
         server.takeRequest().let {
             assertEquals("POST", it.method)
             assertEquals("/api/restore", it.url.encodedPath)
             assertNull(it.url.encodedQuery)
-            assertEquals(file, it.body?.utf8())
+            assertEquals(text, it.body?.utf8())
+            assertEquals(text.length.toString(), it.headers["Content-Length"])
             assertTrue(it.headers["Content-Type"]!!.startsWith("application/json"))
         }
         assertEquals("Restored 2 sessions and your settings.", BackupWords.result(r))
-        c.restore(file.encodeToByteArray(), config = false)
+        c.restore(file, config = false)
         assertEquals("config=0", server.takeRequest().url.encodedQuery)
+    }
+
+    @Test
+    fun previewReadsTheSectionsARestoreWritesNotTheFilesOwnClaims() {
+        // an old file: keys and sessions, but no counts and no includesSecrets
+        val old = BackupWords.preview("""{"format":"conclave-backup","version":1,"secrets":{"providers":{"anthropic":"sk-x"},"values":{}},"sessions":[{"id":"s1"}],"messages":[{"id":"m1"},{"id":"m2"}]}""".encodeToByteArray()).getOrThrow()
+        assertTrue(old.includesSecrets)
+        assertEquals(listOf("1 session", "keys and secrets"), BackupWords.sections(old, config = false))
+        assertTrue("replace this hub's keys" in BackupWords.confirm(old, config = false))
+        // claims that contradict the sections: no keys and no sessions to restore
+        val lying = BackupWords.preview("""{"format":"conclave-backup","includesSecrets":true,"counts":{"sessions":5},"secrets":{"providers":{"a":""}},"sessions":[]}""".encodeToByteArray()).getOrThrow()
+        assertEquals(false, lying.includesSecrets)
+        assertEquals(emptyList<String>(), BackupWords.sections(lying, config = true))
+        assertEquals("The file adds nothing this hub lacks. Agents with the same file name and routines with the same ID are replaced. This cannot be undone.", BackupWords.confirm(lying, config = true))
+        // a section that is not a list is a damaged file, as the hub says
+        assertTrue(BackupWords.preview("""{"format":"conclave-backup","sessions":{}}""".encodeToByteArray()).isFailure)
+    }
+
+    @Test
+    fun watchCountsGoStaleOnANewWatchOrAFinishedRun() {
+        val watch = Routine("w", watch = buildJsonObject { put("url", "https://x") })
+        val plain = Routine("p")
+        assertTrue(watchesStale(EngineEvent.RoutineUpdated(watch), emptyList()))
+        assertFalse(watchesStale(EngineEvent.RoutineUpdated(plain), listOf(watch)))
+        assertTrue(watchesStale(EngineEvent.RoutineRunEvent(RoutineRun("r", routineId = "w", status = "ok")), listOf(watch, plain)))
+        assertFalse(watchesStale(EngineEvent.RoutineRunEvent(RoutineRun("r", routineId = "w", status = "running")), listOf(watch)))
+        assertFalse(watchesStale(EngineEvent.RoutineRunEvent(RoutineRun("r", routineId = "p", status = "ok")), listOf(watch, plain)))
     }
 
     @Test
@@ -97,13 +139,13 @@ class AdminTest {
     @Test
     fun aHubWithoutTheRouteAnswers404() = runBlocking {
         server.enqueue(MockResponse(code = 404, body = """{"error":"Not found"}"""))
-        assertEquals(404, assertFailsWith<ConclaveApiException> { client().backup() }.status)
+        assertEquals(404, assertFailsWith<ConclaveApiException> { client().backup(temp()) }.status)
     }
 
     @Test
     fun previewReadsAPickedFileAndListsWhatARestoreAdds() {
         val p = BackupWords.preview(
-            """{"format":"conclave-backup","createdAt":7,"hub":{"name":"Home Hub"},"includesSecrets":true,"config":{"ui":{}},"counts":{"sessions":1,"memories":3,"routines":0,"tasks":2,"agents":1,"messages":9}}""".encodeToByteArray(),
+            """{"format":"conclave-backup","createdAt":7,"hub":{"name":"Home Hub"},"includesSecrets":true,"config":{"ui":{}},"secrets":{"values":{"GH":"t"}},"sessions":[{}],"memories":[{},{},{}],"routines":[],"tasks":[{},{}],"agents":[{}],"messages":[{}]}""".encodeToByteArray(),
         ).getOrThrow()
         assertEquals("Home Hub", p.hubName)
         assertEquals(listOf("1 session", "3 notes", "2 tasks", "1 agent", "keys and secrets", "settings"), BackupWords.sections(p, config = true))

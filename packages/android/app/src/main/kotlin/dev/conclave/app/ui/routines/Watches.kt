@@ -27,6 +27,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,7 @@ internal fun WatchesSection(routines: List<Routine>, summaries: Map<String, Watc
             Text("This hub does not keep watch items yet. Update the hub to see them here.", style = ConclaveType.meta, color = c.fg3)
             return@Column
         }
-        routines.forEach { r ->
+        for (r in routines) key(r.id) {
             val s = summaries?.get(r.id)
             Row(Modifier.fillMaxWidth().clickable { onOpen(r) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 WatchPhoto(r.id, s?.cover?.itemId, 44.dp)
@@ -146,6 +147,8 @@ private fun WatchPhoto(routineId: String, itemId: String?, size: Dp) {
     val hub = LocalAppContainer.current.hub
     val px = with(LocalDensity.current) { size.roundToPx() }
     val pic by produceState<ImageBitmap?>(null, routineId, itemId) {
+        // produceState keeps its value across key changes: drop the last cover first
+        value = null
         if (itemId == null) return@produceState
         val bytes = runCatching { hub.api { it.watchImage(routineId, itemId) } }.getOrNull() ?: return@produceState
         value = withContext(Dispatchers.Default) {
