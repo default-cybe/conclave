@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- A workflow budget can now also cap input tokens and the number of agent calls, and side calls a tool makes (Consult, WebFetch questions) now count toward a session's token totals and limits.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

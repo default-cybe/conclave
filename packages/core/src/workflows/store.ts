@@ -202,7 +202,7 @@ export interface RunRow {
   result?: unknown;
   error?: string;
   /** The run's limits, and what earlier attempts of this run spent (kept across resumes; not sent to clients). */
-  budget?: { tokens?: number; costUsd?: number; priorTokens?: number; priorCostUsd?: number };
+  budget?: { tokens?: number; costUsd?: number; inputTokens?: number; calls?: number; priorTokens?: number; priorCostUsd?: number; priorInputTokens?: number; priorCalls?: number };
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
@@ -742,7 +742,9 @@ export function runDto(r: RunRow, calls: CallRow[]): WorkflowRun {
     phases: r.phases,
     phaseIndex: r.phaseIndex,
     ...(phaseTitle ? { phaseTitle } : {}),
-    ...(r.budget && (r.budget.tokens || r.budget.costUsd) ? { budget: { ...(r.budget.tokens ? { tokens: r.budget.tokens } : {}), ...(r.budget.costUsd ? { costUsd: r.budget.costUsd } : {}) } } : {}),
+    ...(r.budget && (r.budget.tokens || r.budget.costUsd || r.budget.inputTokens || r.budget.calls)
+      ? { budget: { ...(r.budget.tokens ? { tokens: r.budget.tokens } : {}), ...(r.budget.costUsd ? { costUsd: r.budget.costUsd } : {}), ...(r.budget.inputTokens ? { inputTokens: r.budget.inputTokens } : {}), ...(r.budget.calls ? { calls: r.budget.calls } : {}) } }
+      : {}),
     inputTokens: r.inputTokens,
     outputTokens: r.outputTokens,
     costUsd: r.costUsd,

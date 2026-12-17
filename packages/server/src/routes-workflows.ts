@@ -43,7 +43,10 @@ export function startInput(body: Record<string, unknown>): StartWorkflowInput {
     const b = body.budget as Record<string, unknown>;
     const tokens = optPositive(b.tokens, 'budget.tokens');
     const costUsd = optPositive(b.costUsd, 'budget.costUsd');
-    if (tokens || costUsd) budget = { ...(tokens ? { tokens: Math.floor(tokens) } : {}), ...(costUsd ? { costUsd } : {}) };
+    const inputTokens = optPositive(b.inputTokens, 'budget.inputTokens');
+    const calls = optPositive(b.calls, 'budget.calls');
+    if (tokens || costUsd || inputTokens || calls)
+      budget = { ...(tokens ? { tokens: Math.floor(tokens) } : {}), ...(costUsd ? { costUsd } : {}), ...(inputTokens ? { inputTokens: Math.floor(inputTokens) } : {}), ...(calls ? { calls: Math.floor(calls) } : {}) };
   }
   if (body.background !== undefined && typeof body.background !== 'boolean') throw badRequest('background must be true or false');
   return {

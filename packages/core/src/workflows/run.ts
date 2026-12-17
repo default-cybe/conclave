@@ -95,6 +95,17 @@ function firstLine(s: string, n = 80): string {
   return oneLine(s.split('\n').find((l) => l.trim()) ?? s, n);
 }
 
+/** What an input budget counts for one call: fresh input plus cache writes, from its child session when there is one (cache reads are left out). */
+export function callInput(engine: Engine, c: CallRow): number {
+  const s = c.childSessionId ? engine.getSession(c.childSessionId) : undefined;
+  return s ? s.stats.inputTokens + (s.stats.cacheWriteTokens ?? 0) : c.inputTokens;
+}
+
+/** An agent() call this attempt made: replays and calls skipped in an earlier attempt never ran. */
+export function liveAgent(c: CallRow): boolean {
+  return c.kind === 'agent' && c.state !== 'cached' && (c.state !== 'skipped' || !!c.startedAt);
+}
+
 export class LiveRun {
   readonly controller = new AbortController();
   readonly calls = new Map<number, CallRow>();
@@ -328,11 +339,27 @@ export class LiveRun {
     return out;
   }
 
-  /** True when the run's token or cost budget is used up. */
+  /** Fresh input and cache-write tokens this run spent, counted like spentTokens. */
+  spentInput(): number {
+    let out = this.row.budget?.priorInputTokens ?? 0;
+    for (const c of this.calls.values()) if (c.state !== 'cached') out += callInput(this.engine, c);
+    return out;
+  }
+
+  /** agent() calls this run made, earlier attempts included. */
+  spentCalls(): number {
+    let out = this.row.budget?.priorCalls ?? 0;
+    for (const c of this.calls.values()) if (liveAgent(c)) out++;
+    return out;
+  }
+
+  /** True when the run's token, input, call or cost budget is used up. */
   overBudget(): boolean {
     const b = this.row.budget;
     if (!b) return false;
     if (b.tokens && this.spentTokens() >= b.tokens) return true;
+    if (b.inputTokens && this.spentInput() >= b.inputTokens) return true;
+    if (b.calls && this.spentCalls() >= b.calls) return true;
     if (b.costUsd && this.spentCost() >= b.costUsd) return true;
     return false;
   }
@@ -518,7 +545,10 @@ export class LiveRun {
     if (this.row.scoped && spec.conclave) await this.scopeOf(spec.conclave);
     if (this.overBudget()) {
       this.budgetHit = true;
-      throw new Error(`Workflow budget reached: ${this.spentTokens()} output tokens spent of ${this.row.budget?.tokens ?? 'no token limit'}${this.row.budget?.costUsd ? `, $${this.spentCost().toFixed(2)} of $${this.row.budget.costUsd}` : ''}`);
+      const b = this.row.budget;
+      throw new Error(
+        `Workflow budget reached: ${this.spentTokens()} output tokens spent of ${b?.tokens ?? 'no token limit'}${b?.inputTokens ? `, ${this.spentInput()} input tokens of ${b.inputTokens}` : ''}${b?.calls ? `, ${this.spentCalls()} agent calls of ${b.calls}` : ''}${b?.costUsd ? `, $${this.spentCost().toFixed(2)} of $${b.costUsd}` : ''}`,
+      );
     }
     this.agentCount++;
     const key = callKey(keyParts(spec));

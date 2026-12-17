@@ -214,7 +214,8 @@ export interface WorkflowRun {
   /** Index into phases of the current phase, -1 before the first phase() call. */
   phaseIndex: number;
   phaseTitle?: string;
-  budget?: { tokens?: number; costUsd?: number };
+  /** tokens: output tokens; inputTokens: fresh input plus cache writes (cache reads are left out); calls: agent() calls. */
+  budget?: { tokens?: number; costUsd?: number; inputTokens?: number; calls?: number };
   /** The run's own #419 controls, when any is set (PATCH /api/workflows/runs/:id/controls). */
   controls?: RunControls;
   /** Calls waiting on a route now (#419): the route, its label, the call's place in line and any backoff. */
@@ -319,7 +320,8 @@ export interface WorkflowStatusView {
   counts: WorkflowCounts;
   tokens: { input: number; output: number };
   costUsd: number;
-  budget?: { tokens?: number; costUsd?: number };
+  /** tokens: output tokens; inputTokens: fresh input plus cache writes (cache reads are left out); calls: agent() calls. */
+  budget?: { tokens?: number; costUsd?: number; inputTokens?: number; calls?: number };
   /** The run's own error, then each failed or skipped call's (the newest 50 when there are more). */
   errors: Array<{ seq?: number; label?: string; error: string }>;
   /** All errors, including those left out of errors. */
@@ -346,7 +348,8 @@ export interface StartWorkflowInput {
   sessionId?: string;
   device?: string;
   cwd?: string;
-  budget?: { tokens?: number; costUsd?: number };
+  /** tokens: output tokens; inputTokens: fresh input plus cache writes (cache reads are left out); calls: agent() calls. */
+  budget?: { tokens?: number; costUsd?: number; inputTokens?: number; calls?: number };
   resumeFromRunId?: string;
   /** Return at once; the result reaches the session as a <workflow_result> reminder. */
   background?: boolean;
