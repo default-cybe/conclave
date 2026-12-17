@@ -315,7 +315,7 @@ describe('writing behind approval', () => {
   test("hub start recovers a member's interrupted write without opening the member's store", async () => {
     const { db, repos } = await setup();
     const member = new PimStore(db, repos.kv, () => NOW, 'acct_member');
-    const p = member.addProposal({ kind: 'event', payload: { action: 'create', calendar: 'Personal', event: { title: 'Run', start: '2026-10-22T07:00', end: '2026-10-22T07:45' } } as ProposalPayload });
+    const p = member.addProposal({ kind: 'event', payload: { dto: { kind: 'event', summary: 'Run' } } as unknown as ProposalPayload });
     expect(member.claim(p.id)).toBe(true);
     // the hub stopped; at start only the owner's store is made
     new PimService({ db, kv: repos.kv, secret: () => undefined, setSecret: () => undefined, zone: () => 'Europe/Berlin', now: () => NOW }).store.recoverInterrupted();

@@ -49,13 +49,14 @@ export interface RoutinesOptions {
 const NOTIFY = new Set<Routine['notify']>(['always', 'on_error', 'on_attention', 'never']);
 const PRECHECK_KEEP = 2000;
 
-/** kv key: hash of the full precheck output of the routine's last run that went ahead and finished ok. */
+/** kv key: hash of the precheck (command, device, folder) and its full output, of the routine's last run that went ahead and finished ok. */
 function precheckKey(id: string): string {
   return `routine.precheck.${id}`;
 }
 
-function hashText(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
+/** An edited precheck never matches the old one's output, even from a run that started before the edit. */
+function hashText(r: Routine, text: string): string {
+  return createHash('sha256').update(JSON.stringify([r.precheck, r.device ?? null, r.cwd ?? null, text])).digest('hex');
 }
 
 /**
@@ -460,7 +461,7 @@ export class Routines implements RoutineService {
    */
   private async precheck(r: Routine): Promise<{ skip: boolean; output: string; hash?: string; reason?: string; context?: string }> {
     let res: Awaited<ReturnType<PrecheckRunner>>;
-    const went = (full: string) => ({ output: full.slice(0, PRECHECK_KEEP), hash: hashText(full) });
+    const went = (full: string) => ({ output: full.slice(0, PRECHECK_KEEP), hash: hashText(r, full) });
     try {
       res = await this.precheckRunner!(r, r.precheck!);
     } catch (err) {
@@ -471,13 +472,13 @@ export class Routines implements RoutineService {
     if (res.skipReason) return { skip: true, output, reason: res.skipReason };
     const same = (hash: string) => this.repos.kv.get<string | undefined>(precheckKey(r.id), undefined) === hash;
     if (res.context && full) {
-      const hash = hashText(full);
+      const hash = hashText(r, full);
       return { skip: same(hash), output, hash, context: res.context };
     }
     if (res.timedOut) return { skip: false, ...went(`precheck timed out${full ? `: ${full}` : ''}`) };
     if (res.exitCode !== 0 && res.exitCode !== null) return { skip: false, ...went(`precheck exited ${res.exitCode}${full ? `: ${full}` : ''}`) };
     if (!full) return { skip: true, output };
-    const hash = hashText(full);
+    const hash = hashText(r, full);
     return { skip: same(hash), output, hash };
   }
 
