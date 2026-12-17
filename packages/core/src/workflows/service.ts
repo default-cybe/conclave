@@ -42,7 +42,7 @@ import { newId } from '../util/ids';
 import { logger } from '../util/log';
 import { WorkflowStore, runDto, callDto, sha256, type CallRow, type RunRow } from './store';
 import { WorkflowRegistry, loadMeta, readScriptFile, summaryOf, type RegistryDeps } from './registry';
-import { LiveRun, SKIPPED_BY_OWNER } from './run';
+import { LiveRun, SKIPPED_BY_OWNER, callInput, liveAgent } from './run';
 import { DEFAULTS, LEGACY, Semaphore, SemaphoreMap, budgetWord, count, type RunCaps } from './limits';
 import { adaptiveOn, routesOf } from '../limits/attached';
 import { priorityWeight } from '../limits/routes';
@@ -856,7 +856,11 @@ export class WorkflowService {
       meta = { ...meta, permissions: { ...(Array.isArray(perms.deny) ? { deny: perms.deny } : {}) } };
     }
     const tokens = input.budget?.tokens ?? (opts.ownerText ? budgetWord(opts.ownerText) : undefined);
-    const budget = tokens || input.budget?.costUsd ? { ...(tokens ? { tokens } : {}), ...(input.budget?.costUsd ? { costUsd: input.budget.costUsd } : {}) } : undefined;
+    const { costUsd, inputTokens, calls } = input.budget ?? {};
+    const budget =
+      tokens || costUsd || inputTokens || calls
+        ? { ...(tokens ? { tokens } : {}), ...(costUsd ? { costUsd } : {}), ...(inputTokens ? { inputTokens } : {}), ...(calls ? { calls } : {}) }
+        : undefined;
     const now = Date.now();
     const row: RunRow = {
       id,
@@ -1249,8 +1253,16 @@ export class WorkflowService {
     const liveCalls = calls.filter((c) => c.state !== 'cached');
     const priorTokens = pastBudget ? 0 : (row.budget?.priorTokens ?? 0) + liveCalls.reduce((n, c) => n + c.outputTokens, 0);
     const priorCostUsd = pastBudget ? 0 : (row.budget?.priorCostUsd ?? 0) + liveCalls.reduce((n, c) => n + c.costUsd, 0);
-    const { priorTokens: _pt, priorCostUsd: _pc, ...limits } = row.budget ?? {};
-    const budget = { ...limits, ...(priorTokens ? { priorTokens } : {}), ...(priorCostUsd ? { priorCostUsd: Math.round(priorCostUsd * 1e6) / 1e6 } : {}) };
+    const priorInputTokens = pastBudget ? 0 : (row.budget?.priorInputTokens ?? 0) + liveCalls.reduce((n, c) => n + callInput(this.engine, c), 0);
+    const priorCalls = pastBudget ? 0 : (row.budget?.priorCalls ?? 0) + liveCalls.filter(liveAgent).length;
+    const { priorTokens: _pt, priorCostUsd: _pc, priorInputTokens: _pi, priorCalls: _pn, ...limits } = row.budget ?? {};
+    const budget = {
+      ...limits,
+      ...(priorTokens ? { priorTokens } : {}),
+      ...(priorCostUsd ? { priorCostUsd: Math.round(priorCostUsd * 1e6) / 1e6 } : {}),
+      ...(priorInputTokens ? { priorInputTokens } : {}),
+      ...(priorCalls ? { priorCalls } : {}),
+    };
     this.store.deleteCalls(id);
     const next: RunRow = {
       ...row,

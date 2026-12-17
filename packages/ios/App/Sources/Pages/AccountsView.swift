@@ -386,8 +386,9 @@ struct AccountsView: View {
         do {
             status = try await op()
             line = done
-            // the summary and alerts follow the plans
+            // the summary and alerts follow the plans; a short name or order changes the picker's routes
             await loadOverview()
+            await hub.loadModels(force: true)
             return true
         } catch {
             line = "Failed. " + ((error as? ConclaveAPIError)?.message ?? error.localizedDescription)

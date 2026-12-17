@@ -88,7 +88,7 @@ import kotlinx.coroutines.CancellationException
  * row opens the agent's transcript, read only.
  */
 @Composable
-fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String) -> Unit) {
+fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String) -> Unit, onOpenLimits: (() -> Unit)? = null) {
     val hub = LocalAppContainer.current.hub
     val vm: RunViewModel = viewModel(key = "run:$runId") { RunViewModel(hub, runId) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -96,6 +96,7 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
     val connection by hub.connection.collectAsStateWithLifecycle()
     val devices by hub.devices.collectAsStateWithLifecycle()
     val hubOverflow by vm.hubOverflow.collectAsStateWithLifecycle()
+    val me by hub.me.collectAsStateWithLifecycle()
     val snackbar = rememberToasts()
     MessagesEffect(vm.messages, snackbar)
     var stopping by remember { mutableStateOf(false) }
@@ -143,6 +144,8 @@ fun WorkflowRunScreen(runId: String, onBack: () -> Unit, onOpenSession: (String)
                                 activityText = activity?.text,
                                 deviceName = devices.firstOrNull { it.id == r.device }?.name?.ifBlank { null } ?: if (r.device == "local") "the hub" else r.device,
                                 onOpenSession = onOpenSession,
+                                // the caps parked calls wait on (Settings, Workflows): the owner's, as web RunView
+                                onOpenLimits = onOpenLimits?.takeIf { me?.isOwner == true },
                             )
                         }
                         if (WorkflowWords.isLive(r.status)) item(key = "limits") { RunControlsRow(r, hubOverflow) { vm.setControls(it) } }
@@ -251,6 +254,7 @@ private fun StatusBlock(
     activityText: String?,
     deviceName: String,
     onOpenSession: (String) -> Unit,
+    onOpenLimits: (() -> Unit)? = null,
 ) {
     val c = Conclave.colors
     val run = detail.run
@@ -281,6 +285,9 @@ private fun StatusBlock(
         Text(meta, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(start = 26.dp))
         run.sessionId?.let { sid ->
             TextButton(onClick = { onOpenSession(sid) }, modifier = Modifier.padding(start = 14.dp)) { Text("Open the session") }
+        }
+        if (run.counts.parked > 0 && onOpenLimits != null) {
+            TextButton(onClick = onOpenLimits, modifier = Modifier.padding(start = 14.dp)) { Text("${run.counts.parked} waiting for a limit. Adaptive limits", color = c.warn) }
         }
         val budget = run.budget?.tokens
         if (budget != null && budget > 0) {

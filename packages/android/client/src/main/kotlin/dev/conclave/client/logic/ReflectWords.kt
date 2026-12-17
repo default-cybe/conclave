@@ -1,5 +1,6 @@
 package dev.conclave.client.logic
 
+import dev.conclave.client.model.ModelGroup
 import dev.conclave.client.model.ReflectExcluded
 import dev.conclave.client.model.ReflectInfo
 import dev.conclave.client.model.ReflectModels
@@ -170,6 +171,26 @@ object ReflectWords {
         if (parts.isEmpty()) return null
         return "Left out: ${parts.joinToString(" and ")}. Only titles and short summaries are read, never mail, files or tool output."
     }
+
+    /** "HH:MM", 24 hours (web reflectWords.ts TIME). */
+    fun validTime(t: String): Boolean = Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(t)
+
+    /** The Model choice: "default", "fast" (the small model) or "other" (web modelChoice). */
+    fun modelChoice(model: String?): String = when {
+        model.isNullOrBlank() -> "default"
+        model == "fast" -> "fast"
+        else -> "other"
+    }
+
+    /** What a Default or Small tap saves: "" (the default model) or "fast"; null for Other, which opens the picker. */
+    fun modelValue(choice: String): String? = when (choice) {
+        "default" -> ""
+        "fast" -> "fast"
+        else -> null
+    }
+
+    /** Other offers no coding agent (web harnesses={false}): the routine reads private chats and notes. */
+    fun pickable(groups: List<ModelGroup>): List<ModelGroup> = groups.filter { it.type != "acp" && !ModelRefs.isHarness(it.provider) }
 
     /** The model in words. */
     fun model(model: String?): String = when {

@@ -173,10 +173,10 @@ class ChatThreadViewModel(
     /** Kept on disk too ([ComposerDraft]), so they survive Android closing the app. */
     val draft = MutableStateFlow("")
     val attachments = MutableStateFlow<List<Attachment>>(emptyList())
-    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments) { say(it) }
+    private val saved = ComposerDraft(viewModelScope, drafts, sessionId, draft, attachments, _session.map { it?.isIncognito }) { say(it) }
 
     /** Comments on diff lines, in the tray over the composer (LineComments.kt). */
-    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId)
+    val comments = dev.conclave.client.logic.SessionComments(viewModelScope, drafts, sessionId, incognito = _session.map { it?.isIncognito })
 
     /** Send to agent: the tray's comments as one message, queued while a turn runs. */
     fun sendComments(busy: Boolean) {
@@ -185,6 +185,12 @@ class ChatThreadViewModel(
 
     /** A file the hub could not read: its words, while the owner chooses to send without it. */
     val lossAsk = MutableStateFlow<String?>(null)
+
+    /** The message [lossAsk] is about: Send without it sends this one, never the box as it is now. */
+    private var lossFor: PendingQueue.Unsent? = null
+
+    /** Sends the hub refused while the box held newer typing: each waits whole over the box. */
+    val unsent = MutableStateFlow<List<PendingQueue.Unsent>>(emptyList())
 
     /** Messages an edit or retry is replacing: hidden until the hub drops them. */
     private val hidden = MutableStateFlow<Set<String>>(emptySet())
@@ -206,6 +212,12 @@ class ChatThreadViewModel(
 
     /** The files this app sent with a waiting message, so its bubble shows the pictures before the hub has stored them. */
     val previews = MutableStateFlow<Map<String, List<Attachment>>>(emptyMap())
+
+    init {
+        // a queue event, a load or the message that took one: files of messages no longer waiting (ran or left) go
+        // checked against the transcript now, not the list emitted, so a send made since keeps its files
+        viewModelScope.launch { queued.collect { previews.update { m -> PendingQueue.livePreviews(m, transcript.value.pending) } } }
+    }
 
     /** /btw answers over the composer (web BtwCards). */
     val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
@@ -311,8 +323,7 @@ class ChatThreadViewModel(
                 pendingRan = false
                 turnStartedAt.value = null
                 awaitingReply = null
-                if (draft.value.isEmpty()) draft.value = p.text
-                if (attachments.value.isEmpty()) attachments.value = p.attachments
+                giveBack(PendingQueue.Unsent(p.text, p.attachments))
             }
             else -> turnStartedAt.value = null
         }
@@ -449,19 +460,53 @@ class ChatThreadViewModel(
     /** The owner chose to send the message without the file the hub could not read. */
     fun sendWithoutLost() {
         lossAsk.value = null
-        send(loss = "drop")
+        // only the message the hub refused goes, never what was typed since
+        lossFor?.let { send(loss = "drop", held = it) }
+        lossFor = null
     }
 
     fun dismissLossAsk() {
         lossAsk.value = null
+        lossFor = null
     }
 
-    private fun send(loss: String?) {
-        val text = draft.value.trim()
-        val files = attachments.value
+    /** Send a held message again, as it went. */
+    fun resendUnsent(u: PendingQueue.Unsent) = send(loss = null, held = u)
+
+    /** A held message into the box, after what is typed there (as Edit on a waiting one). */
+    fun editUnsent(u: PendingQueue.Unsent) {
+        unsent.update { it - u }
+        draft.value = PendingQueue.editInto(draft.value, u.text)
+        attachments.update { it + u.files }
+    }
+
+    fun dropUnsent(u: PendingQueue.Unsent) = unsent.update { it - u }
+
+    /** A send that did not go comes back whole (PendingQueue.restore): the line that says where. */
+    private fun giveBack(u: PendingQueue.Unsent): String {
+        val (t, f, held) = PendingQueue.restore(draft.value, attachments.value, unsent.value, u)
+        draft.value = t
+        attachments.value = f
+        unsent.value = held
+        return if (held.isEmpty() || held.last() !== u) " Your message is back in the box." else " Your message waits over the box."
+    }
+
+    /** A send takes its message: the held copy, and the box when it is the box's (or the box shows it whole). */
+    private fun take(held: PendingQueue.Unsent?) {
+        if (held != null) unsent.update { it - held }
+        if (held == null || PendingQueue.isSent(draft.value, attachments.value, held)) {
+            draft.value = ""
+            attachments.value = emptyList()
+        }
+    }
+
+    /** Sends the box, or [held] as it went (a held message, or the one a loss choice is about). */
+    private fun send(loss: String?, held: PendingQueue.Unsent? = null) {
+        val text = held?.text ?: draft.value.trim()
+        val files = held?.files ?: attachments.value
         if (text.isEmpty() && files.isEmpty()) return
         // /btw: a side question, never the turn or the queue; the answer shows as a card over the box
-        val btw = if (files.isEmpty()) PendingQueue.btwQuestion(text) else null
+        val btw = if (held == null && files.isEmpty()) PendingQueue.btwQuestion(text) else null
         if (btw != null) {
             draft.value = ""
             askBtw(btw)
@@ -473,24 +518,23 @@ class ChatThreadViewModel(
         if (shared.value && justTalk.value) {
             // the hub refuses its files: say so before the box clears, and nothing goes to the AI
             PendingQueue.talkRefusal(files.size)?.let { return say(it) }
-            return sendTalk(text)
+            return sendTalk(text, held)
         }
         // a reply runs (or waits on you), or the last send has not reached the hub yet: this one waits its turn
         val status = _session.value?.status
         val busy = running.value || pending.value != null || status == SessionStatus.WAITING_APPROVAL || status == SessionStatus.WAITING_INPUT
-        if (busy) return sendQueued(text, files)
+        if (busy) return sendQueued(text, files, held)
         val p = Pending(text, files, knownIds(), System.currentTimeMillis())
         pendingRan = false
         pending.value = p
         startTurn(p.at)
         // the composer clears in the same frame
-        draft.value = ""
-        attachments.value = emptyList()
+        take(held)
         viewModelScope.launch {
             try {
                 val r = hub.api { it.send(sessionId, SendInput(text = text, attachments = files.ifEmpty { null }, attachmentLoss = loss)) }
                 // the hub was busy after all: it waits there, listed by session.queue, not as the bubble shown at send
-                if (r.queued && pending.value?.text == text) {
+                if (r.queued && pending.value === p) {
                     pending.value = null
                     turnStartedAt.value = null
                     awaitingReply = null
@@ -498,14 +542,25 @@ class ChatThreadViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                pending.value = null
-                turnStartedAt.value = null
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                val now = pending.value
+                // none waits: the hub kept it, or its turn ended and gave it back already; never twice
+                if (now == null) return@launch say(errorText(e))
+                // a newer send (an edit's) keeps its own state
+                if (now === p) {
+                    pending.value = null
+                    turnStartedAt.value = null
+                }
+                val u = PendingQueue.Unsent(text, files)
+                val back = giveBack(u)
                 val msg = errorText(e)
-                // the hub will not drop a file on its own: the choice is the owner's
+                // the hub will not drop a file on its own: the choice is the owner's, about this message only
                 val lost = Attach.lostWords(msg)
-                if (lost != null) lossAsk.value = lost else say(msg + " Your message is back in the box.")
+                if (lost != null) {
+                    lossFor = u
+                    lossAsk.value = lost
+                } else {
+                    say(msg + back)
+                }
             }
         }
     }
@@ -530,38 +585,34 @@ class ChatThreadViewModel(
     fun dismissBtw(id: String) = btws.update { l -> l.filterNot { it.id == id } }
 
     /** Just talk: words to everyone, no AI turn. The switch stays on (web conversation, iPad), so a retry goes the same way. */
-    private fun sendTalk(text: String) {
-        draft.value = ""
+    private fun sendTalk(text: String, held: PendingQueue.Unsent?) {
+        take(held)
         viewModelScope.launch {
             try {
                 hub.api { it.send(sessionId, SendInput(text = text, justTalk = true)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                draft.value = PendingQueue.restore(draft.value, emptyList(), text, emptyList()).first
+                val back = giveBack(PendingQueue.Unsent(text, emptyList()))
                 justTalk.value = true
-                say(errorText(e) + " Your message is back in the box.")
+                say(errorText(e) + back)
             }
         }
     }
 
-    private fun sendQueued(text: String, files: List<Attachment>) {
+    private fun sendQueued(text: String, files: List<Attachment>, held: PendingQueue.Unsent?) {
         val id = PendingQueue.newId()
         transcript.update { TranscriptReducer.sent(it, PendingQueue.item(id, text, files, "queue", System.currentTimeMillis())) }
         if (files.isNotEmpty()) previews.update { it + (id to files) }
-        // the composer clears in the same frame; if the hub refuses, the words come back
-        draft.value = ""
-        attachments.value = emptyList()
+        // the composer clears in the same frame; if the hub refuses, the message comes back whole
+        take(held)
         viewModelScope.launch {
             val r = try {
                 hub.api { it.send(sessionId, PendingQueue.busyInput(id, text, files, "queue")) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
-                draft.value = t
-                attachments.value = f
-                say(errorText(e) + " Your message is back in the box.")
+                say(errorText(e) + giveBack(PendingQueue.Unsent(text, files)))
                 null
             }
             transcript.update { TranscriptReducer.answered(it, id, r) }
@@ -575,7 +626,8 @@ class ChatThreadViewModel(
     /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
     fun editQueued(item: QueuedMessage) {
         // unqueue drops the hub's copy of its files: edit only what this app can put back whole
-        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
+        val files = previews.value[item.id]
+        if (!PendingQueue.canEdit(item, files)) return say("Its files are on the hub only. Remove it and send again instead.")
         val before = transcript.value
         transcript.update { TranscriptReducer.removed(it, item.id) }
         viewModelScope.launch {
@@ -588,12 +640,14 @@ class ChatThreadViewModel(
                 if (e is dev.conclave.client.ConclaveApiException && (e.status == 404 || e.status == 409)) say("That message already started.")
                 else {
                     transcript.update { TranscriptReducer.unremoved(it, before, item.id) }
+                    files?.let { f -> previews.update { PendingQueue.livePreviews(it + (item.id to f), transcript.value.pending) } }
                     say(errorText(e))
                 }
                 return@launch
             }
             draft.value = PendingQueue.editInto(draft.value, item.text)
-            previews.value[item.id]?.let { files -> attachments.update { it + files } }
+            // held from the tap: a queue event while unqueue was out may have pruned the preview
+            files?.let { f -> attachments.update { it + f } }
             previews.update { it - item.id }
         }
     }
@@ -601,6 +655,8 @@ class ChatThreadViewModel(
     /** Take a waiting message off before it goes. It leaves at once; if the hub refuses, it comes back and a line says why. */
     fun removeQueued(id: String) {
         val before = transcript.value
+        // held from the tap: leaving the list prunes its preview, and a refused remove brings it back
+        val files = previews.value[id]
         transcript.update { TranscriptReducer.removed(it, id) }
         viewModelScope.launch {
             try {
@@ -612,6 +668,7 @@ class ChatThreadViewModel(
                 // it went out already (it is in the chat now), or it is gone
                 if (e is dev.conclave.client.ConclaveApiException && (e.status == 404 || e.status == 409)) return@launch
                 transcript.update { TranscriptReducer.unremoved(it, before, id) }
+                files?.let { f -> previews.update { PendingQueue.livePreviews(it + (id to f), transcript.value.pending) } }
                 say(errorText(e))
             }
         }
@@ -661,6 +718,7 @@ class ChatThreadViewModel(
         val after = transcript.value.messages.filter { it.seq > from.seq }.map { it.id }.toSet()
         leaving.value = after
         var rewound = false
+        var mine: Pending? = null
         try {
             if (running.value) hub.api { it.abort(sessionId) }
             delay(Motion.DUR_1.toLong())
@@ -668,6 +726,7 @@ class ChatThreadViewModel(
             val p = Pending(text, files, knownIds(), System.currentTimeMillis(), key = aliases.value[from.id] ?: from.id, inPlace = true)
             pendingRan = false
             pending.value = p
+            mine = p
             startTurn(p.at)
             hidden.value = after + from.id
             leaving.value = emptySet()
@@ -682,18 +741,19 @@ class ChatThreadViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // still waiting here: else its turn ended and gave it back already, or the hub kept it
+            val ours = mine != null && pending.value === mine
             leaving.value = emptySet()
             hidden.value = emptySet()
             pending.value = null
             turnStartedAt.value = null
             awaitingReply = null
             if (rewound) {
-                // the old messages are gone on the hub: keep the words
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                // the old messages are gone on the hub: keep the words and files, whole
+                val back = if (ours) giveBack(PendingQueue.Unsent(text, files)) else ""
                 transcript.value = Transcript(sessionId)
                 load()
-                say(errorText(e) + " Your message is back in the box.")
+                say(errorText(e) + back)
             } else {
                 say(errorText(e))
             }

@@ -30,6 +30,13 @@ function optPositive(v: unknown, name: string): number | undefined {
   return v;
 }
 
+/** A whole count (tokens, calls): fractions are cut, so one under 1 would end up as no limit. */
+function optCount(v: unknown, name: string): number | undefined {
+  const n = optPositive(v, name);
+  if (n !== undefined && n < 1) throw badRequest(`${name} must be at least 1`);
+  return n;
+}
+
 /** Validate a POST /api/workflows/runs body. */
 export function startInput(body: Record<string, unknown>): StartWorkflowInput {
   const name = optString(body.name, 'name', 512);
@@ -41,9 +48,12 @@ export function startInput(body: Record<string, unknown>): StartWorkflowInput {
   if (body.budget !== undefined && body.budget !== null) {
     if (typeof body.budget !== 'object' || Array.isArray(body.budget)) throw badRequest('budget must be an object with tokens and costUsd');
     const b = body.budget as Record<string, unknown>;
-    const tokens = optPositive(b.tokens, 'budget.tokens');
+    const tokens = optCount(b.tokens, 'budget.tokens');
     const costUsd = optPositive(b.costUsd, 'budget.costUsd');
-    if (tokens || costUsd) budget = { ...(tokens ? { tokens: Math.floor(tokens) } : {}), ...(costUsd ? { costUsd } : {}) };
+    const inputTokens = optCount(b.inputTokens, 'budget.inputTokens');
+    const calls = optCount(b.calls, 'budget.calls');
+    if (tokens || costUsd || inputTokens || calls)
+      budget = { ...(tokens ? { tokens: Math.floor(tokens) } : {}), ...(costUsd ? { costUsd } : {}), ...(inputTokens ? { inputTokens: Math.floor(inputTokens) } : {}), ...(calls ? { calls: Math.floor(calls) } : {}) };
   }
   if (body.background !== undefined && typeof body.background !== 'boolean') throw badRequest('background must be true or false');
   return {
