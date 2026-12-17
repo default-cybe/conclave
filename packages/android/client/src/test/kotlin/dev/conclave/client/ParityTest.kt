@@ -87,7 +87,7 @@ class ParityTest {
 
     // New/Copy check the hub's list as it is now: a name made elsewhere since the refresh is never overwritten
     @Test
-    fun newAgentNeverOverwritesOneMadeElsewhere() = runBlocking {
+    fun newAgentNeverOverwritesOneMadeElsewhere(): Unit = runBlocking {
         val c = client()
         server.enqueue(MockResponse(body = """[{"name":"mine","source":"user","prompt":"theirs"}]"""))
         val e = assertFailsWith<IllegalArgumentException> { c.saveAgentFrom(AgentDef(name = "mine"), "mine", isNew = true) }
