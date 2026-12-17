@@ -341,7 +341,7 @@ export class WorkflowService {
         const allow = new Set(step.tools);
         out = out.filter((t) => allow.has(t.name));
       }
-      if (step?.structured) out = [...out.filter((t) => t.name !== 'StructuredOutput'), step.structured.tool];
+      if (step?.structured) out = step.repair ? [step.structured.tool] : [...out.filter((t) => t.name !== 'StructuredOutput'), step.structured.tool];
       return out;
     }
     const untrusted = session.meta?.untrusted === true || !!this.engine.agentFor(session).untrusted;
@@ -371,7 +371,10 @@ export class WorkflowService {
         if (run.controller.signal.aborted) return { stop: 'The workflow run was stopped.' };
         // the run's budget is a node of the session limit tree (session/limit-tree.ts), checked there
         const step = this.steps.get(ctx.session.id);
-        if (step?.maxSteps && ctx.iter >= step.maxSteps) return { stop: `This workflow step reached its limit of ${step.maxSteps} model calls.` };
+        if (step?.maxSteps && ctx.iter >= step.maxSteps) {
+          step.capped = true;
+          return { stop: `This workflow step reached its limit of ${step.maxSteps} model calls.` };
+        }
         return undefined;
       },
     };
@@ -1237,6 +1240,8 @@ export class WorkflowService {
     // agents paused when the hub stopped are let go: their calls run again
     for (const c of calls) if (c.childSessionId && this.engine.getSession(c.childSessionId)?.status === 'paused') this.engine.runnerFor(c.childSessionId).unpause();
     const cache = this.cacheOf(calls, opts.fromSeq, opts.seqs ? new Set(opts.seqs) : undefined);
+    // a restart keeps each parked call's own reset; the owner's Resume runs them now, as on a live run
+    const waits = new Map(opts.auto ? calls.filter((c) => c.parkedUntil).map((c) => [`${c.key}#${c.occurrence}`, c.parkedUntil!]) : []);
     // what this run spent so far stays spent: a restart or a resume never starts the budget over.
     // The owner resuming a run that stopped at its budget gives it one more budget's worth.
     const pastBudget = !opts.auto && row.status === 'budget';
@@ -1261,7 +1266,7 @@ export class WorkflowService {
       background: row.background || opts.auto === true,
     };
     this.store.updateRun(next);
-    const run = new LiveRun(this, next, { cache });
+    const run = new LiveRun(this, next, { cache, waits });
     const answers = `${cache.size} ${cache.size === 1 ? 'answer' : 'answers'}`;
     run.log(
       opts.seqs !== undefined

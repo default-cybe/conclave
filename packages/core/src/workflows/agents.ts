@@ -167,6 +167,10 @@ export interface StepState {
   structured?: { tool: Tool; state: StructuredOutputState };
   tools?: string[];
   maxSteps?: number;
+  /** Set when maxSteps stopped the child (the runner reports that as a hook stop). */
+  capped?: boolean;
+  /** A StructuredOutput repair: the child sees only that tool. */
+  repair?: boolean;
   /** Last time the child made progress, for stallMs. */
   lastActivity: number;
   /** Stop the call after this long without progress. */
@@ -210,6 +214,8 @@ export interface StepRunOptions {
   continueChild?: string;
   /** continueChild was paused: its cut turn goes on with no new message. */
   resumeOnly?: boolean;
+  /** continueChild's state from before the pause or reset: its StructuredOutput attempts and repair cap go on. */
+  prevState?: StepState;
   /** meta.permissions of the workflow: rules for its agents only. */
   rules?: { allow?: string[]; deny?: string[] };
   /** Harness models that did not start earlier in this run; a tier word skips them. */
@@ -283,16 +289,19 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
     acp = false;
   }
 
-  const structured = spec.schema && !acp ? structuredOutputTool(spec.schema, { maxAttempts: STRUCTURED_OUTPUT_ATTEMPTS }) : undefined;
-  const stepState: StepState = {
-    runId: o.runId,
-    seq: o.seq,
-    ...(structured ? { structured } : {}),
-    ...(spec.conclave?.tools ? { tools: spec.conclave.tools } : {}),
-    ...(spec.conclave?.maxSteps ? { maxSteps: spec.conclave.maxSteps } : {}),
-    ...(spec.stallMs ? { stallMs: spec.stallMs } : {}),
-    lastActivity: Date.now(),
-  };
+  const prev = o.continueChild ? o.prevState : undefined;
+  const structured = prev?.structured ?? (spec.schema && !acp ? structuredOutputTool(spec.schema, { maxAttempts: STRUCTURED_OUTPUT_ATTEMPTS }) : undefined);
+  const stepState: StepState = prev
+    ? { ...prev, capped: false, lastActivity: Date.now() }
+    : {
+        runId: o.runId,
+        seq: o.seq,
+        ...(structured ? { structured } : {}),
+        ...(spec.conclave?.tools ? { tools: spec.conclave.tools } : {}),
+        ...(spec.conclave?.maxSteps ? { maxSteps: spec.conclave.maxSteps } : {}),
+        ...(spec.stallMs ? { stallMs: spec.stallMs } : {}),
+        lastActivity: Date.now(),
+      };
 
   let prompt = spec.prompt;
   if (spec.schema && acp) {
@@ -348,13 +357,19 @@ async function runStepInner(o: StepRunOptions, meta: Pick<StepOutcome, 'askedMod
   }
   if (failed) return { value: null, childSessionId: child, error: failed, notes };
 
-  if (!spec.schema) return { value: r.text, childSessionId: child, notes, ...(r.stop && INCOMPLETE.has(r.stop) ? { incomplete: r.stop } : {}) };
+  // a child cut short: its text is partial, and a repair would only dress it up as a result
+  const incomplete = structured?.state.done ? undefined : r.stop && INCOMPLETE.has(r.stop) ? r.stop : stepState.capped ? 'step_limit' : undefined;
+  if (incomplete) return { value: spec.schema ? null : r.text, childSessionId: child, notes, incomplete };
+  if (!spec.schema) return { value: r.text, childSessionId: child, notes };
 
   if (structured) {
     // a turn that ended without a valid StructuredOutput call is nudged, within the attempt limit
     let turns = 1;
     // a repair only has to call StructuredOutput: a short loop, not a new full one (the call's own cap stays when lower)
-    if (!structured.state.done) stepState.maxSteps = Math.min(stepState.maxSteps ?? REPAIR_STEPS, REPAIR_STEPS);
+    if (!structured.state.done) {
+      stepState.maxSteps = Math.min(stepState.maxSteps ?? REPAIR_STEPS, REPAIR_STEPS);
+      stepState.repair = true;
+    }
     for (; !structured.state.done && structured.state.attempts < STRUCTURED_OUTPUT_ATTEMPTS && turns < STRUCTURED_OUTPUT_ATTEMPTS; turns++) {
       if (untilAborted(o.signal)) return { value: null, childSessionId: child, error: 'stopped', notes };
       const next = await continueSubagent(engine, child, structuredOutputNudge(structured.state), o.signal).catch((err) => ({ sessionId: child, text: '', error: (err as Error).message }) as SubagentResult);

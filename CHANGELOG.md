@@ -12,7 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
-- Workflows: an agent that refused or ran out of steps now shows as failed and runs again on resume instead of being reused as a finished answer; a usage limit with no automatic reset fails the agent instead of retrying every 5 minutes; agents waiting on different limit resets each wake at their own time; a Pause during a limit wait holds, and a quick Pause then Resume no longer leaves an agent stuck; nine or more worktree agents no longer hang when their limits reset; fixing a missing structured result no longer restarts a full agent loop.
+- Workflows: an agent that refused or ran out of steps (including its own `maxSteps`) now shows as failed, returns `null` to the script and runs again on resume instead of being reused as a finished answer; its partial text stays in the run view. A usage limit with no automatic reset fails the agent instead of retrying every 5 minutes; agents waiting on different limit resets each wake at their own time, also after a hub restart; a Pause during a limit wait holds without taking a slot other runs need, and a quick Pause then Resume no longer leaves an agent stuck; nine or more worktree agents no longer hang when their limits reset; a retried worktree agent keeps the earlier attempt's commit on its own branch; fixing a missing structured result no longer restarts a full agent loop, offers only the StructuredOutput tool, and is not tried after a refusal.
 
 ## [0.4.146] - 2026-12-17
 
