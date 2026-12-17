@@ -279,6 +279,10 @@ describe('classifyStreamError', () => {
     expect(e.status).toBe(400);
     expect(e.kind).toBe('bad_request');
     expect(e.retryable).toBe(false);
+    for (const code of ['missing_required_parameter', 'invalid_type', 'unknown_parameter']) {
+      const v = classifyStreamError('openai', { type: 'error', code, message: 'bad request' });
+      expect([code, v.status, v.retryable]).toEqual([code, 400, false]);
+    }
     expect(classifyStreamError('openai', { type: 'error', code: 'context_length_exceeded', message: 'too long' }).kind).toBe('context_length');
     // a code nobody documents still falls back to a retryable 500
     expect(classifyStreamError('openai', { type: 'error', code: 'mystery', message: 'huh' }).retryable).toBe(true);

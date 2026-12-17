@@ -11,7 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- A reply whose connection drops in the middle of a tool call no longer runs that tool with empty input; the call is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
+- A reply whose connection drops in the middle of a tool call or its text no longer runs that tool with empty input or counts as a finished answer; the reply is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
 
 ## [0.4.146] - 2026-12-17

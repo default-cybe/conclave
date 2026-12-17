@@ -66,6 +66,10 @@ const server = mockServer((req, body) => {
     // a function call, then a clean EOF with no finishReason
     return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'Read', args: { path: 'a.ts' } } }] } }] } }]);
   }
+  if (lastText.includes('textcut')) {
+    // text, then a clean EOF with no finishReason
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ text: 'half an ans' }] } }] } }]);
+  }
   if (lastText.includes('noargs')) {
     return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Read', args: {} } }] }, finishReason: 'STOP' }] } }]);
   }
@@ -179,6 +183,11 @@ describe('GeminiProvider streaming', () => {
 
   test('a function call cut by a clean EOF before finishReason is a network error, never a tool_use', async () => {
     const err = await expectReject(collect(provider().stream(ask('toolstart'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before finishReason is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(ask('textcut'))));
     expect(err.kind).toBe('network');
   });
 

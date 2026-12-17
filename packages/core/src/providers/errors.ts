@@ -696,6 +696,9 @@ function statusForType(type: string | undefined, code: string | undefined): numb
     unsupported_value: 400,
     invalid_value: 400,
     invalid_parameter: 400,
+    missing_required_parameter: 400,
+    unknown_parameter: 400,
+    invalid_type: 400,
   };
   // a generic envelope type (Responses' "error") says nothing: the code then decides
   for (const key of [type, code]) if (key && map[key] !== undefined) return map[key];

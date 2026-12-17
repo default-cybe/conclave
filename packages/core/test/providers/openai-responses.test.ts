@@ -46,6 +46,24 @@ const server = mockServer((_req, body) => {
     // a function call opened, then a clean EOF with no response.completed
     return sseResponse([e('response.created', { response: { id: 'r' } }), e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_x', name: 'Read', arguments: '' } })]);
   }
+  if (last.includes('finalargs')) {
+    // the call's arguments come only in the final response's output
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_f', name: 'Read', arguments: '' } }),
+      e('response.completed', { response: { status: 'completed', output: [{ type: 'function_call', id: 'fc', call_id: 'call_f', name: 'Read', arguments: '{"path":"a.ts"}' }] } }),
+    ]);
+  }
+  if (last.includes('unclosed')) {
+    // a whole reply, but the call never got its final arguments anywhere
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_u', name: 'Read', arguments: '' } }),
+      e('response.function_call_arguments.delta', { item_id: 'fc', output_index: 0, delta: '{"path":' }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
+  if (last.includes('textcut')) {
+    return sseResponse([e('response.output_text.delta', { item_id: 'm', output_index: 0, delta: 'half an ans' })]);
+  }
   if (last.includes('noargs')) {
     return sseResponse([
       e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_y', name: 'Read', arguments: '' } }),
@@ -187,6 +205,22 @@ describe('OpenAIResponsesProvider', () => {
     const err = await expectReject(collect(provider().stream(ask('toolstart'))));
     expect(err.kind).toBe('network');
     expect(err.retryable).toBe(true);
+  });
+
+  test('final arguments in response.completed output are used for a call that had no done event', async () => {
+    const done = doneOf(await collect(provider().stream(ask('finalargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'call_f', name: 'Read', input: { path: 'a.ts' } }]);
+  });
+
+  test('a call that never got its final arguments is a network error, even after response.completed', async () => {
+    const err = await expectReject(collect(provider().stream(ask('unclosed'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before response.completed is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(ask('textcut'))));
+    expect(err.kind).toBe('network');
   });
 
   test('a complete call with empty arguments still runs', async () => {

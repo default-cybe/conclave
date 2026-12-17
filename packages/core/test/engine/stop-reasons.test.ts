@@ -166,6 +166,39 @@ describe('output limit, refusal and empty replies', () => {
     }
   }, 30_000);
 
+  test('a refusal fallback entry whose reply ends as an error is marked failed, and stay keeps the original model', async () => {
+    const frame = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+    const sse = (o: unknown) => new Response(frame(o), { headers: { 'content-type': 'text/event-stream' } });
+    const gem = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { tools?: unknown[] };
+        if (!body.tools?.length) return sse({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] });
+        // /a is the session's own model and refuses; /b is the fallback entry and its reply ends as an error
+        if (new URL(req.url).pathname.startsWith('/a')) return sse({ candidates: [{ content: { role: 'model', parts: [{ text: 'No.' }] }, finishReason: 'SAFETY' }] });
+        return sse({ candidates: [{ content: { role: 'model', parts: [{ text: 'Hm' }] }, finishReason: 'MALFORMED_FUNCTION_CALL' }], usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 1 } });
+      },
+    });
+    const a = 'ga/gemini-3.1-pro-preview';
+    const b = 'gb/gemini-3.1-pro-preview';
+    const gemini = (path: string) => ({ type: 'gemini', baseUrl: `http://127.0.0.1:${gem.port}/${path}`, apiKey: 'g', models: ['gemini-3.1-pro-preview'] });
+    const t = await startTestEngine({
+      script: [[{ text: 'never' }]],
+      overrides: { defaultModel: a, smallModel: a, models: { tiers: { fast: a, deep: a }, refusalFallback: { enabled: true, stay: true, entries: [{ model: b }] } }, limits: { maxRetries: 0 }, providers: { ga: gemini('a'), gb: gemini('b') } } as never,
+    });
+    try {
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, model: a });
+      await t.run(s.id, 'go');
+      expect(t.engine.getSession(s.id)!.model).toBe(a);
+      const msgs = t.engine.getMessages(s.id);
+      expect(notices(msgs).some((n) => n.includes('Answered by'))).toBe(false);
+      expect(msgs.some((m) => m.kind === 'notice' && m.meta?.outcome === 'failed')).toBe(true);
+    } finally {
+      await t.close();
+      gem.stop(true);
+    }
+  }, 30_000);
+
   test('a cut text reply gets a continuation note in a routine session, and only a notice in an interactive one', async () => {
     const cut = { blocks: [{ text: 'part one' }], stop: 'max_tokens' };
     const t = await startTestEngine({ script: [cut, [{ text: 'part two' }], cut] });

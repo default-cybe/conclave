@@ -115,6 +115,8 @@ class ResponsesStream {
   private started = false;
   /** response.completed or response.incomplete arrived: the reply is whole. */
   private ended = false;
+  /** Calls whose final arguments came (arguments.done, output_item.done or the final response's output). */
+  private closed = new Set<number>();
 
   constructor(
     private provider: string,
@@ -221,7 +223,10 @@ class ResponsesStream {
       }
       case 'response.function_call_arguments.done': {
         const idx = this.indexOf(data);
-        if (idx !== undefined && typeof data.arguments === 'string') this.args.set(idx, data.arguments);
+        if (idx !== undefined && typeof data.arguments === 'string') {
+          this.args.set(idx, data.arguments);
+          this.closed.add(idx);
+        }
         break;
       }
       case 'response.output_item.done': {
@@ -244,7 +249,10 @@ class ResponsesStream {
           if (!b.text) b.text = item.content.map((c: { text?: string; refusal?: string }) => c.text ?? c.refusal ?? '').join('');
           if (typeof item.phase === 'string') b.phase = item.phase;
         } else if (b.type === 'tool_use' && item.type === 'function_call') {
-          if (typeof item.arguments === 'string') this.args.set(idx, item.arguments);
+          if (typeof item.arguments === 'string') {
+            this.args.set(idx, item.arguments);
+            this.closed.add(idx);
+          }
           if (item.call_id) b.id = item.call_id;
         }
         break;
@@ -254,6 +262,14 @@ class ResponsesStream {
         this.ended = true;
         const r = data.response ?? {};
         if (r.usage) this.usage = openaiUsage(r.usage);
+        // the final output carries every call's final arguments: they win over what the deltas built
+        for (const item of Array.isArray(r.output) ? r.output : []) {
+          if (item?.type !== 'function_call' || typeof item.arguments !== 'string') continue;
+          const idx = typeof item.id === 'string' && this.byItem.has(item.id) ? this.byItem.get(item.id)! : [...this.blocks].find(([, b]) => b.type === 'tool_use' && b.id === item.call_id)?.[0];
+          if (idx === undefined) continue;
+          this.args.set(idx, item.arguments);
+          this.closed.add(idx);
+        }
         // the access program that served the answer (a ChatGPT plan asked for Daybreak Blue may be served standard)
         if (r.access_programs && typeof r.access_programs === 'object') this.accessPrograms = r.access_programs;
         if (type === 'response.incomplete' && this.stop !== 'refusal') {
@@ -266,7 +282,9 @@ class ResponsesStream {
   }
 
   finish(): StreamEvent[] {
-    if (!this.ended && [...this.blocks.values()].some((b) => b.type === 'tool_use')) throw cutBeforeEnd(this.provider);
+    // a call that never got its final arguments is unfinished even in a whole reply (a cut or refused one never runs its calls anyway)
+    const open = this.stop !== 'max_tokens' && this.stop !== 'refusal' && [...this.blocks].some(([i, b]) => b.type === 'tool_use' && !this.closed.has(i));
+    if ((this.blocks.size && !this.ended) || open) throw cutBeforeEnd(this.provider);
     const out = this.startEvents();
     const content: ContentBlock[] = [];
     for (const [idx, b] of [...this.blocks.entries()].sort((a, c) => a[0] - c[0])) {

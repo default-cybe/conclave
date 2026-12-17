@@ -400,8 +400,10 @@ class AnthropicStream {
   }
 
   finish(): StreamEvent[] {
-    // the stop reason (message_delta) comes after every block's content_block_stop, so it also marks a whole reply
-    if (!this.ended && !this.stopReason && [...this.blocks.values()].some((b) => b.type === 'tool_use')) throw cutBeforeEnd(this.provider);
+    // the stop reason (message_delta) comes after every block's content_block_stop, so it also marks a whole reply;
+    // a call whose block never closed (content_block_stop) is unfinished even then (a cut or refused reply never runs its calls anyway)
+    const open = this.stopReason !== 'max_tokens' && this.stopReason !== 'refusal' && [...this.blocks].some(([i, b]) => b.type === 'tool_use' && !this.finalized.has(i));
+    if ((this.blocks.size && !this.ended && !this.stopReason) || open) throw cutBeforeEnd(this.provider);
     const out = this.startEvents();
     for (const i of this.blocks.keys()) this.finalizeTool(i);
     const content = [...this.blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);

@@ -113,6 +113,38 @@ describe('parseSse', () => {
     expect(cancelled).toBe(true);
   });
 
+  for (const [name, beat] of [
+    ['empty data frames', 'data:\n\n'],
+    ['Anthropic pings', 'event: ping\ndata: {"type": "ping"}\n\n'],
+  ] as const) {
+    test(`${name} alone do not keep the stream alive, and the reader is cancelled`, async () => {
+      let timer: ReturnType<typeof setInterval> | undefined;
+      let cancelled = false;
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          ctrl.enqueue(enc.encode('data: {"a":1}\n\n'));
+          timer = setInterval(() => ctrl.enqueue(enc.encode(beat)), 5);
+        },
+        cancel() {
+          cancelled = true;
+          clearInterval(timer);
+        },
+      });
+      let err: unknown;
+      const t0 = Date.now();
+      try {
+        for await (const _ of parseSse(stream, { idleTimeoutMs: 25, provider: 'x' })) void _;
+      } catch (e) {
+        err = e;
+      }
+      clearInterval(timer);
+      expect((err as ProviderError).kind).toBe('network');
+      expect(Date.now() - t0).toBeLessThan(500);
+      expect(cancelled).toBe(true);
+    });
+  }
+
   test('abort raises an aborted error', async () => {
     const stream = new ReadableStream<Uint8Array>({ start() {} });
     const ctrl = new AbortController();
@@ -145,5 +177,16 @@ describe('parseSseJson', () => {
       expect(err).toBeInstanceOf(ProviderError);
       expect((err as ProviderError).kind).toBe('network');
     }
+  });
+
+  test('the error never carries the frame: it can hold tool input or thinking', () => {
+    let err: unknown;
+    try {
+      parseSseJson('{"delta":"SENTINEL_SECRET_42');
+    } catch (e) {
+      err = e;
+    }
+    expect((err as Error).message).not.toContain('SENTINEL_SECRET_42');
+    expect(JSON.stringify(err)).not.toContain('SENTINEL_SECRET_42');
   });
 });

@@ -70,6 +70,13 @@ const server = mockServer((req, body, n) => {
     // a tool_use block opened, then a clean EOF: no content_block_stop, message_delta or message_stop
     return sseResponse([toolStream[0], ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_x', name: 'Read', input: {} } })]);
   }
+  if (scenario === 'unclosed') {
+    // the reply ended (message_stop) but the call's block never closed
+    return sseResponse([toolStream[0], ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_u', name: 'Read', input: {} } }), ev('message_stop', {})]);
+  }
+  if (scenario === 'textcut') {
+    return sseResponse(textStream.slice(0, 5));
+  }
   if (scenario === 'noargs') {
     return sseResponse([
       toolStream[0],
@@ -182,6 +189,17 @@ describe('AnthropicProvider streaming', () => {
     expect(err.kind).toBe('network');
   });
 
+  test('a call whose block never closed is a network error, even after message_stop', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const err = await expectReject(collect(provider().stream(base({ tools, userId: 'unclosed' }))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before message_stop is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(base({ userId: 'textcut' }))));
+    expect(err.kind).toBe('network');
+  });
+
   test('a complete call with empty input still runs', async () => {
     const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
     const done = doneOf(await collect(provider().stream(base({ tools, userId: 'noargs' }))));
@@ -254,6 +272,27 @@ describe('signed thinking replay evidence', () => {
       expect(raw).not.toContain('PrivateTool');
       expect(cleanFields(fields)).toEqual(fields);
       expect(fields.requestHash).toMatch(/^[a-f0-9]{16}(:[a-f0-9]{16}){3}$/);
+    });
+  });
+
+  test('the request body is serialized once, and the replay hash is of the bytes sent', async () => {
+    await capture(async (p, logs, reject) => {
+      const req = request();
+      reject();
+      const stringify = JSON.stringify;
+      const bodies: string[] = [];
+      JSON.stringify = ((value: any, ...rest: any[]) => {
+        const out = (stringify as any)(value, ...rest);
+        if (value && typeof value === 'object' && value.stream === true && Array.isArray(value.messages)) bodies.push(out);
+        return out;
+      }) as typeof JSON.stringify;
+      try {
+        await expectReject(collect(p.stream(req)));
+      } finally {
+        JSON.stringify = stringify;
+      }
+      expect(bodies).toHaveLength(1);
+      expect(logs[0].fields.requestHash).toBe(createHash('sha256').update(bodies[0]).digest('hex').match(/.{16}/g)!.join(':'));
     });
   });
 

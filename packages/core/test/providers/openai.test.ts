@@ -49,6 +49,10 @@ const scenarios: Record<string, SseItem[]> = {
   // a call opened, then a clean EOF with no finish_reason
   toolstart: [chunk({ tool_calls: [{ index: 0, id: 'call_x', type: 'function', function: { name: 'Read', arguments: '' } }] })],
   noargs: [chunk({ tool_calls: [{ index: 0, id: 'call_y', type: 'function', function: { name: 'Read', arguments: '' } }] }), finish('tool_calls'), 'data: [DONE]\n\n'],
+  // text, then a clean EOF with no finish_reason
+  textcut: [chunk({ content: 'half an ans' })],
+  // a server that ends with [DONE] but never sends a finish_reason
+  textdone: [chunk({ content: 'whole answer' }), 'data: [DONE]\n\n'],
 };
 
 const server = mockServer((req, body) => {
@@ -164,6 +168,13 @@ describe('OpenAIProvider streaming', () => {
     const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
     const err = await expectReject(collect(compat().stream(ask('toolstart', { tools }))));
     expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before finish_reason is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(compat().stream(ask('textcut'))));
+    expect(err.kind).toBe('network');
+    // [DONE] still ends a text reply on servers that send no finish_reason
+    expect(doneOf(await collect(compat().stream(ask('textdone'))))).toMatchObject({ stopReason: 'end_turn', content: [{ type: 'text', text: 'whole answer' }] });
   });
 
   test('a complete call with empty arguments still runs', async () => {

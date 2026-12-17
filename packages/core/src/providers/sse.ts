@@ -9,10 +9,12 @@ export interface SseMessage {
 
 export interface SseOptions {
   signal?: AbortSignal;
-  /** Fail when no event arrives for this long; comment lines (heartbeats) do not count. */
+  /** Fail when no event arrives for this long; heartbeats (comment lines, empty data, pings) do not count. */
   idleTimeoutMs?: number;
   /** Provider id for error messages. */
   provider?: string;
+  /** Called at the OpenAI style "[DONE]" sentinel, so a caller can tell it from a cut stream. */
+  onDone?: () => void;
 }
 
 /**
@@ -143,13 +145,16 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = new SseParser();
-  // the idle clock runs from the last event, so heartbeat comments alone cannot hold the stream open
+  // the idle clock runs from the last event, so heartbeats alone cannot hold the stream open
   let lastEvent = Date.now();
   try {
     while (true) {
       let res: ReadResult;
       try {
-        res = await readChunk(reader, opts, opts.idleTimeoutMs ? Math.max(1, lastEvent + opts.idleTimeoutMs - Date.now()) : undefined);
+        const left = opts.idleTimeoutMs ? lastEvent + opts.idleTimeoutMs - Date.now() : undefined;
+        // a deadline spent while heartbeats kept arriving fails now, before another read can win the race
+        if (left !== undefined && left <= 0) throw new ProviderError('network', `No data from ${opts.provider ?? 'provider'} for ${Math.round(opts.idleTimeoutMs! / 1000)}s`, { provider: opts.provider });
+        res = await readChunk(reader, opts, left);
       } catch (err) {
         if (err instanceof ProviderError) throw err;
         if (opts.signal?.aborted) throw abortError(opts.provider);
@@ -157,8 +162,8 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
       }
       const text = res.done ? decoder.decode() : decoder.decode(res.value, { stream: true });
       for (const msg of parser.push(text, res.done)) {
-        lastEvent = Date.now();
-        if (msg.data === '[DONE]') return;
+        if (!isHeartbeat(msg)) lastEvent = Date.now();
+        if (msg.data === '[DONE]') return opts.onDone?.();
         yield msg;
       }
       if (res.done) return;
@@ -168,6 +173,12 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
   }
 }
 
+/** An empty data frame or a provider ping (Anthropic's event: ping) keeps a connection open but carries no reply. */
+function isHeartbeat(msg: SseMessage): boolean {
+  const data = msg.data.trim();
+  return !data || msg.event === 'ping' || /^\{\s*"type"\s*:\s*"ping"\s*\}$/.test(data);
+}
+
 /**
  * Parse an SSE data payload as JSON. Tolerates servers that put several JSON
  * objects in one event on separate data lines. A frame that is not JSON is a
@@ -175,7 +186,8 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
  * be part of a tool call.
  */
 export function parseSseJson(data: string): unknown[] {
-  const malformed = () => new ProviderError('network', `Malformed stream frame: ${data.slice(0, 200)}`);
+  // never the frame itself in the message: it can hold tool input or thinking, and errors reach logs and notifications
+  const malformed = () => new ProviderError('network', 'Malformed stream frame (not JSON)');
   // an empty data line is a keepalive, not a frame
   if (!data.trim()) return [];
   try {

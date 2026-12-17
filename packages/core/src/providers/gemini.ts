@@ -403,8 +403,8 @@ class GeminiStream {
   finish(): StreamEvent[] {
     const content = [...this.blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
     const hasTools = content.some((b) => b.type === 'tool_use');
-    // no finishReason: the stream was cut, and calls after the last one seen may be lost
-    if (!this.finishReason && !this.blocked && hasTools) throw cutBeforeEnd(this.provider);
+    // no finishReason: the stream was cut, and text or calls after the last part seen may be lost
+    if (!this.finishReason && !this.blocked && content.length) throw cutBeforeEnd(this.provider);
     const out: StreamEvent[] = [];
     if (!this.started) out.push({ type: 'start' });
     let stopReason: StopReason = hasTools ? 'tool_use' : 'end_turn';

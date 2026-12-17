@@ -100,11 +100,12 @@ export function toolTurnLabel(model: string, content: ContentBlock[], nameOf: (t
 
 /**
  * The stream closed cleanly before the wire's own end event (message_stop,
- * response.completed, finish_reason) while a tool call was open: its input may
- * be cut, so the call never runs. A network error, retried like a dropped stream.
+ * response.completed, finish_reason) or before a call's own end: its text or
+ * call input may be cut, so it is no answer and no call runs. A network error,
+ * retried like a dropped stream.
  */
 export function cutBeforeEnd(provider: string): ProviderError {
-  return new ProviderError('network', `${provider}: stream ended before the reply finished, so its tool calls were not run`, { provider });
+  return new ProviderError('network', `${provider}: stream ended before the reply finished, so it was not used`, { provider });
 }
 
 /** Parse streamed tool input JSON. Invalid JSON is kept under _raw and marked with _parseError. */
