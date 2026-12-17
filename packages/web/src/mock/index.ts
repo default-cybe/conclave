@@ -26,6 +26,7 @@ import { registerDiscover } from './discover';
 import { registerRoutinesSuggest } from './routines-suggest';
 import { registerAssistant } from './assistant';
 import { registerNextFolders } from './next-folders';
+import { registerNextThemes } from './next-themes';
 import { registerPim } from './pim';
 import { registerProjects } from './projects';
 import { registerImport } from './import';
@@ -211,6 +212,8 @@ function emit(e: EngineEvent) {
   const env = { ...e, seq: ++seq, ts: Date.now() } as EngineEventEnvelope;
   for (const s of sockets) s.deliver(env);
 }
+// screenshots drive live states the scenarios do not reach (a running download, r8 ledger-web shots)
+(globalThis as { __MOCK_EMIT__?: typeof emit }).__MOCK_EMIT__ = emit;
 
 /** Messages sent while a session works (mock/queue.ts). */
 const waiting = createMockQueue(emit, uid);
@@ -599,7 +602,7 @@ const MEMBER = new URLSearchParams(location.search).get('member') === '1';
 // the owner's Next look: ?next=1 (or localStorage mock.next=1) grants it, starting on Next; &look=classic, &palette=lichen (default dusk), &adaptive=1 for shots. Members never get it.
 const NQ = new URLSearchParams(location.search);
 const NEXT_GRANTED = !MEMBER && (NQ.get('next') === '1' || localStorage.getItem('mock.next') === '1');
-const mockNext = { look: NQ.get('look') === 'classic' ? 'classic' : 'next', theme: NQ.get('palette') ?? 'dusk', adaptive: NQ.get('adaptive') === '1', pet: 'on', petHidden: [] as string[] };
+const mockNext = { look: NQ.get('look') === 'classic' ? 'classic' : 'next', theme: NQ.get('palette') ?? 'dusk', adaptive: NQ.get('adaptive') === '1', ...(NQ.get('pack') ? { pack: NQ.get('pack')! } : {}), pet: 'on', petHidden: [] as string[] };
 const memberLists: Record<string, unknown> = { limitFallback: { enabled: true, models: ['anthropic/claude-sonnet-5-5', 'openai/gpt-6-mini'] }, refusalFallback: { enabled: true, entries: [{ model: 'anthropic/claude-sonnet-5-5' }, { model: 'openai/gpt-6-mini' }] } };
 // a member's own Settings > Defaults (PATCH /api/me) and Settings > Secrets (/api/me/secrets)
 const memberPrefs: Record<string, unknown> = { defaultModel: 'anthropic/claude-sonnet-5-5', reviewer: 'openai/gpt-6-mini', hiddenModels: ['openrouter/*'], memory: { autoExtract: false, injectLimit: 10 } };
@@ -622,6 +625,8 @@ on('PUT', '/api/me/secrets', ({ body }) => {
 });
 // chat folders for the Next look (owner with ?next=1 only, 404 otherwise)
 registerNextFolders(ctx, NEXT_GRANTED);
+// theme packs for the Next look (owner with ?next=1 only); &pack=<id> starts on one
+registerNextThemes(ctx, NEXT_GRANTED);
 on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
 // Next look Usage > Speed (server routes-next-speed.ts): 404 without the grant, like the hub
 on('GET', '/api/next/model-speed', ({ query }) => {

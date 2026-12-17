@@ -1,0 +1,44 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "cyanotype",
+  "name": "Sea",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": "#80D7FC"
+  },
+  "colors": {
+    "light": {
+      "page": "#F5FAFD",
+      "rail": "#E1EDF4",
+      "lift": "#FFFFFF",
+      "sel": "#D6E8F6",
+      "rule": "#C6DAE6",
+      "ink": "#122C42",
+      "dim": "#405A70",
+      "base": "#114F92",
+      "chat": "#114F92",
+      "assistant": "#00615B",
+      "code": "#4B449A",
+      "security": "#823B27",
+      "canvas": "#87376D"
+    },
+    "dark": {
+      "page": "#092234",
+      "rail": "#061826",
+      "lift": "#103044",
+      "sel": "#153E55",
+      "rule": "#2E5164",
+      "ink": "#EAF8FF",
+      "dim": "#B2D0E2",
+      "base": "#80D7FC",
+      "chat": "#80D7FC",
+      "assistant": "#72E5CF",
+      "code": "#BFC4FF",
+      "security": "#FFC26E",
+      "canvas": "#FAB5DE"
+    }
+  }
+}

@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -92,6 +93,17 @@ class MainActivity : FragmentActivity() {
             val startMode by StartModes.mode.collectAsStateWithLifecycle()
             val m = me
             val next = if (m != null) NextLook.shown(m) else NextLook.fromCache(s?.nextLook, s?.hubUrl)
+            // the theme pack: the hub's, else the one kept for this hub (first frame, offline), else the built-in table
+            val livePack by container.hub.nextPack.collectAsStateWithLifecycle()
+            val packFiles by container.hub.nextPackFonts.collectAsStateWithLifecycle()
+            val pack = livePack ?: remember(s?.nextPack, s?.hubUrl) { dev.conclave.client.logic.ThemePack.fromCache(s?.nextPack, s?.hubUrl) }
+            val packFont = remember(packFiles) {
+                // only files Android can read as a font: a broken one would fail at text layout
+                val ok = packFiles.filterValues { f -> runCatching { android.graphics.Typeface.Builder(f).build() }.getOrNull() != null }
+                ok.takeIf { it.isNotEmpty() }?.let { files ->
+                    androidx.compose.ui.text.font.FontFamily(files.map { (w, f) -> androidx.compose.ui.text.font.Font(f, androidx.compose.ui.text.font.FontWeight(w)) })
+                }
+            }
             ConclaveTheme(
                 mode = s?.theme ?: ThemeMode.SYSTEM,
                 textSize = s?.textSize ?: TextSize.DEFAULT,
@@ -100,6 +112,8 @@ class MainActivity : FragmentActivity() {
                 motion = s?.motion ?: "system",
                 next = next,
                 nextMode = startMode.wire,
+                pack = pack,
+                packFont = packFont,
             ) {
                 // System bar icons follow the app theme, not only the system one.
                 val dark = isDarkScheme()

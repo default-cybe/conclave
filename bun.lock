@@ -95,6 +95,8 @@
         "@conclave/core": "workspace:*",
         "@fontsource-variable/jetbrains-mono": "^5.3.0",
         "@fontsource-variable/mona-sans": "^5.3.0",
+        "@fontsource-variable/source-sans-3": "5.3.2",
+        "@fontsource-variable/source-serif-4": "5.3.2",
         "@lobehub/icons-static-svg": "^1.95.1",
         "@xyflow/react": "12.12.1",
         "clsx": "^2.1.1",
@@ -181,6 +183,10 @@
     "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.0", "", {}, "sha512-F32xpS2NsGYoQi2ADSkKTgpJj7ozajsGgDJ8woTnqjmIB+dxDIqImjl4pXZVEExu8UFZ2ndhmX18EBS/hdz3Lw=="],
 
     "@fontsource-variable/mona-sans": ["@fontsource-variable/mona-sans@5.3.0", "", {}, "sha512-PkxRB3KI4z9Gjpk7vVqgO3GMSyQuOIIj4TaRDbvbcDj8SzWwI38jvLTQxJM/cTRorhcT7h8qjcllR+qjRtM/Fg=="],
+
+    "@fontsource-variable/source-sans-3": ["@fontsource-variable/source-sans-3@5.3.2", "", {}, "sha512-G1t3yt64PlbNXspYNxXe3chh/cv6K1gTOmV36MCaDkmfTyNOaUB7Aqhs/ceUlOxIDvn1rOpwV2eViE/ke+F+Gw=="],
+
+    "@fontsource-variable/source-serif-4": ["@fontsource-variable/source-serif-4@5.3.2", "", {}, "sha512-Ln8jJcT7PsLnzDs2t3VdebJxi6VLGaRdHSpeuKq5rAj3i4hBLloJtC66t087eMi3SolETmmXKEh8XsmdmLopAg=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.5", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q=="],
 

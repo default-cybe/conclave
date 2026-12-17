@@ -100,6 +100,16 @@ export function toolTurnLabel(model: string, content: ContentBlock[], nameOf: (t
   return results.map((r) => nameOf(r.toolUseId) ?? 'tool').join('\n');
 }
 
+/**
+ * The stream closed cleanly before the wire's own end event (message_stop,
+ * response.completed, finish_reason) or before a call's own end: its text or
+ * call input may be cut, so it is no answer and no call runs. A network error,
+ * retried like a dropped stream.
+ */
+export function cutBeforeEnd(provider: string): ProviderError {
+  return new ProviderError('network', `${provider}: stream ended before the reply finished, so it was not used`, { provider });
+}
+
 /** Parse streamed tool input JSON. Invalid JSON is kept under _raw and marked with _parseError. */
 export function parseToolInput(raw: string, initial?: Record<string, unknown>): Record<string, unknown> {
   if (!raw.trim()) return initial ?? {};

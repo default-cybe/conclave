@@ -11,8 +11,17 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
+- A reply whose connection drops in the middle of a tool call or its text no longer runs that tool with empty input or counts as a finished answer; the reply is retried instead. A Gemini reply with a broken tool call now ends the turn with an error instead of looking finished, OpenAI requests the API rejects as invalid are no longer retried, GPT replies keep their commentary and final-answer marks in later turns, and a stream that only sends keepalives now times out.
+- ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
+- Pinning a model no longer resets your appearance settings.
+- A reply is no longer bought twice when saving its usage fails, an answer that breaks off is retried once instead of up to four times, and an API key's budget, a task's fallback rules and hard limits are checked right before each request goes out.
 - Providers: saving a blank API key no longer deletes every saved key; a bad price download keeps the old prices; embeddings, images and model lists move to your next key when one is refused; new models keep the effort the picker offered; Gemini 2.5 Flash and Flash-Lite can turn thinking Off; Z.ai Coding Plan use shows as $0 spent with its API value kept. A failed image download no longer makes the image again on another key; a refused embedding batch moves alone; a refused key on the model list tries the next key; a model's listed context, prices and thinking are what requests and costs use; a price refresh also drops a listing still loading; a partial price download keeps the old prices; a fallback to another provider fits the effort to its model; only a price override makes a plan model paid.
+
+## [0.4.147] - 2026-12-17
+
+### Fixed
+
+- The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
 
 ## [0.4.146] - 2026-12-17
 

@@ -50,3 +50,11 @@ suspend fun ConclaveClient.fileChat(sessionId: String, folderId: String?): List<
     buildJsonObject { put("folderId", folderId?.let { JsonPrimitive(it) } ?: JsonNull) },
     folderList,
 )
+
+/** GET /api/next/themes/:id (r8 DESIGN 4.4): the pack's `native` block with its rev; null when the hub has no such pack or it is invalid. */
+suspend fun ConclaveClient.nextTheme(id: String): dev.conclave.client.logic.NativePack? =
+    dev.conclave.client.logic.ThemePack.fromResponse(get(p("api", "next", "themes", id), kotlinx.serialization.json.JsonObject.serializer()))
+
+/** One file of a pack (a font), with the bearer token. */
+suspend fun ConclaveClient.nextThemeFile(id: String, path: String, rev: String): ByteArray =
+    getBytes(p("api", "next", "themes", id, "files") + path.split('/'), mapOf("rev" to rev)).first

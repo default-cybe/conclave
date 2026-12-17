@@ -101,8 +101,8 @@ export function accountsCard(hash: string, member: boolean): string {
   return member && hash === 'cliproxy' ? 'sign-in' : hash;
 }
 
-/** Sections with pages under them (/settings/<section>/<item>). */
-export const ITEM_SECTIONS = new Set(['friends']);
+/** Sections with pages under them (/settings/<section>/<item>). appearance: the Next theme editor, which sends anyone without Next back. */
+export const ITEM_SECTIONS = new Set(['friends', 'appearance']);
 
 /**
  * Where an address under /settings goes when it is not a section here: a

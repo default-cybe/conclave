@@ -1,0 +1,44 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "lichen",
+  "name": "Lichen",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "magenta",
+  "art": {
+    "nightTint": "#C1DF80"
+  },
+  "colors": {
+    "light": {
+      "page": "#F8FAF1",
+      "rail": "#E7ECDB",
+      "lift": "#FFFFF9",
+      "sel": "#DDE8CC",
+      "rule": "#CDD6BD",
+      "ink": "#242D21",
+      "dim": "#4F5C44",
+      "base": "#416219",
+      "chat": "#416219",
+      "assistant": "#0E6058",
+      "code": "#3E507B",
+      "security": "#873D21",
+      "canvas": "#763F69"
+    },
+    "dark": {
+      "page": "#192218",
+      "rail": "#111810",
+      "lift": "#253022",
+      "sel": "#34442A",
+      "rule": "#45523C",
+      "ink": "#EFF5DA",
+      "dim": "#C3D1AF",
+      "base": "#C1DF80",
+      "chat": "#C1DF80",
+      "assistant": "#83E2CC",
+      "code": "#ADCBFF",
+      "security": "#FFB483",
+      "canvas": "#EDB3D5"
+    }
+  }
+}

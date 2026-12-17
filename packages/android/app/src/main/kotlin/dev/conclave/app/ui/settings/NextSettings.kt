@@ -78,7 +78,14 @@ internal fun NextLookGroup() {
         }
     })
     if (on) {
-        PaletteRow(prefs.theme) { save(prefs.copy(theme = it)) }
+        // a hub with theme packs sends next.pack: picking a palette picks its built-in pack too (r8 DESIGN 4.1)
+        PaletteRow(prefs.theme) { save(prefs.copy(theme = it, pack = if (prefs.pack != null) it else null)) }
+        val pack by hub.nextPack.collectAsStateWithLifecycle()
+        val custom = prefs.pack?.takeIf { it != prefs.theme }
+        if (custom != null) Text(
+            "Theme pack: ${pack?.takeIf { it.id == custom }?.name ?: custom}. Edit packs in Settings on the web or desktop app; pick a palette to leave it.",
+            style = ConclaveType.meta, color = Conclave.colors.fg3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
         ToggleRow("Adaptive accent", NextLook.ADAPTIVE_HELP, checked = prefs.adaptive, onChange = { save(prefs.copy(adaptive = it)) })
     }
     if (asking) GoNextGenDialog(prefs.theme, onGo = {

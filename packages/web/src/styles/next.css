@@ -152,15 +152,15 @@
 :root[data-look='next'] aside[aria-label='Sidebar'] + div {
   margin: 10px 10px 10px 4px;
   background: var(--bg);
-  border: 1px solid var(--rule);
-  border-radius: 22px;
+  /* theme pack: shape.radius.sheet, shape.border.sheetRing (lib/next/theme/css.ts) */
+  border: var(--nx-sheet-ring, 0px) solid var(--rule);
+  border-radius: var(--nx-r-sheet, 16px);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
 }
 /* a palette change eases the three big colour fields over 500 ms; words and rows change at once */
 :root[data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) {
-  transition-property: background-color, border-color;
-  transition-duration: 500ms;
-  transition-timing-function: var(--nx-std);
+  /* theme pack: motion.use theme.switch (duration and easing; none = instant) */
+  transition: background-color var(--nx-a-theme-switch, 500ms var(--nx-std)), border-color var(--nx-a-theme-switch, 500ms var(--nx-std));
 }
 :root[data-look='next'][data-theme='dark'] aside[aria-label='Sidebar'] + div { box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
 
@@ -186,10 +186,11 @@
 :root[data-look='next'] div:has(> textarea[data-composer]) {
   background: var(--bg-raise);
   border-color: var(--rule);
-  border-radius: 14px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 22px -12px rgb(0 0 0 / 0.18);
+  border-width: var(--nx-bw-composer, 1px);
+  border-radius: var(--nx-r-composer, 14px);
+  box-shadow: var(--nx-shadow-composer, 0 1px 2px rgb(0 0 0 / 0.04));
 }
-:root[data-look='next'][data-theme='dark'] div:has(> textarea[data-composer]) { box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 22px -12px rgb(0 0 0 / 0.5); }
+:root[data-look='next'][data-theme='dark'] div:has(> textarea[data-composer]) { box-shadow: var(--nx-shadow-composer-dark, 0 1px 2px rgb(0 0 0 / 0.3)); }
 :root[data-look='next'] div:has(> textarea[data-composer]):focus-within { border-color: color-mix(in oklab, var(--signal) 55%, var(--rule)); }
 :root[data-look='next'] .cv-sendstop-btn:not([aria-disabled='true']) {
   background: var(--signal);
@@ -202,7 +203,7 @@
   color: var(--p-onsun);
 }
 /* a turn arriving at the live edge rises 4px; opening a chat plays it once on the newest turn */
-:root[data-look='next'] .log-unit:last-child { animation: nx-arrive 220ms var(--nx-out) both; }
+:root[data-look='next'] .log-unit:last-child { animation: var(--nx-a-message-arrive, nx-arrive 220ms var(--nx-out) both); }
 
 /* ---- type ------------------------------------------------------------ */
 :root[data-look='next'] :is(h1, h2, h3) {
@@ -221,39 +222,46 @@
   --nx-emph: cubic-bezier(0.2, 0, 0, 1);
 }
 /* Arrive: a new turn at the live edge; set data-fresh only on items made after mount */
-.nx-arrive[data-fresh] { animation: nx-arrive 180ms var(--nx-out) both; }
+.nx-arrive[data-fresh] { animation: var(--nx-a-message-arrive, nx-arrive 180ms var(--nx-out) both); }
 @keyframes nx-arrive { from { opacity: 0.55; transform: translateY(4px); } }
 /* Ink: first streamed text replaces the thinking line */
-.nx-ink { animation: nx-fade 150ms var(--nx-out) both; }
+.nx-ink { animation: var(--nx-a-text-ink, nx-fade 150ms var(--nx-out) both); }
 @keyframes nx-fade { from { opacity: 0; } }
 /* Receipt: a tool row starts or settles; the row keeps its height */
-.nx-receipt { animation: nx-receipt 180ms var(--nx-std) both; }
+.nx-receipt { animation: var(--nx-a-tool-receipt, nx-receipt 180ms var(--nx-std) both); }
 @keyframes nx-receipt { from { opacity: 0; transform: translateX(-3px); } }
 /* Branch: the connector of parallel children grows top down; text is there at frame 0 */
-.nx-branch { transform-origin: top; animation: nx-branch 240ms var(--nx-out) both; }
+.nx-branch { transform-origin: top; animation: var(--nx-a-run-branch, nx-branch 240ms var(--nx-out) both); }
 @keyframes nx-branch { from { transform: scaleY(0); } }
 /* Advance: progress and phase bars; set --nx-p (0..1) */
-.nx-advance { transform-origin: left; transform: scaleX(var(--nx-p, 0)); transition: transform 180ms var(--nx-std); }
+.nx-advance { transform-origin: left; transform: scaleX(var(--nx-p, 0)); transition: transform var(--nx-a-progress-advance, 180ms var(--nx-std)); }
 /* Fold: disclosure; the grid row goes 0fr to 1fr, the chevron turns */
-.nx-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 180ms var(--nx-std); }
+.nx-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--nx-a-fold, 180ms var(--nx-std)); }
 .nx-fold[data-open] { grid-template-rows: 1fr; }
 .nx-fold > * { min-height: 0; overflow: hidden; }
-.nx-chevron { transition: transform 180ms var(--nx-std); }
+.nx-chevron { transition: transform var(--nx-a-fold, 180ms var(--nx-std)); }
 [aria-expanded='true'] > .nx-chevron, .nx-chevron[data-open] { transform: rotate(90deg); }
 /* Menu: Next menus and popovers (model, /, @, +); touch sheets rise further */
-.nx-menu { animation: nx-menu 180ms var(--nx-out) both; }
-.nx-menu[data-leaving] { animation: nx-menu-out 150ms var(--ease-in) both; }
+.nx-menu { animation: var(--nx-a-menu-open, nx-menu 180ms var(--nx-out) both); }
+.nx-menu[data-leaving] { animation: var(--nx-a-menu-close, nx-menu-out 150ms var(--ease-in) both); }
+/* the shared Popover, + and ⋯ menus (anim-pop; a leaving Popover is inert) follow the same tokens under Next */
+:root[data-look='next'] .anim-pop { animation: var(--nx-a-menu-open, nx-menu 180ms var(--nx-out) both); }
+:root[data-look='next'] .anim-out[inert] { animation: var(--nx-a-menu-close, nx-menu-out 150ms var(--ease-in) both); }
 @keyframes nx-menu { from { opacity: 0; transform: translateY(6px); } }
 @keyframes nx-menu-out { to { opacity: 0; transform: translateY(6px); } }
 @media (pointer: coarse) { @keyframes nx-menu { from { opacity: 0; transform: translateY(12px); } } }
 /* Answer: a question card's step changes inside a fixed frame */
-.nx-answer { animation: nx-answer 180ms var(--nx-out) both; }
+.nx-answer { animation: var(--nx-a-question-step, nx-answer 180ms var(--nx-out) both); }
 @keyframes nx-answer { from { opacity: 0; transform: translateX(6px); } }
 /* File: the destination folder glyph when a chat lands in it */
-.nx-file { animation: nx-file 240ms var(--nx-std) both; }
+.nx-file { animation: var(--nx-a-folder-file, nx-file 240ms var(--nx-std) both); }
 @keyframes nx-file { from { transform: rotate(12deg); } }
 /* Press */
-:root[data-look='next'] .nx-press:active { transform: scale(0.97); transition: transform 80ms var(--nx-std); }
+:root[data-look='next'] .nx-press:active { transform: scale(0.97); transition: transform var(--nx-a-press, 80ms var(--nx-std)); }
+/* Rise and crossfade: built-in keyframes a pack can name (panel.open uses rise) */
+@keyframes nx-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes nx-crossfade { from { opacity: 0; } }
+.nx-panel-open { animation: var(--nx-a-panel-open, nx-fade 150ms var(--nx-out) both); }
 
 /* ---- the switch (lib/next/switch.tsx): rows travel from their Classic place to their Next place (WAAPI), no page wipe */
 :root[data-nx-morph] aside[aria-label='Sidebar'] { overflow: clip; }
@@ -364,23 +372,23 @@
 @keyframes nx-hop { 40% { transform: translateY(-4px); } }
 
 /* ---- reduced motion: every Next animation off, no view transition ---- */
-:root[data-motion='reduce'] :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop) { animation: none !important; }
-:root[data-motion='reduce'][data-look='next'] .log-unit:last-child { animation: none !important; }
+:root[data-motion='reduce'] :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop, .nx-panel-open) { animation: none !important; }
+:root[data-motion='reduce'][data-look='next'] :is(.log-unit:last-child, .anim-pop, .anim-out[inert]) { animation: none !important; }
 :root[data-motion='reduce'] :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
 :root[data-motion='reduce'][data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion='full'])[data-look='next'] :is(div:has(> aside[aria-label='Sidebar']), aside[aria-label='Sidebar'], aside[aria-label='Sidebar'] + div) { transition: none !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='full'])[data-look='next'] .log-unit:last-child,
-  :root:not([data-motion='full']) :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop) { animation: none !important; }
+  :root:not([data-motion='full'])[data-look='next'] :is(.log-unit:last-child, .anim-pop, .anim-out[inert]),
+  :root:not([data-motion='full']) :is(.nx-arrive, .nx-ink, .nx-receipt, .nx-branch, .nx-menu, .nx-answer, .nx-file, .nx-folder-rows, .nx-hop, .nx-panel-open) { animation: none !important; }
   :root:not([data-motion='full']) :is(.nx-advance, .nx-fold, .nx-chevron, .nx-press) { transition: none !important; }
 }
 
 /* ---- transcript motion (Next only; reduced motion turns it off below) ---
    A tool row that starts while you watch slides in; when it ends its knot gets
    one short accent pulse. The streaming caret breathes instead of standing still. */
-:root[data-look='next'] [data-nx-tool='live'] { animation: nx-receipt 180ms var(--nx-std) both; }
+:root[data-look='next'] [data-nx-tool='live'] { animation: var(--nx-a-tool-receipt, nx-receipt 180ms var(--nx-std) both); }
 :root[data-look='next'] [data-nx-tool='done'] > :first-child { animation: nx-settle 360ms var(--nx-out) both; }
 :root[data-look='next'] [data-nx-tool='failed'] > :first-child { animation: nx-settle-fault 360ms var(--nx-out) both; }
 @keyframes nx-settle { 0% { background: color-mix(in oklab, var(--signal) 12%, transparent); } 100% { background: transparent; } }
@@ -400,3 +408,40 @@
 }
 :root[data-look='next'][data-motion='reduce'] :is([data-nx-tool], [data-nx-tool] > :first-child, .log-unit:last-child),
 :root[data-look='next'][data-motion='reduce'] :is(.md-streaming > *:last-child, .md-streaming li:last-child, .stream-caret)::after { animation: none !important; }
+
+/* ---- theme packs (lib/next/theme) -------------------------------------- */
+/* a pack icon: its SVG as a mask in the text colour, so states and hover follow */
+.nx-icon {
+  display: inline-block;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--nx-icon) center / contain no-repeat;
+  mask: var(--nx-icon) center / contain no-repeat;
+}
+/* <SlotActions>: an action in a bar is a quiet icon button, in a menu a row */
+.nx-slot-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--nx-r-control, 8px);
+  color: var(--fg-2);
+  transition: background-color 120ms var(--nx-std), color 120ms var(--nx-std);
+}
+.nx-slot-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.nx-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--nx-r-row, 6px);
+  color: var(--fg);
+  text-align: left;
+}
+.nx-slot-row:hover, .nx-slot-row:focus-visible { background: var(--bg-hover); }
+.nx-slot-row > :first-child { color: var(--fg-2); }
+@media (pointer: coarse) { .nx-slot-btn { width: 44px; height: 44px; } .nx-slot-row { min-height: 44px; } }
+/* a pack's own panel (CustomPanel.tsx): the sandboxed frame fills its box */
+.nx-pack-panel { display: block; width: 100%; height: 100%; border: 0; background: transparent; }

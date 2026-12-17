@@ -13,6 +13,8 @@
 export interface TextBlock {
   type: 'text';
   text: string;
+  /** OpenAI Responses assistant phase (commentary, final_answer), replayed as it came (providers/openai-responses.ts). */
+  phase?: string;
 }
 
 export interface ThinkingBlock {
@@ -949,6 +951,8 @@ export type EngineEvent =
   | { type: 'project.updated'; project: import('./client/projects').ProjectDto }
   /** Chat folders of one account changed (folders/store.ts); the fresh list. Only that account's sockets get it. */
   | { type: 'chatfolders.updated'; accountId: string; folders: import('./client/folders').ChatFolder[] }
+  /** Theme packs changed (routes-themes.ts): refetch the list, and the active pack when its id is in ids. Owner only. */
+  | { type: 'themes.updated'; accountId: string; ids: string[]; rev?: string }
   | {
       type: 'session.moved';
       sessionId: string;

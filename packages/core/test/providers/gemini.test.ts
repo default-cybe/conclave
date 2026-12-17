@@ -62,6 +62,20 @@ const server = mockServer((req, body) => {
       429,
     );
   }
+  if (lastText.includes('toolstart')) {
+    // a function call, then a clean EOF with no finishReason
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'Read', args: { path: 'a.ts' } } }] } }] } }]);
+  }
+  if (lastText.includes('textcut')) {
+    // text, then a clean EOF with no finishReason
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ text: 'half an ans' }] } }] } }]);
+  }
+  if (lastText.includes('noargs')) {
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Read', args: {} } }] }, finishReason: 'STOP' }] } }]);
+  }
+  if (lastText.includes('malformed')) {
+    return sseResponse([{ data: { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'MALFORMED_FUNCTION_CALL', finishMessage: 'Malformed function call: Read(' }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 2 } } }]);
+  }
   if (lastText.includes('signed text')) {
     return sseResponse([
       { data: { candidates: [{ content: { parts: [{ text: 'Answer ', thoughtSignature: 'SIG_T' }] } }] } },
@@ -165,6 +179,29 @@ describe('GeminiProvider streaming', () => {
       { text: 'Answer done.', thoughtSignature: 'SIG_T' },
       { text: '', thoughtSignature: 'SIG_END' },
     ]);
+  });
+
+  test('a function call cut by a clean EOF before finishReason is a network error, never a tool_use', async () => {
+    const err = await expectReject(collect(provider().stream(ask('toolstart'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('text cut by a clean EOF before finishReason is a network error, never an end_turn', async () => {
+    const err = await expectReject(collect(provider().stream(ask('textcut'))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty args still runs', async () => {
+    const done = doneOf(await collect(provider().stream(ask('noargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'c1', name: 'Read', input: {} }]);
+  });
+
+  test('MALFORMED_FUNCTION_CALL ends as an error with the vendor reason and keeps usage', async () => {
+    const done = doneOf(await collect(provider().stream(ask('malformed'))));
+    expect(done.stopReason).toBe('error');
+    expect(done.stopDetail).toBe('MALFORMED_FUNCTION_CALL: Malformed function call: Read(');
+    expect(done.usage).toMatchObject({ inputTokens: 9, outputTokens: 2 });
   });
 
   test('429 RetryInfo', async () => {

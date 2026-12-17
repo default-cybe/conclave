@@ -1,0 +1,13 @@
+{
+  "$schema": "/api/next/themes/schema",
+  "schema": 1,
+  "id": "adaptive",
+  "name": "Adaptive",
+  "version": "1.0.0",
+  "author": "Conclave",
+  "extends": "dusk",
+  "description": "Dusk, with the accent following the mode.",
+  "behavior": {
+    "adaptiveAccent": true
+  }
+}

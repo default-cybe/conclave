@@ -1,0 +1,782 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "conclave:theme/1",
+  "title": "Conclave theme pack (theme.json)",
+  "description": "A Next-look theme pack. Version 1. Every block is optional except schema, id and name; missing values come from the pack named in extends, then from the magenta built-in.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "name"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 1,
+      "description": "Format version. This build reads 1. A larger number is refused with 'needs a newer Conclave'.",
+      "x-error": "must be 1; a larger number needs a newer Conclave"
+    },
+    "id": {
+      "$ref": "#/$defs/packId"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "The pack's own version, for your records."
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "extends": {
+      "$ref": "#/$defs/packId",
+      "description": "Start from this pack (built-in or custom). Up to 4 levels, no cycles."
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "light": {
+          "$ref": "#/$defs/palette"
+        },
+        "dark": {
+          "$ref": "#/$defs/palette"
+        }
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "faces": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "family",
+              "src"
+            ],
+            "properties": {
+              "family": {
+                "$ref": "#/$defs/family"
+              },
+              "src": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "$ref": "#/$defs/fontFile"
+                },
+                "description": "Pack files. The web uses the first woff2/woff; Android and iOS use the first ttf/otf."
+              },
+              "weight": {
+                "type": "string",
+                "pattern": "^\\d{3}( \\d{3})?$",
+                "default": "400"
+              },
+              "style": {
+                "enum": [
+                  "normal",
+                  "italic"
+                ],
+                "default": "normal"
+              },
+              "stretch": {
+                "type": "string",
+                "pattern": "^\\d{2,3}%( \\d{2,3}%)?$"
+              },
+              "unicodeRange": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "^[Uu0-9A-Fa-f+?, -]+$"
+              }
+            }
+          }
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ui": {
+              "$ref": "#/$defs/fontRole"
+            },
+            "reading": {
+              "$ref": "#/$defs/fontRole"
+            },
+            "heading": {
+              "$ref": "#/$defs/fontRole"
+            },
+            "numbers": {
+              "$ref": "#/$defs/fontRole"
+            },
+            "code": {
+              "$ref": "#/$defs/fontRole"
+            }
+          }
+        }
+      }
+    },
+    "type": {
+      "type": "object",
+      "description": "Size, line height and weight per text role, desktop and phone. Sizes in px at the default text scale.",
+      "additionalProperties": false,
+      "properties": {
+        "meta": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "ui": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "body": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "reading": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "title": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "page": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "greeting": {
+          "$ref": "#/$defs/typeStep"
+        },
+        "figure": {
+          "$ref": "#/$defs/typeStep"
+        }
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "control": {
+              "$ref": "#/$defs/px"
+            },
+            "row": {
+              "$ref": "#/$defs/px"
+            },
+            "chip": {
+              "$ref": "#/$defs/px"
+            },
+            "card": {
+              "$ref": "#/$defs/px"
+            },
+            "composer": {
+              "$ref": "#/$defs/px"
+            },
+            "send": {
+              "$ref": "#/$defs/px"
+            },
+            "menu": {
+              "$ref": "#/$defs/px"
+            },
+            "sheet": {
+              "$ref": "#/$defs/px"
+            },
+            "bubble": {
+              "$ref": "#/$defs/px"
+            }
+          }
+        },
+        "border": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "composer": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "sheetRing": {
+              "type": "boolean",
+              "description": "A 1px ring around the reading sheet."
+            }
+          }
+        },
+        "shadow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "menu": {
+              "$ref": "#/$defs/shadow"
+            },
+            "composer": {
+              "$ref": "#/$defs/shadow"
+            },
+            "composerHome": {
+              "$ref": "#/$defs/shadow"
+            },
+            "card": {
+              "$ref": "#/$defs/shadow"
+            },
+            "dialog": {
+              "$ref": "#/$defs/shadow"
+            }
+          }
+        }
+      }
+    },
+    "space": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "density": {
+          "enum": [
+            "compact",
+            "regular",
+            "roomy"
+          ],
+          "default": "compact",
+          "description": "compact = Classic row heights (28-32 px)."
+        },
+        "row": {
+          "type": "number",
+          "minimum": 24,
+          "maximum": 56,
+          "description": "Side-panel and menu row height, desktop."
+        },
+        "rowTouch": {
+          "type": "number",
+          "minimum": 40,
+          "maximum": 64
+        },
+        "rail": {
+          "type": "number",
+          "minimum": 200,
+          "maximum": 360,
+          "description": "Side panel width, desktop."
+        },
+        "column": {
+          "type": "number",
+          "minimum": 560,
+          "maximum": 1200,
+          "description": "Home and transcript max width."
+        },
+        "gutter": {
+          "type": "number",
+          "minimum": 8,
+          "maximum": 64
+        }
+      }
+    },
+    "icons": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stroke": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1.75,
+          "description": "Stroke width of the built-in (lucide) icons."
+        },
+        "map": {
+          "type": "object",
+          "description": "Icon id (lucide kebab-case name, e.g. folder, square-pen, or a Conclave id from GET /api/next/themes/reference) to an SVG file in the pack. Drawn as a mask in the current text colour.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^icons/[A-Za-z0-9._-]{1,80}\\.svg$"
+          },
+          "maxProperties": 400
+        }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "easing": {
+          "type": "object",
+          "description": "Named easings. out, standard and emphasis exist by default.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,23}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/easing"
+          }
+        },
+        "keyframes": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,23}$"
+          },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": "object",
+            "description": "Stops: from, to, or 0%-100%. Each stop sets only opacity, transform, filter, clip-path, scale, translate, rotate.",
+            "propertyNames": {
+              "pattern": "^(from|to|\\d{1,3}%)$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "opacity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "transform": {
+                  "$ref": "#/$defs/cssValue"
+                },
+                "filter": {
+                  "$ref": "#/$defs/cssValue"
+                },
+                "clip-path": {
+                  "$ref": "#/$defs/cssValue"
+                },
+                "scale": {
+                  "$ref": "#/$defs/cssValue"
+                },
+                "translate": {
+                  "$ref": "#/$defs/cssValue"
+                },
+                "rotate": {
+                  "$ref": "#/$defs/cssValue"
+                }
+              }
+            }
+          }
+        },
+        "use": {
+          "type": "object",
+          "description": "Which motion each element uses. none turns it off.",
+          "additionalProperties": false,
+          "properties": {
+            "message.arrive": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "text.ink": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "tool.receipt": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "run.branch": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "progress.advance": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "fold": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "menu.open": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "menu.close": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "panel.open": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "question.step": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "folder.file": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "press": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "theme.switch": {
+              "$ref": "#/$defs/motionUse"
+            },
+            "nextgen.switch": {
+              "$ref": "#/$defs/motionUse"
+            }
+          }
+        },
+        "reduce": {
+          "enum": [
+            "respect",
+            "always"
+          ],
+          "default": "respect",
+          "description": "respect: follow the system's reduced-motion setting. always: reduced motion everywhere."
+        }
+      }
+    },
+    "slots": {
+      "type": "object",
+      "description": "Ordered action ids per slot. A listed slot replaces the default list. See GET /api/next/themes/reference for every slot and id.",
+      "propertyNames": {
+        "$ref": "#/$defs/slotName"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 40,
+        "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/actionId"
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "file",
+          "place"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "icon": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^panels/[A-Za-z0-9._-]{1,80}\\.html$"
+          },
+          "place": {
+            "enum": [
+              "rightpanel",
+              "home"
+            ]
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 80,
+            "maximum": 480,
+            "description": "Home widget starting height in px; the panel may ask for another height in that range."
+          }
+        }
+      }
+    },
+    "art": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nightTint": {
+          "$ref": "#/$defs/color",
+          "description": "Sky colour of the lake scene in dark."
+        },
+        "dayTint": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "adaptiveAccent": {
+          "type": "boolean",
+          "description": "The accent follows the mode (Chat, Assistant, Code, Security, Canvas). The owner's Adaptive toggle overrides this."
+        },
+        "polarity": {
+          "enum": [
+            "both",
+            "light",
+            "dark"
+          ],
+          "default": "both",
+          "description": "light or dark pins the pack to one polarity."
+        }
+      }
+    },
+    "css": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,80}\\.css$",
+      "description": "A CSS file in the pack. It is nested under html[data-look=next]; @import, remote url() and javascript are refused."
+    }
+  },
+  "$defs": {
+    "packId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "x-error": "must be a pack id: lowercase letters, digits and dashes, at most 40, starting with a letter or digit"
+    },
+    "family": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[A-Za-z0-9 ._-]+$"
+    },
+    "fontFile": {
+      "type": "string",
+      "pattern": "^fonts/[A-Za-z0-9._\\[\\],-]{1,100}\\.(woff2|woff|ttf|otf)$",
+      "x-error": "must be a font file in fonts/ (.woff2, .woff, .ttf or .otf)"
+    },
+    "fontRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/family",
+          "description": "A face from fonts.faces, a built-in family (Source Sans 3, Source Serif 4, JetBrains Mono, Mona Sans), or system-ui."
+        },
+        "fallback": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9 ,'\"._-]+$"
+        },
+        "features": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(\"[a-z0-9]{4}\"( (on|off|\\d))?)(, ?\"[a-z0-9]{4}\"( (on|off|\\d))?)*$",
+          "description": "font-feature-settings, e.g. \"ss01\", \"cv05\" on"
+        },
+        "tracking": {
+          "type": "number",
+          "minimum": -0.05,
+          "maximum": 0.1,
+          "description": "letter-spacing in em"
+        }
+      }
+    },
+    "typeStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 40
+        },
+        "line": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 56
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 900
+        },
+        "strong": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 900
+        },
+        "phoneSize": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 40
+        },
+        "phoneLine": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 56
+        }
+      }
+    },
+    "color": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|(rgb|rgba|hsl|hsla|oklch)\\([0-9.%,/ +-]+\\))$",
+      "description": "#rgb, #rrggbb, #rrggbbaa, rgb(), hsl() or oklch(). The hub converts all of them to hex for the native apps.",
+      "x-error": "must be a colour: #rgb, #rrggbb, #rrggbbaa, rgb(), hsl() or oklch()"
+    },
+    "palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "$ref": "#/$defs/color",
+          "description": "Reading sheet."
+        },
+        "rail": {
+          "$ref": "#/$defs/color",
+          "description": "Side panel and frame."
+        },
+        "lift": {
+          "$ref": "#/$defs/color",
+          "description": "Raised surfaces: composer, menus."
+        },
+        "sel": {
+          "$ref": "#/$defs/color",
+          "description": "Selected row."
+        },
+        "rule": {
+          "$ref": "#/$defs/color",
+          "description": "Separators."
+        },
+        "ink": {
+          "$ref": "#/$defs/color",
+          "description": "Main text."
+        },
+        "dim": {
+          "$ref": "#/$defs/color",
+          "description": "Secondary text."
+        },
+        "base": {
+          "$ref": "#/$defs/color",
+          "description": "Accent."
+        },
+        "chat": {
+          "$ref": "#/$defs/color"
+        },
+        "assistant": {
+          "$ref": "#/$defs/color"
+        },
+        "code": {
+          "$ref": "#/$defs/color"
+        },
+        "security": {
+          "$ref": "#/$defs/color"
+        },
+        "canvas": {
+          "$ref": "#/$defs/color"
+        },
+        "need": {
+          "$ref": "#/$defs/color",
+          "description": "Text that needs a person."
+        },
+        "needbg": {
+          "$ref": "#/$defs/color"
+        },
+        "sun": {
+          "$ref": "#/$defs/color",
+          "description": "Send button."
+        },
+        "onsun": {
+          "$ref": "#/$defs/color"
+        },
+        "skyink": {
+          "$ref": "#/$defs/color"
+        },
+        "ok": {
+          "$ref": "#/$defs/color"
+        },
+        "warn": {
+          "$ref": "#/$defs/color"
+        },
+        "fault": {
+          "$ref": "#/$defs/color"
+        },
+        "onAccent": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "px": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 999
+    },
+    "shadow": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(?!.*[uU][rR][lL]\\()(none|[0-9a-z.%(),/ #+-]+)$",
+      "x-error": "must be none or a box-shadow made of numbers, units and colours (no url())"
+    },
+    "easing": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^(linear|ease|ease-in|ease-out|ease-in-out|cubic-bezier\\([0-9., -]+\\)|steps\\(\\d{1,2}(, ?(start|end|jump-none|jump-both))?\\))$",
+      "x-error": "must be linear, ease, ease-in, ease-out, ease-in-out, cubic-bezier(...) or steps(...)"
+    },
+    "cssValue": {
+      "type": "string",
+      "maxLength": 160,
+      "pattern": "^(?!.*[uU][rR][lL]\\()[a-zA-Z0-9.%(), /+-]+$",
+      "x-error": "may only hold letters, digits, spaces and . % ( ) , / + -, and no url()"
+    },
+    "motionUse": {
+      "oneOf": [
+        {
+          "const": "none"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "keyframes": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,23}$",
+              "description": "A name from motion.keyframes or a built-in: arrive, fade, receipt, branch, menu, menu-out, answer, file, rise, crossfade."
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "easing": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,23}$",
+              "description": "A name from motion.easing."
+            },
+            "delay": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          }
+        }
+      ]
+    },
+    "slotName": {
+      "enum": [
+        "composer.upper",
+        "composer.card.left",
+        "composer.card.right",
+        "composer.bottom.left",
+        "composer.bottom.right",
+        "composer.plus",
+        "composer.live",
+        "topbar",
+        "topbar.menu",
+        "sidepanel.sections",
+        "sidepanel.nav",
+        "sidepanel.more",
+        "sidepanel.collections",
+        "sidepanel.footer",
+        "rightpanel.tabs",
+        "message.actions",
+        "message.more",
+        "turn.actions",
+        "home.sections",
+        "home.header",
+        "home.more"
+      ],
+      "x-error": "is not a slot; GET /api/next/themes/reference lists them"
+    },
+    "actionId": {
+      "type": "string",
+      "pattern": "^([a-z][a-z0-9.-]{0,47}|page:/[a-z0-9/_-]{0,63}|panel:[a-z][a-z0-9-]{0,31})$",
+      "x-error": "must be an action id (e.g. preview), page:/<route> or panel:<id>"
+    }
+  }
+}
