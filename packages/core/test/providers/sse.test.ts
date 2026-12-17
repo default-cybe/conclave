@@ -83,6 +83,36 @@ describe('parseSse', () => {
     expect((err as ProviderError).kind).toBe('network');
   });
 
+  test('heartbeat comments alone do not keep the stream alive: the idle timer runs from the last event', async () => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let cancelled = false;
+    const enc = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode('data: {"a":1}\n\n'));
+        timer = setInterval(() => ctrl.enqueue(enc.encode(': keepalive\n\n')), 5);
+      },
+      cancel() {
+        cancelled = true;
+        clearInterval(timer);
+      },
+    });
+    const got: string[] = [];
+    let err: unknown;
+    const t0 = Date.now();
+    try {
+      for await (const m of parseSse(stream, { idleTimeoutMs: 40, provider: 'x' })) got.push(m.data);
+    } catch (e) {
+      err = e;
+    }
+    clearInterval(timer);
+    expect(got).toEqual(['{"a":1}']);
+    expect((err as ProviderError).kind).toBe('network');
+    expect(Date.now() - t0).toBeLessThan(1000);
+    // the reader is cancelled, so the connection and its slot are released
+    expect(cancelled).toBe(true);
+  });
+
   test('abort raises an aborted error', async () => {
     const stream = new ReadableStream<Uint8Array>({ start() {} });
     const ctrl = new AbortController();
@@ -101,6 +131,19 @@ describe('parseSseJson', () => {
   test('parses one object or several lines', () => {
     expect(parseSseJson('{"a":1}')).toEqual([{ a: 1 }]);
     expect(parseSseJson('{"a":1}\n{"b":2}')).toEqual([{ a: 1 }, { b: 2 }]);
-    expect(parseSseJson('not json')).toEqual([]);
+    expect(parseSseJson('')).toEqual([]);
+  });
+
+  test('a frame that is not JSON is a network error, not skipped', () => {
+    for (const bad of ['not json', '{"a":1}\n{"b":', '{"type":"response.output_item.added"']) {
+      let err: unknown;
+      try {
+        parseSseJson(bad);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).kind).toBe('network');
+    }
   });
 });

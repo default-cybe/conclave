@@ -9,7 +9,7 @@ export interface SseMessage {
 
 export interface SseOptions {
   signal?: AbortSignal;
-  /** Fail when no bytes arrive for this long. */
+  /** Fail when no event arrives for this long; comment lines (heartbeats) do not count. */
   idleTimeoutMs?: number;
   /** Provider id for error messages. */
   provider?: string;
@@ -93,6 +93,7 @@ function abortError(provider?: string): ProviderError {
 async function readChunk(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   opts: SseOptions,
+  waitMs?: number,
 ): Promise<ReadResult> {
   const { signal, idleTimeoutMs } = opts;
   if (signal?.aborted) throw abortError(opts.provider);
@@ -110,7 +111,7 @@ async function readChunk(
                 provider: opts.provider,
               }),
             ),
-          idleTimeoutMs,
+          waitMs ?? idleTimeoutMs,
         );
       }),
     );
@@ -142,11 +143,13 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = new SseParser();
+  // the idle clock runs from the last event, so heartbeat comments alone cannot hold the stream open
+  let lastEvent = Date.now();
   try {
     while (true) {
       let res: ReadResult;
       try {
-        res = await readChunk(reader, opts);
+        res = await readChunk(reader, opts, opts.idleTimeoutMs ? Math.max(1, lastEvent + opts.idleTimeoutMs - Date.now()) : undefined);
       } catch (err) {
         if (err instanceof ProviderError) throw err;
         if (opts.signal?.aborted) throw abortError(opts.provider);
@@ -154,6 +157,7 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
       }
       const text = res.done ? decoder.decode() : decoder.decode(res.value, { stream: true });
       for (const msg of parser.push(text, res.done)) {
+        lastEvent = Date.now();
         if (msg.data === '[DONE]') return;
         yield msg;
       }
@@ -166,13 +170,18 @@ export async function* parseSse(source: Response | ReadableStream<Uint8Array>, o
 
 /**
  * Parse an SSE data payload as JSON. Tolerates servers that put several JSON
- * objects in one event on separate data lines.
+ * objects in one event on separate data lines. A frame that is not JSON is a
+ * broken stream (a network error, retried), never skipped: a lost frame can
+ * be part of a tool call.
  */
 export function parseSseJson(data: string): unknown[] {
+  const malformed = () => new ProviderError('network', `Malformed stream frame: ${data.slice(0, 200)}`);
+  // an empty data line is a keepalive, not a frame
+  if (!data.trim()) return [];
   try {
     return [JSON.parse(data)];
   } catch {
-    if (!data.includes('\n')) return [];
+    if (!data.includes('\n')) throw malformed();
     const out: unknown[] = [];
     for (const line of data.split('\n')) {
       const t = line.trim();
@@ -180,7 +189,7 @@ export function parseSseJson(data: string): unknown[] {
       try {
         out.push(JSON.parse(t));
       } catch {
-        /* skip junk lines */
+        throw malformed();
       }
     }
     return out;

@@ -1,6 +1,6 @@
 import type { ContentBlock, JsonSchema, StopReason, Usage } from '../types';
 import { normalizeModelId } from './catalog';
-import { BaseProvider, capImageBytes, documentsForWire, effortOf, thinkingBudget, toolResultMedia, toolResultText, toolTurnLabel, wantsThinking } from './common';
+import { BaseProvider, capImageBytes, cutBeforeEnd, documentsForWire, effortOf, thinkingBudget, toolResultMedia, toolResultText, toolTurnLabel, wantsThinking } from './common';
 import { classifyStreamError } from './errors';
 import { getJson, openStream, postJson, trimSlash } from './http';
 import { ownSignature, tagSignature } from './signatures';
@@ -321,6 +321,7 @@ class GeminiStream {
   private cur?: { kind: 'text' | 'thinking'; index: number };
   private usage: Usage = { inputTokens: 0, outputTokens: 0 };
   private finishReason?: string;
+  private finishMessage?: string;
   private blocked = false;
   private started = false;
   private callSeq = 0;
@@ -395,19 +396,23 @@ class GeminiStream {
       out.push({ type: 'text_delta', index: this.cur.index, text: part.text });
     }
     if (cand?.finishReason) this.finishReason = cand.finishReason;
+    if (typeof cand?.finishMessage === 'string') this.finishMessage = cand.finishMessage;
     return out;
   }
 
   finish(): StreamEvent[] {
-    const out: StreamEvent[] = [];
-    if (!this.started) out.push({ type: 'start' });
     const content = [...this.blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
     const hasTools = content.some((b) => b.type === 'tool_use');
+    // no finishReason: the stream was cut, and calls after the last one seen may be lost
+    if (!this.finishReason && !this.blocked && hasTools) throw cutBeforeEnd(this.provider);
+    const out: StreamEvent[] = [];
+    if (!this.started) out.push({ type: 'start' });
     let stopReason: StopReason = hasTools ? 'tool_use' : 'end_turn';
     if (this.blocked || (this.finishReason && REFUSAL_REASONS.has(this.finishReason))) stopReason = 'refusal';
     else if (this.finishReason === 'MAX_TOKENS') stopReason = 'max_tokens';
     else if (this.finishReason === 'MALFORMED_FUNCTION_CALL') stopReason = 'error';
-    out.push({ type: 'done', content, stopReason, usage: this.usage });
+    const stopDetail = stopReason === 'error' ? [this.finishReason, this.finishMessage].filter(Boolean).join(': ') : undefined;
+    out.push({ type: 'done', content, stopReason, usage: this.usage, ...(stopDetail ? { stopDetail } : {}) });
     return out;
   }
 }

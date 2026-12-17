@@ -42,6 +42,27 @@ const server = mockServer((_req, body) => {
   if (last.includes('fail')) {
     return sseResponse([e('response.created', { response: { id: 'r' } }), e('response.failed', { response: { error: { code: 'rate_limit_exceeded', message: 'Slow down' } } })]);
   }
+  if (last.includes('toolstart')) {
+    // a function call opened, then a clean EOF with no response.completed
+    return sseResponse([e('response.created', { response: { id: 'r' } }), e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_x', name: 'Read', arguments: '' } })]);
+  }
+  if (last.includes('noargs')) {
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_y', name: 'Read', arguments: '' } }),
+      e('response.output_item.done', { output_index: 0, item: { type: 'function_call', id: 'fc', call_id: 'call_y', name: 'Read', arguments: '{}' } }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
+  if (last.includes('phases')) {
+    return sseResponse([
+      e('response.output_item.added', { output_index: 0, item: { type: 'message', id: 'm1', role: 'assistant', phase: 'commentary', content: [] } }),
+      e('response.output_text.delta', { item_id: 'm1', output_index: 0, delta: 'Checking.' }),
+      e('response.output_item.done', { output_index: 0, item: { type: 'message', id: 'm1', phase: 'commentary', content: [{ type: 'output_text', text: 'Checking.' }] } }),
+      // done only: no added, no deltas
+      e('response.output_item.done', { output_index: 1, item: { type: 'message', id: 'm2', phase: 'final_answer', content: [{ type: 'output_text', text: 'All good.' }] } }),
+      e('response.completed', { response: { status: 'completed' } }),
+    ]);
+  }
   if (last.includes('cut')) {
     return sseResponse([
       e('response.output_item.added', { output_index: 0, item: { type: 'message', id: 'm' } }),
@@ -160,6 +181,33 @@ describe('OpenAIResponsesProvider', () => {
   test('response.failed is classified', async () => {
     const err = await expectReject(collect(provider().stream(ask('fail'))));
     expect(err.kind).toBe('rate_limit');
+  });
+
+  test('a function call cut by a clean EOF before response.completed is a network error, never a tool_use', async () => {
+    const err = await expectReject(collect(provider().stream(ask('toolstart'))));
+    expect(err.kind).toBe('network');
+    expect(err.retryable).toBe(true);
+  });
+
+  test('a complete call with empty arguments still runs', async () => {
+    const done = doneOf(await collect(provider().stream(ask('noargs'))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'call_y', name: 'Read', input: {} }]);
+  });
+
+  test('assistant phases (commentary, final_answer) survive the round trip, also for a done-only item, and never go on user items', async () => {
+    const done = doneOf(await collect(provider().stream(ask('phases'))));
+    expect(done.content).toEqual([
+      { type: 'text', text: 'Checking.', phase: 'commentary' },
+      { type: 'text', text: 'All good.', phase: 'final_answer' },
+    ]);
+    const body = provider().buildBody(ask('next', { messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }, { role: 'assistant', content: done.content }, { role: 'user', content: [{ type: 'text', text: 'next' }] }] })) as any;
+    expect(body.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] },
+      { type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: 'Checking.' }] },
+      { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'All good.' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'next' }] },
+    ]);
   });
 
   test('incomplete response maps to max_tokens', async () => {

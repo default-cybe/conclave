@@ -13,6 +13,8 @@
 export interface TextBlock {
   type: 'text';
   text: string;
+  /** OpenAI Responses assistant phase (commentary, final_answer), replayed as it came (providers/openai-responses.ts). */
+  phase?: string;
 }
 
 export interface ThinkingBlock {

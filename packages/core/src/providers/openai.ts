@@ -1,6 +1,6 @@
 import type { ContentBlock, ImageBlock, StopReason, Usage } from '../types';
 import { findCatalogEntry, normalizeModelId } from './catalog';
-import { BaseProvider, capImageSizes, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, thinkingBudget, toolTurnLabel, wantsThinking } from './common';
+import { BaseProvider, capImageSizes, cutBeforeEnd, dataUrl, documentsForWire, effortOf, parseToolInput, toolResultMedia, toolResultString, thinkingBudget, toolTurnLabel, wantsThinking } from './common';
 import { classifyStreamError, parseRateLimitHeaders } from './errors';
 import { SKIP_SIGNATURE as GEMINI_SKIP_SIGNATURE } from './gemini';
 import { hostOf, openStream, trimSlash } from './http';
@@ -286,6 +286,8 @@ class ChatStream {
   }
 
   done(): StreamEvent[] {
+    // no finish_reason: the stream was cut, and a named call's arguments may be too
+    if (!this.finish && this.tools.some((t) => t.name)) throw cutBeforeEnd(this.provider);
     const out: StreamEvent[] = [];
     if (!this.started) out.push({ type: 'start' });
     for (const t of this.tools) {

@@ -46,6 +46,9 @@ const scenarios: Record<string, SseItem[]> = {
     'data: [DONE]\n\n',
   ],
   midstream: [chunk({ content: 'partial' }), { data: { error: { message: 'Provider returned error', code: 502 } } }],
+  // a call opened, then a clean EOF with no finish_reason
+  toolstart: [chunk({ tool_calls: [{ index: 0, id: 'call_x', type: 'function', function: { name: 'Read', arguments: '' } }] })],
+  noargs: [chunk({ tool_calls: [{ index: 0, id: 'call_y', type: 'function', function: { name: 'Read', arguments: '' } }] }), finish('tool_calls'), 'data: [DONE]\n\n'],
 };
 
 const server = mockServer((req, body) => {
@@ -155,6 +158,19 @@ describe('OpenAIProvider streaming', () => {
   test('error chunk mid-stream', async () => {
     const err = await expectReject(collect(compat().stream(ask('midstream'))));
     expect(err.kind).toBe('server');
+  });
+
+  test('a tool call cut by a clean EOF before finish_reason is a network error, never a tool_use', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const err = await expectReject(collect(compat().stream(ask('toolstart', { tools }))));
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty arguments still runs', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const done = doneOf(await collect(compat().stream(ask('noargs', { tools }))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'call_y', name: 'Read', input: {} }]);
   });
 
   test('HTTP 429 insufficient_quota', async () => {

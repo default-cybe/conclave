@@ -128,6 +128,44 @@ describe('output limit, refusal and empty replies', () => {
     }
   }, 30_000);
 
+  test('a Gemini MALFORMED_FUNCTION_CALL ends the turn as an error with the vendor reason, its calls never run, and its usage counts', async () => {
+    let calls = 0;
+    const frame = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+    const gem = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { tools?: unknown[] };
+        // chores (titles) get plain text; the turn's own request gets the malformed call
+        if (!body.tools?.length) return new Response(frame({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }), { headers: { 'content-type': 'text/event-stream' } });
+        calls++;
+        const parts = [{ text: 'Writing it.' }, { functionCall: { id: 'c1', name: 'Write', args: { file_path: 'bad.txt', content: 'x' } } }];
+        return new Response(frame({ candidates: [{ content: { role: 'model', parts }, finishReason: 'MALFORMED_FUNCTION_CALL', finishMessage: 'Malformed function call: Write(' }], usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 6 } }), {
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+    });
+    const ref = 'gem/gemini-3.1-pro-preview';
+    const t = await startTestEngine({
+      approve: 'allow',
+      script: [[{ text: 'never' }]],
+      overrides: { defaultModel: ref, smallModel: ref, models: { tiers: { fast: ref, deep: ref } }, providers: { gem: { type: 'gemini', baseUrl: `http://127.0.0.1:${gem.port}`, apiKey: 'g', models: ['gemini-3.1-pro-preview'] } } } as never,
+    });
+    try {
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, model: ref });
+      await t.run(s.id, 'write the file');
+      expect(calls).toBe(1);
+      expect(existsSync(join(t.cwd, 'bad.txt'))).toBe(false);
+      expect(toolResults(t.engine, s.id)[0]).toMatchObject({ isError: true, content: expect.stringContaining('Not run') });
+      const session = t.engine.getSession(s.id)!;
+      expect(session.status).toBe('error');
+      expect(notices(t.engine.getMessages(s.id)).some((n) => n.includes('MALFORMED_FUNCTION_CALL: Malformed function call: Write('))).toBe(true);
+      expect(session.stats?.inputTokens).toBeGreaterThanOrEqual(40);
+    } finally {
+      await t.close();
+      gem.stop(true);
+    }
+  }, 30_000);
+
   test('a cut text reply gets a continuation note in a routine session, and only a notice in an interactive one', async () => {
     const cut = { blocks: [{ text: 'part one' }], stop: 'max_tokens' };
     const t = await startTestEngine({ script: [cut, [{ text: 'part two' }], cut] });

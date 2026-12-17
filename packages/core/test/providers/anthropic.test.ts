@@ -66,6 +66,19 @@ const server = mockServer((req, body, n) => {
     const usage = { input_tokens: 4, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 1000, cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 } };
     return sseResponse([ev('message_start', { message: { id: 'msg_c', model: 'claude-sonnet-5-5', usage } }), ...textStream.slice(3)]);
   }
+  if (scenario === 'toolstart') {
+    // a tool_use block opened, then a clean EOF: no content_block_stop, message_delta or message_stop
+    return sseResponse([toolStream[0], ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_x', name: 'Read', input: {} } })]);
+  }
+  if (scenario === 'noargs') {
+    return sseResponse([
+      toolStream[0],
+      ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'toolu_y', name: 'Read', input: {} } }),
+      ev('content_block_stop', { index: 0 }),
+      ev('message_delta', { delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } }),
+      ev('message_stop', {}),
+    ]);
+  }
   if (scenario === 'midstream') {
     return sseResponse([textStream[0], ev('error', { error: { type: 'overloaded_error', message: 'Overloaded' } })]);
   }
@@ -160,6 +173,20 @@ describe('AnthropicProvider streaming', () => {
     expect(err).toBeInstanceOf(ProviderError);
     expect(err.kind).toBe('rate_limit');
     expect(err.retryAfterMs).toBe(12_000);
+  });
+
+  test('a tool call cut by a clean EOF before message_stop is a network error, never a tool_use', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const err = await expectReject(collect(provider().stream(base({ tools, userId: 'toolstart' }))));
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(err.kind).toBe('network');
+  });
+
+  test('a complete call with empty input still runs', async () => {
+    const tools = [{ name: 'Read', description: 'read', inputSchema: { type: 'object' as const } }];
+    const done = doneOf(await collect(provider().stream(base({ tools, userId: 'noargs' }))));
+    expect(done.stopReason).toBe('tool_use');
+    expect(done.content).toEqual([{ type: 'tool_use', id: 'toolu_y', name: 'Read', input: {} }]);
   });
 
   test('mid-stream error event', async () => {

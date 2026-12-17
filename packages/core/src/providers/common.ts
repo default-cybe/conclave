@@ -6,7 +6,7 @@ import type { ProviderConfig } from '../config/schema';
 import { catalogEntries, familyForProvider, findCatalogEntry, lookupModel, normalizeModelId, type CatalogEntry } from './catalog';
 import { DEFAULT_IDLE_TIMEOUT_MS, type FetchFn, type HttpOptions } from './http';
 import type { Effort } from './effort';
-import type { ChatRequest, ModelInfo, Provider, StreamEvent } from './types';
+import { ProviderError, type ChatRequest, type ModelInfo, type Provider, type StreamEvent } from './types';
 
 export interface ProviderOptions {
   /** Provider id from config ("anthropic", "zai", ...). */
@@ -96,6 +96,15 @@ export function toolTurnLabel(model: string, content: ContentBlock[], nameOf: (t
   const results = content.filter((b): b is ToolResultBlock => b.type === 'tool_result');
   if (!results.length || content.some((b) => b.type !== 'tool_result' && !(b.type === 'text' && !b.text.trim())) || results.some((r) => toolResultMedia(r).length)) return undefined;
   return results.map((r) => nameOf(r.toolUseId) ?? 'tool').join('\n');
+}
+
+/**
+ * The stream closed cleanly before the wire's own end event (message_stop,
+ * response.completed, finish_reason) while a tool call was open: its input may
+ * be cut, so the call never runs. A network error, retried like a dropped stream.
+ */
+export function cutBeforeEnd(provider: string): ProviderError {
+  return new ProviderError('network', `${provider}: stream ended before the reply finished, so its tool calls were not run`, { provider });
 }
 
 /** Parse streamed tool input JSON. Invalid JSON is kept under _raw and marked with _parseError. */
