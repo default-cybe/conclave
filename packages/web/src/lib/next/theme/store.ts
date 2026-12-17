@@ -14,12 +14,17 @@ export interface ThemeState {
   draft: ResolvedPack | null;
   /** The pack the owner picked could not load: shown once in Settings > Themes. */
   error: { id: string; message: string; fallback: string } | null;
+  /** The same as text lines (Settings > Themes reads the first). */
+  errors: string[];
   /** Pack icon overrides: icon id to a data: URL. */
   icons: Record<string, string>;
   stroke: number;
 }
 
-export const useThemeStore = create<ThemeState>(() => ({ list: [], active: null, draft: null, error: null, icons: {}, stroke: 1.75 }));
+export const useThemeStore = create<ThemeState>(() => ({ list: [], active: null, draft: null, error: null, errors: [], icons: {}, stroke: 1.75 }));
+
+/** The name Settings > Themes looks for. */
+export const usePackStore = useThemeStore;
 
 /** What is on screen: the draft while previewing, else the active pack. */
 export const shownPack = (s: ThemeState): ResolvedPack | null => s.draft ?? s.active;

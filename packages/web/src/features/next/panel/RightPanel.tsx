@@ -14,7 +14,9 @@ import { useLoad } from '@/lib/hooks';
 import { cn } from '@/lib/text';
 import { useUi } from '@/store/ui';
 import { IconButton } from '@/components/ui/Button';
-import { useNext } from '@/lib/next';
+import { Slot, useNext } from '@/lib/next';
+import { shownPack, useSlot, useThemeStore } from '@/lib/next/theme';
+import { CustomPanel } from '@/lib/next/theme/CustomPanel';
 import { closePreview, useChatUi, usePreviewHost } from '@/features/conversation/state';
 import { useSessionRuns } from '@/features/workflows/data';
 import { isLive } from '@/features/workflows/words';
@@ -62,8 +64,18 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
   const raw = useUi((s) => s.panelTab);
   const finds = useSessionFindings(session.id);
   const [patch, setPatch] = useState<Record<string, WorkflowRunDetail['findings'][number]>>({});
+  // theme pack: the tab order from rightpanel.tabs; a pack panel is a tab panel:<id> (kept here, not in the ui store)
+  const pack = useThemeStore(shownPack);
+  const order = useSlot('rightpanel.tabs', { surface: 'panel', phone: false, sessionId: session.id });
+  const panels = (pack?.panels ?? []).filter((p) => p.place === 'rightpanel');
+  const ids = pack?.slots?.['rightpanel.tabs'] ? order : [...order, ...panels.map((p) => `panel:${p.id}`)];
+  const [own, setOwn] = useState<string>();
+  const ownPanel = own ? panels.find((p) => `panel:${p.id}` === own && ids.includes(own)) : undefined;
   const tab: Tab = raw === 'artifact' && !doc ? 'details' : raw;
-  const setTab = (t: Tab) => useUi.getState().set({ panelTab: t });
+  const setTab = (t: Tab) => {
+    setOwn(undefined);
+    useUi.getState().set({ panelTab: t });
+  };
   const open = finds.reduce((n, d) => n + d.findings.filter((f) => !(patch[f.id] ?? f).verdict).length, 0);
 
   // Esc closes the artifact, unless a menu or dialog is above it
@@ -78,19 +90,32 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
     return () => window.removeEventListener('keydown', onKey);
   }, [tab]);
 
-  const tabs: Array<{ id: Tab; label: ReactNode; count?: number }> = [
-    ...(doc ? [{ id: 'artifact' as const, label: <><ArtifactIcon lang={doc.lang} className="size-3.5 shrink-0" /><span className="truncate">{artifactTitle(doc)}</span></> }] : []),
-    { id: 'details', label: 'Details' },
-    { id: 'files', label: 'Files' },
-    ...(finds.length ? [{ id: 'findings' as const, label: 'Findings', count: open }] : []),
-  ];
+  const builtIn: Record<Tab, { id: Tab; label: ReactNode; count?: number } | null> = {
+    artifact: doc ? { id: 'artifact', label: <><ArtifactIcon lang={doc.lang} className="size-3.5 shrink-0" /><span className="truncate">{artifactTitle(doc)}</span></> } : null,
+    details: { id: 'details', label: 'Details' },
+    files: { id: 'files', label: 'Files' },
+    findings: finds.length ? { id: 'findings', label: 'Findings', count: open } : null,
+  };
+  // a pack list without details still gets it: placeAll puts the essential back
+  const tabs = ids.flatMap((id) => {
+    if (id in builtIn) return builtIn[id as Tab] ? [{ ...builtIn[id as Tab]!, key: id }] : [];
+    const p = panels.find((x) => `panel:${x.id}` === id);
+    return p ? [{ id: 'details' as Tab, label: p.title, key: id }] : [];
+  });
 
   return (
     <aside className="nx-rp" aria-label="Session details" data-tab={tab}>
       {tab === 'artifact' && <Grip />}
       <div className="nx-rp-tabs" role="tablist" aria-label="Panel">
         {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={cn('nx-rp-tab', t.id === 'artifact' && 'is-art')}>
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={ownPanel ? t.key === own : tab === t.key}
+            onClick={() => (t.key.startsWith('panel:') ? setOwn(t.key) : setTab(t.id))}
+            className={cn('nx-rp-tab', t.id === 'artifact' && 'is-art')}
+          >
             {t.label}
             {!!t.count && <span className="nx-rp-count num">{t.count}</span>}
           </button>
@@ -102,12 +127,17 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
           </IconButton>
         )}
       </div>
-      {tab === 'artifact' && doc ? (
+      {ownPanel ? (
+        <div role="tabpanel" className="min-h-0 flex-1">
+          <CustomPanel panel={ownPanel} pack={pack!.id} session={session} />
+        </div>
+      ) : tab === 'artifact' && doc ? (
         <div className="min-h-0 flex-1">
           <ArtifactView doc={doc} onClose={closePreview} />
         </div>
       ) : (
         <div role="tabpanel" className="nx-rp-body">
+          {tab === 'details' && <Slot name="rightpanel.details.top" session={session} />}
           {tab === 'files' ? files : tab === 'findings' ? finds.map((d) => <Findings key={d.run.id} runId={d.run.id} findings={d.findings.map((f) => patch[f.id] ?? f)} refutedRate={d.refutedRate} onChange={(f) => setPatch((p) => ({ ...p, [f.id]: f }))} />) : details}
         </div>
       )}
