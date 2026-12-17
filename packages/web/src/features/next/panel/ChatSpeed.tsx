@@ -22,7 +22,7 @@ export function ChatSpeed({ session, sessionId }: { session?: Session; sessionId
   const byModel = useMemo(() => (chat && model ? averageSpeed(Object.values(useHub.getState().messages).flatMap((l) => replyTurns(l ?? [])), model) : undefined), [chat?.n, model]);
   if (!on || !chat) return null;
   return (
-    <dl data-nx-chat-speed="" className="m-0 mb-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] phone:text-[14px]">
+    <dl data-nx-chat-speed="" className="mx-[18px] mb-1 mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] phone:text-[14px]">
       <dt className="text-fg-3">Speed</dt>
       <dd className="m-0 min-w-0 truncate text-fg">
         <span className="nx-num">{rateWords1(chat.rate)}</span>

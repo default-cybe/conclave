@@ -8,6 +8,8 @@
   box-shadow: inset 0 0 0 1px var(--rule);
 }
 div:not(.nx-prog-stack) > .nx-prog { margin: 0 0 8px 76px; }
+/* several transfers: plain lines over their rules, no box each (less busy) */
+.nx-prog-stack:has(> .nx-prog + .nx-prog) > .nx-prog { height: 28px; padding: 0 2px; background: none; box-shadow: none; border-radius: 0; }
 .nx-prog-rule { position: absolute; inset: auto 0 0 0; height: 2px; overflow: hidden; background: var(--rule); }
 .nx-prog-settle { animation: nx-prog-out 300ms ease-in 1200ms both; }
 @keyframes nx-prog-out { to { opacity: 0; } }
@@ -33,7 +35,7 @@ div:not(.nx-prog-stack) > .nx-prog { margin: 0 0 8px 76px; }
    Flat like Home's rows: a soft need tint, no hairline box, no rise. */
 :root[data-look='next'] [aria-label^='Approval:'] {
   border-color: transparent;
-  background: var(--p-needbg, color-mix(in oklab, var(--warn) 10%, var(--bg)));
+  background: color-mix(in oklab, var(--p-needbg, var(--warn)) 45%, var(--bg));
   border-radius: 14px;
   animation: none;
 }
