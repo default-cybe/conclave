@@ -57,9 +57,22 @@ export function previewDocument(doc: { lang: ArtifactLang; code: string }, scrip
     return `<!doctype html><html><head>${meta}<style>html,body{margin:0;height:100%;background:#fff}body{display:grid;place-items:center;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%;height:auto}</style></head><body>${body}</body></html>`;
   const code = body.replace(/^\uFEFF/, '').trim();
   // the page's own doctype stays first (its rendering mode); comments before it go
-  const doctype = /^(?:<!--[\s\S]*?-->\s*)*(<!doctype[^>]*>)/i.exec(code);
-  if (doctype) return `${doctype[1]}${meta}${code.slice(doctype[0].length)}`;
+  const at = afterComments(code);
+  const doctype = /^<!doctype[^>]*>/i.exec(code.slice(at));
+  if (doctype) return `${doctype[0]}${meta}${code.slice(at + doctype[0].length)}`;
   return `<!doctype html>${meta}${code}`;
+}
+
+/** Where the leading comments and whitespace end (a loop, not a regex: no backtracking on many comments). */
+function afterComments(code: string): number {
+  let i = 0;
+  for (;;) {
+    while (i < code.length && /\s/.test(code[i])) i++;
+    if (!code.startsWith('<!--', i)) return i;
+    const end = code.indexOf('-->', i + 4);
+    if (end < 0) return i;
+    i = end + 3;
+  }
 }
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

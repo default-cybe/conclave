@@ -27,6 +27,12 @@ describe('artifact sandbox', () => {
         expect(d.includes("script-src 'unsafe-inline'")).toBe(scripts);
       }
     expect(firstTag(previewDocument({ lang: 'svg', code: '<svg onload="alert(1)"/>' }, false))).toBe('<html>');
+    // many comments before the doctype stay fast (no regex backtracking) and still go
+    const many = `${'<!-- a -->\n'.repeat(5000)}<!doctype html><p>x</p>`;
+    const t0 = performance.now();
+    expect(previewDocument({ lang: 'html', code: many }, false).startsWith('<!doctype html><meta http-equiv')).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(previewDocument({ lang: 'html', code: `<!--${'--><!--'.repeat(20000)}` }, false)).toContain(CSP);
     expect(CSP).toContain("default-src 'none'");
     expect(CSP).toContain("base-uri 'none'");
     expect(CSP).toContain("form-action 'none'");
