@@ -130,6 +130,12 @@ object PendingQueue {
     fun restore(now: String, nowFiles: List<Attachment>, text: String, files: List<Attachment>): Pair<String, List<Attachment>> =
         listOf(text, now).filter { it.isNotBlank() }.joinToString("\n") to (files + nowFiles.filterNot { it in files })
 
+    /** The previews still worth holding: only messages still waiting ([pending]) keep their files, so a sent picture never stays in memory. */
+    fun livePreviews(previews: Map<String, List<Attachment>>, pending: List<QueuedMessage>): Map<String, List<Attachment>> {
+        val ids = pending.mapTo(HashSet()) { it.id }
+        return if (previews.keys.all { it in ids }) previews else previews.filterKeys { it in ids }
+    }
+
     /** Just talk sends words only (engine send refuses its files): the line that says so, else null. */
     fun talkRefusal(files: Int): String? = if (files > 0) "Just talk does not take files yet. Remove them, or turn Just talk off." else null
 

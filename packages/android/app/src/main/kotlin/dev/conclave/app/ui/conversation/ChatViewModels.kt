@@ -207,6 +207,13 @@ class ChatThreadViewModel(
     /** The files this app sent with a waiting message, so its bubble shows the pictures before the hub has stored them. */
     val previews = MutableStateFlow<Map<String, List<Attachment>>>(emptyMap())
 
+    init {
+        // each session.queue event is the hub's list: files of messages it no longer holds (ran or left) go
+        viewModelScope.launch {
+            transcript.map { it.queueVersion }.distinctUntilChanged().collect { previews.update { m -> PendingQueue.livePreviews(m, transcript.value.pending) } }
+        }
+    }
+
     /** /btw answers over the composer (web BtwCards). */
     val btws = MutableStateFlow<List<PendingQueue.BtwCard>>(emptyList())
     private var btwSeq = 0
@@ -500,8 +507,10 @@ class ChatThreadViewModel(
             } catch (e: Exception) {
                 pending.value = null
                 turnStartedAt.value = null
-                if (draft.value.isEmpty()) draft.value = text
-                if (attachments.value.isEmpty()) attachments.value = files
+                // words and files come back together, ahead of what was typed since: nothing is lost or split
+                val (t, f) = PendingQueue.restore(draft.value, attachments.value, text, files)
+                draft.value = t
+                attachments.value = f
                 val msg = errorText(e)
                 // the hub will not drop a file on its own: the choice is the owner's
                 val lost = Attach.lostWords(msg)
@@ -575,7 +584,8 @@ class ChatThreadViewModel(
     /** Edit a waiting message: it comes off the queue and its words (and this app's files) go back in the box. */
     fun editQueued(item: QueuedMessage) {
         // unqueue drops the hub's copy of its files: edit only what this app can put back whole
-        if (!PendingQueue.canEdit(item, previews.value[item.id])) return say("Its files are on the hub only. Remove it and send again instead.")
+        val files = previews.value[item.id]
+        if (!PendingQueue.canEdit(item, files)) return say("Its files are on the hub only. Remove it and send again instead.")
         val before = transcript.value
         transcript.update { TranscriptReducer.removed(it, item.id) }
         viewModelScope.launch {
@@ -593,7 +603,8 @@ class ChatThreadViewModel(
                 return@launch
             }
             draft.value = PendingQueue.editInto(draft.value, item.text)
-            previews.value[item.id]?.let { files -> attachments.update { it + files } }
+            // held from the tap: a queue event while unqueue was out may have pruned the preview
+            files?.let { f -> attachments.update { it + f } }
             previews.update { it - item.id }
         }
     }

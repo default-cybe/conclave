@@ -167,6 +167,16 @@ class ComposerSendTest {
     }
 
     @Test
+    fun previewsOnlyKeepMessagesTheQueueStillHolds() {
+        val waiting = PendingQueue.item("a_1", "w", listOf(pdf), "queue", 0)
+        val previews = mapOf("a_1" to listOf(pdf), "a_2" to listOf(pdf))
+        // a_2 ran: the hub's list no longer has it, so its files go
+        assertEquals(mapOf("a_1" to listOf(pdf)), PendingQueue.livePreviews(previews, listOf(waiting)))
+        assertEquals(emptyMap(), PendingQueue.livePreviews(previews, emptyList()))
+        assertTrue(PendingQueue.livePreviews(previews, listOf(waiting, PendingQueue.item("a_2", "w", emptyList(), "queue", 0))) === previews)
+    }
+
+    @Test
     fun justTalkRefusesFilesBeforeAnythingGoes() {
         assertTrue(PendingQueue.talkRefusal(1)!!.startsWith("Just talk does not take files"))
         assertNull(PendingQueue.talkRefusal(0))

@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- Android: when a send fails after you started typing the next message, the failed message's words and files both come back in the box ahead of what you typed. Before, its words could be lost while its files mixed into the new draft. Large attachments are also packed off the main thread, so the app no longer stutters while sending them.
 
 ## [0.4.147] - 2026-12-17
 
