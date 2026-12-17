@@ -253,8 +253,9 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
     blocks.push({ text: skillsSection({ skills: p.skills, budget: p.skillTokens, wanted: p.agent.skills, context }) });
   }
 
-  if (p.conclave?.live) blocks.push({ text: p.conclave.live });
+  // both change only when a device comes or goes; the live block stays last
   if (p.delegateDevices) blocks.push({ text: `# Devices for Delegate${p.delegateDevices}` });
+  if (p.conclave?.live) blocks.push({ text: p.conclave.live });
 
   // last block carries the cache breakpoint
   blocks[blocks.length - 1].cache = true;

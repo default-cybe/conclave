@@ -370,9 +370,12 @@ describe('device names and the list', () => {
     const delegate = (i: number) => bodies[i].tools.find((x) => x.name === 'Delegate')!.description;
     expect(delegate(1)).toBe(delegate(0));
     expect(delegate(0)).not.toContain('Devices online now');
-    expect(bodies[0].system.at(-1)!.text).not.toContain('MadX Arch');
-    expect(bodies[1].system.at(-1)!.text).toStartWith('# Devices for Delegate');
-    expect(bodies[1].system.at(-1)!.text).toContain('- MadX Arch');
+    // the roster sits just before the live block, which stays last
+    const roster = (i: number) => bodies[i].system.at(-2)!.text;
+    expect(roster(0)).toStartWith('# Devices for Delegate');
+    expect(roster(0)).not.toContain('MadX Arch');
+    expect(roster(1)).toContain('- MadX Arch');
+    expect(bodies[1].system.at(-1)!.text).toStartWith('# Conclave right now');
   });
 
   test('the title is the description, else the first line of the brief, cut at 60', () => {
