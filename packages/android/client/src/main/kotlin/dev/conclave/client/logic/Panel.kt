@@ -5,6 +5,7 @@ import dev.conclave.client.model.Project
 import dev.conclave.client.model.SearchHit
 import dev.conclave.client.model.Session
 import dev.conclave.client.model.SessionStatus
+import kotlinx.serialization.json.JsonNull
 import java.time.ZoneId
 
 /*
@@ -41,8 +42,12 @@ object Panel {
         .take(count)
         .map { s -> Recent(s.id, title(s), s.isChat, dot(s, s.id in waiting)) }
 
-    /** What the panel and the lists show: not archived, not a subagent (delegated work has a group of its own; moved to the main list, it shows), not one of a workflow's agents. */
-    fun shown(s: Session): Boolean = !s.archived && !s.isIncognito && !Delegated.underParent(s) && Home.workflowRunOf(s) == null
+    /** What the panel and the lists show: not archived, not a subagent (delegated work has a group of its own; moved to the main list, it shows), not a workflow's, a routine's or a `conclave run` (web sidebar.ts modeSessions). */
+    fun shown(s: Session): Boolean = !s.archived && !s.isIncognito && !Delegated.underParent(s) && s.routineId == null && !headless(s)
+
+    /** A workflow's agent or a `conclave run` one-shot (tagged cli-run): nobody opened it by hand. */
+    fun headless(s: Session): Boolean =
+        s.meta?.get("workflow").let { it != null && it != JsonNull } || "workflow" in s.tags || "cli-run" in s.tags
 
     /** A session's dot: waiting on you wins over running. */
     fun dot(s: Session, asked: Boolean = false): RecentDot = when {

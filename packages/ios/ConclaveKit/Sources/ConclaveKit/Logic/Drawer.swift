@@ -153,11 +153,16 @@ public struct DrawerGroup: Sendable, Hashable, Identifiable {
 }
 
 public enum Panel {
-    /// Not archived, not incognito, not a subagent (unless moved to the main list), not a workflow's agent.
+    /// Not archived, not incognito, not a subagent (unless moved to the main list), not a workflow's, a routine's or a `conclave run` (web sidebar.ts modeSessions).
     public static func shown(_ s: Session) -> Bool {
         let moved = s.meta?["movedFrom"]?.object != nil
-        let workflowAgent = s.meta?["workflow"]?["runId"]?.string != nil
-        return !s.archived && !s.isIncognito && !(s.parentId != nil && !moved) && !workflowAgent && s.routineId == nil
+        return !s.archived && !s.isIncognito && !(s.parentId != nil && !moved) && !headless(s) && s.routineId == nil
+    }
+
+    /// A workflow's agent or a `conclave run` one-shot (tagged cli-run): nobody opened it by hand.
+    public static func headless(_ s: Session) -> Bool {
+        let workflow = s.meta?["workflow"].map { $0 != .null } ?? false
+        return workflow || s.tags.contains("workflow") || s.tags.contains("cli-run")
     }
 
     /// Waiting on you wins over running.

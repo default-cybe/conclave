@@ -87,6 +87,8 @@ export const SIDE_LIMIT = 80;
 const ASSISTANT = 'assistant';
 const SECURITY = 'security';
 const inWorkflow = (s: Session) => !!(s.meta as { workflow?: unknown } | undefined)?.workflow || s.tags.includes('workflow');
+// a `conclave run` one-shot (packages/cli/src/commands/run.ts tags it): a test or a script, not a place the owner went
+const cliRun = (s: Session) => s.tags.includes('cli-run');
 
 /** Which switch a conversation belongs to (features/home/start.ts modeOf, kept here so this file stays pure). */
 export function sideModeOf(s: Pick<Session, 'kind' | 'agent'>): SideMode {
@@ -97,12 +99,12 @@ export function sideModeOf(s: Pick<Session, 'kind' | 'agent'>): SideMode {
 /** Code and Security list by project or device, in folders on computers. */
 export const inFolders = (mode: SideMode) => mode === 'code' || mode === 'security';
 
-/** The conversations of a mode the owner went to, newest first: their own, not archived, not a subagent's, a workflow's or a routine's. */
+/** The conversations of a mode the owner went to, newest first: their own, not archived, not a subagent's, a workflow's, a routine's or a `conclave run`. */
 export function modeSessions(sessions: Iterable<Session>, mode: SideMode): Session[] {
   const out: Session[] = [];
   for (const s of sessions) {
     // an incognito session is open only where you are in it (core session/incognito.ts)
-    if (s.archived || s.incognito || underParent(s) || s.routineId || inWorkflow(s)) continue;
+    if (s.archived || s.incognito || underParent(s) || s.routineId || inWorkflow(s) || cliRun(s)) continue;
     if (sideModeOf(s) !== mode) continue;
     out.push(s);
   }
