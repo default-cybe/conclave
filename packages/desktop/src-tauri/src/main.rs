@@ -1997,9 +1997,10 @@ async fn meeting_pause(app: AppHandle, paused: bool) {
     meeting::pause(&app, paused)
 }
 
+/// Resolves once the last words reached the hub, or after 20 s with how many did not (web-6).
 #[tauri::command]
-async fn meeting_stop(app: AppHandle) {
-    meeting::stop(&app)
+async fn meeting_stop(app: AppHandle) -> u32 {
+    tauri::async_runtime::spawn_blocking(move || meeting::drain(&app, Duration::from_secs(20))).await.unwrap_or(0)
 }
 
 #[tauri::command]

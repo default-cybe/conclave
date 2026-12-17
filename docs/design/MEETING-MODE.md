@@ -645,6 +645,7 @@ Registered with the global-shortcut plugin while a meeting runs, handled in Rust
 | `CommandOrControl+Alt+T` | click-through on/off (`set_ignore_cursor_events`); the overlay shows a small "click-through" label while on |
 | `CommandOrControl+Alt+Shift+Right` / `Left` | move the overlay to the next / previous display (7.7). Shift because Teams uses Ctrl+Alt+Left/Right, Intel graphics rotate the screen on it, and Windows uses Win+Shift+Left/Right |
 | `CommandOrControl+Alt+O` | a docked or notch overlay slides out, or back in (7.7) |
+| `CommandOrControl+Alt+K` | a shown overlay takes keyboard focus on its first control: Tab reaches every control, Escape closes the "..." menu and then gives focus back, as does a click elsewhere (7.6) |
 
 If a hotkey is taken by another app, registration failure is shown in the overlay with the key, and the tray menu has the same four actions.
 

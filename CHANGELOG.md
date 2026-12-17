@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 - ShareFile can share a file that a job delegated to a Windows PC made, such as `D:\work\image.png`. Before, a chat on the hub treated the Windows path as a hub path and refused it. A file outside the job's folder is still refused, and the message now names the folders that count.
 - Pinning a model no longer resets your appearance settings.
+- Ending a meeting in the desktop app no longer loses the last words said before End: the notes are written once they reach the hub. If they cannot be sent within 20 seconds, the overlay says how many are missing and offers Retry or End anyway. Ctrl+Alt+K (Cmd+Alt+K on a Mac) now lets you reach every overlay control with Tab, and Escape gives the focus back.
 
 ## [0.4.147] - 2026-12-17
 

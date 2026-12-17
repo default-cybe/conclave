@@ -37,7 +37,8 @@ export const ipc = {
   status: () => desktop()?.invoke<DesktopMeetingStatus>('meeting_status'),
   start: (meetingId: string) => desktop()?.invoke<void>('meeting_start', { meetingId }),
   pause: (paused: boolean) => desktop()?.invoke<void>('meeting_pause', { paused }),
-  stop: () => desktop()?.invoke<void>('meeting_stop'),
+  /** Stops listening; resolves once the last words reached the hub, or after 20 s with how many did not. */
+  stop: () => desktop()?.invoke<number | undefined>('meeting_stop'),
   clickThrough: (on: boolean) => desktop()?.invoke<void>('meeting_click_through', { on }),
   hide: () => desktop()?.invoke<void>('meeting_hide'),
   focusable: (on: boolean) => desktop()?.invoke<void>('meeting_focusable', { on }),

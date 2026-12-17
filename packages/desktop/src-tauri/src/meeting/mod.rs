@@ -458,8 +458,14 @@ pub fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     let hub = Arc::new(upload::Hub::new(base, token, client_id, id.to_string(), wire::now_ms()));
     {
         let (up, stop, hub) = (run.up.clone(), run.stop.clone(), hub.clone());
-        spawn("meeting-up", move || upload::run(&hub, &up, &stop));
+        spawn("meeting-up", move || {
+            // every other holder of `hub` is a speech to text thread (Pipeline): once they are gone, so are the last words
+            upload::run(&hub, &up, &stop, upload::DRAIN, || Arc::strong_count(&hub) > 1);
+            up.finished.store(true, Ordering::Relaxed);
+        });
     }
+    // the overlay's controls by keyboard (web-20); with the other meeting hotkeys, gone at stop
+    first_registered(&[KEY_FOCUS], |k| on_press(app, k, focus_controls));
     let pipeline = Pipeline {
         app_data,
         stt: run.stt.clone(),
@@ -587,6 +593,28 @@ impl Pipeline {
     }
 }
 
+/// The overlay's End: stop listening, then wait at most `within` until the last words are
+/// transcribed and the hub took them. Returns how many are still unsent (0: the hub can wrap up).
+/// Called again (Retry) it waits on the same uploads while they still try (`upload::DRAIN`).
+pub fn drain(app: &AppHandle, within: Duration) -> u32 {
+    static LAST: Mutex<Option<Arc<upload::Shared>>> = Mutex::new(None);
+    if let Some(r) = RUN.lock().unwrap().as_ref() {
+        *LAST.lock().unwrap() = Some(r.up.clone());
+    }
+    stop(app);
+    let Some(up) = LAST.lock().unwrap().take() else { return 0 };
+    let until = Instant::now() + within;
+    while !up.finished.load(Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = up.outbox.lock().unwrap().len() as u32;
+    if up.finished.load(Ordering::Relaxed) {
+        return left;
+    }
+    *LAST.lock().unwrap() = Some(up);
+    left.max(1)
+}
+
 pub fn stop(app: &AppHandle) {
     let Some(run) = RUN.lock().unwrap().take() else { return };
     log::info!("meeting {}: stop", run.id);
@@ -594,7 +622,7 @@ pub fn stop(app: &AppHandle) {
     run.stt.wake.notify_all();
     run.up.wake.notify_all();
     let click = CLICK_KEY.lock().unwrap().take();
-    for key in [KEY_ANSWER, KEY_PAUSE, KEY_PREV, KEY_NEXT, KEY_DISPLAY_NEXT, KEY_DISPLAY_PREV, KEY_PEEK].into_iter().chain(click) {
+    for key in [KEY_ANSWER, KEY_PAUSE, KEY_PREV, KEY_NEXT, KEY_DISPLAY_NEXT, KEY_DISPLAY_PREV, KEY_PEEK, KEY_FOCUS].into_iter().chain(click) {
         let _ = app.global_shortcut().unregister(key);
     }
     // nothing can turn it off once the hotkey is gone
@@ -695,7 +723,11 @@ pub fn set_height(app: &AppHandle, height: f64) -> Result<(), String> {
     w.set_size(tauri::LogicalSize::new(width, clamp_height(height, screen))).map_err(|e| e.to_string())
 }
 
-/// Only the setup screen takes keyboard focus (7.6).
+/// Takes keyboard focus for the live overlay's controls, until Escape or a click elsewhere (7.5).
+const KEY_FOCUS: &str = "CommandOrControl+Alt+K";
+
+/// The setup screen takes keyboard focus (7.6), and the live overlay while the owner
+/// works its controls by keyboard (`focus_controls`).
 pub fn focusable(app: &AppHandle, on: bool) -> Result<(), String> {
     let Some(w) = app.get_webview_window(MEETING) else { return Ok(()) };
     // Never tao's set_focusable on macOS: it writes TaoWindow's "focusable" ivar, which
@@ -731,6 +763,19 @@ pub fn focusable(app: &AppHandle, on: bool) -> Result<(), String> {
         }
         Ok(())
     }
+}
+
+/// `KEY_FOCUS`: a shown overlay takes focus and puts it on its first control; it gives focus
+/// back (`focusable(false)`) on Escape or blur, so non-activating stays the default.
+/// A hidden one stays hidden (the owner or a screen share hid it): the toggle key shows it.
+fn focus_controls(app: &AppHandle) {
+    if !visible(app) {
+        return;
+    }
+    if let Err(e) = focusable(app, true) {
+        log::warn!("meeting: keyboard focus: {e}");
+    }
+    let _ = app.emit_to(MEETING, "meeting://focus", ());
 }
 
 /// The tray icon with a red dot in its lower right quarter (white ring): the
