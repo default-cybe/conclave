@@ -232,6 +232,7 @@ struct WorkflowRunView: View {
             }
             if let desc = d.run.description, !desc.isEmpty { Text(desc).font(.sans(13)).foregroundStyle(Tone.fg3) }
             if let err = d.run.error, !err.isEmpty, d.run.status != .stopped { Text(err).font(.sans(13)).foregroundStyle(Tone.fault) }
+            RunLimitsSection(hub: hub, run: d.run) { r in detail?.run = r }
             if let sid = d.run.sessionId {
                 Button("Open the session") { open(sid) }.buttonStyle(CVButton(look: .outline)).padding(.top, 4)
             }

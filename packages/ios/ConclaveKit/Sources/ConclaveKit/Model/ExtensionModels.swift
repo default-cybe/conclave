@@ -109,14 +109,24 @@ public struct HookEvent: Sendable, Hashable, Decodable, Identifiable {
         public var command: String?
         public var prompt: String?
         public var timeout: Double?
+        public var args: [String]?
+        public var server: String?
+        public var tool: String?
+        public var plugin: String?
+        public var pluginRoot: String?
 
-        private enum K: String, CodingKey { case type, command, prompt, timeout }
+        private enum K: String, CodingKey { case type, command, prompt, timeout, args, server, tool, plugin, pluginRoot }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: K.self)
             type = (try? c.or(.type, "command")) ?? "command"
             command = try? c.opt(.command)
             prompt = try? c.opt(.prompt)
             timeout = try? c.opt(.timeout)
+            args = try? c.opt(.args)
+            server = try? c.opt(.server)
+            tool = try? c.opt(.tool)
+            plugin = try? c.opt(.plugin)
+            pluginRoot = try? c.opt(.pluginRoot)
         }
 
         /// What it runs, in one line.
@@ -161,15 +171,18 @@ public struct HookEvent: Sendable, Hashable, Decodable, Identifiable {
     /// What a matcher is compared with ("tool name"), or nil when the event ignores matchers.
     public var matcherValue: String?
     public var groups: [Group] = []
+    /// Recent handler runs, newest last (the hub keeps 10).
+    public var last: [HookRun] = []
     public var id: String { event }
 
-    private enum K: String, CodingKey { case event, gloss, matcherValue, groups }
+    private enum K: String, CodingKey { case event, gloss, matcherValue, groups, last }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         event = try c.decode(String.self, forKey: .event)
         gloss = (try? c.or(.gloss, "")) ?? ""
         matcherValue = try? c.opt(.matcherValue)
         groups = (try? c.or(.groups, [Group]())) ?? []
+        last = (try? c.or(.last, [HookRun]())) ?? []
     }
 }
 

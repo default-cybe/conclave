@@ -85,6 +85,7 @@ struct SettingsView: View {
                 if me?.isMember == false {
                     link("Accounts", "Plans and API keys: limits, resets, health, models, CLIProxyAPI and model API keys", .accounts)
                     link("Gateway keys", "Let CLIs on other machines use the hub's models", .gateway)
+                    link("Workflows and subagents", "Routes, overflow to other families, hub load and runaway guards", .workflowsettings)
                 } else if me?.isMember == true {
                     // a member's own plans (web member-plans.tsx): the same page, on their own CLIProxyAPI
                     link("Accounts", "Your own plans: sign in, usage and order", .accounts)

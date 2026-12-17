@@ -30,6 +30,8 @@ final class HubModel {
     private(set) var deviceTick = 0
     /// Bumps on every workflow.* event (run, phase, agent, log, progress): an open run reads again.
     private(set) var workflowTick = 0
+    /// Bumped on routes.updated: Settings > Workflows reads the routes again.
+    private(set) var routesTick = 0
     /// Bumped by memory.updated and memory.deleted: the Memory page reads again.
     private(set) var memoryTick = 0
     /// Bumped by task.created, task.updated and task.deleted: the notes strip reads the tasks again.
@@ -314,6 +316,8 @@ final class HubModel {
             Task { if let d = try? await client.devices() { devices = d } }
         case .other(let type) where type.hasPrefix("workflow."):
             workflowTick += 1
+        case .other(let type) where type == "routes.updated":
+            routesTick += 1
         case .other(let type) where type == "task.created" || type == "task.updated":
             taskTick += 1
         case .taskDeleted:

@@ -9,6 +9,7 @@ import SwiftUI
 /// picker at the top (web ProjectPicker) adds that folder's items and its trust to every tab.
 struct ExtensionsView: View {
     let hub: HubModel
+    var openSession: (String) -> Void = { _ in }
     // the picked project folder on the hub, "" for No project (-extCwd /path sets it for screenshots)
     @AppStorage("extCwd") private var cwdRaw = ""
     private var cwd: String? { cwdRaw.isEmpty ? nil : cwdRaw }
@@ -18,6 +19,8 @@ struct ExtensionsView: View {
     @State private var skills: [SkillInfo] = []
     @State private var learned: [LearnedSkill] = []
     @State private var plugins: [PluginInfo] = []
+    // -pluginView marketplace opens the marketplace (screenshots)
+    @State private var pluginView = UserDefaults.standard.string(forKey: "pluginView") ?? "installed"
     @State private var line: String?
     @State private var busy: String?
     @State private var form: McpFormTarget?
@@ -31,7 +34,7 @@ struct ExtensionsView: View {
 
     struct McpFormTarget: Identifiable { var name: String?; var id: String { name ?? "+" } }
 
-    static let tabs: [(String, String)] = [("overview", "Overview"), ("discover", "Discover"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("sources", "Sources")]
+    static let tabs: [(String, String)] = [("overview", "Overview"), ("discover", "Discover"), ("tools", "Tools"), ("skills", "Skills"), ("commands", "Commands"), ("hooks", "Hooks"), ("plugins", "Plugins"), ("mcp", "MCP servers"), ("sources", "Sources")]
 
     var body: some View {
         Page(title: "Extensions", sub: "What agents can do beyond the built-in tools") {
@@ -74,9 +77,10 @@ struct ExtensionsView: View {
         switch tab {
         case "overview": ExtensionsOverviewTab(hub: hub, line: $line, cwd: cwd) { tab = $0 }
         case "discover": ExtensionsDiscoverTab(hub: hub, line: $line)
+        case "tools": ExtensionsToolsTab(hub: hub, line: $line, cwd: cwd)
         case "skills": skillsTab
         case "commands": ExtensionsCommandsTab(hub: hub)
-        case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd)
+        case "hooks": ExtensionsHooksTab(hub: hub, line: $line, cwd: cwd, openSession: openSession)
         case "plugins": pluginsTab
         case "sources":
             ExtensionsSourcesTab(hub: hub, line: $line, cwd: cwd)
@@ -207,10 +211,18 @@ struct ExtensionsView: View {
     @ViewBuilder private var pluginsTab: some View {
         Text("A plugin bundles skills, commands, agents, hooks and MCP servers, in the Claude Code plugin format.")
             .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
-        CardSection(title: "Installed", note: plugins.isEmpty ? "No plugins yet." : nil) {
-            ForEach(plugins) { p in pluginRow(p) }
+        Segmented(options: [("installed", "Installed \(plugins.count)"), ("marketplace", "Marketplace")], selection: $pluginView, id: "plugins-view")
+        if pluginView == "marketplace" {
+            MarketplaceSection(hub: hub, line: $line, installed: { await load() }, open: { pluginView = "installed" })
+        } else {
+            CardSection(title: "Installed", note: plugins.isEmpty ? "No plugins yet." : nil) {
+                ForEach(plugins) { p in pluginRow(p) }
+            }
+            HStack(spacing: 8) {
+                Button("Install a plugin") { installing = true }.buttonStyle(CVButton(look: .solid, height: 32))
+                Button("Browse the marketplace") { pluginView = "marketplace" }.buttonStyle(CVButton(look: .outline, height: 32))
+            }
         }
-        Button("Install a plugin") { installing = true }.buttonStyle(CVButton(look: .solid, height: 32))
     }
 
     private func pluginRow(_ p: PluginInfo) -> some View {

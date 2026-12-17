@@ -168,7 +168,9 @@ extension MockHub {
              "sessionId": "s1", "device": "local", "cwd": "/home/conclave/work/cv-ios",
              "phases": [["title": "Plan"], ["title": "Port", "detail": "One agent per page"], ["title": "Verify"]], "phaseIndex": 1, "phaseTitle": "Port",
              "inputTokens": 186_000, "outputTokens": 14_200, "costUsd": 1.84,
-             "counts": ["agents": 4, "queued": 1, "running": 2, "done": 1], "createdAt": boardAgo(19), "startedAt": boardAgo(18)],
+             "counts": ["agents": 4, "queued": 1, "running": 2, "done": 1], "createdAt": boardAgo(19), "startedAt": boardAgo(18),
+             // #510: calls waiting on a route, for the run's wait strip
+             "waits": [["seq": 3, "route": "anthropic:max", "label": "Claude plans", "ahead": 0, "pauseMs": 39_200], ["seq": 4, "route": "anthropic:max", "label": "Claude plans", "ahead": 1]] as [[String: Any]]],
             ["id": "wfr_review", "name": "review-changes", "source": "builtin", "status": "done", "sessionId": "s2", "device": "local", "cwd": "/home/conclave/work/cv-ios",
              "phases": [["title": "Find"], ["title": "Verify"]], "phaseIndex": 1,
              "inputTokens": 412_000, "outputTokens": 21_000, "costUsd": 3.1,

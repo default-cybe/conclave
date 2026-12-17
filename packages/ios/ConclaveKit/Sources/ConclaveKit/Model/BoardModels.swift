@@ -232,6 +232,10 @@ public struct WorkflowRun: Sendable, Hashable, Codable, Identifiable {
     public var toolUseId: String?
     /// The run a nested workflow() runs under.
     public var parentRunId: String?
+    /// The run's own limits (#419); unset follows the hub.
+    public var controls: RunControls?
+    /// Calls waiting on a route now.
+    public var waits: [RunWait]?
 
     public init(id: String, name: String = "", status: WorkflowRunStatus = .queued, sessionId: String? = nil, phases: [WorkflowPhase] = [],
                 phaseIndex: Int = -1, inputTokens: Int64 = 0, outputTokens: Int64 = 0, costUsd: Double = 0, counts: WorkflowCounts = WorkflowCounts(),
@@ -275,6 +279,8 @@ public struct WorkflowRun: Sendable, Hashable, Codable, Identifiable {
         finishedAt = try c.opt(.finishedAt)
         toolUseId = try c.opt(.toolUseId)
         parentRunId = try c.opt(.parentRunId)
+        controls = try? c.opt(.controls)
+        waits = try? c.opt(.waits)
     }
 }
 
