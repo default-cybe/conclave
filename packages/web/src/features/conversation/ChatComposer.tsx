@@ -784,7 +784,7 @@ export function ChatComposer({
       }
     />
   );
-  // the row under the card: Edits, usage and the ring at the left; aside, talk, the place and Options (last) at the right
+  // the row under the card: Edits and usage at the left; aside, talk, the place, Options and the ring (last) at the right
   const nextUnder = next && (
     <NextUnder
       left={mine ? seatModel : <Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: target?.phoneLeft, usage: <NextUsageLine session={session} model={usedModel} />, context: <ContextRing session={session} model={usedModel} /> }} />}
@@ -798,6 +798,7 @@ export function ChatComposer({
               talk,
               folder: !mobile && (target ? target.place : !session && <NextChatFolderChip value={folder} onChange={setFolder} />),
               options: mobile && target ? target.phoneOptions : chips,
+              context: <ContextRing session={session} model={usedModel} />,
             }}
           />
         )

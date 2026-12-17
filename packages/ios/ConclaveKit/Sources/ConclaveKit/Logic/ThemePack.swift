@@ -74,8 +74,8 @@ public enum ThemePack {
     public static let composerDefaults: [String: [String]] = [
         cardLeft: ["plus", "model"],
         cardRight: ["steer", "mic", "send"],
-        bottomLeft: ["edits", "usage", "context"],
-        bottomRight: ["aside", "talk", "options"],
+        bottomLeft: ["edits", "usage"],
+        bottomRight: ["aside", "talk", "options", "context"],
     ]
     /// The ids the app has controls for; others are skipped.
     public static let known: Set<String> = ["plus", "model", "mic", "send", "edits", "options", "usage", "context", "steer", "aside", "talk"]

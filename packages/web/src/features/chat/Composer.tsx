@@ -751,7 +751,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             // r8 §3: one options entry on a phone, the sliders button last; its sheet holds the Options chip too
             <NextUnder
               left={<Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: nextPermission, usage: nextUsage, context: <ContextRing session={session} /> }} />}
-              right={<Fill slot="composer.bottom.right" ctx={ctx} w={{ lane: <LaneChip session={session} />, options: phoneOptions }} />}
+              right={<Fill slot="composer.bottom.right" ctx={ctx} w={{ lane: <LaneChip session={session} />, options: phoneOptions, context: <ContextRing session={session} /> }} />}
             />
           ) : (
             <QuietRow
@@ -876,7 +876,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             }
           />
           {sharedRow}
-          {/* r8 §3: Edits, usage and the ring at the left; aside, talk, the lane, mode pickers, the folder and Options (last) at the right */}
+          {/* r8 §3: Edits and usage at the left; aside, talk, the lane, mode pickers, the folder, Options and the ring (last) at the right */}
           <NextUnder
             left={!mineRow && <Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: nextPermission, usage: nextUsage, context: <ContextRing session={session} /> }} />}
             right={
@@ -898,6 +898,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
                     loop: session.mode === 'loop' && <LoopPicker look="text" value={cfg.loop} onChange={(loop) => void patch({ modeConfig: { ...cfg, loop } })} className="h-7 text-[12.5px]" />,
                     folder: folders && !narrow && <FolderChip device={session.device} cwd={session.cwd} onCwd={sessionRepo(session) ? undefined : (cwd) => void patch({ cwd })} onDevice={(id) => void moveSessionTo(session, id)} />,
                     options,
+                    context: <ContextRing session={session} />,
                   }}
                 />
               )
