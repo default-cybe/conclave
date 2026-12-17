@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Changed
 
+- Android: the top bar shows the chat title again; switch between Chat, Assistant and Code in the side panel.
 - WebFetch asked the same question about the same page again within 15 minutes, or at the same time, now reuses the first answer instead of paying the small model again. Answers are never shared between accounts, and failed answers are not kept.
 
 ### Fixed
