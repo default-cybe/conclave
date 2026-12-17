@@ -163,7 +163,7 @@ import { copyFile as fsCopyFile, mkdir as fsMkdir, open as fsOpen, readFile as f
 import { assertNotHubPrivate } from '../machine/private';
 import { MAX_READ_BYTES } from '../machine/protocol';
 import { budgetFor } from '../attachments/budget';
-import { checkShareable, expandHome, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
+import { checkShareable, expandHome, isWindowsPath, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot, type SharedFileMeta } from '../files/share';
 import { SqliteMemory } from '../memory/store';
 import { MemoryConnections, MemoryConnectionService } from '../memory/connections';
 import { ATTACHMENT_LOST, prepareAttachments, type ZipHost } from '../attachments/prepare';
@@ -2011,7 +2011,8 @@ export class Engine implements EngineApi {
       }
       const device = s.device || 'local';
       const dir = device === 'local' && s.cwd ? expandHome(s.cwd) : s.cwd;
-      if (dir && isAbsolute(dir)) roots.push({ device, dir, machine: this.machineFor(s) });
+      // a job delegated to a Windows device keeps a Windows cwd (C:\Users\x), which POSIX isAbsolute rejects
+      if (dir && (isAbsolute(dir) || (device !== 'local' && isWindowsPath(dir)))) roots.push({ device, dir, machine: this.machineFor(s) });
     };
     add(session);
     const walk = (id: string, depth: number) => {

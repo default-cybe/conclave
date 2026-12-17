@@ -35,9 +35,25 @@
     try { show(decodeURIComponent(location.hash.slice(1))); } catch (e) { /* nothing to show */ }
     return;
   }
+  // the read-only relay of a theme pack panel (src/lib/next/theme/panel.ts): only these shapes pass, every other message is dropped
+  function fromPanel(d) {
+    if (!d || d.conclave !== 'panel' || d.v !== 1) return null;
+    if (d.type === 'ready') return { conclave: 'panel', v: 1, type: 'ready' };
+    if (d.type === 'size' && typeof d.height === 'number' && isFinite(d.height)) return { conclave: 'panel', v: 1, type: 'size', height: d.height };
+    return null;
+  }
   addEventListener('message', function (e) {
-    if (e.source !== parent || !e.data || typeof e.data.conclaveDoc !== 'string') return;
-    show(e.data.conclaveDoc);
+    var f = document.querySelector('iframe');
+    if (e.source !== parent) {
+      var out = f && e.source === f.contentWindow ? fromPanel(e.data) : null;
+      if (out) parent.postMessage(out, '*');
+      return;
+    }
+    // a document comes only from the app
+    if (!e.data) return;
+    if (typeof e.data.conclaveDoc === 'string') return show(e.data.conclaveDoc);
+    var p = e.data.conclavePanel;
+    if (f && f.contentWindow && p && p.conclave === 'panel' && p.v === 1 && p.type === 'data') f.contentWindow.postMessage({ conclave: 'panel', v: 1, type: 'data', data: p.data }, '*');
   });
   parent.postMessage({ conclaveSandbox: 'ready' }, '*');
 })();

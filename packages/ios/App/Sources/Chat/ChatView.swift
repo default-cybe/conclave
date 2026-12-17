@@ -726,7 +726,13 @@ private struct MessageView: View {
             if let s = speed, !w.isEmpty {
                 Text(w).font(.sans(12)).padding(.leading, 6)
                     .help(s.tooltip)
-                    .contextMenu { Text(s.tooltip) }
+                    .contextMenu {
+                        Text(s.tooltip)
+                        // the chat's average under the Next look (web features/next/chat/Speed.tsx)
+                        if NextLook.shared.on, let all = Speed.turn(transcript.messages.filter { $0.kind == .normal }), !Speed.rateWords(all.rate).isEmpty {
+                            Text("This chat: " + Speed.rateWords(all.rate) + " on average")
+                        }
+                    }
                     .accessibilityLabel(w + ", " + s.tooltip)
                     .accessibilityIdentifier("turn-speed")
             }
@@ -797,6 +803,36 @@ struct UserBubble: View {
     }
 }
 
+/// The Next look's live progress (#571, web ProgressRow): "318 MB / 640 MB  49%" over a 2 pt bar.
+/// Only a total the command printed itself; never a guess from time.
+private struct ProgressLine: View {
+    let seen: ProgressParse.Seen
+
+    var body: some View {
+        let pct = ProgressParse.percent(seen)
+        HStack(spacing: 12) {
+            Text(ProgressParse.amount(seen)).foregroundStyle(Tone.fg).lineLimit(1)
+            Spacer(minLength: 0)
+            Text("\(pct)%").foregroundStyle(Tone.fg3)
+        }
+        .font(.sans(12.5)).monospacedDigit()
+        .padding(.horizontal, 10).frame(minHeight: 32)
+        .overlay(alignment: .bottom) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Tone.rule)
+                    Rectangle().fill(Tone.signal).frame(width: g.size.width * CGFloat(pct) / 100)
+                }
+            }
+            .frame(height: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .hairline(Tone.rule, radius: 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Progress, \(ProgressParse.amount(seen)), \(pct) percent")
+    }
+}
+
 /// The web's Fold (components/motion/Fold.tsx): a quiet row, the words in 13 pt fg-3 and a small
 /// chevron that turns; open, the body sits 12 pt in behind a hairline that draws down while the
 /// lines rise 4 pt into place. Reduce Motion: it fades.
@@ -832,6 +868,8 @@ struct Fold<Content: View>: View {
             .buttonStyle(.plain)
             .accessibilityValue(open ? "Open" : "Closed")
             .accessibilityIdentifier("fold")
+            // the Next look: an explicit n / m in the output becomes a progress line above the tail (#571, web ProgressRow)
+            if let note, !open, NextLook.shared.on, let p = ProgressParse.parse(note) { ProgressLine(seen: p) }
             if let note, !open {
                 // a command's live output: its last 8 lines (web Terminal tail)
                 Text(note).font(.mono(12)).foregroundStyle(Tone.fg3).lineLimit(8)

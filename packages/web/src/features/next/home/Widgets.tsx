@@ -1,8 +1,9 @@
 /**
- * On your home (r7 DESIGN.md §1.8): only the tiles the owner pinned, at most
- * six, then a dashed "Add something here" tile. A first visit has the Focus boat. Tiles: the Focus boat
- * (a local timer), Usage this week (the /usage endpoint), a routine (next run
- * and Run now), and Today.
+ * Pinned on Home (r8 DESIGN.md §1.1 H9): one pinned item shows, then "All
+ * pinned (N)". Home ⋯ > Customize Home opens the whole list with Add, Move
+ * and Unpin. A first visit has the Focus boat, as one 48px line that expands
+ * to its lake strip. Tiles: the Focus boat (a local timer), Usage this week
+ * (the /usage endpoint), a routine (next run and Run now), and Today.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link } from 'wouter';
@@ -57,28 +58,37 @@ export function movePin(pins: string[], id: string, by: -1 | 1): string[] {
 
 // ---------------------------------------------------------------------------
 
-function Tile({ id, Icon, name, pins, children }: { id: string; Icon: typeof Sailboat; name: string; pins: string[]; children: React.ReactNode }) {
-  const items: MenuItem[] = [
+function tileMenu(id: string, pins: string[]): MenuItem[] {
+  return [
     { label: 'Move up', disabled: pins[0] === id, onSelect: () => writePins(movePin(pins, id, -1)) },
     { label: 'Move down', disabled: pins[pins.length - 1] === id, onSelect: () => writePins(movePin(pins, id, 1)) },
     { separator: true, label: '' },
     { label: 'Unpin', onSelect: () => writePins(pins.filter((p) => p !== id)) },
   ];
+}
+
+function TileMenu({ id, name, pins }: { id: string; name: string; pins: string[] }) {
+  return (
+    <Menu
+      label={`${name} actions`}
+      width={180}
+      items={tileMenu(id, pins)}
+      trigger={({ ref, props }) => (
+        <button ref={ref} type="button" aria-label={`${name} actions`} {...props} className="nxw-menu">
+          <Ellipsis className="size-4" strokeWidth={2} aria-hidden />
+        </button>
+      )}
+    />
+  );
+}
+
+function Tile({ id, Icon, name, pins, children }: { id: string; Icon: typeof Sailboat; name: string; pins: string[]; children: React.ReactNode }) {
   return (
     <li className="nxw-tile">
       <div className="nxw-head">
-        <Icon className="size-[17px]" strokeWidth={1.75} aria-hidden />
+        <Icon className="size-4" strokeWidth={1.75} aria-hidden />
         <h3>{name}</h3>
-        <Menu
-          label={`${name} actions`}
-          width={180}
-          items={items}
-          trigger={({ ref, props }) => (
-            <button ref={ref} type="button" aria-label={`${name} actions`} {...props} className="nxw-menu">
-              <Ellipsis className="size-4" strokeWidth={2} aria-hidden />
-            </button>
-          )}
-        />
+        <TileMenu id={id} name={name} pins={pins} />
       </div>
       {children}
     </li>
@@ -96,7 +106,14 @@ const readFocus = (): Focus => {
   }
 };
 
-function FocusBoat() {
+/** "25:00" from milliseconds left. */
+export function clockOf(left: number): string {
+  const ms = Math.max(0, left);
+  return `${String(Math.floor(ms / 60_000)).padStart(2, '0')}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
+}
+
+function FocusBoat({ pins }: { pins: string[] }) {
+  const [wide, setWide] = useState(false);
   const [f, setF] = useState(readFocus);
   const [now, setNow] = useState(Date.now);
   const look = useSceneLook();
@@ -113,27 +130,31 @@ function FocusBoat() {
     save({ total: f.total });
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('Focus done', { body: 'Time for a break.' });
   }, [now, f.endsAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mins = Math.floor(left / 60_000);
-  const secs = Math.floor((left % 60_000) / 1000);
   const progress = 1 - left / f.total;
   const nudge = (by: number) => {
     const total = Math.max(5 * 60_000, Math.min(120 * 60_000, f.total + by));
     save(running ? { ...f, total, endsAt: f.endsAt! + by } : { total, pausedLeft: f.pausedLeft === undefined ? undefined : Math.max(60_000, f.pausedLeft + by) });
   };
   return (
-    <>
-      <div className="nxw-lane">
-        <img src={sceneSrc('focus', look)} alt="" />
-        <svg viewBox="0 0 70 72" aria-hidden className="nxw-sail" style={{ left: `calc(${Math.max(0, Math.min(1, progress)) * 100}% * 0.86)` }}>
-          <path d="M34 6v46" stroke="#17303a" strokeWidth="2.6" />
-          <path d="M37 9q20 16 21 38q-11 3-21 1z" fill="#fff6ee" />
-          <path d="M31 14q-3 19-19 33q10 3 19 1z" fill="#fff6ee" opacity=".82" />
-          <path d="M5 52h60q-4 11-13 13H19Q9 63 5 52z" fill="#17303a" />
-        </svg>
-      </div>
+    <li className="nxw-line">
+      {wide && (
+        <div className="nxw-lane">
+          <img src={sceneSrc('focus', look)} alt="" />
+          <svg viewBox="0 0 70 72" aria-hidden className="nxw-sail" style={{ left: `calc(${Math.max(0, Math.min(1, progress)) * 100}% * 0.86)` }}>
+            <path d="M34 6v46" stroke="#17303a" strokeWidth="2.6" />
+            <path d="M37 9q20 16 21 38q-11 3-21 1z" fill="#fff6ee" />
+            <path d="M31 14q-3 19-19 33q10 3 19 1z" fill="#fff6ee" opacity=".82" />
+            <path d="M5 52h60q-4 11-13 13H19Q9 63 5 52z" fill="#17303a" />
+          </svg>
+        </div>
+      )}
       <div className="nxw-focus">
-        <span className="nxw-clock" role="timer" aria-live="off">
-          {String(mins).padStart(2, '0')}:{String(secs).padStart(2, '0')}
+        <button type="button" className="nxw-name" aria-expanded={wide} onClick={() => setWide((w) => !w)}>
+          <Sailboat className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+          Focus
+        </button>
+        <span className="nxw-clock nx-num" role="timer" aria-live="off">
+          {clockOf(left)}
         </span>
         <div className="nxw-ctl">
           <button type="button" onClick={() => nudge(-5 * 60_000)} aria-label="5 minutes less">
@@ -145,9 +166,10 @@ function FocusBoat() {
           <button type="button" className="nxw-go" onClick={() => save(running ? { total: f.total, pausedLeft: left } : { total: f.total, endsAt: Date.now() + left })}>
             {running ? 'Pause' : f.pausedLeft !== undefined ? 'Resume' : 'Start'}
           </button>
+          <TileMenu id="focus" name="Focus" pins={pins} />
         </div>
       </div>
-    </>
+    </li>
   );
 }
 
@@ -229,7 +251,7 @@ function TodayTile() {
 
 // ---------------------------------------------------------------------------
 
-export function Widgets() {
+export function Widgets({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const pins = usePins();
   const routines = useHub((s) => s.routines);
   const add: MenuItem[] = useMemo(() => {
@@ -243,17 +265,14 @@ export function Widgets() {
     if (rs.length) list.push({ separator: true, label: '' }, { group: true, label: 'A routine' }, ...rs.slice(0, 8).map((r) => ({ label: r.name, disabled: pins.includes(`routine:${r.id}`), onSelect: pin(`routine:${r.id}`) })));
     return list;
   }, [pins, routines]);
+  if (!pins.length && !open) return null;
+  const shown = open ? pins : pins.slice(0, 1);
   return (
-    <section className="nxh-block" aria-labelledby="nxh-w">
-      <div className="nxh-head">
-        <h2 id="nxh-w">On your home</h2>
-      </div>
+    <section className="nxh-block" aria-label="Pinned">
       <ul className="nxw-list">
-        {pins.map((id) =>
+        {shown.map((id) =>
           id === 'focus' ? (
-            <Tile key={id} id={id} Icon={Sailboat} name="Focus boat" pins={pins}>
-              <FocusBoat />
-            </Tile>
+            <FocusBoat key={id} pins={pins} />
           ) : id === 'usage' ? (
             <Tile key={id} id={id} Icon={ChartNoAxesColumn} name="Usage this week" pins={pins}>
               <UsageWeek />
@@ -268,23 +287,33 @@ export function Widgets() {
             </Tile>
           ) : null,
         )}
-        {pins.length < MAX_PINS && (
-          <li>
-            <Menu
-              label="Add to your home"
-              width={220}
-              placement="bottom-start"
-              items={add}
-              trigger={({ ref, props }) => (
-                <button ref={ref} type="button" {...props} className="nxw-add">
-                  <Plus className="size-4" strokeWidth={2} aria-hidden />
-                  Add something here
-                </button>
-              )}
-            />
-          </li>
-        )}
       </ul>
+      <div className="nxw-foot">
+        {!open && pins.length > 1 && (
+          <button type="button" className="nxw-add" onClick={() => onOpen(true)}>
+            All pinned (<span className="nx-num">{pins.length}</span>)
+          </button>
+        )}
+        {open && pins.length < MAX_PINS && (
+          <Menu
+            label="Add to Home"
+            width={220}
+            placement="bottom-start"
+            items={add}
+            trigger={({ ref, props }) => (
+              <button ref={ref} type="button" {...props} className="nxw-add">
+                <Plus className="size-4" strokeWidth={2} aria-hidden />
+                Add to Home
+              </button>
+            )}
+          />
+        )}
+        {open && (
+          <button type="button" className="nxw-add" onClick={() => onOpen(false)}>
+            Done
+          </button>
+        )}
+      </div>
     </section>
   );
 }

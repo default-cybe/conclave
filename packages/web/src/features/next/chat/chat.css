@@ -1,6 +1,23 @@
 /* Chat area skin under the Next look (r5 DESIGN.md §6, §7; r7 §3). Every selector sits under :root[data-look='next']. */
-:root[data-look='next'] [data-nx-composer] { container-type: inline-size; box-shadow: 0 1px 2px color-mix(in oklab, var(--p-ink) 6%, transparent), 0 8px 24px -12px color-mix(in oklab, var(--p-ink) 18%, transparent); }
-:root[data-look='next'] [data-nx-composer]:focus-within { box-shadow: 0 0 0 4px color-mix(in oklab, var(--signal) 12%, transparent), 0 8px 24px -12px color-mix(in oklab, var(--p-ink) 18%, transparent); }
+/* r8 §1.3 C7: one rule for the card. 14px corners, 1px rule, a hairline shadow in a chat and none on Home. */
+:root[data-look='next'] [data-nx-composer] { container-type: inline-size; border-radius: var(--nx-r-composer, 14px); box-shadow: var(--nx-shadow-composer, 0 1px 2px color-mix(in oklab, var(--p-ink) 5%, transparent)); }
+:root[data-look='next'] [data-nx-home] [data-nx-composer] { box-shadow: none; }
+:root[data-look='next'] [data-nx-composer]:focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 10%, transparent); }
+/* next.css paints every composer box; the card wins here so there is one radius and no raised shadow */
+:root[data-look='next'][data-theme] div[data-nx-composer]:has(> textarea[data-composer]) { border-radius: var(--nx-r-composer, 14px); box-shadow: none; }
+:root[data-look='next'][data-theme] div[data-nx-composer]:has(> textarea[data-composer]):focus-within { box-shadow: 0 0 0 3px color-mix(in oklab, var(--signal) 10%, transparent); }
+/* Send: 10px corners inside the 14px card with 4px padding, so the corners are concentric */
+:root[data-look='next'] [data-nx-row] .cv-sendstop-btn { border-radius: var(--nx-r-send, 10px) !important; }
+
+/* The row under the card: 28px text buttons, 13px, no fills until hover */
+:root[data-look='next'] [data-nx-under] :is(button, [role='button']) { min-height: 28px; font-size: 13px; font-weight: 400; border-radius: 8px; }
+:root[data-look='next'] [data-nx-under] button[aria-haspopup]:not([data-chip], .text-fault) { color: var(--fg-3); background: transparent; padding-inline: 6px; }
+:root[data-look='next'] [data-nx-under] button[aria-haspopup]:not([data-chip], .text-fault):hover,
+:root[data-look='next'] [data-nx-under] button[aria-haspopup]:not(.text-fault)[aria-expanded='true'] { color: var(--fg); background: var(--bg-hover); }
+:root[data-look='next'] [data-nx-under] button svg { width: 15px; height: 15px; }
+:root[data-look='next'] [data-nx-under] [data-nx-usage] { color: var(--fg-3); }
+:root[data-look='next'] [data-nx-under] [data-nx-usage][data-tone='warn'] { color: var(--warn); }
+:root[data-look='next'] [data-nx-under] [data-nx-usage][data-tone='fault'] { color: var(--fault); }
 :root[data-look='next'] [data-nx-menu] [role='option'] { min-height: 32px; }
 :root[data-look='next'] [data-nx-question] { animation: nx-arrive 180ms var(--nx-out) both; }
 :root[data-look='next'] [data-nx-progress] .nx-advance { transition-duration: 400ms; }

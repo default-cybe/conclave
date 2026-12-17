@@ -16,6 +16,7 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Close
@@ -116,6 +117,7 @@ import dev.conclave.client.logic.NextLook
 import dev.conclave.client.model.AccountsStatus
 import dev.conclave.client.model.LimitState
 import dev.conclave.client.logic.PendingQueue
+import dev.conclave.client.logic.ThemePack
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
 import dev.conclave.client.logic.Slash
@@ -360,7 +362,61 @@ fun ChatComposer(
         }
         Slash.fileMatches(listed[key].orEmpty(), needle)
     }
-    val shape = RoundedCornerShape(24.dp)
+    // Next: the pack's composer radius (r8 DESIGN 3: 14) and its slot order for the box and the row under it
+    val radius = dev.conclave.app.ui.theme.packRadius("composer", 24.dp)
+    val shape = RoundedCornerShape(radius)
+    val pack = dev.conclave.app.ui.theme.LocalNextPack.current
+    val slots = remember(pack) { ThemePack.composer(pack) }
+
+    /** One composer id (ThemePack.KNOWN) as its control; each shows only when it has something to do, as in Classic. */
+    @Composable
+    fun RowScope.Slot(id: String, card: Boolean = true) {
+        when (id) {
+            "plus" -> ComposerIcon(Icons.Outlined.Add, "Add files and more", enabled) { plusOpen = true }
+            "model" -> {
+                val name = ModelRefs.displayName(m.model).ifBlank { "Choose a model" }
+                val effort = Effort.words(m.model, m.effortValue, m.effort, m.follow).removePrefix(name).trim()
+                // a weight only in the box: the row under it scrolls, where a weight would measure to nothing
+                Box(if (card) Modifier.weight(1f) else Modifier) {
+                    NextModelChip(
+                        m.model, name, effort,
+                        onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
+                        onClick = { picking = true },
+                        enabled = enabled,
+                        marked = m.sameModel,
+                    )
+                }
+            }
+            "steer" -> {
+                val steer = m.onSteer
+                if (steer != null && m.running && (m.draft.isNotBlank() || m.attachments.isNotEmpty())) {
+                    RowWord("Steer", "Add this to the running turn now", enabled && !m.busy, onClick = steer)
+                }
+            }
+            "mic" -> ComposerIcon(if (listening) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (listening) "Stop voice input" else "Voice input", enabled, tint = if (listening) c.signal else c.fg2) {
+                if (listening) {
+                    voice.stop()
+                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    startVoice()
+                } else {
+                    micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            "send" -> SendButton(m)
+            "edits" -> m.left?.invoke(this)
+            "usage" -> PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled, line = true)
+            "context" -> m.context?.let { ContextRing(it, onClick = { contextOpen = true }, enabled = enabled) }
+            // a side question while the turn runs (/btw)
+            "aside" -> if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
+                RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
+            }
+            // "Just talk": your words go to the others and start no AI turn (SHARED-WITH-MEMBERS.md 10.1)
+            "talk" -> m.onJustTalk?.let { set ->
+                RowWord("Just talk", if (m.justTalk) "On: sends to everyone, no AI reply" else "Send to everyone without an AI reply", enabled, on = m.justTalk) { set(!m.justTalk) }
+            }
+            "options" -> m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
+        }
+    }
     // any file dropped on the composer joins like one from Files (tablets, multi-window; web Composer onDrop)
     val activity = LocalActivity.current
     var dropping by remember { mutableStateOf(false) }
@@ -410,7 +466,7 @@ fun ChatComposer(
             Modifier
                 .fillMaxWidth()
                 // the Rim runs on the hairline's middle in light, on the box's edge in dark
-                .rim(m.rim, radius = 24.dp, border = if (c.dark) 0.dp else 1.dp)
+                .rim(m.rim, radius = radius, border = if (c.dark) 0.dp else 1.dp)
                 .clip(shape)
                 .background(c.surface2)
                 // no border in dark, a hairline in light; the accent while a file is dragged over
@@ -465,73 +521,89 @@ fun ChatComposer(
                     }
                 },
             )
-            // the box's own row: "+" at the left, the mic and Send at the right (the Tune sheet and the model went under the box)
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerIcon(Icons.Outlined.Add, "Add files and more", enabled) { plusOpen = true }
-                // "Just talk": your words go to the others and start no AI turn (SHARED-WITH-MEMBERS.md 10.1)
-                m.onJustTalk?.let { set ->
-                    RowWord("Just talk", if (m.justTalk) "On: sends to everyone, no AI reply" else "Send to everyone without an AI reply", enabled, on = m.justTalk) { set(!m.justTalk) }
+            // Next: the box holds only its slots (r8 DESIGN 3): "+", the model chip, then Steer, the mic and Send, in the pack's order
+            if (next) {
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    slots.getValue(ThemePack.CARD_LEFT).forEach { Slot(it) }
+                    if ("model" !in slots.getValue(ThemePack.CARD_LEFT) && "model" !in slots.getValue(ThemePack.CARD_RIGHT)) Spacer(Modifier.weight(1f))
+                    slots.getValue(ThemePack.CARD_RIGHT).forEach { Slot(it) }
                 }
-                if (next) {
-                    val name = ModelRefs.displayName(m.model).ifBlank { "Choose a model" }
-                    val effort = Effort.words(m.model, m.effortValue, m.effort, m.follow).removePrefix(name).trim()
-                    Box(Modifier.weight(1f)) {
-                        NextModelChip(
-                            m.model, name, effort,
-                            onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
-                            onClick = { picking = true },
-                            enabled = enabled,
-                            marked = m.sameModel,
-                        )
+            } else {
+                // the box's own row: "+" at the left, the mic and Send at the right (the Tune sheet and the model went under the box)
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ComposerIcon(Icons.Outlined.Add, "Add files and more", enabled) { plusOpen = true }
+                    // "Just talk": your words go to the others and start no AI turn (SHARED-WITH-MEMBERS.md 10.1)
+                    m.onJustTalk?.let { set ->
+                        RowWord("Just talk", if (m.justTalk) "On: sends to everyone, no AI reply" else "Send to everyone without an AI reply", enabled, on = m.justTalk) { set(!m.justTalk) }
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                // a side question while the turn runs (/btw), next to Stop
-                if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
-                    RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
-                }
-                val steer = m.onSteer
-                if (steer != null && m.running && (m.draft.isNotBlank() || m.attachments.isNotEmpty())) {
-                    RowWord("Steer", "Add this to the running turn now", enabled && !m.busy, onClick = steer)
-                }
-                ComposerIcon(if (listening) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (listening) "Stop voice input" else "Voice input", enabled, tint = if (listening) c.signal else c.fg2) {
-                    if (listening) {
-                        voice.stop()
-                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        startVoice()
+                    if (next) {
+                        val name = ModelRefs.displayName(m.model).ifBlank { "Choose a model" }
+                        val effort = Effort.words(m.model, m.effortValue, m.effort, m.follow).removePrefix(name).trim()
+                        Box(Modifier.weight(1f)) {
+                            NextModelChip(
+                                m.model, name, effort,
+                                onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
+                                onClick = { picking = true },
+                                enabled = enabled,
+                                marked = m.sameModel,
+                            )
+                        }
                     } else {
-                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        Spacer(Modifier.weight(1f))
                     }
+                    // a side question while the turn runs (/btw), next to Stop
+                    if (m.askAside && PendingQueue.showsAskAside(m.draft, m.attachments.size)) {
+                        RowWord("Ask aside", "Ask a side question. The running turn never sees it", enabled) { m.onDraft(PendingQueue.asideDraft(m.draft)) }
+                    }
+                    val steer = m.onSteer
+                    if (steer != null && m.running && (m.draft.isNotBlank() || m.attachments.isNotEmpty())) {
+                        RowWord("Steer", "Add this to the running turn now", enabled && !m.busy, onClick = steer)
+                    }
+                    ComposerIcon(if (listening) Icons.Outlined.MicOff else Icons.Outlined.Mic, if (listening) "Stop voice input" else "Voice input", enabled, tint = if (listening) c.signal else c.fg2) {
+                        if (listening) {
+                            voice.stop()
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startVoice()
+                        } else {
+                            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                    SendButton(m)
                 }
-                SendButton(m)
             }
         }
-        // the quiet row: the permission mode (and Code's folder) at the left, the model with its effort, Options and the ring at the right
-        QuietRow(
-            left = m.left,
-            right = {
-                if (!next) PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
-                // the last step to one line: the model takes what is left, never under 96dp
-                val short = LocalQuietLevel.current >= QuietRowFit.MODEL_SHORT
-                if (!next) QuietChip(
-                    Effort.words(m.model, m.effortValue, m.effort, m.follow),
-                    onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
-                    onClick = { picking = true },
-                    enabled = enabled,
-                    strong = true,
-                    // room for Options beside it on a narrow phone
-                    maxWidth = if (m.options != null) 160.dp else 200.dp,
-                    marked = m.sameModel,
-                    modifier = if (short) Modifier.weight(1f, fill = false).widthIn(min = 96.dp) else Modifier,
-                )
-                m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
-                val use = m.context
-                if (use != null) ContextRing(use, onClick = { contextOpen = true }, enabled = enabled)
-            },
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        if (next) PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled, line = true)
+        // Next: one slim row under the box (r8 DESIGN 3): Edits, usage and the ring at the left, Ask aside, Just talk and Options at the right
+        if (next) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { slots.getValue(ThemePack.BOTTOM_LEFT).forEach { Slot(it, card = false) } }
+                slots.getValue(ThemePack.BOTTOM_RIGHT).forEach { Slot(it, card = false) }
+            }
+        } else {
+            // the quiet row: the permission mode (and Code's folder) at the left, the model with its effort, Options and the ring at the right
+            QuietRow(
+                left = m.left,
+                right = {
+                    if (!next) PlanChips(listOfNotNull(m.model) + m.planModels, onUsage = m.onUsage, enabled = enabled)
+                    // the last step to one line: the model takes what is left, never under 96dp
+                    val short = LocalQuietLevel.current >= QuietRowFit.MODEL_SHORT
+                    if (!next) QuietChip(
+                        Effort.words(m.model, m.effortValue, m.effort, m.follow),
+                        onClickLabel = if (m.sameModel) "Choose the model and effort. Same model for all work is on" else "Choose the model and effort",
+                        onClick = { picking = true },
+                        enabled = enabled,
+                        strong = true,
+                        // room for Options beside it on a narrow phone
+                        maxWidth = if (m.options != null) 160.dp else 200.dp,
+                        marked = m.sameModel,
+                        modifier = if (short) Modifier.weight(1f, fill = false).widthIn(min = 96.dp) else Modifier,
+                    )
+                    m.options?.invoke(this, TurnOption(m.cyberChoices, m.cyberValue, m.onCyber, m.sameModel, m.onSameModel, m.security, m.onSecurity))
+                    val use = m.context
+                    if (use != null) ContextRing(use, onClick = { contextOpen = true }, enabled = enabled)
+                },
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
         val note = m.note
         if (note != null) Text(note, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(bottom = 4.dp, start = 12.dp))
     }
@@ -616,7 +688,8 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
     if (line) {
         // Next look: one line under the box, the tightest account and +N; the same sheet lists every account and who uses it
         val u = NextLook.usage(families, limits) ?: return
-        val words = NextLook.usageWords(u, now)
+        // a phone says "62% left" next to Edits; the sheet has the rest (r8 DESIGN 3)
+        val words = if (LocalConfiguration.current.screenWidthDp < 600) NextLook.usageShort(u) else NextLook.usageWords(u, now)
         Row(
             Modifier
                 .heightIn(min = 40.dp)
@@ -628,7 +701,8 @@ private fun PlanChips(models: List<String>, onUsage: (() -> Unit)?, enabled: Boo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val low = (u.left ?: 100) < 20
-            Text(words, style = ConclaveType.meta, color = if (low) c.warn else c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            // in the row under the box (r8): a cap, not a weight, since the row's left side scrolls
+            Text(words, style = ConclaveType.meta, color = if (low) c.warn else c.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
             if (u.more > 0) Text("  +${u.more}", style = ConclaveType.meta, color = c.fg3, maxLines = 1)
         }
     }
