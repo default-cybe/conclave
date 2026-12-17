@@ -78,6 +78,9 @@ export function keyMarkFor(err: unknown, now = Date.now()): KeyMark | undefined 
   return undefined;
 }
 
+/** Inputs per pooled embedding call: Gemini's batch (gemini.ts), within OpenAI's 256. */
+const EMBED_BATCH = 100;
+
 /** Events that show the user something: after one, a request is never sent again on another key. */
 const VISIBLE = new Set<StreamEvent['type']>(['text_delta', 'thinking_delta', 'tool_use_start', 'tool_use_delta', 'done']);
 
@@ -99,7 +102,7 @@ export class PooledProvider implements Provider {
     this.id = first.id;
     this.type = first.type;
     const p = first as Provider;
-    if (p.embed) this.embed = (texts, model) => this.call((k) => k.embed!(texts, model));
+    if (p.embed) this.embed = (texts, model) => this.embedBatches(texts, model);
     if (p.generateImage) this.generateImage = (req) => this.call((k) => k.generateImage!(req), req.signal);
     if (p.countTokens) this.countTokens = (req) => this.call((k) => k.countTokens!(req), req.signal);
     if (p.readsPdf) this.readsPdf = (model) => this.first().readsPdf!(model);
@@ -132,13 +135,13 @@ export class PooledProvider implements Provider {
    * blames the key (keyMarkFor: 401, 402, 429 before any work) moves on to
    * the next. A timeout or network error has no status, so it never rotates.
    */
-  private async call<T>(run: (p: Provider) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async call<T>(run: (p: Provider) => Promise<T>, signal?: AbortSignal, clears = true): Promise<T> {
     const keys = this.order();
     for (let i = 0; ; i++) {
       const key = keys[i]!;
       try {
         const out = await run(this.at(key));
-        this.mark(key, undefined);
+        if (clears) this.mark(key, undefined);
         return out;
       } catch (err) {
         const m = signal?.aborted ? undefined : keyMarkFor(err);
@@ -149,8 +152,19 @@ export class PooledProvider implements Provider {
     }
   }
 
+  /** Batches of EMBED_BATCH, each over the keys: a refusal on a later batch never sends the earlier ones again. */
+  private async embedBatches(texts: string[], model?: string): Promise<number[][]> {
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += EMBED_BATCH) {
+      const batch = texts.slice(i, i + EMBED_BATCH);
+      out.push(...(await this.call((k) => k.embed!(batch, model))));
+    }
+    return out;
+  }
+
+  /** A listing answers even on a key that is out of credit or rate limited, so it never clears a mark. */
   listModels() {
-    return this.call((p) => p.listModels());
+    return this.call((p) => p.listModels(), undefined, false);
   }
 
   model(id: string) {

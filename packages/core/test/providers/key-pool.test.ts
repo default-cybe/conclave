@@ -14,6 +14,7 @@ import { KeyListError, liveMark, memoryMeta } from '../../src/providers/key-pool
 import { editProviderKeys, PooledProvider, providerKeyDtos } from '../../src/providers/pooled';
 import { editKeys as editSearchKeys } from '../../src/tools/search-keys';
 import { ProviderRegistry } from '../../src/providers/registry';
+import { OpenAIProvider } from '../../src/providers/openai';
 import { ProviderError, type ChatRequest, type Provider, type StreamEvent } from '../../src/providers/types';
 
 const HOUR = 3_600_000;
@@ -279,5 +280,90 @@ describe('PooledProvider after output', () => {
     expect(err).toBeInstanceOf(ProviderError);
     expect(used).toEqual([KEYS[0]]);
     expect(marks).toEqual([]);
+  });
+});
+
+describe('PooledProvider one-shot calls on the real adapter', () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const adapter = (fetch: typeof fetchImpl, config: Record<string, unknown> = {}) => {
+    const marks: Array<[string, string | undefined]> = [];
+    const p = new PooledProvider(
+      () => KEYS.map((key) => ({ key })),
+      (k, m) => void marks.push([k, m?.status]),
+      (key) => new OpenAIProvider({ id: 'acme', config: { type: 'openai', baseUrl: 'https://api.acme.test/v1', ...config } as any, apiKey: key, fetch }),
+    );
+    return { p, marks };
+  };
+
+  test('a made image whose download fails is never made again on another key, and marks no key', async () => {
+    const posts: string[] = [];
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (u.pathname.endsWith('/images/generations')) {
+        posts.push(new Headers(init?.headers).get('authorization') ?? '');
+        return Response.json({ data: [{ url: 'https://cdn.acme.test/img.png' }] });
+      }
+      return new Response('{"error":{"message":"invalid api key"}}', { status: 401, headers: { 'content-type': 'application/json' } });
+    };
+    const { p, marks } = adapter(fetch);
+    const err = await p.generateImage!({ model: 'gpt-image-2', prompt: 'cat' }).catch((e) => e);
+    expect(err).toBeInstanceOf(ProviderError);
+    expect(posts).toEqual([`Bearer ${KEYS[0]}`]);
+    expect(marks).toEqual([]);
+    // a downloaded image still comes back
+    const ok = adapter(async (input) => (String(input instanceof Request ? input.url : input).includes('cdn.') ? new Response(PNG) : Response.json({ data: [{ url: 'https://cdn.acme.test/img.png' }] })));
+    expect((await ok.p.generateImage!({ model: 'gpt-image-2', prompt: 'cat' })).images).toHaveLength(1);
+  });
+
+  test('a refused key on the model list moves to the next key, which answers, and the list clears no mark', async () => {
+    answers[KEYS[0]!] = { status: 401, body: '{"error":{"message":"Incorrect API key provided"}}' };
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const key = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
+      seen.push(key);
+      const a = answers[key];
+      if (a) return new Response(a.body, { status: a.status, headers: { 'content-type': 'application/json' } });
+      return Response.json({ data: [{ id: 'listed-model' }] });
+    };
+    const { p, marks } = adapter(fetch);
+    expect((await p.listModels()).map((m) => m.id)).toEqual(['listed-model']);
+    expect(seen).toEqual([KEYS[0], KEYS[1]]);
+    expect(marks).toEqual([[KEYS[0]!, 'rejected']]);
+  });
+});
+
+describe('PooledProvider embeddings and token counts', () => {
+  test('a refusal on a later batch sends only that batch again, on the next key, in order', async () => {
+    const calls: Array<[string, string]> = [];
+    const marks: Array<[string, string | undefined]> = [];
+    const make = (key: string): Provider => ({
+      id: 'acme',
+      type: 'openai',
+      listModels: async () => [],
+      model: () => ({}) as any,
+      async *stream(): AsyncIterable<StreamEvent> {},
+      embed: async (texts) => {
+        calls.push([key, texts[0]!]);
+        if (key === KEYS[0] && texts[0] !== 't0') throw new ProviderError('quota', 'acme 402', { status: 402 });
+        return texts.map((t) => [Number(t.slice(1))]);
+      },
+      countTokens: async () => {
+        calls.push([key, 'count']);
+        if (key === KEYS[0]) throw new ProviderError('rate_limit', 'acme 429', { status: 429 });
+        return 7;
+      },
+    });
+    const p = new PooledProvider(() => KEYS.map((key) => ({ key })), (k, m) => void marks.push([k, m?.status]), make);
+    const texts = Array.from({ length: 257 }, (_, i) => `t${i}`);
+    const out = await p.embed!(texts);
+    expect(out.map((v) => v[0])).toEqual(texts.map((_, i) => i));
+    // the first batch ran once on key 1; the refused second batch went to key 2, and the third stayed there
+    expect(calls).toEqual([[KEYS[0]!, 't0'], [KEYS[0]!, 't100'], [KEYS[1]!, 't100'], [KEYS[0]!, 't200'], [KEYS[1]!, 't200']]);
+    expect(marks.filter(([, m]) => m)).toEqual([[KEYS[0]!, 'credit'], [KEYS[0]!, 'credit']]);
+
+    calls.length = 0;
+    marks.length = 0;
+    expect(await p.countTokens!({ model: 'm1', system: [], messages: [] })).toBe(7);
+    expect(calls).toEqual([[KEYS[0]!, 'count'], [KEYS[1]!, 'count']]);
+    expect(marks[0]).toEqual([KEYS[0]!, 'cooloff']);
   });
 });

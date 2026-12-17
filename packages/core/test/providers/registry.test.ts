@@ -185,18 +185,24 @@ describe('ProviderRegistry listing snapshot', () => {
     const cfg = new ConfigStore(dir);
     cfg.update({ providers: { slow: { type: 'openai', baseUrl: 'https://slow.test/v1', apiKey: 'k' } } as any });
     let calls = 0;
-    let release: () => void = () => {};
+    // one shared gate: every listing on the wire waits on it, so none is left hanging
+    let gate = Promise.withResolvers<void>();
+    const release = () => {
+      gate.resolve();
+      gate = Promise.withResolvers<void>();
+    };
     const slowFetch = async (input: string | URL | Request) => {
       const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
       if (u.host !== 'slow.test') throw new TypeError(`offline: ${u.host}`);
-      calls++;
-      await new Promise<void>((r) => (release = r));
-      return jsonResponse({ data: [{ id: `slow-model-${calls}` }] });
+      const n = ++calls;
+      await gate.promise;
+      return jsonResponse({ data: [{ id: `slow-model-${n}` }] });
     };
     const r = new ProviderRegistry(cfg, { fetch: slowFetch });
     try {
       const all = Array.from({ length: 8 }, () => r.groups());
       await Bun.sleep(10);
+      expect(calls).toBe(1);
       release();
       const done = await Promise.all(all);
       expect(calls).toBe(1);
@@ -234,6 +240,58 @@ describe('ProviderRegistry.costOf on a plan', () => {
       expect(registry.costOf(registry.resolve('zai/glm-5.4').info, usage)).toBeCloseTo(3, 6);
     } finally {
       config.update({ providers: { zai: { modelOverrides: {} } } as any });
+    }
+  });
+});
+
+describe('ProviderRegistry listing facts', () => {
+  test('a model resolves with what its listing said: context, prices and thinking, and requests ask for its effort', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-registry-'));
+    const cfg = new ConfigStore(dir);
+    cfg.update({ providers: { gw: { type: 'openai', baseUrl: 'https://gw.test/v1', apiKey: 'k' } } as any });
+    const listing = { data: [{ id: 'fresh-model-x', context_length: 64_000, supported_parameters: ['reasoning', 'tools'], pricing: { prompt: '0.000002', completion: '0.000004' } }] };
+    const r = new ProviderRegistry(cfg, { fetch: async () => jsonResponse(listing) });
+    try {
+      await r.groups();
+      const info = r.resolve('gw/fresh-model-x').info;
+      expect(info).toMatchObject({ contextWindow: 64_000, thinking: true, inputPrice: 2, outputPrice: 4 });
+      expect(r.costOf(info, { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(2, 6);
+      // a change to config drops the listing with everything else
+      r.invalidate();
+      expect(r.resolve('gw/fresh-model-x').info.contextWindow).not.toBe(64_000);
+    } finally {
+      r.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a price refresh drops a listing still on the wire: a later caller asks again', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'conclave-registry-'));
+    const cfg = new ConfigStore(dir);
+    cfg.update({ providers: { slow: { type: 'openai', baseUrl: 'https://slow.test/v1', apiKey: 'k' } } as any });
+    let calls = 0;
+    const gate = Promise.withResolvers<void>();
+    const fetchFn = async (input: string | URL | Request) => {
+      const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (u.host !== 'slow.test') throw new TypeError(`offline: ${u.host}`);
+      const n = ++calls;
+      await gate.promise;
+      return jsonResponse({ data: [{ id: `slow-model-${n}` }] });
+    };
+    const r = new ProviderRegistry(cfg, { fetch: fetchFn });
+    try {
+      const before = r.groups();
+      await Bun.sleep(10);
+      await r.refreshPricing();
+      const after = r.groups();
+      await Bun.sleep(10);
+      expect(calls).toBe(2);
+      gate.resolve();
+      await before;
+      expect((await after).find((g) => g.provider === 'slow')!.models.map((m) => m.id)).toEqual(['slow-model-2']);
+    } finally {
+      r.dispose();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

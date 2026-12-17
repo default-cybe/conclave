@@ -6,7 +6,7 @@ import type { ProviderConfig } from '../config/schema';
 import { catalogEntries, familyForProvider, findCatalogEntry, lookupModel, normalizeModelId, type CatalogEntry } from './catalog';
 import { DEFAULT_IDLE_TIMEOUT_MS, type FetchFn, type HttpOptions } from './http';
 import type { Effort } from './effort';
-import type { ChatRequest, ModelInfo, Provider, StreamEvent } from './types';
+import { ProviderError, type ChatRequest, type ModelInfo, type Provider, type StreamEvent } from './types';
 
 export interface ProviderOptions {
   /** Provider id from config ("anthropic", "zai", ...). */
@@ -71,6 +71,8 @@ export abstract class BaseProvider implements Provider {
       if (!items.length) return this.staticModels();
       return items.map((x) => (typeof x === 'string' ? this.model(x) : x));
     } catch (err) {
+      // a refused key goes up, so a key pool tries its next key and the registry shows the error
+      if (err instanceof ProviderError && err.status !== undefined && (err.kind === 'auth' || err.kind === 'quota' || err.kind === 'rate_limit')) throw err;
       const fallback = this.staticModels();
       if (fallback.length) return fallback;
       throw err;

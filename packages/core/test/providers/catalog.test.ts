@@ -220,6 +220,18 @@ describe('LiteLLM overlay', () => {
     }
   });
 
+  test('a partial table (under half the last one) keeps the old prices; a price that overflows is left out', () => {
+    const big: Record<string, unknown> = { ...sample };
+    for (let i = 0; i < 100; i++) big[`zai/glm-x${i}`] = { mode: 'chat', input_cost_per_token: 2e-6 };
+    expect(applyLiteLLMData(big)).toBe(102);
+    expect(() => applyLiteLLMData({ 'zai/glm-x0': { mode: 'chat', input_cost_per_token: 1e-6 } })).toThrow('chat models');
+    expect(lookupModel('zai', 'glm-x1').inputPrice).toBe(2);
+    expect(lookupModel('anthropic', 'claude-opus-5-5').inputPrice).toBe(3);
+    // a table about as big replaces it
+    expect(applyLiteLLMData({ ...big, 'zai/glm-x1': { mode: 'chat', input_cost_per_token: 1e308, output_cost_per_token: 1e-6 } })).toBe(102);
+    expect(Number.isFinite(lookupModel('zai', 'glm-x1').inputPrice)).toBe(true);
+  });
+
   test('a download that ends after the home is gone does not make the home again', async () => {
     const home = mkdtempSync(join(tmpdir(), 'conclave-litellm-home-'));
     // the engine closed and its home was removed while the price table was downloading

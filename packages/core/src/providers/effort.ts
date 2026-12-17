@@ -145,6 +145,19 @@ export function clampEffort(setting: EffortSetting | undefined, e: ModelEffort |
   return best;
 }
 
+/**
+ * A request's thinking fitted to the model that serves it (a fallback route
+ * can differ from the one it was set for): none where the model does not
+ * think, Off only where it turns off, else its nearest level.
+ */
+export function fitThinking<T extends { effort?: Effort; off?: boolean }>(t: T | undefined, info: { thinking: boolean; effort?: ModelEffort }): T | undefined {
+  if (!t || !info.thinking) return undefined;
+  if (t.off) return info.effort && !info.effort.off ? undefined : t;
+  if (!t.effort || !info.effort) return t;
+  const level = clampEffort(t.effort, info.effort);
+  return level && level !== 'off' ? { ...t, effort: level } : undefined;
+}
+
 /** The settings a menu lists for a model, lowest first: Off when it exists, then its levels. */
 export function effortChoices(e: ModelEffort | undefined): EffortSetting[] {
   if (!e) return [];

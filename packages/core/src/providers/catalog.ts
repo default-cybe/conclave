@@ -259,13 +259,15 @@ const LITELLM_PREFIXES: Record<ModelFamily, string[]> = {
 let overlay = new Map<string, LiteEntry>();
 
 function perMillion(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v * 1e6 * 1e6) / 1e6 : undefined;
+  const m = typeof v === 'number' && v >= 0 ? Math.round(v * 1e6 * 1e6) / 1e6 : NaN;
+  return Number.isFinite(m) ? m : undefined;
 }
 
 /**
  * Load LiteLLM's price table into the overlay. Returns the number of chat
  * models loaded. A table with no priced model ({ error: ... }, a rate-limit
- * page) throws and leaves the overlay as it was.
+ * page) or under half the size of the last one throws and leaves the overlay
+ * as it was.
  */
 export function applyLiteLLMData(data: Record<string, unknown>): number {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('price table is not an object');
@@ -288,6 +290,8 @@ export function applyLiteLLMData(data: Record<string, unknown>): number {
     });
   }
   if (![...next.values()].some((e) => e.inputPrice !== undefined || e.outputPrice !== undefined)) throw new Error('price table has no priced chat models');
+  // a cut-off or partial download: LiteLLM's table only grows, so less than half the last good one is not a table
+  if (next.size < overlay.size / 2) throw new Error(`price table has ${next.size} chat models, the last one had ${overlay.size}`);
   overlay = next;
   return next.size;
 }

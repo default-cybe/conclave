@@ -315,6 +315,11 @@ export class ProviderRegistry {
   /** Build providers again on the next call (the keys behind them changed). */
   invalidate(): void {
     this.cache.clear();
+    this.dropListings();
+  }
+
+  /** Drop listings, done and in flight: one that ends after this is not kept. */
+  private dropListings(): void {
     this.listings.clear();
     this.inflight.clear();
     this.generation++;
@@ -334,6 +339,9 @@ export class ProviderRegistry {
   }
 
   private info(provider: string, model: string): ModelInfo {
+    // the listing the picker showed (context, prices, thinking; overrides already win there), so requests and costs agree with it
+    const listed = this.listings.get(provider)?.models.find((m) => m.id === model);
+    if (listed) return { ...listed };
     return this.withEffort(provider, this.get(provider)?.model(model) ?? lookupModel(provider, model, { override: this.providerConfigs()[provider]?.modelOverrides?.[model] }));
   }
 
@@ -612,7 +620,7 @@ export class ProviderRegistry {
   /** Refresh LiteLLM prices (at most daily) into the config cache dir. */
   async refreshPricing(force = false): Promise<Awaited<ReturnType<typeof refreshPricingFromLiteLLM>>> {
     const res = await refreshPricingFromLiteLLM(this.config.paths.cache, { fetch: this.opts.fetch, force });
-    this.listings.clear();
+    this.dropListings();
     return res;
   }
 }

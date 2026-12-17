@@ -12,7 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - The Android and iPad side panels no longer list routine runs, workflow steps or one-off `conclave run` test chats, the same as the web. The web side panel now also leaves out `conclave run` chats.
-- Providers: saving a blank API key no longer deletes every saved key; a bad price download keeps the old prices; embeddings, images and model lists move to your next key when one is refused; new models keep the effort the picker offered; Gemini 2.5 Flash and Flash-Lite can turn thinking Off; Z.ai Coding Plan use shows as $0 spent with its API value kept.
+- Providers: saving a blank API key no longer deletes every saved key; a bad price download keeps the old prices; embeddings, images and model lists move to your next key when one is refused; new models keep the effort the picker offered; Gemini 2.5 Flash and Flash-Lite can turn thinking Off; Z.ai Coding Plan use shows as $0 spent with its API value kept. A failed image download no longer makes the image again on another key; a refused embedding batch moves alone; a refused key on the model list tries the next key; a model's listed context, prices and thinking are what requests and costs use; a price refresh also drops a listing still loading; a partial price download keeps the old prices; a fallback to another provider fits the effort to its model; only a price override makes a plan model paid.
 
 ## [0.4.146] - 2026-12-17
 
