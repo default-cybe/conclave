@@ -6,7 +6,7 @@ import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 import TurndownService from 'turndown';
 import type { Tool, ToolContext } from './types';
-import { fail, formatBytes, outputBudget, withTimeout, wrapUntrusted } from './util';
+import { fail, formatBytes, outputBudget, textHash, withTimeout, wrapUntrusted } from './util';
 import { looksBlocked, proxiedLine, retryCountry, retryProxy, siteName } from './blocked';
 
 export interface WebFetchInput {
@@ -87,9 +87,76 @@ function cachePut(key: string, page: Page): void {
   }
 }
 
-/** Clear the in-memory page cache (tests). */
+/** Bump when SUMMARY_SYSTEM or the prompt layout changes, so older answers are not reused. */
+const ANSWER_VERSION = 1;
+const ANSWERS_MAX = 256;
+
+/** A prompted answer: shared while it runs, then kept until its page leaves the cache. */
+interface Answer {
+  until: number;
+  text?: string;
+  pending: Promise<string>;
+  ctl: AbortController;
+  waiters: number;
+}
+
+const answers = new Map<string, Answer>();
+
+/**
+ * Run a small-model answer once per key: identical calls wait on the same
+ * request, and a finished non-empty answer is reused until `until`. A caller
+ * that aborts only stops its own wait; the request is aborted when no caller
+ * waits any more. Failed, empty and aborted answers are never kept.
+ */
+async function sharedAnswer(key: string, until: number, signal: AbortSignal, run: (signal: AbortSignal) => Promise<string>): Promise<string> {
+  let e = answers.get(key);
+  if (e?.text !== undefined && Date.now() > e.until) {
+    answers.delete(key);
+    e = undefined;
+  }
+  if (signal.aborted) throw new Error('Interrupted.');
+  if (e?.text !== undefined) return e.text;
+  if (!e) {
+    const ctl = new AbortController();
+    const entry: Answer = { until, ctl, waiters: 0, pending: undefined as unknown as Promise<string> };
+    entry.pending = run(ctl.signal).then(
+      (text) => {
+        if (text.trim() && !ctl.signal.aborted) entry.text = text;
+        else if (answers.get(key) === entry) answers.delete(key);
+        return text;
+      },
+      (err) => {
+        if (answers.get(key) === entry) answers.delete(key);
+        throw err;
+      },
+    );
+    entry.pending.catch(() => {});
+    answers.set(key, entry);
+    while (answers.size > ANSWERS_MAX) {
+      const oldest = answers.keys().next().value;
+      if (oldest === undefined) break;
+      answers.delete(oldest);
+    }
+    e = entry;
+  }
+  const shared = e;
+  shared.waiters++;
+  let onAbort = () => {};
+  try {
+    return await Promise.race([shared.pending, new Promise<never>((_, reject) => signal.addEventListener('abort', (onAbort = () => reject(new Error('Interrupted.'))), { once: true }))]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    if (--shared.waiters === 0 && shared.text === undefined) {
+      shared.ctl.abort();
+      if (answers.get(key) === shared) answers.delete(key);
+    }
+  }
+}
+
+/** Clear the in-memory page and answer caches (tests). */
 export function clearWebFetchCache(): void {
   cache.clear();
+  answers.clear();
 }
 
 function isLocalHost(host: string): boolean {
@@ -657,15 +724,16 @@ export const WebFetchTool: Tool<WebFetchInput> = {
 
     if (input.prompt?.trim()) {
       const body = page.text.length > MAX_PROMPT_INPUT_CHARS ? `${page.text.slice(0, MAX_PROMPT_INPUT_CHARS)}\n[... page truncated ...]` : page.text;
+      const model = ctx.host.config().smallModel;
+      const prompt = `Web page ${page.url}${page.title ? ` (${page.title})` : ''}:\n<page>\n${body}\n</page>\n\nRequest: ${input.prompt}`;
+      // reuse only within one account and only while this exact page is still cached; the hash covers URL, page text and request
+      const cached = cache.get(key);
+      const until = cached?.page === page ? cached.at + CACHE_TTL_MS : 0;
+      const answerKey = `${currentAccount() ?? 'owner'}\u0000${model ?? ''}\u0000${ANSWER_VERSION}\u0000${textHash(prompt)}`;
       try {
-        const answer = await ctx.host.complete({
-          model: ctx.host.config().smallModel,
-          system: SUMMARY_SYSTEM,
-          prompt: `Web page ${page.url}${page.title ? ` (${page.title})` : ''}:\n<page>\n${body}\n</page>\n\nRequest: ${input.prompt}`,
-          maxTokens: 2048,
-          signal: ctx.signal,
-          purpose: 'webfetch',
-        });
+        const answer = await sharedAnswer(answerKey, until, ctx.signal, (signal) =>
+          ctx.host.complete({ model, system: SUMMARY_SYSTEM, prompt, maxTokens: 2048, signal, purpose: 'webfetch' }),
+        );
         return { content: `${head}\n${wrapUntrusted(page.url, answer.trim())}`, meta: { url: page.url, cached: fromCache || undefined } };
       } catch (err) {
         if (ctx.signal.aborted) return fail('Interrupted.');

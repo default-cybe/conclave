@@ -217,7 +217,14 @@ export class UsageService {
   /** Insert one record. Returns it, or undefined when extKey was already recorded. */
   record(r: UsageInput, extKey?: string): UsageRecord | undefined {
     const rec = this.build(r);
-    if (!this.repos.usage.insert(rec, extKey)) return undefined;
+    let inserted: boolean;
+    try {
+      inserted = this.repos.usage.insert(rec, extKey);
+    } catch {
+      // once more with the same row: its id keeps a write that did land from counting twice (INSERT OR IGNORE)
+      inserted = this.repos.usage.insert(rec, extKey);
+    }
+    if (!inserted) return undefined;
     this.opts.bus.emit({ type: 'usage.recorded', record: rec });
     return rec;
   }
