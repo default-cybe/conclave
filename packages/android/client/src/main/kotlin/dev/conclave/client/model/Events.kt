@@ -345,13 +345,22 @@ sealed class EngineEvent {
         override val sessionKey get() = sessionId
     }
 
-    /** Also emitted locally when the hub asks for a full resync. */
+    /** Also emitted locally when the hub asks for a full resync, after [Resync], so other screens read what they show. */
     @Serializable
     @SerialName("config.updated")
     class ConfigUpdated : EngineEvent() {
         override fun equals(other: Any?): Boolean = other is ConfigUpdated
         override fun hashCode(): Int = 1
         override fun toString(): String = "ConfigUpdated"
+    }
+
+    /** Emitted locally only, never by the hub: it could not replay what this app missed, so open chats read their newest page again. */
+    @Serializable
+    @SerialName("client.resync")
+    class Resync : EngineEvent() {
+        override fun equals(other: Any?): Boolean = other is Resync
+        override fun hashCode(): Int = 4
+        override fun toString(): String = "Resync"
     }
 
     /** A workflow route's limit or load moved (at most once a second): Settings reads the routes again. */

@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.ui.common.ConfirmDialog
@@ -184,6 +185,11 @@ fun ChatScreen(
     val container = LocalAppContainer.current
     val hub = container.hub
     val vm: ChatViewModel = viewModel(key = "chat:$sessionId") { ChatViewModel(hub, sessionId, container.drafts) }
+    // seen only while it is resumed on screen, a Side by side column too; covered or in the background it is not
+    LifecycleResumeEffect(vm) {
+        vm.onScreen.value = true
+        onPauseOrDispose { vm.onScreen.value = false }
+    }
     val session by vm.session.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()

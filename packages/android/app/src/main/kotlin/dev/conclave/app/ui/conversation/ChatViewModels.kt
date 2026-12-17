@@ -253,9 +253,27 @@ class ChatThreadViewModel(
         .map { it?.status == SessionStatus.RUNNING }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** Resumed on screen (ChatThread sets it): only then, with the app in front, a reply that came counts as seen. */
+    val onScreen = MutableStateFlow(false)
+
     init {
         viewModelScope.launch { hub.events.collect { onEvent(it) } }
         load()
+        // on screen again: what came meanwhile is seen, and a reply still streaming reads again (its text did not come while hidden)
+        viewModelScope.launch {
+            var back = false
+            combine(onScreen, hub.visible) { a, b -> a && b }.distinctUntilChanged().collect { shown ->
+                if (!shown) return@collect
+                _session.value?.let { seen(it) }
+                if (back && _session.value?.status == SessionStatus.RUNNING) load(quiet = true)
+                back = true
+            }
+        }
+    }
+
+    /** Open and on screen here: a reply that came clears its bold title in the lists, on the hub so the web agrees (logic/Unread.kt). */
+    private fun seen(s: Session) {
+        if (Unread.marksSeen(s, onScreen.value && hub.visible.value)) viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
     }
 
     override fun onCleared() {
@@ -270,7 +288,8 @@ class ChatThreadViewModel(
                 saved.forget()
                 error.value = "This chat was deleted. Start a new one from Chats."
             }
-            is EngineEvent.ConfigUpdated -> load(quiet = true)
+            // the hub could not replay what was missed: the newest page replaces the history (a config change reads nothing here)
+            is EngineEvent.Resync -> load(quiet = true, fresh = true)
             is EngineEvent.MessageCreated -> if (e.message.sessionId == sessionId) onMessage(e.message)
             is EngineEvent.MessageDeleted -> if (e.sessionId == sessionId) onDeleted(e.messageId)
             else -> Unit
@@ -292,8 +311,7 @@ class ChatThreadViewModel(
     private fun onSession(s: Session) {
         val was = _session.value?.status
         _session.value = s
-        // open here: a reply that came clears its bold title in the lists, on the hub so the web agrees (logic/Unread.kt)
-        if (Unread.isUnread(s)) viewModelScope.launch { runCatching { hub.api { it.markSeen(sessionId) } } }
+        seen(s)
         val p = pending.value
         if (s.status == SessionStatus.RUNNING) {
             if (p != null) pendingRan = true
@@ -361,19 +379,21 @@ class ChatThreadViewModel(
         turnStartedAt.value?.let { awaitingReply = it }
     }
 
-    fun load(quiet: Boolean = false) {
+    /** [fresh]: after a gap the newest page replaces the history instead of adding to it. */
+    fun load(quiet: Boolean = false, fresh: Boolean = false) {
         viewModelScope.launch {
             if (!quiet) loading.value = true
             try {
                 val s = hub.api { it.getSession(sessionId) }
                 onSession(s)
                 // after a reconnect: what is new, and the reply that was still streaming (it may have ended meanwhile)
-                val after = if (quiet) TranscriptReducer.reloadAfter(transcript.value) else null
+                val after = if (quiet && !fresh) TranscriptReducer.reloadAfter(transcript.value) else null
                 val askedAt = System.currentTimeMillis()
                 val version = transcript.value.queueVersion
+                val before = if (fresh) transcript.value.messages.mapTo(HashSet()) { it.id } else emptySet()
                 // the newest page, light (a 90 MB chat of screenshots ended the app); older pages come on scroll (loadOlder)
                 val msgs = hub.api { it.messages(sessionId, afterSeq = after, limit = if (after == null) TranscriptReducer.PAGE else null, trim = true) }
-                transcript.update { TranscriptReducer.loaded(it, msgs, paged = after == null) }
+                transcript.update { if (fresh) TranscriptReducer.resynced(it, msgs, before) else TranscriptReducer.loaded(it, msgs, paged = after == null) }
                 // what waits behind the reply; a hub from before the queue has none to say
                 runCatching { hub.api { it.queue(sessionId) } }.getOrNull()?.let { list ->
                     transcript.update { TranscriptReducer.loadedQueue(it, list, askedAt, version) }

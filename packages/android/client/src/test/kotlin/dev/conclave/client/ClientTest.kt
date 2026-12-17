@@ -276,6 +276,56 @@ class ClientTest {
     }
 
     @Test
+    fun aCollectorTooFarBehindReplaysWhatItWasNotHanded() = runBlocking {
+        // four events while the collector is stuck on its first item and the buffer holds two
+        val first = ScriptedSocket { ws ->
+            ws.send("""{"type":"hello","seq":5}""")
+            for (seq in 6..9) ws.send("""{"type":"task.deleted","taskId":"t$seq","seq":$seq,"ts":1}""")
+        }
+        val second = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":9}""") }
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(first).build())
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(second).build())
+
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val items = CopyOnWriteArrayList<LiveEvent>()
+        val job = launch(Dispatchers.IO) {
+            client().live(pingIntervalMs = 60_000, backoffMs = { 10L }, bufferSize = 2).collect {
+                items += it
+                gate.await()
+            }
+        }
+        try {
+            delay(500)
+            gate.complete(Unit)
+            // the cursor stayed at the last event handed over, not at the last one read off the socket
+            assertEquals("""{"type":"since","seq":5}""", second.received.poll(10, TimeUnit.SECONDS))
+        } finally {
+            job.cancel()
+        }
+        // nothing past the lost one was handed over either
+        assertTrue(items.toList().filterIsInstance<LiveEvent.Event>().isEmpty())
+    }
+
+    @Test
+    fun liveSubscribesToTheSessionsItShows() = runBlocking {
+        val socket = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":1}""") }
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(socket).build())
+        val shown = kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(setOf("a", "b"))
+        val job = launch(Dispatchers.IO) { client().live(pingIntervalMs = 60_000, sessions = shown).collect { } }
+        try {
+            assertEquals("""{"type":"subscribe","sessions":["a","b"]}""", socket.received.poll(10, TimeUnit.SECONDS))
+            // hidden: no chat shows, no streamed text
+            shown.value = emptySet()
+            assertEquals("""{"type":"subscribe","sessions":[]}""", socket.received.poll(10, TimeUnit.SECONDS))
+            // every session again
+            shown.value = null
+            assertEquals("""{"type":"subscribe"}""", socket.received.poll(10, TimeUnit.SECONDS))
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
     fun liveStartsWithKnownSeq() = runBlocking {
         val socket = ScriptedSocket { ws -> ws.send("""{"type":"hello","seq":99}""") }
         server.enqueue(MockResponse.Builder().webSocketUpgrade(socket).build())

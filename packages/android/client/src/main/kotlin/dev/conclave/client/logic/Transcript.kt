@@ -59,6 +59,33 @@ object TranscriptReducer {
     fun loaded(t: Transcript, fetched: List<Message>, paged: Boolean): Transcript =
         merge(t, fetched).let { if (paged) it.copy(older = fetched.size >= PAGE) else it }
 
+    /**
+     * The hub could not replay what this app missed (a gap, or it restarted):
+     * [fresh] is its newest page now, read when the transcript held [before]
+     * (message ids). It replaces the history, so messages rewound or deleted
+     * meanwhile leave; a message that came live while the page was out stays.
+     * Waiting messages, asks and todos stay: the load reads them again.
+     */
+    fun resynced(t: Transcript, fresh: List<Message>, before: Set<String>): Transcript {
+        val mine = fresh.filter { it.sessionId.isEmpty() || it.sessionId == t.sessionId }
+        val ids = mine.mapTo(HashSet()) { it.id }
+        val came = t.messages.filter { it.id !in before && it.id !in ids }
+        val messages = (mine + came).sortedWith(compareBy<Message> { it.seq }.thenBy { it.createdAt })
+        // calls still in the history keep their running state; those of messages gone stop counting
+        val calls = messages.flatMapTo(HashSet()) { m -> m.content.filterIsInstance<ToolUseBlock>().map { it.id } }
+        val running = t.runningTools.filterTo(HashSet()) { it in calls }
+        val next = t.copy(
+            messages = messages,
+            toolResults = t.toolResults.filterKeys { it in calls } + collectResults(messages),
+            runningTools = running,
+            toolProgress = t.toolProgress.filterKeys { it in running },
+            toolStarted = t.toolStarted.filterKeys { it in running },
+            toolOutput = t.toolOutput.filterKeys { it in running },
+            older = fresh.size >= PAGE,
+        )
+        return dropTaken(next, mine)
+    }
+
     /** The page before the first message held, laid in front of it. */
     fun olderPage(t: Transcript, page: List<Message>): Transcript = merge(t, page).copy(older = page.size >= PAGE)
 
@@ -200,8 +227,12 @@ object TranscriptReducer {
         )
     }
 
+    /** Where message [id] is; the last one first, where streaming and updates land. */
+    private fun indexOf(t: Transcript, id: String): Int =
+        if (t.messages.lastOrNull()?.id == id) t.messages.lastIndex else t.messages.indexOfFirst { it.id == id }
+
     private fun upsert(t: Transcript, m: Message): Transcript {
-        val idx = t.messages.indexOfFirst { it.id == m.id }
+        val idx = indexOf(t, m.id)
         val list = if (idx >= 0) {
             t.messages.toMutableList().also { it[idx] = m }
         } else {
@@ -212,7 +243,7 @@ object TranscriptReducer {
 
     /** Append streamed text to block [EngineEvent.MessageDelta.index] of the right message. */
     private fun applyDelta(t: Transcript, d: EngineEvent.MessageDelta): Transcript {
-        val idx = t.messages.indexOfFirst { it.id == d.messageId }
+        val idx = indexOf(t, d.messageId)
         val base = if (idx >= 0) {
             t.messages[idx]
         } else {
@@ -230,8 +261,7 @@ object TranscriptReducer {
         while (content.size <= d.index) content.add(emptyBlockFor(d.kind))
         content[d.index] = appendTo(content[d.index], d)
         val updated = base.copy(content = content)
-        val list = t.messages.toMutableList()
-        if (idx >= 0) list[idx] = updated else list.add(updated)
+        val list = if (idx >= 0) t.messages.toMutableList().also { it[idx] = updated } else t.messages + updated
         return t.copy(messages = list)
     }
 

@@ -67,12 +67,12 @@ import dev.conclave.client.model.obj
 import dev.conclave.client.model.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,6 +81,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -178,9 +179,10 @@ class HubRepository(
     private val _connection = MutableStateFlow(ConnectionState.CLOSED)
     val connection: StateFlow<ConnectionState> = _connection.asStateFlow()
 
-    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    // a screen 512 events behind holds the stream up rather than miss a durable one; only streamed text and progress are skipped (runLive)
+    private val _events = MutableSharedFlow<EngineEvent>(extraBufferCapacity = 512)
 
-    /** Every live engine event. ConfigUpdated also means "refetch what you show". */
+    /** Every live engine event. Resync means "read your chat's newest page again", ConfigUpdated "refetch what you show". */
     val events: SharedFlow<EngineEvent> = _events.asSharedFlow()
 
     val sessions = MutableStateFlow<List<Session>>(emptyList())
@@ -715,6 +717,8 @@ class HubRepository(
             active = visible,
             backoffMs = { a -> if (visible.value) ConclaveClient.defaultBackoff(a) else ConclaveClient.backgroundBackoff(a) },
             map = mapWanted,
+            // in the background no chat shows: no streamed text or progress, notices and replies still come
+            sessions = visible.map { if (it) null else emptySet<String>() }.stateIn(this, SharingStarted.Eagerly, if (visible.value) null else emptySet()),
         ).collect { ev ->
             when (ev) {
                 is LiveEvent.Status -> {
@@ -729,15 +733,20 @@ class HubRepository(
                     }
                 }
                 is LiveEvent.Event -> {
+                    val e = ev.envelope.event
+                    apply(e, c)
+                    // streamed text and progress may be skipped for a slow screen (the message's update carries it); everything else waits
+                    if (e is EngineEvent.MessageDelta || e is EngineEvent.ToolProgress) _events.tryEmit(e) else _events.emit(e)
+                    // the next connect replays from here: only past what every screen was handed
                     if (ev.envelope.seq > lastSeq) lastSeq = ev.envelope.seq
-                    apply(ev.envelope.event, c)
-                    _events.emit(ev.envelope.event)
                 }
                 // no event seen yet: the next connect still replays what it missed
                 is LiveEvent.Hello -> if (lastSeq == 0L) lastSeq = ev.seq
                 is LiveEvent.Resync -> {
                     lastSeq = ev.seq
                     launch { refreshAll(c) }
+                    // open chats replace their history (a rewind or delete may be among what was missed); other screens read again
+                    _events.emit(EngineEvent.Resync())
                     _events.emit(EngineEvent.ConfigUpdated())
                 }
                 is LiveEvent.Rejected -> {

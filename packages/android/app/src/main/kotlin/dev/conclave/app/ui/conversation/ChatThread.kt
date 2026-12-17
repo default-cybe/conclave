@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.ui.chat.ApprovalPrompt
@@ -176,6 +177,11 @@ fun ChatThreadScreen(
     val container = LocalAppContainer.current
     val hub = container.hub
     val vm: ChatThreadViewModel = viewModel(key = "chat-thread:$sessionId") { ChatThreadViewModel(hub, container.settings, sessionId, container.drafts) }
+    // seen only while it is resumed on screen; covered or in the background it is not
+    LifecycleResumeEffect(vm) {
+        vm.onScreen.value = true
+        onPauseOrDispose { vm.onScreen.value = false }
+    }
     val session by vm.session.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
     val live by vm.live.collectAsStateWithLifecycle()

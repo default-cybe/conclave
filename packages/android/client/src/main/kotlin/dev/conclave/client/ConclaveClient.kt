@@ -95,7 +95,6 @@ import dev.conclave.client.model.UsageSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -965,6 +964,17 @@ class ConclaveClient(
      * ({"type":"map","on":true}, again after every reconnect), and says
      * {"on":false} when it turns false (docs/DESIGN.md 29).
      *
+     * Subscriptions: with [sessions] the socket sends
+     * {"type":"subscribe","sessions":[...]} after every connect and on every
+     * change, so the hub sends streamed text and tool progress of those
+     * sessions only; null asks for all again. A hub that does not know the
+     * frame ignores it and sends everything, as before.
+     *
+     * Nothing durable is dropped: at most [bufferSize] events wait for the
+     * collector, and the replay cursor moves only past events handed over.
+     * When the collector falls that far behind, the socket closes and the next
+     * one replays from the last event delivered (or the hub says resync).
+     *
      * @param startSeq last seq the caller already processed (0 for none).
      * @param backoffMs wait before the next try after a plain disconnect.
      */
@@ -975,6 +985,8 @@ class ConclaveClient(
         active: StateFlow<Boolean>? = null,
         socketPingMs: Long = 30_000,
         map: StateFlow<Boolean>? = null,
+        sessions: StateFlow<Set<String>?>? = null,
+        bufferSize: Int = LIVE_BUFFER,
     ): Flow<LiveEvent> = channelFlow {
         val lastSeq = AtomicLong(startSeq)
         val attempt = AtomicInteger(0)
@@ -1021,6 +1033,8 @@ class ConclaveClient(
             val done = CompletableDeferred<Unit>()
             val opened = CompletableDeferred<Unit>()
             val refused = AtomicReference<LiveEvent.Rejected?>(null)
+            // the collector fell behind on this socket: it reads nothing more, so no later event moves the cursor past a lost one
+            val stalled = java.util.concurrent.atomic.AtomicBoolean(false)
             val reqBuilder = Request.Builder().url(webSocketUrl(active?.value))
             token?.let { reqBuilder.header("Authorization", "Bearer $it") }
             val listener = object : WebSocketListener() {
@@ -1028,44 +1042,51 @@ class ConclaveClient(
                     ClientLogs.log("info", if (everOpened.getAndSet(true)) "reconnect" else "connect", mapOf("attempt" to attempt.get()))
                     attempt.set(0)
                     refusals.set(0)
-                    trySend(LiveEvent.Status(ConnectionState.OPEN))
+                    if (!deliver(webSocket, LiveEvent.Status(ConnectionState.OPEN))) return
                     val seq = lastSeq.get()
                     if (seq > 0) webSocket.send("""{"type":"since","seq":$seq}""")
                     opened.complete(Unit)
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    handleFrame(text)
+                    handleFrame(webSocket, text)
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    handleFrame(bytes.utf8())
+                    handleFrame(webSocket, bytes.utf8())
                 }
 
-                private fun handleFrame(text: String) {
+                /** Hand [ev] to the collector; when it is too far behind, drop the socket, never the event. */
+                private fun deliver(webSocket: WebSocket, ev: LiveEvent): Boolean {
+                    if (!stalled.get() && trySend(ev).isSuccess) return true
+                    if (!stalled.getAndSet(true)) ClientLogs.log("warn", "live.behind", mapOf("buffer" to bufferSize))
+                    webSocket.cancel()
+                    return false
+                }
+
+                private fun handleFrame(webSocket: WebSocket, text: String) {
+                    if (stalled.get()) return
                     when (val frame = Frame.parse(text, json)) {
                         is Frame.Hello -> {
                             val cur = lastSeq.get()
                             // the hub restarted and counts from 0 again: replay cannot cover the gap
                             if (frame.seq < cur) {
+                                if (!deliver(webSocket, LiveEvent.Resync(frame.seq))) return
                                 lastSeq.set(frame.seq)
-                                trySend(LiveEvent.Resync(frame.seq))
                             } else if (cur == 0L) {
                                 lastSeq.set(frame.seq)
                             }
                             trySend(LiveEvent.Hello(frame.seq))
                         }
-                        is Frame.Resync -> {
-                            lastSeq.set(frame.seq)
-                            trySend(LiveEvent.Resync(frame.seq))
-                        }
+                        is Frame.Resync -> if (deliver(webSocket, LiveEvent.Resync(frame.seq))) lastSeq.set(frame.seq)
                         is Frame.Event -> {
+                            // the cursor moves only once the event is handed over: a reconnect replays what was not
+                            if (!deliver(webSocket, LiveEvent.Event(frame.envelope))) return
                             val seq = frame.envelope.seq
                             while (true) {
                                 val cur = lastSeq.get()
                                 if (seq <= cur || lastSeq.compareAndSet(cur, seq)) break
                             }
-                            trySend(LiveEvent.Event(frame.envelope))
                         }
                         Frame.Pong, Frame.Malformed -> Unit
                     }
@@ -1110,6 +1131,13 @@ class ConclaveClient(
                     }
                 }
             }
+            // the sessions whose streamed text and progress it wants: after every connect, then each change
+            val subscriptions = sessions?.let { s ->
+                launch {
+                    opened.await()
+                    s.collect { v -> ws.send(subscribeFrame(v)) }
+                }
+            }
             val pinger = launch {
                 while (true) {
                     delay(pingIntervalMs)
@@ -1126,6 +1154,7 @@ class ConclaveClient(
                 pinger.cancel()
                 presence?.cancel()
                 mapFrames?.cancel()
+                subscriptions?.cancel()
                 ws.cancel()
             }
             send(LiveEvent.Status(ConnectionState.CLOSED))
@@ -1139,7 +1168,7 @@ class ConclaveClient(
                 delay(backoffMs(attempt.getAndIncrement()))
             }
         }
-    }.buffer(Channel.UNLIMITED)
+    }.buffer(bufferSize)
 
     companion object {
         private val JSON_MEDIA = "application/json".toMediaType()
@@ -1156,6 +1185,15 @@ class ConclaveClient(
         internal fun presenceFrame(active: Boolean): String = """{"type":"presence","active":$active}"""
 
         internal fun mapFrame(on: Boolean): String = """{"type":"map","on":$on}"""
+
+        /** Live deltas of [sessions] only; null: of every session. */
+        internal fun subscribeFrame(sessions: Set<String>?): String = buildJsonObject {
+            put("type", "subscribe")
+            if (sessions != null) put("sessions", JsonArray(sessions.map { JsonPrimitive(it) }))
+        }.toString()
+
+        /** Events that may wait for a slow collector before the socket reconnects and replays. */
+        const val LIVE_BUFFER = 4096
 
         /**
          * How long to wait after the hub refused the socket. 429: what
