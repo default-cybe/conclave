@@ -19,8 +19,11 @@ function fileName(hub: string, at: number): string {
 }
 
 /** maxBytes: the largest file POST /api/restore takes; a test passes a small one. */
-export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, audit: AuditFn, maxBytes = () => requestBodyMax(ctx.engine.config.get().server.uploadMaxMb)): void {
+export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, audit: AuditFn, maxBytes?: () => number): void {
   const { engine } = ctx;
+  // read once, like Bun's maxRequestBodySize in startServer (app.ts): a later settings change moves neither
+  const startMax = requestBodyMax(engine.config.get().server.uploadMaxMb);
+  const maxOf = maxBytes ?? (() => startMax);
 
   app.get('/api/backup', (c) => {
     const secrets = qBool(c.req.query('secrets')) ?? false;
@@ -32,7 +35,7 @@ export function registerBackupRoutes(app: Hono<HonoEnv>, ctx: ServerContext, aud
     const text = JSON.stringify(backup);
     // a file this hub cannot take back on restore is no backup: say so instead of handing it out
     const bytes = Buffer.byteLength(text);
-    const max = maxBytes();
+    const max = maxOf();
     if (bytes > max) {
       const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`;
       throw new HttpError(413, `This backup would be ${mb(bytes)} and a restore takes ${mb(max)} at most. Leave sessions out, or delete the largest chats, then download again.`);

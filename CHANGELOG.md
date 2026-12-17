@@ -11,7 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- Backups now keep other people's tool output and thinking out of a shared chat, include every message of very long chats, and refuse to download a file too big to restore. A damaged backup no longer changes your settings, keys or agents when its restore fails.
+- Backups now keep other people's tool output and thinking out of a shared chat, include every message of very long chats, and refuse to download a file too big to restore. A restore that fails part way now changes nothing: no chats, notes or routines, settings, keys or agent files.
 
 ## [0.4.147] - 2026-12-17
 

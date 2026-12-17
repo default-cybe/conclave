@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createEngine } from '../../src/engine';
 import type { Engine } from '../../src/engine/engine';
@@ -286,6 +286,72 @@ describe('backup and restore', () => {
       expect(fresh.listSessions({}).length).toBe(0);
     }
     expect(() => parseBackup(twoAtOnePlace)).toThrow('two messages at the same place');
+  });
+
+  test('a file write that fails late puts back the settings, keys, agent files and rows, also after a restart', async () => {
+    const a = await busyHub();
+    const file = JSON.parse(JSON.stringify(a.backup({ secrets: true }))) as HubBackup;
+    file.config.defaultModel = 'openai/gpt-from-backup';
+    file.secrets!.values.CF_API_TOKEN = 'cf-from-backup';
+    file.agents[0].content = 'from the backup';
+    file.routines[0].prompt = 'from the backup';
+    // the last agent file cannot be written: a folder has its name here
+    file.agents.push({ file: 'zz-folder.md', content: 'x' } as HubBackup['agents'][number]);
+
+    const fresh = await hub();
+    const home = fresh.config.paths.home;
+    fresh.config.update({ defaultModel: 'zai/glm-5' });
+    fresh.config.setSecret('values', 'CF_API_TOKEN', 'cf-here');
+    await fresh.extensions.saveAgent({ name: 'homelab-helper', description: 'here', prompt: 'from this hub', source: 'user' }, 'user');
+    const r = fresh.routines.create({ name: 'Here', schedule: '0 9 * * *', prompt: 'from this hub' });
+    file.routines[0].id = r.id;
+    mkdirSync(join(fresh.config.paths.agents, 'zz-folder.md'));
+    const agentFile = join(fresh.config.paths.agents, 'homelab-helper.md');
+    const before = readFileSync(agentFile, 'utf8');
+    await expect(fresh.restore(file)).rejects.toThrow();
+
+    const check = async (e: Engine) => {
+      expect(e.config.get().defaultModel).toBe('zai/glm-5');
+      expect(e.config.secretValue('CF_API_TOKEN')).toBe('cf-here');
+      expect(readFileSync(agentFile, 'utf8')).toBe(before);
+      expect(e.repos.routines.get(r.id)?.prompt).toBe('from this hub');
+      expect(e.listSessions({}).length).toBe(0);
+      expect((await e.memory.search('Proxmox LXC')).length).toBe(0);
+    };
+    await check(fresh);
+    engines.splice(engines.indexOf(fresh), 1);
+    await fresh.shutdown();
+    const reopened = await createEngine({ home, noBackground: true, version: 'test' });
+    engines.push(reopened);
+    await check(reopened);
+  });
+
+  test('a damaged list of key names is refused before anything is written', async () => {
+    const a = await busyHub();
+    const file = JSON.parse(JSON.stringify(a.backup())) as HubBackup;
+    (file.secretNames as unknown as Record<string, unknown>).providers = 123;
+    const fresh = await hub();
+    await expect(fresh.restore(file)).rejects.toThrow('list of provider keys is damaged');
+    expect(fresh.listSessions({}).length).toBe(0);
+    expect(fresh.config.get().defaultModel).not.toBe('zai/glm-5');
+  });
+
+  test('a message at seq 0 goes out again, and one without a whole-number seq is refused', async () => {
+    const a = await busyHub();
+    const file = JSON.parse(JSON.stringify(a.backup())) as HubBackup;
+    file.messages[0].seq = 0;
+    const fresh = await hub();
+    await fresh.restore(file);
+    expect(fresh.backup().messages.map((m) => m.seq)).toEqual([0, 2]);
+    file.messages[0].seq = 'one' as unknown as number;
+    expect(() => parseBackup(file)).toThrow('without a place in its chat');
+  });
+
+  test('a chat whose rows cannot all be read gives no backup instead of a short one', async () => {
+    const a = await busyHub();
+    const list = a.repos.messages.list.bind(a.repos.messages);
+    a.repos.messages.list = (id, opts = {}) => list(id, opts).slice(1);
+    expect(() => a.backup()).toThrow('would be incomplete');
   });
 
   test('a file that is not a backup is refused with a reason', async () => {

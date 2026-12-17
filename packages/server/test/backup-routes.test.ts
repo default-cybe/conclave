@@ -117,6 +117,23 @@ describe('GET /api/backup and POST /api/restore', () => {
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as HubBackup).format).toBe('conclave-backup');
   });
+
+  test('the cap is the one the server started with: raising the upload size later does not let a bigger backup out', async () => {
+    const { Hono } = await import('hono');
+    const { registerBackupRoutes } = await import('../src/routes-backup');
+    const { errorStatus } = await import('../src/http');
+    let uploadMaxMb = 100;
+    const config = { get: () => ({ server: { uploadMaxMb } }) };
+    // 130 MB: over the 128 MB Bun takes at the start, under the 500 MB set later
+    const big = { hub: { name: 'hub' }, createdAt: 0, counts: { sessions: 0, memories: 0 }, pad: 'x'.repeat(130 * 1024 * 1024) };
+    const app = new Hono<HonoEnv>();
+    app.onError((e, c) => c.json({ error: e.message }, errorStatus(e) as 413));
+    registerBackupRoutes(app, { engine: { config, backup: () => big } } as unknown as ServerContext, () => {});
+    uploadMaxMb = 500;
+    const res = await app.request('/api/backup');
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toContain('a restore takes 128 MB');
+  });
 });
 
 describe('gateway routes can be turned off one by one', () => {
