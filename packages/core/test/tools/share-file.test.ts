@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkShareable, type ShareRoot } from '../../src/files/share';
 import { LocalMachine } from '../../src/machine/local';
+import { FakeMachine } from '../machine/fake-machine';
 import { ShareFileTool } from '../../src/tools/share-file';
 import { UNTRUSTED_DENY, builtinTools } from '../../src/tools';
 import { fakeHost, makeCtx, makeSession, tempDir } from './helpers';
@@ -51,6 +52,19 @@ describe('ShareFile', () => {
     expect(r.isError).toBe(true);
     expect(r.meta?.file).toBeUndefined();
     expect(r.meta?.code).toBe('SHARE_REFUSED');
+  });
+
+  test('a Windows path from a chat on the hub goes to the Windows root as given, not under the hub cwd', async () => {
+    const pc = new FakeMachine('dev_pc', 'BINARY-101');
+    const png = 'D:\\art\\kites_work\\kites.png';
+    pc.files.set(png, new TextEncoder().encode('png!'));
+    const seen: string[] = [];
+    const winHost = fakeHost({ shareCheck: (p) => (seen.push(p), checkShareable(p, [...roots, { device: 'dev_pc', dir: 'D:\\art\\kites_work', machine: pc }], home)), outputsDir: () => out });
+    const ctx = { ...makeCtx({ cwd, host: winHost }), session: makeSession(cwd, { kind: 'chat' }) };
+    const r = await ShareFileTool.run({ path: png }, ctx);
+    expect(seen).toEqual([png]);
+    expect(r.meta?.file).toMatchObject({ path: png, device: 'dev_pc', name: 'kites.png' });
+    expect(ShareFileTool.summarize!({ path: png })).toBe('Share kites.png');
   });
 
   test('a built-in, and never for an untrusted agent', () => {
