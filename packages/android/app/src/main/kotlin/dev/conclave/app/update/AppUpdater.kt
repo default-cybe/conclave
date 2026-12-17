@@ -145,10 +145,9 @@ class AppUpdater(
     fun check() {
         if (job?.isActive == true) return
         job = scope.launch {
-            // a download checked earlier is Ready, and stays so
+            // a download checked earlier is Ready first, so the look below can keep it
             restoring?.join()
-            val s = _state.value
-            if (s is UpdateState.Downloading || s is UpdateState.Ready) return@launch
+            if (_state.value is UpdateState.Downloading) return@launch
             val text = withContext(Dispatchers.IO) {
                 try {
                     val req = Request.Builder().url(AppUpdates.MANIFEST_URL).header("User-Agent", "conclave-android/${BuildConfig.VERSION_NAME}").build()
@@ -158,11 +157,16 @@ class AppUpdater(
                 }
             }
             val m = text?.let { AppUpdates.parse(it) }
-            // a manifest that reads is kept for the next start
+            val next = m?.let { stateOf(it) }
+            val offered = (next as? UpdateState.Available)?.version ?: (next as? UpdateState.ByHand)?.version
+            // a checked download stays Ready until a newer release it can install replaces it (skipped or waiting, it never hides one)
+            val r = _state.value as? UpdateState.Ready
+            val keep = next != null && r != null && UpdatePrompt.keepsReady(r.version, offered, installable = next !is UpdateState.ByHand)
+            // a manifest that reads is kept for the next start; not while Ready stays, so the next start restores it from its own manifest
             val edit = prefs.edit().putLong(CHECKED_AT, System.currentTimeMillis())
-            if (m != null) edit.putString(MANIFEST, text)
+            if (m != null && !keep) edit.putString(MANIFEST, text)
             edit.apply()
-            if (m != null) _state.value = stateOf(m)
+            if (next != null && !keep) _state.value = next
         }
     }
 
@@ -226,6 +230,8 @@ class AppUpdater(
                 val file = download(version, apk)
                 withContext(Dispatchers.IO) { AppUpdates.verify(file.inputStream(), apk, k, TinkEd25519) }
                 prefs.edit().putString(READY_VERSION, version).putString(READY_FILE, file.path).putString(READY_SHA, apk.sha256).apply()
+                // the older checked download goes only now that this one checked out
+                file.parentFile?.listFiles()?.filter { it.name.endsWith(".apk") && it != file }?.forEach { it.delete() }
                 _state.value = UpdateState.Ready(version, file)
                 if (installsBySelf(version, skipped())) installWhenAway(file) else openInstaller(file)
             } catch (e: SignatureException) {
@@ -237,11 +243,14 @@ class AppUpdater(
     }
 
     private suspend fun download(version: String, apk: UpdateArtifact): File {
-        val name = apk.file.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }.ifEmpty { "conclave.apk" }
+        // the version in the name: a checked download of another version stays until this one checks out
+        val safe = { s: String -> s.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' } }
+        val name = safe(version) + "-" + safe(apk.file).ifEmpty { "conclave.apk" }
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IllegalStateException("This phone has no room for downloads right now.")
         val file = File(dir, name)
-        // an older try, or an older version: never installed from here
-        dir.listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
+        // an older try, or an older version: never installed from here (the checked one waits for install())
+        val ready = prefs.getString(READY_FILE, null)
+        dir.listFiles()?.filter { it.name.endsWith(".apk") && (it.path != ready || it.path == file.path) }?.forEach { it.delete() }
         val dm = context.getSystemService(DownloadManager::class.java) ?: throw IllegalStateException("Downloads are not available on this phone.")
         val request = DownloadManager.Request(Uri.parse(apk.url))
             .setTitle("Conclave $version")
@@ -333,6 +342,9 @@ class AppUpdater(
         val installer = context.packageManager.packageInstaller
         // one waiting for a tap that never came: this one takes its place
         abandonSession(prefs.getInt(SESSION_ID, -1))
+        // what was checked for this file when the write began: a newer download may take the ready slot meanwhile
+        val readyAtStart = prefs.getString(READY_FILE, null)
+        val expected = prefs.getString(READY_SHA, null)
         var id = -1
         try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -349,7 +361,15 @@ class AppUpdater(
                 }
                 // the bytes Android gets are the ones checked after the download
                 val hex = sha.digest().joinToString("") { "%02x".format(it) }
-                if (!hex.equals(prefs.getString(READY_SHA, null), ignoreCase = true)) throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                when (UpdatePrompt.sessionCheck(file.path, readyAtStart, prefs.getString(READY_FILE, null), expected, hex)) {
+                    UpdatePrompt.SessionCheck.Commit -> Unit
+                    UpdatePrompt.SessionCheck.Drop -> throw SignatureException("The update changed after it was checked. Nothing was installed.")
+                    // a newer checked download replaced this one: it is left alone
+                    UpdatePrompt.SessionCheck.Stale -> {
+                        abandonSession(id)
+                        return
+                    }
+                }
                 // back in front while the APK was written: the update would restart the app under the person
                 if (away && visible.value) {
                     abandonSession(id)

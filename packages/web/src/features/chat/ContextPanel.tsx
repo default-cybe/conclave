@@ -30,7 +30,7 @@ import { setCardOpen, useUi } from '@/store/ui';
 import { useLoad } from '@/lib/hooks';
 import { cn, parseDiff, type DiffFile } from '@/lib/text';
 import { compact, durationShort, fileName, hhmm, plural, relTime, shortPath, slashes, usd } from '@/lib/format';
-import { worthLine } from '@/features/usage/value';
+import { tokensIn, worthLine } from '@/features/usage/value';
 import { harnessId, modelName } from '@/lib/models';
 import { repoActions, sessionRepo } from '@/lib/github';
 import { ModelName } from '@/components/logo';
@@ -308,11 +308,11 @@ function ContextCard({ session, onDetails }: { session: Session; onDetails: () =
   const running = session.status === 'running';
   const info = models.flatMap((g) => g.models).find((m) => m.ref === session.model);
   const lastUsage = [...(messages ?? [])].reverse().find((m) => m.usage)?.usage;
-  const ctxUsed = lastUsage ? lastUsage.inputTokens + (lastUsage.cacheReadTokens ?? 0) : 0;
+  const ctxUsed = lastUsage ? tokensIn(lastUsage) : 0;
   const pct = contextPercent(ctxUsed, info?.contextWindow);
-  const cacheBase = session.stats.inputTokens + session.stats.cacheReadTokens;
+  const cacheBase = tokensIn(session.stats);
   const cachePct = cacheBase ? Math.round((session.stats.cacheReadTokens / cacheBase) * 100) : 0;
-  const tokensTotal = session.stats.inputTokens + session.stats.outputTokens + session.stats.cacheReadTokens;
+  const tokensTotal = tokensIn(session.stats) + session.stats.outputTokens;
   // subscriptions and harness plans have no per-token price, so a zero cost reads "plan"
   const cost = costWord(session.stats, session.model, info);
   return (
@@ -332,7 +332,7 @@ function ContextCard({ session, onDetails }: { session: Session; onDetails: () =
       ) : (
         <>
           <StatGroup className="mt-1">
-            <Stat value={compact(session.stats.inputTokens + session.stats.cacheReadTokens)} label="tokens in" />
+            <Stat value={compact(tokensIn(session.stats))} label="tokens in" />
             <Stat value={compact(session.stats.outputTokens)} label="tokens out" />
             <Stat value={cost} label="cost" delta={worthLine(session.stats)} />
           </StatGroup>
@@ -815,7 +815,7 @@ function RunningRow({ task }: { task: RunningTask }) {
   // its session's tokens and bill, as the composer's status line says them
   const used = useHub((s) => {
     const st = task.kind === 'subagent' && task.childId ? s.sessions[task.childId]?.stats : undefined;
-    const tokens = st ? st.inputTokens + st.cacheReadTokens + st.outputTokens : 0;
+    const tokens = st ? tokensIn(st) + st.outputTokens : 0;
     return st && tokens && task.kind === 'subagent' ? `${compact(tokens)} tokens · ${callCostWord(st.costUsd, tokens, task.model)} · ` : '';
   });
   if (task.kind === 'workflow') {

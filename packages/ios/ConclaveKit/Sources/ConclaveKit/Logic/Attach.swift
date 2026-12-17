@@ -39,7 +39,12 @@ public enum Attach {
 
     /// Why [next] cannot join [current], or nil when it can.
     public static func refusal(_ current: [Attachment], _ next: Attachment) -> String? {
-        current.reduce(0) { $0 + sizeOf($1) } + sizeOf(next) > maxTotalBytes ? tooLarge : nil
+        refusal(current, adding: sizeOf(next))
+    }
+
+    /// Why a file of [bytes] on disk cannot join [current], asked before it is read into memory.
+    public static func refusal(_ current: [Attachment], adding bytes: Int64) -> String? {
+        current.reduce(0) { $0 + sizeOf($1) } + bytes > maxTotalBytes ? tooLarge : nil
     }
 
     /// The hub's 409 when a send would lose a file it could not read (core attachments/prepare.ts).

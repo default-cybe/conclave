@@ -230,6 +230,17 @@ public enum ImportWords {
         return parts.joined(separator: ", ")
     }
 
+    /// A review answer: "2 accepted, 1 rejected." and the ones the hub skipped (answered elsewhere, or gone).
+    public static func answered(_ r: MemoryReviewAnswer, asked: Int) -> String {
+        let parts = [r.accepted > 0 ? "\(r.accepted) accepted" : nil, r.rejected > 0 ? "\(r.rejected) rejected" : nil].compactMap { $0 }
+        let skipped = asked - r.accepted - r.rejected
+        if parts.isEmpty { return asked == 1 ? "Already answered." : "Already answered: nothing changed." }
+        return parts.joined(separator: ", ") + (skipped > 0 ? ", \(skipped) already answered." : ".")
+    }
+
+    /// Reject all's confirmation: it deletes them.
+    public static func rejectAll(_ n: Int) -> String { n == 1 ? "Reject 1 memory?" : "Reject \(n) memories?" }
+
     /// "Importing, 12 of 40." and its tone.
     public static func batch(_ b: ImportBatch) -> (String, Bool?) {
         let done = b.imported + b.updated + b.skipped + b.failed

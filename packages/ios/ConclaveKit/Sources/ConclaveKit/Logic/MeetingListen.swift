@@ -165,13 +165,31 @@ public struct MeetingSegment: Sendable, Hashable, Encodable {
 /// Turns to segments: a partial keeps its seq until its final, then the next turn takes seq + 1.
 public struct SegmentSeq: Sendable {
     public private(set) var next = 0
+    /// The turn heard last while it is still a partial.
+    private var open: MeetingSegment?
     public init() {}
     public mutating func segment(_ t: SttTurn, offsetMs: Int64, now: Int64) -> MeetingSegment {
         let s = MeetingSegment(seq: next, startMs: t.startMs + offsetMs, endMs: t.endMs + offsetMs, text: t.text, final: t.final,
                                speechEndAt: t.final ? now : nil, finalAt: t.final ? now : nil)
-        if t.final { next += 1 }
+        if t.final { next += 1; open = nil } else { open = s }
         return s
     }
+
+    /// Pause or End cut the mic mid-turn: the words so far become that turn's final (the notes read
+    /// only finals), and the next turn takes seq + 1. Nil when the last turn already ended.
+    public mutating func close(now: Int64) -> MeetingSegment? {
+        guard var s = open else { return nil }
+        s.final = true
+        s.speechEndAt = now
+        s.finalAt = now
+        open = nil
+        next = max(next, s.seq + 1)
+        return s
+    }
+
+    /// A new listener on a meeting that already holds finals (a reopen, a relaunch): the hub ignores
+    /// a seq it holds as final, so the next turn starts after its last one (-1 when none).
+    public mutating func resume(after last: Int) { next = max(next, last + 1) }
 }
 
 /// The waiting segments (desktop upload.rs Outbox): a newer view of a seq replaces the waiting
@@ -207,6 +225,19 @@ public struct SegmentOutbox: Sendable {
     /// A failed post puts its batch back in front.
     public mutating func putBack(_ batch: [MeetingSegment]) {
         for s in batch.reversed() where !items.contains(where: { $0.seq == s.seq && $0.channel == s.channel }) { items.insert(s, at: 0) }
+    }
+
+    /// End meeting: every waiting segment, a batch at a time, each post awaited. A failed post puts
+    /// its batch back, keeps the rest and throws, so nothing is lost before the notes are written.
+    public mutating func drain(_ post: @Sendable ([MeetingSegment]) async throws -> Void) async throws {
+        while true {
+            let batch = take()
+            if batch.isEmpty { return }
+            do { try await post(batch) } catch {
+                putBack(batch)
+                throw error
+            }
+        }
     }
 }
 
@@ -285,17 +316,23 @@ public struct MeetingLive: Sendable, Decodable {
         public var id = ""
         public var name = ""
         public var size = 0
-        private enum K: String, CodingKey { case id, name, size }
+        /// Why some or all of its text is missing.
+        public var note: String?
+        private enum K: String, CodingKey { case id, name, size, note }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: K.self)
             id = try c.or(.id, "")
             name = try c.or(.name, "")
             size = try c.or(.size, 0)
+            note = try? c.opt(.note)
         }
     }
 
     private struct LiveModel: Decodable { var note: String? }
     private enum K: String, CodingKey { case answers, audioClientId, segments, files, liveModel }
+    /// The highest final seq heard on a channel, -1 when none (the hub's lastSeq): the detail holds the newest finals.
+    public func lastSeq(_ channel: String) -> Int { segments.filter { $0.channel == channel }.map(\.seq).max() ?? -1 }
+
     public init(from decoder: Decoder) throws {
         meeting = try Meeting(from: decoder)
         let c = try decoder.container(keyedBy: K.self)
@@ -320,8 +357,47 @@ public enum ListenWords {
     /// What a failed stt-token means: 409 is Local (speech to text on this device), else the hub's words.
     public static func tokenLocal(_ e: Error) -> Bool { (e as? ConclaveAPIError)?.status == 409 }
 
+    /// Why Local cannot start, or nil: it never falls back to Apple's servers, so a device that cannot
+    /// recognize speech on its own records nothing and the owner picks a network provider instead.
+    public static func localBlock(authorized: Bool, onDevice: Bool) -> String? {
+        if !authorized { return "Turn on Speech Recognition for Conclave in the Settings app." }
+        if !onDevice {
+            return "This device cannot turn speech into text on its own, so nothing was recorded. To use a network provider, pick AssemblyAI or Deepgram in Settings > Meetings."
+        }
+        return nil
+    }
+
+    /// An on-device turn ended. Silence ends a turn with an error too, so only an error that comes
+    /// fast with no words, three in a row, means the recognizer is broken: true when listening should stop.
+    public static func turnEnded(_ row: inout Int, failed: Bool, heard: Bool, afterMs: Int64) -> Bool {
+        if !failed || heard || afterMs >= 2000 { row = 0; return false }
+        row += 1
+        return row >= 3
+    }
+
     /// A segment post that means stop: the meeting ended (409) or was deleted (404).
     public static func stops(_ e: Error) -> Bool { [404, 409, 410].contains((e as? ConclaveAPIError)?.status ?? 0) }
+}
+
+/// The multipart body of POST /api/meetings/:id/files (web uploadMeetingFiles): one "file" field.
+public enum MeetingFileForm {
+    /// The hub's MEETING_FILE_BYTES_MAX.
+    public static let maxBytes = 10 * 1024 * 1024
+
+    /// Why a picked file cannot go up, or nil: checked before it is read into memory.
+    public static func refuse(name: String, size: Int) -> String? {
+        size > maxBytes ? "\(name) is over 10 MB, the most a meeting file can be." : nil
+    }
+
+    public static func body(name: String, type: String, data: Data, boundary: String) -> Data {
+        // a quote or a line break in the name would end the header early; by scalar, since "\r\n" is one Character
+        let safe = String(String(name.unicodeScalars.filter { $0 != "\"" && !CharacterSet.controlCharacters.contains($0) }).prefix(200))
+        var b = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safe.isEmpty ? "file" : safe)\"\r\n".utf8)
+        b.append(Data("Content-Type: \(type.isEmpty ? "application/octet-stream" : type)\r\n\r\n".utf8))
+        b.append(data)
+        b.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return b
+    }
 }
 
 private struct SegmentBatchBody: Encodable {
@@ -331,7 +407,17 @@ private struct SegmentBatchBody: Encodable {
     var sentAt: Int64
 }
 
-private struct SegmentAckBody: Decodable { var accepted: Int = 0 }
+/// The hub's answer to a batch: how many it stored, and the highest final seq per channel.
+public struct SegmentAck: Sendable, Decodable {
+    public var accepted = 0
+    public var lastSeq: [String: Int] = [:]
+    private enum K: String, CodingKey { case accepted, lastSeq }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        accepted = try c.or(.accepted, 0)
+        lastSeq = (try? c.decode([String: Int].self, forKey: .lastSeq)) ?? [:]
+    }
+}
 
 extension ConclaveClient {
     public func meetingLive(_ id: String) async throws -> MeetingLive { try await get(["api", "meetings", id]) }
@@ -343,10 +429,8 @@ extension ConclaveClient {
 
     /// The first batch binds this device and moves a ready meeting to live.
     @discardableResult
-    public func postSegments(_ id: String, clientId: String, t0: Int64, segments: [MeetingSegment]) async throws -> Int {
-        let r: SegmentAckBody = try await send("POST", ["api", "meetings", id, "segments"],
-                                               SegmentBatchBody(clientId: clientId, t0: t0, segments: segments, sentAt: nowMs()))
-        return r.accepted
+    public func postSegments(_ id: String, clientId: String, t0: Int64, segments: [MeetingSegment]) async throws -> SegmentAck {
+        try await send("POST", ["api", "meetings", id, "segments"], SegmentBatchBody(clientId: clientId, t0: t0, segments: segments, sentAt: nowMs()))
     }
 
     /// Answer now, on what was said last (or a typed question).

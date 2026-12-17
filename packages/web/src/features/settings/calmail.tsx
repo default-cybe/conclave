@@ -19,7 +19,7 @@ import { CodeBlock } from '@/components/ui/Code';
 import { ConfirmDialog } from '@/components/ui/Overlay';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { errText, Group, Outcome, SettingRow, agoWords } from './parts';
-import { AUTO_DRAFT_HELP, SIGNATURE_HELP, accountKind, checkWords, googleChoice, googleWaitWords, hubOrigin, pastedCallback, scopeWords } from './calmailWords';
+import { AUTO_DRAFT_HELP, SIGNATURE_HELP, accountKind, checkWords, googleChoice, googleWaitWords, hubOrigin, pastedCallback, pollFlow, scopeWords } from './calmailWords';
 
 export function CalMailSection() {
   const [s, setS] = useState<PimSettingsDto>();
@@ -230,25 +230,15 @@ function AddCaldav({ s, reload }: { s: PimSettingsDto; reload: () => Promise<voi
 /** Poll a sign-in until it is done or failed. */
 function useFlow(onDone: () => void) {
   const [flow, setFlow] = useState<OAuthFlowDto>();
-  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
-  useEffect(() => () => clearInterval(timer.current), []);
+  // each watch gets a number; a newer one, clear or closing the page ends the older poll
+  const gen = useRef(0);
+  useEffect(() => () => void gen.current++, []);
   const watch = (f: OAuthFlowDto) => {
     setFlow(f);
-    clearInterval(timer.current);
-    timer.current = setInterval(async () => {
-      try {
-        const next = await api().pimSignIn(f.id);
-        setFlow(next);
-        if (next.state !== 'waiting') {
-          clearInterval(timer.current);
-          if (next.state === 'done') onDone();
-        }
-      } catch {
-        clearInterval(timer.current);
-      }
-    }, 2_000);
+    const mine = ++gen.current;
+    void pollFlow(f, (id) => api().pimSignIn(id), (next) => (setFlow(next), next.state === 'done' && onDone()), () => gen.current === mine);
   };
-  return { flow, watch, clear: () => (clearInterval(timer.current), setFlow(undefined)) };
+  return { flow, watch, clear: () => (gen.current++, setFlow(undefined)) };
 }
 
 function GoogleSignIn({ s, reload }: { s: PimSettingsDto; reload: () => Promise<void> }) {
