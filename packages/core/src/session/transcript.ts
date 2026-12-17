@@ -218,12 +218,16 @@ export function buildProviderMessages(all: Message[], opts: BuildOptions): Provi
         const id = typeof b.meta?.outputId === 'string' ? b.meta.outputId : b.toolUseId;
         // a ToolSearch result whose tools are all in this request's tool list sends their names only: the schemas go once, in the list
         const promoted = Array.isArray(b.meta?.promoted) ? (b.meta.promoted as unknown[]).filter((n): n is string => typeof n === 'string') : [];
-        const loaded = !b.isError && typeof b.content === 'string' && promoted.length > 0 && promoted.every((n) => opts.toolNames.has(n));
-        const lines = loaded ? (b.content as string).split('\n').filter((l) => !l.startsWith('<function>')) : [];
+        // the schemas run from the first <function> to the last </function> before any hook feedback, even when the offload cut one in two
+        const text = typeof b.content === 'string' ? b.content : '';
+        const from = text.indexOf('\n<function>');
+        const hook = text.indexOf('\n\n<hook_feedback>');
+        const to = text.lastIndexOf('</function>', hook < 0 ? undefined : hook);
+        const loaded = !b.isError && from >= 0 && to > from && promoted.length > 0 && promoted.every((n) => opts.toolNames.has(n));
         const body = cleared
           ? clearedText(cleared.chars, id)
           : loaded
-            ? [lines[0], `${promoted.join(', ')} (schemas in your tool list)`, ...lines.slice(1)].join('\n')
+            ? `${text.slice(0, from)}\n${promoted.join(', ')} (schemas in your tool list)${text.slice(to + '</function>'.length)}`
             : texts && typeof b.content !== 'string'
               ? (b.content.map(asText) as ToolResultBlock['content'])
               : b.content;
