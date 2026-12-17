@@ -442,6 +442,8 @@ export interface CompactOptions {
   meta?: Record<string, unknown>;
   /** No "Compacted N messages" notice: the caller writes its own (a switch). A summary written without the model still warns. */
   quiet?: boolean;
+  /** The model an automatic retry left for modelRef: a summary on modelRef (or past it) is checked against the task's fallback policy. */
+  autoSwitchFrom?: string;
 }
 
 async function compact(engine: Engine, sessionId: string, modelRef: string, signal: AbortSignal, trigger: 'auto' | 'manual', instructions?: string, opts: CompactOptions = {}): Promise<boolean> {
@@ -523,7 +525,9 @@ async function compact(engine: Engine, sessionId: string, modelRef: string, sign
               maxTokens: 4000,
               signal: AbortSignal.any([signal, AbortSignal.timeout(COMPACTION_TIMEOUT_MS)]),
             },
-            { sessionId, purpose: 'compaction' },
+            // a limit fallback past the owner's summary model and the session's own is an automatic switch: the task's fallback policy checks it at send.
+            // On an automatic retry the session's own is the model it left, so modelRef is checked too
+            { sessionId, purpose: 'compaction', ...(candidate !== (opts.autoSwitchFrom ?? modelRef) && candidate !== engine.config.get().smallModel ? { autoSwitchFrom: opts.autoSwitchFrom ?? modelRef } : {}) },
           );
           candidateIdx = i;
           return { text: res.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('').trim(), model: candidate };
