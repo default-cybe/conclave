@@ -145,6 +145,8 @@ beforeAll(() => {
   const g = globalThis as Record<string, unknown>;
   for (const k of GLOBALS) saved[k] = g[k];
   const store = new Map<string, string>();
+  // linkedom's textarea has no selection API; the edit box puts the caret at the end
+  win.HTMLElement.prototype.setSelectionRange ??= () => {};
   win.matchMedia = (q: string) => ({ matches: q.includes('max-width: 767px') || q.includes('pointer: coarse'), media: q, addEventListener() {}, removeEventListener() {} });
   g.window = win;
   g.document = dom.document;
@@ -334,5 +336,82 @@ describe('Retry and Edit keep history until they can resend', () => {
     const back = useChatUi.getState().putBack.c1;
     expect(back?.text).toBe('Edited words');
     expect(back?.files.map((f) => f.data)).toEqual([IMG]);
+  });
+
+  test('a block the hub sends back without its file: nothing is rewound, and the page keeps the trim mark', async () => {
+    const { retryFrom } = await import('../src/features/conversation/actions');
+    const { fillTrimmed, useHub } = await import('../src/store/store');
+    const { calls } = await hub({ messageBlock: async () => (calls.push('block'), { type: 'image', mediaType: 'image/png' }) });
+    expect(await retryFrom(session, trimmedUser)).toBe(false);
+    expect(calls).toContain('block');
+    expect(calls).not.toContain('rewind');
+    await fillTrimmed('c1');
+    expect(useHub.getState().messages.c1?.[0].meta?.trimmed).toEqual([{ index: 1, bytes: 200_000 }]);
+  });
+
+  test('a rewind whose answer was lost: when the hub dropped the message, the words and files come back', async () => {
+    const { replaceFrom } = await import('../src/features/conversation/actions');
+    const { useChatUi } = await import('../src/features/conversation/state');
+    const files = [{ mediaType: 'image/png', data: IMG, name: 'image' }];
+    useChatUi.setState({ putBack: {} });
+    // refused, and the message is still at the hub: nothing goes to the composer
+    await hub({ rewind: async () => Promise.reject(new Error('Refused')), messages: async () => [trimmedUser, msg('a6', 6, 'assistant', 'A cat.')] });
+    expect(await replaceFrom(session, trimmedUser, { text: 'Edited words', attachments: files })).toBe(false);
+    expect(useChatUi.getState().putBack.c1).toBeUndefined();
+    // the hub rewound, then the answer was lost
+    await hub({ rewind: async () => Promise.reject(new Error('Network error')), messages: async () => [] });
+    expect(await replaceFrom(session, trimmedUser, { text: 'Edited words', attachments: files })).toBe(false);
+    expect(useChatUi.getState().putBack.c1?.text).toBe('Edited words');
+    expect(useChatUi.getState().putBack.c1?.files.map((f) => f.data)).toEqual([IMG]);
+  });
+
+  test('Edit of a long message opens with its whole text, and Send keeps the end', async () => {
+    const { UserMessage } = await import('../src/features/conversation/UserMessage');
+    const { setEditing } = await import('../src/features/conversation/state');
+    const { useHub } = await import('../src/store/store');
+    const whole = 'Start of a long prompt. The end that a page cut off.';
+    const long = { ...msg('u7', 7, 'user', 'Start of a long prompt.'), meta: { trimmed: [{ index: 0, bytes: 200_000 }] } } as unknown as Message;
+    const { sent } = await hub({ messageBlock: async () => ({ type: 'text', text: whole }) });
+    useHub.setState((s) => ({ messages: { ...s.messages, c1: [long] } }));
+    setEditing('c1', 'u7');
+    const view = await mount(<UserMessage message={long} session={session} after={0} />);
+    try {
+      await view.act(async () => Bun.sleep(20));
+      expect((view.host.querySelector('textarea') as HTMLTextAreaElement).value).toBe(whole);
+      const send = [...view.host.querySelectorAll('button')].find((b) => b.textContent === 'Send')!;
+      await view.act(async () => {
+        send.dispatchEvent(new win.Event('click', { bubbles: true, cancelable: true }));
+        await Bun.sleep(300);
+      });
+      expect(sent[0]?.text).toBe(whole);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('Branch then Edit: when the branch fails, nothing is rewound', async () => {
+    const { UserMessage } = await import('../src/features/conversation/UserMessage');
+    const { setEditing } = await import('../src/features/conversation/state');
+    const plain = msg('u5', 5, 'user', 'What is in this picture?');
+    const { calls } = await hub({ forkSession: async () => (calls.push('fork'), Promise.reject(new Error('Disk full'))) });
+    setEditing('c1', 'u5');
+    const view = await mount(<UserMessage message={plain} session={session} after={3} />);
+    const click = async (label: string) => {
+      const b = [...document.querySelectorAll('button')].find((x) => x.textContent === label)!;
+      expect(b).toBeDefined();
+      await view.act(async () => {
+        b.dispatchEvent(new win.Event('click', { bubbles: true, cancelable: true }));
+        await Bun.sleep(300);
+      });
+    };
+    try {
+      await click('Send');
+      await click('Branch');
+      expect(calls).toContain('fork');
+      expect(calls).not.toContain('rewind');
+      expect(calls).not.toContain('send');
+    } finally {
+      await view.unmount();
+    }
   });
 });

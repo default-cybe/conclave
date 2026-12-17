@@ -12,6 +12,7 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - Web: Edit and Retry no longer drop the later replies when a message's files could not be loaded or the chosen model could not be switched to, and a resend that fails puts both your words and your files back in the composer.
+- Web: Edit of a long message opens with its whole text, a file the hub sends back incomplete stops Edit and Retry, a failed Branch before an edit stops the edit, and a rewind whose answer was lost still puts your words and files back.
 
 ## [0.4.147] - 2026-12-17
 

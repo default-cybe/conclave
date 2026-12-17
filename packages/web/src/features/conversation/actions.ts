@@ -6,7 +6,7 @@
 import type { Attachment } from '@conclave/core/client';
 import type { ChatSettings, Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
-import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub } from '@/store/store';
+import { attempt, loadMessages, rewoundTo, sendQueued, toast, upsertSession, useHub, wholeBlock } from '@/store/store';
 import { isReminder, msgText } from '@/features/chat/util';
 import { announceSent } from '@/features/chat/window';
 import { DEFAULTS_EVENT, movePending, patchPending, putBack, saveDefaults, setLeaving, setPending, type Pending } from './state';
@@ -101,7 +101,12 @@ export async function wholeMessage(sessionId: string, m: Message): Promise<Messa
   const content = [...cur.content];
   try {
     // one at a time, as fillTrimmed: no single answer carries them all
-    for (const t of trimmed) content[t.index] = await api().messageBlock(sessionId, cur.id, t.index);
+    for (const t of trimmed) {
+      const b = await api().messageBlock(sessionId, cur.id, t.index);
+      // an answer without the text or the file is no better than none
+      if (!wholeBlock(cur.content[t.index], b)) throw new Error('incomplete block');
+      content[t.index] = b;
+    }
   } catch {
     toast({ title: "Could not load this message's files. Nothing was changed.", level: 'error' });
     return undefined;
@@ -224,6 +229,9 @@ export async function replaceFrom(session: Session, from: Message, out: Outgoing
   const s = await attempt(() => api().rewind(session.id, from.seq - 1));
   if (!s) {
     setPending(session.id, undefined);
+    // the answer may be lost after the hub rewound: when the message is gone there, its new text and files wait in the composer
+    await loadMessages(session.id, true, from);
+    if (!useHub.getState().messages[session.id]?.some((m) => m.id === from.id)) putBack(session.id, out.text, out.attachments);
     return false;
   }
   keepSession(s);
@@ -260,22 +268,23 @@ export async function retryFrom(session: Session, user: Message, model?: string)
 
 /**
  * Branch: a new chat with everything up to `fromSeq`, named "<title>, branch".
- * It opens the branch, or with `stay` keeps you here (Branch before an edit).
+ * It opens the branch, or with `stay` keeps you here (Branch before an edit). False when the hub made no branch.
  */
-export async function branchChat(session: Session, fromSeq: number | undefined, navigate: Navigate, opts: { stay?: boolean } = {}) {
+export async function branchChat(session: Session, fromSeq: number | undefined, navigate: Navigate, opts: { stay?: boolean } = {}): Promise<boolean> {
   const fork = await attempt(() => api().forkSession(session.id, fromSeq));
-  if (!fork) return;
+  if (!fork) return false;
   keepSession(fork);
   const title = `${session.title}, branch`;
   const named = await attempt(() => api().updateSession(fork.id, { title }));
   if (named) keepSession(named);
   if (opts.stay) {
     toast({ title: `Branched. The old replies are in ${title}.`, level: 'info', action: { label: 'Open', run: () => navigate(`/chat/${fork.id}`) } });
-    return;
+    return true;
   }
   navigate(`/chat/${fork.id}`);
   const where = timeGroup(session.updatedAt).label;
   toast({ title: `Branched. The original is in ${where}.`, level: 'info', action: { label: 'Open', run: () => navigate(`/chat/${session.id}`) } });
+  return true;
 }
 
 export async function patchChat(id: string, patch: Parameters<ReturnType<typeof api>['updateSession']>[1]) {
