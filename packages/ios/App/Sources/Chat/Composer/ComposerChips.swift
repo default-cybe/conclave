@@ -70,6 +70,7 @@ struct PlanChip: View {
     var children: [Session] = []
     var defaultModel: String?
     @State private var open = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let shown = watch.families(session, children: children, defaultModel: defaultModel).compactMap { f in ChatLimits.tightest(f, watch.limits).map { (f, $0) } }
@@ -78,7 +79,8 @@ struct PlanChip: View {
                 // Next look: one line with the tightest plan and +N, so several agents never crowd the row
                 if NextLook.shared.on, let line = ChatLimits.usageLine(shown.map(\.0), watch.limits, now: watch.now) {
                     HStack(spacing: 6) {
-                        Text(line.text).foregroundStyle(line.used >= 80 ? tone(line.used) : Tone.fg3).monospacedDigit().lineLimit(1)
+                        // a phone says "62% left" beside Edits; the popover has the rest (r8 DESIGN 3)
+                        Text(Metrics(sizeClass).compact ? (line.used >= 100 ? "Limit reached" : "\(100 - line.used)% left") : line.text).foregroundStyle(line.used >= 80 ? tone(line.used) : Tone.fg3).monospacedDigit().lineLimit(1)
                         if line.more > 0 { Text("+\(line.more)").foregroundStyle(Tone.fg3) }
                     }
                     .font(.sans(12)).padding(.horizontal, 6).frame(minHeight: 32).contentShape(Rectangle())

@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/Button';
 import { Mark } from '@/components/brand/Mark';
 import { sceneUrl } from '@/features/next/art/scene';
 import { setNext } from './prefs';
+import { shownPack, useThemeStore } from './theme/store';
 
 // the screen reader line after a switch; no toast
 let said = '';
@@ -42,6 +43,16 @@ export function NextAnnouncer() {
 }
 
 const EASE = 'cubic-bezier(0.2, 0, 0, 1)'; // --nx-emph
+const EASES: Record<string, string> = { out: 'cubic-bezier(0.2, 0.7, 0.2, 1)', standard: 'cubic-bezier(0.4, 0, 0.2, 1)', emphasis: EASE, linear: 'linear' };
+
+/** The theme pack's nextgen.switch motion: duration and easing, or null for an instant swap. */
+export function switchMotion(): { duration: number; easing: string } | null {
+  const p = shownPack(useThemeStore.getState());
+  const u = p?.motion?.use?.['nextgen.switch'];
+  if (u === 'none') return null;
+  const easing = (u?.easing && (p?.motion?.easing?.[u.easing] ?? EASES[u.easing])) || EASE;
+  return { duration: u?.duration ?? 360, easing };
+}
 const ROWS_MAX = 24;
 
 /** Side panel chat rows by their link: both looks render the same /s/<id> hrefs. */
@@ -63,7 +74,8 @@ const frame = (c: CSSStyleDeclaration) => ({ marginTop: c.marginTop, marginRight
  * the page, rail and sheet colours over 500 ms.
  */
 export function morph(kind: 'next-on' | 'next-off' | 'palette', change: () => void): Promise<void> {
-  if (kind === 'palette' || reducedNow() || typeof Element.prototype.animate !== 'function') {
+  const m = switchMotion();
+  if (kind === 'palette' || !m || reducedNow() || typeof Element.prototype.animate !== 'function') {
     flushSync(change);
     return Promise.resolve();
   }
@@ -82,12 +94,12 @@ export function morph(kind: 'next-on' | 'next-off' | 'palette', change: () => vo
     if (old) {
       const dx = old.box.left - box.left;
       const dy = old.box.top - box.top;
-      runs.push(el.animate([{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 360, delay, easing: EASE, fill: 'backwards' }));
-    } else runs.push(el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay, easing: EASE, fill: 'backwards' }));
+      runs.push(el.animate([{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: m.duration, delay, easing: m.easing, fill: 'backwards' }));
+    } else runs.push(el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Math.round(m.duration * 0.55), delay, easing: m.easing, fill: 'backwards' }));
   }
   const s1 = sheet();
   if (s1 && sheetFrom) {
-    runs.push(s1.animate([sheetFrom, frame(getComputedStyle(s1))], { duration: 360, easing: EASE }));
+    runs.push(s1.animate([sheetFrom, frame(getComputedStyle(s1))], { duration: m.duration, easing: m.easing }));
   }
   return Promise.allSettled(runs.map((a) => a.finished)).then(() => {
     delete root.dataset.nxMorph;

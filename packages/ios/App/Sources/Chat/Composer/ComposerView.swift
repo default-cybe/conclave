@@ -74,7 +74,10 @@ struct ComposerView: View {
                 }
             }
             // web desktop: radius 5, rule-2 line, sunk; phone (PhoneBox, Android): radius 24 on surface-2, a line only in light
-            let radius = phone ? Radius.box : Radius.r2
+            let radius = NextLook.radius("composer", phone ? Radius.box : Radius.r2)
+            let k = Ctx(busy: busy, guest: guest, stops: stops, steers: steers, phone: phone)
+            // Next (r8 DESIGN 3): the box holds only its slots, the rest sits in one row under it, in the pack's order
+            let slots = NextLook.shared.on && !guest && session != nil ? ThemePack.composer(NextLook.shared.pack) : nil
             let line = dropping ? Tone.signal : phone ? (scheme == .light ? Tone.rule : Color.clear) : Tone.rule2
             VStack(alignment: .leading, spacing: 0) {
                 if !chat.files.isEmpty { FileChips(files: $chat.files).padding(.horizontal, 12).padding(.top, 12) }
@@ -94,58 +97,37 @@ struct ComposerView: View {
                 .padding(.horizontal, phone ? 16 : 14)
                 .padding(.top, 12)
                 .padding(.bottom, 4)
-                HStack(spacing: 4) {
-                    attachMenu(phone)
-                    // the web's ChatComposer row: + then the model pick ({talk}), send at the right
-                    // "Just talk": your words go to the others and start no AI turn (web ChatComposer)
-                    if chat.shared { justTalk(phone) }
-                    if guest {
-                        // your turns run on your own account and model: said, not picked here
-                        Text("Your turns: " + (hub.seats[chat.sessionId].flatMap { $0.model.isEmpty ? nil : ModelRefs.displayName($0.model) } ?? "your default model"))
-                            .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
-                    } else if let session {
-                        ModelMenu(hub: hub, session: session, openTick: chat.openModel)
-                        // how a turn runs: style, permissions, memory, Same model, Security (web OptionsChip)
-                        OptionsMenu(hub: hub, session: session)
-                    }
-                    Spacer()
-                    // how full the window is, with Compact (web ComposerParts ContextRing)
-                    ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)
-                    if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
-                    Button {
-                        if Self.probe { voiceTaps += 1; return }
-                        Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } }
-                    } label: {
-                        Image(systemName: voice.listening ? "mic.fill" : "mic")
-                            .font(.system(size: phone ? 17 : 15)).foregroundStyle(voice.listening ? Tone.signal : Tone.fg2)
-                            .frame(width: phone ? 40 : 32, height: phone ? 40 : 32).contentShape(Rectangle())
-                            .symbolEffect(.pulse, isActive: voice.listening && !reduce)
-                    }
-                    .buttonStyle(QuietPress())
-                    .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
-                    .accessibilityIdentifier("voice")
-                    .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
-                    // a side question while the turn runs (/btw), next to Stop (web AskAside)
-                    if busy && !guest && chat.files.isEmpty && !chat.draft.lowercased().hasPrefix("/btw") {
-                        Button("Ask aside") {
-                            let rest = chat.draft.drop { $0.isWhitespace }
-                            chat.draft = "/btw " + rest
-                            chat.focusBox += 1
+                Group {
+                    if let slots {
+                        HStack(spacing: 4) {
+                            ForEach(slots[ThemePack.cardLeft] ?? [], id: \.self) { slot($0, k) }
+                            Spacer(minLength: 0)
+                            ForEach(slots[ThemePack.cardRight] ?? [], id: \.self) { slot($0, k) }
                         }
-                        .buttonStyle(CVButton(look: .quiet, height: phone ? 36 : 26, size: phone ? 14 : 12))
-                        .accessibilityHint("Ask a side question. The running turn never sees it")
-                        .accessibilityIdentifier("ask-aside")
-                    }
-                    if steers {
-                        Button("Steer") { voice.stop(); Task { await chat.send(busy: true, steer: true) } }
-                            .buttonStyle(CVButton(look: .quiet, height: phone ? 36 : 30, size: phone ? 15 : 13))
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .accessibilityHint("Add this to the running turn now")
-                            .accessibilityIdentifier("steer")
-                    }
-                    SendStop(stops: stops, ready: chat.canSend, phone: phone, shortcut: !steers) {
-                        voice.stop()
-                        Task { if stops { await chat.stop() } else { await chat.send(busy: busy) } }
+                    } else {
+                        HStack(spacing: 4) {
+                            attachMenu(phone)
+                            // the web's ChatComposer row: + then the model pick ({talk}), send at the right
+                            // "Just talk": your words go to the others and start no AI turn (web ChatComposer)
+                            if chat.shared { justTalk(phone) }
+                            if guest {
+                                // your turns run on your own account and model: said, not picked here
+                                Text("Your turns: " + (hub.seats[chat.sessionId].flatMap { $0.model.isEmpty ? nil : ModelRefs.displayName($0.model) } ?? "your default model"))
+                                    .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
+                            } else if let session {
+                                ModelMenu(hub: hub, session: session, openTick: chat.openModel)
+                                // how a turn runs: style, permissions, memory, Same model, Security (web OptionsChip)
+                                OptionsMenu(hub: hub, session: session)
+                            }
+                            Spacer()
+                            // how full the window is, with Compact (web ComposerParts ContextRing)
+                            contextRing
+                            mic(phone)
+                            // a side question while the turn runs (/btw), next to Stop (web AskAside)
+                            askAside(k)
+                            steer(k)
+                            sendStop(k)
+                        }
                     }
                 }
                 .padding(.horizontal, phone ? 6 : 8)
@@ -159,7 +141,14 @@ struct ComposerView: View {
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(line, lineWidth: dropping ? 2 : 1))
             .animation(Motion.of(Motion.ease(Motion.dur1), reduce: reduce), value: dropping)
             // web Composer's row chips: permissions, the mode's setup, folder and device; the plans' limits at the right
-            if let session, !guest {
+            if let slots {
+                HStack(spacing: 4) {
+                    ForEach(slots[ThemePack.bottomLeft] ?? [], id: \.self) { slot($0, k) }
+                    Spacer(minLength: 0)
+                    ForEach(slots[ThemePack.bottomRight] ?? [], id: \.self) { slot($0, k) }
+                }
+                .padding(.horizontal, 2)
+            } else if let session, !guest {
                 HStack(spacing: 4) {
                     if !session.isChat && SessionModes.showsPermissions(session) { PermissionChip(hub: hub, session: session) }
                     ModeSetupChip(hub: hub, session: session)
@@ -274,6 +263,91 @@ struct ComposerView: View {
             case let s?: chat.sheet = s
             case nil: break
             }
+        }
+    }
+
+    /// What a composer control needs to know about the turn now.
+    private struct Ctx {
+        let busy: Bool
+        let guest: Bool
+        let stops: Bool
+        let steers: Bool
+        let phone: Bool
+    }
+
+    /// One composer id (ThemePack.known) as its control, for the Next look's slot rows; each shows only
+    /// when it has something to do, as in Classic. Ids the app has no control for never reach here.
+    @ViewBuilder private func slot(_ id: String, _ k: Ctx) -> some View {
+        if let session {
+            switch id {
+            case "plus": attachMenu(k.phone)
+            case "model": ModelMenu(hub: hub, session: session, openTick: chat.openModel)
+            case "steer": steer(k)
+            case "mic": mic(k.phone)
+            case "send": sendStop(k)
+            // the permission mode, with the mode's setup and Code's folder beside it (Classic's row chips)
+            case "edits":
+                if !session.isChat && SessionModes.showsPermissions(session) { PermissionChip(hub: hub, session: session) }
+                ModeSetupChip(hub: hub, session: session)
+                if !session.isChat { FolderChip(hub: hub, chat: chat, session: session) }
+            case "usage": PlanChip(watch: plans, session: session, children: children, defaultModel: defaultModel)
+            case "context": contextRing
+            case "aside": askAside(k)
+            case "talk": if chat.shared { justTalk(k.phone) }
+            case "options": OptionsMenu(hub: hub, session: session)
+            default: EmptyView()
+            }
+        }
+    }
+
+    private var contextRing: some View {
+        ContextRing(hub: hub, sessionId: chat.sessionId, open: $contextOpen, taps: $contextTaps)
+    }
+
+    @ViewBuilder private func mic(_ phone: Bool) -> some View {
+        if let e = voice.error { Text(e).font(.sans(11.5)).foregroundStyle(Tone.fault).lineLimit(2) }
+        Button {
+            if Self.probe { voiceTaps += 1; return }
+            Task { await voice.toggle(prefix: chat.draft) { chat.draft = $0 } }
+        } label: {
+            Image(systemName: voice.listening ? "mic.fill" : "mic")
+                .font(.system(size: phone ? 17 : 15)).foregroundStyle(voice.listening ? Tone.signal : Tone.fg2)
+                .frame(width: phone ? 40 : 32, height: phone ? 40 : 32).contentShape(Rectangle())
+                .symbolEffect(.pulse, isActive: voice.listening && !reduce)
+        }
+        .buttonStyle(QuietPress())
+        .accessibilityLabel(voice.listening ? "Stop dictation" : "Dictate")
+        .accessibilityIdentifier("voice")
+        .accessibilityValue(Self.probe ? "\(voiceTaps) taps" : "")
+    }
+
+    @ViewBuilder private func askAside(_ k: Ctx) -> some View {
+        if k.busy && !k.guest && chat.files.isEmpty && !chat.draft.lowercased().hasPrefix("/btw") {
+            Button("Ask aside") {
+                let rest = chat.draft.drop { $0.isWhitespace }
+                chat.draft = "/btw " + rest
+                chat.focusBox += 1
+            }
+            .buttonStyle(CVButton(look: .quiet, height: k.phone ? 36 : 26, size: k.phone ? 14 : 12))
+            .accessibilityHint("Ask a side question. The running turn never sees it")
+            .accessibilityIdentifier("ask-aside")
+        }
+    }
+
+    @ViewBuilder private func steer(_ k: Ctx) -> some View {
+        if k.steers {
+            Button("Steer") { voice.stop(); Task { await chat.send(busy: true, steer: true) } }
+                .buttonStyle(CVButton(look: .quiet, height: k.phone ? 36 : 30, size: k.phone ? 15 : 13))
+                .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityHint("Add this to the running turn now")
+                .accessibilityIdentifier("steer")
+        }
+    }
+
+    private func sendStop(_ k: Ctx) -> some View {
+        SendStop(stops: k.stops, ready: chat.canSend, phone: k.phone, shortcut: !k.steers) {
+            voice.stop()
+            Task { if k.stops { await chat.stop() } else { await chat.send(busy: k.busy) } }
         }
     }
 

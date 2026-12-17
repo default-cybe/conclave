@@ -141,6 +141,16 @@ describe('SwapGate', () => {
     expect(await (await later).text()).toBe('ok');
   });
 
+  test('a hold over a hold (an update, then a rollback) never strands a queued call', async () => {
+    const gate = new SwapGate(Date.now, () => undefined);
+    gate.hold(60_000);
+    const later = gate.fetch('http://x/v1/messages', {}, async () => new Response('ok'));
+    gate.hold(60_000);
+    await Bun.sleep(20);
+    gate.release();
+    expect(await Promise.race([later.then((r) => r.text()), Bun.sleep(500).then(() => 'stuck')])).toBe('ok');
+  });
+
   test('the watch fails at twice the 24 h rate', async () => {
     let bad = 0;
     const gate = new SwapGate(Date.now, () => bad++);

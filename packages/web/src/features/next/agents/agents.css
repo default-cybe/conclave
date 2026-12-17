@@ -99,7 +99,7 @@
 /* live tail */
 .nx-tail { list-style: none; margin: 0; padding: 0; }
 .nx-tail li { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 12px; min-height: 24px; align-items: baseline; font-size: 13px; }
-.nx-tail li .t { font-variant-numeric: tabular-nums; color: var(--fg-3); font-size: 12px; font-family: var(--mono); }
+.nx-tail li .t { font-variant-numeric: tabular-nums; color: var(--fg-3); font-size: 12px; }
 .nx-tail li[data-fresh] { animation: nx-arrive 180ms var(--nx-out) both; }
 .nx-live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--signal); margin-right: 6px; vertical-align: 1px; }
 @media (prefers-reduced-motion: no-preference) {

@@ -1,0 +1,56 @@
+/* Next look type system (r8 DESIGN 2). Source Sans 3 for UI and reading, JetBrains Mono for code only.
+   Every rule hangs off html[data-look=next], so Classic keeps Mona Sans exactly.
+   The --nx-* defaults below are what the built-in packs set; a theme pack overrides them on :root. */
+
+html[data-look='next'] {
+  --nx-font-ui: 'Source Sans 3 Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --nx-font-reading: var(--nx-font-ui);
+  --nx-font-code: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --sans: var(--nx-font-ui);
+  --mono: var(--nx-font-code);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis-weight: none;
+}
+
+html[data-look='next'] body {
+  font-family: var(--sans);
+  font-stretch: normal;
+}
+
+/* Tracking 0 and no width axis: the Classic roles use Mona Sans's width and negative tracking. */
+html[data-look='next'] :is(.t-wordmark, .t-status, .t-verdict, .t-step, .t-page, .t-title, .t-stat, .t-section, .t-row) {
+  font-stretch: normal;
+  letter-spacing: 0;
+}
+html[data-look='next'] .t-page {
+  font-size: 17px;
+  line-height: 24px;
+}
+html[data-look='next'] .t-title {
+  font-size: 15px;
+  line-height: 22px;
+}
+/* Source Sans has no 500 master that reads apart from 400; rows use 400, strong text 600. */
+html[data-look='next'] .t-row {
+  font-weight: 400;
+}
+
+/* Numbers in UI: tabular lining figures in the UI face, never monospace. */
+html[data-look='next'] :is(.nx-num, .num, .tnum, .t-stat) {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: normal;
+}
+
+html[data-look='next'] :is(h1, h2, h3, .nx-balance) {
+  text-wrap: balance;
+}
+html[data-look='next'] :is(li, .nx-pretty) {
+  text-wrap: pretty;
+}
+
+/* Paper and any pack that sets a reading face: artifacts, plans, memory pages. */
+html[data-look='next'] .nx-reading {
+  font-family: var(--nx-font-reading);
+}

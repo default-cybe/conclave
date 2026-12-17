@@ -20,6 +20,12 @@ final class NextLook: @unchecked Sendable {
     private(set) var mode = "chat"
     /// The switch's sweep while it runs (NextSeam).
     private(set) var seam: Seam?
+    /// The theme pack from the hub (r8 DESIGN 4.11): radii, density, fonts and composer slots; nil until
+    /// it loads, or on a hub without packs (the palette table and Classic's radii paint then).
+    private(set) var pack: NativePack?
+    /// A custom pack's tones; nil for a built-in pack, whose colours are the palette table's.
+    private(set) var packTones: NextTones?
+    @ObservationIgnored private var tried: String?
 
     struct Seam: Equatable {
         let id: Int
@@ -32,12 +38,41 @@ final class NextLook: @unchecked Sendable {
     /// The palette's token, or nil for Classic.
     static func tone(_ key: KeyPath<NextTones, Color>) -> Color? {
         let s = shared
-        guard s.on, let t = NextTones.all[s.prefs.theme] else { return nil }
-        if key == \NextTones.signal, s.prefs.adaptive, let a = t.accents[s.mode] { return a }
+        guard s.on, let t = s.packTones ?? NextTones.all[s.prefs.theme] else { return nil }
+        if key == \NextTones.signal, s.prefs.adaptive || s.pack?.behavior?.adaptiveAccent == true, let a = t.accents[s.mode] { return a }
         return t[keyPath: key]
     }
 
     static var scrim: Color? { tone(\.scrim) }
+
+    /// A pack radius under Next ("composer", "send", "row"...), else `classic`.
+    static func radius(_ name: String, _ classic: CGFloat) -> CGFloat {
+        let s = shared
+        guard s.on, let r = s.pack?.radius(name) else { return classic }
+        return CGFloat(r)
+    }
+
+    /// The pack's UI face for Font.sans: nil is Source Sans 3; "Mona Sans" is Classic's face, "system-ui" the system's.
+    /// shortcut: a pack's own font files are not loaded on iOS yet (Android loads ttf/otf); they draw in Source Sans 3.
+    var uiFamily: String? { pack?.fonts?.roles?["ui"]?.family }
+
+    /// The pack named by next.pack (else the palette), fetched once per id or when the hub says it changed.
+    /// Any failure keeps what paints now: the look is not work, so no error line.
+    @MainActor func loadPack(client: ConclaveClient, force: Bool = false) async {
+        guard on else { return }
+        let id = ThemePack.id(of: prefs)
+        // once per id: a hub without packs answers 404, asked again only when it says packs changed
+        if !force, tried == id { return }
+        tried = id
+        // a built-in's colours are the table's at once, even if the hub never answers
+        if pack?.id != id, ThemePack.isBuiltin(id), packTones != nil { packTones = nil }
+        // a late answer after a hub switch or a new pick is dropped
+        guard let p = try? await client.nextTheme(id), on, tried == id, ThemePack.id(of: prefs) == id else { return }
+        withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.18)) {
+            pack = p
+            packTones = ThemePack.isBuiltin(p.id) ? nil : NextTones.from(p)
+        }
+    }
 
     // MARK: changes, on the main actor
 
@@ -51,12 +86,18 @@ final class NextLook: @unchecked Sendable {
         // assign only on a change: a write re-draws every view that read a token
         if ok != allowed { allowed = ok }
         if ok, let p = me?.preferences.next, p != prefs { prefs = p }
+        if !ok {
+            if pack != nil { pack = nil; packTones = nil }
+            tried = nil
+        }
     }
 
     /// A new hub or account: Classic until its /api/me says otherwise.
     @MainActor func reset(for hub: AnyObject) {
         source = ObjectIdentifier(hub)
         if allowed { allowed = false }
+        if pack != nil { pack = nil; packTones = nil }
+        tried = nil
     }
 
     @MainActor func follow(mode m: String) {
@@ -67,22 +108,25 @@ final class NextLook: @unchecked Sendable {
     @MainActor func switchLook(_ next: Bool, theme: String? = nil, client: ConclaveClient) async throws {
         var p = prefs
         p.look = next ? "next" : "classic"
-        if let theme { p.theme = theme }
+        if let theme { p.theme = theme; if p.pack != nil { p.pack = theme } }
         try await client.updateMe(p.patch)
         apply(p)
+        await loadPack(client: client)
     }
 
     /// A palette or Adaptive change: a short crossfade at once, then saved; a refusal puts it back.
     @MainActor func setPalette(theme: String? = nil, adaptive: Bool? = nil, client: ConclaveClient) async throws {
         let before = prefs
         var p = prefs
-        if let theme { p.theme = theme }
+        // a hub with packs sends next.pack: picking a palette picks its built-in pack too (r8 DESIGN 4.1)
+        if let theme { p.theme = theme; if p.pack != nil { p.pack = theme } }
         if let adaptive { p.adaptive = adaptive }
         apply(p)
         do { try await client.updateMe(p.patch) } catch {
             apply(before)
             throw error
         }
+        await loadPack(client: client)
     }
 
     private var seams = 0

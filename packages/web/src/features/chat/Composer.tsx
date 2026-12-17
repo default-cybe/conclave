@@ -66,7 +66,9 @@ import { findSlash, INIT_PROMPT, menuList, PHONE_TOP_COMMANDS, pickAction, SECTI
 import { useNext } from '@/lib/next';
 import { ModelChip } from '@/features/next/chat/ModelChip';
 import { NextUsageLine } from '@/features/next/chat/Limits';
-import { NextCard, NextPermission, NextUnder, NX_FIELD } from '@/features/next/chat/CardChips';
+import { Fill, NextCard, NextPermission, NextUnder, NX_FIELD, usePlusItems } from '@/features/next/chat/CardChips';
+import { COMPOSER_EVENT } from '@/features/next/chat/composer.actions';
+import type { SlotCtx } from '@/lib/next/theme';
 import { AskStrip } from '@/features/next/chat/AskStrip';
 import { attachFromDevice, DeviceRow } from '@/features/next/chat/DeviceFiles';
 import { SessionSheets } from './sheets/SessionSheets';
@@ -136,6 +138,17 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const follow = useAgentFollow(session.agent, session.model, folders);
   // the Next look (owner only, r5 DESIGN.md §6): same behaviour, its own skin and menus
   const next = useNext();
+  // r8 4.6: the card and the row under it follow the theme pack's composer slots
+  const ctx: SlotCtx = { surface: folders ? 'code' : 'chat', phone: mobile, sessionId: session.id, running };
+  const packPlus = usePlusItems(ctx);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; sessionId?: string }>).detail;
+      if (d.id === 'design.direction' && d.sessionId === session.id) setPanel('design');
+    };
+    window.addEventListener(COMPOSER_EVENT, on);
+    return () => window.removeEventListener(COMPOSER_EVENT, on);
+  }, [session.id]);
   const [slashTab, setSlashTab] = useState<SlashSection | 'all'>('all');
   // @ lists files of this device; the Next look can switch to any online one (#573)
   const [atDevice, setAtDevice] = useState(session.device);
@@ -712,13 +725,9 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             field={phoneArea}
             row={
               <>
-                <AddButton onFiles={(list) => void addFiles(list)} />
-                {nextModel}
-                {phoneOptions}
+                <Fill slot="composer.card.left" ctx={ctx} w={{ plus: <AddButton onFiles={(list) => void addFiles(list)} items={packPlus} />, model: nextModel }} />
                 <span className="flex-1" />
-                {phoneSteer}
-                {phoneMic}
-                {phoneSend}
+                <Fill slot="composer.card.right" ctx={ctx} w={{ steer: phoneSteer, mic: phoneMic, send: phoneSend }} />
               </>
             }
           />
@@ -739,16 +748,10 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         {/* the Security lane and the permission mode both stay in view (design review #6) */}
         {!mineRow &&
           (next ? (
+            // r8 §3: one options entry on a phone, the sliders button last; its sheet holds the Options chip too
             <NextUnder
-              left={nextUsage}
-              right={
-                <>
-                  <LaneChip session={session} />
-                  {nextPermission}
-                  {options}
-                  <ContextRing session={session} />
-                </>
-              }
+              left={<Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: nextPermission, usage: nextUsage, context: <ContextRing session={session} /> }} />}
+              right={<Fill slot="composer.bottom.right" ctx={ctx} w={{ lane: <LaneChip session={session} />, options: phoneOptions }} />}
             />
           ) : (
             <QuietRow
@@ -772,6 +775,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
           <div className="space-y-4 px-4 pb-4">
             {/* the everyday styles; Jury, Debate and Loop sit under More styles in the Style picker below */}
             {empty && <Segmented size="touch" full label="Style" value={session.mode} onChange={setMode} options={MODES.filter((m) => !m.more || m.value === session.mode).map((m) => ({ value: m.value, label: m.label }))} />}
+            {/* the Next look has no Options chip under a phone card: style, memory and the rest open from here */}
+            {next && !mineRow && <div className="flex">{options}</div>}
             <ComposerPickers session={session} patch={patch} switchModel={switchModel} setMode={setMode} look="field" />
           </div>
         </Sheet>
@@ -848,43 +853,53 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             }
             row={
               <>
-                <PlusMenu items={plus} onFiles={(list) => void addFiles(list)} />
-                {nextModel}
-                {nextPermission}
-                {!mineRow && options}
-                {sharedChat && (
-                  <button type="button" aria-pressed={justTalk} title="Send without starting your AI turn" onClick={() => setJustTalk((v) => !v)} className={cn('h-10 rounded-[12px] px-2.5 text-[13px] font-medium hov:bg-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
-                    Just talk
-                  </button>
-                )}
+                <Fill slot="composer.card.left" ctx={ctx} w={{ plus: <PlusMenu items={packPlus} onFiles={(list) => void addFiles(list)} />, model: nextModel }} />
                 <span className="flex-1" />
-                {(running || waitingOnYou) && !mineRow && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />}
-                {running && hasText && (
-                  <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
-                    Steer
-                  </Button>
-                )}
-                {canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-10 [&_svg]:size-[18px]" />}
-                {!mineRow && <ContextRing session={session} />}
-                <Tooltip content={stopping ? <span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span> : running ? 'Send after this turn' : waitingOnYou || waitingReset ? 'Queue' : 'Send'}>
-                  {sendStop}
-                </Tooltip>
+                <Fill
+                  slot="composer.card.right"
+                  ctx={ctx}
+                  w={{
+                    steer: running && hasText && (
+                      <Button variant="quiet" busy={sending === 'steer'} onClick={() => send(text, 'steer')} title={`Add this to the running turn now (${MOD}↵)`}>
+                        Steer
+                      </Button>
+                    ),
+                    mic: canDictate() && <DictateButton onText={(t) => setText((x) => (x.trim() ? `${x.trimEnd()} ${t}` : t))} className="size-10 [&_svg]:size-[18px]" />,
+                    send: (
+                      <Tooltip content={stopping ? <span className="inline-flex items-center gap-1.5">Stop <Kbd>esc</Kbd></span> : running ? 'Send after this turn' : waitingOnYou || waitingReset ? 'Queue' : 'Send'}>
+                        {sendStop}
+                      </Tooltip>
+                    ),
+                  }}
+                />
               </>
             }
           />
           {sharedRow}
+          {/* r8 §3: Edits, usage and the ring at the left; aside, talk, the lane, mode pickers, the folder and Options (last) at the right */}
           <NextUnder
-            left={nextUsage}
+            left={!mineRow && <Fill slot="composer.bottom.left" ctx={ctx} w={{ edits: nextPermission, usage: nextUsage, context: <ContextRing session={session} /> }} />}
             right={
               !mineRow && (
-                <>
-                  <LaneChip session={session} />
-                  {session.mode === 'jury' && <JurorsPicker look="text" value={cfg.jury} onChange={(jury) => void patch({ modeConfig: { ...cfg, jury } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />}
-                  {session.mode === 'debate' && <DebatersPicker look="text" value={cfg.debate} onChange={(debate) => void patch({ modeConfig: { ...cfg, debate } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />}
-                  {agentDef?.recipes?.includes('scope-guard') && <GrantChip sessionId={session.id} />}
-                  {session.mode === 'loop' && <LoopPicker look="text" value={cfg.loop} onChange={(loop) => void patch({ modeConfig: { ...cfg, loop } })} className="h-7 text-[12.5px]" />}
-                  {folders && !narrow && <FolderChip device={session.device} cwd={session.cwd} onCwd={sessionRepo(session) ? undefined : (cwd) => void patch({ cwd })} onDevice={(id) => void moveSessionTo(session, id)} />}
-                </>
+                <Fill
+                  slot="composer.bottom.right"
+                  ctx={ctx}
+                  w={{
+                    aside: (running || waitingOnYou) && !/^\/btw\b/i.test(text) && <AskAside onClick={() => (setText((t) => `/btw ${t.trimStart()}`), box.current?.focus())} />,
+                    talk: sharedChat && (
+                      <button type="button" aria-pressed={justTalk} title="Send without starting your AI turn" onClick={() => setJustTalk((v) => !v)} className={cn('h-7 rounded-[8px] px-2 text-[13px] hov:bg-hover', justTalk ? 'text-fg' : 'text-fg-3 hov:text-fg')}>
+                        Just talk
+                      </button>
+                    ),
+                    lane: <LaneChip session={session} />,
+                    jurors: session.mode === 'jury' && <JurorsPicker look="text" value={cfg.jury} onChange={(jury) => void patch({ modeConfig: { ...cfg, jury } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />,
+                    debaters: session.mode === 'debate' && <DebatersPicker look="text" value={cfg.debate} onChange={(debate) => void patch({ modeConfig: { ...cfg, debate } })} judgeFallback={session.model} className="h-7 text-[12.5px]" />,
+                    grant: agentDef?.recipes?.includes('scope-guard') && <GrantChip sessionId={session.id} />,
+                    loop: session.mode === 'loop' && <LoopPicker look="text" value={cfg.loop} onChange={(loop) => void patch({ modeConfig: { ...cfg, loop } })} className="h-7 text-[12.5px]" />,
+                    folder: folders && !narrow && <FolderChip device={session.device} cwd={session.cwd} onCwd={sessionRepo(session) ? undefined : (cwd) => void patch({ cwd })} onDevice={(id) => void moveSessionTo(session, id)} />,
+                    options,
+                  }}
+                />
               )
             }
           />

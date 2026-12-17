@@ -11,6 +11,7 @@ import { closeSync, linkSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LocalMachine } from '../../src/machine/local';
+import { FakeMachine } from '../machine/fake-machine';
 import { markHubHome } from '../../src/machine/private';
 import { checkShareable, mediaTypeOf, outputsDir, usesOutputs, SHARE_MAX_BYTES, type ShareRoot } from '../../src/files/share';
 
@@ -129,6 +130,49 @@ describe('refused', () => {
     writeFileSync(join(cwd, 'x.txt'), 'x');
     expect(await check(join(cwd, 'x.txt'), [{ device: 'dev_laptop', dir: cwd, machine: m }])).toMatchObject({ ok: true, file: { device: 'dev_laptop' } });
     expect(await check(join(cwd, 'x.txt'), [{ device: 'local', dir: childCwd, machine: m }])).toMatchObject({ ok: false, code: 'refused' });
+  });
+});
+
+describe('a Windows device (a job delegated from a chat on the hub)', () => {
+  const pc = new FakeMachine('dev_pc', 'BINARY-101');
+  const job = 'D:\\art\\kites_work';
+  const png = `${job}\\kites_review.png`;
+  pc.files.set(png, new TextEncoder().encode('png!'));
+  pc.files.set('D:\\art\\other.png', new TextEncoder().encode('x'));
+  const win: ShareRoot[] = [...roots, { device: 'dev_pc', dir: job, machine: pc }];
+
+  test("a file in the job's Windows folder is read from that device", async () => {
+    const r = await check(png, win);
+    expect(r).toMatchObject({ ok: true, file: { path: png, device: 'dev_pc', name: 'kites_review.png', mediaType: 'image/png', size: 4 } });
+    expect(r.ok && r.machine).toBe(pc);
+  });
+
+  test('drive letter and folder case, and / for \\, do not matter', async () => {
+    // the fake disk is case-exact; a real Windows disk is not
+    pc.files.set('d:\\ART\\Kites_Work\\kites_review.png', new TextEncoder().encode('png!'));
+    expect(await check('d:/ART/Kites_Work/kites_review.png', [...roots, { device: 'dev_pc', dir: 'D:\\art\\kites_work\\', machine: pc }])).toMatchObject({ ok: true, file: { device: 'dev_pc' } });
+  });
+
+  test('.. out of the job folder, or a prefix that is not a folder, is refused and names the folders that count', async () => {
+    for (const p of [`${job}\\..\\other.png`, 'D:\\art\\kites_work2\\a.png', 'C:\\Users\\nihir\\.ssh\\id_ed25519']) {
+      const r = await check(p, win);
+      expect(r).toMatchObject({ ok: false, code: 'refused' });
+      expect(!r.ok && r.message).toContain('D:\\art\\kites_work on BINARY-101');
+    }
+  });
+
+  test('a Windows path with no Windows root is refused with a clear message, and never touches the hub', async () => {
+    const r = await check(png);
+    expect(r).toMatchObject({ ok: false, code: 'refused' });
+    expect(!r.ok && r.message).toContain('no folder on a Windows device');
+    // a POSIX root on a device never covers a Windows path
+    expect(await check(png, [{ device: 'dev_pc', dir: '/', machine: pc }])).toMatchObject({ ok: false, code: 'refused' });
+  });
+
+  test('a POSIX path is still checked as before next to a Windows root', async () => {
+    writeFileSync(join(cwd, 'posix.txt'), 'x');
+    expect(await check(join(cwd, 'posix.txt'), win)).toMatchObject({ ok: true, file: { device: 'local' } });
+    expect(await check(join(home, 'secrets.json'), win)).toMatchObject({ ok: false, code: 'refused' });
   });
 });
 

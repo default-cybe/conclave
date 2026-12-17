@@ -1,10 +1,12 @@
 /**
- * What waits on you, on Home (r7 DESIGN.md §1.6): up to three approvals and
- * questions, newest first, answered in place with the Inbox's own decision
- * hook (useApprovalDecision), so the rail count, the boat's flag and this
- * card clear together. A question opens its conversation at the card.
+ * What waits on you, on Home (r8 DESIGN.md §1.1 H8): flat rows, two on a
+ * computer and one on a phone, newest first, with the total beside the label
+ * and View all. Answered in place with the Inbox's own decision hook
+ * (useApprovalDecision), so the rail count and this row clear together. The
+ * target wraps, never ellipsed. A question opens its conversation.
  */
 import { Link } from 'wouter';
+import { CircleAlert } from 'lucide-react';
 import type { ApprovalRequest, QuestionRequest } from '@conclave/core/types';
 import { useHub } from '@/store/store';
 import { hrefOf } from '@/lib/recents';
@@ -32,7 +34,7 @@ function ApprovalItem({ a }: { a: ApprovalRequest }) {
   return (
     <li className="nxa-card" data-done={done ? '' : undefined}>
       <div className="nxa-text">
-        <p className="nxa-title" title={line}>
+        <p className="nxa-title">
           {who && <span className="nxa-who">{who} </span>}
           {line.replace(/^Wants/, who ? 'wants' : 'Wants')}
         </p>
@@ -80,7 +82,7 @@ function QuestionItem({ q }: { q: QuestionRequest }) {
   );
 }
 
-export function HomeApprovals() {
+export function HomeApprovals({ phone }: { phone?: boolean }) {
   const approvals = useHub((s) => s.approvals);
   const questions = useHub((s) => s.questions);
   const all: Array<Item & { at: number }> = [
@@ -88,18 +90,19 @@ export function HomeApprovals() {
     ...Object.values(questions).map((q) => ({ kind: 'question' as const, q, at: q.createdAt })),
   ].sort((x, y) => y.at - x.at);
   if (!all.length) return null;
-  const more = all.length - 3;
+  const shown = phone ? 1 : 2;
   return (
     <section className="nxh-block" aria-labelledby="nxh-ap">
       <div className="nxh-head">
-        <h2 id="nxh-ap">Needs you</h2>
-        {more > 0 && (
-          <Link href="/approvals" className="nxh-more">
-            {more} more
-          </Link>
-        )}
+        <h2 id="nxh-ap">
+          <CircleAlert className="nxh-need-glyph" strokeWidth={1.75} aria-hidden />
+          Needs you <span className="nx-num nxh-count">{all.length > shown ? `${shown} of ${all.length}` : all.length}</span>
+        </h2>
+        <Link href="/approvals" className="nxh-more">
+          View all
+        </Link>
       </div>
-      <ul className="nxa-list">{all.slice(0, 3).map((x) => (x.kind === 'approval' ? <ApprovalItem key={x.a.id} a={x.a} /> : <QuestionItem key={x.q.id} q={x.q} />))}</ul>
+      <ul className="nxa-list">{all.slice(0, shown).map((x) => (x.kind === 'approval' ? <ApprovalItem key={x.a.id} a={x.a} /> : <QuestionItem key={x.q.id} q={x.q} />))}</ul>
     </section>
   );
 }
