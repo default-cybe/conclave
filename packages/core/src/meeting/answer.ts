@@ -333,6 +333,8 @@ export class Answerer {
 
 /** One cheap request with the same system blocks, so the first live answer reads the cache (4.2). */
 export async function warmUp(engine: Engine, model: string, m: Meeting, pack: string): Promise<void> {
+  // with caching off there is nothing to warm: the call would only cost
+  if (!engine.config.get().context.promptCaching) return;
   try {
     // the same first two blocks as an answer, so the answers read the cache
     // ends with the hub: a warm-up still retrying after shutdown would log into whatever runs next

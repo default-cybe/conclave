@@ -89,6 +89,15 @@ export class HeavyGate {
     return this.releaser();
   }
 
+  /** A slot now if one is free and nobody is in line, else undefined. */
+  tryAcquire(limit: number): (() => void) | undefined {
+    if (limit <= 0) return () => undefined;
+    this.limit = limit;
+    if (this.running >= limit || this.waiters.length) return undefined;
+    this.running++;
+    return this.releaser();
+  }
+
   private releaser(): () => void {
     let done = false;
     return () => {
@@ -103,5 +112,26 @@ export class HeavyGate {
 /** The hub process's one gate. */
 export const heavyGate = new HeavyGate();
 
-/** Local agent commands at once on the hub (server.agentCommands, limits/host.ts, #419); the heavy gate nests inside it. */
+/** Local agent commands at once on the hub (server.agentCommands, limits/host.ts, #419); an agent's heavy command takes both slots at once (acquireBoth). */
 export const agentCommandGate = new HeavyGate();
+
+/**
+ * Both slots or none: wait on one gate, and when the other is full give the
+ * slot back and wait on that one instead, so a waiter never holds a slot idle.
+ * onWait runs each time the call has to wait, with the gate and how many are ahead.
+ */
+export async function acquireBoth(a: HeavyGate, aLimit: number, b: HeavyGate, bLimit: number, signal?: AbortSignal, onWait?: (gate: HeavyGate, ahead: number) => void): Promise<() => void> {
+  let [x, xLimit, y, yLimit] = [a, aLimit, b, bLimit];
+  for (;;) {
+    const gate = x;
+    const rx = await gate.acquire(xLimit, signal, (ahead) => onWait?.(gate, ahead));
+    const ry = y.tryAcquire(yLimit);
+    if (ry)
+      return () => {
+        ry();
+        rx();
+      };
+    rx();
+    [x, xLimit, y, yLimit] = [y, yLimit, x, xLimit];
+  }
+}

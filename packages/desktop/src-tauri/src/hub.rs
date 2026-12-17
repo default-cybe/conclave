@@ -359,6 +359,18 @@ pub fn devices(base: &Url, token: &str) -> Result<Vec<DeviceReply>, String> {
         .map_err(|e| format!("Unexpected reply from the hub: {e}"))
 }
 
+/// GET /api/update: the hub's `idle` (nothing its restart would cut runs). None from a hub too old to say.
+pub fn hub_idle(base: &Url, token: &str) -> Result<Option<bool>, String> {
+    let reply: serde_json::Value = agent()
+        .get(&endpoint(base, "api/update")?)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| describe(base, e))?
+        .into_json()
+        .map_err(|e| format!("Unexpected reply from the hub: {e}"))?;
+    Ok(reply.get("idle").and_then(serde_json::Value::as_bool))
+}
+
 /// GET /api/sessions?status=<status>&limit=1: some session has that status.
 pub fn has_session(base: &Url, token: &str, status: &str) -> Result<bool, String> {
     let list: Vec<serde_json::Value> = agent()

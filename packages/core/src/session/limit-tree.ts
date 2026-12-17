@@ -27,6 +27,7 @@ import { isUnattended } from './runner';
 import { underParent } from './delegated';
 import { accountsOf } from '../accounts/attached';
 import { outputCap } from './stream';
+import { isPlanCall } from '../usage/value';
 
 export type { LimitSpec };
 export type LimitKind = 'tokens' | 'costUsd' | 'turns' | 'minutes';
@@ -248,9 +249,10 @@ export function fallbackPolicyFor(engine: Engine, session: PolicySession): Fallb
   return out;
 }
 
-/** Whether a provider bills per token from the hub's own keys: a provider with signed in plans, or marked a subscription, does not. */
-function paidProvider(engine: Engine, provider: string): boolean {
-  if (engine.config.get().providers[provider]?.subscription) return false;
+/** Whether a call bills per token from the hub's own keys: a provider with signed in plans, or marked a subscription, does not, unless a price override names the model (the bill, as costOf). */
+function paidProvider(engine: Engine, provider: string, model: string): boolean {
+  const config = engine.config.get();
+  if (config.providers[provider]?.subscription) return !isPlanCall(config, { provider, model });
   try {
     return !accountsOf(engine)?.hasAccounts(provider);
   } catch {
@@ -308,7 +310,7 @@ export function checkFallback(
     // No policy: nothing to enforce, and the switch itself reports a bad ref.
     return policy ? { ok: false, why: `${dest} cannot be resolved`, costUnknown: true } : { ok: true, costUnknown: true };
   }
-  const paid = paidProvider(engine, resolved.provider);
+  const paid = paidProvider(engine, resolved.provider, resolved.model);
   if (resolved.acp) return { ok: true, harness: true, paid, costUnknown: true };
   const priced = [resolved.info.inputPrice, resolved.info.outputPrice].every((p) => Number.isFinite(p) && p >= 0)
     && (resolved.info.inputPrice > 0 || resolved.info.outputPrice > 0);
@@ -360,7 +362,7 @@ function budgetUsed(engine: Engine, rootId: string): number {
  */
 export function reserveFallback(engine: Engine, session: PolicySession | undefined, resolved: ResolvedModel, inputTokens: number, maxOutput: number): ((costUsd?: number) => void) | undefined {
   const policy = session ? fallbackPolicyFor(engine, session) : undefined;
-  if (policy?.costUsd === undefined || !paidProvider(engine, resolved.provider)) return undefined;
+  if (policy?.costUsd === undefined || !paidProvider(engine, resolved.provider, resolved.model)) return undefined;
   // No provider tokenizer is available: twice the 4-characters-a-token estimate plus framing, never above the context window.
   const input = Math.min(resolved.info.contextWindow, Math.ceil(inputTokens * 2) + 1024);
   const prices = [resolved.info.inputPrice, resolved.info.cacheWritePrice, resolved.info.cacheWrite1hPrice ?? 0, resolved.info.cacheReadPrice];

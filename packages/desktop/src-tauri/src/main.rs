@@ -1753,13 +1753,18 @@ impl update::Host for UpdateHost {
         state(&self.0).settings.lock().unwrap().auto_update != Some(false)
     }
 
-    /// Idle: no window of the app is on screen, and the hub on this
-    /// computer, when the app runs one, has no session running or waiting for
-    /// an approval. A hub elsewhere is not stopped by an update.
+    /// Idle: no window of the app is on screen (the meeting overlay too), no
+    /// meeting is being captured (also paused) or still sending its last
+    /// segments, and the hub on this computer, when the app runs one, says it
+    /// is idle (an older hub: no session running or waiting for an approval).
+    /// A hub elsewhere is not stopped by an update.
     fn idle(&self) -> bool {
+        if meeting::is_live() {
+            return false;
+        }
         let app = &self.0;
         let in_use = |label: &str| app.get_webview_window(label).is_some_and(|w| on_screen(w.is_visible().unwrap_or(true), w.is_minimized().unwrap_or(false)));
-        if in_use(MAIN) || in_use(QUICK) {
+        if in_use(MAIN) || in_use(QUICK) || in_use(meeting::MEETING) {
             return false;
         }
         let st = state(app);
@@ -1774,6 +1779,10 @@ impl update::Host for UpdateHost {
             local::Phase::Off | local::Phase::Waiting | local::Phase::Retrying | local::Phase::Failed => return true,
         }
         let Ok((base, token)) = hub_creds(app) else { return false };
+        // every kind of work the hub's own updates wait for: workflows, routines, meetings, writes
+        if let Ok(Some(idle)) = hub::hub_idle(&base, &token) {
+            return idle;
+        }
         let busy = |status: &str| hub::has_session(&base, &token, status).unwrap_or(true);
         !busy("running") && !busy("waiting_approval")
     }
@@ -1787,7 +1796,9 @@ impl update::Host for UpdateHost {
                 local_hub.stop(Duration::from_secs(15));
             }
         };
-        tauri::async_runtime::block_on(update::install(&app, &updates, before))
+        // looked at again once the download is done: it can take minutes
+        let host = UpdateHost(app.clone());
+        tauri::async_runtime::block_on(update::install_when(&app, &updates, move || update::Host::idle(&host), before))
     }
 
     fn notify(&self, version: &str) {
