@@ -578,7 +578,7 @@ fun ChatComposer(
                 }
             }
         }
-        // Next: one slim row under the box (r8 DESIGN 3): Edits, usage and the ring at the left, Ask aside, Just talk and Options at the right
+        // Next: one slim row under the box (r8 DESIGN 3): Edits and usage at the left, Ask aside, Just talk, Options and the ring (last) at the right
         if (next) {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { slots.getValue(ThemePack.BOTTOM_LEFT).forEach { Slot(it, card = false) } }

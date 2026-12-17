@@ -45,8 +45,8 @@ struct ThemePackTests {
     @Test func composerSlotsKeepEssentials() throws {
         let d = ThemePack.composer(nil)
         #expect(d[ThemePack.cardLeft] == ["plus", "model"])
-        #expect(d[ThemePack.bottomLeft] == ["edits", "usage", "context"])
-        #expect(d[ThemePack.bottomRight]?.last == "options")
+        #expect(d[ThemePack.bottomLeft] == ["edits", "usage"])
+        #expect(d[ThemePack.bottomRight]?.suffix(2) == ["options", "context"])
         let p = try #require(ThemePack.fromResponse(Data(body.utf8)))
         let s = ThemePack.composer(p)
         // the pack's order; unknown "preview" skipped; talk comes back

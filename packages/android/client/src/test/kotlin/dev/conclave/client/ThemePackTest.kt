@@ -56,8 +56,8 @@ class ThemePackTest {
     fun composerSlotsKeepEssentials() {
         val d = ThemePack.composer(null)
         assertEquals(listOf("plus", "model"), d[ThemePack.CARD_LEFT])
-        assertEquals(listOf("edits", "usage", "context"), d[ThemePack.BOTTOM_LEFT])
-        assertEquals("options", d[ThemePack.BOTTOM_RIGHT]?.last())
+        assertEquals(listOf("edits", "usage"), d[ThemePack.BOTTOM_LEFT])
+        assertEquals(listOf("options", "context"), d[ThemePack.BOTTOM_RIGHT]?.takeLast(2))
         val p = ThemePack.fromResponse(ConclaveJson.decodeFromString(JsonObject.serializer(), body))
         val s = ThemePack.composer(p)
         // the pack's order; unknown "preview" skipped; plus, model, edits and talk come back

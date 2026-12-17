@@ -120,8 +120,8 @@ object ThemePack {
     val COMPOSER_DEFAULTS: Map<String, List<String>> = mapOf(
         CARD_LEFT to listOf("plus", "model"),
         CARD_RIGHT to listOf("steer", "mic", "send"),
-        BOTTOM_LEFT to listOf("edits", "usage", "context"),
-        BOTTOM_RIGHT to listOf("aside", "talk", "options"),
+        BOTTOM_LEFT to listOf("edits", "usage"),
+        BOTTOM_RIGHT to listOf("aside", "talk", "options", "context"),
     )
 
     /** The ids the phone has buttons for; any other id is skipped. */

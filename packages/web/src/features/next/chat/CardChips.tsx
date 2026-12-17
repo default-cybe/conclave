@@ -34,7 +34,8 @@ export function Fill({ slot, ctx, w }: { slot: SlotName; ctx: SlotCtx; w: Record
   const spare = useOverflow('composer.bottom.right', ctx)
     .filter((a) => a.home === 'composer.bottom.right')
     .map((a) => a.id);
-  const all = slot !== 'composer.bottom.right' || !spare.length ? ids : [...ids.filter((id) => id !== 'options'), ...spare, ...(ids.includes('options') ? ['options'] : [])];
+  const at = ids.includes('options') ? ids.indexOf('options') : ids.length;
+  const all = slot !== 'composer.bottom.right' || !spare.length ? ids : [...ids.slice(0, at), ...spare, ...ids.slice(at)];
   return all.map((id) => (id in w ? <Fragment key={id}>{w[id]}</Fragment> : <SlotActions key={id} slot={slot} ctx={ctx} as="bar" ids={[id]} />));
 }
 

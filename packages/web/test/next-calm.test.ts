@@ -82,7 +82,7 @@ describe('calm actions and slots', async () => {
     expect(out['composer.card.left']).toEqual(['plus', 'model']);
     expect(out['composer.card.right']).toEqual(['steer', 'mic', 'send']);
     expect(out['composer.bottom.left'][0]).toBe('edits');
-    expect(out['composer.bottom.right'].at(-1)).toBe('options');
+    expect(out['composer.bottom.right'].slice(-2)).toEqual(['options', 'context']);
   });
 
   test('a pack that drops Send and Edits gets them back', () => {
