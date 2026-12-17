@@ -8,7 +8,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import type { Message } from '@conclave/core/types';
 import { connectClient } from '../src/lib/api';
-import { applyEvent, KEEP_RECENT, LIVE_TAIL, loadAll, loadOlder, retainTranscript, useHub } from '../src/store/store';
+import { applyEvent, fillTrimmed, KEEP_RECENT, LIVE_TAIL, loadAll, loadOlder, retainTranscript, useHub } from '../src/store/store';
 
 const msg = (sessionId: string, seq: number, extra: Partial<Message> = {}): Message => ({ id: `${sessionId}_m${seq}`, sessionId, seq, role: 'assistant', kind: 'normal', content: [{ type: 'text', text: `m${seq}` }], createdAt: seq, stopReason: 'end_turn', ...extra }) as Message;
 /** Each session's transcript at the hub. */
@@ -92,7 +92,7 @@ test('a resync fetches only what came after the newest held message', async () =
   release();
 });
 
-test('a long chat loads its newest 200, pages back to the first, and fills trimmed blocks in full', async () => {
+test('a long chat loads its newest 200, pages back to the first, and fills trimmed blocks in full when shown', async () => {
   hub.p = Array.from({ length: 450 }, (_, i) => msg('p', i + 1));
   hub.p[449] = msg('p', 450, { content: [{ type: 'text', text: 'x'.repeat(5000) }] });
   blocksDown = true;
@@ -103,13 +103,16 @@ test('a long chat loads its newest 200, pages back to the first, and fills trimm
   expect(useHub.getState().messagesOlder.p).toBe(true);
   // the block route failed: the cut block keeps its mark, never passing as whole
   const last = () => useHub.getState().messages.p.at(-1)!;
+  await fillTrimmed('p', ['p_m450']);
   expect(last().meta?.trimmed).toEqual([{ index: 0, bytes: 5000 }]);
   blocksDown = false;
   await loadOlder('p');
   await tick();
   expect(seqs()).toEqual(Array.from({ length: 400 }, (_, i) => 51 + i));
   expect(useHub.getState().messagesOlder.p).toBe(true);
-  // the next fill laid the whole block in
+  // a page load fetches no block; the view showing it again lays the whole block in
+  expect(last().meta?.trimmed).toEqual([{ index: 0, bytes: 5000 }]);
+  await fillTrimmed('p', ['p_m450']);
   expect(last().content).toEqual(hub.p[449].content);
   expect(last().meta?.trimmed).toBeUndefined();
   await loadOlder('p');

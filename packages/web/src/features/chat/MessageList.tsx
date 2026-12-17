@@ -16,7 +16,7 @@
 import { EarlierMessages } from './EarlierMessages';
 import { Component, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import type { Message, Session } from '@conclave/core/types';
-import { toolResultsFor, useHub, useQueue, type HubState } from '@/store/store';
+import { toolResultsFor, useHub, useQueue, useTrimmedInView, type HubState } from '@/store/store';
 import { finishedInText } from '@/features/conversation/units';
 import { replacesPending } from '@/store/queue';
 import { hhmm } from '@/lib/format';
@@ -38,7 +38,7 @@ import { DebateGroup, JuryGroup, type GroupUnit } from './Group';
 import { revealOnMount, toolInfo } from './ToolRows';
 import { COMPOSE_EVENT, isContextOnly, isToolResultOnly, msgText, turnStartedAt, type ComposeDetail } from './util';
 import { api } from '@/lib/api';
-import { fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
+import { messageIds, fillDirection, followSends, grow, idleDirection, mountedRange, nearEdge, openSpan, partsOf, sticks, unitIndexOf, type Direction, type Span } from './window';
 
 export type Unit =
   | { kind: 'user'; key: string; message: Message }
@@ -151,6 +151,8 @@ export function MessageList({ session }: { session: Session }) {
   const mine = w?.session === session.id ? w : null;
   const [from, to] = mine ? mountedRange(mine.span, units.length) : [0, units.length];
   const pieceParts = useMemo(() => partsOf(mine?.core ?? null, from, to, units.length), [mine?.core, from, to, units.length]);
+  // screenshots and files cut from a page load as their pieces come on screen
+  useTrimmedInView(session.id, scroller, pieceParts);
   // the newest pieces are mounted: the live line and what waits on you follow them, and the log may stick to the bottom
   const tail = to === units.length;
   const view = useRef({ mine, count: units.length, tail });
@@ -300,7 +302,7 @@ export function MessageList({ session }: { session: Session }) {
             <div key={key} className="log-part contents" style={key !== 'mid' && mine?.guess ? ({ '--log-unit-h': `${mine.guess}px` } as CSSProperties) : undefined}>
               {units.slice(a, b).map((u, j) => (
                 // the last piece may still grow (a turn streams): it is never skipped
-                <div key={u.key} data-unit={u.key} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
+                <div key={u.key} data-unit={u.key} data-ids={messageIds(u).join(' ')} className={cn('log-unit', a + j === units.length - 1 && 'log-unit-last')}>
                   {unitView(u)}
                 </div>
               ))}

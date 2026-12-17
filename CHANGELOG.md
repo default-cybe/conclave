@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+
+- The web app no longer misses an approval or question asked while it opens, keeps the ones it shows when the hub briefly fails to list them, opens before the archive and other lists finish loading, downloads large screenshots and files only when they come on screen, and keeps a chat's messages with Try again (or Retry for earlier messages) when they fail to load.
+
 ## [0.4.147] - 2026-12-17
 
 ### Fixed

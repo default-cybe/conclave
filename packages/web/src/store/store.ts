@@ -2,7 +2,7 @@
  * One store for live hub data. Fed by REST on boot and by engine events from
  * ConclaveClient.connect afterwards.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { create } from 'zustand';
 import type {
   ApprovalRequest,
@@ -80,6 +80,8 @@ export interface HubState {
   messagesLoaded: Record<string, boolean>;
   /** The hub holds messages older than the first one loaded (a full page came back): loadOlder reads them. */
   messagesOlder: Record<string, boolean>;
+  /** The last full read of the transcript failed: what was held stays, and the view offers Try again. */
+  messagesFailed: Record<string, true>;
   streaming: Record<string, true>;
   tools: Record<string, ToolRun>;
   approvals: Record<string, ApprovalRequest>;
@@ -154,6 +156,7 @@ const initial: HubState = {
   messages: {},
   messagesLoaded: {},
   messagesOlder: {},
+  messagesFailed: {},
   streaming: {},
   tools: {},
   approvals: {},
@@ -227,34 +230,58 @@ function ownerOnlyAfter(me: Promise<MeDto | undefined>) {
 // Boot and refetch
 // ---------------------------------------------------------------------------
 
-/** Refetch the hub's state. transcripts also refetches every chat opened in this tab (a resync, a reconnect, a restore). */
-export async function loadAll(opts: { transcripts?: boolean } = {}) {
+/**
+ * Refetch the hub's state. transcripts also refetches every chat opened in this tab (a resync, a reconnect, a restore).
+ * ready: called once who is signed in, the config, the chats and what waits on you are in; the rest loads after it.
+ */
+export async function loadAll(opts: { transcripts?: boolean; ready?: () => void } = {}) {
   const c = api();
+  // sessions held before this load: one the socket brought meanwhile stays when the lists land
+  const held = new Set(Object.keys(get().sessions));
   // who is signed in first: a member's app skips the owner's calls (a hub from before accounts answers 404: the owner)
   const meP = settle(c.me(), undefined);
   const ownerOnly = ownerOnlyAfter(meP);
-  const [hub, sessions, approvals, questions, limits, tasks, routines, devices, agents, models, commands, memories, skills, toolList, mcp] = await Promise.all([
+  // what the first screen needs; approvals and questions merge with the live events and keep the last list on an error
+  const [hub, sessions, cfg, me, agents, models] = await Promise.all([
     settle(c.info(), undefined),
     // top-level sessions only, every page: a day of subagents and workflow agents must not push older chats out of the list
     settle(
       allPages((offset) => c.listSessions({ parentId: 'none', archived: false, limit: SESSION_PAGE, offset })),
       [],
     ),
-    settle(c.approvals(), []),
-    settle(c.questions(), []),
+    settle(c.config(), undefined),
+    meP,
+    settle(c.agents(), []),
+    settle(c.models(), []),
+    syncApprovals(),
+    syncQuestions(),
+  ]);
+  registerModelNames(models.flatMap((g) => g.models.map((m) => ({ ref: m.ref, name: m.name }))));
+  set((st) => ({
+    booted: true,
+    hub,
+    // the archive and the other lists join below: until then what was held stays
+    sessions: { ...st.sessions, ...byId(sessions, (s) => s.id) },
+    agents,
+    models,
+    config: (cfg?.config as HubConfig | undefined) ?? st.config,
+    secrets: cfg?.secrets ?? st.secrets,
+    configVersion: st.configVersion + 1,
+    me,
+  }));
+  if (opts.transcripts) for (const id of Object.keys(get().messagesLoaded)) void loadMessages(id, true, resyncBase(get().messages[id], get().streaming));
+  opts.ready?.();
+  // the rest, after the first screen: each list as it was (empty at boot) until it lands
+  const [limits, tasks, routines, devices, commands, memories, skills, toolList, mcp, archived, delegated, imported, friends, friendNotes, alerts, receivedShares, sentShares, projects, sharedProjects, apps, importOffers, invites, shared] = await Promise.all([
     settle(c.limits(), []),
     settle(c.tasks(), []),
     settle(c.routines(), []),
     settle(c.devices(), []),
-    settle(c.agents(), []),
-    settle(c.models(), []),
     settle(c.commands(), []),
     settle(c.memories({ limit: 500 }), []),
     settle(c.skills(), []),
     ownerOnly(() => c.tools(), []),
     ownerOnly(() => c.mcp(), []),
-  ]);
-  const [archived, delegated, imported, cfg, friends, friendNotes, alerts, receivedShares, sentShares, projects, sharedProjects, me, apps, importOffers, invites, shared] = await Promise.all([
     settle(
       allPages((offset) => c.listSessions({ parentId: 'none', archived: true, limit: SESSION_PAGE, offset })),
       [],
@@ -263,7 +290,6 @@ export async function loadAll(opts: { transcripts?: boolean } = {}) {
     settle(c.listSessions({ tag: 'delegated', archived: false, limit: 200 }), []),
     // imported chats have a place of their own (core session/imported.ts); an export of hundreds would crowd the archive's 200
     settle(c.listSessions({ archived: true, tag: 'imported', limit: 1000 }), []),
-    settle(c.config(), undefined),
     // a hub from before friends answers 404: no friends
     ownerOnly(() => c.friends(), []),
     ownerOnly(() => c.friendInbox(), []),
@@ -275,7 +301,6 @@ export async function loadAll(opts: { transcripts?: boolean } = {}) {
     settle(c.projects(), []),
     // a hub from before shared projects answers 404: none; they are the owner's (docs/design/ACCOUNTS.md)
     ownerOnly(() => c.sharedProjects(), []),
-    meP,
     // phones pair as apps; revoked ones are gone
     settle(c.apps(), []),
     // a hub from before the pairing offer answers 404: none
@@ -284,15 +309,10 @@ export async function loadAll(opts: { transcripts?: boolean } = {}) {
     settle(c.chatInvites(), []),
     settle(c.sharedChats(), []),
   ]);
-  registerModelNames(models.flatMap((g) => g.models.map((m) => ({ ref: m.ref, name: m.name }))));
   set({
-    booted: true,
     syncedAt: Date.now(),
-    hub,
-    // the children of open transcripts stay (loadChildren); the hub's answer wins for the rest
-    sessions: byId([...Object.values(get().sessions).filter((s) => s.parentId && get().messagesLoaded[s.parentId]), ...sessions, ...archived, ...delegated, ...imported], (s) => s.id),
-    approvals: byId(approvals, (a) => a.id),
-    questions: byId(questions, (q) => q.id),
+    // the children of open transcripts stay (loadChildren), and sessions the socket brought during this load; the hub's answer wins for the rest
+    sessions: byId([...Object.values(get().sessions).filter((s) => (s.parentId && get().messagesLoaded[s.parentId]) || !held.has(s.id)), ...sessions, ...archived, ...delegated, ...imported], (s) => s.id),
     alerts: byId(alerts, (a) => a.id),
     importOffers: byId(importOffers, (o) => o.device),
     // one state per provider, or per account (provider:account)
@@ -305,15 +325,10 @@ export async function loadAll(opts: { transcripts?: boolean } = {}) {
       (a) => a.id,
     ),
     memories: byId(memories, (m) => m.id),
-    agents,
-    models,
     commands,
     skills,
     toolList,
     mcp,
-    config: (cfg?.config as HubConfig | undefined) ?? get().config,
-    secrets: cfg?.secrets ?? get().secrets,
-    configVersion: get().configVersion + 1,
     friends: byId(friends, (f) => f.id),
     friendNotes,
     receivedShares: byId(receivedShares, (r) => r.id),
@@ -322,11 +337,9 @@ export async function loadAll(opts: { transcripts?: boolean } = {}) {
     sharedProjects: byId(sharedProjects, (p) => p.id),
     chatInvites: invites,
     sharedChats: byId(shared, (x) => x.chatId),
-    me,
   });
   // each chat of someone else's shows in the sidebar like a chat of one's own: pull its shaped session view
   for (const x of shared) void settle(c.getSession(x.chatId), undefined).then((s) => s && upsertSession(s));
-  if (opts.transcripts) for (const id of Object.keys(get().messagesLoaded)) void loadMessages(id, true, resyncBase(get().messages[id], get().streaming));
 }
 
 /**
@@ -426,8 +439,11 @@ export function loadMessages(sessionId: string, force = false, from?: Message): 
     }
     // a failed resync keeps what is held
     if (from && !fetched) return;
-    const msgs = fetched ?? [];
+    // a failed full read keeps what is held too, marked so the view says so and offers Try again
+    if (!fetched) return set((s) => ({ messagesLoaded: { ...s.messagesLoaded, [sessionId]: true }, messagesFailed: { ...s.messagesFailed, [sessionId]: true } }));
+    const msgs = fetched;
     set((s) => {
+      const { [sessionId]: _failed, ...messagesFailed } = s.messagesFailed;
       const got = new Set(msgs.map((m) => m.id));
       const held = from ? (s.messages[sessionId] ?? []).filter((m) => m.seq < from.seq) : [];
       const live = (s.messages[sessionId] ?? []).filter((m) => started.has(m.id) && !got.has(m.id) && !(from && m.seq < from.seq));
@@ -442,12 +458,12 @@ export function loadMessages(sessionId: string, force = false, from?: Message): 
       return {
         messages: { ...s.messages, [sessionId]: list },
         messagesLoaded: { ...s.messagesLoaded, [sessionId]: true },
+        messagesFailed,
         ...(from ? {} : { messagesOlder: { ...s.messagesOlder, [sessionId]: msgs.length >= PAGE } }),
         todos: { ...s.todos, [sessionId]: todos },
         ...queued,
       };
     });
-    void fillTrimmed(sessionId);
   })().finally(() => {
     if (loads.get(sessionId) === load) loads.delete(sessionId);
     if (startedDuringLoad.get(sessionId) === started) startedDuringLoad.delete(sessionId);
@@ -469,32 +485,33 @@ export async function loadOlder(sessionId: string): Promise<void> {
     const ids = new Set(held.map((m) => m.id));
     return { messages: { ...s.messages, [sessionId]: [...older.filter((m) => !ids.has(m.id)), ...held] }, messagesOlder: { ...s.messagesOlder, [sessionId]: older.length >= PAGE } };
   });
-  void fillTrimmed(sessionId);
 }
 
+/** Blocks on their way, by `session message index`: two views showing one message fetch it once. */
 const filling = new Set<string>();
 const trimmedOf = (m: Message) => m.meta?.trimmed as Array<{ index: number; bytes: number }> | undefined;
 
 /**
- * Blocks over 100 KB come light in a transcript page (core session/trim.ts, meta.trimmed): fetch each in full, one at a
- * time, and lay it in, so screenshots and files show as before while no single answer carries them all.
+ * Blocks over 100 KB come light in a transcript page (core session/trim.ts, meta.trimmed): fetch those of the
+ * messages `ids` in full, one at a time, and lay them in, so screenshots and files show as before while no single
+ * answer carries them all. The views ask for the messages on screen (useTrimmedInView), not the whole transcript.
  */
-export async function fillTrimmed(sessionId: string): Promise<void> {
-  if (filling.has(sessionId)) return;
-  filling.add(sessionId);
-  try {
-    for (;;) {
-      const m = (get().messages[sessionId] ?? []).find((x) => trimmedOf(x)?.length);
-      if (!m) return;
-      const index = trimmedOf(m)![0].index;
+export async function fillTrimmed(sessionId: string, ids: string[]): Promise<void> {
+  const want = new Set(ids);
+  const jobs = (get().messages[sessionId] ?? []).filter((m) => want.has(m.id)).flatMap((m) => (trimmedOf(m) ?? []).map((t) => ({ id: m.id, index: t.index })));
+  for (const { id, index } of jobs) {
+    const key = `${sessionId} ${id} ${index}`;
+    if (filling.has(key)) continue;
+    filling.add(key);
+    try {
       const block = await api()
-        .messageBlock(sessionId, m.id, index)
+        .messageBlock(sessionId, id, index)
         .catch(() => undefined);
-      // the hub did not answer: keep the mark, so the next load fetches it again and a cut block never passes as whole
-      if (!block) return;
+      // the hub did not answer: keep the mark, so the next time it shows fetches it again and a cut block never passes as whole
+      if (!block) continue;
       set((s) => {
         const list = s.messages[sessionId];
-        const i = list?.findIndex((x) => x.id === m.id) ?? -1;
+        const i = list?.findIndex((x) => x.id === id) ?? -1;
         if (!list || i < 0) return {};
         const cur = list[i];
         const trimmed = (trimmedOf(cur) ?? []).filter((t) => t.index !== index);
@@ -503,10 +520,32 @@ export async function fillTrimmed(sessionId: string): Promise<void> {
         next[i] = { ...cur, content, meta: { ...cur.meta, trimmed: trimmed.length ? trimmed : undefined } };
         return { messages: { ...s.messages, [sessionId]: next } };
       });
+    } finally {
+      filling.delete(key);
     }
-  } finally {
-    filling.delete(sessionId);
   }
+}
+
+/**
+ * Fill the trimmed blocks of the pieces on screen or near it: each element under `root` with data-ids (the
+ * message ids it shows). `mounted` changes as pieces mount, so new ones are watched.
+ */
+export function useTrimmedInView(sessionId: string, root: RefObject<HTMLElement | null>, mounted: unknown) {
+  const cut = useHub((s) => (s.messages[sessionId] ?? []).filter((m) => trimmedOf(m)?.length).map((m) => m.id).join(' '));
+  useEffect(() => {
+    const el = root.current;
+    if (!cut || !el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const ids = entries.filter((e) => e.isIntersecting).flatMap((e) => (e.target as HTMLElement).dataset.ids?.split(' ') ?? []);
+        if (ids.length) void fillTrimmed(sessionId, ids);
+      },
+      { root: el, rootMargin: '100% 0px' },
+    );
+    const want = new Set(cut.split(' '));
+    for (const n of el.querySelectorAll<HTMLElement>('[data-ids]')) if (n.dataset.ids!.split(' ').some((id) => want.has(id))) io.observe(n);
+    return () => io.disconnect();
+  }, [sessionId, root, cut, mounted]);
 }
 
 /** Transcripts no view shows that stay loaded, the most recently left ones: going back to them is instant. */
@@ -726,10 +765,14 @@ function settleTools(sessionId: string) {
 /** The live connection moved to another address of the hub: the next open refetches what it missed. */
 let lostLive = false;
 
-export function startLive() {
+/** Start the live connection. Resolves once it opened or failed the first time: events from then on arrive. */
+export function startLive(): Promise<void> {
   disconnect?.();
+  let first: () => void = () => {};
+  const settled = new Promise<void>((resolve) => (first = resolve));
   const live = api().connect(applyEvent, {
     onStatus: (conn) => {
+      if (conn !== 'connecting') first();
       const was = get().conn;
       // the hub's log files hear when the live connection comes and goes (lib/clientLog.ts)
       // info: a phone's app drops its socket each time it goes to the background, which is no fault
@@ -763,10 +806,12 @@ export function startLive() {
   // desktop app: the Dock bounces / the taskbar flashes while an approval or a question waits
   const stopAttention = watchAttention(useHub);
   disconnect = () => {
+    first();
     stopPresence();
     stopAttention();
     live();
   };
+  return settled;
 }
 
 /** Remote access status and the hub's addresses, so this app can fall back when one stops answering. */

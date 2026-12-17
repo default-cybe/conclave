@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, startTransition, type CSSProperties, type ReactNode } from 'react';
 import type { Message, Session } from '@conclave/core/types';
-import { loadMessages, toolResultsFor, useHub, useQueue } from '@/store/store';
+import { loadMessages, toolResultsFor, useHub, useQueue, useTrimmedInView } from '@/store/store';
 import { pendingIdsOf } from '@/store/queue';
 import { useIsMobile, useReducedMotion } from '@/lib/hooks';
 import { cn } from '@/lib/text';
@@ -76,6 +76,7 @@ function useAskingSync(chatId: string, messages: Message[]) {
 export function ChatMessages({ chatId, session }: { chatId: string; session?: Session }) {
   const messages = useHub((s) => s.messages[chatId]) ?? EMPTY;
   const loaded = useHub((s) => !!s.messagesLoaded[chatId]);
+  const loadFailed = useHub((s) => !!s.messagesFailed[chatId]);
   const streamingAll = useHub((s) => s.streaming);
   const tools = useHub((s) => s.tools);
   const pending = useChatUi((s) => s.pending[chatId]);
@@ -119,8 +120,8 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
   const below = useHub((s) => !!session && session.status === 'running' && (asksBelow(Object.values(s.approvals), session.id) || asksBelow(Object.values(s.questions), session.id)));
   const onYou = session?.status === 'waiting_approval' || session?.status === 'waiting_input' || below;
   const running = session?.status === 'running' || onYou;
-  // the hub has messages for this chat but none came back (the store treats a failed load as empty)
-  const unloaded = loaded && !messages.length && !pending && !!session && session.stats.messages > 0 && !running;
+  // the last read failed (what was held stays), or the hub has messages for this chat but none came back
+  const unloaded = loaded && (loadFailed || (!messages.length && !pending && !!session && session.stats.messages > 0 && !running));
 
   // a message still queued behind the running reply is not the turn being answered
   const lastUserIdx = findLastIndex(units, (u) => u.kind === 'user' && !u.queued);
@@ -191,6 +192,8 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
   const mine = w?.chat === chatId ? w : null;
   const [from, to] = mine ? mountedRange(mine.span, rows.length) : [0, rows.length];
   const parts = useMemo(() => partsOf(mine?.core ?? null, from, to, rows.length), [mine?.core, from, to, rows.length]);
+  // screenshots and files cut from a page load as their pieces come on screen
+  useTrimmedInView(chatId, scroller, parts);
   // rows that arrive in one update fade in --stagger apart, 5 deep at most (--n, motion.css)
   const seen = useArrivals(() => rows.map((u) => u.key), loaded, chatId);
   const batch = useRef({ chatId, n: new Map<string, { n: number; at: number }>() });
@@ -421,7 +424,7 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
                     <div
                       key={u.key}
                       data-anchor={i === anchorIdx ? '' : undefined}
-                      data-ids={u.kind === 'reply' ? u.messages.map((m) => m.id).join(' ') : undefined}
+                      data-ids={u.kind === 'reply' ? u.messages.map((m) => m.id).join(' ') : 'message' in u ? u.message.id : undefined}
                       className={cn('log-unit', i === rows.length - 1 && 'log-unit-last', gapClass(rows[i - 1], u))}
                       data-msg-n={nOf(u.key)}
                       style={nOf(u.key) !== undefined ? ({ '--n': nOf(u.key) } as CSSProperties) : undefined}
