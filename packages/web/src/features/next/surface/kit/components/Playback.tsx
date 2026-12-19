@@ -27,6 +27,14 @@ function Player({ url, component, label, p, field, change, disabled, clocks }: P
   const playing = useRef(a.playing);
   useEffect(() => {
     const el = media.current!;
+    const sync = () => loaded(Number.isFinite(el.duration) ? el.duration : 0);
+    // Suspense can commit the element after metadata has already loaded.
+    sync();
+    el.addEventListener('durationchange', sync);
+    return () => el.removeEventListener('durationchange', sync);
+  }, [audio]);
+  useEffect(() => {
+    const el = media.current!;
     if (!p.clock) return;
     const set = clocks.get(p.clock) ?? new Set<HTMLMediaElement>();
     clocks.set(p.clock, set);
@@ -109,7 +117,6 @@ function Player({ url, component, label, p, field, change, disabled, clocks }: P
     {audio && <canvas ref={wave} width="512" height="100" aria-label="Audio waveform" />}
     {range && duration > 0 && high <= low && <p role="alert">Selection outside media duration.</p>}
     <Tag ref={media} src={url} aria-label={label || component.component} controls={!blocked} playsInline preload="metadata"
-      onLoadedMetadata={e => loaded(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
       onError={() => warn('This media cannot be played.')} onPlay={play}
       onPause={() => { for (const peer of peers()) if (peer !== media.current) peer.pause(); }}
       onSeeked={e => { for (const peer of peers()) if (Math.abs(peer.currentTime - e.currentTarget.currentTime) > 0.3) peer.currentTime = e.currentTarget.currentTime; }}
