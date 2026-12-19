@@ -73,22 +73,29 @@ function schemaOf(t: Tool): string {
   return `<function>${JSON.stringify({ name: t.name, description: t.description, parameters: t.inputSchema })}</function>`;
 }
 
-const DESCRIPTION = `Load the schemas of MCP tools that are not in your tool list yet. This session has more MCP tools than fit in every request, so they are loaded on demand.
+const DESCRIPTION = `Load the schemas of tools that are not in your tool list yet. This session has more tools than fit in every request, so some are loaded on demand.
 
 - query is words that describe what you need (for example "create github issue" or "notion database query"); the best matches come back with their exact schemas.
 - Or pass "select:<name>,<name>" to load tools by their exact names.
 - The tools in the result can be called from your next step on, by the names it gives. Calling a deferred tool before it is loaded fails with a note to search first.`;
 
-/** The ToolSearch tool for a session's MCP tools; its description lists their servers, and their names while they fit. */
+/**
+ * The ToolSearch tool for a session's deferred tools: MCP tools (their servers,
+ * and their names while they fit) and Conclave tools the agent loads on demand
+ * (frontmatter deferTools), always by name.
+ */
 export function toolSearchFor(deferred: Tool[]): Tool<ToolSearchInput> {
+  const mcp = deferred.filter((t) => t.name.startsWith('mcp__'));
+  const own = deferred.filter((t) => !t.name.startsWith('mcp__'));
   const servers = new Map<string, number>();
-  for (const t of deferred) {
+  for (const t of mcp) {
     const s = splitMcpName(t.name).server || 'other';
     servers.set(s, (servers.get(s) ?? 0) + 1);
   }
-  const names = deferred.map((t) => t.name).join(', ');
-  const list = `\n\nMCP tools loaded on demand: ${deferred.length}, from ${[...servers.entries()].map(([s, c]) => `${s} (${c})`).join(', ')}.${names.length <= 3_000 ? `\nNames: ${names}` : ''}`;
-  return { ...ToolSearchTool, description: DESCRIPTION + list };
+  const names = mcp.map((t) => t.name).join(', ');
+  const list = mcp.length ? `\n\nMCP tools loaded on demand: ${mcp.length}, from ${[...servers.entries()].map(([s, c]) => `${s} (${c})`).join(', ')}.${names.length <= 3_000 ? `\nNames: ${names}` : ''}` : '';
+  const builtin = own.length ? `\n\nConclave tools loaded on demand, the same way: ${own.map((t) => t.name).join(', ')}.` : '';
+  return { ...ToolSearchTool, description: DESCRIPTION + list + builtin };
 }
 
 /**
