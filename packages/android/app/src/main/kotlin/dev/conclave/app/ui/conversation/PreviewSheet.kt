@@ -14,6 +14,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import dev.conclave.app.ui.theme.CodeStyle
+import dev.conclave.client.logic.LinkOut
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -92,15 +102,18 @@ internal fun PreviewSheet(code: String, lang: PreviewLang, onDismiss: () -> Unit
 /**
  * Preview or Source, and for html the Allow scripts switch, over the page.
  * A new [code] starts at Preview with scripts off. Past CodePreview.RENDER_MAX,
- * or empty, only the source shows.
+ * or empty, or [partial] (the start of a file), only the source shows. [rest]
+ * says where the whole text is when the source view shows only its start.
  */
 @Composable
-internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = Modifier) {
+internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = Modifier, partial: Boolean = false, rest: String = "Copy takes all of it.") {
     val c = Conclave.colors
-    val big = code.length > CodePreview.RENDER_MAX
+    val big = partial || code.length > CodePreview.RENDER_MAX
     val empty = code.isBlank()
     var source by remember(code) { mutableStateOf(big || empty) }
     var scripts by remember(code) { mutableStateOf(false) }
+    var confirm by remember(code) { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             SingleChoiceSegmentedButtonRow {
@@ -126,26 +139,41 @@ internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = M
         note?.let { Text(it, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         HorizontalDivider(thickness = 1.dp, color = c.rule)
         when {
-            source -> SourceView(code, lang)
+            source -> SourceView(code, lang, partial, rest)
             lang == PreviewLang.MARKDOWN -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(code) }
             // a new page for each setting: JavaScript is fixed when the WebView is made
             else -> key(scripts) {
-                val doc = remember(code, lang, scripts) { CodePreview.document(code, lang, scripts) }
-                SandboxPage(doc, scripts, Modifier.fillMaxSize().background(Color.White))
+                // two million characters are prepared off the main thread
+                val doc by produceState<String?>(null, code, lang, scripts) { value = withContext(Dispatchers.Default) { CodePreview.document(code, lang, scripts) } }
+                doc?.let { SandboxPage(it, scripts, Modifier.fillMaxSize().background(Color.White)) { url -> confirm = url } }
+                    ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
         }
     }
+    confirm?.let { url ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Open this link?") },
+            text = { Text("A script on the page asks to open:\n$url", style = CodeStyle) },
+            confirmButton = { TextButton(onClick = { confirm = null; openLink(ctx, url) }) { Text("Open") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
 }
 
-/** The source in the app's CodeBox; the first Media.TEXT_MAX of a bigger one (Copy takes all of it). */
+private fun openLink(ctx: Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+}
+
+/** The source in the app's CodeBox; the first Media.TEXT_MAX of a bigger one ([rest] says where the whole is). */
 @Composable
-private fun SourceView(code: String, lang: PreviewLang) {
+private fun SourceView(code: String, lang: PreviewLang, partial: Boolean, rest: String) {
     val c = Conclave.colors
     val (wrap, setWrap) = rememberWrap(if (lang == PreviewLang.MARKDOWN) "md" else lang.name.lowercase())
     val max = Media.TEXT_MAX.toInt()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (code.length > max) Text("Only the first ${FileCards.sizeWords(Media.TEXT_MAX)} shows. Copy takes all of it.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+            if (code.length > max || partial) Text("Only the first ${FileCards.sizeWords(Media.TEXT_MAX)} shows. $rest", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
             else Spacer(Modifier.weight(1f))
             WrapIconButton(wrap, setWrap)
         }
@@ -159,19 +187,20 @@ private fun SourceView(code: String, lang: PreviewLang) {
  * no new windows, no JavaScript bridge, and nothing but the page and its
  * data: parts loads. The page has no base URL, so its origin is not the
  * hub's and the hub's token is never in reach. Every navigation is refused;
- * a link the owner taps to a web address opens in the browser.
+ * a link the owner taps to a web address opens in the browser, and with
+ * scripts on goes to [onConfirm] first (CodePreview.linkAction).
  */
 @Composable
-internal fun SandboxPage(doc: String, scripts: Boolean, modifier: Modifier = Modifier) {
+internal fun SandboxPage(doc: String, scripts: Boolean, modifier: Modifier = Modifier, onConfirm: (String) -> Unit) {
     AndroidView(
-        factory = { ctx -> runCatching { sandboxWebView(ctx, scripts).apply { loadDataWithBaseURL(null, doc, "text/html", "utf-8", null) } }.getOrElse { View(ctx) } },
+        factory = { ctx -> runCatching { sandboxWebView(ctx, scripts, onConfirm).apply { loadDataWithBaseURL(null, doc, "text/html", "utf-8", null) } }.getOrElse { View(ctx) } },
         onRelease = { (it as? WebView)?.apply { stopLoading(); destroy() } },
         modifier = modifier,
     )
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun sandboxWebView(ctx: Context, scripts: Boolean): WebView = WebView(ctx).apply {
+private fun sandboxWebView(ctx: Context, scripts: Boolean, onConfirm: (String) -> Unit): WebView = WebView(ctx).apply {
     settings.apply {
         javaScriptEnabled = scripts
         javaScriptCanOpenWindowsAutomatically = false
@@ -195,8 +224,10 @@ private fun sandboxWebView(ctx: Context, scripts: Boolean): WebView = WebView(ct
     webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url?.toString()
-            if (request.isForMainFrame && CodePreview.linkOut(url, request.hasGesture())) {
-                runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+            if (url != null && request.isForMainFrame) when (CodePreview.linkAction(url, request.hasGesture(), scripts)) {
+                LinkOut.OPEN -> openLink(view.context, url)
+                LinkOut.CONFIRM -> onConfirm(url)
+                LinkOut.NONE -> Unit
             }
             return true
         }

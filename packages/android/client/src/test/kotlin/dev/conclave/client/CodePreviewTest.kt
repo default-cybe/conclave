@@ -1,6 +1,7 @@
 package dev.conclave.client
 
 import dev.conclave.client.logic.CodePreview
+import dev.conclave.client.logic.LinkOut
 import dev.conclave.client.logic.PreviewLang
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +72,23 @@ class CodePreviewTest {
         }
         assertFalse(CodePreview.document("<svg><meta http-equiv=\"refresh\" content=\"0;url=https://evil.test\"/></svg>", PreviewLang.SVG, false).contains("evil.test"))
         assertTrue(CodePreview.document("<meta http-equiv=\"content-type\" content=\"text/html\">", PreviewLang.HTML, false).contains("content-type"))
+        // a ">" inside a quoted value does not end the tag early
+        assertFalse(CodePreview.document("<meta content=\"a>b\" http-equiv=\"refresh\" data-u=\"0;url=https://evil.test\">", PreviewLang.HTML, false).contains("evil.test"))
+        assertFalse(CodePreview.document("<META\nhttp-equiv=refresh content='0;url=https://evil.test'><p>ok</p>", PreviewLang.HTML, false).contains("evil.test"))
+        // <metadata> is not a meta, and the page around a dropped meta stays
+        assertTrue(CodePreview.document("<metadata http-equiv=refresh>", PreviewLang.SVG, false).contains("<metadata http-equiv=refresh>"))
+        assertTrue(CodePreview.document("<p>a</p><meta http-equiv=refresh content=0><p>b</p>", PreviewLang.HTML, false).contains("<p>a</p><p>b</p>"))
+    }
+
+    @Test
+    fun manyUnclosedMetaTagsStayFast() {
+        // a regex rescanned the rest of the page at each one: quadratic on two million characters
+        for (p in listOf("<meta ".repeat(300_000), "<meta http-equiv ".repeat(100_000), "<meta a=\"" + "x".repeat(1_000_000))) {
+            val t = System.nanoTime()
+            val d = CodePreview.document(p, PreviewLang.HTML, false)
+            assertTrue(d.endsWith(p.trim()))
+            assertTrue(System.nanoTime() - t < 2_000_000_000L, "took ${(System.nanoTime() - t) / 1_000_000} ms")
+        }
     }
 
     @Test
@@ -86,6 +104,29 @@ class CodePreviewTest {
         assertTrue(CodePreview.allowLoad("about", mainFrame = true))
         for (s in listOf("https", "http", "file", "content", "about", null)) assertFalse(CodePreview.allowLoad(s, mainFrame = false), s)
         assertFalse(CodePreview.allowLoad("https", mainFrame = true))
+    }
+
+    @Test
+    fun withScriptsOnATapOpensALinkOnlyAfterTheOwnerConfirms() {
+        // a button's handler can navigate during a tap: the address is the script's choice
+        assertEquals(LinkOut.CONFIRM, CodePreview.linkAction("https://example.com", tapped = true, scripts = true))
+        assertEquals(LinkOut.OPEN, CodePreview.linkAction("https://example.com", tapped = true, scripts = false))
+        assertEquals(LinkOut.NONE, CodePreview.linkAction("https://example.com", tapped = false, scripts = true))
+        assertEquals(LinkOut.NONE, CodePreview.linkAction("javascript:alert(1)", tapped = true, scripts = true))
+    }
+
+    @Test
+    fun aFileOverTheLimitIsMarkedPartialByItsBytes() {
+        val max = CodePreview.RENDER_MAX
+        assertEquals("<p>é</p>" to false, CodePreview.decode("<p>é</p>".encodeToByteArray()))
+        val ascii = CodePreview.decode(ByteArray(max + 1) { 'a'.code.toByte() })
+        assertTrue(ascii.second)
+        assertEquals(max, ascii.first.length)
+        assertFalse(CodePreview.decode(ByteArray(max) { 'a'.code.toByte() }).second)
+        // two bytes a letter: past the limit in bytes, under it in letters
+        val wide = CodePreview.decode("é".repeat(max / 2 + 10).encodeToByteArray())
+        assertTrue(wide.second)
+        assertTrue(wide.first.length < max)
     }
 
     @Test

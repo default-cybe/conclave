@@ -32,6 +32,13 @@ class MediaTest {
         // a script sent as bytes: its extension says it is text
         assertEquals(MediaKind.TEXT, Media.kind("application/octet-stream", "backup.sh"))
         assertNull(Media.kind("application/octet-stream", "blob.bin"))
+        // ShareFile's octet-stream for pages the preview opens
+        assertEquals(MediaKind.TEXT, Media.kind("application/octet-stream", "page.htm"))
+        assertEquals(MediaKind.TEXT, Media.kind("application/octet-stream", "notes.markdown"))
+        assertEquals(MediaKind.SVG, Media.kind("", "chart.svg"))
+        assertTrue(Media.viewable(FileCardData("t", "page.htm", "application/octet-stream", 10)))
+        assertTrue(Media.viewable(FileCardData("t", "notes.markdown", "application/octet-stream", 10)))
+        assertTrue(Media.isMarkdown("application/octet-stream", "notes.markdown"))
         assertNull(Media.kind("application/zip", "files.zip"))
         assertNull(Media.kind("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "a.docx"))
     }

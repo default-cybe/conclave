@@ -4,6 +4,9 @@ import java.util.Locale
 
 enum class PreviewLang { HTML, SVG, MARKDOWN }
 
+/** What a link the page navigates to does: nothing, open in the browser, or open only after the owner confirms the address. */
+enum class LinkOut { NONE, OPEN, CONFIRM }
+
 /*
  * Previews of html, svg and markdown (web next/panel/render.ts and
  * conversation/ChatMarkdown.tsx previewLang, iOS CodePreview.swift): which
@@ -46,8 +49,6 @@ object CodePreview {
         }
     }
 
-    // any meta naming refresh goes: the value may be quoted, entity-encoded (&#114;efresh) or both
-    private val META_EQUIV = Regex("""<meta\b[^>]*http-equiv[^>]*>""", RegexOption.IGNORE_CASE)
     private val ENTITY = Regex("""&#(x?)([0-9a-f]+);?""", RegexOption.IGNORE_CASE)
     private val DOCTYPE = Regex("""^<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
 
@@ -65,7 +66,7 @@ object CodePreview {
         val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$csp\"><meta charset=\"utf-8\">" +
             "<meta name=\"referrer\" content=\"no-referrer\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         // CSP does not stop a page navigating itself: a meta refresh would load another page with no tap
-        val body = code.replace(META_EQUIV) { if (isRefresh(it.value)) "" else it.value }
+        val body = dropRefresh(code)
         if (lang == PreviewLang.SVG) {
             return "<!doctype html><html><head>$meta<style>html,body{margin:0;height:100%;background:#fff}" +
                 "body{display:grid;place-items:center;padding:16px;box-sizing:border-box}svg{max-width:100%;max-height:100%;height:auto}</style></head><body>$body</body></html>"
@@ -87,6 +88,76 @@ object CodePreview {
         if (!tapped || url == null) return false
         val scheme = url.substringBefore(':', "").lowercase(Locale.ROOT)
         return (scheme == "https" || scheme == "http") && url.startsWith("$scheme://", ignoreCase = true)
+    }
+
+    /**
+     * With scripts on, a tap is no proof the owner chose the address: a
+     * button's handler can navigate anywhere during it. Such a link opens
+     * only after the owner sees the address and confirms.
+     */
+    fun linkAction(url: String?, tapped: Boolean, scripts: Boolean): LinkOut = when {
+        !linkOut(url, tapped) -> LinkOut.NONE
+        scripts -> LinkOut.CONFIRM
+        else -> LinkOut.OPEN
+    }
+
+    /**
+     * A file's bytes as preview text: at most RENDER_MAX + 1 bytes decoded,
+     * and whether the file was cut (counted in bytes, so a multibyte file
+     * past the limit never renders as a page missing its end).
+     */
+    fun decode(bytes: ByteArray): Pair<String, Boolean> {
+        val partial = bytes.size > RENDER_MAX
+        return (if (partial) bytes.copyOf(RENDER_MAX) else bytes).decodeToString() to partial
+    }
+
+    /**
+     * The page without any meta that names refresh: the value may be quoted,
+     * entity-encoded (&#114;efresh) or both. One pass, no regex: a quoted
+     * value may hold a ">", and many unclosed tags stay linear.
+     */
+    private fun dropRefresh(code: String): String {
+        val out = StringBuilder(code.length)
+        var from = 0
+        while (true) {
+            val start = code.indexOf("<meta", from, ignoreCase = true)
+            if (start < 0) break
+            val after = start + 5
+            if (after < code.length && !(code[after].isWhitespace() || code[after] == '/' || code[after] == '>')) {
+                out.append(code, from, after)
+                from = after
+                continue
+            }
+            // a tag with no end is not a tag the browser keeps: nothing past it can be one either
+            val end = tagEnd(code, after)
+            if (end < 0) break
+            val tag = code.substring(start, end)
+            out.append(code, from, start)
+            if (!(tag.contains("http-equiv", ignoreCase = true) && isRefresh(tag))) out.append(tag)
+            from = end
+        }
+        return out.append(code, from, code.length).toString()
+    }
+
+    /** Just past the ">" that ends the tag whose attributes start at [i], skipping quoted values; -1 when it never ends. */
+    private fun tagEnd(code: String, i0: Int): Int {
+        var i = i0
+        while (i < code.length) {
+            when (code[i]) {
+                '>' -> return i + 1
+                '=' -> {
+                    i++
+                    while (i < code.length && code[i].isWhitespace()) i++
+                    if (i < code.length && (code[i] == '"' || code[i] == '\'')) {
+                        val close = code.indexOf(code[i], i + 1)
+                        if (close < 0) return -1
+                        i = close + 1
+                    }
+                }
+                else -> i++
+            }
+        }
+        return -1
     }
 
     /** The only loads the preview lets through: its own document and data: pictures, styles and fonts. */

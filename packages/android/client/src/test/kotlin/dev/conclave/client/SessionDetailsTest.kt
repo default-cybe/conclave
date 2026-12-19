@@ -134,6 +134,9 @@ class SessionDetailsTest {
         val page = TextBlock("Here:\n```html\n<p>hi</p>\n```\nand\n```svg\n<svg/>\n```")
         assertEquals("<svg/>\n", SessionDetails.bytesOf(SessionFile(page = 1), page)?.decodeToString())
         assertEquals(true, SessionDetails.isMedia(SessionFile(mediaType = "video/mp4")))
+        // the grid decodes thumbnails with BitmapFactory, which cannot draw an SVG: it is a row that opens on a tap
+        assertEquals(false, SessionDetails.isMedia(SessionFile(mediaType = "image/svg+xml")))
+        assertEquals(true, SessionDetails.isMedia(SessionFile(mediaType = "image/png")))
     }
 
     @Test

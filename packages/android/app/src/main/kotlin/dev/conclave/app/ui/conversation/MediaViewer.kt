@@ -332,11 +332,11 @@ private fun ViewerPage(item: ViewerItem, active: Boolean, onZoom: (Boolean) -> U
             is Loaded.Ready -> when (item.kind) {
                 MediaKind.IMAGE -> StillPage(s.bytes, name, active, onZoom)
                 MediaKind.ANIMATED -> AnimatedPage(s.bytes, name, active, onZoom)
-                MediaKind.SVG -> SvgPage(s.bytes, name)
+                MediaKind.SVG -> PreviewPage(s.bytes, PreviewLang.SVG)
                 MediaKind.VIDEO -> VideoPage(item, s.bytes, name, active)
                 MediaKind.AUDIO -> VideoPage(item, s.bytes, name, active, audio = true)
                 MediaKind.PDF -> PdfPage(item, s.bytes, name)
-                MediaKind.TEXT -> if (CodePreview.file(item.card.name, item.card.mediaType) == PreviewLang.HTML) HtmlPage(s.bytes) else TextPage(s.bytes, item.card)
+                MediaKind.TEXT -> if (CodePreview.file(item.card.name, item.card.mediaType) == PreviewLang.HTML) PreviewPage(s.bytes, PreviewLang.HTML) else TextPage(s.bytes, item.card)
                 null -> Message("This file cannot be shown here. Use Open with in the menu.")
             }
         }
@@ -443,27 +443,17 @@ private fun AnimatedPage(bytes: ByteArray, name: String, active: Boolean, onZoom
     }
 }
 
-/** An SVG: the card's locked-down WebView (inertWebView), the whole screen. */
+/**
+ * An html or svg file: rendered in PreviewSheet's sandbox (scripts off until
+ * the owner allows them, never for svg), Source a tap away. A file past the
+ * render limit shows only its start as source; Save has the whole file.
+ */
 @Composable
-private fun SvgPage(bytes: ByteArray, name: String) {
-    if (bytes.size > FileCards.SVG_MAX) return Message("This drawing is too large to show here. Use Open with in the menu.")
-    val page = remember(bytes) { FileCards.svgDocument(bytes, name) }
-    AndroidView(
-        factory = { ctx ->
-            runCatching { inertWebView(ctx).apply { contentDescription = name; loadDataWithBaseURL(null, page, "text/html", "utf-8", null) } }.getOrElse { View(ctx) }
-        },
-        onRelease = { (it as? WebView)?.apply { stopLoading(); destroy() } },
-        modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = BarHeight),
-    )
-}
-
-/** An html file: rendered in PreviewSheet's sandbox (scripts off until the owner allows them), Source a tap away. */
-@Composable
-private fun HtmlPage(bytes: ByteArray) {
-    // past the render limit PreviewBody shows the source only; decode no more than a bit past it
-    val code = remember(bytes) { (if (bytes.size > CodePreview.RENDER_MAX) bytes.copyOf(CodePreview.RENDER_MAX + 1) else bytes).decodeToString() }
+private fun PreviewPage(bytes: ByteArray, lang: PreviewLang) {
+    val decoded by produceState<Pair<String, Boolean>?>(null, bytes) { value = withContext(Dispatchers.Default) { CodePreview.decode(bytes) } }
+    val (code, partial) = decoded ?: return CircularProgressIndicator(color = Color.White)
     androidx.compose.material3.Surface(color = dev.conclave.app.ui.theme.Conclave.colors.bg, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = BarHeight)) {
-        PreviewBody(code, PreviewLang.HTML)
+        PreviewBody(code, lang, partial = partial, rest = "Save it from the menu for all of it.")
     }
 }
 

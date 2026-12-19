@@ -68,6 +68,8 @@ object Media {
             t.startsWith("text/") || t in TEXT_TYPES -> MediaKind.TEXT
             // a script or source file sent as octet-stream: its extension says it is text
             (t.isEmpty() || t == "application/octet-stream") && ext in CODE_EXTENSIONS -> MediaKind.TEXT
+            // ShareFile sends .htm, .markdown and the like as octet-stream: the preview's own classifier names them
+            (t.isEmpty() || t == "application/octet-stream") && CodePreview.file(name) != null -> if (CodePreview.file(name) == PreviewLang.SVG) MediaKind.SVG else MediaKind.TEXT
             else -> null
         }
     }
