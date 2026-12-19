@@ -152,7 +152,7 @@ export function hooksField(raw: unknown): HooksConfig | undefined {
 }
 
 /** The frontmatter fields every agent loader reads the same way: tier, effort, hooks, recipes, ultra, verifyCommand. */
-export function agentExtras(data: Record<string, unknown>): Pick<AgentDef, 'thinking' | 'hooks' | 'recipes' | 'ultra' | 'verifyCommand' | 'optInTools' | 'refusalFallback' | 'platformCard' | 'group' | 'fallback'> {
+export function agentExtras(data: Record<string, unknown>): Pick<AgentDef, 'thinking' | 'hooks' | 'recipes' | 'ultra' | 'verifyCommand' | 'optInTools' | 'deferTools' | 'refusalFallback' | 'platformCard' | 'group' | 'fallback'> {
   return {
     // a roster Task offers only in a chat that turns it on (engine.subagents)
     group: str(data.group)?.toLowerCase(),
@@ -167,6 +167,8 @@ export function agentExtras(data: Record<string, unknown>): Pick<AgentDef, 'thin
     verifyCommand: str(data.verifyCommand ?? data['verify-command']),
     // opt-in tools (the browser) on top of the default tools
     optInTools: toList(data.optInTools ?? data['opt-in-tools']),
+    // tools kept out of requests until ToolSearch loads them (engine.deferMcp)
+    deferTools: toList(data.deferTools ?? data['defer-tools']),
     // platform awareness: false leaves the Conclave card out (platform/card.ts)
     platformCard: bool(data.platformCard ?? data['platform-card']),
   };
@@ -235,7 +237,7 @@ export function loadAgentsFromDir(dir: string, source: ExtensionSource, mapModel
       path: file,
       plugin,
     };
-    for (const k of ['hooks', 'recipes', 'ultra', 'verifyCommand', 'optInTools', 'refusalFallback', 'platformCard'] as const) if (def[k] === undefined) delete def[k];
+    for (const k of ['hooks', 'recipes', 'ultra', 'verifyCommand', 'optInTools', 'deferTools', 'refusalFallback', 'platformCard'] as const) if (def[k] === undefined) delete def[k];
     out.push(def);
   }
   return out;

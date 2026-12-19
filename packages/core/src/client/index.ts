@@ -342,7 +342,7 @@ export interface ContextUsageDto {
   measured?: number;
   toolCount: number;
   mcpTools: number;
-  /** MCP tools behind ToolSearch. */
+  /** Tools behind ToolSearch: MCP tools past mcp.deferAbove and the agent's deferTools. */
   deferredTools: number;
   messageCount: number;
   /** True when a summary replaced older messages. */

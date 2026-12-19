@@ -2668,10 +2668,10 @@ export class Engine implements EngineApi {
     }
     // runner extensions add per-session tools (a workflow step's StructuredOutput) or take some away
     const listed = this.runnerExtensions.size ? this.runnerExtensions.toolList(session, narrowed, depth) : narrowed;
-    return this.deferMcp(session, listed);
+    return this.deferMcp(session, listed, agent.deferTools);
   }
 
-  /** MCP tools each session has behind ToolSearch, as of its last toolsFor. */
+  /** Tools (MCP, and the agent's deferTools) each session has behind ToolSearch, as of its last toolsFor. */
   private deferred = new Map<string, Tool[]>();
   /** Promoted tool names per session, cached until the session gets a new message. */
   private promoted = new Map<string, { seq: number; names: string[] }>();
@@ -2679,25 +2679,30 @@ export class Engine implements EngineApi {
   /**
    * Past mcp.deferAbove MCP tools, a request carries the built-in tools,
    * ToolSearch and only the MCP tools a ToolSearch result in context named,
-   * in the order they were loaded (HARNESS-REVIEW item 18).
+   * in the order they were loaded (HARNESS-REVIEW item 18). The agent's
+   * deferTools (built-in tools it rarely calls) go behind ToolSearch the same way.
    */
-  private deferMcp(session: Session, tools: Tool[]): Tool[] {
-    const mcp = tools.filter((t) => t.name.startsWith('mcp__'));
+  private deferMcp(session: Session, tools: Tool[], deferTools: string[] = []): Tool[] {
+    const isMcp = (t: Tool) => t.name.startsWith('mcp__');
     const limit = this.config.get().mcp?.deferAbove ?? DEFAULT_DEFER_ABOVE;
-    if (mcp.length <= limit) {
+    const allMcp = tools.filter(isMcp).length > limit;
+    const lazy = new Set(deferTools);
+    const pool = tools.filter((t) => lazy.has(t.name) || (allMcp && isMcp(t)));
+    if (!pool.length) {
       this.deferred.delete(session.id);
       return tools;
     }
-    const byName = new Map(mcp.map((t) => [t.name, t]));
+    const byName = new Map(pool.map((t) => [t.name, t]));
     const loaded = this.promotedTools(session.id).map((n) => byName.get(n)).filter((t): t is Tool => !!t);
     const shown = new Set(loaded.map((t) => t.name));
-    const rest = mcp.filter((t) => !shown.has(t.name));
+    const rest = pool.filter((t) => !shown.has(t.name));
     this.deferred.set(session.id, rest);
-    // ToolSearch lists every MCP tool, so its description stays the same as tools load
-    return [...tools.filter((t) => !t.name.startsWith('mcp__')), toolSearchFor(mcp) as Tool, ...loaded];
+    const inPool = new Set(pool.map((t) => t.name));
+    // ToolSearch lists every deferred tool, so its description stays the same as tools load
+    return [...tools.filter((t) => !inPool.has(t.name)), toolSearchFor(pool) as Tool, ...loaded];
   }
 
-  /** The session's MCP tools that are not in its tool list now (empty when nothing is deferred). */
+  /** The session's deferred tools that are not in its tool list now (empty when nothing is deferred). */
   deferredToolsFor(sessionId: string): Tool[] {
     return this.deferred.get(sessionId) ?? [];
   }
@@ -2737,7 +2742,7 @@ export class Engine implements EngineApi {
 
   /** The memory profile a session's system prompt shows. */
   profileFor(session: Session, agent: AgentDef): MemoryEntry[] {
-    return this.memorySettings(this.accountOf(session)).enabled && chatUsesMemory(session) && !isUntrusted(session, agent.untrusted)
+    return agent.memory !== 'none' && this.memorySettings(this.accountOf(session)).enabled && chatUsesMemory(session) && !isUntrusted(session, agent.untrusted)
       ? this.memoryFor(this.accountOf(session)).profile({ project: this.memoryProject(session), agent: agent.name })
       : [];
   }

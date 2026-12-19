@@ -426,6 +426,7 @@ function agentFrontmatter(def: AgentDef): Record<string, unknown> {
     tools: def.tools,
     disallowedTools: def.disallowedTools,
     optInTools: def.optInTools,
+    deferTools: def.deferTools,
     model: def.model,
     color: def.color,
     icon: def.icon,
