@@ -699,6 +699,38 @@ export interface Checkpoint {
   root?: string;
 }
 
+/** One thing a Bash transfer moves (tools/transfer.ts): only the fields its output stated. */
+export interface TransferItem {
+  /** Stable within the call (curl, wget:0, git...), never the shown name. */
+  id: string;
+  verb: string;
+  name?: string;
+  /** Receiving objects, Compiling, Setting up... */
+  phase?: string;
+  unit?: 'bytes' | 'objects' | 'packages' | 'units';
+  done?: number;
+  /** Set only when the tool stated it and done <= total. */
+  total?: number;
+  /** Bytes received so far when the unit is a count (git). */
+  bytes?: number;
+  /** Bytes per second the tool printed. */
+  ratePerSec?: number;
+  /** The tool's own percent, as text when there is no total. */
+  percent?: number;
+  /** Seconds left the tool printed. */
+  etaSec?: number;
+}
+
+/** A Bash call's transfer state, whole each time: a newer revision replaces an older one. No items: recognized, nothing measured yet. */
+export interface TransferSnapshot {
+  verb: string;
+  label?: string;
+  /** When the command started running (after any approval). */
+  startedAt: number;
+  revision: number;
+  items: TransferItem[];
+}
+
 export interface Todo {
   content: string;
   activeForm?: string;
@@ -890,7 +922,8 @@ export type EngineEvent =
       text: string;
     }
   | { type: 'tool.started'; sessionId: string; messageId: string; toolUseId: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool.progress'; sessionId: string; toolUseId: string; text: string }
+  /** transfer: a download, copy or install's parsed progress (tools/transfer.ts), the whole state each time; only to the owner under the Next look. */
+  | { type: 'tool.progress'; sessionId: string; toolUseId: string; text: string; transfer?: TransferSnapshot }
   | { type: 'tool.completed'; sessionId: string; toolUseId: string; result: ToolResultBlock }
   | { type: 'approval.requested'; approval: ApprovalRequest }
   | { type: 'approval.resolved'; id: string; sessionId: string; response: ApprovalResponse }

@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -70,6 +71,7 @@ import dev.conclave.app.ui.theme.ConclaveColors
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.app.ui.theme.JetBrainsMono
 import dev.conclave.client.logic.ChatMarkdown
+import dev.conclave.client.logic.CodePreview
 import dev.conclave.client.logic.Diagrams
 import dev.conclave.client.logic.MdBlock
 import dev.conclave.client.logic.MdInline
@@ -344,6 +346,9 @@ internal fun WrapIconButton(on: Boolean, onToggle: (Boolean) -> Unit, tint: andr
 private fun CodeBlock(block: MdBlock.Code, reveal: InkState) {
     val c = Conclave.colors
     val (wrap, setWrap) = rememberWrap(block.lang)
+    // html, svg and long markdown blocks open in PreviewSheet (web ChatMarkdown Preview), once the fence closes
+    val preview = remember(block.lang, block.text, block.closed) { CodePreview.block(block.lang, block.text, block.closed) }
+    var previewing by remember { mutableStateOf(false) }
     Surface(
         color = c.bgSunk,
         shape = RoundedCornerShape(5.dp),
@@ -354,6 +359,7 @@ private fun CodeBlock(block: MdBlock.Code, reveal: InkState) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // while the fence line streams in the language is not known yet: show nothing rather than a wrong word
                 Text(block.lang.ifBlank { if (block.closed) "text" else "" }, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                if (preview != null) TextButton(onClick = { previewing = true }) { Text("Preview", style = ConclaveType.meta, color = c.fg2) }
                 WrapIconButton(wrap, setWrap)
                 CopyIconButton({ block.text }, label = "Copy code")
             }
@@ -371,6 +377,7 @@ private fun CodeBlock(block: MdBlock.Code, reveal: InkState) {
             }
         }
     }
+    if (previewing && preview != null) PreviewSheet(block.text, preview, onDismiss = { previewing = false })
 }
 
 @Composable

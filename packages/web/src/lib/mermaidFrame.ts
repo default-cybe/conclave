@@ -14,17 +14,21 @@ const DRAW_MS = 10_000;
 let frame: HTMLIFrameElement | undefined;
 let ready: Promise<void> | undefined;
 let n = 0;
-const waiting = new Map<number, (r: { svg?: string; error?: boolean }) => void>();
+/** Why a diagram did not draw, for the client log: a fixed word, never text from the fence. */
+export type DiagramFailure = 'load' | 'timeout' | 'parse' | 'layout' | 'sanitize' | 'decode';
+type Answer = { svg?: string; error?: DiagramFailure };
+const waiting = new Map<number, (r: Answer) => void>();
 let onReady: ((ok: boolean) => void) | undefined;
 
 function listen(e: MessageEvent) {
   if (!frame || e.source !== frame.contentWindow) return;
-  const d = e.data as { ready?: boolean; id?: number; svg?: unknown; error?: boolean };
+  const d = e.data as { ready?: boolean; id?: number; svg?: unknown; error?: unknown };
   if (typeof d?.ready === 'boolean') return onReady?.(d.ready);
   const done = typeof d?.id === 'number' ? waiting.get(d.id) : undefined;
   if (!done) return;
   waiting.delete(d.id!);
-  done(typeof d.svg === 'string' ? { svg: d.svg } : { error: true });
+  // the frame runs the fence's code: only a known word gets through
+  done(typeof d.svg === 'string' ? { svg: d.svg } : { error: d.error === 'parse' ? 'parse' : 'layout' });
 }
 
 function reset() {
@@ -32,7 +36,7 @@ function reset() {
   frame?.remove();
   frame = undefined;
   ready = undefined;
-  for (const done of waiting.values()) done({ error: true });
+  for (const done of waiting.values()) done({ error: 'load' });
   waiting.clear();
 }
 
@@ -68,14 +72,16 @@ function start(): Promise<void> {
 /** Mermaid's SVG for [src], not yet sanitised; throws when mermaid cannot read it or the frame does not answer. */
 export async function drawInFrame(src: string, dark: boolean, font: string): Promise<string> {
   ready ??= start();
-  await ready;
+  await ready.catch(() => {
+    throw new Error('Could not draw this diagram', { cause: 'load' satisfies DiagramFailure });
+  });
   const id = ++n;
-  const r = await new Promise<{ svg?: string; error?: boolean }>((done) => {
+  const r = await new Promise<Answer>((done) => {
     const t = setTimeout(() => {
       // stuck: the next diagram gets a fresh frame
       waiting.delete(id);
       reset();
-      done({ error: true });
+      done({ error: 'timeout' });
     }, DRAW_MS);
     waiting.set(id, (x) => {
       clearTimeout(t);
@@ -83,6 +89,6 @@ export async function drawInFrame(src: string, dark: boolean, font: string): Pro
     });
     frame!.contentWindow!.postMessage({ id, src, dark, font }, '*');
   });
-  if (!r.svg) throw new Error('Could not draw this diagram');
+  if (!r.svg) throw new Error('Could not draw this diagram', { cause: r.error ?? 'layout' });
   return r.svg;
 }

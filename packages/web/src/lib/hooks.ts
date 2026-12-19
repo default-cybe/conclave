@@ -77,25 +77,39 @@ function ticker(ms: number) {
   return t;
 }
 
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+function step(ms: number, t: ReturnType<typeof ticker>) {
+  t.timer = setTimeout(
+    () => {
+      for (const s of t.subs) s();
+      if (t.subs.size && !hidden()) step(ms, t);
+      else t.timer = undefined;
+    },
+    ms - (Date.now() % ms) + 4,
+  );
+}
+
+// a hidden page shows no clock: the tickers stop, and catch up at once when it shows again
+function onVisibility() {
+  for (const [ms, t] of tickers) {
+    clearTimeout(t.timer);
+    t.timer = undefined;
+    if (hidden() || !t.subs.size) continue;
+    for (const s of t.subs) s();
+    step(ms, t);
+  }
+}
+
 /** Re-render every `ms` (countdowns, elapsed counters, relative times). Returns now, quantized to `ms`. */
 export function useNow(ms = 1000): number {
   const t = ticker(ms);
   return useSyncExternalStore(
     (cb) => {
       t.subs.add(cb);
-      if (!t.timer) {
-        const step = () => {
-          t.timer = setTimeout(
-            () => {
-              for (const s of t.subs) s();
-              if (t.subs.size) step();
-              else t.timer = undefined;
-            },
-            ms - (Date.now() % ms) + 4,
-          );
-        };
-        step();
-      }
+      // the same listener twice is one listener
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+      if (!t.timer && !hidden()) step(ms, t);
       return () => {
         t.subs.delete(cb);
         if (!t.subs.size && t.timer) {

@@ -2097,7 +2097,20 @@ fn panel_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("meeting-panel").build()
 }
 
+/// WEBKIT_DISABLE_DMABUF_RENDERER=1 when an NVIDIA driver is loaded and the
+/// user set nothing: WebKitGTK's DMA-BUF renderer on NVIDIA (Wayland above all)
+/// keeps the web process busy and can draw a blank window. A value the user set wins.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn webkit_env(set: bool, nvidia: bool) -> Option<(&'static str, &'static str)> {
+    (!set && nvidia).then_some(("WEBKIT_DISABLE_DMABUF_RENDERER", "1"))
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Some((k, v)) = webkit_env(std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some(), std::path::Path::new("/proc/driver/nvidia/version").exists()) {
+        // SAFETY: first thing in main, before any thread starts
+        unsafe { std::env::set_var(k, v) };
+    }
     tauri::Builder::default()
         // Must be first. A second launch focuses this one; deep links are forwarded.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -2301,6 +2314,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dmabuf_is_turned_off_only_on_nvidia_and_only_when_unset() {
+        assert_eq!(webkit_env(false, true), Some(("WEBKIT_DISABLE_DMABUF_RENDERER", "1")));
+        assert_eq!(webkit_env(true, true), None);
+        assert_eq!(webkit_env(false, false), None);
+        assert_eq!(webkit_env(true, false), None);
+    }
 
     #[test]
     fn a_hidden_session_page_parks_after_ten_minutes_and_the_home_page_stays() {

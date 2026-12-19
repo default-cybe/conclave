@@ -325,8 +325,9 @@ object SessionDetails {
     /** The Files tab's groups, in order, with their words. */
     val GROUPS = listOf("generated" to "Generated", "screenshot" to "Screenshots", "uploaded" to "Uploaded")
 
-    /** Pictures and videos go in the grid; the rest are rows. */
-    fun isMedia(f: SessionFile): Boolean = f.mediaType.startsWith("image/") || f.mediaType.startsWith("video/")
+    /** Pictures and videos go in the grid; the rest are rows. An SVG is a row: the grid's thumbnails cannot draw one, a tap opens its preview. */
+    fun isMedia(f: SessionFile): Boolean =
+        (f.mediaType.startsWith("image/") && !f.mediaType.startsWith("image/svg")) || f.mediaType.startsWith("video/")
 
     private val FENCE = Regex("```([\\w-]*)[^\\n]*\\n([\\s\\S]*?)```")
 

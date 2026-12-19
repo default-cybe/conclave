@@ -12,6 +12,15 @@ import { useCopy } from '@/lib/hooks';
 import { Swap } from '@/components/motion';
 import { MediaButton } from '@/components/ui/ImageViewer';
 import { useUi } from '@/store/ui';
+import { clientLog } from '@/lib/clientLog';
+import type { DiagramFailure } from '@/lib/mermaidFrame';
+
+const FAILURES: readonly DiagramFailure[] = ['load', 'timeout', 'parse', 'layout', 'sanitize', 'decode'];
+
+/** One diagram.failed line in the hub's client log: the kind and a fixed word, never the fence. */
+function logFailure(kind: DiagramKind, cause: unknown) {
+  clientLog('warn', 'diagram.failed', { kind, code: FAILURES.includes(cause as DiagramFailure) ? (cause as DiagramFailure) : 'layout' });
+}
 
 export type DiagramKind = 'mermaid' | 'svg';
 
@@ -57,13 +66,16 @@ function useDrawn(kind: DiagramKind, code: string, dark: boolean): Drawn | undef
       .then((d) => {
         if (kind === 'svg') {
           const svg = d.cleanSvg(code);
-          return svg ?? Promise.reject(new Error('not an svg'));
+          return svg ?? Promise.reject(new Error('not an svg', { cause: 'sanitize' }));
         }
         return d.renderMermaid(code, dark);
       })
       .then(
         (svg) => done({ key, svg }),
-        () => done({ key, failed: true }),
+        (e: unknown) => {
+          logFailure(kind, (e as Error | undefined)?.cause);
+          done({ key, failed: true });
+        },
       );
     return () => {
       alive = false;
@@ -143,7 +155,10 @@ export function Diagram({ kind, source, code }: { kind: DiagramKind; source: str
       ) : (
         <MediaButton item={{ key: `diagram:${drawn.key}`, name: kind === 'mermaid' ? 'diagram.svg' : 'picture.svg', mediaType: 'image/svg+xml', src }} label={`Open ${word.toLowerCase()} full size`} className="block w-full px-3 pb-3">
           {/* an <img>, not inline: the SVG's <style> and ids cannot reach the page (cleanSvg too, lib/diagram.ts) */}
-          <img src={src} alt={word} onError={() => setBroken(src)} className="mx-auto block h-auto w-full" style={{ maxWidth: naturalWidth(drawn.svg) ?? '100%' }} />
+          <img src={src} alt={word} onError={() => {
+              logFailure(kind, 'decode');
+              setBroken(src);
+            }} className="mx-auto block h-auto w-full" style={{ maxWidth: naturalWidth(drawn.svg) ?? '100%' }} />
         </MediaButton>
       )}
     </div>

@@ -54,7 +54,7 @@ export function renderMermaid(src: string, dark: boolean): Promise<string> {
     const font = `${getComputedStyle(document.body).fontFamily || 'inherit'}, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
     const svg = await import('./mermaidFrame').then((f) => f.drawInFrame(src, dark, font));
     const clean = cleanSvg(svg);
-    if (!clean) throw new Error('Could not draw this diagram');
+    if (!clean) throw new Error('Could not draw this diagram', { cause: 'sanitize' });
     return clean;
   };
   const p = queue.then(run, run);

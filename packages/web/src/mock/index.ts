@@ -3,7 +3,7 @@
  * @conclave/core/client against in-memory fixtures and streams engine events
  * through a fake WebSocket, so the UI can be built before the hub exists.
  */
-import type { ApprovalResponse, ContentBlock, Device, EngineEvent, EngineEventEnvelope, Message, Session, Task, Routine, RoutineRun, MemoryEntry, Todo } from '@conclave/core/types';
+import type { ApprovalResponse, ContentBlock, Device, EngineEvent, EngineEventEnvelope, Message, Session, Task, Routine, RoutineRun, MemoryEntry, Todo, TransferSnapshot } from '@conclave/core/types';
 import type { AppDto, ContextUsageDto, ModelGroup, ProviderKeyDto, SwitchEstimate } from '@conclave/core/client';
 import { DEFAULT_CONFIG } from '@conclave/core/config/schema';
 import { DEFAULT_LANE, detectLanes, laneOf } from '@conclave/core/security/lanes';
@@ -310,7 +310,7 @@ async function streamText(m: Message, index: number, kind: 'text' | 'thinking', 
   }
 }
 
-async function runTool(sessionId: string, m: Message, name: string, input: Record<string, unknown>, result: { content: string; meta?: Record<string, unknown>; isError?: boolean; progress?: string[]; delay?: number }) {
+async function runTool(sessionId: string, m: Message, name: string, input: Record<string, unknown>, result: { content: string; meta?: Record<string, unknown>; isError?: boolean; progress?: string[]; transfers?: TransferSnapshot[]; delay?: number }) {
   const id = uid('tu');
   m.content.push({ type: 'tool_use', id, name, input });
   emit({ type: 'tool.started', sessionId, messageId: m.id, toolUseId: id, name, input });
@@ -319,6 +319,11 @@ async function runTool(sessionId: string, m: Message, name: string, input: Recor
   for (const line of result.progress ?? []) {
     await sleep(140 + Math.random() * 180);
     emit({ type: 'tool.progress', sessionId, toolUseId: id, text: line + '\n' });
+  }
+  // the hub's parsed transfer (core tools/transfer.ts), as a Next hub sends it
+  for (const transfer of result.transfers ?? []) {
+    await sleep(700);
+    emit({ type: 'tool.progress', sessionId, toolUseId: id, text: '', transfer: { ...transfer, startedAt: started } });
   }
   await sleep(result.delay ?? 400);
   const block = { type: 'tool_result' as const, toolUseId: id, content: result.content, isError: result.isError, meta: { durationMs: Date.now() - started, ...result.meta } };
@@ -367,6 +372,12 @@ async function runScenario() {
   // calls in a row: one group, open while it runs, closed once the next words start (CHAT-AND-MOTION 6.3)
   await runTool(S, m1, 'Read', { file_path: 'packages/server/src/auth.ts' }, { content: "import { jwtVerify } from 'jose';\nimport type { MiddlewareHandler } from 'hono';\n\nconst SECRET = new TextEncoder().encode(process.env.CONCLAVE_JWT_SECRET!);", delay: 700 });
   await runTool(S, m1, 'Grep', { pattern: 'iss: ', path: 'packages/server/src' }, { content: 'packages/server/src/pair.ts:41:  return new SignJWT({ sub, kind, iss: "conclave" })', delay: 600 });
+  await runTool(S, m1, 'Bash', { command: 'curl -L -o jose-5.9.6.tgz https://registry.npmjs.org/jose/-/jose-5.9.6.tgz', description: 'Fetch the jose tarball' }, {
+    content: '(no output)',
+    meta: { exitCode: 0 },
+    transfers: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ verb: 'Downloading', label: 'jose-5.9.6.tgz', startedAt: 0, revision: i, items: [{ id: 'curl', verb: 'Downloading', name: 'jose-5.9.6.tgz', unit: 'bytes' as const, done: Math.min(i * 61_440, 405_504), total: 405_504, ratePerSec: 61_440, etaSec: Math.max(0, 7 - i) }] })),
+    delay: 300,
+  });
   await runTool(S, m1, 'Edit', { file_path: 'packages/server/src/auth.ts', old_string: 'const { payload } = await jwtVerify<Claims>(token, SECRET);', new_string: 'const { payload } = await jwtVerify<Claims>(token, SECRET, VERIFY);' }, { content: 'Edited packages/server/src/auth.ts', meta: { diff: D.AUTH_DIFF_2, path: 'packages/server/src/auth.ts' }, delay: 500 });
   finish(m1);
   emit({ type: 'todo.updated', sessionId: S, todos: setTodo(S, 3, 'completed', 4, 'in_progress') });
@@ -584,7 +595,7 @@ registerIdentity(ctx);
 registerFriends(ctx);
 seedAddresses();
 
-const hub = { name: 'madx', version: '0.1.0', startedAt: D.NOW - 3 * 24 * 3_600_000, devices: D.devices.length, publicUrl: 'https://madx.tail4e2a.ts.net:7420', defaultModel: 'anthropic/claude-sonnet-5-5', features: ['acp', 'gateway', 'push', 'memory', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions'] };
+const hub = { name: 'madx', version: '0.1.0', startedAt: D.NOW - 3 * 24 * 3_600_000, devices: D.devices.length, publicUrl: 'https://madx.tail4e2a.ts.net:7420', defaultModel: 'anthropic/claude-sonnet-5-5', features: ['acp', 'gateway', 'push', 'memory', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions', 'transfer-progress'] };
 
 on('GET', '/api/info', async () => ({ ...hub, fingerprint: (await mockIdentity()).fingerprint }));
 // the owner's account; its layout of Side by side starts with three sessions (?split=0 starts empty)

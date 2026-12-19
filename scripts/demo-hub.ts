@@ -15,6 +15,7 @@
  *   Move session routes    an open AskUserQuestion: "Keep the old API route?"
  *   Plan the week          a plain chat with a short answer
  *   How a message travels  a chat whose reply has two mermaid diagrams and a broken one
+ *   A status card          a chat whose reply has an html block (the apps' Preview)
  *   review-login-fix       a workflow run with one agent still working
  *   Raise the session timeout  a repo session on fernway/portal from a fake
  *                          GitHub (local bare repos and a small API): one
@@ -428,6 +429,20 @@ function scenarios(repo: string): Scenario[] {
             {
               text:
                 'The path a message takes:\n\n```mermaid\nflowchart LR\n  A[Phone] --> B{Hub}\n  B --> C[Model]\n  B --> D[(Memory)]\n```\n\nOne turn, in order:\n\n```mermaid\nsequenceDiagram\n  You->>Hub: ask\n  Hub->>Model: prompt\n  Model-->>Hub: reply\n  Hub-->>You: answer\n```\n\nAnd one that is not finished:\n\n```mermaid\nflowchart LR\n  A --> \n```',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      // an html block in a reply: the apps' Preview renders it in a locked-down page
+      match: 'Make me a small status card in HTML',
+      steps: [
+        {
+          blocks: [
+            {
+              text:
+                'Here it is:\n\n```html\n<!doctype html>\n<html><head><title>Status</title>\n<style>body{font:16px system-ui;margin:24px;color:#1d1d1f}.card{border:1px solid #ddd;border-radius:12px;padding:20px;max-width:320px}.ok{color:#1a7f37;font-weight:600}</style></head>\n<body><div class="card"><h2>Fernway hub</h2><p class="ok">All systems normal</p><p>3 devices online, last backup 2 h ago.</p><a href="https://example.com">Details</a></div>\n<script>document.querySelector(".ok").textContent += " (live)"</script></body></html>\n```',
             },
           ],
         },
@@ -1103,6 +1118,13 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     if (s.status !== 'idle') return false;
     return (await api.messages(diagrams.id)).some((m) => m.role === 'assistant' && JSON.stringify(m.content).includes('sequenceDiagram'));
   }, () => sessionState(diagrams.id));
+  // a chat whose reply has an html block (the apps preview it)
+  const page = await api.createSession({ kind: 'chat', title: 'A status card', prompt: 'Make me a small status card in HTML.' });
+  await waitFor('the html answer', async () => {
+    const s = await api.getSession(page.id);
+    if (s.status !== 'idle') return false;
+    return (await api.messages(page.id)).some((m) => m.role === 'assistant' && JSON.stringify(m.content).includes('Fernway hub'));
+  }, () => sessionState(page.id));
 
   // (c) an open question
   const routes = await api.createSession({ title: 'Move session routes to v2', agent: 'coder', cwd: repo, device: mac, prompt: 'Move the session endpoints under /api/v2 and update the web client.' });
@@ -1302,7 +1324,7 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     process.exit(0);
   }
 
-  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, diagrams: diagrams.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, meeting, friends, shares, sharedProjects, github: github.url };
+  const info = { url: hub, addresses, token, password, people: { riley: { password: rileyPassword, session: trip.id } }, code: pairing.code, deepLink, fingerprint, home: root, device: mac, sessions: { fix: fix.id, push: push.id, routes: routes.id, chat: chat.id, diagrams: diagrams.id, page: page.id, repo: repoSession.id, conclaveMac: conclave.mac, conclaveHub: conclave.hub, conclaveImported: conclave.imported, calendar: calendar.session, hunt }, workflowRun, memoryItem, meeting, friends, shares, sharedProjects, github: github.url };
   if (opts.info) writeFileSync(opts.info, JSON.stringify(info, null, 2) + '\n');
 
   const web = running.conclave.webDir ? `${hub}/#token=${token}` : 'not built (bun run --filter @conclave/web build, then start this again)';

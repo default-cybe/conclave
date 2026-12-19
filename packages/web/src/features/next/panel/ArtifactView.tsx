@@ -43,7 +43,7 @@ export function ArtifactIcon({ lang, className }: { lang: PreviewDoc['lang']; cl
  * ready, then gets the document. A srcdoc frame would inherit the app's CSP
  * and refuse every inline script.
  */
-function ScriptFrame({ doc, title }: { doc: string; title: string }) {
+export function ScriptFrame({ doc, title }: { doc: string; title: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     const on = (e: MessageEvent) => {

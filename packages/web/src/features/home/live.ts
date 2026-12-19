@@ -95,15 +95,28 @@ function tick() {
   }
 }
 
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+// a hidden page shows no rate: the timer stops, and the rate is worked out again when it shows
+function onVisibility() {
+  clearInterval(timer);
+  timer = undefined;
+  if (hidden() || !subs.size) return;
+  tick();
+  timer = setInterval(tick, 1000);
+}
+
 function subscribe(cb: () => void) {
   subs.add(cb);
   if (!unsubStore) observe();
-  if (!timer) timer = setInterval(tick, 1000);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  if (!timer && !hidden()) timer = setInterval(tick, 1000);
   return () => {
     subs.delete(cb);
     if (!subs.size) {
       clearInterval(timer);
       timer = undefined;
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       unsubStore?.();
       unsubStore = null;
     }
