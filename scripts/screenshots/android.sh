@@ -162,12 +162,12 @@ await_text() {
   return 1
 }
 
-# the side panel's mode picker ("What to start: Chat", web ModeSwitch on a phone; the panel must be open): open it and pick the mode $1
+# the side panel's mode tabs (each described "Code. <detail>", web ModeSwitch; the panel must be open): tap the mode $1
 pick() {
-  await_text "What to start*" 10 tap && sleep 1 && await_text "$1" 10 tap
+  await_text "$1. *" 10 tap
 }
 
-# open the side panel and pick the mode $1 in its picker, then close the panel
+# open the side panel and tap the mode $1 in its tabs, then close the panel
 panel_pick() {
   local ok=0
   await_text Menu 15 tap && sleep 2 && pick "$1" || ok=1
@@ -329,16 +329,16 @@ for t in light dark; do
   # the account row's menu; Back closes it and leaves the panel open (#485)
   { await_text Sam 10 tap && await_text "Log out" 10 && sleep 1 && shot "account-menu-$t.png"; } || true
   dump && find_text "Log out" >/dev/null && { adb shell input keyevent KEYCODE_BACK; sleep 1; }
-  # the mode picker, then Code's groups with "+" and a row's long-press menu, then Security's hunts (#485)
-  { pick Code && sleep 1 && await_text "What to start: Code" 10 && sleep 2 && shot "panel-code-$t.png"; } || true
+  # the mode tabs, then Code's groups with "+" and a row's long-press menu, then Security's hunts (#485)
+  { pick Code && sleep 3 && shot "panel-code-$t.png"; } || true
   { long_press "Fix login redirect" && await_text Archive 10 && sleep 1 && shot "row-menu-$t.png" && adb shell input keyevent KEYCODE_BACK && sleep 2; } || true
   # a group's "+": Home in Code, starting in that group's folder; then the panel again
   { await_text "New session in fernway-web" 10 tap && sleep 3 && shot "group-plus-$t.png" && await_text Menu 15 tap && sleep 2; } || true
-  # Security (turned on for the demo account above): its hunts and the picker's five modes
-  { pick Security && sleep 1 && await_text "What to start: Security" 10 && sleep 2 && shot "panel-security-$t.png"; } || true
-  # the panel's mode picker: Chat, Assistant, Code, Security, Canvas
-  await_text "What to start*" 10 tap && sleep 1 && await_text Canvas 10 && shot "mode-picker-$t.png"
-  await_text Chat 10 tap && sleep 3 && shot "chats-$t.png"
+  # Security (turned on for the demo account above): its hunts and the tabs' five modes
+  { pick Security && sleep 3 && shot "panel-security-$t.png"; } || true
+  # the panel's mode tabs: Chat, Assistant, Code, Security, Canvas
+  await_text "Canvas. *" 10 && shot "mode-picker-$t.png"
+  pick Chat && sleep 3 && shot "chats-$t.png"
   # a mode tap keeps the panel open over the top bar and its Menu button
   close_panel
   panel_pick Code && sleep 3 && shot "code-$t.png"
@@ -550,7 +550,7 @@ for t in light dark; do
   canvas_ids() { curl -fsS -H "authorization: Bearer $token" "$hub/api/sessions" | python3 -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin) if s.get("title") == "Canvas"))'; }
   canvas_before=$(canvas_ids)
   await_text Menu 30
-  panel Canvas
+  panel_pick Canvas
   await_text "Library workflows" 20
   await_text New 10 tap
   await_text "Tap Nodes to add a block" 20
