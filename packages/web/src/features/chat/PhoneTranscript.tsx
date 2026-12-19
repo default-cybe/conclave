@@ -57,7 +57,7 @@ import { ErrorBody, NoticeLine, SummaryLine } from './Notices';
 import { buildUnits, KeepPlace, keepHeights, useAnchoring, whenIdle, type Unit } from './MessageList';
 import { PhonePending, storedWord } from './Pending';
 import { callMs, callStatus, editFiles, groupNow, Terminal, took, useSubagent, useSubagentNow, useToolState, useWaitingKey, webResults, workSteps, type ThoughtItem, type ToolItem, type WorkItem } from './ToolRows';
-import { groupState, pinned, segment, troubleWords, workName } from './toolGroups';
+import { groupState, heldCalls, segment, troubleWords, workName } from './toolGroups';
 import { FanOutCard, useFolded } from './FanOutCard';
 import { TASK_TOOLS, taskToolWords } from './fanOut';
 import { WorkflowRow } from '../workflows/WorkflowCard';
@@ -405,7 +405,9 @@ function PhoneGroup({ entries, sessionId, live, pictures }: { entries: WorkItem[
   // null: closed, as the finished turn shows it; true or false: you chose, and it stays so as the turn goes on
   const [chosen, setChosen] = useState<boolean | null>(null);
   const open = chosen ?? false;
-  const held = open ? [] : calls.filter((_, i) => pinned(statuses[i]));
+  const next = useNext();
+  // closed, a waiting call and (Next) up to three running transfers stay in view (#571)
+  const { held, more } = open ? { held: [], more: 0 } : heldCalls(calls, statuses, (c) => next && !!c.run?.transfer);
   const stat =
     state.state === 'waiting' ? (
       <span className="text-warn">waiting</span>
@@ -421,7 +423,7 @@ function PhoneGroup({ entries, sessionId, live, pictures }: { entries: WorkItem[
         {stat && <span className="num shrink-0 tx-14">{stat}</span>}
         <ChevronRight aria-hidden strokeWidth={2} className={cn('size-4 shrink-0 text-fg-4 transition-transform duration-[var(--dur-1)]', open && 'rotate-90')} />
       </button>
-      {(open || held.length > 0) && (
+      {(open || held.length > 0 || more > 0) && (
         <ul className={cn('m-0 mb-1 list-none border-l border-rule p-0 pl-3', open && chosen && 'anim-fade')}>
           {open
             ? entries.map((e) =>
@@ -440,6 +442,13 @@ function PhoneGroup({ entries, sessionId, live, pictures }: { entries: WorkItem[
                   <CallRow item={c} sessionId={sessionId} />
                 </li>
               ))}
+          {!open && more > 0 && (
+            <li>
+              <button type="button" onClick={() => setChosen(true)} className="nx-prog-more min-h-11">
+                +{more} more
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {/* the group's pictures, once, open or closed: its rows draw none */}
@@ -493,7 +502,7 @@ function CallRow({ item, sessionId, pictures = [] }: { item: ToolItem; sessionId
   // the Next look: a download, copy or install shows its progress under the row (#571)
   const pics = (
     <>
-      {next && tool.name === 'Bash' && <ProgressRow output={output} status={status} since={item.run?.startedAt} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
+      {next && tool.name === 'Bash' && <ProgressRow output={output} status={status} since={item.run?.startedAt} transfer={item.run?.transfer} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
       <ToolImages items={pictures} className="mb-2" />
     </>
   );

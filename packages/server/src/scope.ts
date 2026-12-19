@@ -3,9 +3,8 @@
  * route-policy.ts decides who may call a route and checks the ids in its
  * path; a handler uses these for what is in the body and for lists.
  */
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Context } from 'hono';
+import { hubNextOn } from '@conclave/core/config/next.ts';
 import type { EngineApi } from '@conclave/core/engine/api.ts';
 import { OWNER_ID, isMember } from '@conclave/core/people/context.ts';
 import { shownName } from '@conclave/core/client/people.ts';
@@ -37,10 +36,7 @@ export function ownerOnly(c: Context<HonoEnv>): void {
  * older hub would hand ui.next from config.json to members.
  */
 export function nextOn(engine: EngineApi, c: Context<HonoEnv>): boolean {
-  if (c.get('auth')?.role !== 'owner') return false;
-  if ((engine.config.get().ui as { next?: unknown } | undefined)?.next === true) return true;
-  const home = engine.config.paths?.home;
-  return !!home && existsSync(join(home, 'ui-next'));
+  return c.get('auth')?.role === 'owner' && hubNextOn(engine.config);
 }
 
 /** A member may start agents that ship and plugin agents only; another name reads as unknown. */
