@@ -13,6 +13,11 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Android: the side panel shows Chat, Assistant and Code as tabs again.
 
+### Fixed
+
+- Linux app: diagrams in replies draw again when the system's default sans-serif font is one WebKit cannot measure, instead of "Could not draw this diagram".
+- Linux app: smoother and lighter when idle. With an NVIDIA driver it turns off WebKit's DMA-BUF renderer, an idle pet no longer animates, and stutters while scrolling or typing show in the hub's logs as perf.frames.
+
 ## [0.4.150] - 2026-12-17
 
 ### Fixed

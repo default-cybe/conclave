@@ -7,7 +7,7 @@
  */
 import { beforeEach, expect, test } from 'bun:test';
 import type { ClientLogBatch } from '@conclave/core/client';
-import { _clientLogState, _resetClientLog, clientLog, flush, foldPath, logRequestFailure, noteLongTask, platformName, reportLongTasks, startClientLog } from '../src/lib/clientLog';
+import { _clientLogState, _resetClientLog, clientLog, flush, foldPath, logRequestFailure, noteFrameGap, noteLongTask, platformName, reportFrameGaps, reportLongTasks, startClientLog } from '../src/lib/clientLog';
 import { componentPath } from '../src/components/ErrorBoundary';
 import { filesWords } from '../src/features/settings/logs';
 
@@ -117,4 +117,22 @@ test('Settings, Logs: the files in words', () => {
   expect(filesWords({ files: 0, bytes: 0 })).toBe('No files yet');
   expect(filesWords({ files: 12, bytes: 4_812_000, oldest: '2026-10-10', newest: '2026-10-21' })).toBe('12 files, 4.6 MB, 2026-10-10 to 2026-10-21');
   expect(filesWords({ files: 1, bytes: 900, oldest: '2026-10-21', newest: '2026-10-21' })).toBe('1 file, 900 B, 2026-10-21');
+});
+
+test('frame gaps over 50 ms go as one perf.frames summary a minute (WebKitGTK has no longtask)', () => {
+  _resetClientLog();
+  startClientLog(async () => undefined);
+  noteFrameGap(16);
+  noteFrameGap(48);
+  reportFrameGaps(10 * 60_000, '/');
+  expect(_clientLogState().queue.length).toBe(0);
+  noteFrameGap(120.4);
+  noteFrameGap(900);
+  reportFrameGaps(10 * 60_000, '/s/ses_0mvhhgjec6nozowliiu');
+  noteFrameGap(200);
+  reportFrameGaps(10 * 60_000 + 30_000, '/');
+  const q = _clientLogState().queue;
+  expect(q.length).toBe(1);
+  expect(q[0]!.event).toBe('perf.frames');
+  expect(q[0]!.fields).toEqual({ count: 2, maxMs: 900, totalMs: 1020, path: '/s/:id' });
 });

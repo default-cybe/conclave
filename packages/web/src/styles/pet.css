@@ -74,6 +74,10 @@
 .cv-pet:is([data-state='done'], [data-state='failed']) .p-body {
   animation: none;
 }
+/* an idle or parked pet moves only under the pointer: an idle page draws no frames (WebKitGTK sat at 85% CPU) */
+.cv-pet:is([data-state='idle'], [data-state='parked']):not(:hover) * {
+  animation-play-state: paused;
+}
 .cv-pet .p-blink {
   transform-origin: 14px 12.6px;
 }

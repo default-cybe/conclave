@@ -15,7 +15,9 @@
  * 'longtask', where the browser has it) go as one perf.longtasks summary a
  * minute at most, and the JS heap (performance.memory, Chromium only) as
  * perf.memory every 5 minutes. The observer is the browser's own: nothing
- * runs per frame.
+ * runs per frame. Where there is no longtask (WebKitGTK, the Linux app),
+ * frames are timed only for 2 seconds after input, and gaps over 50 ms go as
+ * one perf.frames summary a minute at most: an idle page draws no frames.
  */
 import type { ClientLogBatch, ClientLogEvent, LogLevel } from '@conclave/core/client';
 import { version as CLIENT_VERSION } from '../../package.json';
@@ -192,6 +194,48 @@ export function reportLongTasks(now = Date.now(), path = typeof location === 'un
   clientLog(maxMs >= 1000 ? 'warn' : 'info', 'perf.longtasks', { count, maxMs: Math.round(maxMs), totalMs: Math.round(totalMs), path: foldPath(path) });
 }
 
+let frameGaps = { count: 0, maxMs: 0, totalMs: 0 };
+let frameGapsSentAt = 0;
+
+/** Count one gap between two animation frames (ms); a gap over 50 ms is a dropped-frame stall. */
+export function noteFrameGap(ms: number): void {
+  if (ms <= 50) return;
+  frameGaps.count++;
+  frameGaps.totalMs += ms;
+  if (ms > frameGaps.maxMs) frameGaps.maxMs = ms;
+}
+
+/** The perf.frames summary, at most one a minute, like perf.longtasks. */
+export function reportFrameGaps(now = Date.now(), path = typeof location === 'undefined' ? '' : location.pathname): void {
+  if (!frameGaps.count || now - frameGapsSentAt < LONGTASK_EVERY_MS) return;
+  const { count, maxMs, totalMs } = frameGaps;
+  frameGaps = { count: 0, maxMs: 0, totalMs: 0 };
+  frameGapsSentAt = now;
+  clientLog(maxMs >= 1000 ? 'warn' : 'info', 'perf.frames', { count, maxMs: Math.round(maxMs), totalMs: Math.round(totalMs), path: foldPath(path) });
+}
+
+/** Time frames for 2 s after each input, so lag while scrolling or typing shows without a frame loop when idle. */
+function watchFrames(): void {
+  let last = 0;
+  let until = 0;
+  let running = false;
+  const tick = (t: number) => {
+    if (last) noteFrameGap(t - last);
+    last = t;
+    if (performance.now() < until && document.visibilityState === 'visible') return void requestAnimationFrame(tick);
+    running = false;
+    last = 0;
+    reportFrameGaps();
+  };
+  const poke = () => {
+    until = performance.now() + 2000;
+    if (running) return;
+    running = true;
+    requestAnimationFrame(tick);
+  };
+  for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(e, poke, { passive: true, capture: true });
+}
+
 /** The JS heap in MB, where the browser tells it (Chromium: the Windows desktop app and Chrome). */
 function reportMemory(): void {
   const m = (performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
@@ -209,7 +253,7 @@ function watchSlowness(): void {
       }).observe({ type: 'longtask', buffered: true });
       // a burst then quiet still gets its summary
       setInterval(() => reportLongTasks(), LONGTASK_EVERY_MS);
-    }
+    } else if (typeof requestAnimationFrame === 'function' && typeof addEventListener === 'function') watchFrames();
     if (typeof performance !== 'undefined' && 'memory' in performance) setInterval(reportMemory, MEMORY_EVERY_MS);
   } catch {
     /* logging never breaks the app */
@@ -233,6 +277,8 @@ export function _resetClientLog(): void {
   soon = undefined;
   longTasks = { count: 0, maxMs: 0, totalMs: 0 };
   longTasksSentAt = 0;
+  frameGaps = { count: 0, maxMs: 0, totalMs: 0 };
+  frameGapsSentAt = 0;
 }
 
 /** For the request wrapper: a failed call, with its status (0: no answer). */
