@@ -1017,6 +1017,14 @@ release:
   to your app menu (`~/.local/share/applications/conclave.desktop`, kept
   pointing at the AppImage when you move it).
 
+  **Wayland and NVIDIA.** With an NVIDIA driver loaded
+  (`/proc/driver/nvidia/version` exists) the app sets
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` itself, unless you set it: WebKitGTK's
+  DMA-BUF renderer keeps the page busy and can show a blank window there. To
+  undo it, start the app with `WEBKIT_DISABLE_DMABUF_RENDERER=0`. If the window
+  is still blank or slow, try `WEBKIT_DISABLE_COMPOSITING_MODE=1`, or
+  `__NV_PRIME_RENDER_OFFLOAD=0` when the session sets PRIME offload for every app.
+
 On first launch, choose **Connect to a hub**, or **Run the hub on this
 computer** when this computer is the hub (section 1d). To connect, enter the
 hub's address and pick how to sign in:

@@ -49,6 +49,10 @@ describe('artifact sandbox', () => {
     const v = src('features/next/panel/ArtifactView.tsx');
     expect(v).toMatch(/scripts \? \(\s*<ScriptFrame/);
     expect(v).toContain('src={SANDBOX_HOST}');
+    // Classic too: its srcdoc frame inherited the app's CSP, so Allow scripts ran nothing
+    const classic = src('features/conversation/Preview.tsx');
+    expect(classic).toMatch(/view === 'preview' && scripts \? \(\s*(\/\/[^\n]*\s*)?<ScriptFrame doc=\{srcdoc\}/);
+    expect(classic).not.toMatch(/srcDoc=\{srcdoc\}[^>]*allow-scripts|allow-scripts[^>]*srcDoc=\{srcdoc\}/);
     const host = readFileSync(new URL('../public/sandbox.html', import.meta.url), 'utf8');
     expect(host).toContain("e.source !== parent");
     expect(host).toContain("setAttribute('sandbox', 'allow-scripts')");

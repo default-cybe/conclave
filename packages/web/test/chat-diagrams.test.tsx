@@ -23,7 +23,8 @@ const rendered: string[] = [];
 mock.module('../src/lib/mermaidFrame', () => ({
   async drawInFrame(src: string) {
     rendered.push(src);
-    if (src.trim().endsWith('-->')) throw new Error('Could not draw this diagram');
+    // the frame's answer for a parse error: a code, never the message (which quotes the fence)
+    if (src.trim().endsWith('-->')) throw new Error('Could not draw this diagram', { cause: 'parse' });
     return FLOW_SVG;
   },
 }));
@@ -103,12 +104,17 @@ describe('mermaid fences in a reply', () => {
     }
   });
 
-  test('bad syntax falls back to the code and one quiet line', async () => {
-    const { host, done } = await mount('```mermaid\nflowchart LR\n  A -->\n```\n');
+  test('bad syntax falls back to the code and one quiet line, and logs only a code', async () => {
+    const { _clientLogState, _resetClientLog } = await import('../src/lib/clientLog');
+    _resetClientLog();
+    const { host, done } = await mount('```mermaid\nflowchart LR\n  Secret[Owner note] -->\n```\n');
     try {
+      const q = _clientLogState().queue;
+      expect(q.map((e) => [e.event, e.fields])).toEqual([['diagram.failed', { kind: 'mermaid', code: 'parse' }]]);
+      expect(JSON.stringify(q)).not.toContain('Secret');
       const box = host.querySelector('[data-diagram="failed"]')!;
       expect(box).not.toBeNull();
-      expect(box.querySelector('pre')!.textContent).toContain('A -->');
+      expect(box.querySelector('pre')!.textContent).toContain('Secret[Owner note] -->');
       expect(box.textContent).toContain('Could not draw this diagram');
       expect(box.querySelector('[data-media]')).toBeNull();
     } finally {
