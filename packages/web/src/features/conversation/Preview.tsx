@@ -21,7 +21,7 @@ import { Segmented } from '@/components/ui/Field';
 import { useFocusTrap } from '@/components/ui/Overlay';
 import { EASE, Swap, growFrames, useHeld, usePresence, useReducedMotion } from '@/components/motion';
 import { saveFile } from '@/lib/saveFile';
-import { ArtifactView } from '@/features/next/panel/ArtifactView';
+import { ArtifactView, ScriptFrame } from '@/features/next/panel/ArtifactView';
 import { useNext } from '@/lib/next';
 import { closePreview, useChatUi, usePreviewHost, type PreviewDoc } from './state';
 
@@ -121,8 +121,11 @@ function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; 
       )}
       {scripts && <p className="shrink-0 border-b border-rule px-5 py-2 text-[12px] text-fg-3 phone:px-4 phone:text-[13px]">Scripts run in a sandbox with no network and no access to Conclave.</p>}
       <div className="relative min-h-0 flex-1 bg-sunk">
-        {view === 'preview' ? (
-          <iframe key={scripts ? 'scripts' : 'static'} title={`${doc.lang === 'svg' ? 'SVG' : 'HTML'} preview`} sandbox={scripts ? 'allow-scripts' : ''} srcDoc={srcdoc} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />
+        {view === 'preview' && scripts ? (
+          // a srcdoc frame inherits the app's CSP and refuses inline scripts: sandbox.html has its own
+          <ScriptFrame doc={srcdoc} title={`${doc.lang === 'svg' ? 'SVG' : 'HTML'} preview`} />
+        ) : view === 'preview' ? (
+          <iframe title={`${doc.lang === 'svg' ? 'SVG' : 'HTML'} preview`} sandbox="" srcDoc={srcdoc} referrerPolicy="no-referrer" className="absolute inset-0 size-full border-0 bg-white" />
         ) : (
           <pre className="t-code absolute inset-0 m-0 overflow-auto p-4 text-fg">{html ? <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} /> : <code>{doc.code}</code>}</pre>
         )}

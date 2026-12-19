@@ -584,7 +584,7 @@ export class Engine implements EngineApi {
       devices: this.devices.list().length,
       publicUrl: this.config.get().server.publicUrl,
       defaultModel: this.config.get().defaultModel,
-      features: ['sessions', 'agents', 'routines', 'memory', 'usage', 'devices', 'jury', 'debate', 'gateway', 'acp', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions'],
+      features: ['sessions', 'agents', 'routines', 'memory', 'usage', 'devices', 'jury', 'debate', 'gateway', 'acp', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions', 'transfer-progress'],
     };
   }
 

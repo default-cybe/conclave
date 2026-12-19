@@ -79,6 +79,7 @@ import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.DiffFile
 import dev.conclave.client.logic.FileCardData
 import dev.conclave.client.logic.FileCards
+import dev.conclave.client.logic.FileTypes
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.LatestJob
 import dev.conclave.client.logic.ThumbCache
@@ -556,29 +557,46 @@ private fun FilesTab(vm: SessionPanelViewModel) {
     val c = Conclave.colors
     val files by vm.files.collectAsStateWithLifecycle()
     val error by vm.filesError.collectAsStateWithLifecycle()
-    val list = files.orEmpty()
+    val all = files.orEmpty()
     var group by rememberSaveable { mutableStateOf("all") }
+    var type by rememberSaveable { mutableStateOf("all") }
+    // types count the group's files; a group or type the list lacks shows All, not an empty tab
+    val v = remember(all, group, type) { FileTypes.view(all, group, type, { it.group }, { it.name }, { it.mediaType }) }
+    val typed = v.type
+    val list = v.files
     var viewing by remember { mutableStateOf<Pair<List<SessionFile>, Int>?>(null) }
     val options = listOf("all" to "All") + SessionDetails.GROUPS
     val open: (List<SessionFile>, SessionFile) -> Unit = { shown, f -> viewing = shown to shown.indexOf(f) }
-    val sections = if (group == "all") SessionDetails.GROUPS.map { (id, label) -> label to list.filter { it.group == id } }.filter { it.second.isNotEmpty() }
-    else listOf(null to list.filter { it.group == group })
+    val sections = if (v.group == "all") SessionDetails.GROUPS.map { (id, label) -> label to list.filter { it.group == id } }.filter { it.second.isNotEmpty() }
+    else listOf(null to list)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp)) {
         item(key = "groups") {
             // chips size to their words, so "Screenshots" is never cut on a narrow phone
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 options.forEach { (id, label) ->
                     FilterChip(
-                        selected = group == id,
+                        selected = v.group == id,
                         onClick = { group = id },
-                        enabled = id == "all" || list.any { it.group == id },
+                        enabled = id == "all" || id in v.groups,
                         label = { Text(label, maxLines = 1) },
                     )
                 }
             }
         }
+        // the type filter (web FilesTab TypeChips): only the types the list has, with counts; a tap again is All
+        if (v.types.isNotEmpty()) item(key = "types") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (listOf(Triple("all", "All", v.inGroup.size)) + v.types).forEach { (id, label, n) ->
+                    FilterChip(
+                        selected = typed == id,
+                        onClick = { type = FileTypes.next(typed, id) },
+                        label = { Text("$label $n", maxLines = 1) },
+                    )
+                }
+            }
+        }
         if (files == null && error != null) item(key = "error") { Retry("The files did not load. $error") { vm.load() } }
-        if (files != null && list.isEmpty()) item(key = "empty") { Empty("Files shared in this chat, pictures from tools and what you attach show up here.") }
+        if (files != null && all.isEmpty()) item(key = "empty") { Empty("Files shared in this chat, pictures from tools and what you attach show up here.") }
         sections.forEach { (title, part) ->
             val media = part.filter(SessionDetails::isMedia)
             val rest = part.filterNot(SessionDetails::isMedia)
@@ -595,7 +613,7 @@ private fun FilesTab(vm: SessionPanelViewModel) {
                     Text(listOfNotNull(f.size?.let { FileCards.sizeWords(it) }, clockTime(f.at)).joinToString(", "), style = ConclaveType.meta, color = c.fg3, maxLines = 1)
                 }
             }
-            item(key = "s:${title ?: group}") { Spacer(Modifier.height(10.dp)) }
+            item(key = "s:${title ?: v.group}") { Spacer(Modifier.height(10.dp)) }
         }
     }
     viewing?.let { (shown, i) -> MediaViewer(shown.map { it.item(vm) }, i, onDismiss = { viewing = null }) }

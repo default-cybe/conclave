@@ -1,0 +1,8 @@
+--2026-12-19 00:22:20--  https://speed.cloudflare.com/__down?bytes=30000000
+Resolving speed.cloudflare.com (speed.cloudflare.com)... 162.159.140.220, 172.66.0.218, 2606:4700:7::da, ...
+Connecting to speed.cloudflare.com (speed.cloudflare.com)|162.159.140.220|:443... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 30000000 (29M) [application/octet-stream]
+Saving to: 'w2.bin'
+
+w2.bin                0%[                    ]       0  --.-KB/s               w2.bin                1%[                    ] 501.63K  2.00MB/s               w2.bin               29%[====>               ]   8.35M  2.00MB/s    eta 10s    w2.bin               30%[=====>              ]   8.77M  2.00MB/s    eta 10s    w2.bin               32%[=====>              ]   9.18M  2.00MB/s    eta 10s    

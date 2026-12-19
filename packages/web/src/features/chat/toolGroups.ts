@@ -125,3 +125,24 @@ export function troubleWords(g: Pick<GroupState, 'failed' | 'denied'>): string {
 export function pinned(status: CallStatus): boolean {
   return status === 'waiting';
 }
+
+/**
+ * The calls a closed group keeps in view: the pinned ones, and under the Next
+ * look the running transfers the hub measures (#571), at most `max` of those;
+ * `more` is how many other transfers the group hides (its "+N more" opens it).
+ */
+export function heldCalls<C>(calls: readonly C[], statuses: readonly CallStatus[], transferring: (c: C) => boolean, max = 3): { held: C[]; more: number } {
+  const held: C[] = [];
+  let shown = 0;
+  let more = 0;
+  calls.forEach((c, i) => {
+    if (pinned(statuses[i])) held.push(c);
+    else if (statuses[i] === 'running' && transferring(c)) {
+      if (shown < max) {
+        held.push(c);
+        shown++;
+      } else more++;
+    }
+  });
+  return { held, more };
+}

@@ -32,9 +32,11 @@ import dev.conclave.app.ui.common.ErrorBanner
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.TopBar
 import dev.conclave.app.ui.common.errorText
+import dev.conclave.app.ui.conversation.PreviewSheet
 import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.logic.CodePreview
 import dev.conclave.client.logic.DeviceFiles
 import dev.conclave.client.logic.missingRoute
 import dev.conclave.client.model.FileContent
@@ -139,7 +141,7 @@ private fun FileRow(name: String, detail: String?, enabled: Boolean, onClick: ()
     }
 }
 
-/** The file's text, the start of a long one, in a dialog (iOS FileReader). */
+/** The file's text, the start of a long one, in a dialog (iOS FileReader). A whole html, svg or markdown file opens rendered (PreviewSheet). */
 @Composable
 private fun FileReader(device: String, entry: FileEntry, onDismiss: () -> Unit) {
     val hub = LocalAppContainer.current.hub
@@ -155,6 +157,10 @@ private fun FileReader(device: String, entry: FileEntry, onDismiss: () -> Unit) 
             error = errorText(e)
         }
     }
+    val shown = file
+    val lang = CodePreview.file(entry.name)
+    // only the start of a page would render as a broken one: that shows as text
+    if (shown != null && !shown.truncated && lang != null) return PreviewSheet(shown.content, lang, onDismiss, title = entry.name)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(entry.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },

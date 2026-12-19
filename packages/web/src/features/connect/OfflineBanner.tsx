@@ -22,8 +22,6 @@ export function nextTryWords(nextAt: number | undefined, now: number): string | 
 
 export function OfflineBanner() {
   const offline = useReach((s) => s.offline);
-  const mobile = useIsMobile();
-  const now = useNow(1000);
   const [back, setBack] = useState(false);
   const was = useRef(offline);
   useEffect(() => {
@@ -43,12 +41,18 @@ export function OfflineBanner() {
       </div>
     );
   if (!offline) return null;
-  const next = nextTryWords(offline.nextAt, now);
+  return <Offline label={offline.label} nextAt={offline.nextAt} />;
+}
+
+/** The countdown ticks only while this shows: an online app runs no clock for it. */
+function Offline({ label, nextAt }: { label: string; nextAt?: number }) {
+  const mobile = useIsMobile();
+  const next = nextTryWords(nextAt, useNow(1000));
   return (
     <div role="status" className="flex shrink-0 items-center gap-3 border-b border-rule bg-raise px-[var(--gutter)] py-1.5 anim-fade phone:py-1">
       {!next && <KnotRope moment="run" size={16} />}
       <p className="m-0 min-w-0 flex-1 text-[13px] leading-[1.4] text-fg phone:text-[14px]">
-        <span className="text-fault">Can't reach {offline.label}.</span> Retrying…
+        <span className="text-fault">Can't reach {label}.</span> Retrying…
         <span className="block text-[12px] text-fg-3 phone:text-[13px] md:ml-2 md:inline">{next ? <span className="num">Next try {next}</span> : 'Trying now…'}</span>
       </p>
       <Button variant="outline" size={mobile ? 'touch' : 'sm'} disabled={!next} onClick={retryHubNow}>

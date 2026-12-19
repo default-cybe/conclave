@@ -7,7 +7,7 @@
  */
 import { beforeEach, expect, test } from 'bun:test';
 import type { ClientLogBatch } from '@conclave/core/client';
-import { _clientLogState, _resetClientLog, clientLog, flush, foldPath, logRequestFailure, noteLongTask, platformName, reportLongTasks, startClientLog } from '../src/lib/clientLog';
+import { _clientLogState, _resetClientLog, clientLog, flush, foldPath, logRequestFailure, noteFrameGap, noteLongTask, platformName, reportFrameGaps, reportLongTasks, startClientLog, watchFrames } from '../src/lib/clientLog';
 import { componentPath } from '../src/components/ErrorBoundary';
 import { filesWords } from '../src/features/settings/logs';
 
@@ -117,4 +117,122 @@ test('Settings, Logs: the files in words', () => {
   expect(filesWords({ files: 0, bytes: 0 })).toBe('No files yet');
   expect(filesWords({ files: 12, bytes: 4_812_000, oldest: '2026-10-10', newest: '2026-10-21' })).toBe('12 files, 4.6 MB, 2026-10-10 to 2026-10-21');
   expect(filesWords({ files: 1, bytes: 900, oldest: '2026-10-21', newest: '2026-10-21' })).toBe('1 file, 900 B, 2026-10-21');
+});
+
+test('frame gaps over 50 ms go as one perf.frames summary a minute (WebKitGTK has no longtask)', () => {
+  _resetClientLog();
+  startClientLog(async () => undefined);
+  noteFrameGap(16);
+  noteFrameGap(48);
+  reportFrameGaps(10 * 60_000, '/');
+  expect(_clientLogState().queue.length).toBe(0);
+  noteFrameGap(120.4);
+  noteFrameGap(900);
+  reportFrameGaps(10 * 60_000, '/s/ses_0mvhhgjec6nozowliiu');
+  noteFrameGap(200);
+  reportFrameGaps(10 * 60_000 + 30_000, '/');
+  const q = _clientLogState().queue;
+  expect(q.length).toBe(1);
+  expect(q[0]!.event).toBe('perf.frames');
+  expect(q[0]!.fields).toEqual({ count: 2, maxMs: 900, totalMs: 1020, path: '/s/:id' });
+});
+
+/** watchFrames against a fake page: frames, input, visibility, the minute timer and the clock are ours. */
+function fakePage() {
+  const g = globalThis as Record<string, unknown>;
+  const keys = ['requestAnimationFrame', 'cancelAnimationFrame', 'addEventListener', 'removeEventListener', 'document', 'setInterval', 'clearInterval'];
+  const saved = Object.fromEntries(keys.map((k) => [k, g[k]]));
+  const realNow = performance.now.bind(performance);
+  const realDate = Date.now;
+  let frames = new Map<number, (t: number) => void>();
+  let id = 0;
+  let minute: (() => void) | undefined;
+  const input: Array<() => void> = [];
+  let onVisibility: (() => void) | undefined;
+  const page = { clock: 1000, wall: 10 * 60_000, visibility: 'visible' };
+  g.requestAnimationFrame = (f: (t: number) => void) => (frames.set(++id, f), id);
+  g.cancelAnimationFrame = (n: number) => void frames.delete(n);
+  g.addEventListener = (_: string, f: () => void) => void input.push(f);
+  g.removeEventListener = () => undefined;
+  g.document = { get visibilityState() { return page.visibility; }, addEventListener: (_: string, f: () => void) => void (onVisibility = f), removeEventListener() {} };
+  g.setInterval = (f: () => void) => ((minute = f), 1);
+  g.clearInterval = () => undefined;
+  performance.now = () => page.clock;
+  Date.now = () => page.wall;
+  const stop = watchFrames();
+  return {
+    page,
+    poke: () => input[0]!(),
+    /** Run the pending frame after [ms]. */
+    frame(ms: number) {
+      page.clock += ms;
+      page.wall += ms;
+      const run = [...frames.values()];
+      frames = new Map();
+      for (const f of run) f(page.clock);
+      return run.length;
+    },
+    setVisibility(v: string) {
+      page.visibility = v;
+      onVisibility!();
+    },
+    minute: () => minute!(),
+    restore() {
+      stop();
+      for (const k of keys) g[k] = saved[k];
+      performance.now = realNow;
+      Date.now = realDate;
+    },
+  };
+}
+
+test('perf.frames: time away in a hidden tab is no stall', () => {
+  startClientLog(async () => undefined);
+  const p = fakePage();
+  try {
+    p.poke();
+    p.frame(16);
+    p.frame(16);
+    p.setVisibility('hidden');
+    // the browser holds the frame while hidden and runs it on return, 60 s later
+    expect(p.frame(60_000)).toBe(0);
+    p.setVisibility('visible');
+    p.poke();
+    p.frame(16);
+    p.frame(16);
+    p.minute();
+    expect(_clientLogState().queue.length).toBe(0);
+  } finally {
+    p.restore();
+  }
+});
+
+test('perf.frames: continuous input still reports, and a stall then quiet flushes on the minute timer', () => {
+  startClientLog(async () => undefined);
+  const p = fakePage();
+  try {
+    // 70 s of scrolling, input every frame, one stall early on
+    p.poke();
+    p.frame(16);
+    p.frame(300);
+    for (let i = 0; i < 70 * 20; i++) {
+      p.poke();
+      p.frame(50);
+    }
+    let q = _clientLogState().queue;
+    expect(q.length).toBe(1);
+    expect(q[0]!.fields).toMatchObject({ count: 1, maxMs: 300 });
+    // a stall inside the cooldown, then no more input
+    p.poke();
+    p.frame(16);
+    p.frame(800);
+    while (p.frame(16)) continue;
+    p.page.wall += 60_000;
+    p.minute();
+    q = _clientLogState().queue;
+    expect(q.length).toBe(2);
+    expect(q[1]!.fields).toMatchObject({ count: 1, maxMs: 800 });
+  } finally {
+    p.restore();
+  }
 });
