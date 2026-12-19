@@ -23,7 +23,9 @@ import { isLive } from '@/features/workflows/words';
 import { Findings } from '@/features/workflows/Findings';
 import { ArtifactIcon, ArtifactView, artifactTitle } from './ArtifactView';
 
-type Tab = 'artifact' | 'details' | 'files' | 'findings';
+import { PanelSurfaces, usePanelControls } from '../surface/shell/SurfaceHost';
+
+type Tab = 'artifact' | 'details' | 'files' | 'findings' | 'controls';
 
 /** Width share of the window while an artifact shows: 340 px up to 72% (DESIGN 4.1). */
 const MIN_W = 340;
@@ -71,7 +73,9 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
   const ids = pack?.slots?.['rightpanel.tabs'] ? order : [...order, ...panels.map((p) => `panel:${p.id}`)];
   const [own, setOwn] = useState<string>();
   const ownPanel = own ? panels.find((p) => `panel:${p.id}` === own && ids.includes(own)) : undefined;
-  const tab: Tab = raw === 'artifact' && !doc ? 'details' : raw;
+  const controls = usePanelControls();
+  const tab: Tab = (raw === 'artifact' && !doc) || (raw === 'controls' && !controls) ? 'details' : raw;
+  useEffect(() => { if (raw === 'controls') setOwn(undefined); }, [raw]);
   const setTab = (t: Tab) => {
     setOwn(undefined);
     useUi.getState().set({ panelTab: t });
@@ -92,12 +96,13 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
 
   const builtIn: Record<Tab, { id: Tab; label: ReactNode; count?: number } | null> = {
     artifact: doc ? { id: 'artifact', label: <><ArtifactIcon lang={doc.lang} className="size-3.5 shrink-0" /><span className="truncate">{artifactTitle(doc)}</span></> } : null,
+    controls: controls ? { id: 'controls', label: 'Controls' } : null,
     details: { id: 'details', label: 'Details' },
     files: { id: 'files', label: 'Files' },
     findings: finds.length ? { id: 'findings', label: 'Findings', count: open } : null,
   };
   // a pack list without details still gets it: placeAll puts the essential back
-  const tabs = ids.flatMap((id) => {
+  const tabs = (controls ? ['controls', ...ids] : ids).flatMap((id) => {
     if (id in builtIn) return builtIn[id as Tab] ? [{ ...builtIn[id as Tab]!, key: id }] : [];
     const p = panels.find((x) => `panel:${x.id}` === id);
     return p ? [{ id: 'details' as Tab, label: p.title, key: id }] : [];
@@ -131,6 +136,8 @@ export function RightPanel({ session, details, files, onClose }: { session: Sess
         <div role="tabpanel" className="min-h-0 flex-1">
           <CustomPanel panel={ownPanel} pack={pack!.id} session={session} />
         </div>
+      ) : tab === 'controls' ? (
+        <div role="tabpanel" className="nx-rp-body"><PanelSurfaces /></div>
       ) : tab === 'artifact' && doc ? (
         <div className="min-h-0 flex-1">
           <ArtifactView doc={doc} onClose={closePreview} />

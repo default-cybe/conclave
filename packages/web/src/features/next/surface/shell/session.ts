@@ -1,0 +1,117 @@
+import { createStore } from 'zustand/vanilla';
+import { ApiError, type ConclaveClient } from '@conclave/core/client';
+import { validId, validateSurface, validSurfaceId, validValue, writable, type SurfaceLayout, type SurfaceSnapshot, type SurfaceState, type SurfaceTemplate } from '@conclave/core/surface/spec';
+
+const templates = '/api/next/surface-templates';
+type State = SurfaceSnapshot & { templates: SurfaceTemplate[]; error?: string; unavailable?: boolean; invoking?: string; busy?: boolean };
+type Change = { field: string; value: unknown };
+const empty: State = { surfaces: [], offers: [], templates: [] };
+
+/** One mounted session, bound to the client that loaded it. Socket events invalidate, never execute. */
+export function surfaceSession(client: ConclaveClient, id: string) {
+  const root = `/api/sessions/${encodeURIComponent(id)}`;
+  const path = `${root}/surfaces`;
+  const scope = `?sessionId=${encodeURIComponent(id)}`;
+  const store = createStore<State>(() => empty);
+  const { getState: get, setState: set } = store;
+  let disposed = false;
+  let read = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const fail = (e: unknown) => {
+    if (!disposed) set({ error: e instanceof ApiError && e.status === 409 ? 'Controls changed. Review the latest values before trying again.' : e instanceof Error ? e.message : 'Could not reach the hub.' });
+  };
+  async function refresh() {
+    if (disposed) return;
+    const n = ++read;
+    try {
+      const snapshot = await client.request<SurfaceSnapshot>('GET', path);
+      if (disposed || n !== read) return;
+      for (const s of snapshot.surfaces) {
+        if (!Number.isSafeInteger(s.revision) || !validateSurface({ ...s.spec, dataModel: s.dataModel }).ok) throw new Error('Invalid controls from hub.');
+      }
+      set({ ...snapshot, unavailable: false });
+    } catch (e) {
+      if (disposed || n !== read) return;
+      if (e instanceof ApiError && e.status === 404) set({ ...empty, unavailable: true });
+      else fail(e);
+    }
+  }
+  function invalidate() {
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 80);
+  }
+  async function loadTemplates() {
+    try {
+      const { templates: list } = await client.request<{ templates: SurfaceTemplate[] }>('GET', templates + scope);
+      if (!disposed) set({ templates: list });
+    } catch (e) { fail(e); }
+  }
+  async function mutate(method: string, url: string, body?: unknown) {
+    if (disposed || get().busy) return;
+    set({ busy: true, error: undefined });
+    try {
+      await client.request(method, url, body);
+    } catch (e) { fail(e); }
+    if (disposed) return;
+    if (url.startsWith(templates)) await loadTemplates();
+    else await refresh();
+    if (!disposed) set({ busy: false });
+  }
+
+  // Advance queued edits only across our own acknowledged writes, never another device's revision.
+  const acknowledged = new WeakMap<SurfaceState, number>();
+  const chains = new Map<string, { done: Promise<void>; base: number; revision: number; failed: boolean }>();
+  function input(s: SurfaceState, body: { changes: Change[] } | { invoke: string }) {
+    const key = s.spec.surfaceId;
+    if (disposed || get().invoking) return;
+    const chain = chains.get(key) ?? { done: Promise.resolve(), base: s.revision, revision: acknowledged.get(s) ?? s.revision, failed: false };
+    chains.set(key, chain);
+    if ('invoke' in body) set({ invoking: key });
+    const done = chain.done.then(async () => {
+      if (disposed || chain.failed) return;
+      try {
+        if (s.revision !== chain.base && s.revision !== chain.revision) throw new ApiError(409, 'Conflict');
+        if ('changes' in body && body.changes.some(({ field, value }) => !validId(field) || !writable(s.spec.fields[field]) || !validValue(s.spec.fields[field]!, value))) throw new Error('Check the control value.');
+        set({ error: undefined });
+        const reply = await client.request<{ revision: number }>('POST', `${path}/${key}/input`, { baseRevision: chain.revision, ...body });
+        chain.revision = reply.revision;
+        if ('changes' in body) acknowledged.set(s, reply.revision);
+      } catch (e) {
+        chain.failed = true;
+        fail(e);
+      }
+    }).finally(async () => {
+      if (chain.done !== done) return;
+      chains.delete(key);
+      clearTimeout(timer);
+      await refresh();
+      if (!disposed && 'invoke' in body) set({ invoking: undefined });
+    });
+    chain.done = done;
+    return done;
+  }
+  return {
+    id, store, refresh, invalidate, loadTemplates,
+    retry() { set({ error: undefined }); return refresh(); },
+    decide: (offer: string, accept: boolean) => validSurfaceId(offer) && mutate('POST', `${root}/surface-offers/${offer}`, { accept }),
+    close: (key: string) => mutate('DELETE', `${path}/${key}`),
+    layout: (key: string, layout: SurfaceLayout) => mutate('PATCH', `${path}/${key}/layout`, layout),
+    pin: (surfaceId: string, name: string) => mutate('POST', templates, { sessionId: id, surfaceId, name, pin: true }),
+    changeTemplate: (key: string, patch?: { name?: string; pinned?: boolean }) => mutate(patch ? 'PATCH' : 'DELETE', `${templates}/${encodeURIComponent(key)}${scope}`, patch),
+    commit: (s: SurfaceState, changes: Change[]) => input(s, { changes }),
+    invoke(s: SurfaceState, name: string, confirm: (question: string) => boolean) {
+      const action = validId(name) && s.spec.actions?.[name];
+      if (!action || get().invoking || get().error) return;
+      if ((action.confirm || action.intent === 'danger' || s.spec.html) && !confirm(`${action.label}?\n${action.confirm ?? ''}`)) return;
+      return input(s, { invoke: name });
+    },
+    // The guarded binary client method keeps authorization out of media URLs and the renderer.
+    asset: (key: string, asset: string) => client['blob'](`${path}/${key}/assets/${asset}`),
+    dispose() {
+      disposed = true;
+      clearTimeout(timer);
+      set(empty, true);
+    },
+  };
+}
+export type SurfaceSession = ReturnType<typeof surfaceSession>;
