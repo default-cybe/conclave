@@ -9,6 +9,14 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Changed
+
+### Fixed
+
+- "Hub busy, new agents wait" now reads the hub's own CPU pressure (`/proc/pressure/cpu` "some avg10", waits at 60 %) instead of the load average. In an LXC container the load average is the whole host's, so agents waited 60 s while the hub sat idle. Hubs without PSI (macOS, Windows, old kernels) keep the load rule. The log line says why an agent waited.
+
+## [0.4.151] - 2026-12-19
+
 ### Added
 
 - Files: filter the list by file type.
@@ -26,7 +34,6 @@ like `## [0.4.16] - 2026-10-24`.
 - Classic look: "Allow scripts" in an HTML preview runs the page's scripts again (in the same sandbox, with no network).
 - A diagram that cannot be drawn logs diagram.failed with a reason code (never the diagram's text).
 - Kiro: the sign-in card now updates an older store-installed Kiro plugin to the reviewed version. Before, an install from an older hub stayed on 1.0.5, whose model-list call Kiro refuses with 403, so the plugin paused the account at every token refresh.
-- "Hub busy, new agents wait" now reads the hub's own CPU pressure (`/proc/pressure/cpu` "some avg10", waits at 60 %) instead of the load average. In an LXC container the load average is the whole host's, so agents waited 60 s while the hub sat idle. Hubs without PSI (macOS, Windows, old kernels) keep the load rule. The log line says why an agent waited.
 
 ## [0.4.150] - 2026-12-17
 
