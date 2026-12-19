@@ -12,10 +12,15 @@ like `## [0.4.16] - 2026-10-24`.
 ### Added
 
 - Files: filter the list by file type.
+- Android: preview HTML, SVG and Markdown from a reply or a file.
 
 ### Changed
 
 - Android: the side panel shows Chat, Assistant and Code as tabs again.
+
+### Fixed
+
+- Kiro: the sign-in card now updates an older store-installed Kiro plugin to the reviewed version. Before, an install from an older hub stayed on 1.0.5, whose model-list call Kiro refuses with 403, so the plugin paused the account at every token refresh.
 
 ## [0.4.150] - 2026-12-17
 

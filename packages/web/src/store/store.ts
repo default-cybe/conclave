@@ -26,6 +26,7 @@ import type {
   Todo,
   ToolResultBlock,
   ToolUseBlock,
+  TransferSnapshot,
 } from '@conclave/core/types';
 import { ApiError } from '@conclave/core/client';
 import type { AccountsStatus, AlertItem, AppDto, Attachment, ChatInviteCard, FriendDto, HubInfo, ImportOffer, InboxItemDto, MeDto, ModelGroup, McpStatus, ProjectDto, ReceivedShareDto, SendInput, SendResult, SentShareDto, SharedProjectDto, SubscriptionsStatus, ToolInfo } from '@conclave/core/client';
@@ -52,6 +53,8 @@ export interface ToolRun {
   finishedAt?: number;
   progress: string;
   result?: ToolResultBlock;
+  /** A download, copy or install's parsed state from the hub (Next look, #571): the newest revision; kept after the end for the settled row. */
+  transfer?: TransferSnapshot;
 }
 
 export interface Toast extends Notice {
@@ -1408,7 +1411,9 @@ export function applyEvent(e: EngineEventEnvelope) {
       const t = s.tools[e.toolUseId];
       if (!t) break;
       const progress = (t.progress + e.text).slice(-20_000);
-      set({ tools: { ...s.tools, [e.toolUseId]: { ...t, progress } } });
+      // a whole snapshot each time: a newer revision replaces, an older one (out of order) is dropped
+      const transfer = e.transfer && !(t.transfer && t.transfer.revision > e.transfer.revision) ? e.transfer : t.transfer;
+      set({ tools: { ...s.tools, [e.toolUseId]: { ...t, progress, ...(transfer ? { transfer } : {}) } } });
       break;
     }
     case 'tool.completed': {
