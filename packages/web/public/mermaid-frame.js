@@ -55,9 +55,10 @@
       r.id = d.id;
       parent.postMessage(r, '*');
     };
-    // the first line of the error, for the hub's client log (never the fence itself)
+    // a code, never the message: mermaid's parse errors quote the fence, which is chat text
     var fail = function (x) {
-      reply({ error: true, reason: String((x && x.message) || x).split('\n')[0].slice(0, 160) });
+      var msg = String((x && x.message) || x);
+      reply({ error: (x && x.hash) || /^(Parse|Lexical) error|Parsing failed|No diagram type detected|Syntax error/i.test(msg) ? 'parse' : 'layout' });
     };
     try {
       var font = fontThatDraws(String(d.font || 'system-ui, sans-serif'));

@@ -16,7 +16,10 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - Linux app: diagrams in replies draw again when the system's default sans-serif font is one WebKit cannot measure, instead of "Could not draw this diagram".
-- Linux app: smoother and lighter when idle. With an NVIDIA driver it turns off WebKit's DMA-BUF renderer, an idle pet no longer animates, and stutters while scrolling or typing show in the hub's logs as perf.frames.
+- Linux app: with an NVIDIA driver it turns off WebKit's DMA-BUF renderer, and stutters while scrolling or typing show in the hub's logs as perf.frames.
+- An idle or parked pet stops animating until you point at it, the offline banner runs no clock while the hub answers, and clocks and live rates stop while the window is hidden.
+- Classic look: "Allow scripts" in an HTML preview runs the page's scripts again (in the same sandbox, with no network).
+- A diagram that cannot be drawn logs diagram.failed with a reason code (never the diagram's text).
 
 ## [0.4.150] - 2026-12-17
 

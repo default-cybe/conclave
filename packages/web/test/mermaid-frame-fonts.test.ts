@@ -11,7 +11,7 @@ import { JSDOM } from 'jsdom';
 const SRC = readFileSync(new URL('../public/mermaid-frame.js', import.meta.url), 'utf8');
 
 /** A frame where only "Liberation Sans" draws, like a host whose sans-serif is broken for WebKit. */
-function frame() {
+function frame(fail?: Error & { hash?: unknown }) {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
   const w = dom.window as unknown as Window & typeof globalThis & { eval: (s: string) => void; mermaid: unknown };
   const fam = (el: Element) => (el as SVGElement).style.fontFamily || el.getAttribute('font-family') || '';
@@ -24,6 +24,7 @@ function frame() {
     initialize: (c: typeof config) => (config = c),
     // mermaid's calculateTextDimensions: measure in sans-serif, throw on 0x0
     render: async () => {
+      if (fail) throw fail;
       const ns = 'http://www.w3.org/2000/svg';
       const t = w.document.createElementNS(ns, 'text');
       t.setAttribute('font-family', 'sans-serif');
@@ -60,5 +61,12 @@ describe('mermaid frame fonts', () => {
   test('a font stack that draws is left as it is', async () => {
     const r = await frame().draw('Liberation Sans, sans-serif');
     expect(String(r?.svg)).toContain('font="Liberation Sans, sans-serif"');
+  });
+
+  test('a failure answers with a code only: mermaid quotes the fence in its parse errors', async () => {
+    const parse = Object.assign(new Error('Parse error on line 2:\n...Owner secret -->\n----^\nExpecting NODE_STRING'), { hash: { line: 1 } });
+    const r = await frame(parse).draw('sans-serif');
+    expect(r).toEqual({ id: 1, error: 'parse' });
+    expect(await frame(new Error('svg element not in render tree Owner secret')).draw('sans-serif')).toEqual({ id: 1, error: 'layout' });
   });
 });

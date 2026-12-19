@@ -214,26 +214,45 @@ export function reportFrameGaps(now = Date.now(), path = typeof location === 'un
   clientLog(maxMs >= 1000 ? 'warn' : 'info', 'perf.frames', { count, maxMs: Math.round(maxMs), totalMs: Math.round(totalMs), path: foldPath(path) });
 }
 
-/** Time frames for 2 s after each input, so lag while scrolling or typing shows without a frame loop when idle. */
-function watchFrames(): void {
+/**
+ * Time frames for 2 s after each input, so lag while scrolling or typing shows without a frame loop when idle.
+ * A hidden page draws no frames: sampling stops there, so the time away never counts as a stall.
+ * Exported for tests; returns a stop.
+ */
+export function watchFrames(): () => void {
   let last = 0;
   let until = 0;
-  let running = false;
+  let frame = 0;
   const tick = (t: number) => {
     if (last) noteFrameGap(t - last);
     last = t;
-    if (performance.now() < until && document.visibilityState === 'visible') return void requestAnimationFrame(tick);
-    running = false;
-    last = 0;
+    // reports itself at most once a minute: continuous input still reports
     reportFrameGaps();
+    frame = performance.now() < until ? requestAnimationFrame(tick) : 0;
+    if (!frame) last = 0;
   };
   const poke = () => {
+    if (document.visibilityState !== 'visible') return;
     until = performance.now() + 2000;
-    if (running) return;
-    running = true;
-    requestAnimationFrame(tick);
+    if (!frame) frame = requestAnimationFrame(tick);
   };
-  for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(e, poke, { passive: true, capture: true });
+  const hide = () => {
+    if (document.visibilityState === 'visible') return;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    last = 0;
+  };
+  const events = ['pointermove', 'pointerdown', 'wheel', 'keydown'];
+  for (const e of events) addEventListener(e, poke, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', hide);
+  // a stall then quiet still gets its summary
+  const every = setInterval(() => reportFrameGaps(), LONGTASK_EVERY_MS);
+  return () => {
+    for (const e of events) removeEventListener(e, poke, { capture: true });
+    document.removeEventListener('visibilitychange', hide);
+    cancelAnimationFrame(frame);
+    clearInterval(every);
+  };
 }
 
 /** The JS heap in MB, where the browser tells it (Chromium: the Windows desktop app and Chrome). */
@@ -253,7 +272,7 @@ function watchSlowness(): void {
       }).observe({ type: 'longtask', buffered: true });
       // a burst then quiet still gets its summary
       setInterval(() => reportLongTasks(), LONGTASK_EVERY_MS);
-    } else if (typeof requestAnimationFrame === 'function' && typeof addEventListener === 'function') watchFrames();
+    } else if (typeof requestAnimationFrame === 'function' && typeof addEventListener === 'function' && typeof document !== 'undefined') watchFrames();
     if (typeof performance !== 'undefined' && 'memory' in performance) setInterval(reportMemory, MEMORY_EVERY_MS);
   } catch {
     /* logging never breaks the app */
