@@ -89,6 +89,13 @@ describe('folder check', () => {
     expect((await call('GET', `/api/devices/local/files?path=${encodeURIComponent(root)}`)).status).toBe(200);
   });
 
+  test('"~" lists the device home, entries kept as "~/name" (it was ENOENT: scandir \'~\')', async () => {
+    const r = await call('GET', '/api/devices/local/files?path=~');
+    expect(r.status).toBe(200);
+    expect(Array.isArray(r.body)).toBe(true);
+    for (const e of r.body as Array<{ name: string; path: string }>) expect(e.path).toBe(`~/${e.name}`);
+  });
+
   test('an unknown device answers 404, not a guess', async () => {
     expect((await call('GET', '/api/devices/nope/folder?path=/tmp')).status).toBe(404);
   });

@@ -15,6 +15,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
+- Files and folders from your other devices now list in @ and in the folder picker.
 - Kiro: the sign-in card now updates an older store-installed Kiro plugin to the reviewed version. Before, an install from an older hub stayed on 1.0.5, whose model-list call Kiro refuses with 403, so the plugin paused the account at every token refresh.
 
 ## [0.4.150] - 2026-12-17

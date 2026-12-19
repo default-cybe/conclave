@@ -7,6 +7,7 @@ import dev.conclave.client.logic.SlashSection
 import dev.conclave.client.logic.SlashSheet
 import dev.conclave.client.model.AgentDef
 import dev.conclave.client.model.CommandDef
+import dev.conclave.client.model.Device
 import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.HookEventInfo
 import dev.conclave.client.model.HookGroup
@@ -35,6 +36,17 @@ class SlashTest {
         CommandDef("commit-push", "Commit and push", argumentHint = "[msg]", source = "project"),
         CommandDef("status", "a custom one named like a built-in"),
     )
+
+    @Test fun atDeviceRowAndWhyAFolderDidNotList() {
+        val devs = listOf(Device("win", "zeta"), Device("local", "madx"), Device("mac", "Air"))
+        assertEquals(listOf("mac", "local", "win"), Slash.deviceOrder(devs, "mac").map { it.id })
+        assertEquals(listOf("mac", "local", "win"), Slash.deviceOrder(devs, null).map { it.id })
+        assertEquals("Offline", Slash.browseReason(ConclaveApiException(409, "device win is offline")))
+        assertEquals("Folder not found", Slash.browseReason(ConclaveApiException(404, "ENOENT: no such file or directory, scandir '~'")))
+        assertEquals("Device not connected", Slash.browseReason(ConclaveApiException(404, "unknown device x")))
+        assertEquals("Refused: forbidden", Slash.browseReason(ConclaveApiException(403, "forbidden")))
+        assertEquals("socket closed", Slash.browseReason(java.io.IOException("socket closed")))
+    }
 
     @Test fun codeItemsHaveSectionsInOrderAndBuiltinsWin() {
         val items = Slash.slashItems(chat = false, skills, commands, agent = null)

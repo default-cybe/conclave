@@ -1,9 +1,9 @@
 /**
  * Pick a folder like in Codex: one menu for the composer's folder chip and
  * Home's Where picker (Where.tsx) and the phone's place sheet. Top to
- * bottom: Search folders…, No folder, Recent (the project's or folder's name
- * over its muted path), Open folder…, then "On <device>" to switch the
- * device. A typed path lists matching folders on the device and is checked
+ * bottom: the device row of the @ menu (DeviceFiles.tsx) to switch the
+ * device, Search folders…, No folder, Recent (the project's or folder's name
+ * over its muted path), Open folder… on that device. A typed path lists matching folders on the device and is checked
  * as before (folderCheck.tsx). On this desktop's proven paired device,
  * Open folder… first asks the OS, then confirms the folder in FolderBrowser.
  * Else it opens FolderBrowser over
@@ -26,8 +26,8 @@ import { StateWord } from '@/components/ui/List';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { FolderCheckNote, useFolderCheck, useMissingFolders } from '@/features/chat/folderCheck';
 import { tildePath } from '@/features/chat/FolderChooser';
-import { placeName } from './start';
 import { computerList } from './Where';
+import { DeviceRow } from '@/features/next/chat/DeviceFiles';
 import { desktop } from '@/overlay/desktop';
 
 const trim = (p: string) => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);
@@ -144,7 +144,7 @@ const ROW = 'flex w-full items-center gap-2 rounded-[var(--r-1)] px-2 text-left 
 /**
  * The folder menu. `cwd` undefined or "~" is No folder. onPick gets a path
  * ("~" for No folder); onOpenFolder asks for the browser; onDevice adds the
- * "On <device>" row while there is more than one place to run.
+ * device row while there is more than one place to run.
  */
 export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClose }: { device: string; cwd?: string; onPick: (path: string) => void; onOpenFolder: () => void; onDevice?: (id: string) => void; onClose?: () => void }) {
   const sessions = useHub((s) => s.sessions);
@@ -155,7 +155,6 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
   const projects = useMemo(() => Object.values(projectMap), [projectMap]);
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
-  const [devicesOpen, setDevicesOpen] = useState(false);
   const listId = useId();
   const recent = useMemo(() => recentFolders(Object.values(sessions), projects, device, home), [sessions, projects, device, home]);
   const searching = q.trim().length > 0;
@@ -173,6 +172,7 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
   // a member's code never runs on the hub (moveTarget), so the hub is not offered to them
   const list = computerList(devices).filter((x) => !member || x.id !== 'local');
   const many = !!onDevice && list.length > 1;
+  const rowDevices = useMemo(() => Object.fromEntries(list.map((x) => [x.id, x])), [list]);
   const none = !cwd || cwd === '~';
   const current = cwd ? trim(expandHome(cwd, home)) : '';
 
@@ -182,10 +182,6 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
   if (!searching) items.push({ key: 'none', run: () => onPick('~') });
   for (const r of found) items.push({ key: `row:${r.path}`, run: () => !gone.has(r.path) && onPick(r.path) });
   items.push({ key: 'open', run: onOpenFolder });
-  if (many) {
-    items.push({ key: 'device', run: () => setDevicesOpen((o) => !o) });
-    if (devicesOpen) for (const dev of list) items.push({ key: `dev:${dev.id}`, run: () => (dev.id !== device && onDevice!(dev.id), setDevicesOpen(false)) });
-  }
   const at = Math.min(active, items.length - 1);
   const idx = (key: string) => items.findIndex((i) => i.key === key);
   useEffect(() => setActive(0), [q]);
@@ -215,6 +211,12 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
 
   return (
     <div className="flex min-h-0 flex-col" data-folder-menu>
+      {many && (
+        <div className="px-0.5 pt-1.5">
+          {/* an offline device can still be picked: its folder waits for "Use anyway" (folderCheck.tsx) */}
+          <DeviceRow devices={rowDevices} current="local" value={device} pickOffline onPick={(id) => id !== device && onDevice!(id)} />
+        </div>
+      )}
       <div className="p-1.5 pb-1">
         <Input
           autoFocus
@@ -283,24 +285,6 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
           <span className="flex-1">Open folder…</span>
         </button>
       </div>
-      {many && (
-        <div className="border-t border-rule p-1">
-          <button type="button" {...rowProps('device')} aria-expanded={devicesOpen} onClick={() => setDevicesOpen((o) => !o)} className={cn(ROW, 'min-h-[28px] text-[12.5px] text-fg-3 phone:min-h-11 phone:text-[14px]', hl('device'))}>
-            <span className="min-w-0 flex-1 truncate">
-              On <span className="text-fg-2">{placeName(d, device)}</span>
-            </span>
-            <ChevronRight className={cn('size-3.5 transition-transform', devicesOpen && 'rotate-90')} aria-hidden />
-          </button>
-          {devicesOpen &&
-            list.map((dev) => (
-              <button key={dev.id} type="button" {...rowProps(`dev:${dev.id}`)} onClick={() => (dev.id !== device && onDevice!(dev.id), setDevicesOpen(false))} className={cn(ROW, 'min-h-[28px] pl-4 phone:min-h-11', hl(`dev:${dev.id}`), dev.online ? (dev.id === device ? 'text-fg' : 'text-fg-2') : 'text-fg-3')}>
-                <span className="min-w-0 flex-1 truncate">{placeName(dev)}</span>
-                {!dev.online && <span className="text-[12px]">offline</span>}
-                {dev.id === device && <Check className="size-3.5" aria-label="selected" />}
-              </button>
-            ))}
-        </div>
-      )}
     </div>
   );
 }

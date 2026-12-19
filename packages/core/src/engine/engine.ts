@@ -1988,8 +1988,12 @@ export class Engine implements EngineApi {
   // devices and files ------------------------------------------------------
   async browse(device: string, path: string): Promise<FileEntryDto[]> {
     const machine = this.machineById(device);
-    const entries = await machine.readdir(path);
-    return entries.map((e) => ({ name: e.name, path: path.replace(/\/$/, '') + '/' + e.name, type: e.type, size: e.size }));
+    const dir = path || '~';
+    // "~" and "~/sub" are that device's home (C:\Users\x on Windows): readdir takes the path as is, so "~" was ENOENT everywhere
+    const entries = await machine.readdir(machine.resolve(dir, (await this.machineHome(machine)) ?? ''));
+    // entries keep the asked form ("~/sub/name", "C:\\x\\name"): the @ menus match them against the session folder
+    const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+    return entries.map((e) => ({ name: e.name, path: dir.replace(/[\\/]$/, '') + sep + e.name, type: e.type, size: e.size }));
   }
   /** Whether a folder is at `path` on a device ("~" is the device's home). Throws 404 when the device is not connected. */
   async folderCheck(device: string, path: string): Promise<FolderCheckDto> {
@@ -2005,7 +2009,7 @@ export class Engine implements EngineApi {
   }
   async readDeviceFile(device: string, path: string): Promise<{ content: string; truncated: boolean }> {
     const machine = this.machineById(device);
-    const text = await machine.readText(path);
+    const text = await machine.readText(machine.resolve(path, (await this.machineHome(machine)) ?? ''));
     return text.length > 200_000 ? { content: text.slice(0, 200_000), truncated: true } : { content: text, truncated: false };
   }
 

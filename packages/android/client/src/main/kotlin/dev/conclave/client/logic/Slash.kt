@@ -368,6 +368,23 @@ object Slash {
         val next = before.replace(Regex("@([^\\s@]*)$"), Regex.escapeReplacement("@$rel"))
         return (next + after) to next.length
     }
+
+    /** The device row of the "@" menu (web DeviceFiles.tsx deviceOrder): the session's device first, then the others by name. */
+    fun deviceOrder(devices: List<Device>, current: String?): List<Device> =
+        devices.filter { it.id == current } + devices.filter { it.id != current }.sortedBy { it.name.lowercase() }
+
+    /** Why a device's folder did not list, in a few words (web DeviceFiles.tsx browseReason). */
+    fun browseReason(e: Exception): String {
+        val status = (e as? ConclaveApiException)?.status ?: 0
+        val msg = e.message.orEmpty()
+        return when {
+            status == 409 -> "Offline"
+            status == 403 || Regex("EACCES|EPERM|refused|not allowed|private", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> "Refused: $msg"
+            Regex("ENOENT|no such file|cannot find", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> "Folder not found"
+            status == 404 -> "Device not connected"
+            else -> msg.ifBlank { "Could not list this folder" }
+        }
+    }
 }
 
 /*
