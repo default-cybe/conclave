@@ -5,6 +5,7 @@
  * guess from elapsed time or a bare percent. The ETA needs 3 s of positive
  * throughput first.
  */
+import type { TransferSnapshot } from '@conclave/core/types';
 
 export interface Progress {
   done: number;
@@ -117,19 +118,51 @@ export function parseTransfers(output: string): Transfer[] {
 }
 
 /** The rows a stack shows: unfinished first, at most `max`, and how many more. */
-export function shownTransfers(list: readonly Transfer[], max = 3): { shown: Transfer[]; more: number } {
-  const order = [...list].sort((a, b) => Number(a.done >= a.total) - Number(b.done >= b.total));
+export function shownTransfers<T extends { done?: number; total?: number }>(list: readonly T[], max = 3): { shown: T[]; more: number } {
+  const ended = (t: T) => Number(t.total !== undefined && (t.done ?? 0) >= t.total);
+  const order = [...list].sort((a, b) => ended(a) - ended(b));
   return { shown: order.slice(0, max), more: Math.max(0, order.length - max) };
+}
+
+/** One row of the stack, from the hub's parsed transfer (preferred) or, from an older hub, the output's explicit amounts. */
+export interface Meter {
+  key: string;
+  name?: string;
+  /** Receiving objects, Compiling, Setting up... */
+  phase?: string;
+  done?: number;
+  /** Only a total the tool stated. */
+  total?: number;
+  unit: 'B' | '';
+  rate?: number;
+  /** The tool's own percent: the bar when there is no total. */
+  percent?: number;
+  /** Seconds left the tool printed. */
+  eta?: number;
+}
+
+/** The hub's snapshot (tool.progress transfer, core tools/transfer.ts) as rows. */
+export function metersOf(s: TransferSnapshot): Meter[] {
+  return s.items.map((i) => ({ key: i.id, name: i.name, phase: i.phase, done: i.done, total: i.total, unit: i.unit === 'bytes' ? 'B' : '', rate: i.ratePerSec, percent: i.percent, eta: i.etaSec }));
+}
+
+/** An amount parsed on the client (older hub) as a row. */
+export const meterOf = (t: Transfer): Meter => ({ key: t.name ?? '', name: t.name, done: t.done, total: t.total, unit: t.unit, rate: t.rate });
+
+/** How full a row's bar is, 0..1, or undefined for an indeterminate rule: a stated total, else the tool's own percent. */
+export function fillOf(m: Meter): number | undefined {
+  if (m.total !== undefined && m.done !== undefined && m.total > 0) return Math.min(1, m.done / m.total);
+  return m.percent !== undefined ? Math.min(1, m.percent / 100) : undefined;
 }
 
 /** "Downloaded", "Copied"... once a transfer ends well. */
 export function pastVerb(verb: string): string {
-  return ({ Downloading: 'Downloaded', Copying: 'Copied', Installing: 'Installed', Uploading: 'Uploaded', Unpacking: 'Unpacked' } as Record<string, string>)[verb] ?? 'Done';
+  return ({ Downloading: 'Downloaded', Copying: 'Copied', Installing: 'Installed', Uploading: 'Uploaded', Unpacking: 'Unpacked', Cloning: 'Cloned' } as Record<string, string>)[verb] ?? 'Done';
 }
 
 /** "download", "copy"...: what Stop cancels, for its label. */
 export function verbNoun(verb: string): string {
-  return ({ Downloading: 'download', Copying: 'copy', Installing: 'install', Uploading: 'upload', Unpacking: 'unpack' } as Record<string, string>)[verb] ?? 'command';
+  return ({ Downloading: 'download', Copying: 'copy', Installing: 'install', Uploading: 'upload', Unpacking: 'unpack', Cloning: 'clone' } as Record<string, string>)[verb] ?? 'command';
 }
 
 /** Seconds left from what was seen: only after 3 s of positive throughput, else undefined. */

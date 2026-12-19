@@ -40,6 +40,7 @@ import { applyClearing } from './context-edit';
 import { afterWokenTurn, handleLimit, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
 import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
+import { accountNextOn } from '../config/next';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
 import { restoreTurnCheckpoint, startTurnCheckpoint, type TurnCheckpoint } from './checkpoints';
@@ -2297,6 +2298,7 @@ export class SessionRunner {
     }
 
     // run
+    let nextLook: boolean | undefined;
     const ctx: ToolContext = {
       sessionId: this.id,
       session,
@@ -2313,7 +2315,11 @@ export class SessionRunner {
         checkPermission({ tool: ReadTool as unknown as Tool, input: { file_path: p }, content: p, mode: session.permissionMode, rules, sessionAllow: this.sessionAllow, cwd: session.cwd, home, workspaceRoots: [session.cwd, ...cfg.permissions.additionalDirectories] }).decision === 'allow',
       toolUseId: use.id,
       toolNames: [...toolMap.keys()],
-      progress: (text) => engine.bus.emit({ type: 'tool.progress', sessionId: this.id, toolUseId: use.id, text }),
+      progress: (text, transfer) => {
+        // parsed transfer progress is the owner's Next look only (adaptive UI, #571)
+        const shown = transfer && (nextLook ??= accountNextOn(session.accountId, engine.config)) ? { transfer } : undefined;
+        if (text || shown || !transfer) engine.bus.emit({ type: 'tool.progress', sessionId: this.id, toolUseId: use.id, text, ...shown });
+      },
       ...engine.runnerExtensions.toolContext(session),
     };
 

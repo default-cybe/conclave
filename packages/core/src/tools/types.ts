@@ -12,6 +12,7 @@ import type {
   TextBlock,
   Todo,
   ToolResultMeta,
+  TransferSnapshot,
 } from '../types';
 import type { Machine } from '../machine/types';
 import type { ConclaveConfig } from '../config/schema';
@@ -156,8 +157,8 @@ export interface ToolContext {
   readMark?(path: string): ReadMark | undefined;
   /** True when a Read of this absolute path would run without asking. Only then may Edit change a file it never read. */
   readAllowed?(absPath: string): boolean;
-  /** Live progress lines (bash output) for the UI. */
-  progress(text: string): void;
+  /** Live progress lines (bash output) for the UI; transfer: a download, copy or install's parsed state (tools/transfer.ts). */
+  progress(text: string, transfer?: TransferSnapshot): void;
   toolUseId: string;
   /** Names of the tools in the session's tool list this step (the runner sets it; ToolSearch lists them on a miss). */
   toolNames?: string[];

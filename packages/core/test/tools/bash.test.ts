@@ -49,6 +49,21 @@ describe('Bash', () => {
     expect(ctx.progressLog.join('')).toContain('one');
   });
 
+  test('a transfer sends its parsed state with the output: at start (a silent copy too), then as it moves', async () => {
+    const seen: unknown[] = [];
+    const ctx = { ...makeCtx({ cwd: dir }), progress: (_t: string, transfer?: unknown) => void (transfer && seen.push(transfer)) };
+    await BashTool.run({ command: `printf 'x' > a.bin && cp a.bin b.bin` }, ctx);
+    expect(seen).toEqual([expect.objectContaining({ verb: 'Copying', label: 'a.bin', items: [], revision: 0 })]);
+    seen.length = 0;
+    // curl's own meter, as a file:// read prints it without a terminal
+    await BashTool.run({ command: `head -c 300000 /dev/zero > src.bin && curl -o dst.bin file://${dir}/src.bin` }, ctx);
+    const last = seen[seen.length - 1] as { items: { done?: number; total?: number }[] };
+    expect(last.items[0]).toMatchObject({ done: expect.any(Number), total: expect.any(Number) });
+    seen.length = 0;
+    await BashTool.run({ command: 'echo 12/40 done' }, ctx);
+    expect(seen).toEqual([]);
+  });
+
   test('times out and kills the command', async () => {
     const ctx = makeCtx({ cwd: dir });
     const started = Date.now();

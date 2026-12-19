@@ -493,7 +493,7 @@ function CallRow({ item, sessionId, pictures = [] }: { item: ToolItem; sessionId
   // the Next look: a download, copy or install shows its progress under the row (#571)
   const pics = (
     <>
-      {next && tool.name === 'Bash' && <ProgressRow output={output} status={status} since={item.run?.startedAt} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
+      {next && tool.name === 'Bash' && <ProgressRow output={output} status={status} since={item.run?.startedAt} transfer={item.run?.transfer} sessionId={sessionId} command={typeof tool.input?.command === 'string' ? tool.input.command : undefined} />}
       <ToolImages items={pictures} className="mb-2" />
     </>
   );
