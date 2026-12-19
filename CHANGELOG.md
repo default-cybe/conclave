@@ -12,7 +12,6 @@ like `## [0.4.16] - 2026-10-24`.
 ### Changed
 
 ### Fixed
-
 - "Hub busy, new agents wait" now reads the hub's own CPU pressure (`/proc/pressure/cpu` "some avg10", waits at 60 %) instead of the load average. In an LXC container the load average is the whole host's, so agents waited 60 s while the hub sat idle. Hubs without PSI (macOS, Windows, old kernels) keep the load rule. The log line says why an agent waited.
 
 ## [0.4.151] - 2026-12-19
