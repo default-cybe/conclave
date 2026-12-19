@@ -28,7 +28,8 @@ describe('background task tools', () => {
       const parent = t.requests.filter((r) => !childOf(JSON.parse(r)));
       const names = (r: string) => (JSON.parse(r).tools as Array<{ name: string }>).map((x) => x.name);
       expect(names(parent[0])).not.toContain('TaskList');
-      expect(names(parent[1]).slice(-4)).toEqual(['TaskList', 'TaskWait', 'TaskResult', 'TaskContinue']);
+      // general-purpose has deferTools, so ToolSearch (always last before loaded tools) follows the task tools
+      expect(names(parent[1]).slice(-5)).toEqual(['TaskList', 'TaskWait', 'TaskResult', 'TaskContinue', 'ToolSearch']);
 
       const [a, b] = t.engine.backgroundTasks.list(s.id);
       expect(a.description).toBe('job A');

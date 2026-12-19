@@ -40,7 +40,9 @@ describe('deleting a session', () => {
         tools: [1, 2].map((n) => ({ name: `mcp__gh__t${n}`, description: `t${n}`, inputSchema: { type: 'object', properties: {} }, readOnly: true, run: async () => ({ content: '' }) })),
       };
       await t.run(s.id, 'hello');
-      expect(t.engine.deferredToolsFor(s.id).length).toBe(2);
+      // the two MCP tools plus the agent's own deferTools
+      const want = ['mcp__gh__t1', 'mcp__gh__t2', ...(t.engine.agentFor(s).deferTools ?? [])].sort();
+      expect(t.engine.deferredToolsFor(s.id).map((x) => x.name).sort()).toEqual(want);
       expect(engine.promoted.has(s.id)).toBe(true);
       expect([...engine.testCommands.keys()].some((k) => k.startsWith(`${s.id}\n`))).toBe(true);
       expect([...engine.workspaceFacts.keys()].some((k) => k.startsWith(`${s.id}\n`))).toBe(true);
