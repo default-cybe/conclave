@@ -145,7 +145,19 @@ try {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.SURFACE_SHOTS) await page.screenshot({ path: join(process.env.SURFACE_SHOTS, `${phone ? 'phone' : 'desktop'}-${theme}.png`) });
-        await button(/^Apply$/).click();
+        const apply = button(/^Apply$/);
+        await apply.scrollIntoViewIfNeeded();
+        const colors = () => apply.evaluate((el: HTMLElement) => {
+          const style = getComputedStyle(el);
+          return [style.color, style.backgroundColor];
+        });
+        await page.mouse.move(1, 1);
+        const idle = await colors();
+        await apply.hover();
+        assert(await apply.evaluate((el: HTMLElement) => el.matches(':hover')));
+        assert.deepEqual(await colors(), idle, 'Keep the primary color pair on hover');
+        if (process.env.SURFACE_SHOTS) await page.screenshot({ path: join(process.env.SURFACE_SHOTS, `${phone ? 'phone' : 'desktop'}-${theme}-apply.png`) });
+        await apply.click();
         assert(await until(() => !!state().dataModel.result));
         assert.equal(t.approvals.length, approvals + 1);
         assert.match(t.approvals[approvals], /eq=saturation=0.95/);
@@ -163,7 +175,7 @@ try {
         assert(await until(() => store.templates().some(t => t.id === template.id && !t.pinned)));
         assert.equal(t.requests.length, before + 6);
         await page.close();
-        console.log(phone ? 'phone' : 'desktop', theme, 'dismiss, accept, preview, commit, restore, Apply');
+        console.log(phone ? 'phone' : 'desktop', theme, 'dismiss, accept, preview, commit, restore, Apply, pin, reuse, unpin', idle);
       }
     }
     async function otherCompositions() {

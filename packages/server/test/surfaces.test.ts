@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, until } from '../../core/test/engine/harness';
+import { NEXT_DEFAULTS } from '@conclave/core/client/people';
 import { SurfaceStore } from '@conclave/core/surface/store.ts';
 import { openWs } from './helpers';
 import { startServer } from '../src/app';
@@ -39,6 +40,11 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
     expect((await request('me',{next:{adaptive:true}},'PATCH')).status).toBe(200);
     expect((await request(url)).status).toBe(404);
     expect((await request('me',{next:{adaptiveUi:true}},'PATCH')).status).toBe(200);
+    expect((await request(url)).status).toBe(404);
+    expect((await request(pins)).status).toBe(404);
+    const classic = e.repos.sessions.get(id)!;
+    expect(e.toolsFor(classic,e.agentFor(classic),classic.mode,0).some(t => t.name === 'ShowSurface')).toBe(false);
+    expect((await request('me',{next:{look:'next'}},'PATCH')).status).toBe(200);
     expect((await request(url)).status).toBe(200);
     await expect(e.surfaces.show(id,create,'fake')).rejects.toThrow('Offer it first');
     await t.run(id,'Adjust gain');
@@ -94,6 +100,7 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
     const template = (await request(pins,{sessionId:id,surfaceId:'controls',name:'Mix',pin:true})).body;
     expect(template.pinned).toBe(true);
     expect(template.spec.runs).toBeUndefined();
+    expect(template.spec.dataModel).toEqual({});
     const fresh = new SurfaceStore(e);
     expect(fresh.snapshot(id).surfaces[0].dataModel.gain).toBe(7);
     expect(fresh.templates()[0].id).toBe(template.id);
@@ -115,6 +122,8 @@ test('approval rejection and deny rules stop surface runs; media reads stay scop
   const e = t.engine;
   try {
     const s = await e.createSession({cwd:t.cwd,chat:{adaptiveUi:true},agent:'coder'});
+    expect(e.surfaces.allowed(s)).toBe(false);
+    e.people.update('owner',{settings:{next:{...NEXT_DEFAULTS,look:'next'}}});
     const id = s.id;
     for (const patch of [{accountId:'other'},{incognito:true},{meta:{untrusted:true}},{routineId:'r'},{parentId:'s'}]) expect(e.surfaces.allowed({...s,...patch})).toBe(false);
     expect(e.toolsFor(s,e.agentFor(s),s.mode,1).some(t => t.name === 'ShowSurface')).toBe(false);

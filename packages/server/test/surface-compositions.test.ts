@@ -12,6 +12,7 @@ test('six ShowSurface compositions: quiet edits, structural replay, durable snap
   const e = t.engine;
   const sockets: Awaited<ReturnType<typeof openWs>>[] = [];
   try {
+    expect((await request('me', { next: { look: 'next' } }, 'PATCH')).status).toBe(200);
     const id = await hub.session();
     const session = 'sessions/' + id;
     const surfaces = session + '/surfaces';

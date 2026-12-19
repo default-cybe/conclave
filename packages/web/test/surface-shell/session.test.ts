@@ -33,6 +33,9 @@ test('shell uses the real owner routes, flushes before Apply and never replays a
     await session.refresh();
     expect(state().unavailable).toBe(true);
     await client.updateSession(id, { chat: { adaptiveUi: true } });
+    await session.refresh();
+    expect(state().unavailable).toBe(true);
+    await client.updateMe({ next: { look: 'next' } });
     await t.run(id, 'Compare gain');
     await session.refresh();
     expect(state().offers[0]?.offerId).toBe('mix');

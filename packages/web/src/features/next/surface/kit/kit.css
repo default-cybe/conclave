@@ -11,7 +11,7 @@
 .nx-kit :is(button, summary):not(:disabled) { cursor: pointer; }
 .nx-kit :disabled:not(fieldset) { opacity: .6; }
 .nx-kit :focus-visible { outline: 2px solid var(--p-base); outline-offset: 1px; }
-.nx-kit :is(button[aria-pressed=true], button[aria-checked=true], button:enabled:hover) { background: var(--p-sel); border-color: var(--p-base); }
+.nx-kit :is(button[aria-pressed=true], button[aria-checked=true], button:enabled:hover):not([data-intent=primary]) { background: var(--p-sel); border-color: var(--p-base); }
 .nx-kit button[data-intent=primary] { background: var(--p-base); color: var(--p-page); font-weight: 600; }
 .nx-kit button[data-intent=danger], .nx-kit [role=alert] { color: var(--p-security); }
 .nx-kit :is(textarea, input:not([type]), select, video, audio, progress, svg, canvas) { display: block; width: 100%; }

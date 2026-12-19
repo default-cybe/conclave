@@ -46,11 +46,16 @@ export class SurfaceStore {
   private running = new Map<string,AbortController>();
   constructor(private engine: Engine) {}
 
+  private optedIn(accountId: string | undefined, override?: boolean) {
+    if (!accountNextOn(accountId,this.engine.config)) return false;
+    const next = this.engine.accountPrefs('owner').next;
+    return next?.look === 'next' && (override ?? next.adaptiveUi) === true;
+  }
   globalEnabled() {
-    return accountNextOn('owner',this.engine.config) && this.engine.accountPrefs('owner').next?.adaptiveUi === true;
+    return this.optedIn('owner');
   }
   allowed(s: Session) {
-    if (!accountNextOn(s.accountId,this.engine.config) || (s.chat?.adaptiveUi ?? this.engine.accountPrefs('owner').next?.adaptiveUi) !== true) return false;
+    if (!this.optedIn(s.accountId,s.chat?.adaptiveUi)) return false;
     try {
       if (this.engine.providers.resolve(s.model).acp) return false;
     } catch { return false; }
@@ -346,8 +351,7 @@ export class SurfaceStore {
     const all = this.templates();
     requireValue(all.length < 50,'Remove an old template first');
     const { assets,runs,template,dataModel,...structure } = spec;
-    const defaults = Object.fromEntries(Object.entries(dataModel).filter(([k]) => writable(spec.fields[k]) && !['string','ids'].includes(spec.fields[k]!.type)));
-    const t: SurfaceTemplate = {id:`tpl_${crypto.randomUUID()}`,name:value.name,pinned:value.pin === true,spec:{...structure,dataModel:defaults},layout,assetSlots:Object.keys(assets ?? {}),uses:0,createdAt:Date.now()};
+    const t: SurfaceTemplate = {id:`tpl_${crypto.randomUUID()}`,name:value.name,pinned:value.pin === true,spec:{...structure,dataModel:{}},layout,assetSlots:Object.keys(assets ?? {}),uses:0,createdAt:Date.now()};
     this.engine.repos.kv.set(templatesKey,[t,...all]);
     return t;
   }
