@@ -83,6 +83,22 @@ export const PINS: Pin[] = [
       'CLIProxyAPI_8.0.64_windows_aarch64.zip': { sha256: 'f2d4453d0b8c1bd0ecd342130ec9314c25e734f05341c0f858930f9c7ed40506', size: 22970012 },
     },
   },
+  {
+    // Copilot is built in since 8.1.0 (it owns the copilot provider over the github-copilot plugin); Claude Code 2.1.351 baseline
+    version: '8.1.31',
+    tag: 'v8.1.31',
+    providers: ['claude', 'codex', 'antigravity', 'xai', 'kimi', 'kimi-ai', 'meta', 'devin', 'copilot'],
+    assets: {
+      'CLIProxyAPI_8.1.31_linux_amd64_no-plugin.tar.gz': { sha256: 'c8b443d14af8da87e52cbf5aea8d340fe4c9d0408c4a6f96f4d28001607f43ce', size: 30100733 },
+      'CLIProxyAPI_8.1.31_linux_aarch64_no-plugin.tar.gz': { sha256: '73a9c8c8e09062666fd3c8015387a9c958a5ac21cd905402e6ff685f1f6e8dc5', size: 27059958 },
+      'CLIProxyAPI_8.1.31_linux_amd64.tar.gz': { sha256: 'bda7e6a0c1f706afeef2034e4493972c2422a53748c3d843543ec4ea4aca3bb6', size: 30260927 },
+      'CLIProxyAPI_8.1.31_linux_aarch64.tar.gz': { sha256: 'a7c829d109a723defd29961f2a5f372c625cacadb30eb68658f4656770993b23', size: 27205302 },
+      'CLIProxyAPI_8.1.31_darwin_amd64.tar.gz': { sha256: 'a214d3cab24aeb27c53f745a4a9006f56592600eafee5289ac253803274194a4', size: 30207323 },
+      'CLIProxyAPI_8.1.31_darwin_aarch64.tar.gz': { sha256: 'e0e4f3a13b8d13306547d9b43e434f6c914695349eb3016261c89a164661c792', size: 27828109 },
+      'CLIProxyAPI_8.1.31_windows_amd64.zip': { sha256: '08425d64d599b34d6e2ad15dff17372aa5e95189bd20758205dc6fea7e317650', size: 30575930 },
+      'CLIProxyAPI_8.1.31_windows_aarch64.zip': { sha256: '2772ddadac184bb8dc902676203f96b5b4a2742fe473b564265bbf4270440493', size: 27234692 },
+    },
+  },
 ];
 
 /** Releases checked by hand: the install a new hub starts on, and the floor the updater never goes below (updater.ts). */

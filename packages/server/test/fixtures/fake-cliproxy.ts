@@ -250,7 +250,9 @@ function clientAuthorized(req: Request): boolean {
 
 function startLogin(provider: string): Response {
   logMgmt({ path: 'auth-url', provider });
-  if (!KNOWN.has(provider) || (STORE.some((p) => p.provider === provider) && !pluginEntries().some((p) => p.oauth_provider === provider && p.effective_enabled))) return json({ error: 'provider_not_found' }, 404, mgmtHeaders);
+  // FAKE_CPA_NATIVE_COPILOT: 8.1.0+ signs in to Copilot without the plugin
+  const native = provider === 'copilot' && !!process.env.FAKE_CPA_NATIVE_COPILOT;
+  if (!KNOWN.has(provider) || (!native && STORE.some((p) => p.provider === provider) && !pluginEntries().some((p) => p.oauth_provider === provider && p.effective_enabled))) return json({ error: 'provider_not_found' }, 404, mgmtHeaders);
   const state = `st-${crypto.randomUUID()}`;
   sessions.set(state, { provider, status: 'wait' });
   // the real kiro4cpa opens its connect page; the login routes below pick the method

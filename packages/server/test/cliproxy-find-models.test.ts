@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import type { ModelDiscovery, ModelUpdateConfirm } from '@conclave/core/client/index.ts';
 import { MIN_AGE_MS } from '../src/cliproxy/updater';
-import { assetFor } from '../src/cliproxy/release';
+import { PINS, assetFor, compareVersions } from '../src/cliproxy/release';
 import { CliproxyManager } from '../src/cliproxy';
 import { KV_DISCOVERY, KV_SNAPSHOT, classifyProbe, diffSnapshot, parseResearch, researchPrompt, searchGithub, type ModelSnapshot } from '../src/cliproxy/discover';
 import { createFakeEngine } from './fake-engine';
@@ -288,7 +288,8 @@ test('"Update CPA" goes through the automatic updater\'s gates; a release that f
     { tag: 'v8.1.28', at: now - 2 * MIN_AGE_MS },
   ]);
   const engine = createFakeEngine({ models: { cliproxy: { mode: 'external' } } });
-  const m = new CliproxyManager({ engine, githubApi: gh.url, releaseBase: gh.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36' });
+  // the fake releases sit above an 8.0.64 floor
+  const m = new CliproxyManager({ engine, githubApi: gh.url, releaseBase: gh.url, platform: 'linux', arch: 'x64', glibcVersion: '2.36', pins: PINS.filter((p) => compareVersions(p.version, '8.0.64') <= 0) });
   (m as any).version = '8.1.23';
   const finding = (id: string, tag?: string) => ({ id, vendor: 'codex-pro', probe: 'catalog_gap' as const, firstSeen: 1, checkedAt: 1, ...(tag ? { research: { verdict: 'update-cpa' as const, tag, summary: 's', evidence: [], by: 'model' as const } } : {}) });
   const d: ModelDiscovery = { at: 1, gone: [], probes: 1, findings: [finding('young', 'v8.1.30'), finding('major', 'v9.0.0'), finding('fine', 'v8.1.28'), finding('none')] };

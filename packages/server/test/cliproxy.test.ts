@@ -215,7 +215,7 @@ describe('plugin review regressions', () => {
     try {
       const made = await hub.api('/api/people', { method: 'POST', json: { name: 'override-member', password: 'correct horse battery staple' } }).then((r) => r.json());
       const plans = hub.engine.access.plans as any;
-      expect(plans.status(made.person.id).providers.some((p: any) => p.id === 'copilot')).toBe(false);
+      expect(plans.status(made.person.id).providers.some((p: any) => p.id === 'kiro4cpa')).toBe(false);
       await Promise.all([hub.api('/api/subscriptions', { method: 'PUT', json: { mode: 'builtin' } }), plans.start(made.person.id)]);
       await until(async () => (await hub.api('/api/subscriptions').then((r) => r.json())).state === 'on' && plans.status(made.person.id).state === 'on', 8000);
       expect(fake.starts.filter((s) => s.cmd.includes('-config')).every((s) => s.cmd[0] === explicit)).toBe(true);
@@ -418,26 +418,29 @@ describe('subscription store plugins', () => {
 
 describe('release names, checksums and versions', () => {
   test('picks the release archive for each OS and CPU', () => {
-    expect(assetFor('8.0.64', 'linux', 'x64')?.name).toBe('CLIProxyAPI_8.0.64_linux_amd64.tar.gz');
-    expect(assetFor('8.0.64', 'linux', 'arm64')?.name).toBe('CLIProxyAPI_8.0.64_linux_aarch64.tar.gz');
-    expect(assetFor('8.0.64', 'darwin', 'arm64')?.name).toBe('CLIProxyAPI_8.0.64_darwin_aarch64.tar.gz');
-    expect(assetFor('8.0.64', 'win32', 'x64')).toEqual({ name: 'CLIProxyAPI_8.0.64_windows_amd64.zip', kind: 'zip', binary: 'cli-proxy-api.exe' });
-    expect(assetFor('8.0.64', 'freebsd', 'x64')).toBeUndefined();
-    expect(assetFor('8.0.64', 'linux', 'ia32')).toBeUndefined();
+    expect(assetFor('8.1.31', 'linux', 'x64')?.name).toBe('CLIProxyAPI_8.1.31_linux_amd64.tar.gz');
+    expect(assetFor('8.1.31', 'linux', 'arm64')?.name).toBe('CLIProxyAPI_8.1.31_linux_aarch64.tar.gz');
+    expect(assetFor('8.1.31', 'darwin', 'arm64')?.name).toBe('CLIProxyAPI_8.1.31_darwin_aarch64.tar.gz');
+    expect(assetFor('8.1.31', 'win32', 'x64')).toEqual({ name: 'CLIProxyAPI_8.1.31_windows_amd64.zip', kind: 'zip', binary: 'cli-proxy-api.exe' });
+    expect(assetFor('8.1.31', 'freebsd', 'x64')).toBeUndefined();
+    expect(assetFor('8.1.31', 'linux', 'ia32')).toBeUndefined();
   });
 
-  test('the hub installs 8.0.64 (Claude Code 2.1.321 baseline), pinned for every archive it can pick', () => {
+  test('the hub installs 8.1.31 (Claude Code 2.1.351 baseline, Copilot built in), pinned for every archive it can pick', () => {
     const pin = newestPin();
-    expect([pin.version, pin.tag]).toEqual(['8.0.64', 'v8.0.64']);
+    expect([pin.version, pin.tag]).toEqual(['8.1.31', 'v8.1.31']);
+    expect(pin.providers).toContain('copilot');
     const names: string[] = [];
     for (const [platform, arch, libc] of [['linux', 'x64', null], ['linux', 'arm64', null], ['linux', 'x64', '2.36'], ['linux', 'arm64', '2.36'], ['darwin', 'x64'], ['darwin', 'arm64'], ['win32', 'x64'], ['win32', 'arm64']] as const)
       names.push(assetFor(pin.version, platform, arch, libc)!.name);
     expect(names.sort()).toEqual(Object.keys(pin.assets).sort());
     for (const a of Object.values(pin.assets)) expect(a.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(pin.assets['CLIProxyAPI_8.0.64_linux_amd64_no-plugin.tar.gz']).toEqual({ sha256: '5b61275d231d7e06c55b2ffcdcd78cddb2e67d4bca773139fdaca6693fa24cc3', size: 25333151 });
+    expect(pin.assets['CLIProxyAPI_8.1.31_linux_amd64_no-plugin.tar.gz']).toEqual({ sha256: 'c8b443d14af8da87e52cbf5aea8d340fe4c9d0408c4a6f96f4d28001607f43ce', size: 30100733 });
     // an external CLIProxyAPI between the pins keeps the older pin's sign-in list
     expect(pinFor('8.0.63').version).toBe('8.0.32');
     expect(pinFor('8.0.70').version).toBe('8.0.64');
+    expect(pinFor('8.0.70').providers).not.toContain('copilot');
+    expect(pinFor('8.1.40').version).toBe('8.1.31');
   });
 
   test('reads checksums.txt, the version line and compares versions', () => {
@@ -1215,7 +1218,7 @@ describe('external: one the owner already runs', () => {
     try {
       const st = (await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus;
       expect(st).toMatchObject({ mode: 'off', state: 'off', management: false, accounts: [], models: [] });
-      expect(st.pinned).toEqual({ version: '8.0.64', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' });
+      expect(st.pinned).toEqual({ version: '8.1.31', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' });
       expect(st.providers.map((p) => p.id)).toContain('claude');
       expect(existsSync(join(hub.engine.home, 'cliproxy'))).toBe(false);
       expect(existsSync(join(hub.engine.home, 'bin'))).toBe(false);
@@ -1441,6 +1444,27 @@ describe('plugin managers with deterministic credentials', () => {
     } finally { await hub.stop(); rel.stop(); }
   }, 40_000);
 
+  test('a version with Copilot built in signs in without installing the plugin, also on static hosts', async () => {
+    const rel = releaseServer();
+    const pin = await publish(rel, { version: '8.1.31' });
+    pin.providers = [...pin.providers, 'copilot'];
+    const fallback = assetFor(pin.version, 'linux', 'x64', null)!.name;
+    rel.files.set(`${pin.tag}/${fallback}`, rel.files.get(`${pin.tag}/${asset(pin.version)}`)!);
+    pin.assets[fallback] = pin.assets[asset(pin.version)];
+    const log = join(scratch, `native-copilot-${crypto.randomUUID()}.jsonl`);
+    const fake = fakeSpawner(() => ({ FAKE_CPA_DEVICE_MS: '30', FAKE_CPA_MGMT_LOG: log, FAKE_CPA_NATIVE_COPILOT: '1' }));
+    const hub = startHub({ cliproxy: { spawn: fake.spawn, pins: [pin], releaseBase: rel.url, platform: 'linux', arch: 'x64', glibcVersion: null, catalogUrls: [] } }, { models: { cliproxy: { mode: 'builtin' } } } as any);
+    try {
+      await until(async () => (await hub.api('/api/subscriptions').then((r) => r.json())).state === 'on', 8000);
+      const res = await hub.api('/api/subscriptions/signin', { method: 'POST', json: { provider: 'copilot' } });
+      expect(res.status).toBe(200);
+      expect((await res.json()).flow).toBe('device');
+      const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(calls.some((c) => c.path === 'plugin-install')).toBe(false);
+      expect(calls.some((c) => c.path === 'auth-url' && c.provider === 'copilot')).toBe(true);
+    } finally { await hub.stop(); rel.stop(); }
+  }, 15_000);
+
   test('wrong returned plugin identity/version/source prevents manager OAuth', async () => {
     const rel = releaseServer();
     const pin = await publish(rel, { version: '8.0.32' });
@@ -1498,11 +1522,11 @@ describe('plugin managers with deterministic credentials', () => {
     for (const host of [{ platform: 'win32', arch: 'x64' }, { platform: 'darwin', arch: 'arm64' }, { platform: 'linux', arch: 'ia32' }, { platform: 'linux', arch: 'x64', glibcVersion: '2.33' }]) {
       expect(pluginHostProblem(host)).toBeDefined();
       const engine = createFakeEngine();
-      try { expect(new CliproxyManager({ engine, ...host }).status().providers.some((p) => p.id === 'copilot')).toBe(false); }
+      try { expect(new CliproxyManager({ engine, ...host }).status().providers.some((p) => p.id === 'kiro4cpa')).toBe(false); }
       finally { engine.cleanup(); }
     }
     const engine = createFakeEngine({ models: { cliproxy: { binary: '/explicit/user-binary' } } } as any);
-    try { expect(new CliproxyManager({ engine, platform: 'linux', arch: 'x64', glibcVersion: '2.36' }).status().providers.some((p) => p.id === 'copilot')).toBe(false); }
+    try { expect(new CliproxyManager({ engine, platform: 'linux', arch: 'x64', glibcVersion: '2.36' }).status().providers.some((p) => p.id === 'kiro4cpa')).toBe(false); }
     finally { engine.cleanup(); }
   });
 });
