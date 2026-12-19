@@ -71,10 +71,21 @@ struct ComposerView: View {
             let phone = Metrics(sizeClass).compact
             let slash = chat.slashShown(phone: phone)
             if !slash.isEmpty { SlashMenu(items: slash) { pick($0, busy: busy) } }
-            // "@" lists files on the session's device (web Composer): the token before the caret; a chat has none
+            // "@" lists files on the session's device or one picked in its row (web Composer): the token before the caret; a chat has none
             else if let session, !session.isChat, let q = Slash.atQuery(chat.draft, caret: min(chat.caret, chat.draft.count)) {
-                FileMentionMenu(hub: hub, session: session, query: q) {
-                    let r = Slash.insertFile(chat.draft, $0, cwd: session.cwd, caret: min(chat.caret, chat.draft.count))
+                FileMentionMenu(hub: hub, session: session, query: q) { f, cwd, other in
+                    let caret = min(chat.caret, chat.draft.count)
+                    if let other, f.type == "file" {
+                        // a file on another device: read and attached, its @word dropped (web Composer insertFile)
+                        let cut = chat.draft.index(chat.draft.startIndex, offsetBy: caret)
+                        let before = String(chat.draft[..<cut]).replacingOccurrences(of: #"@[^\s@]*$"#, with: "", options: .regularExpression)
+                        chat.draft = before + chat.draft[cut...]
+                        chat.caret = before.count
+                        chat.caretTick += 1
+                        Task { await attachFrom(other, f) }
+                        return
+                    }
+                    let r = Slash.insertFile(chat.draft, f, cwd: cwd, caret: caret)
                     chat.draft = r.text
                     chat.caret = r.caret
                     chat.caretTick += 1
@@ -412,6 +423,17 @@ struct ComposerView: View {
             if !image, let why = Attach.refusal(chat.files, adding: Attachments.size(at: url)) { chat.sendError = why; return }
             guard let a = Attachments.file(at: url) else { chat.sendError = "Could not read \(url.lastPathComponent)."; continue }
             add([a])
+        }
+    }
+
+    /// A text file on another device (GET /api/devices/:id/file), attached as "<device>: <name>" (web attachFromDevice).
+    private func attachFrom(_ d: Device, _ f: FileEntry) async {
+        do {
+            let r = try await hub.client.readDeviceFile(device: d.id, path: f.path)
+            add([Slash.deviceAttachment(deviceName: d.name.isEmpty ? d.id : d.name, path: f.path, content: r.content)])
+            if r.truncated { chat.notice = "\(f.name) was cut to its first 200 KB." }
+        } catch {
+            chat.sendError = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
         }
     }
 

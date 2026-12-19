@@ -109,6 +109,7 @@ import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.Attach
 import dev.conclave.client.logic.ComposerText
 import dev.conclave.client.logic.ContextUse
+import dev.conclave.client.logic.Locations
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.Limits
 import dev.conclave.client.logic.EffortFollow
@@ -125,6 +126,8 @@ import dev.conclave.client.logic.SlashItem
 import dev.conclave.client.logic.Start
 import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.CommandDef
+import dev.conclave.client.model.Device
+import dev.conclave.client.model.FileContent
 import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.ModelEffort
 import dev.conclave.client.model.ModelGroup
@@ -213,7 +216,9 @@ class ComposerModel(
  * An open conversation's "/" menu (web chat/Composer.tsx, conversation/ChatComposer.tsx).
  * [sectioned]: a session's, with headings, the top commands and a "Show N
  * more commands" row; else a chat's, every match. [onPick] gets every row
- * but the more row. [browse] lists a folder on [device] for "@" files.
+ * but the more row. [browse] lists a folder on a device for "@" files,
+ * [device] (the session's) first; [devices] make the device row and
+ * [readFile] reads a file picked on another device to attach it.
  */
 class SlashModel(
     val items: List<SlashItem>,
@@ -221,7 +226,9 @@ class SlashModel(
     val onPick: (SlashItem) -> Unit,
     val cwd: String? = null,
     val device: String? = null,
-    val browse: (suspend (String) -> List<FileEntry>)? = null,
+    val browse: (suspend (device: String?, dir: String) -> List<FileEntry>)? = null,
+    val devices: List<Device> = emptyList(),
+    val readFile: (suspend (device: String, path: String) -> FileContent)? = null,
 )
 
 /**
@@ -345,27 +352,72 @@ fun ChatComposer(
         sl.sectioned -> Slash.menuList(sl.items, query, allCommands, if (phone) Slash.PHONE_TOP_COMMANDS else Slash.TOP_COMMANDS)
         else -> Slash.chatMatches(sl.items, m.draft)
     }
-    // "@" files: the word before the caret, listed from the session's device (each folder read once)
+    // "@" files: the word before the caret, listed from the device picked in the row, the session's at first (each folder read once)
     val browse = sl?.browse
     val atQuery = if (slash.isEmpty() && browse != null) Slash.atQuery(field.text.toString(), field.selection.end) else null
+    var atDevice by remember(sl?.device) { mutableStateOf(sl?.device) }
+    // another device has no session folder: its home
+    val atOther = atDevice != sl?.device
+    val atCwd = if (atOther) "~" else sl?.cwd
     val listed = remember { mutableStateMapOf<String, List<FileEntry>>() }
+    // why a folder did not list (Slash.browseReason), by the same key
+    val failed = remember { mutableStateMapOf<String, String>() }
+    var atKey: String? = null
     val fileItems = if (atQuery == null || browse == null) {
         emptyList()
     } else {
-        val (dir, needle) = Slash.browseFor(sl?.cwd.orEmpty(), atQuery)
+        val (dir, needle) = Slash.browseFor(atCwd.orEmpty(), atQuery)
         // keyed by device too: the same folder on another device is read again
-        val key = Slash.listKey(sl?.device, dir)
+        val key = Slash.listKey(atDevice, dir)
+        atKey = key
         LaunchedEffect(key) {
             if (key in listed) return@LaunchedEffect
+            failed.remove(key)
             listed[key] = try {
-                browse(dir)
+                browse(atDevice, dir)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                failed[key] = Slash.browseReason(e)
                 emptyList()
             }
         }
         Slash.fileMatches(listed[key].orEmpty(), needle)
+    }
+    val atDevices = sl?.devices.orEmpty()
+    // the menu stays open on an empty folder while there is a device to switch to, so the row stays reachable
+    val manyDevices = atDevices.count { !Locations.isPhone(it) } > 1
+    val atEmpty = when {
+        fileItems.isNotEmpty() -> null
+        atDevices.firstOrNull { it.id == atDevice }?.online == false -> "Offline"
+        else -> atKey?.let { failed[it] } ?: if (atKey?.let { it in listed } == true) "Nothing here matches" else "Reading…"
+    }
+    /** A file on another device is read and attached, its @word dropped (web Composer.tsx insertFile). */
+    fun attachFrom(f: FileEntry) {
+        val id = atDevice ?: return
+        val read = sl?.readFile ?: return
+        val text = field.text.toString()
+        val caret = field.selection.end
+        val before = text.substring(0, caret).replace(Regex("@([^\\s@]*)$"), "")
+        field.edit {
+            replace(0, length, before + text.substring(caret))
+            selection = TextRange(before.length)
+        }
+        val name = atDevices.firstOrNull { it.id == id }?.name?.ifBlank { null } ?: id
+        scope.launch {
+            try {
+                val r = read(id, f.path)
+                val a = Slash.deviceAttachment(name, f.path, r.content)
+                val why = Attach.refusal(attached.value, a)
+                if (why != null) return@launch onError(why)
+                m.onAttach(a)
+                if (r.truncated) onError("${f.name} was cut to its first 200 KB.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError(errorText(e))
+            }
+        }
     }
     // Next: the pack's composer radius (r8 DESIGN 3: 14) and its slot order for the box and the row under it
     val radius = dev.conclave.app.ui.theme.packRadius("composer", 24.dp)
@@ -456,14 +508,24 @@ fun ChatComposer(
                     else -> sl.onPick(item)
                 }
             })
-        } else if (enabled && fileItems.isNotEmpty() && sl != null) {
-            FileMenu(fileItems, sl.cwd, onPick = { f ->
-                val (next, pos) = Slash.insertFile(field.text.toString(), field.selection.end, f, sl.cwd)
-                field.edit {
-                    replace(0, length, next)
-                    selection = TextRange(pos)
-                }
-            })
+        } else if (enabled && atQuery != null && sl != null && (fileItems.isNotEmpty() || manyDevices)) {
+            FileMenu(
+                fileItems, atCwd,
+                onPick = { f ->
+                    if (atOther && f.type == "file") {
+                        attachFrom(f)
+                    } else {
+                        val (next, pos) = Slash.insertFile(field.text.toString(), field.selection.end, f, atCwd)
+                        field.edit {
+                            replace(0, length, next)
+                            selection = TextRange(pos)
+                        }
+                    }
+                },
+                top = { DeviceRow(atDevices, sl.device, atDevice, onPick = { atDevice = it }) },
+                empty = atEmpty,
+                attach = atOther,
+            )
         }
         if (m.headsUp) LimitHeadsUp(listOfNotNull(m.model) + m.planModels, onSwitch = { picking = true })
         BtwCards(m.btws, m.onDismissBtw)

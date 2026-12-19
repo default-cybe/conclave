@@ -845,7 +845,7 @@ export function registerExtensionCatalog(ctx: MockCtx) {
     if (/\/(SKILL|commands\/[^/]+)\.md$/.test(path) || path.includes('/skills/')) ctx.fail(404, `No such file: ${path}`);
     return { content: `# ${path}\n\nMock file content.\n`, truncated: false };
   });
-  on('GET', '/api/devices/:id/files', ({ query }) => {
+  on('GET', '/api/devices/:id/files', ({ query, params }) => {
     const p = (query.get('path') ?? '~').replace(/\/$/, '') || '/';
     const cwd = /^(.*)\/\.(claude|conclave)\//.exec(p)?.[1];
     const entry = skillEntries(isProject(cwd) ? cwd : undefined).find((e) => e.def.dir === p);
@@ -858,6 +858,11 @@ export function registerExtensionCatalog(ctx: MockCtx) {
     // the same shape the default mock gives for other folders
     const dir = (name: string) => ({ name, path: `${p}/${name}`, type: 'dir' as const });
     const file = (name: string, size: number) => ({ name, path: `${p}/${name}`, type: 'file' as const, size });
+    // the @ menu's device row: pve has its own files, kali-vm refuses, an offline device is a 409 (as the hub)
+    const id = params[0];
+    if (db.devices.get(id)?.online === false) ctx.fail(409, `device ${id} is offline`);
+    if (id === 'kali-vm') ctx.fail(403, `EACCES: permission denied, scandir '${p}'`);
+    if (id === 'pve') return p === '~' ? [dir('scripts'), dir('backups'), file('storage.cfg', 1_204), file('vzdump.conf', 610), file('notes.md', 2_210)] : [file('verify-pbs.sh', 2_310), file('prune.sh', 1_120), file('README.md', 900)];
     if (p === '~' || p.endsWith('/kai')) return [dir('code'), dir('uni'), dir('ctf'), dir('.config'), dir('Downloads'), file('.zshrc', 4_812), file('notes.md', 12_004)];
     if (p.endsWith('code')) return [dir('conclave'), dir('scantools'), dir('dotfiles'), dir('rust-tunnel')];
     if (p.endsWith('conclave')) return [dir('packages'), dir('docs'), file('package.json', 788), file('bun.lock', 120_286), file('README.md', 3_400), file('tsconfig.base.json', 506)];

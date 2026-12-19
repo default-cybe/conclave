@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -83,6 +84,7 @@ import dev.conclave.client.logic.Attach
 import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.Effort
 import dev.conclave.client.logic.EffortFollow
+import dev.conclave.client.logic.Locations
 import dev.conclave.client.logic.Paths
 import dev.conclave.client.logic.QuietRowFit
 import dev.conclave.client.logic.SessionModes
@@ -522,17 +524,57 @@ fun SlashMenu(matches: List<SlashItem>, onPick: (SlashItem) -> Unit, headings: B
     }
 }
 
-/** "@" files on the session's device: the path inside its folder, a "/" after a folder, a file's size. */
+/**
+ * The device row of the "@" menu and the folder pickers (web DeviceFiles.tsx
+ * DeviceRow): [current] first, then the others by name, each with its dot;
+ * an offline one is greyed and cannot be picked. Shown with two
+ * or more devices; phones never list files, so they are left out.
+ */
 @Composable
-fun FileMenu(files: List<FileEntry>, cwd: String?, onPick: (FileEntry) -> Unit) {
+fun DeviceRow(devices: List<Device>, current: String?, value: String?, onPick: (String) -> Unit) {
+    val c = Conclave.colors
+    val list = Slash.deviceOrder(devices.filter { !Locations.isPhone(it) }, current)
+    if (list.size < 2) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        list.forEach { d ->
+            val on = d.id == value
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (on) c.bgHover else c.bgRaise)
+                    .selectable(selected = on, enabled = d.online, role = Role.Tab, onClick = { onPick(d.id) })
+                    .semantics { if (!d.online) contentDescription = "${d.name.ifBlank { d.id }} is offline" }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(if (d.online) c.ok else c.fg4))
+                Spacer(Modifier.width(6.dp))
+                Text(d.name.ifBlank { d.id }, style = ConclaveType.meta, color = if (on) c.fg else c.fg3, maxLines = 1, modifier = Modifier.then(if (d.online) Modifier else Modifier.alpha(0.5f)))
+            }
+        }
+    }
+}
+
+/**
+ * "@" files: the path inside the session's folder, a "/" after a folder, a
+ * file's size. [top] goes over the rows (the device row); [empty] says why
+ * there are none; [attach] marks files that are read and attached (another device).
+ */
+@Composable
+fun FileMenu(files: List<FileEntry>, cwd: String?, onPick: (FileEntry) -> Unit, top: @Composable () -> Unit = {}, empty: String? = null, attach: Boolean = false) {
     val c = Conclave.colors
     MenuBox("Files") {
+        top()
+        if (files.isEmpty() && empty != null) Text(empty, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
         files.forEach { f ->
             val shown = Slash.relPath(f.path, cwd) + if (f.type == "dir") "/" else ""
-            MenuRow("Insert $shown", onClick = { onPick(f) }) {
+            val attaches = attach && f.type == "file"
+            MenuRow(if (attaches) "Attach $shown" else "Insert $shown", onClick = { onPick(f) }) {
                 Text(shown, style = CodeStyle.copy(fontSize = 14.sp), color = c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 val size = f.size
                 if (f.type == "file" && size != null) Text(sizeLabel(size), style = ConclaveType.metaNum, color = c.fg3, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                if (attaches) Text("attach", style = ConclaveType.meta, color = c.fg3, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
             }
         }
     }

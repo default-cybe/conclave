@@ -47,7 +47,7 @@ struct NewChatSheet: View {
         .background(Tone.bg.ignoresSafeArea())
         .task { await hub.loadAgents() }
         .sheet(isPresented: $browsing) {
-            FolderBrowser(client: hub.client, device: f.device, start: f.cwd) { f.cwd = $0 }
+            FolderBrowser(client: hub.client, device: f.device, start: f.cwd, choose: { _ in }, devices: hub.devices.filter { hub.me?.role != "member" || $0.id != "local" }, chooseOn: { f.device = $0; f.cwd = $1 })
         }
         .accessibilityIdentifier("new-chat-sheet")
     }

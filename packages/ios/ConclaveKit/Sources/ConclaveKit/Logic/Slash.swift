@@ -320,6 +320,31 @@ public enum Slash {
         let head = String(before[...at]) + relPath(entry.path, cwd: cwd) + (entry.type == "dir" ? "/" : " ")
         return (head + after, head.count)
     }
+
+    /// The device row of the "@" menu (web DeviceFiles.tsx deviceOrder): the session's device first, then the others by name.
+    public static func deviceOrder(_ devices: [Device], current: String?) -> [Device] {
+        devices.filter { $0.id == current } + devices.filter { $0.id != current }.sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
+    /// Why a device's folder did not list, in a few words (web DeviceFiles.tsx browseReason).
+    public static func browseReason(_ error: Error) -> String {
+        let api = error as? ConclaveAPIError
+        let status = api?.status ?? 0
+        let msg = api?.message ?? error.localizedDescription
+        let has = { (p: String) in msg.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
+        if status == 409 { return "Offline" }
+        if status == 403 || has("EACCES|EPERM|refused|not allowed|private") { return "Refused: \(msg)" }
+        if has("ENOENT|no such file|cannot find") { return "Folder not found" }
+        if status == 404 { return "Device not connected" }
+        return msg.isEmpty ? "Could not list this folder" : msg
+    }
+
+    /// A text file read from another device, attached as "<device>: <name>" (web DeviceFiles.tsx attachFromDevice).
+    public static func deviceAttachment(deviceName: String, path: String, content: String) -> Attachment {
+        let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
+        // shortcut: text files only (the route reads text, 200 KB at most); binary needs a bytes route on the hub
+        return Attachment(mediaType: "text/plain", data: Data(content.utf8).base64EncodedString(), name: "\(deviceName): \(name)")
+    }
 }
 
 /// The design directions for UI work in a Code session (/design, core session/design-directions.ts):

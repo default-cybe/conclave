@@ -2,6 +2,7 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.AgentDef
+import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.FileEntry
@@ -384,6 +385,13 @@ object Slash {
             status == 404 -> "Device not connected"
             else -> msg.ifBlank { "Could not list this folder" }
         }
+    }
+
+    /** A text file read from another device, attached as "<device>: <name>" (web DeviceFiles.tsx attachFromDevice). */
+    fun deviceAttachment(deviceName: String, path: String, content: String): Attachment {
+        val name = path.split('/', '\\').last().ifEmpty { path }
+        // shortcut: text files only (the route reads text, 200 KB at most); binary needs a bytes route on the hub
+        return Attachment(mediaType = "text/plain", data = java.util.Base64.getEncoder().encodeToString(content.toByteArray()), name = "$deviceName: $name")
     }
 }
 

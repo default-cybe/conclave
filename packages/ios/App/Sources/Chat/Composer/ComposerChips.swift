@@ -210,9 +210,22 @@ struct FolderChip: View {
         .accessibilityLabel(spoken)
         .accessibilityIdentifier("folder-chip")
         .sheet(isPresented: $browsing) {
-            FolderBrowser(client: hub.client, device: session.device, start: session.cwd.isEmpty ? nil : session.cwd) { cwd in
-                Task { if let why = await hub.place(session.id, SessionPlacePatch(cwd: cwd)) { chat.sendError = why } }
-            }
+            // the device row lists another computer's folders too: a folder there moves the session to it
+            FolderBrowser(client: hub.client, device: session.device, start: session.cwd.isEmpty ? nil : session.cwd, choose: { _ in }, devices: computers.count > 1 ? hub.devices.filter { hub.me?.role != "member" || $0.id != "local" } : [], chooseOn: { dev, cwd in
+                Task {
+                    if dev == session.device {
+                        if let why = await hub.place(session.id, SessionPlacePatch(cwd: cwd)) { chat.sendError = why }
+                        return
+                    }
+                    do {
+                        let r = try await hub.client.moveSession(session.id, device: dev, cwd: cwd)
+                        if let s = r.session { hub.apply(.sessionUpdated(s)) }
+                        if !r.resolved { chat.notice = r.line.isEmpty ? "It did not move." : r.line }
+                    } catch {
+                        chat.sendError = error.localizedDescription
+                    }
+                }
+            })
         }
     }
 
@@ -413,48 +426,114 @@ private struct ModeSetupPanel: View {
     }
 }
 
-/// "@" in the box lists files on the session's device (web Composer useFileMatches): "src/au" lists
-/// src and filters by "au"; a tap puts the path in, a folder keeps "/" to go on.
+/// The device row of the "@" menu and the folder picker (web DeviceFiles.tsx DeviceRow): `current` first,
+/// then the others by name, each with its dot; an offline one is greyed and cannot be picked. Shown with
+/// two or more devices; phones never list files, so they are left out.
+struct DeviceRow: View {
+    let devices: [Device]
+    let current: String?
+    let value: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        let list = Slash.deviceOrder(devices.filter { !["ios", "android"].contains($0.info?.platform.lowercased() ?? "") }, current: current)
+        if list.count > 1 {
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(list) { d in
+                        Button { pick(d.id) } label: {
+                            HStack(spacing: 6) {
+                                Circle().fill(d.online ? Tone.ok : Tone.fg4).frame(width: 6, height: 6)
+                                Text(FolderWords.placeName(d)).font(.sans(12.5, d.id == value ? .medium : .regular))
+                                    .foregroundStyle(d.id == value ? Tone.fg : Tone.fg3).lineLimit(1)
+                            }
+                            .padding(.horizontal, 8).frame(minHeight: 30)
+                            .background(d.id == value ? Tone.hover : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .opacity(d.online ? 1 : 0.5)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!d.online)
+                        .accessibilityLabel(d.online ? FolderWords.placeName(d) : "\(FolderWords.placeName(d)) is offline")
+                        .accessibilityAddTraits(d.id == value ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 4)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+/// "@" in the box lists files (web Composer useFileMatches): "src/au" lists src and filters by "au"; a tap
+/// puts the path in, a folder keeps "/" to go on. The device row on top lists another device from its home;
+/// `pick` gets that device for a file there (read and attached) and the folder the path is relative to.
 struct FileMentionMenu: View {
     let hub: HubModel
     let session: Session
     let query: String
-    let pick: (FileEntry) -> Void
+    let pick: (FileEntry, _ cwd: String, _ other: Device?) -> Void
+    @State private var device: String?
     @State private var cache: [String: [FileEntry]] = [:]
+    /// why a folder did not list (Slash.browseReason), by the same key
+    @State private var failed: [String: String] = [:]
 
     var body: some View {
-        let b = Slash.browseFor(cwd: session.cwd, query: query)
+        let on = device ?? session.device
+        let other: Device? = on == session.device ? nil : hub.devices.first { $0.id == on } ?? Device(id: on, name: on)
+        // another device has no session folder: its home
+        let cwd = other == nil ? session.cwd : "~"
+        let b = Slash.browseFor(cwd: cwd, query: query)
         // ~ on one device is not ~ on another
-        let key = session.device + ":" + b.dir
+        let key = on + ":" + b.dir
         let list = Slash.fileMatches(cache[key] ?? [], needle: b.needle)
+        let many = hub.devices.filter { !["ios", "android"].contains($0.info?.platform.lowercased() ?? "") }.count > 1
+        let empty = hub.devices.first { $0.id == on }?.online == false ? "Offline" : failed[key] ?? (cache[key] == nil ? "Reading…" : "Nothing here matches")
         // a VStack, not a Group: an empty Group has no view, so its .task never ran and nothing listed
         VStack(spacing: 0) {
-            if !list.isEmpty {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(list) { f in
-                            Button { pick(f) } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: f.type == "dir" ? "folder" : "doc").font(.system(size: 12)).foregroundStyle(Tone.fg3).frame(width: 16)
-                                    Text(Slash.relPath(f.path, cwd: session.cwd) + (f.type == "dir" ? "/" : "")).font(.mono(13)).foregroundStyle(Tone.fg).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 14).frame(minHeight: 40).contentShape(Rectangle())
-                            }
-                            .buttonStyle(QuietPress(radius: 0))
-                        }
+            if !list.isEmpty || many {
+                VStack(spacing: 0) {
+                    DeviceRow(devices: hub.devices, current: session.device, value: on) { device = $0 }
+                    if list.isEmpty {
+                        Text(empty).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14).frame(minHeight: 40)
                     }
-                    .padding(.vertical, 4)
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(list) { f in
+                                let attach = other != nil && f.type == "file"
+                                Button { pick(f, cwd, other) } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: f.type == "dir" ? "folder" : "doc").font(.system(size: 12)).foregroundStyle(Tone.fg3).frame(width: 16)
+                                        Text(Slash.relPath(f.path, cwd: cwd) + (f.type == "dir" ? "/" : "")).font(.mono(13)).foregroundStyle(Tone.fg).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                        if attach { Text("attach").font(.sans(11.5)).foregroundStyle(Tone.fg3) }
+                                    }
+                                    .padding(.horizontal, 14).frame(minHeight: 40).contentShape(Rectangle())
+                                }
+                                .buttonStyle(QuietPress(radius: 0))
+                                .accessibilityLabel((attach ? "Attach " : "Insert ") + f.name)
+                            }
+                        }
+                        .padding(.vertical, list.isEmpty ? 0 : 4)
+                    }
+                    .frame(height: min(CGFloat(list.count) * 40 + (list.isEmpty ? 0 : 8), 248))
                 }
-                .frame(height: min(CGFloat(list.count) * 40 + 8, 248))
                 .panel(Tone.raise, radius: Radius.r3, border: Tone.rule2)
                 .accessibilityIdentifier("file-menu")
             }
         }
         .task(id: key) {
             guard cache[key] == nil else { return }
-            let got = (try? await hub.client.browse(device: session.device, path: b.dir)) ?? []
-            cache[key] = got
+            do {
+                let got = try await hub.client.browse(device: on, path: b.dir)
+                failed[key] = nil
+                cache[key] = got
+            } catch is CancellationError {
+            } catch {
+                if (error as? URLError)?.code == .cancelled || Task.isCancelled { return }
+                failed[key] = Slash.browseReason(error)
+                cache[key] = []
+            }
         }
     }
 }

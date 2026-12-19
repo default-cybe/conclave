@@ -88,6 +88,21 @@ struct ComposerParityTests {
         #expect(Slash.insertFile("@x", FileEntry(name: "x", path: "/etc/x"), cwd: "/w").text == "@/etc/x ")
     }
 
+    /// Another device in the @ menu: the session's device first, why a folder did not list, a file read there attached.
+    @Test func atDeviceRowAndWhyAFolderDidNotList() {
+        let devs = [Device(id: "win", name: "zeta"), Device(id: "local", name: "madx"), Device(id: "mac", name: "Air")]
+        #expect(Slash.deviceOrder(devs, current: "mac").map(\.id) == ["mac", "local", "win"])
+        #expect(Slash.deviceOrder(devs, current: nil).map(\.id) == ["mac", "local", "win"])
+        #expect(Slash.browseReason(ConclaveAPIError(status: 409, message: "device win is offline")) == "Offline")
+        #expect(Slash.browseReason(ConclaveAPIError(status: 404, message: "ENOENT: no such file or directory, scandir '~'")) == "Folder not found")
+        #expect(Slash.browseReason(ConclaveAPIError(status: 404, message: "unknown device x")) == "Device not connected")
+        #expect(Slash.browseReason(ConclaveAPIError(status: 403, message: "forbidden")) == "Refused: forbidden")
+        let a = Slash.deviceAttachment(deviceName: "zeta", path: "C:\\Users\\k\\notes.txt", content: "hi")
+        #expect(a.name == "zeta: notes.txt" && a.mediaType == "text/plain" && a.data == "aGk=")
+        // a folder picked on another device goes on from its home
+        #expect(Slash.insertFile("@do", FileEntry(name: "docs", path: "~/docs", type: "dir"), cwd: "~").text == "@docs/")
+    }
+
     /// "@ap" typed before words already in the box: the token before the caret is named and replaced,
     /// the words after it stay, and the caret lands after the path.
     @Test func atFileBeforeExistingText() {

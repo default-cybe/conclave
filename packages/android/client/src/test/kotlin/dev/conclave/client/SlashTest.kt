@@ -46,6 +46,13 @@ class SlashTest {
         assertEquals("Device not connected", Slash.browseReason(ConclaveApiException(404, "unknown device x")))
         assertEquals("Refused: forbidden", Slash.browseReason(ConclaveApiException(403, "forbidden")))
         assertEquals("socket closed", Slash.browseReason(java.io.IOException("socket closed")))
+        val a = Slash.deviceAttachment("zeta", "C:\\Users\\k\\notes.txt", "hi")
+        assertEquals("zeta: notes.txt", a.name)
+        assertEquals("text/plain", a.mediaType)
+        assertEquals("aGk=", a.data)
+        assertEquals("madx: a.md", Slash.deviceAttachment("madx", "~/docs/a.md", "").name)
+        // a folder picked on another device goes on from its home: "~/docs/" not the whole path
+        assertEquals("@docs/" to 6, Slash.insertFile("@do", 3, FileEntry("docs", "~/docs", "dir"), "~"))
     }
 
     @Test fun codeItemsHaveSectionsInOrderAndBuiltinsWin() {
