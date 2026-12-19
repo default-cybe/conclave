@@ -186,7 +186,11 @@ try {
           console.log('video trim', model().trim, await video.evaluate((el: HTMLVideoElement) => el.currentTime));
           await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-kit="Video"] video')?.currentTime ?? 0) >= 0.09);
         } else if (sid === 'board') {
-          await page.getByText('Missing trace', { exact: true }).first().waitFor();
+          const board = page.locator('[data-kit="Board"]');
+          await board.getByText('Filename review', { exact: true }).waitFor();
+          const lane = board.getByRole('combobox', { name: 'Lane' });
+          if (await lane.isVisible()) await lane.selectOption('open');
+          await board.getByText('Missing trace', { exact: true }).waitFor();
           await page.locator('[data-kit="Graph"]').waitFor();
           await page.getByRole('switch', { name: /Show proposed chain/ }).click();
           await page.locator('[data-kit="Graph"]').waitFor({ state: 'hidden' });
