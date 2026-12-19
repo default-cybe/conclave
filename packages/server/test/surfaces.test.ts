@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, until } from '../../core/test/engine/harness';
-import { NEXT_DEFAULTS } from '@conclave/core/client/people';
+import { NEXT_DEFAULTS } from '@conclave/core/client/people.ts';
 import { SurfaceStore } from '@conclave/core/surface/store.ts';
 import { openWs } from './helpers';
 import { startServer } from '../src/app';
