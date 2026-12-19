@@ -184,7 +184,15 @@ try {
           assert.equal(await start.inputValue(), '0.1');
           assert(await until(() => (model().trim as number[])[0] === 0.1));
           console.log('video trim', model().trim, await video.evaluate((el: HTMLVideoElement) => el.currentTime));
-          await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-kit="Video"] video')?.currentTime ?? 0) >= 0.09);
+          // Metadata can arrive while Suspense still holds the player off-DOM.
+          await page.locator('[data-kit="Video"]').getByText('0.10 – 3.00 s', { exact: true }).waitFor();
+          await page.waitForFunction(() => {
+            const el = document.querySelector<HTMLVideoElement>('[data-kit="Video"] video');
+            return el && el.paused && !el.seeking && el.currentTime === 0.1;
+          });
+          await video.evaluate((el: HTMLVideoElement) => el.play());
+          await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[data-kit="Video"] video')?.currentTime ?? 0) > 0.1);
+          await video.evaluate((el: HTMLVideoElement) => el.pause());
         } else if (sid === 'board') {
           const board = page.locator('[data-kit="Board"]');
           await board.getByText('Filename review', { exact: true }).waitFor();
