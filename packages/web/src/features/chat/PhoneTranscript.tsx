@@ -68,6 +68,7 @@ import { isContextOnly, isToolResultOnly, msgText, resultText } from './util';
 import { canSend, SendToFriendDialog } from '../friends/SendToFriend';
 import { ReplyIcons } from '../conversation/ReplyIcons';
 import { useNext } from '@/lib/next';
+import { InlineSurfaces } from '@/features/next/surface/shell/SurfaceHost';
 import { ProgressRow } from '@/features/next/chat/ProgressRow';
 
 export function PhoneTranscript({ session }: { session: Session }) {
@@ -231,6 +232,7 @@ export function PhoneTranscript({ session }: { session: Session }) {
             </div>
           ))}
           <PhonePending session={session} items={queued} />
+          <InlineSurfaces />
           {/* waiting on you, the card below says so */}
           {!asks.length && <Working session={session} failure={session.status === 'error' ? <ErrorBody session={session} lastPrompt={lastPrompt} /> : undefined} />}
           {/* what waits on you, at the end like a permission prompt; it slides out once answered */}

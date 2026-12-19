@@ -31,6 +31,7 @@ import { cn } from '@/lib/text';
 import { bytes, compact, usd } from '@/lib/format';
 import { cacheWords, tokensIn, worthLine } from '@/features/usage/value';
 import { useNext } from '@/lib/next/prefs';
+import { useAdaptiveOption } from '@/features/next/surface/shell/SurfaceHost';
 import { useIsMobile } from '@/lib/hooks';
 import { modelName } from '@/lib/models';
 import { effortLabel, effortMenu, shownEffort, useModelEffort, type EffortSetting, type ModelEffort as EffortLevels } from '@/lib/effort';
@@ -554,6 +555,7 @@ export function OptionsChip({ style, agent, memory, web, turn }: { style?: Style
   const phone = useIsMobile();
   const quiet = useQuietLevel();
   const cyberChoices = useCyberChoices(turn?.onCyber ? turn.model : undefined);
+  const adaptive = useAdaptiveOption();
   const items: MenuItem[] = [];
   if (style) {
     const { mode, onMode, ultra, onUltra } = style;
@@ -586,6 +588,7 @@ export function OptionsChip({ style, agent, memory, web, turn }: { style?: Style
     if (items.length) items.push({ separator: true, label: '' });
     items.push({ group: true, label: 'This conversation' });
     if (turn.onSameModel) items.push({ label: 'Same model for all work', detail: SAME_MODEL_HELP, checked: !!turn.sameModel, keep: true, onSelect: () => turn.onSameModel!(!turn.sameModel) });
+    if (adaptive) items.push({ label: 'Adaptive UI', detail: 'Offer controls for tasks in this conversation', checked: adaptive.on, keep: true, onSelect: adaptive.toggle });
     if (turn.onSecurity) items.push({ label: 'Security', detail: SECURITY_HELP, checked: !!turn.security, keep: true, onSelect: () => turn.onSecurity!(!turn.security) });
   }
   if (turn?.onCyber && cyberChoices?.length) {

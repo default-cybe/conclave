@@ -27,6 +27,7 @@ import { PreviewDock, usePreviewOpen } from '@/features/preview/PreviewPane';
 import { EmptyConversation } from './EmptyConversation';
 import { useNext } from '@/lib/next';
 import { useArtifactDock } from '@/features/next/panel/RightPanel';
+import { SurfaceHost } from '@/features/next/surface/shell/SurfaceHost';
 import { PhoneHome } from './PhoneHome';
 import { modeOf, setStartMode, useStartMode } from './start';
 import { acceptFileDrag, droppedFiles } from '@/lib/fileDrop';
@@ -65,12 +66,14 @@ export default function ConversationPage() {
     if (missing) return <MissingChat />;
     if (!session) return null;
     return (
+      <SurfaceHost session={session}>
       <div className="flex min-h-0 flex-1">
         <ChatView session={session} />
         <ImportSheet />
         <PreviewDock session={session} />
         {next && <PreviewSheet />}
       </div>
+      </SurfaceHost>
     );
   }
 
@@ -92,6 +95,7 @@ export default function ConversationPage() {
   };
 
   return (
+    <SurfaceHost session={session}>
     <div className="flex min-h-0 flex-1">
       <div
         className={cn('relative flex min-w-0 flex-1 flex-col outline-offset-[-8px]', drag && 'outline-1 outline-rule-2 outline-dashed')}
@@ -126,5 +130,6 @@ export default function ConversationPage() {
         </SideSheet>
       )}
     </div>
+    </SurfaceHost>
   );
 }

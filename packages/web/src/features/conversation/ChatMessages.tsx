@@ -22,6 +22,7 @@ import { asksBelow, asksOf } from '@/lib/asks';
 import { AskingRow, AsideView, FailedWords, NoticeView, Reply, SwitchView, isErrorNotice } from './Reply';
 import { TryNextModel } from '@/features/chat/TryNextModel';
 import { StopCardView } from '@/features/chat/StopCardView';
+import { InlineSurfaces } from '@/features/next/surface/shell/SurfaceHost';
 import { PendingMessage, QueuedBubble, UserMessage } from './UserMessage';
 import { asideTargets, patchPending, rememberAside, setAsking, setPending, setScrolled, useChatUi, type Pending } from './state';
 import { KeepPlace, keepHeights, useAnchoring, whenIdle } from '@/features/chat/MessageList';
@@ -445,6 +446,7 @@ export function ChatMessages({ chatId, session }: { chatId: string; session?: Se
             {resuming && session && !carried && <ResumeLine session={session} />}
             {session && !pending && <StopCardView session={session} className="mt-4" />}
             {/* what waits on you sits at the end, like a permission prompt (a hook can ask, even in a chat, and so can a subagent) */}
+            {session && <InlineSurfaces />}
             {session && <Asks sessionId={session.id} />}
           </div>
           <div ref={spacer} aria-hidden />
