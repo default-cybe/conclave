@@ -509,7 +509,7 @@ fun ChatScreen(
                         },
                         commands = commands,
                         slash = s?.let { ss ->
-                            SlashModel(slashItems, sectioned = true, cwd = ss.cwd, device = ss.device, browse = { dir -> hub.api { it.browse(ss.device, dir) } }, onPick = { item ->
+                            SlashModel(slashItems, sectioned = true, cwd = ss.cwd, device = ss.device, browse = { dev, dir -> hub.api { it.browse(dev ?: ss.device, dir) } }, devices = devices, readFile = { dev, p -> hub.api { it.readDeviceFile(dev, p) } }, onPick = { item ->
                                 when (Slash.pickAction(item)) {
                                     SlashPick.SHEET -> openSheet(item.sheet!!)
                                     SlashPick.FILL -> vm.draft.value = "/${item.name} "

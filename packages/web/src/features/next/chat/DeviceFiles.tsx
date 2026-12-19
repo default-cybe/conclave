@@ -7,6 +7,7 @@
  * agent gets its contents wherever it runs.
  */
 import { useEffect, useState } from 'react';
+import { ApiError } from '@conclave/core/client';
 import type { Device } from '@conclave/core/types';
 import { toast, useHub } from '@/store/store';
 import { api } from '@/lib/api';
@@ -20,7 +21,19 @@ export function deviceOrder(devices: Record<string, Device>, current: string): D
   return [...(mine ? [mine] : []), ...all.filter((d) => d.id !== current).sort((a, b) => a.name.localeCompare(b.name))];
 }
 
-export function DeviceRow({ devices, current, value, onPick }: { devices: Record<string, Device>; current: string; value: string; onPick: (id: string) => void }) {
+/** Why a device's folder did not list, in a few words for the @ menu and the folder pickers. */
+export function browseReason(err: unknown): string {
+  const status = err instanceof ApiError ? err.status : 0;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (status === 409) return 'Offline';
+  if (status === 403 || /EACCES|EPERM|refused|not allowed|private/i.test(msg)) return `Refused: ${msg}`;
+  if (/ENOENT|no such file|cannot find/i.test(msg)) return 'Folder not found';
+  if (status === 404) return 'Device not connected';
+  return msg || 'Could not list this folder';
+}
+
+/** `pickOffline` lets an offline device be picked (a folder can wait for it); the @ menu needs it online. */
+export function DeviceRow({ devices, current, value, onPick, pickOffline }: { devices: Record<string, Device>; current: string; value: string; onPick: (id: string) => void; pickOffline?: boolean }) {
   const list = deviceOrder(devices, current);
   if (list.length < 2) return null;
   return (
@@ -31,12 +44,14 @@ export function DeviceRow({ devices, current, value, onPick }: { devices: Record
           type="button"
           role="tab"
           aria-selected={d.id === value}
-          disabled={!d.online}
+          disabled={!d.online && !pickOffline}
           title={d.online ? undefined : `${d.name} is offline`}
           onMouseDown={(e) => {
             e.preventDefault();
-            if (d.online) onPick(d.id);
+            if (d.online || pickOffline) onPick(d.id);
           }}
+          // the keyboard (Enter, Space) clicks with detail 0; a mouse already picked on mousedown
+          onClick={(e) => e.detail === 0 && (d.online || pickOffline) && onPick(d.id)}
           className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12.5px] whitespace-nowrap disabled:cursor-default', d.id === value ? 'bg-hover font-medium text-fg' : 'text-fg-3 hov:text-fg', !d.online && 'opacity-50')}
         >
           <span aria-hidden className={cn('size-1.5 rounded-full', d.online ? 'bg-ok' : 'bg-fg-4')} />
@@ -48,12 +63,22 @@ export function DeviceRow({ devices, current, value, onPick }: { devices: Record
   );
 }
 
+const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|heic|tiff?|pdf|zip|gz|tgz|xz|bz2|7z|rar|tar|jar|exe|dll|so|dylib|bin|iso|dmg|mp[34]|mov|mkv|webm|wav|ogg|flac|woff2?|ttf|otf|class|o|a|sqlite|db|docx|xlsx|pptx)$/i;
+export const TEXT_ONLY = 'Only text files can be attached from another device for now.';
+
+/** Why a file from another device is not attached: GET /api/devices/:id/file reads text, so a binary would arrive mangled. `content` once read: a NUL or an undecodable byte. */
+export function deviceFileRefusal(path: string, content?: string): string | undefined {
+  // shortcut: text only until the hub has a bytes route; then attach images as images and the rest as files
+  return BINARY.test(path) || (content !== undefined && /[\0\uFFFD]/.test(content)) ? TEXT_ONLY : undefined;
+}
+
 /** Read a text file from another device and attach it. Undefined when it could not be read (a toast says why). */
 export async function attachFromDevice(device: Device, path: string): Promise<UploadedPick | undefined> {
-  const name = path.slice(path.lastIndexOf('/') + 1);
+  const name = path.split(/[\\/]/).pop() || path;
   try {
+    if (deviceFileRefusal(name)) throw new Error(TEXT_ONLY);
     const r = await api().readDeviceFile(device.id, path);
-    // shortcut: text files only (the route reads text, 200 KB at most); binary needs a bytes route on the hub
+    if (deviceFileRefusal(name, r.content)) throw new Error(TEXT_ONLY);
     const file = new File([r.content], `${device.name}: ${name}`, { type: 'text/plain' });
     const [up] = await uploadPicked([file]);
     if (up && r.truncated) toast({ title: `${name} was cut to its first 200 KB.`, level: 'info' });
@@ -75,7 +100,8 @@ export function useChatAt(on: boolean, text: string, setText: (t: string) => voi
   const devices = useHub((s) => s.devices);
   const [device, setDevice] = useState('local');
   const [sel, setSel] = useState(0);
-  const [cache, setCache] = useState<Record<string, Entry[]>>({});
+  // a list, or the reason it could not be read (browseReason)
+  const [cache, setCache] = useState<Record<string, Entry[] | string>>({});
   const m = on ? /(^|\s)@([^\s@]*)$/.exec(text) : null;
   const query = m?.[2];
   const slash = query?.lastIndexOf('/') ?? -1;
@@ -87,13 +113,15 @@ export function useChatAt(on: boolean, text: string, setText: (t: string) => voi
     api()
       .browse(device, dir)
       .then((list) => live && setCache((c) => ({ ...c, [key]: list as Entry[] })))
-      .catch(() => live && setCache((c) => ({ ...c, [key]: [] })));
+      .catch((err) => live && setCache((c) => ({ ...c, [key]: browseReason(err) })));
     return () => {
       live = false;
     };
   }, [dir, key, device, cache]);
   const needle = query === undefined ? '' : query.slice(slash + 1);
-  const all = [...(cache[key] ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+  const got = cache[key];
+  const error = typeof got === 'string' ? got : undefined;
+  const all = [...(Array.isArray(got) ? got : [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
   const items = (needle ? fuzzyFilter(all, needle, (f) => f.name) : all).slice(0, 10);
   const open = query !== undefined;
   useEffect(() => setSel(0), [query, device]);
@@ -127,7 +155,7 @@ export function useChatAt(on: boolean, text: string, setText: (t: string) => voi
   const box = open && (
     <div data-nx-menu="files" role="listbox" aria-label="Files" className="nx-menu absolute inset-x-0 bottom-[calc(100%+6px)] z-30 max-h-[min(360px,52vh)] overflow-y-auto rounded-[10px] border border-rule-2 bg-raise p-1 phone:max-h-[48dvh]">
       <DeviceRow devices={devices} current="local" value={device} onPick={setDevice} />
-      {!items.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[device]?.online === false ? 'Offline' : cache[key] ? 'Nothing here matches' : 'Reading…'}</p>}
+      {!items.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[device]?.online === false ? 'Offline' : (error ?? (got ? 'Nothing here matches' : 'Reading…'))}</p>}
       {items.map((f, i) => (
         <div
           key={f.path}

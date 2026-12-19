@@ -260,6 +260,12 @@ struct FolderBrowser: View {
     var choice: FolderChoice?
     /// After a move that worked (choice only).
     var moved: ((MoveResult) -> Void)?
+    /// Given with `chooseOn`: the @ menu's device row (DevicePickRow) on top, so a folder on another device can be picked.
+    var devices: [Device] = []
+    /// In place of `choose` when given: the device the folder is on, then the folder.
+    var chooseOn: ((_ device: String, _ path: String) -> Void)?
+    /// The device the row picked; nil: `device`.
+    @State private var picked: String?
     /// Nil until the start is known: the device does not expand "~", so the hub resolves it first.
     @State private var path: String?
     @State private var entries: [FileEntry]?
@@ -288,6 +294,15 @@ struct FolderBrowser: View {
                     Button("Cancel") { dismiss() }.buttonStyle(CVButton(look: .quiet))
                 }
                 if let choice { chooserTop(choice) }
+                if chooseOn != nil {
+                    DevicePickRow(devices: devices, current: device, value: on) { id in
+                        guard id != on else { return }
+                        // another device starts at its home
+                        picked = id
+                        path = nil
+                        entries = nil
+                    }
+                }
                 if let path { crumbBar(path) }
                 if let choice, !choice.clone { matchLine }
                 if let error {
@@ -325,7 +340,7 @@ struct FolderBrowser: View {
                 if let choice {
                     chooserButtons(choice)
                 } else {
-                    if let path, let name = FolderWords.projectName(projects, device: device, path) {
+                    if let path, let name = FolderWords.projectName(projects, device: on, path) {
                         Text("In project \(name).").font(.sans(12.5)).foregroundStyle(Tone.fg3)
                     }
                     if let failed { Text(failed).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true) }
@@ -341,7 +356,7 @@ struct FolderBrowser: View {
             .frame(maxWidth: .infinity)
         }
         .background(Tone.bg.ignoresSafeArea())
-        .task(id: "\(path ?? "")\n\(tick)") { await load() }
+        .task(id: "\(on)\n\(path ?? "")\n\(tick)") { await load() }
         // a name typed for one folder is not the next folder's
         .onChange(of: path) { adding = nil; newName = nil; failed = nil }
         .task(id: "identify \(path ?? "")") { await identify() }
@@ -368,7 +383,7 @@ struct FolderBrowser: View {
 
     /// web FolderBrowser footer: Add as project (not inside one already), its name and Not now.
     @ViewBuilder private var addProjectRow: some View {
-        if let path, FolderWords.projectName(projects, device: device, path) == nil {
+        if let path, FolderWords.projectName(projects, device: on, path) == nil {
             if let name = adding {
                 HStack(spacing: 8) {
                     TextField("Project name", text: Binding(get: { name }, set: { adding = $0 }))
@@ -390,7 +405,7 @@ struct FolderBrowser: View {
         guard let name = newName, FolderWords.folderNameOk(name), let path else { return }
         failed = nil
         do {
-            let r = try await client.makeFolder(device: device, path: FolderWords.join(path, name.trimmingCharacters(in: .whitespaces)))
+            let r = try await client.makeFolder(device: on, path: FolderWords.join(path, name.trimmingCharacters(in: .whitespaces)))
             if r.exists { newName = nil; self.path = r.path }
         } catch {
             failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
@@ -399,17 +414,19 @@ struct FolderBrowser: View {
 
     private func select() async {
         guard let path else { return }
-        if let name = FolderWords.addProjectName(adding, projects: projects, device: device, path) {
+        if let name = FolderWords.addProjectName(adding, projects: projects, device: on, path) {
             busy = "add"
             defer { busy = nil }
-            do { _ = try await client.addProject(device: device, path: path, name: name) } catch {
+            do { _ = try await client.addProject(device: on, path: path, name: name) } catch {
                 failed = (error as? ConclaveAPIError)?.message ?? error.localizedDescription
                 return
             }
         }
-        choose(path)
+        if let chooseOn { chooseOn(on, path) } else { choose(path) }
         dismiss()
     }
+
+    private var on: String { picked ?? device }
 
     private var title: String {
         guard let c = choice else { return "Choose a folder" }
@@ -561,22 +578,23 @@ struct FolderBrowser: View {
         entries = nil
         do {
             guard let path else {
-                let s = start ?? "~"
+                // `start` is on `device`: another device picked in the row starts at its home
+                let s = picked == nil ? start ?? "~" : "~"
                 // an absolute start is used as is; "~" or a home-relative one goes through the hub
                 if s.hasPrefix("/") || s.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil {
                     path = s
                 } else {
-                    let home = try await client.folderCheck(device: device, path: s).path
+                    let home = try await client.folderCheck(device: on, path: s).path
                     if !Task.isCancelled { path = home }
                 }
                 return
             }
-            let list = try await client.browse(device: device, path: path)
+            let list = try await client.browse(device: on, path: path)
             if !Task.isCancelled { entries = list }
         } catch is CancellationError {
         } catch {
             if (error as? URLError)?.code == .cancelled || Task.isCancelled { return }
-            self.error = error.localizedDescription
+            self.error = Slash.browseReason(error)
         }
     }
 }
