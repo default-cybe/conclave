@@ -8,8 +8,10 @@
  *   at once); agents wait in a FIFO line; background shells are counted but
  *   never wait, and die with a stopped subagent; paired devices are never held.
  * - New-agent admission: a workflow agent, Task child or Delegate starts only
- *   while load1 < cores x 2 and at least 15 % of memory is free. A running
- *   agent and a model request are never held, nor the owner's own turn.
+ *   while CPU pressure (/proc/pressure/cpu "some avg10") is under 60 % and at
+ *   least 15 % of memory is free. Without PSI (macOS, Windows, old kernels)
+ *   the CPU test is load1 < cores x 2. A running agent and a model request
+ *   are never held, nor the owner's own turn.
  */
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { readFileSync } from 'node:fs';
@@ -22,7 +24,9 @@ const log = logger('host');
 
 export const HOST_TUNING = {
   sampleMs: 2000,
-  /** Admit new agents while load1 is under cores x this. */
+  /** Admit new agents while CPU pressure "some avg10" is under this percent. */
+  cpuSomeBusy: 60,
+  /** Without PSI: admit new agents while load1 is under cores x this. */
   loadPerCore: 2,
   /** Admit new agents while at least this share of memory is available. */
   minFreeShare: 0.15,
@@ -34,6 +38,8 @@ export const HOST_TUNING = {
 export interface HostSample {
   load1: number;
   cores: number;
+  /** /proc/pressure/cpu "some avg10" in percent; undefined without PSI. In an LXC container lxcfs gives the container's own, while load1 is the whole host's. */
+  cpuSome?: number;
   memAvailable: number;
   memTotal: number;
   rss: number;
@@ -63,16 +69,23 @@ export function memory(meminfo: string | undefined): { memAvailable: number; mem
   return avail !== undefined && total !== undefined ? { memAvailable: avail, memTotal: total } : { memAvailable: freemem(), memTotal: totalmem() };
 }
 
-function meminfo(): string | undefined {
+/** "some avg10" from one /proc/pressure/cpu text, else undefined. */
+export function cpuPressure(text: string | undefined): number | undefined {
+  const m = text ? /^some avg10=(\d+(?:\.\d+)?)/m.exec(text) : null;
+  return m ? Number(m[1]) : undefined;
+}
+
+function readProc(path: string): string | undefined {
   try {
-    return readFileSync('/proc/meminfo', 'utf8');
+    return readFileSync(path, 'utf8');
   } catch {
-    return undefined; // not Linux
+    return undefined; // not Linux, or no PSI (old kernel, psi=0)
   }
 }
 
-export function sampleHost(): HostSample {
-  return { load1: loadavg()[0] ?? 0, cores: Math.max(1, availableParallelism()), ...memory(meminfo()), rss: process.memoryUsage().rss, at: Date.now() };
+/** read: tests pass fake /proc contents. */
+export function sampleHost(read: (path: string) => string | undefined = readProc): HostSample {
+  return { load1: loadavg()[0] ?? 0, cores: Math.max(1, availableParallelism()), cpuSome: cpuPressure(read('/proc/pressure/cpu')), ...memory(read('/proc/meminfo')), rss: process.memoryUsage().rss, at: Date.now() };
 }
 
 /** Default local agent commands at once: cores x 2, at least 2. */
@@ -80,9 +93,10 @@ export function agentCommandsDefault(cores = Math.max(1, availableParallelism())
   return Math.max(2, cores * 2);
 }
 
-/** "load 4.6 / 2 cores, 0.9 GB free". */
+/** "cpu pressure 72 % (waits at 60 %), 0.9 GB free", or without PSI "load 4.6 / 2 cores, 0.9 GB free". */
 export function loadWords(s: HostSample): string {
-  return `load ${s.load1.toFixed(1)} / ${s.cores} ${s.cores === 1 ? 'core' : 'cores'}, ${(s.memAvailable / 1024 ** 3).toFixed(1)} GB free`;
+  const cpu = s.cpuSome !== undefined ? `cpu pressure ${Math.round(s.cpuSome)} % (waits at ${HOST_TUNING.cpuSomeBusy} %)` : `load ${s.load1.toFixed(1)} / ${s.cores} ${s.cores === 1 ? 'core' : 'cores'}`;
+  return `${cpu}, ${(s.memAvailable / 1024 ** 3).toFixed(1)} GB free`;
 }
 
 interface AdmitWaiter {
@@ -144,7 +158,8 @@ export class HostGuard {
 
   /** True when new agents should wait. */
   busy(s = this.current()): boolean {
-    return s.load1 >= s.cores * HOST_TUNING.loadPerCore || s.memAvailable < s.memTotal * HOST_TUNING.minFreeShare;
+    const cpu = s.cpuSome !== undefined ? s.cpuSome >= HOST_TUNING.cpuSomeBusy : s.load1 >= s.cores * HOST_TUNING.loadPerCore;
+    return cpu || s.memAvailable < s.memTotal * HOST_TUNING.minFreeShare;
   }
 
   /** Wait until the hub has room for a new agent. Class 0 never waits. Abort leaves the queue. */
@@ -200,7 +215,7 @@ export class HostGuard {
     // one per check: the next sample sees what this agent added
     this.admitWaiters.sort((a, b) => a.cls - b.cls || a.seq - b.seq);
     if (overdue && this.busy()) {
-      log.info(`a new agent waited ${Math.round(HOST_TUNING.maxWaitMs / 1000)} s for the hub; it starts anyway`);
+      log.info(`a new agent waited ${Math.round(HOST_TUNING.maxWaitMs / 1000)} s for the hub (${loadWords(this.current())}); it starts anyway`);
       this.admitWaiters.splice(this.admitWaiters.indexOf(overdue), 1);
       overdue.grant();
     } else this.admitWaiters.shift()!.grant();

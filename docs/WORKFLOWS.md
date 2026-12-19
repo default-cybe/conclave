@@ -275,8 +275,10 @@ one API key provider (`zai`), or a member's own plan or key.
   minutes, workflows leave a quarter of it free. Inside a class, the run with
   the fewest requests in flight for its priority goes next.
 - Learned limits survive a restart, halved.
-- New agents wait while the hub is busy (load at or above cores x 2, or under
-  15 % memory free). Your own turn never waits. `server.agentCommands`
+- New agents wait while the hub is busy: CPU pressure (`/proc/pressure/cpu`
+  "some avg10") at or above 60 %, or under 15 % memory free. Without PSI
+  (macOS, Windows, old kernels) the CPU test is load at or above cores x 2.
+  A new agent waits at most 60 s. Your own turn never waits. `server.agentCommands`
   (default cores x 2) caps the commands agents run on the hub at once, with
   your own turn first; paired computers are never held.
 
