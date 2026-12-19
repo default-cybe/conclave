@@ -146,3 +146,54 @@ export function filesOf(messages: readonly Message[], tools: ToolNames = new Map
 export function newestFirst(list: SessionFile[]): SessionFile[] {
   return list.map((f, i) => ({ f, i })).sort((a, b) => b.f.at - a.f.at || b.i - a.i).map((x) => x.f);
 }
+
+/**
+ * The Files tab's type filter. Mirrored in Android client logic/FileTypes.kt
+ * and ConclaveKit Logic/FileTypes.swift: change all three together.
+ */
+export type FileType = 'image' | 'document' | 'code' | 'data' | 'media' | 'archive' | 'other';
+
+export const FILE_TYPES: Array<{ id: FileType; label: string }> = [
+  { id: 'image', label: 'Images' },
+  { id: 'document', label: 'Documents' },
+  { id: 'code', label: 'Code' },
+  { id: 'data', label: 'Data' },
+  { id: 'media', label: 'Media' },
+  { id: 'archive', label: 'Archives' },
+  { id: 'other', label: 'Other' },
+];
+
+const EXT = new Map<string, FileType>();
+const put = (t: FileType, list: string) => list.split(' ').forEach((e) => EXT.set(e, t));
+put('image', 'png jpg jpeg gif webp svg bmp ico heic heif avif tif tiff');
+put('document', 'pdf doc docx md markdown txt rtf odt pptx ppt odp epub log');
+put('code', 'js mjs cjs ts tsx jsx py rb go rs java kt kts swift c h cc cpp hpp cs php sh bash zsh fish ps1 lua sql html htm css scss sass less vue svelte yaml yml toml xml ini dart scala r pl ex exs hs ml zig');
+put('data', 'csv tsv json jsonl ndjson xlsx xls ods parquet sqlite db');
+put('media', 'mp3 wav ogg oga flac m4a aac opus mid midi mp4 m4v mov webm mkv avi wmv');
+put('archive', 'zip tar gz tgz bz2 xz 7z rar zst tbz2 txz jar apk dmg iso');
+
+/** A file's type: by its extension first, else by its media type. */
+export function fileType(name: string, mediaType: string): FileType {
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  const byExt = EXT.get(ext);
+  if (byExt) return byExt;
+  const t = (mediaType.split(';')[0] ?? '').trim().toLowerCase();
+  if (t.startsWith('image/')) return 'image';
+  if (t.startsWith('audio/') || t.startsWith('video/')) return 'media';
+  if (/zip|tar|gzip|compressed|x-7z|rar|bzip|x-xz|zstd/.test(t)) return 'archive';
+  if (/csv|json|spreadsheet|ms-excel|parquet|sqlite/.test(t)) return 'data';
+  if (t === 'application/pdf' || t === 'text/plain' || t === 'text/markdown' || /msword|wordprocessing|presentation|powerpoint|opendocument\.text|rtf/.test(t)) return 'document';
+  if (t.startsWith('text/') || /javascript|typescript|x-sh|x-python|xml|yaml/.test(t)) return 'code';
+  return 'other';
+}
+
+/** The types the list has, in FILE_TYPES order, each with its count. */
+export function fileTypeCounts(files: ReadonlyArray<{ name: string; mediaType: string }>): Array<{ id: FileType; label: string; count: number }> {
+  const n = new Map<FileType, number>();
+  for (const f of files) {
+    const t = fileType(f.name, f.mediaType);
+    n.set(t, (n.get(t) ?? 0) + 1);
+  }
+  return FILE_TYPES.filter((t) => n.has(t.id)).map((t) => ({ ...t, count: n.get(t.id)! }));
+}

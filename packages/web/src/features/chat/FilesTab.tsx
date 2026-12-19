@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Message, Session } from '@conclave/core/types';
-import { filesOf, newestFirst, pagesIn, type FileGroup, type SessionFile } from '@conclave/core/session/files';
+import { fileType, fileTypeCounts, filesOf, newestFirst, pagesIn, type FileGroup, type FileType, type SessionFile } from '@conclave/core/session/files';
 import { api } from '@/lib/api';
 import { useLoad } from '@/lib/hooks';
 import { cn } from '@/lib/text';
@@ -248,6 +248,29 @@ function Section({ files, sessionId, messages, title }: { files: SessionFile[]; 
   );
 }
 
+/** A tap on a type filters by it; a tap on the one already on goes back to All. */
+export const nextType = (on: FileType | 'all', tapped: FileType | 'all'): FileType | 'all' => (on === tapped ? 'all' : tapped);
+
+/** The type filter: All, then each type the list has with its count, in one row that scrolls sideways. */
+export function TypeChips({ files, value, onChange }: { files: SessionFile[]; value: FileType | 'all'; onChange: (t: FileType | 'all') => void }) {
+  const types = fileTypeCounts(files);
+  // one type only: the filter would change nothing
+  if (types.length < 2) return null;
+  const chip = 'tap shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] transition-colors duration-[var(--dur-1)] phone:text-[13px]';
+  return (
+    <div role="group" aria-label="File type" data-files-types="" className="-mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
+      {[{ id: 'all' as const, label: 'All', count: files.length }, ...types].map((t) => {
+        const on = value === t.id;
+        return (
+          <button key={t.id} type="button" aria-pressed={on} onClick={() => onChange(nextType(value, t.id))} className={cn(chip, on ? 'border-fg-3 bg-raise text-fg' : 'border-rule text-fg-3 hov:text-fg')}>
+            {t.label} <span className="tabular-nums text-fg-3">{t.count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FilesTab({ session }: { session: Session }) {
   const all = useSessionFiles(session.id);
   const messages = useHub((s) => s.messages[session.id]);
@@ -255,8 +278,12 @@ export function FilesTab({ session }: { session: Session }) {
   const next = useNext();
   const [group, setGroup] = useState<FileGroup | 'all'>('all');
   const [q, setQ] = useState('');
+  const [type, setType] = useState<FileType | 'all'>('all');
   // the Next look filters by name
-  const files = next && q.trim() ? all.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())) : all;
+  const named = next && q.trim() ? all.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())) : all;
+  // a type the list no longer has shows All, not an empty tab
+  const typed = type !== 'all' && named.some((f) => fileType(f.name, f.mediaType) === type) ? type : 'all';
+  const files = typed === 'all' ? named : named.filter((f) => fileType(f.name, f.mediaType) === typed);
   const count = (g: FileGroup) => files.filter((f) => f.group === g).length;
   const shown = group === 'all' ? files : files.filter((f) => f.group === group);
   return (
@@ -280,6 +307,7 @@ export function FilesTab({ session }: { session: Session }) {
         className="mb-3"
         options={[{ value: 'all', label: 'All' }, ...GROUPS.map((g) => ({ value: g.id, label: g.label, disabled: !count(g.id) }))]}
       />
+      <TypeChips files={named} value={typed} onChange={setType} />
       {files.length === 0 && <p className="m-0 px-1 py-1 text-[13px] leading-[1.45] text-fg-3">{all.length ? 'No file has that name.' : 'Files shared in this chat, pictures from tools and what you attach show up here.'}</p>}
       {group === 'all'
         ? GROUPS.map((g) => {

@@ -79,6 +79,7 @@ import dev.conclave.client.logic.ContextUse
 import dev.conclave.client.logic.DiffFile
 import dev.conclave.client.logic.FileCardData
 import dev.conclave.client.logic.FileCards
+import dev.conclave.client.logic.FileTypes
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.LatestJob
 import dev.conclave.client.logic.ThumbCache
@@ -556,8 +557,13 @@ private fun FilesTab(vm: SessionPanelViewModel) {
     val c = Conclave.colors
     val files by vm.files.collectAsStateWithLifecycle()
     val error by vm.filesError.collectAsStateWithLifecycle()
-    val list = files.orEmpty()
+    val all = files.orEmpty()
     var group by rememberSaveable { mutableStateOf("all") }
+    var type by rememberSaveable { mutableStateOf("all") }
+    val types = remember(all) { FileTypes.counts(all, { it.name }, { it.mediaType }) }
+    // a type the list no longer has shows All, not an empty tab
+    val typed = if (types.any { it.first == type }) type else "all"
+    val list = if (typed == "all") all else all.filter { FileTypes.of(it.name, it.mediaType) == typed }
     var viewing by remember { mutableStateOf<Pair<List<SessionFile>, Int>?>(null) }
     val options = listOf("all" to "All") + SessionDetails.GROUPS
     val open: (List<SessionFile>, SessionFile) -> Unit = { shown, f -> viewing = shown to shown.indexOf(f) }
@@ -577,8 +583,20 @@ private fun FilesTab(vm: SessionPanelViewModel) {
                 }
             }
         }
+        // the type filter (web FilesTab TypeChips): only the types the list has, with counts; a tap again is All
+        if (types.size > 1) item(key = "types") {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (listOf(Triple("all", "All", all.size)) + types).forEach { (id, label, n) ->
+                    FilterChip(
+                        selected = typed == id,
+                        onClick = { type = FileTypes.next(typed, id) },
+                        label = { Text("$label $n", maxLines = 1) },
+                    )
+                }
+            }
+        }
         if (files == null && error != null) item(key = "error") { Retry("The files did not load. $error") { vm.load() } }
-        if (files != null && list.isEmpty()) item(key = "empty") { Empty("Files shared in this chat, pictures from tools and what you attach show up here.") }
+        if (files != null && all.isEmpty()) item(key = "empty") { Empty("Files shared in this chat, pictures from tools and what you attach show up here.") }
         sections.forEach { (title, part) ->
             val media = part.filter(SessionDetails::isMedia)
             val rest = part.filterNot(SessionDetails::isMedia)

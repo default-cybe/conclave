@@ -42,14 +42,18 @@ struct FilesPane: View {
     @State private var viewer = MediaPresenter()
     /// The group filter (web FilesTab): "all", or one group's raw value.
     @State private var group = "all"
+    /// The type filter (web FilesTab TypeChips): "all", or a FileTypes id.
+    @State private var type = "all"
     private var client: ConclaveClient { hub.client }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let files {
+                if let all = files {
+                    let files = shown(all)
                     FilterBar(files: files, group: $group)
-                    if files.isEmpty {
+                    TypeBar(files: all, type: typed(all), pick: { type = FileTypes.next(typed(all), $0) })
+                    if all.isEmpty {
                         Text("Files shared in this chat, pictures from tools and what you attach show up here.")
                             .font(.sans(12.5)).foregroundStyle(Tone.fg3).padding(.top, 8)
                     }
@@ -90,6 +94,7 @@ struct FilesPane: View {
         .mediaViewer(viewer, client: client)
         // the swipe follows the filter: a filtered tab's viewer holds only what it shows
         .onChange(of: group) { setGallery(files ?? []) }
+        .onChange(of: type) { setGallery(files ?? []) }
         // read again as the chat's transcript grows: a new file in the chat lists at once (web FilesTab)
         .task(id: "\(sessionId)|\(hub.chat(sessionId).transcript.messages.count)") { await load() }
         .refreshable { await load() }
@@ -110,7 +115,7 @@ struct FilesPane: View {
 
     /// The viewer's swipe: what the pane shows under the current filter, in its order, but files it cannot show.
     private func setGallery(_ list: [SessionFile]) {
-        let shown = FileWords.viewerOrder(list, group)
+        let shown = FileWords.viewerOrder(self.shown(list), group)
         let items = shown.map { Self.media($0, sessionId) }
         viewer.gallery = { items }
         let byMedia = Dictionary(zip(items, shown), uniquingKeysWith: { a, _ in a })
@@ -121,6 +126,10 @@ struct FilesPane: View {
             return MediaInfo(size: f.size, jump: f.messageId.isEmpty ? nil : { chat.focus = f.messageId })
         }
     }
+
+    /// The type on: one the list no longer has shows All, not an empty tab.
+    private func typed(_ all: [SessionFile]) -> String { FileTypes.counts(all).contains { $0.id == type } ? type : "all" }
+    private func shown(_ all: [SessionFile]) -> [SessionFile] { FileTypes.filter(all, typed(all)) }
 
     /// Where a file's bytes are: a tool's file route, else its block (and part) of the transcript.
     private func media(_ f: SessionFile) -> MediaBlock { Self.media(f, sessionId) }
@@ -156,6 +165,41 @@ private struct FilterBar: View {
         .padding(2)
         .panel(Tone.sunk, radius: Radius.r2, border: Tone.rule)
         .accessibilityIdentifier("files-filter")
+    }
+}
+
+/// The type filter (web FilesTab TypeChips): All, then only the types the list has with their counts,
+/// in one row that scrolls sideways; a tap on the type already on goes back to All. Hidden with one type.
+private struct TypeBar: View {
+    let files: [SessionFile]
+    let type: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        let types = FileTypes.counts(files)
+        if types.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach([(id: "all", label: "All", count: files.count)] + types, id: \.id) { t in
+                        let on = type == t.id
+                        Button { pick(t.id) } label: {
+                            HStack(spacing: 4) {
+                                Text(t.label).foregroundStyle(on ? Tone.fg : Tone.fg3)
+                                Text("\(t.count)").monospacedDigit().foregroundStyle(Tone.fg3)
+                            }
+                            .font(.sans(12, on ? .medium : .regular))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 26)
+                            .background(on ? Tone.raise : .clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(on ? Tone.fg3 : Tone.rule, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .accessibilityIdentifier("files-types")
+        }
     }
 }
 

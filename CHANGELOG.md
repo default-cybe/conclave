@@ -9,6 +9,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Added
+
+- Files: filter the list by file type.
+
 ### Changed
 
 - Android: the side panel shows Chat, Assistant and Code as tabs again.
