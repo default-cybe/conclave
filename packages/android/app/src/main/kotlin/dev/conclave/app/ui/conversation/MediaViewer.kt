@@ -96,8 +96,10 @@ import dev.conclave.app.ui.common.CodeBox
 import dev.conclave.app.ui.common.LocalAppContainer
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.logic.CodePreview
 import dev.conclave.client.logic.FileCardData
 import dev.conclave.client.logic.FileCards
+import dev.conclave.client.logic.PreviewLang
 import dev.conclave.client.logic.Media
 import dev.conclave.client.logic.MediaKind
 import dev.conclave.client.sessionFile
@@ -334,7 +336,7 @@ private fun ViewerPage(item: ViewerItem, active: Boolean, onZoom: (Boolean) -> U
                 MediaKind.VIDEO -> VideoPage(item, s.bytes, name, active)
                 MediaKind.AUDIO -> VideoPage(item, s.bytes, name, active, audio = true)
                 MediaKind.PDF -> PdfPage(item, s.bytes, name)
-                MediaKind.TEXT -> TextPage(s.bytes, item.card)
+                MediaKind.TEXT -> if (CodePreview.file(item.card.name, item.card.mediaType) == PreviewLang.HTML) HtmlPage(s.bytes) else TextPage(s.bytes, item.card)
                 null -> Message("This file cannot be shown here. Use Open with in the menu.")
             }
         }
@@ -453,6 +455,16 @@ private fun SvgPage(bytes: ByteArray, name: String) {
         onRelease = { (it as? WebView)?.apply { stopLoading(); destroy() } },
         modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = BarHeight),
     )
+}
+
+/** An html file: rendered in PreviewSheet's sandbox (scripts off until the owner allows them), Source a tap away. */
+@Composable
+private fun HtmlPage(bytes: ByteArray) {
+    // past the render limit PreviewBody shows the source only; decode no more than a bit past it
+    val code = remember(bytes) { (if (bytes.size > CodePreview.RENDER_MAX) bytes.copyOf(CodePreview.RENDER_MAX + 1) else bytes).decodeToString() }
+    androidx.compose.material3.Surface(color = dev.conclave.app.ui.theme.Conclave.colors.bg, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = BarHeight)) {
+        PreviewBody(code, PreviewLang.HTML)
+    }
 }
 
 /**

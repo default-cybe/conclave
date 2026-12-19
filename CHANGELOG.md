@@ -9,6 +9,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Added
+
+- Android: preview HTML, SVG and Markdown from a reply or a file.
+
 ### Changed
 
 - Android: the side panel shows Chat, Assistant and Code as tabs again.

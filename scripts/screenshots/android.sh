@@ -506,6 +506,14 @@ for t in light dark; do
     adb logcat -d -s Diagram:* > "$out/diagram-log-$t.txt" 2>/dev/null || true
     adb shell input swipe 600 900 600 2000 300 && sleep 2 && shot "diagrams-top-$t.png" || true
   fi
+  # an html block's Preview (PreviewSheet.kt): rendered with scripts off, then Allow scripts on, then its Source
+  page=$(field sessions.page)
+  if [ -n "$page" ]; then
+    { open_link "conclave://chat/$page" && await_text Preview 30 tap && await_text "Allow scripts" 15 && sleep 3 && shot "html-preview-$t.png" \
+      && await_text "Allow scripts" 5 tap && sleep 3 && shot "html-preview-scripts-$t.png" \
+      && await_text Source 5 tap && sleep 2 && shot "html-preview-source-$t.png"; } || true
+    adb shell input keyevent KEYCODE_BACK && sleep 1
+  fi
   # Riley joins the chat (a shared chat): Just talk on, then off again, and Riley leaves (#469)
   riley=$(curl -fsS -H "authorization: Bearer $token" "$hub/api/people" | python3 -c 'import json,sys; print(next((p["id"] for p in json.load(sys.stdin) if p["name"] == "riley"), ""))' || true)
   if [ -n "$riley" ] && curl -fsS -X POST -H "authorization: Bearer $token" -H 'content-type: application/json' -d "{\"party\":\"account:$riley\"}" "$hub/api/sessions/$chat/participants" >/dev/null; then
