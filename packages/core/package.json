@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./client": "./src/client/index.ts",
     "./engine": "./src/engine/index.ts",
+    "./surface/spec": "./src/surface/spec.ts",
     "./types": "./src/types.ts",
     "./config": "./src/config/index.ts",
     "./providers": "./src/providers/index.ts",
