@@ -14,7 +14,6 @@ like `## [0.4.16] - 2026-10-24`.
 ### Fixed
 
 - Files and folders from your other devices now list in @ and in the folder picker.
-
 ## [0.4.151] - 2026-12-19
 
 ### Added
