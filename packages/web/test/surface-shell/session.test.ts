@@ -39,7 +39,7 @@ test('shell uses the real owner routes, flushes before Apply and never replays a
     await t.run(id, 'Compare gain');
     await session.refresh();
     expect(state().offers[0]?.offerId).toBe('mix');
-    await session.decide('mix', true);
+    await session.decide('mix', true, state().offerRevision!);
     expect(await until(() => t.requests.length === 4 && !t.engine.runnerFor(id).busy)).toBe(true);
     await session.refresh();
     expect(state().offers).toHaveLength(0);
@@ -64,14 +64,14 @@ test('shell uses the real owner routes, flushes before Apply and never replays a
     expect(state().templates).toHaveLength(0);
     expect(state().error).toBeUndefined();
     await expect(client.request('GET', '/api/next/surface-templates')).rejects.toMatchObject({ status: 404 });
-    await session.pin('gain', 'My mix');
+    await session.pin(gain(), 'My mix');
     const [pin] = state().templates;
     expect(pin?.pinned).toBe(true);
     expect(pin?.spec.runs).toBeUndefined();
     await t.engine.surfaces.show(id, { op: 'create', template: pin!.id, surfaceId: 'second', dataModel: { gain: 2 }, runs: spec.runs }, 'new');
     await session.refresh();
     expect(state().surfaces.find(s => s.spec.surfaceId === 'second')?.dataModel.gain).toBe(2);
-    await session.changeTemplate(pin!.id, { pinned: false });
+    await session.changeTemplate(pin!, { pinned: false });
     expect(state().templates[0]?.pinned).toBe(false);
     const stale = state().surfaces.find(s => s.spec.surfaceId === 'gain')!;
     await t.engine.surfaces.input(id, 'gain', { baseRevision: stale.revision, changes: [{ field: 'gain', value: 9 }] });
@@ -79,7 +79,7 @@ test('shell uses the real owner routes, flushes before Apply and never replays a
     expect(state().error).toBeTruthy();
     expect(state().surfaces.find(s => s.spec.surfaceId === 'gain')?.dataModel.gain).toBe(9);
     expect(t.approvals).toHaveLength(1);
-    await session.close('gain');
+    await session.close(gain());
     expect(state().surfaces.map(s => s.spec.surfaceId)).toEqual(['second']);
     session.dispose();
     expect(state().surfaces).toHaveLength(0);

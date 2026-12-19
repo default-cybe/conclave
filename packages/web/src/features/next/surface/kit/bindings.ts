@@ -6,6 +6,7 @@ export type Change = { field: string; value: unknown };
 export interface SurfaceViewProps {
   spec: SurfaceSpec;
   dataModel: SurfaceSpec['dataModel'];
+  initialNumbers?: Record<string,number>;
   assetUrl(id: string): string | undefined;
   onCommit(changes: Change[]): void | Promise<void>;
   /** The shell owns confirmation, serialization and the current revision. */

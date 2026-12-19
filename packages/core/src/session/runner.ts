@@ -359,6 +359,7 @@ export class SessionRunner {
   /** Resolves when the current drain finishes (used by subagents and routines). */
   private idleWaiters: Array<() => void> = [];
   private turnStartedAt = 0;
+  private surfacePrompt = '';
   /** The turns row of the user turn in progress (Recap data); an ACP harness adds its session id to it. */
   turnId?: string;
   /** SessionStart has fired for this runner (so SessionEnd should fire when it ends). */
@@ -798,8 +799,8 @@ export class SessionRunner {
     if (!this.busy) this.scheduleNoteTurn();
   }
 
-  clearSurfaceNote(id: string): void {
-    this.pendingNotes = this.pendingNotes.filter(n => n.wake || n.surfaceId !== id);
+  clearSurfaceNote(id: string, cancelWake = false): void {
+    this.pendingNotes = this.pendingNotes.filter(n => (n.wake && !cancelWake) || n.surfaceId !== id);
   }
 
   /** Notes not yet shown to the model. */
@@ -1006,6 +1007,7 @@ export class SessionRunner {
     const mode = q.input.mode ?? session.mode;
     const modelRef = q.input.model ?? session.model;
     this.turnStartedAt = Date.now();
+    this.surfacePrompt = q.auto || q.forNotes || q.resume || q.refusal ? '' : q.input.text;
     this.shellCwd ??= session.cwd;
 
     const agent = engine.agentFor(session);
@@ -1416,6 +1418,7 @@ export class SessionRunner {
         if (signal.aborted) throw new Error('aborted');
         // one removed meanwhile stays out; what came in meanwhile joins the next step
         const still = built.filter((b) => this.steering.includes(b.s));
+        if (still.length) this.surfacePrompt = still.at(-1)!.s.input.text;
         const before = this.steering;
         // joined and off the stored queue together, as a queued turn's message (addStarted): a restart cannot steer twice
         this.commitTaken(
@@ -2296,12 +2299,14 @@ export class SessionRunner {
         tool: tool.name,
         input,
         summary,
+        ...(surface ? { noAlways: true } : {}),
         suggestedRule: tool.suggestRule?.(input) ?? (tool.name === 'ExitPlanMode' ? undefined : tool.name),
       }, signal);
       if (response.decision === 'deny') {
         // a rejected plan is feedback for the next draft, so the loop guard does not count it as a refused action
         return fail(`The user denied this action.${response.message ? ` Their note: ${response.message}` : ''} Do not retry the same thing; adjust your approach or ask.`, tool.name === 'ExitPlanMode' ? { planRejected: true } : { denied: 'user' });
       }
+      if (surface && (signal.aborted || !surface.current())) return fail('Surface changed before approval.');
       if (response.scope === 'session') this.sessionAllow.push(response.rule ?? tool.suggestRule?.(input) ?? tool.name);
       if (tool.name === 'ExitPlanMode') engine.setPermissionMode(this.id, 'default');
     }
@@ -2326,7 +2331,7 @@ export class SessionRunner {
         checkPermission({ tool: ReadTool as unknown as Tool, input: { file_path: p }, content: p, mode: session.permissionMode, rules, sessionAllow: this.sessionAllow, cwd: session.cwd, home, workspaceRoots: [session.cwd, ...cfg.permissions.additionalDirectories] }).decision === 'allow',
       toolUseId: use.id,
       toolNames: [...toolMap.keys()],
-      ...(tool.name === 'ShowSurface' && !this.depth ? { showSurface: (value: unknown) => engine.surfaces.show(this.id,value,String(this.turnStartedAt)) } : {}),
+      ...(tool.name === 'ShowSurface' && !this.depth ? { showSurface: (value: unknown) => engine.surfaces.show(this.id,value,String(this.turnStartedAt),this.surfacePrompt) } : {}),
       transfers,
       progress: (text, transfer) => {
         const shown = transfer && transfers ? { transfer } : undefined;

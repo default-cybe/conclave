@@ -44,7 +44,7 @@ try {
         const approvals = t.approvals.length;
         await hub.offer(id, specs[sid]);
         const path = 'sessions/' + id;
-        assert.equal((await request(path + '/surface-offers/' + sid, { accept: true })).status, 200);
+        assert.equal((await request(path + '/surface-offers/' + sid, { accept: true, baseRevision: store.snapshot(id).offerRevision })).status, 200);
         assert(await until(() => t.requests.length === before + 4 && !t.engine.runnerFor(id).busy));
         const state = () => store.snapshot(id).surfaces[0];
         const route = path + '/surfaces/' + sid;
@@ -116,7 +116,7 @@ try {
         assert(await until(() => !store.snapshot(id).offers.length));
         assert.equal(state(), undefined);
         assert.equal(t.requests.length, before + 2);
-        await hub.offer(id, specs.photo);
+        await hub.offer(id, specs.photo, false, 'Show controls. ' + specs.photo.need);
         await button(/^Accept controls$/).click();
         await slider.waitFor();
         assert(await until(() => !t.engine.runnerFor(id).busy && t.requests.length === before + 6));
@@ -157,10 +157,29 @@ try {
         assert(await apply.evaluate((el: HTMLElement) => el.matches(':hover')));
         assert.deepEqual(await colors(), idle, 'Keep the primary color pair on hover');
         if (process.env.SURFACE_SHOTS) await page.screenshot({ path: join(process.env.SURFACE_SHOTS, `${phone ? 'phone' : 'desktop'}-${theme}-apply.png`) });
+        const jump = button(/^Jump to latest$/);
+        if (await jump.isVisible()) {
+          const log = await page.getByRole('log', { name: 'Transcript' }).boundingBox();
+          assert((await jump.boundingBox()).y >= log.y + log.height, 'Navigation overlaps controls');
+        }
         await apply.click();
         assert(await until(() => !!state().dataModel.result));
         assert.equal(t.approvals.length, approvals + 1);
         assert.match(t.approvals[approvals], /eq=saturation=0.95/);
+        const download = page.getByRole('link', { name: 'Download result.png' });
+        await download.waitFor();
+        await page.reload();
+        await download.waitFor();
+        assert.match(await download.getAttribute('href'), /^blob:/);
+        const reset = button(/^Reset Saturation$/);
+        assert(await reset.isEnabled());
+        await reset.click();
+        assert(await until(() => state().dataModel.saturation === 100));
+        await page.getByText(/saturation: 95 · contrast: 100/).waitFor();
+        const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+        assert.equal(file.suggestedFilename(), 'photo-result.png');
+        assert.deepEqual(await Bun.file(await file.path()).bytes(), new Uint8Array((await store.asset(id,'photo',state().exports!.result!.asset)).bytes));
+        if (process.env.SURFACE_SHOTS) await page.screenshot({ path: join(process.env.SURFACE_SHOTS, `${phone ? 'phone' : 'desktop'}-${theme}-export.png`) });
         const name = `Snow ${theme} ${phone ? 'phone' : 'desktop'}`;
         page.once('dialog', (dialog: { accept(value: string): Promise<void> }) => dialog.accept(name));
         await page.getByRole('region', { name: specs.photo.title }).getByRole('button', { name: 'Pin', exact: true }).click();
@@ -177,6 +196,74 @@ try {
         await page.close();
         console.log(phone ? 'phone' : 'desktop', theme, 'dismiss, accept, preview, commit, restore, Apply, pin, reuse, unpin', idle);
       }
+    }
+    async function reviewRegressions() {
+      const id = await hub.session();
+      const state = () => store.snapshot(id);
+      await hub.offer(id, { ...specs.glossary, fields: {} });
+      const page = await open(id, 'glossary', true, 'dark');
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      await button('Accept controls').click();
+      await button('Cancel request').waitFor();
+      assert(await until(() => !!state().accepted && !t.engine.runnerFor(id).busy));
+      await page.reload();
+      await button('Cancel request').click();
+      assert(await until(() => !state().accepted));
+      await hub.offer(id, specs.glossary, false, 'Show controls. ' + specs.glossary.need);
+      await button('Accept controls').click();
+      await page.getByText('Visible controls', { exact: true }).click();
+      await page.getByRole('checkbox', {name:'Translation'}).click();
+      assert(await until(() => state().surfaces[0]?.layout?.hidden?.includes('edit') === true));
+      await page.getByRole('textbox', { name:'Translation' }).waitFor({state:'hidden'});
+      const before = t.requests.length;
+      const prompt = page.waitForEvent('dialog');
+      const click = button('Apply').click();
+      const review = await prompt;
+      assert.match(review.message(), /including hidden controls/);
+      assert.match(review.message(), /"term": "Nieve"/);
+      await review.dismiss();
+      await click;
+      assert.equal(t.requests.length,before);
+      await page.close();
+      console.log('Invalid creation cancelled after reload; hidden submit reviewed and declined');
+
+      const photo = await hub.session();
+      await hub.offer(photo, specs.photo);
+      const editor = await open(photo, 'photo');
+      await editor.getByRole('button', { name:'Accept controls' }).click();
+      const slider = editor.getByRole('slider', { name: 'Saturation', exact:true });
+      await slider.waitFor();
+      await slider.scrollIntoViewIfNeeded();
+      const box = await slider.boundingBox();
+      const snapshot = () => store.snapshot(photo).surfaces[0]!;
+      for (const gesture of ['drag','debounce']) {
+        const baseRevision = snapshot().revision;
+        if (gesture === 'drag') {
+          await editor.mouse.move(box.x + box.width * .25, box.y + box.height / 2);
+          await editor.mouse.down();
+        } else {
+          await editor.clock.install();
+          await editor.clock.pauseAt(new Date(Date.now() + 1000));
+          await slider.press('ArrowRight');
+        }
+        assert.notEqual(await slider.inputValue(), '100');
+        store.layout(photo,'photo',{baseRevision,labels:{contrast:gesture}});
+        const changed = editor.getByRole('slider',{name:gesture,exact:true});
+        if (gesture === 'debounce') {
+          // Allow socket delivery before advancing past the shell refresh (80 ms), not the commit (150 ms).
+          await editor.evaluate(() => fetch(location.href, { method:'HEAD' }).then(() => undefined));
+          await editor.clock.runFor(100);
+        }
+        await changed.waitFor();
+        if (gesture === 'drag') await editor.mouse.up();
+        else await editor.clock.resume();
+        await editor.getByText(/Controls changed\. Review/).waitFor();
+        assert.equal(snapshot().dataModel.saturation,100);
+        assert.equal(snapshot().revision,baseRevision + 1);
+        await editor.getByRole('button',{name:'Refresh controls'}).click();
+      }
+      await editor.close();
+      console.log('Concurrent edits rejected during drag and debounce');
     }
     async function otherCompositions() {
       for (const sid of ['video', 'board', 'build', 'budget', 'glossary']) {
@@ -238,6 +325,7 @@ try {
     }
     if (mode === 'media') await media();
     else {
+      await reviewRegressions();
       await otherCompositions();
       await photos();
     }

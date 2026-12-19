@@ -7,7 +7,7 @@ import { SurfaceStore } from '@conclave/core/surface/store.ts';
 import { openWs } from './helpers';
 import { startServer } from '../src/app';
 
-const offer = {op:'offer',offerId:'mix',title:'Gain',brief:'Adjust gain',because:'Compare versions',placement:'panel'};
+const offer = {op:'offer',offerId:'mix',title:'Gain',brief:'Adjust gain',because:'Adjust gain',placement:'panel'};
 const create = {op:'create',offerId:'mix',spec:{
   v:1,catalogId:'conclave:kit/1',surfaceId:'controls',title:'Gain',placement:'panel',
   fields:{gain:{type:'number',min:1,max:10,writable:true},status:{type:'string',maxLength:100}},
@@ -57,8 +57,9 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
     const ws = server.url.replace('http','ws')+'/api/ws?token=';
     const ownerSocket = await openWs(ws+token);
     const memberSocket = await openWs(ws+member);
-    expect((await request(session+'/surface-offers/mix',{accept:true},'POST',member)).status).toBe(404);
-    expect((await request(session+'/surface-offers/mix',{accept:true})).status).toBe(200);
+    const accept = {accept:true,baseRevision:e.surfaces.snapshot(id).offerRevision};
+    expect((await request(session+'/surface-offers/mix',accept,'POST',member)).status).toBe(404);
+    expect((await request(session+'/surface-offers/mix',accept)).status).toBe(200);
     expect(await until(() => t.requests.length >= 4 && !runner.busy)).toBe(true);
     expect(t.requests[2]).toContain('accepted surface offer');
     const state = (await request(url)).body.surfaces[0];
@@ -97,7 +98,13 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
     expect((await request(input,{baseRevision:applied.body.revision,invoke:'send'})).status).toBe(200);
     expect(await until(() => t.requests.length === 5 && !runner.busy)).toBe(true);
     expect(t.requests[4]).toContain('owner pressed send');
-    const template = (await request(pins,{sessionId:id,surfaceId:'controls',name:'Mix',pin:true})).body;
+    const pin = {sessionId:id,surfaceId:'controls',name:'Mix',pin:true};
+    expect((await request(pins,pin)).status).toBe(400);
+    expect((await request(pins,{...pin,baseRevision})).status).toBe(409);
+    expect((await request(url+'/controls/layout',{baseRevision,hidden:['gain']},'PATCH')).status).toBe(409);
+    expect((await request(url+'/controls?baseRevision='+baseRevision,undefined,'DELETE')).status).toBe(409);
+    expect(e.surfaces.templates()).toEqual([]);
+    const template = (await request(pins,{...pin,baseRevision:e.surfaces.snapshot(id).surfaces[0]!.revision})).body;
     expect(template.pinned).toBe(true);
     expect(template.spec.runs).toBeUndefined();
     expect(template.spec.dataModel).toEqual({});
@@ -108,7 +115,7 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
     await fresh.show(other.id,reuse,'new');
     expect(fresh.snapshot(other.id).surfaces[0].dataModel.gain).toBe(4);
     expect(fresh.templates()[0].uses).toBe(1);
-    expect((await request(pins+'/'+template.id,{pinned:false},'PATCH')).status).toBe(200);
+    expect((await request(pins+'/'+template.id,{baseRevision:template.revision,pinned:false},'PATCH')).status).toBe(200);
     await expect(fresh.show(other.id,{...reuse,surfaceId:'again'},'again')).rejects.toThrow('Unknown pinned');
     expect((await request(session,{chat:{adaptiveUi:false}},'PATCH')).status).toBe(200);
     expect((await request(url)).status).toBe(404);
@@ -118,7 +125,8 @@ test('owner offer, quiet commits, real Apply, isolated state and pinned template
 },15000);
 
 test('approval rejection and deny rules stop surface runs; media reads stay scoped',async () => {
-  const t = await startTestEngine({script:[[{text:'ok'}]],approve:'deny',overrides:{...overrides,permissions:{mode:'default',deny:['Bash(touch gain-2)'],ask:[],allow:[],additionalDirectories:[]}}});
+  const opts: Parameters<typeof startTestEngine>[0] = {script:[[{text:'ok'}]],approve:'deny',overrides:{...overrides,permissions:{mode:'default',deny:['Bash(touch gain-2)'],ask:[],allow:[],additionalDirectories:[]}}};
+  const t = await startTestEngine(opts);
   const e = t.engine;
   try {
     const s = await e.createSession({cwd:t.cwd,chat:{adaptiveUi:true},agent:'coder'});
@@ -127,9 +135,13 @@ test('approval rejection and deny rules stop surface runs; media reads stay scop
     const id = s.id;
     for (const patch of [{accountId:'other'},{incognito:true},{meta:{untrusted:true}},{routineId:'r'},{parentId:'s'}]) expect(e.surfaces.allowed({...s,...patch})).toBe(false);
     expect(e.toolsFor(s,e.agentFor(s),s.mode,1).some(t => t.name === 'ShowSurface')).toBe(false);
-    await e.surfaces.show(id,offer,'1');
+    const available = (tools: string[], disallowedTools: string[] = []) => e.toolsFor(s,{...e.agentFor(s),tools,disallowedTools},s.mode,0).some(t => t.name === 'ShowSurface');
+    expect(available(['Read'])).toBe(false);
+    expect(available(['ShowSurface'])).toBe(true);
+    expect(available(['ShowSurface'],['ShowSurface'])).toBe(false);
+    await e.surfaces.show(id,offer,'1','Adjust gain');
     e.runnerFor(id).noteDelayMs=10;
-    e.surfaces.decide(id,'mix',true);
+    e.surfaces.decide(id,'mix',true,e.surfaces.snapshot(id).offerRevision!);
     expect(await until(() => t.requests.length === 1 && !e.runnerFor(id).busy)).toBe(true);
     const path = join(t.cwd,'test.png');
     writeFileSync(path,'test');
@@ -145,5 +157,16 @@ test('approval rejection and deny rules stop surface runs; media reads stay scop
     expect(t.approvals).toHaveLength(1);
     expect(existsSync(join(t.cwd,'gain-1'))).toBe(false);
     expect(existsSync(join(t.cwd,'gain-2'))).toBe(false);
+    baseRevision = (await e.surfaces.input(id,'controls',{baseRevision,changes:[{field:'gain',value:3}]})).revision;
+    opts.approve = 'pending';
+    const off = e.bus.on(event => {
+      if (event.type !== 'approval.requested') return;
+      void e.surfaces.input(id,'controls',{baseRevision,changes:[{field:'gain',value:4}]});
+      queueMicrotask(() => e.resolveApproval(event.approval.id,{decision:'allow',scope:'session',rule:'Bash'}));
+    });
+    try { await expect(apply()).rejects.toThrow(/Refresh this surface|Surface changed/); } finally { off(); }
+    expect(e.surfaces.snapshot(id).surfaces[0]!.dataModel.gain).toBe(4);
+    expect(e.runnerFor(id).sessionAllow).toEqual([]);
+    expect(existsSync(join(t.cwd,'gain-3'))).toBe(false);
   } finally { await t.close(); }
 });

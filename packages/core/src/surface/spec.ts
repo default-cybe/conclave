@@ -45,9 +45,12 @@ export type ShowSurfaceInput =
   | { op: 'close'; surfaceId: string; note?: string };
 export type SurfaceInput = { baseRevision: number } & ({ changes: { field: string; value: unknown }[] } | { invoke: string });
 export interface SurfaceLayout { order?: string[]; hidden?: string[]; labels?: Record<string, string> }
-export interface SurfaceState { spec: SurfaceSpec; revision: number; dataModel: SurfaceSpec['dataModel']; layout?: SurfaceLayout; dismissed?: boolean }
-export interface SurfaceSnapshot { surfaces: SurfaceState[]; offers: SurfaceOffer[] }
-export interface SurfaceTemplate { id: string; name: string; pinned: boolean; spec: Omit<SurfaceSpec,'runs'|'assets'|'template'|'html'>; layout?: SurfaceLayout; assetSlots: string[]; uses: number; createdAt: number }
+export interface SurfaceState {
+  initialNumbers?: Record<string,number>;
+  exports?: Record<string,{ asset:string; extension:string; revision:number; settings:Record<string,unknown> }>;
+  spec: SurfaceSpec; revision: number; dataModel: SurfaceSpec['dataModel']; layout?: SurfaceLayout; dismissed?: boolean }
+export interface SurfaceSnapshot { surfaces: SurfaceState[]; offers: SurfaceOffer[]; accepted?: SurfaceOffer; offerRevision?: number }
+export interface SurfaceTemplate { revision: number; id: string; name: string; pinned: boolean; spec: Omit<SurfaceSpec,'runs'|'assets'|'template'|'html'>; layout?: SurfaceLayout; assetSlots: string[]; uses: number; createdAt: number }
 export interface SurfaceEvent {
   type: 'surface.updated'; sessionId: string; surfaceId: string; revision: number;
   op: ShowSurfaceInput['op'] | 'input' | 'run' | 'offer.closed' | 'layout'; by: 'agent' | 'owner' | 'run' | 'hub';

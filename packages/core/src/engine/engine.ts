@@ -2676,7 +2676,7 @@ export class Engine implements EngineApi {
     // the session's switches can take the web and memory tools away (a chat's both, an agent session's memory)
     let narrowed = filtered.filter((t) => t.name !== 'ShowSurface' && sessionAllowsTool(session, t.name));
     if (!depth && !untrusted && mode !== 'loop' && this.surfaces.allowed(session)) {
-      narrowed.push(...filterTools([ShowSurfaceTool], { optIn: ['ShowSurface'], deny: agent.disallowedTools, planMode: mode === 'plan' }));
+      narrowed.push(...filterTools([ShowSurfaceTool], { allow: agent.tools, optIn: ['ShowSurface'], deny: agent.disallowedTools, planMode: mode === 'plan' }));
     }
     // a read-only Delegate job keeps the caller's permission mode but gets no file-editing tools (engine/delegate.ts)
     if (isDelegated(session) && delegateMark(session)?.readOnly) narrowed = narrowed.filter((t) => !FILE_WRITE_TOOLS.includes(t.name));

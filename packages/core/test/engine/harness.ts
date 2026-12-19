@@ -140,7 +140,7 @@ export interface TestEngineOptions {
   chore?: (body: RequestBody, text: string) => Step | number | undefined;
   hooks?: (t: { hook: TestEngine['hook'] }) => HooksConfig;
   /** Answer approvals: allow, deny (default) or leave pending. */
-  approve?: 'allow' | 'deny';
+  approve?: 'allow' | 'deny' | 'pending';
   overrides?: Partial<ConclaveConfig>;
   /** Reject requests whose transcript shape the Messages API would reject (apiShapeError). Default true. */
   checkShape?: boolean;
@@ -239,6 +239,7 @@ export async function startTestEngine(opts: TestEngineOptions): Promise<TestEngi
   const off = engine.bus.on((e: { type: string; approval?: { id: string; summary: string; input?: unknown } }) => {
     if (e.type === 'approval.requested' && e.approval) {
       approvals.push(`${e.approval.summary} ${JSON.stringify(e.approval.input ?? {})}`);
+      if (opts.approve === 'pending') return;
       const decision = opts.approve ?? 'deny';
       queueMicrotask(() => engine.resolveApproval(e.approval!.id, decision === 'allow' ? { decision: 'allow', scope: 'once' } : { decision: 'deny', message: 'headless' }));
     }

@@ -29,10 +29,10 @@ export function surfaceSession(client: ConclaveClient, id: string) {
       for (const s of snapshot.surfaces) {
         if (!Number.isSafeInteger(s.revision) || !validateSurface({ ...s.spec, dataModel: s.dataModel }).ok) throw new Error('Invalid controls from hub.');
       }
-      set({ ...snapshot, unavailable: false });
+      set({ accepted: undefined, offerRevision: undefined, ...snapshot, unavailable: false });
     } catch (e) {
       if (disposed || n !== read) return;
-      if (e instanceof ApiError && e.status === 404) set({ ...empty, unavailable: true });
+      if (e instanceof ApiError && e.status === 404) set({ ...empty, unavailable: true }, true);
       else fail(e);
     }
   }
@@ -53,7 +53,7 @@ export function surfaceSession(client: ConclaveClient, id: string) {
       await client.request(method, url, body);
     } catch (e) { fail(e); }
     if (disposed) return;
-    if (url.startsWith(templates)) await loadTemplates();
+    if (url.startsWith(templates)) { await loadTemplates(); if (get().error) await refresh(); }
     else await refresh();
     if (!disposed) set({ busy: false });
   }
@@ -93,16 +93,24 @@ export function surfaceSession(client: ConclaveClient, id: string) {
   return {
     id, store, refresh, invalidate, loadTemplates,
     retry() { set({ error: undefined }); return refresh(); },
-    decide: (offer: string, accept: boolean) => validSurfaceId(offer) && mutate('POST', `${root}/surface-offers/${offer}`, { accept }),
-    close: (key: string) => mutate('DELETE', `${path}/${key}`),
-    layout: (key: string, layout: SurfaceLayout) => mutate('PATCH', `${path}/${key}/layout`, layout),
-    pin: (surfaceId: string, name: string) => mutate('POST', templates, { sessionId: id, surfaceId, name, pin: true }),
-    changeTemplate: (key: string, patch?: { name?: string; pinned?: boolean }) => mutate(patch ? 'PATCH' : 'DELETE', `${templates}/${encodeURIComponent(key)}${scope}`, patch),
+    decide: (offer: string, accept: boolean, baseRevision: number) => validSurfaceId(offer) && mutate('POST', `${root}/surface-offers/${offer}`, { accept, baseRevision }),
+    close: (s: SurfaceState) => mutate('DELETE', `${path}/${s.spec.surfaceId}?baseRevision=${s.revision}`),
+    layout: (s: SurfaceState, layout: SurfaceLayout) => mutate('PATCH', `${path}/${s.spec.surfaceId}/layout`, { ...layout, baseRevision: s.revision }),
+    pin: (s: SurfaceState, name: string) => mutate('POST', templates, { sessionId: id, surfaceId: s.spec.surfaceId, baseRevision: s.revision, name, pin: true }),
+    changeTemplate(t: SurfaceTemplate, patch?: { name?: string; pinned?: boolean }) {
+      const url = `${templates}/${encodeURIComponent(t.id)}${scope}`;
+      return patch ? mutate('PATCH', url, { ...patch, baseRevision: t.revision }) : mutate('DELETE', `${url}&baseRevision=${t.revision ?? 0}`);
+    },
     commit: (s: SurfaceState, changes: Change[]) => input(s, { changes }),
     invoke(s: SurfaceState, name: string, confirm: (question: string) => boolean) {
       const action = validId(name) && s.spec.actions?.[name];
       if (!action || get().invoking || get().error) return;
-      if ((action.confirm || action.intent === 'danger' || s.spec.html) && !confirm(`${action.label}?\n${action.confirm ?? ''}`)) return;
+      if (action.submit) {
+        const current = get().surfaces.find(item => item.spec.surfaceId === s.spec.surfaceId);
+        if (!current || current.revision !== (acknowledged.get(s) ?? s.revision) || chains.has(s.spec.surfaceId)) return fail(new ApiError(409, 'Conflict'));
+        const values = Object.fromEntries(Object.entries(current.dataModel).filter(([key]) => writable(current.spec.fields[key])));
+        if (!confirm(`Send these values to the agent, including hidden controls?\n${JSON.stringify(values, null, 2)}\n${action.confirm ?? ''}`)) return;
+      } else if ((action.confirm || action.intent === 'danger' || s.spec.html) && !confirm(`${action.label}?\n${action.confirm ?? ''}`)) return;
       return input(s, { invoke: name });
     },
     // The guarded binary client method keeps authorization out of media URLs and the renderer.

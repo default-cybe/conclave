@@ -25,12 +25,12 @@ export function registerSurfaceRoutes(app: Hono<HonoEnv>, {engine}: ServerContex
   app.post('/api/sessions/:id/surface-offers/:oid', async c => {
     const store = session(c);
     const body = await readJson(c,1024);
-    if (!only(body,'accept') || typeof body.accept !== 'boolean') throw badRequest('Expected accept');
-    return c.json(store.decide(c.req.param('id'),c.req.param('oid'),body.accept));
+    if (!only(body,'accept baseRevision') || typeof body.accept !== 'boolean' || typeof body.baseRevision !== 'number' || !Number.isSafeInteger(body.baseRevision)) throw badRequest('Expected accept');
+    return c.json(store.decide(c.req.param('id'),c.req.param('oid'),body.accept,body.baseRevision));
   });
   app.post('/api/sessions/:id/surfaces/:sid/input', async c => c.json(await session(c).input(c.req.param('id'),c.req.param('sid'),await readJson(c,CAPS.patch))));
   app.patch('/api/sessions/:id/surfaces/:sid/layout', async c => c.json(session(c).layout(c.req.param('id'),c.req.param('sid'),await readJson(c,CAPS.patch))));
-  app.delete('/api/sessions/:id/surfaces/:sid', c => c.json(session(c).close(c.req.param('id'),c.req.param('sid'))));
+  app.delete('/api/sessions/:id/surfaces/:sid', c => c.json(session(c).close(c.req.param('id'),c.req.param('sid'),Number(c.req.query('baseRevision')))));
   app.get('/api/sessions/:id/surfaces/:sid/assets/:assetId', async c => {
     const file = await session(c).asset(c.req.param('id'),c.req.param('sid'),c.req.param('assetId'));
     return new Response(new Uint8Array(file.bytes),{headers:{'Content-Type':file.mediaType,'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store', 'Content-Security-Policy':"default-src 'none'; sandbox"}});
@@ -42,5 +42,5 @@ export function registerSurfaceRoutes(app: Hono<HonoEnv>, {engine}: ServerContex
   app.get('/api/next/surface-templates', c => c.json({templates:settings(c).templates()}));
   app.post('/api/next/surface-templates', async c => c.json(owner(c).saveTemplate(await readJson(c,1024))));
   app.patch('/api/next/surface-templates/:id', async c => c.json(settings(c).changeTemplate(c.req.param('id'),await readJson(c,1024))));
-  app.delete('/api/next/surface-templates/:id', c => c.json(settings(c).changeTemplate(c.req.param('id'))));
+  app.delete('/api/next/surface-templates/:id', c => c.json(settings(c).changeTemplate(c.req.param('id'),Number(c.req.query('baseRevision')))));
 }

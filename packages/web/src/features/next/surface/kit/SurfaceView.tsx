@@ -14,7 +14,7 @@ export function SurfaceView(props: SurfaceViewProps) {
 }
 
 type Model = SurfaceSpec['dataModel'];
-function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, assetUrl, follow }: SurfaceViewProps) {
+function Draft({ spec, dataModel, initialNumbers, readOnly, onCommit, onInvoke, width, layout, assetUrl, follow }: SurfaceViewProps) {
   const [local, setLocal] = useState<Model>({});
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -24,6 +24,8 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
   const history = useRef<Model[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drag = useRef(false);
+  // Keep the shell closure (and revision) from pointer down or the first keystroke.
+  const started = useRef<typeof onCommit | undefined>(undefined);
   const sending = useRef(Promise.resolve(true));
   const clocks = useMemo(() => new Map<string, Set<HTMLMediaElement>>(), []);
   const alive = useRef(false);
@@ -42,6 +44,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
       clearTimeout(timer.current);
       pending.current = {};
       original.current = {};
+      started.current = undefined;
       drag.current = false;
     }
     setLocal(pending.current);
@@ -53,6 +56,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
     if (!changesFor(spec.fields, patch)) return setError('Check the value or size of this edit.');
     setError('');
     for (const key of Object.keys(values)) if (!Object.hasOwn(original.current, key)) original.current[key] = model[key];
+    started.current ??= onCommit;
     pending.current = patch;
     setLocal(prev => ({ ...prev, ...patch }));
     clearTimeout(timer.current);
@@ -61,6 +65,8 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
   function flush(undo = false) {
     clearTimeout(timer.current);
     const patch = pending.current;
+    const commit = started.current ?? onCommit;
+    started.current = undefined;
     if (!Object.keys(patch).length) return sending.current;
     const changes = changesFor(spec.fields, patch);
     if (disabled || !changes || !validateSurface({ ...spec, dataModel: { ...model, ...patch } }).ok) {
@@ -75,7 +81,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
     setNotice(`${undo ? 'Undid' : 'Changed'} ${Object.keys(patch).join(', ')}`);
     sending.current = sending.current.then(async () => {
       if (!alive.current || latest.current.readOnly || !changesFor(latest.current.spec.fields, patch)) return false;
-      await onCommit(changes);
+      await commit(changes);
       return true;
     }).catch(() => { if (alive.current) setError('Could not save changes. Refresh before applying.'); return false; });
     return sending.current;
@@ -103,6 +109,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
     const off = locked || !!p.disabled;
     const binding = (prop: string) => keyOf((isObject(c.adjust) ? c.adjust[prop] : undefined) ?? c[prop]);
     const field = (prop: string) => spec.fields[binding(prop) ?? ''];
+    p.neutral ??= initialNumbers?.[binding('value') ?? ''];
     const children: Part['children'] = [];
     if (Array.isArray(c.children)) {
       for (const child of [...c.children].sort((a, b) => rank(a) - rank(b))) {
@@ -144,7 +151,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
     void flush();
   }
   return <div className="nx-kit" onPointerDownCapture={e => {
-    if ((e.target as Element).closest('input[type=range],[role=slider]')) { drag.current = true; clearTimeout(timer.current); }
+    if ((e.target as Element).closest('input[type=range],[role=slider]')) { started.current ??= onCommit; drag.current = true; clearTimeout(timer.current); }
   }} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}
     onKeyDown={e => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) void flush(); }}>
     {content}
@@ -153,6 +160,7 @@ function Draft({ spec, dataModel, readOnly, onCommit, onInvoke, width, layout, a
       clearTimeout(timer.current);
       pending.current = {};
       original.current = {};
+      started.current = undefined;
       setLocal({});
       setError('');
     }}>Discard edits</button></p>}

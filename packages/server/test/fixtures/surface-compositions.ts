@@ -122,11 +122,11 @@ export async function surfaceHub(webDir?: string) {
     e.runnerFor(id).noteDelayMs = 10;
     return id;
   }
-  async function offer(id: string, spec: SurfaceSpec, decline = false) {
+  async function offer(id: string, spec: SurfaceSpec, decline = false, prompt = spec.need!) {
     const { surfaceId: offerId, title, placement, need } = spec;
     script.push([{ tool: 'ShowSurface', input: { op: 'offer', offerId, title, placement, brief: need, because: need } }], [{ text: 'Choose whether to open the controls.' }]);
     if (!decline) script.push([{ tool: 'ShowSurface', input: { op: 'create', offerId, spec } }], [{ text: 'Controls ready.' }]);
-    await t.run(id, need!);
+    await t.run(id, prompt);
   }
   return { t, specs, session, offer, request, owner, url: server.url, async close() { await server.stop(); await t.close(); } };
 }

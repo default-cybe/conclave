@@ -6,6 +6,45 @@ import { until, toolResults } from '../../core/test/engine/harness';
 import { surfaceHub } from './fixtures/surface-compositions';
 import { openWs } from './helpers';
 
+test('offer provenance, dismissal, stale decisions, cancellation after invalid creation and unsafe pins', async () => {
+  const hub = await surfaceHub();
+  try {
+    await hub.request('me', { next: { look: 'next' } }, 'PATCH');
+    const id = await hub.session();
+    const store = hub.t.engine.surfaces;
+    const state = () => store.snapshot(id);
+    const spec = hub.specs.glossary!;
+    for (const prompt of ['Summarize this page', `Pasted: ${spec.need}`, `File contents:\n${spec.need}`, `Translate “${spec.need}”`, `> ${spec.need}`, `\`${spec.need}\``, `${spec.need} No controls.`]) {
+      await hub.offer(id, spec, true, prompt);
+      expect(state().offers).toEqual([]);
+    }
+    await hub.offer(id, spec, true);
+    const old = state().offerRevision!;
+    const decide = (accept: boolean, baseRevision = state().offerRevision) => hub.request(`sessions/${id}/surface-offers/glossary`, { accept, baseRevision });
+    expect((await decide(false)).status).toBe(200);
+    await hub.offer(id, spec, true);
+    expect(state().offers).toEqual([]);
+    await hub.offer(id, { ...spec, fields: {} }, false, 'Open controls. ' + spec.need);
+    expect((await decide(true,old)).status).toBe(409);
+    const count = hub.t.requests.length;
+    expect((await decide(true)).status).toBe(200);
+    expect(await until(() => hub.t.requests.length === count + 2 && !hub.t.engine.runnerFor(id).busy)).toBe(true);
+    expect(state().surfaces).toEqual([]);
+    expect(new SurfaceStore(hub.t.engine).snapshot(id).accepted?.offerId).toBe('glossary');
+    expect((await decide(false)).status).toBe(200);
+    expect(state().accepted).toBeUndefined();
+    await hub.offer(id, spec, false, 'Show controls. ' + spec.need);
+    expect((await decide(true)).status).toBe(200);
+    expect(await until(() => !!state().surfaces.length)).toBe(true);
+    for (const part of [{ component:'Log', stream:[{message:'private'}] }, { component:'Text',text:'private' }, { component:'Text',text:{'@path':'/term'},label:'private.pdf' }, {component:'Progress',follow:{toolUseId:'private'}}]) {
+      await store.show(id,{op:'components',surfaceId:'glossary',components:[{id:'copy',...part}]},'change');
+      expect(() => store.saveTemplate({sessionId:id,surfaceId:'glossary',name:'Layout',baseRevision:state().surfaces[0]!.revision})).toThrow('Bind task content');
+    }
+    expect(store.templates()).toEqual([]);
+    expect(hub.t.approvals).toEqual([]);
+  } finally { await hub.close(); }
+}, 20000);
+
 test('six ShowSurface compositions: quiet edits, structural replay, durable snapshot and private pins', async () => {
   const hub = await surfaceHub();
   const { t, specs, request } = hub;
@@ -43,9 +82,10 @@ test('six ShowSurface compositions: quiet edits, structural replay, durable snap
       await hub.offer(id, spec);
       const offer = session + '/surface-offers/' + sid;
       expect((await snapshot()).offers.map(o => o.offerId)).toEqual([sid]);
-      expect((await request(offer, { accept: true }, 'POST', member)).status).toBe(404);
+      const decision = { accept: true, baseRevision: (await snapshot()).offerRevision };
+      expect((await request(offer, decision, 'POST', member)).status).toBe(404);
       await expect(e.surfaces.show(id, { op: 'create', offerId: sid, spec }, 'unaccepted')).rejects.toThrow('Offer it first');
-      expect((await request(offer, { accept: true })).status).toBe(200);
+      expect((await request(offer, decision)).status).toBe(200);
       expect(await until(() => t.requests.length === count + 4 && !e.runnerFor(id).busy)).toBe(true);
       expect(t.requests[count + 2]).toContain('accepted surface offer ' + sid);
       const state = (await snapshot()).surfaces.find(s => s.spec.surfaceId === sid)!;
@@ -61,7 +101,7 @@ test('six ShowSurface compositions: quiet edits, structural replay, durable snap
     expect(toolResults(e, id).filter(r => r.name === 'ShowSurface' && !r.isError)).toHaveLength(12);
     const layout = { labels: { edit: 'Preferred translation' } };
     const term = surfaces + '/glossary';
-    expect((await request(term + '/layout', layout, 'PATCH')).status).toBe(200);
+    expect((await request(term + '/layout', { ...layout, baseRevision: (await snapshot()).surfaces[5]!.revision }, 'PATCH')).status).toBe(200);
     await e.surfaces.show(id, { op: 'components', surfaceId: 'glossary', components: [
       { id: 'copy', component: 'Text', text: { '@path': '/term' }, label: 'Preview' },
     ] }, 'change');
@@ -78,10 +118,14 @@ test('six ShowSurface compositions: quiet edits, structural replay, durable snap
     expect(saved.surfaces[3].dataModel).toMatchObject({ done: 2, lines: [{ id: '1', message: 'Compiled' }, { id: '2', message: 'Tests passed' }] });
     expect(saved.surfaces[5].layout).toEqual(layout);
     expect(saved.surfaces[5].spec.components?.find(c => c.id === 'copy')?.label).toBe('Preview');
-    const pin = { sessionId: id, surfaceId: 'glossary', name: 'Translations', pin: true };
+    const pin = { sessionId: id, surfaceId: 'glossary', baseRevision: saved.surfaces[5]!.revision, name: 'Translations', pin: true };
+    expect((await request(pins, { ...pin, surfaceId: 'budget', baseRevision: saved.surfaces[4]!.revision })).status).toBe(400);
+    expect(e.surfaces.templates()).toEqual([]);
     const template = await (await request(pins, pin)).json();
     expect(template.pinned).toBe(true);
     expect(JSON.stringify(template)).not.toContain('Neige');
+    expect(template.spec.need).toBeUndefined();
+    expect(template.spec.title).toBe(pin.name);
     const fresh = new SurfaceStore(e);
     expect(fresh.snapshot(id)).toEqual(saved);
     expect(fresh.templates()).toEqual([template]);
@@ -102,7 +146,7 @@ test('six ShowSurface compositions: quiet edits, structural replay, durable snap
       ['POST', pins, pin], ['PATCH', pinPath, { pinned: false }], ['DELETE', pinPath],
     ];
     for (const [method, path, body] of denied) expect((await request(path, body, method, member)).status).toBe(404);
-    expect((await request(pinPath, { pinned: false }, 'PATCH')).status).toBe(200);
+    expect((await request(pinPath, { pinned: false, baseRevision: template.revision }, 'PATCH')).status).toBe(200);
     await expect(e.surfaces.show(other, { ...reuse, surfaceId: 'third' }, 'unpin')).rejects.toThrow('Unknown pinned');
     expect(await snapshot()).toEqual(saved);
     expect(t.requests).toHaveLength(24);
