@@ -65,6 +65,7 @@ import { registerFlowRoutes } from './routes-flows';
 import { pathString, patchSession, registerProjectRoutes } from './routes-projects';
 import { registerFolderRoutes } from './routes-folders';
 import { registerThemeRoutes } from './routes-themes';
+import { registerSurfaceRoutes } from './routes-surfaces';
 import { registerNextSpeedRoutes } from './routes-next-speed';
 import { registerGithubRoutes } from './routes-github';
 import { registerImportRoutes } from './routes-import';
@@ -421,6 +422,7 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
   registerFolderRoutes(app, ctx);
   registerThemeRoutes(app, ctx);
   registerNextSpeedRoutes(app, ctx);
+  registerSurfaceRoutes(app, ctx);
   // repo sessions on GitHub: the connection, repositories, push, pull requests, clean up
   registerGithubRoutes(app, ctx);
 

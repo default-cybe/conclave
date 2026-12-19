@@ -160,6 +160,7 @@ export interface NextPrefs {
   theme: NextPalette;
   /** The accent follows the mode (Chat, Assistant, Code, Security, Studio). */
   adaptive: boolean;
+  adaptiveUi?: boolean;
   pet: NextPet;
   /** Chats the pet stays hidden in, at most NEXT_PET_HIDDEN_MAX ids. */
   petHidden: string[];
@@ -169,7 +170,7 @@ export interface NextPrefs {
   pack?: string;
 }
 
-export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'magenta', adaptive: false, pet: 'on', petHidden: [], homePins: [] };
+export const NEXT_DEFAULTS: NextPrefs = { look: 'classic', theme: 'magenta', adaptive: false, adaptiveUi: false, pet: 'on', petHidden: [], homePins: [] };
 
 /** Merge a PATCH into saved prefs; throws a message on a bad field. */
 export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown): NextPrefs {
@@ -189,6 +190,10 @@ export function mergeNextPrefs(saved: Partial<NextPrefs> | undefined, v: unknown
   if (p.theme !== undefined) {
     if (!NEXT_PALETTES.includes(p.theme as NextPalette)) throw new Error(`next.theme must be one of ${NEXT_PALETTES.join(', ')}`);
     out.theme = p.theme as NextPalette;
+  }
+  if (p.adaptiveUi !== undefined) {
+    if (typeof p.adaptiveUi !== 'boolean') throw new Error('next.adaptiveUi must be true or false');
+    out.adaptiveUi = p.adaptiveUi;
   }
   if (p.adaptive !== undefined) {
     if (typeof p.adaptive !== 'boolean') throw new Error('next.adaptive must be true or false');

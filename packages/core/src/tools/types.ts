@@ -135,6 +135,7 @@ export interface ToolHost {
 }
 
 export interface ToolContext {
+  showSurface?: (input: unknown) => Promise<ToolOutput>;
   sessionId: string;
   session: Session;
   /** Current working directory of the session on its machine. */

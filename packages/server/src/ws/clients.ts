@@ -32,8 +32,8 @@ const HARD_BUFFER = 32 * 1024 * 1024;
 /** A since replay stops here, well below Bun's 16 MiB backpressureLimit (past it send() drops the frame), leaving room for the resync. */
 const REPLAY_BUFFER = 8 * 1024 * 1024;
 
-function isLive(e: EngineEventEnvelope): e is Extract<EngineEventEnvelope, { type: 'message.delta' | 'tool.progress' }> {
-  return e.type === 'message.delta' || e.type === 'tool.progress';
+function isLive(e: EngineEventEnvelope): boolean {
+  return e.type === 'message.delta' || e.type === 'tool.progress' || (e.type === 'surface.updated' && ['update', 'input', 'run'].includes(e.op));
 }
 
 /**
@@ -196,6 +196,7 @@ export class ClientHub {
   }
 
   private viewFor(e: EngineEventEnvelope, account: string): string | undefined {
+    if (e.type === 'surface.updated' && (account !== 'owner' || !this.engine.surfaces.enabled(e.sessionId))) return undefined;
     if (eventVisibleTo(e.account, account)) {
       // a seat turn writes into the chat, so its messages carry the chat owner's stamp: the owner reads them shaped too
       const m = (e as { message?: { sender?: string } }).message;

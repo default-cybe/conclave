@@ -98,6 +98,18 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // the handler answers 404 unless the id is the caller's or a contact's (routes-people.ts)
   'GET /api/avatars/:id': 'self',
 
+  'GET /api/sessions/:id/surfaces': 'self',
+  'POST /api/sessions/:id/surface-offers/:oid': 'self',
+  'POST /api/sessions/:id/surfaces/:sid/input': 'self',
+  'PATCH /api/sessions/:id/surfaces/:sid/layout': 'self',
+  'DELETE /api/sessions/:id/surfaces/:sid': 'self',
+  'GET /api/sessions/:id/surfaces/:sid/assets/:assetId': 'self',
+  'GET /api/next/surface-catalog': 'self',
+  'GET /api/next/surface-templates': 'self',
+  'POST /api/next/surface-templates': 'self',
+  'PATCH /api/next/surface-templates/:id': 'self',
+  'DELETE /api/next/surface-templates/:id': 'self',
+
   // ----- sessions -----
   'GET /api/sessions': 'self',
   'POST /api/sessions': 'self',

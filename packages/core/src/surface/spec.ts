@@ -47,7 +47,7 @@ export type SurfaceInput = { baseRevision: number } & ({ changes: { field: strin
 export interface SurfaceLayout { order?: string[]; hidden?: string[]; labels?: Record<string, string> }
 export interface SurfaceState { spec: SurfaceSpec; revision: number; dataModel: SurfaceSpec['dataModel']; layout?: SurfaceLayout; dismissed?: boolean }
 export interface SurfaceSnapshot { surfaces: SurfaceState[]; offers: SurfaceOffer[] }
-export interface SurfaceTemplate { id: string; name: string; pinned: boolean; spec: SurfaceSpec; layout?: SurfaceLayout; assetSlots: string[]; uses: number; createdAt: number }
+export interface SurfaceTemplate { id: string; name: string; pinned: boolean; spec: Omit<SurfaceSpec,'runs'|'assets'|'template'|'html'>; layout?: SurfaceLayout; assetSlots: string[]; uses: number; createdAt: number }
 export interface SurfaceEvent {
   type: 'surface.updated'; sessionId: string; surfaceId: string; revision: number;
   op: ShowSurfaceInput['op'] | 'input' | 'run' | 'offer.closed' | 'layout'; by: 'agent' | 'owner' | 'run' | 'hub';
@@ -142,11 +142,13 @@ export function renderRun(s: SurfaceSpec, run: RunSpec, paths?: Record<string,st
   if (run.tool === 'RenderFile') {
     if (!only(input, 'path format width') || !text(input.path) || !/^[\w.-]+\.(md|html|svg)$/.test(input.path) || !['png','pdf'].includes(input.format!)) bad();
     if (!('width' in input)) return { ...input };
-    const key = /^\{\{([\w-]+)\}\}$/.exec(input.width!)?.[1];
+    if (typeof input.width !== 'string') return bad();
+    const key = /^\{\{([\w-]+)\}\}$/.exec(input.width)?.[1];
     if (!key || !validId(key) || s.fields[key]?.type !== 'number') return bad();
     return { ...input, width: s.dataModel[key] };
   }
   if (run.tool !== 'Bash' || !only(input, 'command') || !text(input.command)) return bad();
+  if (/[\x00-\x1f\x7f]/.test(input.command)) bad();
   const words = input.command.trim().split(/ +/);
   if (!/^[a-zA-Z][\w.-]*$/.test(words[0]!)) bad();
   const command = words.map(word => {
@@ -202,7 +204,10 @@ function checkComponents(s: SurfaceSpec, check: (ok: unknown, path: string) => v
     check(isObject(c) && validId(c.id) && !tree.has(c.id) && validId(c.component) && Object.hasOwn(KIT,c.component), path);
     const kit = KIT[c.component];
     const { id, component, children, visibleWhen, ...props } = c;
-    if (visibleWhen !== undefined) check(only(visibleWhen,'@path equals') && literal(visibleWhen.equals) && binding({'@path':visibleWhen['@path']}), path + '/visibleWhen');
+    if (visibleWhen !== undefined) {
+      const field = binding({'@path':visibleWhen['@path']});
+      check(only(visibleWhen,'@path equals') && literal(visibleWhen.equals) && field && validValue(field,visibleWhen.equals), path + '/visibleWhen');
+    }
     const allowed: Record<string,string> = { label:'string', help:'string', disabled:'boolean', ...kit.props };
     for (const [key,v] of Object.entries(props)) check(Object.hasOwn(allowed,key) && prop(allowed[key]!,v,kit), path + '/' + key);
     if (kit.binds) {
@@ -211,6 +216,8 @@ function checkComponents(s: SurfaceSpec, check: (ok: unknown, path: string) => v
     }
     if (component === 'Button') check(c.action && text(c.label), path + '/action');
     if (component === 'Text') check('text' in props, path + '/text');
+    if (component === 'Metric') check('value' in props, path + '/value');
+    if (component === 'Progress') check('follow' in props || 'done' in props && 'total' in props, path + '/done');
     for (const key of ['source','before','after','rows','cards','nodes','items','stream']) if (key in kit.props) check(key in props,path + '/' + key);
     if (kit.children) {
       if (Array.isArray(children)) {

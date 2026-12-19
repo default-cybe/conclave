@@ -37,7 +37,7 @@ export function mergeChatSettings(base: ChatSettings | undefined, patch: unknown
     if (p[key]) next[key] = true;
     else delete next[key];
   }
-  for (const key of ['webSearch', 'memory'] as const) {
+  for (const key of ['webSearch', 'memory', 'adaptiveUi'] as const) {
     if (p[key] === undefined) continue;
     if (typeof p[key] !== 'boolean') throw new Error(`chat.${key} must be true or false`);
     next[key] = p[key] as boolean;
