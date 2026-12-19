@@ -41,6 +41,11 @@ export interface AgentDef {
    * names them itself.
    */
   optInTools?: string[];
+  /**
+   * Tools this agent has but rarely calls (frontmatter deferTools): their
+   * schemas stay out of requests until ToolSearch loads them by name or words.
+   */
+  deferTools?: string[];
   mode?: SessionMode;
   permissionMode?: PermissionMode;
   color?: string;

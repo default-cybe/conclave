@@ -156,5 +156,5 @@ The day loop routines cost what they did before plus a DayPlan call each.
 - Morning brief, evening wrap-up, weekly review: pause or delete the routine on Routines.
 - Quiet hours: set the message hours to 00:00 to 00:00 to let everything through.
 - Goals in recall: delete or complete goals; the memory follows. Basic Memory notes stop when no connection writes.
-- The assistant's goal and plan tools: deny them in Settings > Permissions (for example `GoalCreate`), or in an agent's `disallowedTools`.
+- The assistant's goal and plan tools: deny them in Settings > Permissions (for example `GoalCreate`), or in an agent's `disallowedTools`. To keep a tool but leave its schema out of each request, name it in the agent's `deferTools`: ToolSearch loads it when the agent needs it.
 - A watch: pause or delete it on Routines. The assistant's browser: deny `browser_navigate` in Settings > Permissions, or edit `optInTools` in its profile.

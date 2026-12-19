@@ -101,7 +101,7 @@ export function ContextSheet({ session, openConnectors }: { session: Session; op
 
       <p className="m-0 text-[12px] leading-[1.5] text-fg-3 phone:text-[13px]">
         {plural(u.toolCount, 'tool')} in each request{u.mcpTools ? `, ${u.mcpTools} of them from MCP servers` : ''}
-        {u.deferredTools ? `; ${u.deferredTools} more MCP tools wait behind ToolSearch` : ''}. {plural(u.messageCount, 'message')} in context
+        {u.deferredTools ? `; ${u.deferredTools} more tools wait behind ToolSearch` : ''}. {plural(u.messageCount, 'message')} in context
         {u.summarized ? `; a summary holds ${compact(u.olderTokens)} of older ones` : ''}. Counted as characters over four.
       </p>
       <div className={cn('flex flex-wrap items-center gap-2', mobile && 'gap-3')}>
