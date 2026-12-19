@@ -396,6 +396,7 @@ fun ChatComposer(
     fun attachFrom(f: FileEntry) {
         val id = atDevice ?: return
         val read = sl?.readFile ?: return
+        Slash.deviceFileRefusal(f.name)?.let { return onError(it) }
         val text = field.text.toString()
         val caret = field.selection.end
         val before = text.substring(0, caret).replace(Regex("@([^\\s@]*)$"), "")
@@ -407,6 +408,7 @@ fun ChatComposer(
         scope.launch {
             try {
                 val r = read(id, f.path)
+                Slash.deviceFileRefusal(f.name, r.content)?.let { return@launch onError(it) }
                 val a = Slash.deviceAttachment(name, f.path, r.content)
                 val why = Attach.refusal(attached.value, a)
                 if (why != null) return@launch onError(why)

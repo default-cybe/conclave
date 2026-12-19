@@ -231,20 +231,34 @@ describe('the folder menu', () => {
     await v.unmount();
   });
 
-  test('the device row of the @ menu lists the places, offline marked but pickable; a member is never offered the hub', async () => {
+  test('the device row starts on the session device, "(here)"; offline marked but pickable; a member is never offered the hub', async () => {
     const v = await chip('arch');
-    expect(v.tabs().map((o) => o.textContent)).toEqual(['madx (here)', 'arch-desktopOffline']);
-    expect(v.tabs()[1].getAttribute('aria-selected')).toBe('true');
-    await v.act(async () => v.tabs()[0].dispatchEvent(new Event('mousedown', { bubbles: true })));
-    expect(v.movedTo).toEqual(['local']);
-    await v.unmount();
+    try {
+      // the session runs on arch: arch is "here", the hub is not
+      expect(v.tabs().map((o) => o.textContent)).toEqual(['arch-desktop (here)Offline', 'madx']);
+      expect(v.tabs()[0].getAttribute('aria-selected')).toBe('true');
+      await v.act(async () => v.tabs()[1].dispatchEvent(new Event('mousedown', { bubbles: true })));
+      expect(v.movedTo).toEqual(['local']);
+    } finally {
+      await v.unmount();
+    }
+    const h = await chip('local');
+    try {
+      expect(h.tabs().map((o) => o.textContent)).toEqual(['madx (here)', 'arch-desktopOffline']);
+      expect(h.tabs()[0].getAttribute('aria-selected')).toBe('true');
+    } finally {
+      await h.unmount();
+    }
     useHub.setState({ me: { role: 'member' } } as never);
     const m = await chip('arch');
-    // only one place left for a member here: no device row at all
-    expect(m.tabs().length).toBe(0);
-    expect(m.options().some((o) => o.textContent?.includes('madx'))).toBe(false);
-    await m.unmount();
-    useHub.setState({ me: undefined } as never);
+    try {
+      // only one place left for a member here: no device row at all
+      expect(m.tabs().length).toBe(0);
+      expect(m.options().some((o) => o.textContent?.includes('madx'))).toBe(false);
+    } finally {
+      await m.unmount();
+      useHub.setState({ me: undefined } as never);
+    }
   });
 
   test('a typed path lists the folders it starts on the device', async () => {

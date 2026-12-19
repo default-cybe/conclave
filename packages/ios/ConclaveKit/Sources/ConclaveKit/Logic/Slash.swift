@@ -339,6 +339,16 @@ public enum Slash {
         return msg.isEmpty ? "Could not list this folder" : msg
     }
 
+    public static let textOnly = "Only text files can be attached from another device for now."
+
+    /// Why a file from another device is not attached (web DeviceFiles.tsx deviceFileRefusal): the route reads text,
+    /// so a binary would arrive mangled. `content` once read: a NUL or an undecodable byte.
+    public static func deviceFileRefusal(path: String, content: String? = nil) -> String? {
+        // shortcut: text only until the hub has a bytes route; then attach images as images and the rest as files
+        let binary = path.range(of: #"\.(png|jpe?g|gif|webp|bmp|ico|heic|tiff?|pdf|zip|gz|tgz|xz|bz2|7z|rar|tar|jar|exe|dll|so|dylib|bin|iso|dmg|mp[34]|mov|mkv|webm|wav|ogg|flac|woff2?|ttf|otf|class|o|a|sqlite|db|docx|xlsx|pptx)$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return binary || content?.unicodeScalars.contains(where: { $0.value == 0 || $0.value == 0xFFFD }) == true ? textOnly : nil
+    }
+
     /// A text file read from another device, attached as "<device>: <name>" (web DeviceFiles.tsx attachFromDevice).
     public static func deviceAttachment(deviceName: String, path: String, content: String) -> Attachment {
         let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path

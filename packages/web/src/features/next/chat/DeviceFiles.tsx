@@ -63,12 +63,22 @@ export function DeviceRow({ devices, current, value, onPick, pickOffline }: { de
   );
 }
 
+const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|heic|tiff?|pdf|zip|gz|tgz|xz|bz2|7z|rar|tar|jar|exe|dll|so|dylib|bin|iso|dmg|mp[34]|mov|mkv|webm|wav|ogg|flac|woff2?|ttf|otf|class|o|a|sqlite|db|docx|xlsx|pptx)$/i;
+export const TEXT_ONLY = 'Only text files can be attached from another device for now.';
+
+/** Why a file from another device is not attached: GET /api/devices/:id/file reads text, so a binary would arrive mangled. `content` once read: a NUL or an undecodable byte. */
+export function deviceFileRefusal(path: string, content?: string): string | undefined {
+  // shortcut: text only until the hub has a bytes route; then attach images as images and the rest as files
+  return BINARY.test(path) || (content !== undefined && /[\0\uFFFD]/.test(content)) ? TEXT_ONLY : undefined;
+}
+
 /** Read a text file from another device and attach it. Undefined when it could not be read (a toast says why). */
 export async function attachFromDevice(device: Device, path: string): Promise<UploadedPick | undefined> {
   const name = path.split(/[\\/]/).pop() || path;
   try {
+    if (deviceFileRefusal(name)) throw new Error(TEXT_ONLY);
     const r = await api().readDeviceFile(device.id, path);
-    // shortcut: text files only (the route reads text, 200 KB at most); binary needs a bytes route on the hub
+    if (deviceFileRefusal(name, r.content)) throw new Error(TEXT_ONLY);
     const file = new File([r.content], `${device.name}: ${name}`, { type: 'text/plain' });
     const [up] = await uploadPicked([file]);
     if (up && r.truncated) toast({ title: `${name} was cut to its first 200 KB.`, level: 'info' });

@@ -387,6 +387,19 @@ object Slash {
         }
     }
 
+    const val TEXT_ONLY = "Only text files can be attached from another device for now."
+    private val BINARY = Regex("\\.(png|jpe?g|gif|webp|bmp|ico|heic|tiff?|pdf|zip|gz|tgz|xz|bz2|7z|rar|tar|jar|exe|dll|so|dylib|bin|iso|dmg|mp[34]|mov|mkv|webm|wav|ogg|flac|woff2?|ttf|otf|class|o|a|sqlite|db|docx|xlsx|pptx)$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Why a file from another device is not attached (web DeviceFiles.tsx deviceFileRefusal): the route reads
+     * text, so a binary would arrive mangled. [content] once read: a NUL or an undecodable byte.
+     */
+    fun deviceFileRefusal(path: String, content: String? = null): String? {
+        // shortcut: text only until the hub has a bytes route; then attach images as images and the rest as files
+        val bad = BINARY.containsMatchIn(path) || content?.any { it == '\u0000' || it == '\uFFFD' } == true
+        return if (bad) TEXT_ONLY else null
+    }
+
     /** A text file read from another device, attached as "<device>: <name>" (web DeviceFiles.tsx attachFromDevice). */
     fun deviceAttachment(deviceName: String, path: String, content: String): Attachment {
         val name = path.split('/', '\\').last().ifEmpty { path }

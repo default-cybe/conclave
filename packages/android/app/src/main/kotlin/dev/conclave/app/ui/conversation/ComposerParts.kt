@@ -538,19 +538,21 @@ fun DeviceRow(devices: List<Device>, current: String?, value: String?, onPick: (
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         list.forEach { d ->
             val on = d.id == value
+            // the session's own device is "here" (web DeviceRow); the hub only when the session runs on it
+            val name = d.name.ifBlank { d.id } + if (d.id == current) " (here)" else ""
             Row(
                 Modifier
                     .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (on) c.bgHover else c.bgRaise)
                     .selectable(selected = on, enabled = d.online, role = Role.Tab, onClick = { onPick(d.id) })
-                    .semantics { if (!d.online) contentDescription = "${d.name.ifBlank { d.id }} is offline" }
+                    .semantics { if (!d.online) contentDescription = "$name is offline" }
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(if (d.online) c.ok else c.fg4))
                 Spacer(Modifier.width(6.dp))
-                Text(d.name.ifBlank { d.id }, style = ConclaveType.meta, color = if (on) c.fg else c.fg3, maxLines = 1, modifier = Modifier.then(if (d.online) Modifier else Modifier.alpha(0.5f)))
+                Text(name, style = ConclaveType.meta, color = if (on) c.fg else c.fg3, maxLines = 1, modifier = Modifier.then(if (d.online) Modifier else Modifier.alpha(0.5f)))
             }
         }
     }

@@ -260,7 +260,7 @@ struct FolderBrowser: View {
     var choice: FolderChoice?
     /// After a move that worked (choice only).
     var moved: ((MoveResult) -> Void)?
-    /// Given with `chooseOn`: the @ menu's device row (DeviceRow) on top, so a folder on another device can be picked.
+    /// Given with `chooseOn`: the @ menu's device row (DevicePickRow) on top, so a folder on another device can be picked.
     var devices: [Device] = []
     /// In place of `choose` when given: the device the folder is on, then the folder.
     var chooseOn: ((_ device: String, _ path: String) -> Void)?
@@ -295,7 +295,7 @@ struct FolderBrowser: View {
                 }
                 if let choice { chooserTop(choice) }
                 if chooseOn != nil {
-                    DeviceRow(devices: devices, current: device, value: on) { id in
+                    DevicePickRow(devices: devices, current: device, value: on) { id in
                         guard id != on else { return }
                         // another device starts at its home
                         picked = id

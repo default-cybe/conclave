@@ -428,8 +428,10 @@ struct ComposerView: View {
 
     /// A text file on another device (GET /api/devices/:id/file), attached as "<device>: <name>" (web attachFromDevice).
     private func attachFrom(_ d: Device, _ f: FileEntry) async {
+        if let why = Slash.deviceFileRefusal(path: f.name) { chat.sendError = why; return }
         do {
             let r = try await hub.client.readDeviceFile(device: d.id, path: f.path)
+            if let why = Slash.deviceFileRefusal(path: f.name, content: r.content) { chat.sendError = why; return }
             add([Slash.deviceAttachment(deviceName: d.name.isEmpty ? d.id : d.name, path: f.path, content: r.content)])
             if r.truncated { chat.notice = "\(f.name) was cut to its first 200 KB." }
         } catch {

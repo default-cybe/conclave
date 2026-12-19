@@ -214,7 +214,7 @@ export function FolderMenu({ device, cwd, onPick, onOpenFolder, onDevice, onClos
       {many && (
         <div className="px-0.5 pt-1.5">
           {/* an offline device can still be picked: its folder waits for "Use anyway" (folderCheck.tsx) */}
-          <DeviceRow devices={rowDevices} current="local" value={device} pickOffline onPick={(id) => id !== device && onDevice!(id)} />
+          <DeviceRow devices={rowDevices} current={device} value={device} pickOffline onPick={(id) => id !== device && onDevice!(id)} />
         </div>
       )}
       <div className="p-1.5 pb-1">

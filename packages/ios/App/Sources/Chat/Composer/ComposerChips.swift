@@ -429,7 +429,7 @@ private struct ModeSetupPanel: View {
 /// The device row of the "@" menu and the folder picker (web DeviceFiles.tsx DeviceRow): `current` first,
 /// then the others by name, each with its dot; an offline one is greyed and cannot be picked. Shown with
 /// two or more devices; phones never list files, so they are left out.
-struct DeviceRow: View {
+struct DevicePickRow: View {
     let devices: [Device]
     let current: String?
     let value: String
@@ -441,10 +441,12 @@ struct DeviceRow: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                     ForEach(list) { d in
+                        // the session's own device is "here" (web DeviceRow); the hub only when the session runs on it
+                        let name = d.id == current ? (d.name.isEmpty ? d.id : d.name) + " (here)" : FolderWords.placeName(d)
                         Button { pick(d.id) } label: {
                             HStack(spacing: 6) {
                                 Circle().fill(d.online ? Tone.ok : Tone.fg4).frame(width: 6, height: 6)
-                                Text(FolderWords.placeName(d)).font(.sans(12.5, d.id == value ? .medium : .regular))
+                                Text(name).font(.sans(12.5, d.id == value ? .medium : .regular))
                                     .foregroundStyle(d.id == value ? Tone.fg : Tone.fg3).lineLimit(1)
                             }
                             .padding(.horizontal, 8).frame(minHeight: 30)
@@ -453,7 +455,7 @@ struct DeviceRow: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!d.online)
-                        .accessibilityLabel(d.online ? FolderWords.placeName(d) : "\(FolderWords.placeName(d)) is offline")
+                        .accessibilityLabel(d.online ? name : "\(name) is offline")
                         .accessibilityAddTraits(d.id == value ? .isSelected : [])
                     }
                 }
@@ -479,7 +481,7 @@ struct FileMentionMenu: View {
 
     var body: some View {
         let on = device ?? session.device
-        let other: Device? = on == session.device ? nil : hub.devices.first { $0.id == on } ?? Device(id: on, name: on)
+        let other: Device? = on == session.device ? nil : hub.devices.first(where: { $0.id == on }) ?? Device(id: on, name: on)
         // another device has no session folder: its home
         let cwd = other == nil ? session.cwd : "~"
         let b = Slash.browseFor(cwd: cwd, query: query)
@@ -487,12 +489,12 @@ struct FileMentionMenu: View {
         let key = on + ":" + b.dir
         let list = Slash.fileMatches(cache[key] ?? [], needle: b.needle)
         let many = hub.devices.filter { !["ios", "android"].contains($0.info?.platform.lowercased() ?? "") }.count > 1
-        let empty = hub.devices.first { $0.id == on }?.online == false ? "Offline" : failed[key] ?? (cache[key] == nil ? "Reading…" : "Nothing here matches")
+        let empty = hub.devices.first(where: { $0.id == on })?.online == false ? "Offline" : failed[key] ?? (cache[key] == nil ? "Reading…" : "Nothing here matches")
         // a VStack, not a Group: an empty Group has no view, so its .task never ran and nothing listed
         VStack(spacing: 0) {
             if !list.isEmpty || many {
                 VStack(spacing: 0) {
-                    DeviceRow(devices: hub.devices, current: session.device, value: on) { device = $0 }
+                    DevicePickRow(devices: hub.devices, current: session.device, value: on) { device = $0 }
                     if list.isEmpty {
                         Text(empty).font(.sans(12.5)).foregroundStyle(Tone.fg3).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14).frame(minHeight: 40)

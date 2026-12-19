@@ -99,6 +99,12 @@ struct ComposerParityTests {
         #expect(Slash.browseReason(ConclaveAPIError(status: 403, message: "forbidden")) == "Refused: forbidden")
         let a = Slash.deviceAttachment(deviceName: "zeta", path: "C:\\Users\\k\\notes.txt", content: "hi")
         #expect(a.name == "zeta: notes.txt" && a.mediaType == "text/plain" && a.data == "aGk=")
+        // the route reads text: an image, a PDF or undecodable bytes are refused, not attached mangled
+        #expect(Slash.deviceFileRefusal(path: "notes.txt", content: "hi") == nil)
+        #expect(Slash.deviceFileRefusal(path: "shot.PNG") == Slash.textOnly)
+        #expect(Slash.deviceFileRefusal(path: "report.pdf") == Slash.textOnly)
+        #expect(Slash.deviceFileRefusal(path: "blob", content: "PK\u{3}\u{4}\u{0}") == Slash.textOnly)
+        #expect(Slash.deviceFileRefusal(path: "data", content: "ok \u{FFFD}") == Slash.textOnly)
         // a folder picked on another device goes on from its home
         #expect(Slash.insertFile("@do", FileEntry(name: "docs", path: "~/docs", type: "dir"), cwd: "~").text == "@docs/")
     }

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { ApiError } from '@conclave/core/client';
 import { api, connectClient } from '../src/lib/api';
 import { useHub } from '../src/store/store';
-import { browseReason, useChatAt } from '../src/features/next/chat/DeviceFiles';
+import { attachFromDevice, browseReason, deviceFileRefusal, TEXT_ONLY, useChatAt } from '../src/features/next/chat/DeviceFiles';
 
 const saved: Record<string, unknown> = {};
 const GLOBALS = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event', 'IS_REACT_ACT_ENVIRONMENT'];
@@ -54,6 +54,24 @@ describe('browseReason', () => {
     expect(browseReason(new ApiError(500, 'EACCES: that path is private to the hub'))).toMatch(/^Refused: /);
     expect(browseReason(new ApiError(404, 'unknown device x'))).toBe('Device not connected');
     expect(browseReason(new Error('socket closed'))).toBe('socket closed');
+  });
+});
+
+describe('a file from another device', () => {
+  test('text passes; an image, a PDF or undecodable bytes are refused with the reason, not sent mangled', async () => {
+    expect(deviceFileRefusal('C:\\Users\\k\\notes.txt', 'hi')).toBeUndefined();
+    expect(deviceFileRefusal('shot.PNG')).toBe(TEXT_ONLY);
+    expect(deviceFileRefusal('report.pdf')).toBe(TEXT_ONLY);
+    expect(deviceFileRefusal('blob', 'PK\u0003\u0004\0\0')).toBe(TEXT_ONLY);
+    expect(deviceFileRefusal('data', 'ok \uFFFD\uFFFD')).toBe(TEXT_ONLY);
+    const read: string[] = [];
+    Object.assign(api(), { readDeviceFile: async (_d: string, p: string) => (read.push(p), { content: '\u0089PNG\r\n\u001a\n\0\0', truncated: false }) });
+    const win = useHub.getState().devices.win!;
+    expect(await attachFromDevice(win, 'C:\\Users\\nihir\\shot.png')).toBeUndefined();
+    // refused by its name: never read
+    expect(read).toEqual([]);
+    expect(await attachFromDevice(win, 'C:\\Users\\nihir\\blob')).toBeUndefined();
+    expect(read).toEqual(['C:\\Users\\nihir\\blob']);
   });
 });
 

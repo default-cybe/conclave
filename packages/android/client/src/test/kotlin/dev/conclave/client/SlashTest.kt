@@ -51,6 +51,12 @@ class SlashTest {
         assertEquals("text/plain", a.mediaType)
         assertEquals("aGk=", a.data)
         assertEquals("madx: a.md", Slash.deviceAttachment("madx", "~/docs/a.md", "").name)
+        // the route reads text: an image, a PDF or undecodable bytes are refused, not attached mangled
+        assertEquals(null, Slash.deviceFileRefusal("notes.txt", "hi"))
+        assertEquals(Slash.TEXT_ONLY, Slash.deviceFileRefusal("shot.PNG"))
+        assertEquals(Slash.TEXT_ONLY, Slash.deviceFileRefusal("report.pdf"))
+        assertEquals(Slash.TEXT_ONLY, Slash.deviceFileRefusal("blob", "PK\u0003\u0004\u0000"))
+        assertEquals(Slash.TEXT_ONLY, Slash.deviceFileRefusal("data", "ok \uFFFD"))
         // a folder picked on another device goes on from its home: "~/docs/" not the whole path
         assertEquals("@docs/" to 6, Slash.insertFile("@do", 3, FileEntry("docs", "~/docs", "dir"), "~"))
     }
