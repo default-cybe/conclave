@@ -11,6 +11,7 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Added
 
+- Files: filter the list by file type.
 - Android: preview HTML, SVG and Markdown from a reply or a file.
 
 ### Changed
