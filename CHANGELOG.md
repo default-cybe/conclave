@@ -12,7 +12,6 @@ like `## [0.4.16] - 2026-10-24`.
 ### Changed
 
 - CLIProxyAPI 8.1.31: skips suspended accounts, better backoff after 403s, newer models and fixes. Update it in Settings > Models > Subscriptions after updating the hub.
-
 ### Fixed
 
 ## [0.4.151] - 2026-12-19
