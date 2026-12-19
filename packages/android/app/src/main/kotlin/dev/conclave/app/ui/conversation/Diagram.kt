@@ -360,6 +360,7 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
     }
     var showCode by rememberSaveable(src) { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
     val p = png
     val shown = bitmap
     when {
@@ -371,6 +372,8 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
         else -> Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (kind == DiagramKind.MERMAID) "mermaid" else "svg", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.weight(1f))
+                // the drawing is a picture; Preview shows the SVG itself, with its source (PreviewSheet.kt)
+                if (kind == DiagramKind.SVG) TextButton(onClick = { previewing = true }) { Text("Preview", style = ConclaveType.meta, color = c.fg3) }
                 TextButton(onClick = { showCode = !showCode }, modifier = Modifier.semantics { stateDescription = if (showCode) "On" else "Off" }) {
                     Text("Code", style = ConclaveType.meta, color = if (showCode) c.fg else c.fg3)
                 }
@@ -385,6 +388,7 @@ internal fun DiagramBlock(src: String, kind: DiagramKind, code: @Composable () -
         }
         MediaViewer(items, 0) { viewing = false }
     }
+    if (previewing) PreviewSheet(src, dev.conclave.client.logic.PreviewLang.SVG, onDismiss = { previewing = false })
 }
 
 /** The drawing at the reply's width, no wider than it was drawn (the PNG is at 2x), in its own proportions. A tap opens it full screen. */
