@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { ApiError, type ConclaveClient } from '@conclave/core/client';
-import { validId, validateSurface, validSurfaceId, validValue, writable, type SurfaceLayout, type SurfaceSnapshot, type SurfaceState, type SurfaceTemplate } from '@conclave/core/surface/spec';
+import { NOTE_LIMIT, submission, surfaceData, SUBMIT_TOO_LONG, validId, validateSurface, validSurfaceId, validValue, writable, type SurfaceLayout, type SurfaceSnapshot, type SurfaceState, type SurfaceTemplate } from '@conclave/core/surface/spec';
 
 const templates = '/api/next/surface-templates';
 type State = SurfaceSnapshot & { templates: SurfaceTemplate[]; error?: string; unavailable?: boolean; invoking?: string; busy?: boolean };
@@ -29,7 +29,7 @@ export function surfaceSession(client: ConclaveClient, id: string) {
       for (const s of snapshot.surfaces) {
         if (!Number.isSafeInteger(s.revision) || !validateSurface({ ...s.spec, dataModel: s.dataModel }).ok) throw new Error('Invalid controls from hub.');
       }
-      set({ accepted: undefined, offerRevision: undefined, ...snapshot, unavailable: false });
+      set({ accepted: undefined, dismissedOffer: undefined, offerRevision: undefined, ...snapshot, unavailable: false });
     } catch (e) {
       if (disposed || n !== read) return;
       if (e instanceof ApiError && e.status === 404) set({ ...empty, unavailable: true }, true);
@@ -93,10 +93,11 @@ export function surfaceSession(client: ConclaveClient, id: string) {
   return {
     id, store, refresh, invalidate, loadTemplates,
     retry() { set({ error: undefined }); return refresh(); },
+    reopen: (offer: string, baseRevision: number) => validSurfaceId(offer) && mutate('POST', `${root}/surface-offers/${offer}`, { reopen: true, baseRevision }),
     decide: (offer: string, accept: boolean, baseRevision: number) => validSurfaceId(offer) && mutate('POST', `${root}/surface-offers/${offer}`, { accept, baseRevision }),
     close: (s: SurfaceState) => mutate('DELETE', `${path}/${s.spec.surfaceId}?baseRevision=${s.revision}`),
     layout: (s: SurfaceState, layout: SurfaceLayout) => mutate('PATCH', `${path}/${s.spec.surfaceId}/layout`, { ...layout, baseRevision: s.revision }),
-    pin: (s: SurfaceState, name: string) => mutate('POST', templates, { sessionId: id, surfaceId: s.spec.surfaceId, baseRevision: s.revision, name, pin: true }),
+    pin: (s: SurfaceState, name: string, labels?: Record<string,string>) => mutate('POST', templates, { sessionId: id, surfaceId: s.spec.surfaceId, baseRevision: s.revision, name, labels, pin: true }),
     changeTemplate(t: SurfaceTemplate, patch?: { name?: string; pinned?: boolean }) {
       const url = `${templates}/${encodeURIComponent(t.id)}${scope}`;
       return patch ? mutate('PATCH', url, { ...patch, baseRevision: t.revision }) : mutate('DELETE', `${url}&baseRevision=${t.revision ?? 0}`);
@@ -108,7 +109,8 @@ export function surfaceSession(client: ConclaveClient, id: string) {
       if (action.submit) {
         const current = get().surfaces.find(item => item.spec.surfaceId === s.spec.surfaceId);
         if (!current || current.revision !== (acknowledged.get(s) ?? s.revision) || chains.has(s.spec.surfaceId)) return fail(new ApiError(409, 'Conflict'));
-        const values = Object.fromEntries(Object.entries(current.dataModel).filter(([key]) => writable(current.spec.fields[key])));
+        const values = submission(current);
+        if (surfaceData(values).length > NOTE_LIMIT) return fail(new Error(SUBMIT_TOO_LONG));
         if (!confirm(`Send these values to the agent, including hidden controls?\n${JSON.stringify(values, null, 2)}\n${action.confirm ?? ''}`)) return;
       } else if ((action.confirm || action.intent === 'danger' || s.spec.html) && !confirm(`${action.label}?\n${action.confirm ?? ''}`)) return;
       return input(s, { invoke: name });

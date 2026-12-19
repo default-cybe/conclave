@@ -62,13 +62,16 @@ export function InlineSurfaces() {
 }
 
 function Transcript({ controls, panel }: { controls: SurfaceSession; panel: boolean }) {
-  const { offers, accepted, offerRevision, surfaces, templates, error, busy } = useStore(controls.store);
+  const { offers, accepted, dismissedOffer, offerRevision, surfaces, templates, error, busy } = useStore(controls.store);
   const open = () => {
     const ui = useUi.getState();
     ui.set({ panelTab: 'controls', ...(ui.onChat ? { chatContextOpen: true } : { contextOpen: true }) });
   };
-  if (!offers.length && !accepted && !surfaces.length && !templates.length && !error) return null;
+  if (!offers.length && !accepted && !dismissedOffer && !surfaces.length && !templates.length && !error) return null;
   return <div data-surface-transcript>
+    {dismissedOffer && <Button variant="quiet" className="max-w-full" disabled={busy} onClick={() => void controls.reopen(dismissedOffer.offerId, offerRevision!)}>
+      <span className="truncate">Reopen suggestion: {dismissedOffer.title}</span>
+    </Button>}
     {accepted && <section className="my-3 flex flex-wrap items-center gap-2 text-sm">
       <span>Waiting for controls: {accepted.title}</span>
       <Button variant="quiet" disabled={busy} onClick={() => void controls.decide(accepted.offerId, false, offerRevision!)}>Cancel request</Button>
@@ -88,11 +91,11 @@ function Transcript({ controls, panel }: { controls: SurfaceSession; panel: bool
     {error && <p role="alert" className="my-2 text-sm text-fault">{error} <Button onClick={() => void controls.retry()}>Refresh controls</Button></p>}
     {!!templates.length && <details className="my-2 text-sm text-fg-2">
       <summary className="cursor-pointer py-2">Saved controls ({templates.length})</summary>
-      <p className="mb-2 text-fg-3">Pinned controls are available to the agent. Reuse adds a request to your draft.</p>
+      <p className="mb-2 text-fg-3">The agent can reuse pinned controls across eligible sessions until you unpin them. Reuse adds a request to your draft.</p>
       {templates.map(t => <div key={t.id} className="flex flex-wrap items-center gap-2 border-t border-rule py-2">
         <span className="min-w-0 flex-1 truncate" title={t.name}>{t.name}</span>
         {t.pinned && !!t.revision && validId(t.id) && <Button onClick={() => putBack(controls.id, `Reuse pinned controls ${t.id} for this task. Ask me for any missing inputs.`, [])}>Reuse</Button>}
-        <Button variant="quiet" disabled={busy} onClick={() => void controls.changeTemplate(t, { pinned: !t.pinned })}>{t.pinned ? 'Unpin' : 'Pin'}</Button>
+        <Button variant="quiet" disabled={busy} onClick={() => { if (t.pinned || window.confirm('Allow the agent to reuse this saved structure across eligible sessions without asking again until you unpin it? This does not authorize actions.')) void controls.changeTemplate(t, { pinned: !t.pinned }); }}>{t.pinned ? 'Unpin' : 'Pin'}</Button>
         <Button variant="quiet-fault" disabled={busy} onClick={() => { if (window.confirm(`Delete saved controls “${t.name}”?`)) void controls.changeTemplate(t); }}>Delete</Button>
       </div>)}
     </details>}

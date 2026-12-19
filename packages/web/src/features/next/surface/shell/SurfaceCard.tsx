@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { isObject, validId, type SurfaceState } from '@conclave/core/surface/spec';
+import { Dialog } from '@/components/ui/Overlay';
+import { Input } from '@/components/ui/Field';
+import { isObject, pinStructure, validId, type SurfaceState } from '@conclave/core/surface/spec';
 import { Button } from '@/components/ui/Button';
 import { useHub } from '@/store/store';
 import type { SurfaceSession } from './session';
@@ -37,10 +39,36 @@ function useAssets(controls: SurfaceSession, { spec, dataModel, exports }: Surfa
   return urls;
 }
 
+function PinReview({ controls, state, close }: { controls: SurfaceSession; state: SurfaceState; close(): void }) {
+  const [name, setName] = useState(state.spec.title);
+  const [changes, setChanges] = useState<Record<string,string>>({});
+  const { body, labels } = pinStructure(state, name.trim(), changes);
+  const { busy, error } = useStore(controls.store);
+  return <Dialog open title="Pin controls" onClose={close} footerRule footer={<>
+    <Button onClick={close} disabled={busy}>Cancel</Button>
+    <Button variant="solid" disabled={busy || !name.trim() || Object.values(changes).some(v => !v.trim())} onClick={async () => {
+      await controls.pin(state, name.trim(), changes);
+      if (!controls.store.getState().error) close();
+    }}>Save and pin</Button>
+  </>}>
+    <p className="text-sm">The agent can reuse this structure across eligible sessions without asking again until you unpin it. This does not authorize actions.</p>
+    <p className="my-3 text-sm text-fg-2">Remove task details from labels before saving. Current values, files and commands are not saved.</p>
+    <label className="block text-sm">Template name<Input className="mt-1 w-full" value={name} maxLength={80} onChange={e => setName(e.target.value)} /></label>
+    {Object.entries(labels).map(([key, value]) => <label key={key} className="mt-3 block break-all text-sm text-fg-2">{key}
+      <Input className="mt-1 w-full" value={changes[key] ?? value} onChange={e => setChanges({ ...changes, [key]: e.target.value })} />
+    </label>)}
+    <details className="mt-3 text-sm"><summary className="cursor-pointer py-2">Full saved structure</summary>
+      <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(body, null, 2)}</pre>
+    </details>
+    {error && <p role="alert" className="text-sm text-fault">{error}</p>}
+  </Dialog>;
+}
+
 export function SurfaceCard({ controls, state }: { controls: SurfaceSession; state: SurfaceState }) {
   const { spec, dataModel, layout } = state;
   const { busy, invoking } = useStore(controls.store);
   const urls = useAssets(controls, state);
+  const [review, setReview] = useState<SurfaceState>();
   const ref = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -57,10 +85,8 @@ export function SurfaceCard({ controls, state }: { controls: SurfaceSession; sta
   return <section ref={ref} aria-label={spec.title} className="my-3 min-w-0 rounded-[var(--r-2)] border border-rule bg-surface-2 p-3 text-sm break-words">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <h3 className="min-w-0 flex-1 font-medium">{spec.title}</h3>
-      {!spec.html && <Button disabled={disabled} size="sm" onClick={() => {
-        const name = window.prompt('Pin these controls for reuse by the agent? Name this template:', spec.title)?.trim();
-        if (name) void controls.pin(state, name);
-      }}>Pin</Button>}
+      {!spec.html && <Button disabled={disabled} size="sm" onClick={() => setReview(state)}>Pin</Button>}
+      {review && <PinReview controls={controls} state={review} close={() => setReview(undefined)} />}
       <Button disabled={disabled} size="sm" variant="quiet" onClick={() => void controls.close(state)}>Close</Button>
     </div>
     {spec.need && <p className="mb-2 text-fg-2">{spec.need}</p>}

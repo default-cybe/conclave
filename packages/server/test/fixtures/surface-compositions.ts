@@ -128,5 +128,5 @@ export async function surfaceHub(webDir?: string) {
     if (!decline) script.push([{ tool: 'ShowSurface', input: { op: 'create', offerId, spec } }], [{ text: 'Controls ready.' }]);
     await t.run(id, prompt);
   }
-  return { t, specs, session, offer, request, owner, url: server.url, async close() { await server.stop(); await t.close(); } };
+  return { t, specs, session, offer, request, owner, reply: (text: string) => script.push([{ text }]), url: server.url, async close() { await server.stop(); await t.close(); } };
 }

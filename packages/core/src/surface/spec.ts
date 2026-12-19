@@ -49,8 +49,31 @@ export interface SurfaceState {
   initialNumbers?: Record<string,number>;
   exports?: Record<string,{ asset:string; extension:string; revision:number; settings:Record<string,unknown> }>;
   spec: SurfaceSpec; revision: number; dataModel: SurfaceSpec['dataModel']; layout?: SurfaceLayout; dismissed?: boolean }
-export interface SurfaceSnapshot { surfaces: SurfaceState[]; offers: SurfaceOffer[]; accepted?: SurfaceOffer; offerRevision?: number }
+export interface SurfaceSnapshot { surfaces: SurfaceState[]; offers: SurfaceOffer[]; accepted?: SurfaceOffer; dismissedOffer?: SurfaceOffer; offerRevision?: number }
 export interface SurfaceTemplate { revision: number; id: string; name: string; pinned: boolean; spec: Omit<SurfaceSpec,'runs'|'assets'|'template'|'html'>; layout?: SurfaceLayout; assetSlots: string[]; uses: number; createdAt: number }
+// Preview and save use the same projection. Only existing display strings can be edited.
+export function pinStructure({ spec, layout }: SurfaceState, name: string, changes: Record<string,string> = {}) {
+  const { assets, runs, template, dataModel, need, html, ...structure } = spec;
+  const body = structuredClone({ spec: { ...structure, surfaceId:'template', title:name, dataModel:{} }, layout, assetSlots:Object.keys(assets ?? {}) });
+  const labels: Record<string,string> = {};
+  function edit(prefix: string, object: Record<string,any>, keys: string[]) {
+    for (const k of keys) {
+      if (typeof object[k] !== 'string') continue;
+      const key = `${prefix}.${k}`;
+      labels[key] = object[k];
+      if (Object.hasOwn(changes,key)) object[k] = changes[key];
+    }
+  }
+  for (const c of body.spec.components ?? []) edit(c.id,c,['label','onLabel','offLabel','triggerLabel','unit','units']);
+  for (const [id,a] of Object.entries(body.spec.actions ?? {})) edit(`action.${id}`,a,['label','confirm']);
+  for (const [id,f] of Object.entries(body.spec.fields)) {
+    if (f.type === 'enum') f.options.forEach((option,i) => edit(`${id}.option.${i}`,option,['label']));
+    if ('unit' in f) edit(`field.${id}`,f,['unit']);
+  }
+  if (body.layout?.labels) edit('layout.labels',body.layout.labels,Object.keys(body.layout.labels));
+  return { body, labels };
+}
+
 export interface SurfaceEvent {
   type: 'surface.updated'; sessionId: string; surfaceId: string; revision: number;
   op: ShowSurfaceInput['op'] | 'input' | 'run' | 'offer.closed' | 'layout'; by: 'agent' | 'owner' | 'run' | 'hub';
@@ -99,6 +122,12 @@ const unique = (a: unknown[]) => new Set(a).size === a.length;
 const literal = (x: unknown) => x === null || typeof x === 'string' || typeof x === 'boolean' || Number.isFinite(x);
 const pair = (x: unknown): x is [number, number] => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] <= x[1];
 const safeJson = (x: unknown, depth = 0): boolean => depth < 20 && (literal(x) ? typeof x !== 'string' || x.length <= 2000 : Array.isArray(x) ? x.every(v => safeJson(v, depth + 1)) : isObject(x) && Object.entries(x).every(([k,v]) => !(k in Object.prototype) && k !== 'prototype' && safeJson(v, depth + 1)));
+export const NOTE_LIMIT = 4000;
+export const SUBMIT_TOO_LONG = `Shorten these values to send them. The limit is ${NOTE_LIMIT} characters including field names and escaping.`;
+export const surfaceData = (value: unknown) => JSON.stringify(value).replaceAll('<','\\u003c').replaceAll('>','\\u003e');
+export function submission({spec, dataModel}: SurfaceState) {
+  return Object.fromEntries(Object.entries(dataModel).filter(([key]) => writable(spec.fields[key])));
+}
 export function writable(f?: FieldSpec): boolean { return !!f && 'writable' in f && f.writable === true; }
 function fieldValid(f: FieldSpec): boolean {
   if (!isObject(f)) return false;
