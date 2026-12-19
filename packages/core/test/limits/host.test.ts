@@ -5,7 +5,7 @@
  * commands; background shells count but never wait.
  */
 import { describe, expect, test } from 'bun:test';
-import { HOST_TUNING, HostGuard, agentCommandsDefault, loadWords, memory, type HostSample } from '../../src/limits/host';
+import { HOST_TUNING, HostGuard, agentCommandsDefault, cpuPressure, loadWords, memory, sampleHost, type HostSample } from '../../src/limits/host';
 import { agentCommandGate } from '../../src/tools/heavy-gate';
 import { BashTool } from '../../src/tools/bash';
 import { shellRegistry } from '../../src/tools/shells';
@@ -59,6 +59,41 @@ describe('admission', () => {
     h.dispose();
     // no meminfo (macOS, Windows): the os numbers
     expect(memory(undefined).memTotal).toBeGreaterThan(0);
+  });
+
+  test('CPU pressure, not the host load1, decides when /proc/pressure/cpu exists', async () => {
+    // an LXC container: lxcfs /proc/loadavg is the whole host's (28 on 2 cores), PSI is the container's own
+    const psi = (some: number) => `some avg10=${some.toFixed(2)} avg60=9.00 avg300=16.00 total=60084806726\nfull avg10=0.81 avg60=0.88 avg300=2.26 total=4438211732\n`;
+    const meminfo = 'MemTotal:        8388608 kB\nMemAvailable:    4194304 kB\n';
+    const read = (cpu: string | undefined) => (path: string) => (path === '/proc/pressure/cpu' ? cpu : path === '/proc/meminfo' ? meminfo : undefined);
+    expect(cpuPressure(psi(11.05))).toBe(11.05);
+    expect(cpuPressure(undefined)).toBeUndefined();
+    expect(cpuPressure('garbage')).toBeUndefined();
+    expect(sampleHost(read(psi(72))).cpuSome).toBe(72);
+    expect(sampleHost(read(undefined)).cpuSome).toBeUndefined();
+    const idle = { ...sampleHost(read(psi(11.05))), load1: 28, cores: 2 };
+    const busy = { ...sampleHost(read(psi(72))), load1: 0.5, cores: 2 };
+    let s: HostSample = idle;
+    const h = new HostGuard({ sampler: () => s, timer: false });
+    expect(h.busy()).toBe(false); // host busy, hub idle: no wait
+    await h.admit(3);
+    s = busy;
+    expect(h.busy()).toBe(true); // hub saturated, low host load: wait
+    expect(h.busy({ ...busy, cpuSome: HOST_TUNING.cpuSomeBusy - 0.01 })).toBe(false);
+    expect(h.busy({ ...busy, cpuSome: HOST_TUNING.cpuSomeBusy })).toBe(true);
+    expect(h.busy({ ...idle, memAvailable: 0.5 * GB })).toBe(true); // memory still holds
+    await h.admit(0); // the owner's own turn never waits
+    const words: string[] = [];
+    const p = h.admit(2, undefined, (w) => words.push(w));
+    expect(words).toEqual(['hub busy: cpu pressure 72 % (waits at 60 %), 4.0 GB free; new agents wait']);
+    s = idle;
+    h.drainAdmit();
+    await p;
+    // no PSI (macOS, Windows, old kernels): the old load rule
+    const none = { ...sampleHost(read(undefined)), cores: 2 };
+    expect(h.busy({ ...none, load1: 4 })).toBe(true);
+    expect(h.busy({ ...none, load1: 3.9 })).toBe(false);
+    h.dispose();
   });
 
   test('a new agent never waits past maxWaitMs, even while the hub stays busy', async () => {
