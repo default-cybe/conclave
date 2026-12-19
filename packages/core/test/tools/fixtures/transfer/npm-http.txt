@@ -1,0 +1,4 @@
+npm http fetch GET 200 https://registry.npmjs.org/is-number 109ms (cache revalidated)
+npm http cache is-number@https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz 0ms (cache hit)
+
+added 1 package in 1s

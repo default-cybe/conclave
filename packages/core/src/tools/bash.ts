@@ -9,6 +9,7 @@ import { KEEPS, KIND_NAMES, reduceOutput } from './compress';
 import { HEAVY_COMMANDS_DEFAULT, HEAVY_WAIT_NOTE, acquireBoth, agentCommandGate, heavyGate, isHeavyCommand } from './heavy-gate';
 import { agentCommandsDefault } from '../limits/host';
 import { isCmd } from '../machine/local';
+import { TransferParser } from './transfer';
 import type { MachineInfo } from '../types';
 
 export interface BashInput {
@@ -124,13 +125,18 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
 
   let pending = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // a download, copy or install: its parsed progress rides along with the output (#571)
+  let meter: TransferParser | undefined;
+  let moved = false;
   const flush = () => {
     timer = undefined;
-    if (!pending) return;
+    if (!pending && !moved) return;
     const text = pending;
     pending = '';
+    const transfer = moved ? meter?.snapshot() : undefined;
+    moved = false;
     try {
-      ctx.progress(text);
+      ctx.progress(text, transfer);
     } catch {
       /* UI listener errors are not the command's problem */
     }
@@ -147,6 +153,10 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
       script = `${dir.replace(/[\\/]$/, '')}\\${marker}.cmd`;
       await ctx.machine.writeFile(script, wrapCmdCommand(input.command));
     }
+    // armed when it runs (after any approval), so a silent copy still gets its row; only where it is shown (the owner's Next look)
+    meter = ctx.transfers ? TransferParser.for(input.command) : undefined;
+    moved = !!meter;
+    if (meter) flush();
     res = await ctx.machine.exec(
       script ? `chcp 65001 >nul & call "%__CONCLAVE_SCRIPT%" & call set __conclave_exit=%^errorlevel%& >&2 <nul set /p "=${marker}" & >&2 cd & call exit /b %^__conclave_exit%` : wrapCommand(marker),
       {
@@ -158,6 +168,7 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
       onOutput: (chunk, stream) => {
         if (stream !== 'stdout') return;
         pending += chunk;
+        if (meter?.feed(chunk)) moved = true;
         timer ??= setTimeout(flush, PROGRESS_FLUSH_MS);
       },
     });
@@ -165,6 +176,7 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
     return fail(`Could not run command: ${(err as Error).message}`);
   } finally {
     if (timer) clearTimeout(timer);
+    if (meter?.end()) moved = true;
     flush();
     if (script) await ctx.machine.remove(script).catch(() => {});
   }

@@ -18,6 +18,7 @@
  */
 
 import { CREDIT_ID, REDEEM_ID } from '@conclave/core/accounts/resets.ts';
+import { compareVersions } from './release';
 
 export type ManagementApi = 'v8' | 'v0';
 
@@ -609,16 +610,21 @@ export class Management {
     const local = await this.call<{ plugins?: Array<Record<string, unknown>> }>('GET', `/${api}/management/plugins`);
     if (local.status !== 200 || !Array.isArray(local.data.plugins)) throw new ManagementError('Cannot safely inspect existing CLIProxyAPI plugins; nothing was installed.', 409);
     const existing = local.data.plugins.filter((p) => p.id === id || p.oauth_provider === provider);
+    const reviewed = SUBSCRIPTION_PLUGINS[provider];
+    const active = existing.find((p) => p.supports_oauth === true && p.effective_enabled === true && p.oauth_provider === provider);
+    const activeVersion = active && (str((active.metadata as Record<string, unknown> | undefined)?.version) ?? str(active.version));
+    // An official store install of this plugin older than the reviewed pin is upgraded (its sign-in card is the way to update it).
+    const upgrade = !!active && active.id === id && !!activeVersion && compareVersions(activeVersion, reviewed.version) < 0;
     // Keep deliberately installed providers, including another implementation.
     // Never reinstall a disabled, incompatible or configured local plugin.
-    if (existing.some((p) => p.supports_oauth === true && p.effective_enabled === true && p.oauth_provider === provider)) return;
-    if (existing.length) throw new ManagementError(`The ${id} provider already has a plugin configured. Enable or repair it in CLIProxyAPI; Conclave will not overwrite it.`, 409);
+    if (active && !upgrade) return;
+    if (existing.length && !upgrade) throw new ManagementError(`The ${id} provider already has a plugin configured. Enable or repair it in CLIProxyAPI; Conclave will not overwrite it.`, 409);
     const store = await this.call<{ sources?: Array<Record<string, unknown>>; plugins?: Array<Record<string, unknown>> }>('GET', '/v0/management/plugin-store', undefined, undefined, 120_000);
     if (store.status !== 200) this.fail(store.status, store.data, 'inspect the plugin store');
-    const reviewed = SUBSCRIPTION_PLUGINS[provider];
     const entries = store.data.plugins?.filter((p) => p.id === id);
-    if (!entries || entries.some((p) => p.installed === true || p.configured === true || p.registered === true))
-      throw new ManagementError(`The ${id} plugin is already installed or its local state is unknown. Conclave will not overwrite it.`, 409);
+    const fromStore = (p: Record<string, unknown>) => p.installed === true && p.installed_version === activeVersion && (p.installed_source_id ?? p.source_id) === 'official';
+    if (!entries || (upgrade ? !entries.some(fromStore) : entries.some((p) => p.installed === true || p.configured === true || p.registered === true)))
+      throw new ManagementError(upgrade ? `The ${id} plugin ${activeVersion} was not installed from the official store. Conclave will not overwrite it.` : `The ${id} plugin is already installed or its local state is unknown. Conclave will not overwrite it.`, 409);
     if (!store.data.sources?.some((s) => s.id === 'official' && s.url === OFFICIAL_PLUGIN_SOURCE)
       || !entries.some((p) => p.source_id === 'official' && p.source_url === OFFICIAL_PLUGIN_SOURCE && p.repository === reviewed.repository))
       throw new ManagementError(`The official store no longer identifies the reviewed ${id} repository. Nothing was installed.`, 409);
@@ -650,7 +656,7 @@ export class Management {
     // Installation reloads config asynchronously. Do not start OAuth until
     // the new provider is actually registered and effective.
     for (let attempt = 0; attempt < 20; attempt++) {
-      if ((await this.oauthPlugins()).some((p) => p.id === provider)) return;
+      if ((await this.oauthPlugins()).some((p) => p.id === provider && (!upgrade || p.version === reviewed.version))) return;
       await Bun.sleep(250);
     }
     throw new ManagementError(`The ${id} plugin was installed but did not become available. Check CLIProxyAPI's plugin compatibility and logs.`, 409);
