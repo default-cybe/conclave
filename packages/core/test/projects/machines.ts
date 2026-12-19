@@ -207,6 +207,9 @@ export function winDevice(t: { engine: Engine }, base: string, map: Array<[win: 
     override async readText(path: string) {
       return super.readText(toReal(path));
     }
+    override async readdir(path: string) {
+      return super.readdir(toReal(path));
+    }
     // as a Windows daemon resolves: ~ is the home, a relative path joins cwd, separators become \ (real POSIX paths, which exec resolves, stay)
     override resolve(path: string, cwd: string): string {
       if (path.startsWith('/') || (cwd.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(path))) return super.resolve(path, cwd);

@@ -70,7 +70,7 @@ import { Fill, NextCard, NextPermission, NextUnder, NX_FIELD, usePlusItems } fro
 import { COMPOSER_EVENT } from '@/features/next/chat/composer.actions';
 import type { SlotCtx } from '@/lib/next/theme';
 import { AskStrip } from '@/features/next/chat/AskStrip';
-import { attachFromDevice, DeviceRow } from '@/features/next/chat/DeviceFiles';
+import { attachFromDevice, browseReason, DeviceRow } from '@/features/next/chat/DeviceFiles';
 import { SessionSheets } from './sheets/SessionSheets';
 import { useMeId, useParticipants } from './shared';
 import { useDraft } from './useDraft';
@@ -312,7 +312,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   // @ files: the token before the caret
   const at = caret < 0 ? null : /(^|\s)@([^\s@]*)$/.exec(text.slice(0, caret));
   const atQuery = slashItemsShown.length || (next && slashQuery !== undefined) ? undefined : at?.[2];
-  const fileItems = useFileMatches(session, atQuery, next ? atDevice : session.device);
+  const [fileItems, fileError] = useFileMatches(session, atQuery, next ? atDevice : session.device);
   const otherDevice = next && atDevice !== session.device ? devices[atDevice] : undefined;
   // the Next look keeps an open / menu on an empty tab, and an @ menu with no match, so its tabs and devices stay reachable
   const menu: 'slash' | 'files' | null = slashItemsShown.length || (next && slashQuery !== undefined && slashAll.length) ? 'slash' : atQuery !== undefined && (fileItems.length || (next && Object.keys(devices).length > 1)) ? 'files' : null;
@@ -492,7 +492,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
             </div>
           )}
           {next && menu === 'files' && <DeviceRow devices={devices} current={session.device} value={atDevice} onPick={setAtDevice} />}
-          {next && menu === 'files' && !fileItems.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[atDevice]?.online === false ? 'Offline' : 'Nothing here matches'}</p>}
+          {next && menu === 'files' && !fileItems.length && <p className="m-0 px-2 py-2 text-[12.5px] text-fg-3">{devices[atDevice]?.online === false ? 'Offline' : (fileError ?? 'Nothing here matches')}</p>}
           {menu === 'slash'
             ? slashItemsShown.map((s, i) => (
                 <div key={`${s.section}:${s.name}`} role="presentation">
@@ -1050,9 +1050,9 @@ function relPath(path: string, cwd: string | undefined): string {
   return path;
 }
 
-/** Entries from the session device for an "@" query: "src/au" lists src and filters by "au". */
-function useFileMatches(session: Session, query: string | undefined, device = session.device): FileEntry[] {
-  const [cache, setCache] = useState<Record<string, FileEntry[]>>({});
+/** Entries from the session device for an "@" query: "src/au" lists src and filters by "au". Second: why the folder did not list. */
+function useFileMatches(session: Session, query: string | undefined, device = session.device): [FileEntry[], string | undefined] {
+  const [cache, setCache] = useState<Record<string, FileEntry[] | string>>({});
   // another device has no session folder: its home
   const base = (device === session.device ? session.cwd || '~' : '~').replace(/\/$/, '');
   const slash = query?.lastIndexOf('/') ?? -1;
@@ -1068,14 +1068,16 @@ function useFileMatches(session: Session, query: string | undefined, device = se
       .then((list) => {
         if (live) setCache((c) => ({ ...c, [key]: list as FileEntry[] }));
       })
-      .catch(() => {
-        if (live) setCache((c) => ({ ...c, [key]: [] }));
+      .catch((err) => {
+        if (live) setCache((c) => ({ ...c, [key]: browseReason(err) }));
       });
     return () => {
       live = false;
     };
   }, [dir, key, device, cache]);
-  if (dir === undefined) return [];
-  const list = [...(cache[key] ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
-  return (needle ? fuzzyFilter(list, needle, (f) => f.name) : list).slice(0, 10);
+  if (dir === undefined) return [[], undefined];
+  const got = cache[key];
+  if (typeof got === 'string') return [[], got];
+  const list = [...(got ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+  return [(needle ? fuzzyFilter(list, needle, (f) => f.name) : list).slice(0, 10), undefined];
 }

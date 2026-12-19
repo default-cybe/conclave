@@ -2,6 +2,7 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.model.AgentDef
+import dev.conclave.client.model.Attachment
 import dev.conclave.client.model.CommandDef
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.FileEntry
@@ -367,6 +368,43 @@ object Slash {
         val rel = relPath(entry.path, cwd) + if (entry.type == "dir") "/" else " "
         val next = before.replace(Regex("@([^\\s@]*)$"), Regex.escapeReplacement("@$rel"))
         return (next + after) to next.length
+    }
+
+    /** The device row of the "@" menu (web DeviceFiles.tsx deviceOrder): the session's device first, then the others by name. */
+    fun deviceOrder(devices: List<Device>, current: String?): List<Device> =
+        devices.filter { it.id == current } + devices.filter { it.id != current }.sortedBy { it.name.lowercase() }
+
+    /** Why a device's folder did not list, in a few words (web DeviceFiles.tsx browseReason). */
+    fun browseReason(e: Exception): String {
+        val status = (e as? ConclaveApiException)?.status ?: 0
+        val msg = e.message.orEmpty()
+        return when {
+            status == 409 -> "Offline"
+            status == 403 || Regex("EACCES|EPERM|refused|not allowed|private", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> "Refused: $msg"
+            Regex("ENOENT|no such file|cannot find", RegexOption.IGNORE_CASE).containsMatchIn(msg) -> "Folder not found"
+            status == 404 -> "Device not connected"
+            else -> msg.ifBlank { "Could not list this folder" }
+        }
+    }
+
+    const val TEXT_ONLY = "Only text files can be attached from another device for now."
+    private val BINARY = Regex("\\.(png|jpe?g|gif|webp|bmp|ico|heic|tiff?|pdf|zip|gz|tgz|xz|bz2|7z|rar|tar|jar|exe|dll|so|dylib|bin|iso|dmg|mp[34]|mov|mkv|webm|wav|ogg|flac|woff2?|ttf|otf|class|o|a|sqlite|db|docx|xlsx|pptx)$", RegexOption.IGNORE_CASE)
+
+    /**
+     * Why a file from another device is not attached (web DeviceFiles.tsx deviceFileRefusal): the route reads
+     * text, so a binary would arrive mangled. [content] once read: a NUL or an undecodable byte.
+     */
+    fun deviceFileRefusal(path: String, content: String? = null): String? {
+        // shortcut: text only until the hub has a bytes route; then attach images as images and the rest as files
+        val bad = BINARY.containsMatchIn(path) || content?.any { it == '\u0000' || it == '\uFFFD' } == true
+        return if (bad) TEXT_ONLY else null
+    }
+
+    /** A text file read from another device, attached as "<device>: <name>" (web DeviceFiles.tsx attachFromDevice). */
+    fun deviceAttachment(deviceName: String, path: String, content: String): Attachment {
+        val name = path.split('/', '\\').last().ifEmpty { path }
+        // shortcut: text files only (the route reads text, 200 KB at most); binary needs a bytes route on the hub
+        return Attachment(mediaType = "text/plain", data = java.util.Base64.getEncoder().encodeToString(content.toByteArray()), name = "$deviceName: $name")
     }
 }
 

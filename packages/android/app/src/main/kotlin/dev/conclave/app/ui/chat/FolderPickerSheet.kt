@@ -52,12 +52,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.conclave.app.ui.common.StateWordText
-import dev.conclave.app.ui.common.errorText
+import dev.conclave.app.ui.conversation.DeviceRow
 import dev.conclave.app.ui.theme.CodeStyle
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.logic.Locations
 import dev.conclave.client.logic.MoveOutcome
+import dev.conclave.client.logic.Slash
 import dev.conclave.client.model.Device
 import dev.conclave.client.model.FileEntry
 import dev.conclave.client.model.IdentifyResult
@@ -116,7 +117,7 @@ fun FolderPickerSheet(req: ChooserRequest, session: Session, vm: LocationViewMod
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            browseError = errorText(e)
+            browseError = Slash.browseReason(e)
         }
     }
 
@@ -162,6 +163,8 @@ fun FolderPickerSheet(req: ChooserRequest, session: Session, vm: LocationViewMod
         ) {
             Text(title, style = ConclaveType.title, color = c.fg)
             Text(description, style = ConclaveType.body, color = c.fg2)
+            // the @ menu's device row: another device opens this sheet on its home, and Use this folder moves there
+            if (!cloning) DeviceRow(devices, session.device, req.device, onPick = { id -> if (id != req.device) vm.openChooser(null, id) })
 
             if (!cloning && candidates.isNotEmpty()) {
                 Text("Closest folders", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(top = 4.dp))
