@@ -10,7 +10,6 @@ like `## [0.4.16] - 2026-10-24`.
 ## [Unreleased]
 
 ### Changed
-
 - Agents: a new `deferTools` field keeps tools an agent rarely calls out of its requests; ToolSearch loads them by name or words. The workflow, general-purpose and coder agents defer the tools no agent called in 30 days (four goal tools, three map tools, MailDraft, NotebookEdit), about 1,200 to 2,000 tokens less per call.
 - Agents with `memory: none` no longer get the memory profile in their prompt.
 
