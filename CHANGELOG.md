@@ -9,8 +9,17 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Changed
+
+### Fixed
+
+- Files and folders from your other devices now list in @ and in the folder picker.
+
+## [0.4.151] - 2026-12-19
+
 ### Added
 
+- Files: filter the list by file type.
 - Android: preview HTML, SVG and Markdown from a reply or a file.
 
 ### Changed
@@ -19,7 +28,6 @@ like `## [0.4.16] - 2026-10-24`.
 
 ### Fixed
 
-- Files and folders from your other devices now list in @ and in the folder picker.
 - Linux app: diagrams in replies draw again when the system's default sans-serif font is one WebKit cannot measure, instead of "Could not draw this diagram".
 - Linux app: with an NVIDIA driver it turns off WebKit's DMA-BUF renderer, and stutters while scrolling or typing show in the hub's logs as perf.frames.
 - An idle or parked pet stops animating until you point at it, the offline banner runs no clock while the hub answers, and clocks and live rates stop while the window is hidden.
