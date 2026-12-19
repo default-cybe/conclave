@@ -13,6 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 - Agents: a new `deferTools` field keeps tools an agent rarely calls out of its requests; ToolSearch loads them by name or words. The workflow, general-purpose and coder agents defer the tools no agent called in 30 days (four goal tools, three map tools, MailDraft, NotebookEdit), about 1,200 to 2,000 tokens less per call.
 - Agents with `memory: none` no longer get the memory profile in their prompt.
 
+- CLIProxyAPI 8.1.31: skips suspended accounts, better backoff after 403s, newer models and fixes. Update it in Settings > Models > Subscriptions after updating the hub.
 ### Fixed
 - "Hub busy, new agents wait" now reads the hub's own CPU pressure (`/proc/pressure/cpu` "some avg10", waits at 60 %) instead of the load average. In an LXC container the load average is the whole host's, so agents waited 60 s while the hub sat idle. Hubs without PSI (macOS, Windows, old kernels) keep the load rule. The log line says why an agent waited.
 

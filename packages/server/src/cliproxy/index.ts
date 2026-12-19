@@ -137,7 +137,7 @@ export const PROVIDER_INFO: Record<string, { name: string; plan: string; flow: '
   meta: { name: 'Muse', plan: 'Muse Code, with a Meta login', flow: 'device' },
   'kimi-ai': { name: 'Kimi', plan: 'Kimi Code plan on kimi.ai', flow: 'device', more: true },
   devin: { name: 'Devin', plan: 'A Devin account', flow: 'redirect', more: true },
-  copilot: { name: 'GitHub Copilot', plan: 'GitHub Copilot subscription, through a CLIProxyAPI plugin', flow: 'device', more: true },
+  copilot: { name: 'GitHub Copilot', plan: 'GitHub Copilot subscription', flow: 'device', more: true },
   kiro4cpa: { name: 'Kiro', plan: 'Kiro with AWS Builder ID, through a CLIProxyAPI plugin', flow: 'device', more: true },
   'kiro4cpa-social': { name: 'Kiro', plan: 'Kiro with a Google or GitHub login, through a CLIProxyAPI plugin', flow: 'redirect', more: true },
 };
@@ -2982,7 +2982,9 @@ export class CliproxyManager {
     const id = provider.trim().toLowerCase();
     const via = SIGN_IN_VIA[id] ?? id;
     const mgmt = this.requireMgmt();
-    const plugin = Object.hasOwn(SUBSCRIPTION_PLUGINS, via);
+    // 8.1.0+ signs in to Copilot itself and its executor wins over the plugin's: never install the plugin there
+    const native = pinFor(this.version ?? this.binary?.version, this.pins).providers.includes(via);
+    const plugin = !native && Object.hasOwn(SUBSCRIPTION_PLUGINS, via);
     if (plugin && this.mode() === 'builtin' && !this.plugins.some((p) => p.id === via)) {
       const problem = this.pluginInstallProblem();
       if (problem) throw new HttpError(400, problem);
