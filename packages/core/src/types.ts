@@ -281,6 +281,7 @@ export type SessionKind = 'agent' | 'chat' | 'meeting';
 
 /** The switches under the chat composer. A missing switch is on (web search and memory); thinking falls back to the agent. */
 export interface ChatSettings {
+  adaptiveUi?: boolean;
   /** Offer WebSearch and WebFetch. */
   webSearch: boolean;
   /** Read memory (profile and recall) and let the model save and forget notes. Off is a chat that leaves no trace in memory. */
@@ -906,6 +907,7 @@ export interface ShellInfo {
 // ---------------------------------------------------------------------------
 
 export type EngineEvent =
+  | import('./surface/spec').SurfaceEvent
   | { type: 'session.created'; session: Session }
   | { type: 'session.updated'; session: Session }
   | { type: 'session.deleted'; sessionId: string; accountId?: string }

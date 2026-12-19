@@ -19,6 +19,7 @@ import { compact, usd } from '@/lib/format';
 import { worthLine } from '@/features/usage/value';
 import { useBreakpoint } from '@/lib/hooks';
 import { toggleContext, useUi } from '@/store/ui';
+import { SurfaceHost } from '@/features/next/surface/shell/SurfaceHost';
 import { IconButton } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Field';
 import { ConfirmDialog, MenuList, Popover, SideSheet } from '@/components/ui/Overlay';
@@ -177,6 +178,7 @@ export default function ChatPage() {
   else column = <NewChat />;
 
   return (
+    <SurfaceHost session={session}>
     <div ref={page} className="flex min-h-0 flex-1">
       {/* a phone's header carries the heading */}
       {!phone && <h1 className="sr-only">{session?.title ?? 'New chat'}</h1>}
@@ -210,6 +212,7 @@ export default function ChatPage() {
       {phone && session && <PeopleSheet session={session} open={people} onClose={() => setPeople(false)} />}
       <ContinueDialog />
     </div>
+    </SurfaceHost>
   );
 }
 

@@ -19,6 +19,7 @@ import type { Message, Session } from '@conclave/core/types';
 import { toolResultsFor, useHub, useQueue, useTrimmedInView, type HubState } from '@/store/store';
 import { finishedInText } from '@/features/conversation/units';
 import { replacesPending } from '@/store/queue';
+import { InlineSurfaces } from '@/features/next/surface/shell/SurfaceHost';
 import { hhmm } from '@/lib/format';
 import { useLoad, useNow } from '@/lib/hooks';
 import { cn } from '@/lib/text';
@@ -313,6 +314,7 @@ export function MessageList({ session }: { session: Session }) {
           ))}
           {/* what you sent while it works waits here, after the turn, in the order it will run; its message takes its place */}
           {tail && <PendingMessages session={session} items={queued} />}
+          {tail && <InlineSurfaces />}
           {/* the live line carries a failure too: its Knot stops and turns the fault color in place */}
           {tail && <LiveLine session={session} failure={session.status === 'error' ? <ErrorBody key={errorKey} session={session} lastPrompt={lastPrompt} enter={arrived(seen, errorKey)} /> : undefined} />}
           {/* what waits on you: approve and close the gap (spec 1.4), a card confirms in place and slides out.

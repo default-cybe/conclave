@@ -7,6 +7,11 @@
   only, named properties; reduced motion turns it all off (end of file).
 */
 
+/* Reserve a lane for Jump to latest, outside the interactive transcript. */
+:root[data-look='next'] .relative:has(> .log-text [data-surface-transcript]):has(> button.bottom-3, > .contents > button.bottom-3) {
+  padding-bottom: 3.25rem;
+}
+
 /* ---- palettes (generated: r5/foundation/gen-palettes.py) ------------- */
 /* What every palette also has (r7 DESIGN §6.1): the "needs you" ink and its
    ground, the sun (Send on Dusk), and the ink over the sky. Palettes that set

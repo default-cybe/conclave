@@ -42,16 +42,39 @@
     if (d.type === 'size' && typeof d.height === 'number' && isFinite(d.height)) return { conclave: 'panel', v: 1, type: 'size', height: d.height };
     return null;
   }
+  // Only a document explicitly opened as a surface gets this separate channel.
+  var surface = false;
+  var start = 0, count = 0;
+  function fromSurface(d) {
+    if (!d || d.jsonrpc !== '2.0' || !['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'ui/update-model-context'].includes(d.method)) return null;
+    if (Object.keys(d).some(function (key) { return !['jsonrpc', 'id', 'method', 'params'].includes(key); })) return null;
+    var now = performance.now();
+    if (now - start >= 1000) { start = now; count = 0; }
+    if (++count > 60) return null;
+    try {
+      var json = JSON.stringify(d);
+      if (json.length > 32768) return null;
+      return { conclaveSurface: JSON.parse(json) };
+    } catch (_) { return null; }
+  }
   addEventListener('message', function (e) {
     var f = document.querySelector('iframe');
     if (e.source !== parent) {
-      var out = f && e.source === f.contentWindow ? fromPanel(e.data) : null;
+      if (!f || e.source !== f.contentWindow) return;
+      var out = surface ? fromSurface(e.data) : fromPanel(e.data);
       if (out) parent.postMessage(out, '*');
       return;
     }
     // a document comes only from the app
     if (!e.data) return;
-    if (typeof e.data.conclaveDoc === 'string') return show(e.data.conclaveDoc);
+    if (typeof e.data.conclaveDoc === 'string') {
+      surface = e.data.surface === true;
+      return show(e.data.conclaveDoc);
+    }
+    if (surface) {
+      if (f && f.contentWindow && e.data.conclaveSurface) f.contentWindow.postMessage(e.data.conclaveSurface, '*');
+      return;
+    }
     var p = e.data.conclavePanel;
     if (f && f.contentWindow && p && p.conclave === 'panel' && p.v === 1 && p.type === 'data') f.contentWindow.postMessage({ conclave: 'panel', v: 1, type: 'data', data: p.data }, '*');
   });

@@ -6,7 +6,8 @@
  */
 import { useState } from 'react';
 import type { NextPet } from '@conclave/core/client/people';
-import { toast } from '@/store/store';
+import { toast, useHub } from '@/store/store';
+import { api } from '@/lib/api';
 import { OnOff, Segmented } from '@/components/ui/Field';
 import { Group, SettingRow } from '@/features/settings/parts';
 import { GoNextGenDialog, setPalette, switchLook, useNextAllowed, useNextPrefs } from '@/lib/next';
@@ -14,7 +15,21 @@ import { ThemesGroup } from './ThemesGroup';
 
 export function NextLookGroup({ size }: { size: 'touch' | 'sm' }) {
   const allowed = useNextAllowed();
-  const { look, adaptive, pet, petHidden, set } = useNextPrefs();
+  const { look, adaptive, adaptiveUi, pet, petHidden, set } = useNextPrefs();
+  const supports = useHub((s) => s.me?.role === 'owner' && s.hub?.features?.includes('generative-ui'));
+  const [saving, setSaving] = useState(false);
+  async function setControls(value: boolean) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const client = api();
+      await client.updateMe({ next: { adaptiveUi: value } });
+      const me = await client.me();
+      if (client === api()) useHub.setState({ me });
+    } catch {
+      toast({ title: 'Could not save Adaptive UI. Try again.', level: 'error' });
+    } finally { setSaving(false); }
+  }
   const [asking, setAsking] = useState(false);
   if (!allowed) return null;
   const on = look === 'next';
@@ -27,6 +42,11 @@ export function NextLookGroup({ size }: { size: 'touch' | 'sm' }) {
       </SettingRow>
       {on && (
         <>
+          {supports && (
+            <SettingRow label="Adaptive UI" help="Let the agent offer task controls in private chats. You choose when to apply changes. Each chat can override this default.">
+              <OnOff label="Adaptive UI" disabled={saving} size={size} checked={!!adaptiveUi} onChange={setControls} />
+            </SettingRow>
+          )}
           <SettingRow label="Adaptive accent" help="The accent follows the mode: Chat, Assistant, Code, Security, Studio.">
             <OnOff label="Adaptive accent" size={size} checked={adaptive} onChange={(v) => void setPalette({ adaptive: v })} />
           </SettingRow>

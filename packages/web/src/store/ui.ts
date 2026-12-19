@@ -78,7 +78,7 @@ interface UiState extends Prefs {
   /** context panel drawer on phones and tablets (not persisted) */
   drawerOpen: boolean;
   /** The session panel's tab (ContextPanel.tsx): its cards, or the Files tab. Not persisted. */
-  panelTab: 'details' | 'files' | 'artifact' | 'findings';
+  panelTab: 'details' | 'files' | 'artifact' | 'findings' | 'controls';
   /** Phones: the side panel is open (components/PhoneFrame.tsx). */
   panelOpen: boolean;
   /** A chat page is open (features/conversation/ChatPage.tsx), so the panel toggle uses chatContextOpen. Not persisted. */

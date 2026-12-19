@@ -1,0 +1,37 @@
+.nx-kit { color: var(--p-ink); accent-color: var(--p-base); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; line-height: 1.4; }
+.nx-kit, .nx-kit .sk-stack, .nx-kit .sk-split { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; align-content: start; }
+.nx-kit :where(div, fieldset, input, label, select) { min-width: 0; }
+.nx-kit fieldset { border: 0; padding: 0; margin: 0; }
+.nx-kit :where(legend, caption, strong) { font-weight: 600; text-align: start; padding-block: 4px; }
+.nx-kit small { display: block; color: var(--p-dim); }
+.nx-kit .sk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nx-kit .sk-row > [data-kit] { max-width: 100%; }
+.nx-kit :is(button, select, textarea, input, summary) { min-height: 44px; min-width: 44px; max-width: 100%; font: inherit; color: inherit; }
+.nx-kit :is(button, select, textarea, input:not([type=range])) { border: 1px solid var(--p-rule); background: var(--p-lift); border-radius: 10px; padding: 7px 11px; }
+.nx-kit :is(button, summary):not(:disabled) { cursor: pointer; }
+.nx-kit :disabled:not(fieldset) { opacity: .6; }
+.nx-kit :focus-visible { outline: 2px solid var(--p-base); outline-offset: 1px; }
+.nx-kit :is(button[aria-pressed=true], button[aria-checked=true], button:enabled:hover):not([data-intent=primary]) { background: var(--p-sel); border-color: var(--p-base); }
+.nx-kit button[data-intent=primary] { background: var(--p-base); color: var(--p-page); font-weight: 600; }
+.nx-kit button[data-intent=danger], .nx-kit [role=alert] { color: var(--p-security); }
+.nx-kit :is(textarea, input:not([type]), select, video, audio, progress, svg, canvas) { display: block; width: 100%; }
+.nx-kit input[type=number] { width: 6.2em; text-align: end; }
+.nx-kit input[type=range] { flex: 1; width: 100%; margin: 0; }
+.nx-kit button.sk-dial { border-radius: 50%; width: 56px; height: 56px; padding: 4px; touch-action: none; cursor: ns-resize; }
+.nx-kit .sk-dial span { display: block; margin: auto; height: 100%; width: 4px; background: var(--p-base); clip-path: inset(0 0 62%); border-radius: 2px; }
+.nx-kit > button { justify-self: start; }
+.nx-kit .sk-metric { font-size: 1.5em; }
+.nx-kit .sk-scroll, .nx-kit pre { overflow: auto; max-height: 20rem; }
+.nx-kit table { width: 100%; text-align: start; }
+.nx-kit td { padding: 5px; border-top: 1px solid var(--p-rule); }
+.nx-kit .sk-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px,100%),1fr)); gap: 8px; }
+.nx-kit [data-kit=Board] button { text-align: start; width: 100%; }
+.nx-kit .sk-duration { height: 4px; min-width: 3px; background: var(--p-base); }
+.nx-kit dialog { margin: auto auto 0; max-height: 80dvh; width: min(100%, 36rem); padding: 20px; border-radius: 16px 16px 0 0; color: var(--p-ink); background: var(--p-page); border: 1px solid var(--p-rule); }
+.nx-kit dialog[data-edge=right] { margin: auto 0 auto auto; }
+.nx-kit .sk-photo { overflow: hidden; border-radius: 12px; background: var(--p-rail); }
+.nx-kit .sk-photo canvas { height: 100%; max-height: 56vh; display: block; }
+.nx-kit .sk-photo > div { height: 100%; }
+.nx-kit video { max-height: 56vh; }
+.nx-kit [data-kit=Waveform] canvas { color: var(--p-base); }
+.nx-kit .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

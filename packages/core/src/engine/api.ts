@@ -114,6 +114,7 @@ export interface DeviceHub {
 }
 
 export interface EngineApi {
+  readonly surfaces: import('../surface/store').SurfaceStore;
   readonly bus: EventBus;
   readonly config: ConfigStore;
   readonly repos: Repos;

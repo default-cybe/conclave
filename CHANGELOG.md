@@ -7,6 +7,11 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Changed
+- Groundwork for agents to show their own controls in a chat, checked by the hub before they render. The default app does not change.
+
 ## [0.4.152] - 2026-12-19
 
 ### Changed

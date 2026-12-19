@@ -113,6 +113,8 @@ import { detectTestCommand, detectWorkspaceFacts, type WorkspaceFacts } from '..
 import { verifyCommandFor } from '../session/verify-gate';
 import { CHAT_AGENT, chatSavesMemory, chatSettings, chatUsesMemory, mergeChatSettings, sessionAllowsTool } from '../session/chat';
 import { incognitoNotice, incognitoTree, purgeIncognitoRows, refuseIncognito, staleIncognito } from '../session/incognito';
+import { SurfaceStore } from '../surface/store';
+import { ShowSurfaceTool } from '../tools/show-surface';
 import { isUntrusted } from '../session/untrusted';
 import { meetingsOf } from '../meeting/index';
 import { friendShareOf, narrowsTools } from '../session/friend-share';
@@ -282,6 +284,7 @@ function unavailableMemoryAdmin(): MemoryAdminApi {
  * runner, tools and mode runners call the wider surface here.
  */
 export class Engine implements EngineApi {
+  readonly surfaces = new SurfaceStore(this);
   readonly bus: EventBus;
   readonly config: ConfigStore;
   readonly repos: Repos;
@@ -584,7 +587,7 @@ export class Engine implements EngineApi {
       devices: this.devices.list().length,
       publicUrl: this.config.get().server.publicUrl,
       defaultModel: this.config.get().defaultModel,
-      features: ['sessions', 'agents', 'routines', 'memory', 'usage', 'devices', 'jury', 'debate', 'gateway', 'acp', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions', 'transfer-progress'],
+      features: ['sessions', 'agents', 'routines', 'memory', 'usage', 'devices', 'jury', 'debate', 'gateway', 'acp', 'extensions', 'memory-connections', 'mcp-server', 'project-trust', 'subscriptions', 'transfer-progress', 'generative-ui'],
     };
   }
 
@@ -634,7 +637,7 @@ export class Engine implements EngineApi {
       if (isChat) chat = mergeChatSettings(undefined, chatInput);
       else if (chatInput !== undefined) {
         const merged = mergeChatSettings(undefined, chatInput);
-        chat = merged.thinking || merged.cyber || merged.sameModel || merged.security || !merged.memory || merged.memorySave === false ? merged : undefined;
+        chat = merged.thinking || merged.cyber || merged.sameModel || merged.security || merged.adaptiveUi !== undefined || !merged.memory || merged.memorySave === false ? merged : undefined;
       }
     } catch (err) {
       throw new EngineError(400, (err as Error).message);
@@ -868,7 +871,7 @@ export class Engine implements EngineApi {
     else {
       delete next.kind;
       // a workbench session keeps its effort, Cyber access, memory, same-model and Security switches; Continue as a session drops the chat's switches
-      const keep = (patch.chat !== undefined || s.kind !== 'chat') && (!!chat?.thinking || !!chat?.cyber || !!chat?.sameModel || !!chat?.security || chat?.memory === false || chat?.memorySave === false);
+      const keep = (patch.chat !== undefined || s.kind !== 'chat') && (!!chat?.thinking || !!chat?.cyber || !!chat?.sameModel || !!chat?.security || chat?.adaptiveUi !== undefined || chat?.memory === false || chat?.memorySave === false);
       if (keep) next.chat = chat;
       else delete next.chat;
     }
@@ -944,6 +947,7 @@ export class Engine implements EngineApi {
       this.bus.forget(tree);
       for (const sub of tree) if (sub !== id) this.bus.emit({ type: 'session.deleted', sessionId: sub, accountId: this.accountOf(session) });
     } else this.repos.sessions.delete(id);
+    this.surfaces.deleteSession(id);
     // its meeting-prep digest (meeting/store.ts) would keep its text after it is gone
     meetingsOf(this)?.store.deleteDigests(id);
     this.repos.kv.delete(designImageKey(id));
@@ -1243,6 +1247,7 @@ export class Engine implements EngineApi {
   }
 
   abort(id: string): void {
+    this.surfaces.abort(id);
     this.runners.get(id)?.abort();
     // a stopped subagent's background commands (a dev server, a long build) die with it and give their command slot back
     const s = this.repos.sessions.get(id);
@@ -2062,7 +2067,12 @@ export class Engine implements EngineApi {
     const live = this.runners.get(sessionId)?.stepResults.get(toolUseId);
     if (shareCall && !meta && live && !live.isError) meta = fileOf(live.meta);
     if (!shareCall || !meta || typeof meta.path !== 'string' || typeof meta.device !== 'string') throw gone();
-    const check = await checkShareable(meta.path, this.shareRoots(s).filter((r) => r.device === meta!.device), this.config.paths.home);
+    return this.checkedMedia(s, meta);
+  }
+
+  async checkedMedia(s: Session, meta: Pick<SharedFileMeta, 'path' | 'device' | 'name'>) {
+    const gone = () => new EngineError(404, 'File not found');
+    const check = await checkShareable(meta.path, this.shareRoots(s).filter((r) => r.device === meta.device), this.config.paths.home);
     if (!check.ok) throw check.code === 'missing' ? gone() : new EngineError(check.code === 'too_big' ? 413 : 403, check.message);
     const tooBig = () => new EngineError(413, 'That file is now over 30 MB.');
     let bytes: Uint8Array;
@@ -2146,7 +2156,10 @@ export class Engine implements EngineApi {
     meetingsOf(this)?.stop();
     const ending = [...this.runners.entries()].filter(([, r]) => r.started).map(([id]) => this.repos.sessions.get(id)).filter((s): s is Session => !!s);
     // what waits stays stored and runs after the next boot
-    for (const r of this.runners.values()) r.abort('shutdown');
+    for (const r of this.runners.values()) {
+      this.surfaces.abort(r.id);
+      r.abort('shutdown');
+    }
     // SessionEnd hooks have a short default timeout (1.5 s) so they cannot hold up a stop
     await Promise.allSettled(ending.map((s) => this.runHook(s, 'SessionEnd', { reason: 'other' }, 'other')));
     this.scheduler.stop();
@@ -2661,7 +2674,10 @@ export class Engine implements EngineApi {
       depth,
     });
     // the session's switches can take the web and memory tools away (a chat's both, an agent session's memory)
-    let narrowed = filtered.filter((t) => sessionAllowsTool(session, t.name));
+    let narrowed = filtered.filter((t) => t.name !== 'ShowSurface' && sessionAllowsTool(session, t.name));
+    if (!depth && !untrusted && mode !== 'loop' && this.surfaces.allowed(session)) {
+      narrowed.push(...filterTools([ShowSurfaceTool], { allow: agent.tools, optIn: ['ShowSurface'], deny: agent.disallowedTools, planMode: mode === 'plan' }));
+    }
     // a read-only Delegate job keeps the caller's permission mode but gets no file-editing tools (engine/delegate.ts)
     if (isDelegated(session) && delegateMark(session)?.readOnly) narrowed = narrowed.filter((t) => !FILE_WRITE_TOOLS.includes(t.name));
     // Delegate is for primary sessions only: never a subagent, a workflow step or an untrusted session; a member's goes only to their own devices (engine/delegate.ts)

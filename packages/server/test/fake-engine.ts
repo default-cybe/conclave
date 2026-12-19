@@ -273,6 +273,7 @@ export function createFakeEngine(overrides: Partial<ConclaveConfig> = {}): FakeE
 
   const startedAt = Date.now();
   const engine: FakeEngine = {
+    get surfaces(): EngineApi['surfaces'] { throw new Error('Use startTestEngine for surface routes'); },
     people,
     accountSecrets,
     access,

@@ -317,6 +317,7 @@ function profileHolds(shown: PromptParts['profile'], now: PromptParts['profile']
 
 /** A note for the model that arrived from outside the loop (a background subagent's result). */
 export interface PendingNote {
+  surfaceId?: string;
   block: ContentBlock;
   /** Child session the note came from. */
   source?: string;
@@ -358,6 +359,7 @@ export class SessionRunner {
   /** Resolves when the current drain finishes (used by subagents and routines). */
   private idleWaiters: Array<() => void> = [];
   private turnStartedAt = 0;
+  private surfacePrompt = '';
   /** The turns row of the user turn in progress (Recap data); an ACP harness adds its session id to it. */
   turnId?: string;
   /** SessionStart has fired for this runner (so SessionEnd should fire when it ends). */
@@ -792,8 +794,13 @@ export class SessionRunner {
    * Otherwise the note joins the next turn's user message.
    */
   deliver(note: PendingNote): void {
+    if (note.surfaceId) this.clearSurfaceNote(note.surfaceId);
     this.pendingNotes.push(note);
     if (!this.busy) this.scheduleNoteTurn();
+  }
+
+  clearSurfaceNote(id: string, cancelWake = false): void {
+    this.pendingNotes = this.pendingNotes.filter(n => (n.wake && !cancelWake) || n.surfaceId !== id);
   }
 
   /** Notes not yet shown to the model. */
@@ -802,14 +809,14 @@ export class SessionRunner {
   }
 
   private takeNotes(): PendingNote[] {
-    return this.pendingNotes.splice(0);
+    return this.pendingNotes.splice(0).filter(n => !n.surfaceId || this.engine.surfaces.enabled(this.id));
   }
 
   private scheduleNoteTurn(): void {
     if (this.noteTimer || this.notesHeld || !this.pendingNotes.some((n) => n.wake)) return;
     this.noteTimer = setTimeout(() => {
       this.noteTimer = undefined;
-      if (this.busy || this.notesHeld || !this.pendingNotes.some((n) => n.wake)) return;
+      if (this.busy || this.notesHeld || !this.pendingNotes.some((n) => n.wake && (!n.surfaceId || this.engine.surfaces.enabled(this.id)))) return;
       const session = this.engine.repos.sessions.get(this.id);
       // a parked session picks the notes up when it resumes
       if (!session || session.archived || session.status === 'waiting_reset') return;
@@ -1000,6 +1007,7 @@ export class SessionRunner {
     const mode = q.input.mode ?? session.mode;
     const modelRef = q.input.model ?? session.model;
     this.turnStartedAt = Date.now();
+    this.surfacePrompt = q.auto || q.forNotes || q.resume || q.refusal ? '' : q.input.text;
     this.shellCwd ??= session.cwd;
 
     const agent = engine.agentFor(session);
@@ -1092,6 +1100,7 @@ export class SessionRunner {
     // notes from background subagents that finished while the session was idle (a retry has no message to carry them)
     const retry = q.refusal;
     const notes = retry ? [] : this.takeNotes();
+    if (!retry && !q.auto && !isHeadless(session, mode, this.depth)) content.push(...engine.surfaces.guidance(session));
     if (notes.length) {
       content.push(...notes.map((n) => n.block));
       const sources = notes.map((n) => n.source).filter((x): x is string => !!x);
@@ -1409,6 +1418,7 @@ export class SessionRunner {
         if (signal.aborted) throw new Error('aborted');
         // one removed meanwhile stays out; what came in meanwhile joins the next step
         const still = built.filter((b) => this.steering.includes(b.s));
+        if (still.length) this.surfacePrompt = still.at(-1)!.s.input.text;
         const before = this.steering;
         // joined and off the stored queue together, as a queued turn's message (addStarted): a restart cannot steer twice
         this.commitTaken(
@@ -1940,7 +1950,7 @@ export class SessionRunner {
    */
   private async systemFor(session: Session, agent: AgentDef, modelRef: string, mode: SessionMode, toolNames: string[]): Promise<SystemBlock[]> {
     const engine = this.engine;
-    const key = JSON.stringify([agent.name, agent.prompt, modelRef, mode, session.cwd, session.device, session.kind ?? '', !!session.ultra, !!session.meta?.workflow, toolNames.includes('Skill'), TOOL_NOTE_TOOLS.filter((t) => toolNames.includes(t))]);
+    const key = JSON.stringify([agent.name, agent.prompt, modelRef, mode, session.cwd, session.device, session.kind ?? '', !!session.ultra, !!session.meta?.workflow, toolNames.includes('Skill'), toolNames.includes('ShowSurface'), TOOL_NOTE_TOOLS.filter((t) => toolNames.includes(t))]);
     const snap = this.prompt;
     let fresh: PromptParts | undefined;
     if (snap && !this.promptStale && snap.key === key && profileHolds(snap.parts.profile, engine.profileFor(session, agent))) {
@@ -2146,7 +2156,7 @@ export class SessionRunner {
     return r;
   }
 
-  async executeTool(use: ToolUseBlock, toolMap: Map<string, Tool>, messageId: string, signal: AbortSignal): Promise<ToolResultBlock> {
+  async executeTool(use: ToolUseBlock, toolMap: Map<string, Tool>, messageId: string, signal: AbortSignal, surface?: { surfaceId: string; current(): boolean }): Promise<ToolResultBlock> {
     const engine = this.engine;
     const session = this.session;
     const started = Date.now();
@@ -2267,6 +2277,7 @@ export class SessionRunner {
         if (tool.name === 'ExitPlanMode') engine.setPermissionMode(this.id, 'default');
       }
     }
+    if (surface && (signal.aborted || !surface.current() || JSON.stringify(input) !== JSON.stringify(original))) return fail('Surface changed before execution.');
     if (askUser) {
       // an old path from before a move: the card says where the call really lands
       let mappedTo: string | undefined;
@@ -2281,22 +2292,26 @@ export class SessionRunner {
       }
       const base = (tool.summarize?.(input) ?? `${tool.name} ${oneLine(JSON.stringify(input), 100)}`) + (mappedTo ? ` (now ${mappedTo})` : '');
       // an extension that asked (the folder check after a move) says why on the card
-      const summary = extVerdict?.decision === 'ask' ? `${base}. ${extVerdict.reason}` : base;
+      const detail = surface ? `Surface ${surface.surfaceId}: ${input.command ?? JSON.stringify(input)}${mappedTo ? ` (now ${mappedTo})` : ''}` : base;
+      const summary = extVerdict?.decision === 'ask' ? `${detail}. ${extVerdict.reason}` : detail;
       const response: ApprovalResponse = await engine.requestApproval(this.id, {
         toolUseId: use.id,
         tool: tool.name,
         input,
         summary,
+        ...(surface ? { noAlways: true } : {}),
         suggestedRule: tool.suggestRule?.(input) ?? (tool.name === 'ExitPlanMode' ? undefined : tool.name),
       }, signal);
       if (response.decision === 'deny') {
         // a rejected plan is feedback for the next draft, so the loop guard does not count it as a refused action
         return fail(`The user denied this action.${response.message ? ` Their note: ${response.message}` : ''} Do not retry the same thing; adjust your approach or ask.`, tool.name === 'ExitPlanMode' ? { planRejected: true } : { denied: 'user' });
       }
+      if (surface && (signal.aborted || !surface.current())) return fail('Surface changed before approval.');
       if (response.scope === 'session') this.sessionAllow.push(response.rule ?? tool.suggestRule?.(input) ?? tool.name);
       if (tool.name === 'ExitPlanMode') engine.setPermissionMode(this.id, 'default');
     }
 
+    if (surface && (signal.aborted || !surface.current())) return fail('Surface changed before execution.');
     // run
     // parsed transfer progress is the owner's Next look only (adaptive UI, #571): Bash parses nothing elsewhere
     const transfers = tool.name === 'Bash' && accountNextOn(session.accountId, engine.config);
@@ -2316,6 +2331,7 @@ export class SessionRunner {
         checkPermission({ tool: ReadTool as unknown as Tool, input: { file_path: p }, content: p, mode: session.permissionMode, rules, sessionAllow: this.sessionAllow, cwd: session.cwd, home, workspaceRoots: [session.cwd, ...cfg.permissions.additionalDirectories] }).decision === 'allow',
       toolUseId: use.id,
       toolNames: [...toolMap.keys()],
+      ...(tool.name === 'ShowSurface' && !this.depth ? { showSurface: (value: unknown) => engine.surfaces.show(this.id,value,String(this.turnStartedAt),this.surfacePrompt) } : {}),
       transfers,
       progress: (text, transfer) => {
         const shown = transfer && transfers ? { transfer } : undefined;
