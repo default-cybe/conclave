@@ -159,6 +159,8 @@ export interface ToolContext {
   readAllowed?(absPath: string): boolean;
   /** Live progress lines (bash output) for the UI; transfer: a download, copy or install's parsed state (tools/transfer.ts). */
   progress(text: string, transfer?: TransferSnapshot): void;
+  /** Parse transfer progress for this call: only where it is shown (the owner's Next look), so Classic and members pay nothing. */
+  transfers?: boolean;
   toolUseId: string;
   /** Names of the tools in the session's tool list this step (the runner sets it; ToolSearch lists them on a miss). */
   toolNames?: string[];

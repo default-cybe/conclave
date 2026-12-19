@@ -47,7 +47,7 @@ import type { MediaItem } from '@/components/ui/ImageViewer';
 import { isMapsTool, mapsCardOf, mapsDoneWords, mapsRowTarget } from '../maps/words';
 import { WatchCard } from '../watches/WatchCards';
 import { WATCH_TOOLS, watchCardOf, watchDoneWords } from '../watches/words';
-import { groupState, pinned, segment, troubleWords, workName, type CallStatus, type WorkEntry } from './toolGroups';
+import { groupState, heldCalls, segment, troubleWords, workName, type CallStatus, type WorkEntry } from './toolGroups';
 import { Chevron, GROUP_BODY, RESULT, ROW, ROW_BTN, RunningTime, verbClass } from './rowParts';
 import { subagentOf, type Subagent } from './liveTasks';
 import { FanOutCard } from './FanOutCard';
@@ -482,7 +482,9 @@ function CallGroup({ entries, sessionId, depth, live, thought, pictures }: { ent
   else result = total ? took(total) : calls.length ? 'done' : '';
 
   const row = (e: WorkItem) => (e.type === 'call' ? <ToolRow key={e.item.tool.id} item={e.item} sessionId={sessionId} depth={depth} /> : <ThoughtRow key={e.item.key} item={e.item} thought={thought} />);
-  const held = open ? [] : calls.filter((_, i) => pinned(statuses[i]));
+  const next = useNext();
+  // closed, a waiting call and (Next) up to three running transfers stay in view (#571)
+  const { held, more } = open ? { held: [], more: 0 } : heldCalls(calls, statuses, (c) => next && !!c.run?.transfer);
 
   return (
     <div ref={root} data-tool-group="">
@@ -509,7 +511,16 @@ function CallGroup({ entries, sessionId, depth, live, thought, pictures }: { ent
           {entries.map(row)}
         </div>
       ) : (
-        held.length > 0 && <div className={GROUP_BODY}>{held.map((c) => row({ type: 'call', name: c.tool.name, item: c }))}</div>
+        (held.length > 0 || more > 0) && (
+          <div className={GROUP_BODY}>
+            {held.map((c) => row({ type: 'call', name: c.tool.name, item: c }))}
+            {more > 0 && (
+              <button type="button" onClick={() => setChosen(true)} className="nx-prog-more">
+                +{more} more
+              </button>
+            )}
+          </div>
+        )
       )}
       {/* the group's pictures and shared pictures, once, open or closed (Appearance > Show pictures from tools) */}
       <ToolImages items={pictures} className="mb-2.5 ml-[76px] phone:ml-0" />

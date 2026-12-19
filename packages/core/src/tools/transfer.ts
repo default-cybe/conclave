@@ -21,10 +21,18 @@ export interface TransferCommand {
 const PREFIX = new Set(['sudo', 'env', 'time', 'nohup', 'nice', 'command', 'exec', 'doas']);
 const base = (p: string) => p.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || undefined;
 const flags = (w: string[]) => w.filter((x) => !x.startsWith('-'));
-/** A name fit to show: no user, host, query or control characters. */
+/** A name fit to show: no user, password, host, query or control characters. A URL gives only its path's last part, or nothing. */
 const safe = (s: string | undefined) => {
   if (!s) return undefined;
-  const v = base(s.replace(/^[^@/\s]+@/, '').replace(/^[\w.-]+:(?!\/\/)/, ''))?.replace(/[\x00-\x1f\x7f]/g, '');
+  let path: string;
+  if (/^[a-z][\w+.-]*:\/\//i.test(s)) {
+    try {
+      path = new URL(s).pathname;
+    } catch {
+      return undefined;
+    }
+  } else path = s.replace(/^[^@/\s]+@/, '').replace(/^[\w.-]+:(?!\/\/)/, '');
+  const v = base(path)?.replace(/[\x00-\x1f\x7f]/g, '');
   return v && v !== '-' ? v.slice(0, 120) : undefined;
 };
 /** The value after a flag: `-o x`, `--output x`, `--output=x`, or a short cluster ending in the flag (`-sLo x`). */
@@ -41,7 +49,11 @@ const urlName = (w: string[]) => {
   const n = u ? safe(u) : undefined;
   return n && /\.\w{1,8}$/.test(n) ? n : undefined;
 };
-const many = (names: string[]) => (names.length > 1 ? `${safe(names[0]) ?? names[0]} +${names.length - 1}` : safe(names[0]));
+// a rejected first name is never put back from the raw words
+const many = (names: string[]) => {
+  const first = safe(names[0]);
+  return first && names.length > 1 ? `${first} +${names.length - 1}` : first;
+};
 
 /** One simple command's words (after env assignments, sudo, env...) as a transfer, or undefined. */
 function classify(words: string[]): TransferCommand | undefined {
@@ -146,10 +158,19 @@ const WGET_BAR = /^(.*?)\s+(\d{1,3})%\[[^\]]*\]\s+([\d.,]+)([KMGT]?)\s+([\d.,]+)
 const GIT = /^(?:remote:\s*)?(Counting objects|Compressing objects|Receiving objects|Resolving deltas|Updating files|Checking out files):\s+(\d{1,3})% \((\d+)\/(\d+)\)(?:,\s*([\d.]+) (KiB|MiB|GiB|bytes)(?:\s*\|\s*([\d.]+) (KiB|MiB|GiB|bytes)\/s)?)?/;
 const RSYNC = /^\s*([\d,]+)\s+(\d{1,3})%\s+([\d.]+)([kMG]?B)\/s\s+(\d+:\d{2}(?::\d{2})?)(\s+\(xfr#.*)?\s*$/;
 const SCP = /^(\S.*?)\s+(\d{1,3})%\s+([\d.]+)([KMGT]?B)\s+([\d.]+)([KMGT]?B)\/s\s+(\S+)(\s+ETA)?\s*$/;
-const PIP_BAR = /^\s*\S*\s*([\d.]+)\/([\d.]+)\s+(kB|MB|GB)\s+([\d.]+)\s+(kB|MB|GB)\/s\s+eta\s+([\d:]+)/;
+// the prefix is bar glyphs only, so it never eats the amount's own digits
+const PIP_BAR = /^[\s━╸╺╾╼─|#=>-]*([\d.]+)\/([\d.]+)\s+(kB|MB|GB)\s+([\d.]+)\s+(kB|MB|GB)\/s\s+eta\s+([\d:]+)/;
 const PAIR = /(?:^|\s)([\d.]+)\s*(KiB|MiB|GiB|kB|MB|GB|B)?\s*\/\s*([\d.]+)\s*(KiB|MiB|GiB|kB|MB|GB|B)\b/;
 
 const MAX_LINE = 4096;
+/** Items a snapshot keeps: the newest, so a large recursive wget stays a fixed cost per line and per flush. */
+export const MAX_ITEMS = 20;
+
+const sameItem = (a: TransferItem | undefined, b: TransferItem) => {
+  if (!a) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => (a as unknown as Record<string, unknown>)[k] === (b as unknown as Record<string, unknown>)[k]);
+};
 /** CSI, OSC and other escape sequences, then the remaining control characters (tabs stay). */
 const strip = (s: string) =>
   s
@@ -170,7 +191,10 @@ export class TransferParser {
   /** wget's Length before its Saving to; pip's and rsync's current file; apt's package count. */
   private pending: { total?: number; name?: string; aptTotal?: number; aptDone: number } = { aptDone: 0 };
   private revision = 0;
-  private last = '[]';
+  private dirty = false;
+  /** wget: the file being saved now, and how many it saved so far. */
+  private wgetId?: string;
+  private files = 0;
 
   constructor(
     readonly cmd: TransferCommand,
@@ -206,9 +230,8 @@ export class TransferParser {
   }
 
   private changed(): boolean {
-    const now = JSON.stringify([...this.items.values()]);
-    if (now === this.last) return false;
-    this.last = now;
+    if (!this.dirty) return false;
+    this.dirty = false;
     this.revision++;
     return true;
   }
@@ -220,7 +243,11 @@ export class TransferParser {
     if (clean.done !== undefined && clean.total !== undefined && !(clean.total > 0 && clean.done <= clean.total)) {
       delete clean.total;
     }
+    if (sameItem(this.items.get(id), clean)) return;
+    this.dirty = true;
     this.items.set(id, clean);
+    // shortcut: finished files past MAX_ITEMS are forgotten, oldest first; a total count would need its own field
+    if (this.items.size > MAX_ITEMS) this.items.delete(this.items.keys().next().value as string);
   }
 
   private line(l: string): void {
@@ -252,11 +279,11 @@ export class TransferParser {
     const save = /^Saving to:\s*['"‘“]?(.+?)['"’”]?\s*$/.exec(l);
     if (save) {
       this.pending.name = safe(save[1]);
-      const id = `wget:${this.items.size}`;
-      this.set(id, { name: this.pending.name, unit: 'bytes', done: 0, total: this.pending.total });
+      this.wgetId = `wget:${this.files++}`;
+      this.set(this.wgetId, { name: this.pending.name, unit: 'bytes', done: 0, total: this.pending.total });
       return;
     }
-    const id = [...this.items.keys()].pop() ?? 'wget:0';
+    const id = this.wgetId ?? 'wget:0';
     const prev = this.items.get(id);
     const d = WGET_DOTS.exec(l);
     if (d) {
@@ -356,8 +383,15 @@ export class TransferParser {
     if (m) this.set('bun', { name: this.cmd.label, phase: m[1], ...(m[2] ? { unit: 'packages' as const, done: +m[2], total: +m[3] } : {}) });
   }
 
-  private npm(_l: string): void {
-    /* npm without a terminal prints only its summary ("added 2 packages"), not a live total: indeterminate */
+  private npm(l: string): void {
+    // without a terminal npm prints only what --loglevel http (or verbose) asks for: each fetch, then its summary; never a live total
+    const fetch = /^npm (?:http|verb) (?:fetch GET \d+|cache \S*?@)\s*(https?:\/\/\S+)/.exec(l);
+    if (fetch) {
+      this.set('npm', { name: safe(fetch[1]) ?? this.cmd.label, phase: 'Fetching' });
+      return;
+    }
+    const sum = /^(added|changed|removed) (\d+) packages?\b/.exec(l);
+    if (sum) this.set('npm', { name: this.cmd.label, phase: sum[1].replace(/^./, (c) => c.toUpperCase()), unit: 'packages', done: +sum[2] });
   }
 
   private pip(l: string): void {

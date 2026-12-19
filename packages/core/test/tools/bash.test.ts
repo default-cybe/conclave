@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { BashTool, isBlockingWait, wrapCmdCommand, wrapCommand } from '../../src/tools/bash';
 import type { Machine } from '../../src/machine/types';
@@ -51,16 +51,41 @@ describe('Bash', () => {
 
   test('a transfer sends its parsed state with the output: at start (a silent copy too), then as it moves', async () => {
     const seen: unknown[] = [];
-    const ctx = { ...makeCtx({ cwd: dir }), progress: (_t: string, transfer?: unknown) => void (transfer && seen.push(transfer)) };
-    await BashTool.run({ command: `printf 'x' > a.bin && cp a.bin b.bin` }, ctx);
+    const ctx = { ...makeCtx({ cwd: dir }), transfers: true, progress: (_t: string, transfer?: unknown) => void (transfer && seen.push(transfer)) };
+    const cp = await BashTool.run({ command: `printf 'x' > a.bin && cp a.bin b.bin` }, ctx);
+    expect(cp.isError).toBeFalsy();
     expect(seen).toEqual([expect.objectContaining({ verb: 'Copying', label: 'a.bin', items: [], revision: 0 })]);
     seen.length = 0;
-    // curl's own meter, as a file:// read prints it without a terminal
-    await BashTool.run({ command: `head -c 300000 /dev/zero > src.bin && curl -o dst.bin file://${dir}/src.bin` }, ctx);
-    const last = seen[seen.length - 1] as { items: { done?: number; total?: number }[] };
-    expect(last.items[0]).toMatchObject({ done: expect.any(Number), total: expect.any(Number) });
+    // silent curl prints no meter: recognized, nothing measured
+    const silent = await BashTool.run({ command: `head -c 3000 /dev/zero > src.bin && curl -s -o dst.bin file://${dir}/src.bin` }, ctx);
+    expect(silent.isError).toBeFalsy();
+    expect(seen).toEqual([expect.objectContaining({ verb: 'Downloading', label: 'dst.bin', items: [] })]);
     seen.length = 0;
     await BashTool.run({ command: 'echo 12/40 done' }, ctx);
+    expect(seen).toEqual([]);
+  });
+
+  test("curl's captured meter replayed through the Bash stream in split chunks gives a measured row", async () => {
+    const meter = readFileSync(join(import.meta.dir, 'fixtures/transfer/curl.txt'), 'utf8');
+    const machine = {
+      id: 'mac',
+      lastInfo: { shell: '/bin/bash' },
+      exec: async (_c: string, o: { onOutput?: (chunk: string, stream: string) => void }) => {
+        for (let i = 0; i < meter.length; i += 37) o.onOutput?.(meter.slice(i, i + 37), 'stdout');
+        return { exitCode: 0, stdout: meter, stderr: '', timedOut: false, aborted: false, durationMs: 1 };
+      },
+    } as unknown as Machine;
+    const seen: { items: { done?: number; total?: number }[] }[] = [];
+    const ctx = { ...makeCtx({ cwd: '/w', machine }), transfers: true, progress: (_t: string, transfer?: unknown) => void (transfer && seen.push(transfer as never)) };
+    const out = await BashTool.run({ command: 'curl -L -o big2.bin https://h/x' }, ctx);
+    expect(out.isError).toBeFalsy();
+    expect(seen[seen.length - 1]!.items[0]).toMatchObject({ done: 7287 * 1024, total: expect.any(Number) });
+  });
+
+  test('no transfer parsing where nobody sees it (Classic, members): the gate is off', async () => {
+    const seen: unknown[] = [];
+    const ctx = { ...makeCtx({ cwd: dir }), progress: (_t: string, transfer?: unknown) => void (transfer && seen.push(transfer)) };
+    await BashTool.run({ command: `printf 'x' > c.bin && cp c.bin d.bin` }, ctx);
     expect(seen).toEqual([]);
   });
 

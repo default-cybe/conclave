@@ -153,8 +153,8 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
       script = `${dir.replace(/[\\/]$/, '')}\\${marker}.cmd`;
       await ctx.machine.writeFile(script, wrapCmdCommand(input.command));
     }
-    // armed when it runs (after any approval), so a silent copy still gets its row
-    meter = TransferParser.for(input.command);
+    // armed when it runs (after any approval), so a silent copy still gets its row; only where it is shown (the owner's Next look)
+    meter = ctx.transfers ? TransferParser.for(input.command) : undefined;
     moved = !!meter;
     if (meter) flush();
     res = await ctx.machine.exec(

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TransferParser, transferCommand } from '../../src/tools/transfer';
+import { MAX_ITEMS, TransferParser, transferCommand } from '../../src/tools/transfer';
 
 // Real output, captured on the hub without a terminal (as Bash runs commands): curl, wget (dots and bar:force),
 // git clone --progress, apt-get download, bun add, npm install. gh release download printed nothing at all.
@@ -25,6 +25,15 @@ describe('transferCommand', () => {
     expect(transferCommand('cp a.txt b.txt dir/')?.label).toBe('2 files');
     expect(transferCommand('python3 -m pip install torch')?.kinds).toEqual(['pip']);
     expect(transferCommand('gh release download v1 --pattern "*.tar.gz"')?.label).toBe('release v1');
+  });
+
+  test('a URL never gives its user, password or host as the label: only a nonempty path basename', () => {
+    expect(transferCommand('curl https://user:example@host.example/')?.label).toBeUndefined();
+    expect(transferCommand('curl -O https://user:example@host.example/a/b.tar.gz')?.label).toBe('b.tar.gz');
+    expect(transferCommand('git clone https://user:tok@host.example')?.label).toBeUndefined();
+    expect(transferCommand('git clone https://user:tok@host.example/team/repo.git')?.label).toBe('repo');
+    expect(transferCommand('pip install git+https://u:p@host.example/ six')?.label).toBeUndefined();
+    expect(transferCommand('wget https://h.example/%0aevil.bin')?.label).toBe('%0aevil.bin');
   });
 
   test('quoted commands, headers only and look-alike scripts are no transfer', () => {
@@ -104,9 +113,23 @@ describe('TransferParser on real output', () => {
     expect(it.total).toBeUndefined();
   });
 
-  test('npm install and gh release download print no meter: recognized, nothing measured', () => {
+  test('npm --loglevel http: each fetch names its package, the summary counts what was added', () => {
+    const p = TransferParser.for('npm install is-number --loglevel=http', 0)!;
+    const out = fixture('npm-http.txt');
+    p.feed(out.split('\n')[0] + '\n');
+    expect(p.snapshot().items[0]).toMatchObject({ id: 'npm', phase: 'Fetching', name: 'is-number' });
+    p.feed(out.split('\n')[1] + '\n');
+    expect(p.snapshot().items[0]).toMatchObject({ phase: 'Fetching', name: 'is-number-7.0.0.tgz' });
+    p.feed(out);
+    p.end();
+    expect(p.snapshot().items[0]).toMatchObject({ phase: 'Added', unit: 'packages', done: 1, name: 'is-number' });
+    expect(p.snapshot().items[0].total).toBeUndefined();
+  });
+
+  test('npm install and gh release download print no meter: recognized, nothing measured (npm only its summary)', () => {
     const npm = run('npm install left-pad is-number', fixture('npm-install.txt'));
-    expect(npm).toMatchObject({ verb: 'Installing', label: 'left-pad +1', items: [] });
+    expect(npm).toMatchObject({ verb: 'Installing', label: 'left-pad +1', items: [{ phase: 'Added', unit: 'packages', done: 2 }] });
+    expect(npm.items[0].total).toBeUndefined();
     expect(run('gh release download v10.2.0 --repo sharkdp/fd --pattern fd-v10.2.0-x86_64-unknown-linux-gnu.tar.gz', '')).toMatchObject({ verb: 'Downloading', label: 'fd-v10.2.0-x86_64-unknown-linux-gnu.tar.gz', items: [] });
     expect(run('cp big.iso /mnt/usb/', '')).toMatchObject({ verb: 'Copying', label: 'big.iso', items: [] });
   });
@@ -139,6 +162,14 @@ describe('TransferParser on documented meter lines', () => {
     expect(p.snapshot().items[0]).toMatchObject({ phase: 'Installing', name: 'six +1' });
   });
 
+  test('pip: an amount with decimals is read whole, not eaten by the bar prefix', () => {
+    const p = TransferParser.for('pip install torch', 0)!;
+    p.feed('12.3/45.6 MB 2.1 MB/s eta 0:00:05\n');
+    expect(p.snapshot().items[0]).toMatchObject({ done: 12.3e6, total: 45.6e6, ratePerSec: 2.1e6, etaSec: 5 });
+    p.feed('   ━━━━━━╸━━━━━━━━ 20.5/45.6 MB 2.1 MB/s eta 0:00:04\n');
+    expect(p.snapshot().items[0]).toMatchObject({ done: 20.5e6, total: 45.6e6 });
+  });
+
   test('cargo: build units only while building, never crates over units', () => {
     const p = TransferParser.for('cargo install ripgrep', 0)!;
     p.feed('    Updating crates.io index\n  Downloaded memchr v2.7.1\n');
@@ -160,6 +191,14 @@ describe('TransferParser on documented meter lines', () => {
   test('a test fixture 12/40 in other output makes no item; an oversized line is dropped', () => {
     expect(run('curl -o x https://h/x', 'expect 12/40 to equal\n').items).toEqual([]);
     expect(run('curl -o x https://h/x', 'x'.repeat(10_000)).items).toEqual([]);
+  });
+
+  test('a large recursive wget keeps only the newest MAX_ITEMS files and still tracks the current one', () => {
+    const p = TransferParser.for('wget -r https://h.example/dir/', 0)!;
+    for (let i = 0; i < 500; i++) p.feed(`Length: 2048 (2.0K)\nSaving to: 'f${i}.bin'\n\n     0K ..      100% 1.00M 0s\n\n2026-12-19 00:17:01 (90.9 MB/s) - 'f${i}.bin' saved [2048/2048]\n\n`);
+    const items = p.snapshot().items;
+    expect(items).toHaveLength(MAX_ITEMS);
+    expect(items[items.length - 1]).toMatchObject({ id: 'wget:499', name: 'f499.bin', done: 2048, total: 2048 });
   });
 
   test('revision moves only when the state changes', () => {
