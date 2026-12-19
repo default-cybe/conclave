@@ -1,0 +1,8 @@
+--------- beginning of main
+12-19 09:57:57.934 17449 17449 I Diagram : page loaded in 198 ms
+12-19 09:57:57.976 17449 17449 I Diagram : page ready in 240 ms
+12-19 09:57:58.521 17449 17449 I Diagram : mermaid ran in 785 ms: "object"
+12-19 09:58:03.151 17449 17449 I Diagram : drawn: 23409 bytes
+12-19 09:58:05.565 17449 17449 I Diagram : drawn: 15354 bytes
+12-19 09:58:05.646 17449 17449 W Diagram : page ERROR: mermaid: Error (4338)
+12-19 09:58:05.718 17449 17449 I Diagram : could not draw it
