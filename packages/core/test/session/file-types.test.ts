@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fileType, fileTypeCounts } from '../../src/session/files';
+import { fileType, fileTypeCounts, filesView } from '../../src/session/files';
 
 describe('fileType', () => {
   test('by extension', () => {
@@ -62,5 +62,33 @@ describe('fileTypeCounts', () => {
       { id: 'archive', label: 'Archives', count: 1 },
     ]);
     expect(fileTypeCounts([])).toEqual([]);
+  });
+});
+
+describe('filesView', () => {
+  const shot = { name: 'shot.png', mediaType: 'image/png', group: 'screenshot' as const };
+  const csv = { name: 'rows.csv', mediaType: 'text/csv', group: 'generated' as const };
+
+  test('types count the selected group only', () => {
+    const v = filesView([shot, csv], 'screenshot', 'all');
+    expect(v.types).toEqual([{ id: 'image', label: 'Images', count: 1 }]);
+    expect(v.files).toEqual([shot]);
+  });
+
+  test('a type the group lacks falls back to All, never a blank list', () => {
+    const v = filesView([shot, csv], 'screenshot', 'data');
+    expect(v.group).toBe('screenshot');
+    expect(v.type).toBe('all');
+    expect(v.files).toEqual([shot]);
+  });
+
+  test('groups are on only with files of the type; a group the list lacks falls back to All', () => {
+    const v = filesView([shot, csv], 'all', 'data');
+    expect(v.files).toEqual([csv]);
+    expect([...v.groups]).toEqual(['generated']);
+    const gone = filesView([csv], 'screenshot', 'data');
+    expect(gone.group).toBe('all');
+    expect(gone.type).toBe('data');
+    expect(gone.files).toEqual([csv]);
   });
 });

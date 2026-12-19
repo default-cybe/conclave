@@ -39,4 +39,19 @@ struct FileTypesTests {
         #expect(FileTypes.next("all", "image") == "image")
         #expect(FileTypes.next("image", "image") == "all")
     }
+
+    @Test func viewCountsTheGroupAndNeverOpensBlank() {
+        let shot = SessionFile(key: "s", group: .screenshot, name: "shot.png", mediaType: "image/png")
+        let csv = SessionFile(key: "c", group: .generated, name: "rows.csv", mediaType: "text/csv")
+        let inShots = FileTypes.view([shot, csv], group: "screenshot", type: "data")
+        #expect(inShots.types.map { "\($0.label) \($0.count)" } == ["Images 1"])
+        #expect(inShots.type == "all")
+        #expect(inShots.files.map(\.key) == ["s"])
+        let data = FileTypes.view([shot, csv], group: "all", type: "data")
+        #expect(data.files.map(\.key) == ["c"])
+        #expect(data.groups == ["generated"])
+        let gone = FileTypes.view([csv], group: "screenshot", type: "data")
+        #expect(gone.group == "all")
+        #expect(gone.files.map(\.key) == ["c"])
+    }
 }

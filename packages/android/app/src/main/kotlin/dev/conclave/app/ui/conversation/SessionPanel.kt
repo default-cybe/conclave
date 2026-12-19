@@ -560,33 +560,33 @@ private fun FilesTab(vm: SessionPanelViewModel) {
     val all = files.orEmpty()
     var group by rememberSaveable { mutableStateOf("all") }
     var type by rememberSaveable { mutableStateOf("all") }
-    val types = remember(all) { FileTypes.counts(all, { it.name }, { it.mediaType }) }
-    // a type the list no longer has shows All, not an empty tab
-    val typed = if (types.any { it.first == type }) type else "all"
-    val list = if (typed == "all") all else all.filter { FileTypes.of(it.name, it.mediaType) == typed }
+    // types count the group's files; a group or type the list lacks shows All, not an empty tab
+    val v = remember(all, group, type) { FileTypes.view(all, group, type, { it.group }, { it.name }, { it.mediaType }) }
+    val typed = v.type
+    val list = v.files
     var viewing by remember { mutableStateOf<Pair<List<SessionFile>, Int>?>(null) }
     val options = listOf("all" to "All") + SessionDetails.GROUPS
     val open: (List<SessionFile>, SessionFile) -> Unit = { shown, f -> viewing = shown to shown.indexOf(f) }
-    val sections = if (group == "all") SessionDetails.GROUPS.map { (id, label) -> label to list.filter { it.group == id } }.filter { it.second.isNotEmpty() }
-    else listOf(null to list.filter { it.group == group })
+    val sections = if (v.group == "all") SessionDetails.GROUPS.map { (id, label) -> label to list.filter { it.group == id } }.filter { it.second.isNotEmpty() }
+    else listOf(null to list)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp)) {
         item(key = "groups") {
             // chips size to their words, so "Screenshots" is never cut on a narrow phone
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 options.forEach { (id, label) ->
                     FilterChip(
-                        selected = group == id,
+                        selected = v.group == id,
                         onClick = { group = id },
-                        enabled = id == "all" || list.any { it.group == id },
+                        enabled = id == "all" || id in v.groups,
                         label = { Text(label, maxLines = 1) },
                     )
                 }
             }
         }
         // the type filter (web FilesTab TypeChips): only the types the list has, with counts; a tap again is All
-        if (types.size > 1) item(key = "types") {
+        if (v.types.isNotEmpty()) item(key = "types") {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (listOf(Triple("all", "All", all.size)) + types).forEach { (id, label, n) ->
+                (listOf(Triple("all", "All", v.inGroup.size)) + v.types).forEach { (id, label, n) ->
                     FilterChip(
                         selected = typed == id,
                         onClick = { type = FileTypes.next(typed, id) },
@@ -613,7 +613,7 @@ private fun FilesTab(vm: SessionPanelViewModel) {
                     Text(listOfNotNull(f.size?.let { FileCards.sizeWords(it) }, clockTime(f.at)).joinToString(", "), style = ConclaveType.meta, color = c.fg3, maxLines = 1)
                 }
             }
-            item(key = "s:${title ?: group}") { Spacer(Modifier.height(10.dp)) }
+            item(key = "s:${title ?: v.group}") { Spacer(Modifier.height(10.dp)) }
         }
     }
     viewing?.let { (shown, i) -> MediaViewer(shown.map { it.item(vm) }, i, onDismiss = { viewing = null }) }

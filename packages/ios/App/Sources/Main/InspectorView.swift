@@ -50,14 +50,14 @@ struct FilesPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let all = files {
-                    let files = shown(all)
-                    FilterBar(files: files, group: $group)
-                    TypeBar(files: all, type: typed(all), pick: { type = FileTypes.next(typed(all), $0) })
+                    let v = FileTypes.view(all, group: group, type: type)
+                    FilterBar(enabled: v.groups, on: v.group, group: $group)
+                    TypeBar(files: v.inGroup, type: v.type, pick: { type = FileTypes.next(v.type, $0) })
                     if all.isEmpty {
                         Text("Files shared in this chat, pictures from tools and what you attach show up here.")
                             .font(.sans(12.5)).foregroundStyle(Tone.fg3).padding(.top, 8)
                     }
-                    ForEach(FileWords.filtered(files, group), id: \.title) { g in
+                    ForEach(FileWords.filtered(v.files, v.group), id: \.title) { g in
                         VStack(alignment: .leading, spacing: 8) {
                             if !g.title.isEmpty { Text(g.title).font(.sans(12, .medium)).foregroundStyle(Tone.fg3) }
                             let tiles = g.files.filter { FileWords.isGridMedia($0.mediaType) }
@@ -115,7 +115,8 @@ struct FilesPane: View {
 
     /// The viewer's swipe: what the pane shows under the current filter, in its order, but files it cannot show.
     private func setGallery(_ list: [SessionFile]) {
-        let shown = FileWords.viewerOrder(self.shown(list), group)
+        let v = FileTypes.view(list, group: group, type: type)
+        let shown = FileWords.viewerOrder(v.files, v.group)
         let items = shown.map { Self.media($0, sessionId) }
         viewer.gallery = { items }
         let byMedia = Dictionary(zip(items, shown), uniquingKeysWith: { a, _ in a })
@@ -126,10 +127,6 @@ struct FilesPane: View {
             return MediaInfo(size: f.size, jump: f.messageId.isEmpty ? nil : { chat.focus = f.messageId })
         }
     }
-
-    /// The type on: one the list no longer has shows All, not an empty tab.
-    private func typed(_ all: [SessionFile]) -> String { FileTypes.counts(all).contains { $0.id == type } ? type : "all" }
-    private func shown(_ all: [SessionFile]) -> [SessionFile] { FileTypes.filter(all, typed(all)) }
 
     /// Where a file's bytes are: a tool's file route, else its block (and part) of the transcript.
     private func media(_ f: SessionFile) -> MediaBlock { Self.media(f, sessionId) }
@@ -143,23 +140,25 @@ struct FilesPane: View {
 
 /// The Files tab's switch: All, then each group, one with no files greyed out (web FilesTab Segmented).
 private struct FilterBar: View {
-    let files: [SessionFile]
+    /// The groups with files of the type on; `on` is the group shown (a group the list lacks shows All).
+    let enabled: Set<String>
+    let on: String
     @Binding var group: String
 
     var body: some View {
         let opts: [(String, String)] = [("all", "All"), (FileGroup.generated.rawValue, "Generated"), (FileGroup.screenshot.rawValue, "Screenshots"), (FileGroup.uploaded.rawValue, "Uploaded")]
         HStack(spacing: 2) {
             ForEach(opts, id: \.0) { value, label in
-                let empty = value != "all" && !files.contains { $0.group.rawValue == value }
+                let empty = value != "all" && !enabled.contains(value)
                 Button(label) { group = value }
-                    .font(.sans(12, group == value ? .medium : .regular))
-                    .foregroundStyle(group == value ? Tone.fg : Tone.fg3)
+                    .font(.sans(12, on == value ? .medium : .regular))
+                    .foregroundStyle(on == value ? Tone.fg : Tone.fg3)
                     .frame(maxWidth: .infinity, minHeight: 26)
-                    .background(group == value ? Tone.raise : .clear, in: RoundedRectangle(cornerRadius: Radius.r1, style: .continuous))
+                    .background(on == value ? Tone.raise : .clear, in: RoundedRectangle(cornerRadius: Radius.r1, style: .continuous))
                     .buttonStyle(.plain)
                     .disabled(empty)
                     .opacity(empty ? 0.45 : 1)
-                    .accessibilityAddTraits(group == value ? .isSelected : [])
+                    .accessibilityAddTraits(on == value ? .isSelected : [])
             }
         }
         .padding(2)
@@ -169,7 +168,7 @@ private struct FilterBar: View {
 }
 
 /// The type filter (web FilesTab TypeChips): All, then only the types the list has with their counts,
-/// in one row that scrolls sideways; a tap on the type already on goes back to All. Hidden with one type.
+/// in one row that scrolls sideways; a tap on the type already on goes back to All. Hidden only with no files.
 private struct TypeBar: View {
     let files: [SessionFile]
     let type: String
@@ -177,7 +176,7 @@ private struct TypeBar: View {
 
     var body: some View {
         let types = FileTypes.counts(files)
-        if types.count > 1 {
+        if !types.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach([(id: "all", label: "All", count: files.count)] + types, id: \.id) { t in

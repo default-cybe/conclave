@@ -197,3 +197,17 @@ export function fileTypeCounts(files: ReadonlyArray<{ name: string; mediaType: s
   }
   return FILE_TYPES.filter((t) => n.has(t.id)).map((t) => ({ ...t, count: n.get(t.id)! }));
 }
+
+/**
+ * What the Files tab shows under a group and a type. Types count the group's
+ * files; groups are on when they have files of the type. A group or type the
+ * list does not have falls back to 'all', so a count never opens a blank list.
+ */
+export function filesView<F extends { name: string; mediaType: string; group: FileGroup }>(files: readonly F[], group: FileGroup | 'all', type: FileType | 'all') {
+  const g: FileGroup | 'all' = group !== 'all' && files.some((f) => f.group === group) ? group : 'all';
+  const inGroup = g === 'all' ? [...files] : files.filter((f) => f.group === g);
+  const types = fileTypeCounts(inGroup);
+  const t: FileType | 'all' = type !== 'all' && types.some((x) => x.id === type) ? type : 'all';
+  const is = (f: F) => t === 'all' || fileType(f.name, f.mediaType) === t;
+  return { group: g, type: t, inGroup, types, files: inGroup.filter(is), groups: new Set(files.filter(is).map((f) => f.group)) };
+}

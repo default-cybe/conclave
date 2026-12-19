@@ -54,6 +54,19 @@ object FileTypes {
         return TYPES.mapNotNull { (id, label) -> n[id]?.let { Triple(id, label, it) } }
     }
 
+    /** What the tab shows (web core filesView): the group and type on, the group's files, its type counts, the shown files and the groups with files of the type. */
+    data class View<T>(val group: String, val type: String, val inGroup: List<T>, val types: List<Triple<String, String, Int>>, val files: List<T>, val groups: Set<String>)
+
+    /** Types count the group's files; a group or type the list lacks falls back to "all", so a count never opens a blank list. */
+    fun <T> view(files: List<T>, group: String, type: String, groupOf: (T) -> String, name: (T) -> String, mediaType: (T) -> String): View<T> {
+        val g = if (group != "all" && files.any { groupOf(it) == group }) group else "all"
+        val inGroup = if (g == "all") files else files.filter { groupOf(it) == g }
+        val types = counts(inGroup, name, mediaType)
+        val t = if (type != "all" && types.any { it.first == type }) type else "all"
+        val ofType = if (t == "all") files else files.filter { of(name(it), mediaType(it)) == t }
+        return View(g, t, inGroup, types, inGroup.filter { t == "all" || of(name(it), mediaType(it)) == t }, ofType.map(groupOf).toSet())
+    }
+
     /** A tap on a type filters by it; a tap on the one already on goes back to "all". */
     fun next(on: String, tapped: String): String = if (on == tapped) "all" else tapped
 }

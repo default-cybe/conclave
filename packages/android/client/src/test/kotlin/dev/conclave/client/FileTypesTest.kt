@@ -45,6 +45,24 @@ class FileTypesTest {
     }
 
     @Test
+    fun viewCountsTheGroupAndNeverOpensBlank() {
+        // name, media type, group
+        val shot = Triple("shot.png", "image/png", "screenshot")
+        val csv = Triple("rows.csv", "text/csv", "generated")
+        fun v(files: List<Triple<String, String, String>>, g: String, t: String) = FileTypes.view(files, g, t, { it.third }, { it.first }, { it.second })
+        val inShots = v(listOf(shot, csv), "screenshot", "data")
+        assertEquals(listOf(Triple("image", "Images", 1)), inShots.types)
+        assertEquals("all", inShots.type)
+        assertEquals(listOf(shot), inShots.files)
+        val data = v(listOf(shot, csv), "all", "data")
+        assertEquals(listOf(csv), data.files)
+        assertEquals(setOf("generated"), data.groups)
+        val gone = v(listOf(csv), "screenshot", "data")
+        assertEquals("all", gone.group)
+        assertEquals(listOf(csv), gone.files)
+    }
+
+    @Test
     fun tapAgainIsAll() {
         assertEquals("image", FileTypes.next("all", "image"))
         assertEquals("all", FileTypes.next("image", "image"))

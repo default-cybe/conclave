@@ -22,8 +22,10 @@ describe('Files type filter', () => {
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
   });
 
-  test('no row when every file is one type', () => {
-    expect(renderToStaticMarkup(<TypeChips files={[f('a.png', 'image/png')]} value="all" onChange={() => {}} />)).toBe('');
+  test('one type still shows its count; no row only for an empty list', () => {
+    const pdfs = [f('a.pdf', 'application/pdf'), f('b.pdf', 'application/pdf')];
+    expect(text(renderToStaticMarkup(<TypeChips files={pdfs} value="all" onChange={() => {}} />))).toEqual(['All', '2', 'Documents', '2']);
+    expect(renderToStaticMarkup(<TypeChips files={[]} value="all" onChange={() => {}} />)).toBe('');
   });
 
   test('one tap filters, a tap again shows All', () => {

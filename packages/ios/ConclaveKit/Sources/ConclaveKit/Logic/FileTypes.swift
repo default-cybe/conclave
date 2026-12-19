@@ -48,6 +48,26 @@ public enum FileTypes {
         type == "all" ? files : files.filter { of($0.name, mediaType: $0.mediaType) == type }
     }
 
+    /// What the tab shows (web core filesView): the group and type on, the group's files, its type counts,
+    /// the shown files and the groups with files of the type.
+    public struct Shown {
+        public let group: String
+        public let type: String
+        public let inGroup: [SessionFile]
+        public let types: [(id: String, label: String, count: Int)]
+        public let files: [SessionFile]
+        public let groups: Set<String>
+    }
+
+    /// Types count the group's files; a group or type the list lacks falls back to "all", so a count never opens a blank list.
+    public static func view(_ files: [SessionFile], group: String, type: String) -> Shown {
+        let g = group != "all" && files.contains { $0.group.rawValue == group } ? group : "all"
+        let inGroup = g == "all" ? files : files.filter { $0.group.rawValue == g }
+        let types = counts(inGroup)
+        let t = type != "all" && types.contains { $0.id == type } ? type : "all"
+        return Shown(group: g, type: t, inGroup: inGroup, types: types, files: filter(inGroup, t), groups: Set(filter(files, t).map(\.group.rawValue)))
+    }
+
     /// A tap on a type filters by it; a tap on the one already on goes back to "all".
     public static func next(_ on: String, _ tapped: String) -> String { on == tapped ? "all" : tapped }
 }
