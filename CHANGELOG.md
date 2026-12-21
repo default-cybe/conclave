@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.154] - 2026-12-21
 
 ### Changed
 - Coder and other agents now run a command themselves when you tell them to ("you run it", "go ahead", or yes after a preview), instead of handing it back for you to type.
