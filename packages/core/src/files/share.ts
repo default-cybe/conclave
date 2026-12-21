@@ -174,7 +174,8 @@ export async function checkShareable(path: string, roots: ShareRoot[], hubHome: 
       return !within(p, h) || r.outputs === true;
     });
   const root = allowed(abs, false);
-  if (!root) return refused(OUTSIDE);
+  // name the folders, so the agent copies the file to one instead of guessing paths
+  if (!root) return refused(`${OUTSIDE} Copy the file into one of: ${roots.map((r) => (r.device === 'local' ? r.dir : `${r.dir} on ${r.machine.name}`)).join('; ')}.`);
   let target = abs;
   let ident: { dev: number; ino: number } | undefined;
   if (root.device === 'local') {

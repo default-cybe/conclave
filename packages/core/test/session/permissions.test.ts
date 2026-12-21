@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { bashRuleTargets, callReadOnly, checkPermission, type CheckInput } from '../../src/session/permissions';
+import { bashRuleTargets, callReadOnly, checkPermission, dangerousCommand, type CheckInput } from '../../src/session/permissions';
 import { gatedConstructs, HEREDOC_WORD, maskSafeHeredocs, substitutionBodies, suggestBashRule } from '../../src/tools/bash-rules';
 import { toolByName } from '../../src/tools';
 import type { PermissionMode } from '../../src/types';
@@ -129,6 +129,15 @@ describe('helpers', () => {
   test('substitutionBodies finds nested and quoted bodies', () => {
     expect(substitutionBodies('echo $(a $(b)) `c` "$(d)" \'$(e)\' <(f)')).toEqual(['a $(b)', 'b', 'c', 'd', 'f']);
     expect(substitutionBodies('echo $(unclosed')).toEqual(['unclosed']);
+  });
+
+  test('dangerousCommand asks for a power command, not for the word in a pattern or text', () => {
+    for (const cmd of ['systemctl poweroff', 'sudo reboot', 'shutdown -h now', 'ssh pc "sudo shutdown now"', 'pct exec 131 -- bash -c "sleep 1; reboot"', 'echo $(halt)', 'sudo systemctl --no-block reboot']) {
+      expect(dangerousCommand(cmd)).toBeDefined();
+    }
+    for (const cmd of ['grep -n "Sse\\|shutdown" events.rs', 'journalctl -b -1 | grep -iE "shutdown|reboot"', 'qm snapshot 139 pre --description "before shutdown today"', "cat >> notes.md <<'EOF'\nthen reboot the host\nEOF", 'git grep -n "stop_daemon|reboot"']) {
+      expect(dangerousCommand(cmd)).toBeUndefined();
+    }
   });
 
   test('bashRuleTargets covers parts, groups and substitutions', () => {

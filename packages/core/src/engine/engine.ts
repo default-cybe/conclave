@@ -2030,9 +2030,11 @@ export class Engine implements EngineApi {
         return;
       }
       const device = s.device || 'local';
-      const dir = device === 'local' && s.cwd ? expandHome(s.cwd) : s.cwd;
+      const machine = this.machineFor(s);
+      // a device session in "~" or "~/x" shares from that folder on the device, its home from the daemon hello
+      const dir = !s.cwd ? s.cwd : device === 'local' ? expandHome(s.cwd) : s.cwd.startsWith('~') ? machine.resolve(s.cwd, '') : s.cwd;
       // a job delegated to a Windows device keeps a Windows cwd (C:\Users\x), which POSIX isAbsolute rejects
-      if (dir && (isAbsolute(dir) || (device !== 'local' && isWindowsPath(dir)))) roots.push({ device, dir, machine: this.machineFor(s) });
+      if (dir && (isAbsolute(dir) || (device !== 'local' && isWindowsPath(dir)))) roots.push({ device, dir, machine });
     };
     add(session);
     const walk = (id: string, depth: number) => {

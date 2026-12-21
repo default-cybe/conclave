@@ -7,6 +7,15 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Changed
+- Coder and other agents now run a command themselves when you tell them to ("you run it", "go ahead", or yes after a preview), instead of handing it back for you to type.
+
+### Fixed
+- Bypass mode no longer asks about commands that only mention shutdown, reboot, poweroff or halt, such as `grep shutdown` or `journalctl | grep reboot`. It still asks when one is run, also through sudo, systemctl, `$( )` or `ssh host '...'`.
+- ShareFile works in a device session whose folder is `~`. Its refusal for a file outside the allowed folders now lists those folders.
+
 ## [0.4.153] - 2026-12-19
 
 ### Changed
