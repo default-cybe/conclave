@@ -131,7 +131,8 @@ describe('the platform card in requests', () => {
     // +50 for the Environment's Shell line (the device's OS and shell, so Windows gets Windows commands)
     // +270 for the mermaid line in coder.md (diagrams drawn in chat)
     // +150 for Delegate's device roster, moved here from the tool description so the cached tools hold
-    expect(sys.length).toBeLessThan(14_720);
+    // +230 for "run it yourself when told" in coder.md and BASE.md
+    expect(sys.length).toBeLessThan(14_950);
 
     const assistant = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'assistant' });
     await t.run(assistant.id, 'my day');

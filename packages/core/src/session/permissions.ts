@@ -442,12 +442,28 @@ const DANGEROUS: RegExp[] = [
   /\bdd\s+.*\bof=\/dev\/(sd|nvme|hd|vd)/,
   /:\(\)\s*\{\s*:\|:&\s*\};:/,
   /\bchmod\s+-R\s+0?777\s+\/(\s|$)/,
-  /\b(shutdown|reboot|poweroff|halt)\b/,
   />\s*\/dev\/(sd|nvme|hd|vd)[a-z]/,
   /\bgit\s+push\s+.*--force\b.*\b(main|master)\b/,
 ];
 
+const POWER = /^(shutdown|reboot|poweroff|halt)$/;
+const WRAPPERS = /^(sudo|doas|nohup|exec|command|nice|time|env|-\S*|\w+=\S*)$/;
+
+/** shutdown, reboot, poweroff or halt run as a command, also inside a quoted remote command (ssh host 'sudo reboot'), never as a mere word in a grep pattern or text. */
+function powerCommand(cmd: string, depth = 0): boolean {
+  for (const line of [cmd, ...substitutionBodies(cmd)]) {
+    for (const words of parseCommand(line).segments) {
+      let i = 0;
+      while (i < words.length - 1 && WRAPPERS.test(words[i])) i++;
+      if (POWER.test(words[i] ?? '') || (words[i] === 'systemctl' && words.slice(i + 1).some((w) => POWER.test(w)))) return true;
+      if (depth < 2 && words.some((w, k) => k > i && /\s/.test(w) && powerCommand(w, depth + 1))) return true;
+    }
+  }
+  return false;
+}
+
 export function dangerousCommand(cmd: string): string | undefined {
   for (const re of DANGEROUS) if (re.test(cmd)) return re.source;
+  if (powerCommand(maskSafeHeredocs(cmd))) return 'shutdown|reboot|poweroff|halt';
   return undefined;
 }

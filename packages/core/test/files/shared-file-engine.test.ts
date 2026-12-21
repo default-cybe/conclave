@@ -43,6 +43,24 @@ test('a shared file downloads while another call in its step waits for the owner
   }
 }, 30_000);
 
+test('a session on a device in "~" shares from its home there', async () => {
+  const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+  try {
+    const box = new FakeMachine('dev_box', 'Madx');
+    t.engine.repos.devices.insert({ id: box.id, name: box.name, tokenHash: 'test' });
+    t.engine.devices.attach({ ...t.engine.repos.devices.get(box.id)!, online: true, info: await box.info() } as Device, box);
+    box.files.set('/home/me/site.tar.gz', new TextEncoder().encode('tgz'));
+    const s = await t.engine.createSession({ title: 'Study', device: box.id, cwd: '~' });
+    const roots = t.engine.shareRoots(s);
+    expect(roots.find((r) => r.device === box.id)?.dir).toBe('/home/me');
+    expect(await checkShareable('/home/me/site.tar.gz', roots, t.engine.config.paths.home)).toMatchObject({ ok: true, file: { device: box.id, name: 'site.tar.gz' } });
+    const out = await checkShareable('/srv/x.zip', roots, t.engine.config.paths.home);
+    expect(out.ok ? '' : out.message).toContain('/home/me on Madx');
+  } finally {
+    await t.close();
+  }
+}, 30_000);
+
 test("a chat's job delegated to a Windows device: its Windows folder is a share root, read from that device", async () => {
   const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
   try {
