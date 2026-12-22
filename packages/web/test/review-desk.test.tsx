@@ -6,7 +6,7 @@
  *
  *   bun test packages/web/test/review-desk.test.tsx
  */
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Message, Session } from '@conclave/core/types';
 import { useHub } from '../src/store/store';
@@ -138,6 +138,10 @@ describe('review desk model', () => {
 describe('review desk render', () => {
   const session = { id: 's1', title: 'Hunt acme', agent: 'security', device: 'd1', cwd: '/home/k/hunts/acme', status: 'idle', model: 'm', stats: {} } as unknown as Session;
   const render = () => renderToStaticMarkup(<ReviewDesk session={session} onShowChat={() => {}} />);
+  // renderToStaticMarkup reads the initial state; put it back so later files (store resets) start clean
+  const initial = useHub.getInitialState();
+  const { messages, messagesLoaded } = initial;
+  afterEach(() => Object.assign(initial, { messages, messagesLoaded }));
 
   test('no finding yet: the empty state with import, chat and local tools', () => {
     const s = useHub.getInitialState();
