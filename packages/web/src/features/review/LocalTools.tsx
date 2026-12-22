@@ -11,7 +11,7 @@ import { Wrench } from 'lucide-react';
 import { Button, Dialog, Help, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { useCopy } from '@/lib/hooks';
 import { makeDiff } from '@/lib/text';
-import { CODEC_MAX_CHARS, detect, lookup, OPS, RESOURCES, runOp, type Detection, type Lookup, type Op, type Result } from './codec';
+import { CODEC_MAX_CHARS, detect, indentJson, lookup, OPS, RESOURCES, runOp, type Detection, type Lookup, type Op, type Result } from './codec';
 
 export const JSON_MAX_CHARS = 200_000;
 export const TIME_MAX_CHARS = 64;
@@ -23,7 +23,8 @@ export function formatJson(text: string, indent: 0 | 2 = 2): Result<string> {
   if (!text.trim()) return { ok: false, error: 'Paste some JSON first.' };
   if (text.length > JSON_MAX_CHARS) return { ok: false, error: `Too long: the limit is ${JSON_MAX_CHARS.toLocaleString('en-US')} characters.` };
   try {
-    return { ok: true, value: JSON.stringify(JSON.parse(text), null, indent || undefined) };
+    const value = indent ? indentJson(text) : JSON.stringify(JSON.parse(text));
+    return value === undefined ? { ok: false, error: 'Nested too deep to format.' } : { ok: true, value };
   } catch (e) {
     return { ok: false, error: `Not valid JSON: ${(e as Error).message}` };
   }

@@ -261,10 +261,25 @@ function identify(t: string): string | undefined {
   if (/^[0-9a-f]+$/i.test(t) && HASHES[t.length] && readable(fromHex(t), 1) === null) return `${HASHES[t.length]}, going by its length. A hash cannot be decoded.`;
 }
 
+/** Indented JSON. Undefined when the indent alone would swamp the tab: a short text of deep brackets grows a thousandfold. Throws on bad JSON. */
+export function indentJson(text: string): string | undefined {
+  const value: unknown = JSON.parse(text);
+  let size = text.length;
+  let depth = 0;
+  for (const [m] of text.matchAll(/"(?:[^"\\]|\\.)*"|[[\]{},]/g)) {
+    if (m[0] === '"') continue;
+    if (m === '[' || m === '{') depth++;
+    else if (m !== ',') depth--;
+    size += 2 * depth + 1;
+    if (size > 10 * CODEC_MAX_CHARS) return undefined;
+  }
+  return JSON.stringify(value, null, 2);
+}
+
 function jsonText(t: string): string | null {
   if (t[0] !== '{' && t[0] !== '[') return null;
   try {
-    return JSON.stringify(JSON.parse(t), null, 2);
+    return indentJson(t) ?? t;
   } catch {
     return null;
   }

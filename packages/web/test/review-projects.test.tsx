@@ -438,6 +438,8 @@ describe('the views as used', () => {
     const other = await mount(<ProjectViews view="graph" currentProject={{ device: 'arch', cwd: '/empty' }} onOpen={() => {}} />);
     try {
       expect(other.text()).not.toContain('/receipts');
+      // the mapped project can still be chosen
+      expect(other.text()).toContain('/live/billing on arch-desktop (no findings yet)');
     } finally {
       await other.unmount();
     }

@@ -417,8 +417,10 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
     const t = setTimeout(() => {
       const at = chosen && drawnShape.current === shape ? byId.get(chosen) : undefined;
       drawnShape.current = shape;
-      if (at) void flow.setCenter(at.x + at.w / 2, at.y + at.h / 2, { zoom: flow.getZoom(), duration: 180 });
-      else home();
+      if (at) {
+        const { x, y } = moved[at.id] ?? at;
+        void flow.setCenter(x + at.w / 2, y + at.h / 2, { zoom: flow.getZoom(), duration: 180 });
+      } else home();
     }, 60);
     return () => clearTimeout(t);
   }, [shape, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -450,7 +452,7 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
         nodesConnectable={false}
         elementsSelectable
         onlyRenderVisibleElements={nodes.length > 200}
-        minZoom={Math.min(0.15, Math.max(1, height - 40) / Math.max(1, graph.bounds.h))}
+        minZoom={Math.min(0.15, Math.max(1, width - 40) / Math.max(1, graph.bounds.w), Math.max(1, height - 40) / Math.max(1, graph.bounds.h))}
         maxZoom={1.8}
         defaultViewport={{ x: 20, y: 20, zoom: 0.9 }}
         proOptions={{ hideAttribution: true }}

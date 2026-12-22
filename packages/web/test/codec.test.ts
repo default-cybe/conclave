@@ -191,6 +191,13 @@ describe('detect', () => {
     }
   });
 
+  test('deep brackets are not indented into millions of characters', async () => {
+    const deep = '['.repeat(4000) + ']'.repeat(4000);
+    for (const input of [deep, gzipSync(deep).toString('base64')]) expect((await found(input)).text).toBe(deep);
+    // ordinary nesting still is, and brackets inside a string do not count
+    expect((await found(JSON.stringify({ a: '['.repeat(5000), b: [1] }))).text).toContain('\n  "b": [\n    1\n  ]');
+  });
+
   test('broken and oversized input does not throw', async () => {
     const cut = gzipSync(words).subarray(0, 15).toString('base64');
     expect((await found(cut)).found).toContain('damaged');

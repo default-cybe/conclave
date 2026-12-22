@@ -160,6 +160,8 @@ describe('every network-capable tool', () => {
     // a scanner's target flag is a host even without a scheme; curl's -u and -d stay a user and a body
     expect(targetsInCommand('gobuster dir -u live.example.com -w words.txt').map((t) => t.host)).toEqual(['live.example.com']);
     expect(targetsInCommand('gobuster dns -d example.com -w words.txt').map((t) => t.host)).toEqual(['example.com']);
+    expect(targetsInCommand('gobuster dir -u=live.example.com -w words.txt').map((t) => t.host)).toEqual(['live.example.com']);
+    expect(targetsInCommand('httpx -u a.example.com,b.example.com').map((t) => t.host)).toEqual(['a.example.com', 'b.example.com']);
     expect(targetsInCommand('curl -u me@corp.example.com -d a.example.com http://web.sec-lab-acme/').map((t) => t.host)).toEqual(['web.sec-lab-acme']);
   });
 

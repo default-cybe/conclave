@@ -183,7 +183,8 @@ const sweep = async (id) => {
     [
       'Sweep target ' + T + ' (' + LANE_NAME[LANE] + ') for one hunt class: ' + id + '. ' + HUNT_CLASSES[id].sweep,
       'List the sites with a command, not from memory, then read them all. Report how many the command listed and how many you read. Name the sibling that does it right for each lead. No lead is a good answer when every site holds.',
-      'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: use the violation rule ' + rule.rule + '.' : ''),
+      'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: use the violation rule below.' : ''),
+      rule ? lib.fence('violation-rule', rule.rule) : '',
       seen.length ? lib.fence('why-this-class', seen.join('\n')) : '',
       lib.fence('recon-brief', brief),
       memoryFence,
@@ -201,7 +202,8 @@ const found = await lib.loopUntilDry(async (round, sofar) => {
       [
         'Hunt for leads on target ' + T + ' (' + LANE_NAME[LANE] + '), round ' + round + ', route ' + (i + 1) + ': ' + route + '.',
         'Other hunters sweep these classes in full: ' + sweeps.join(', ') + '. Spend your time on logic the sweeps do not list.',
-        'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (LANE === 'variant' ? ' You never see the fixed build: hunt the target with the violation rule ' + rule.rule + '.' : ''),
+        'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: hunt the target with the violation rule below.' : ''),
+        rule ? lib.fence('violation-rule', rule.rule) : '',
         lib.fence('recon-brief', brief),
         sofar.length ? lib.fence('leads-so-far', sofar.map((l) => keyOf(l) + ' ' + l.title).join('\n')) : '',
         memoryFence,

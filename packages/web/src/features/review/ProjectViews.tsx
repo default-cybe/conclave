@@ -143,7 +143,7 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
       {/* a narrow desk shows the open row alone, under the tabs */}
       <div className={cn(chosen && (view === 'inbox' || view === 'assets') && '@max-3xl:hidden')}>
         <LoadedLine count={rows.length} more={!!inbox.next} loading={inbox.more} error={inbox.error} />
-        {view !== 'compare' && <Filters rows={rows} filter={filter} onChange={setFilter} withState={view !== 'graph'} />}
+        {view !== 'compare' && <Filters rows={rows} mapped={view === 'graph' ? inbox.surface : []} filter={filter} onChange={setFilter} withState={view !== 'graph'} />}
       </div>
 
       {view === 'inbox' && (
@@ -200,9 +200,11 @@ function LoadedLine({ count, more, loading, error }: { count: number; more: bool
   );
 }
 
-function Filters({ rows, filter, onChange, withState }: { rows: ReviewRow[]; filter: RowFilter; onChange: (f: RowFilter) => void; withState: boolean }) {
+/** `mapped`: projects whose endpoints a hunt mapped, so one without a finding can still be opened. */
+function Filters({ rows, mapped, filter, onChange, withState }: { rows: ReviewRow[]; mapped: Array<Pick<ReviewRow, 'device' | 'cwd'>>; filter: RowFilter; onChange: (f: RowFilter) => void; withState: boolean }) {
   const devices = useHub((s) => s.devices);
   const projects = projectsOf(rows);
+  const bare = [...new Map(mapped.map((s) => [projectKey(s), s])).entries()].filter(([key]) => !projects.some((p) => p.key === key));
   const inProject = filter.project === 'all' ? rows : rows.filter((r) => projectKey(r) === filter.project);
   const sessions = sessionsOf(inProject);
   const counts = countStates(pickRows(rows, { ...filter, state: 'all' }));
@@ -211,7 +213,12 @@ function Filters({ rows, filter, onChange, withState }: { rows: ReviewRow[]; fil
       <div className={cn('grid gap-2 phone:grid-cols-1', withState ? 'grid-cols-3' : 'grid-cols-2')}>
         <Select aria-label="Project" value={filter.project} onChange={(e) => onChange({ ...filter, project: e.target.value, session: 'all' })}>
           {withState && <option value="all">All projects ({projects.length})</option>}
-          {!withState && !inProject.length && <option value={filter.project}>No loaded findings for this project</option>}
+          {!withState && !inProject.length && !bare.some(([key]) => key === filter.project) && <option value={filter.project}>No loaded findings for this project</option>}
+          {bare.map(([key, s]) => (
+            <option key={key} value={key}>
+              {s.cwd} on {devices[s.device]?.name ?? (s.device || 'unknown device')} (no findings yet)
+            </option>
+          ))}
           {projects.map((p) => (
             <option key={p.key} value={p.key}>
               {p.cwd || p.name} on {devices[p.device]?.name ?? (p.device || 'unknown device')} ({p.count})
