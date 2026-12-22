@@ -252,6 +252,9 @@ export type * from './logs';
 // ----- updates: the hub's own and its devices' daemons, docs/DESIGN.md Updates -----
 import type { DeviceUpdateDto, DeviceUpdatesDto, UpdateStatusDto } from './updates';
 export type * from './updates';
+// ----- review desk: finding notes across the caller's Security sessions -----
+import type { ReviewNoteInput, ReviewPage, ReviewRow } from './review';
+export type * from './review';
 // ----- hook recipes DTOs: block "hook recipes", docs/design/ECOSYSTEM.md 2.2 -----
 import type { HookRecipe, RecipeTarget } from '../extensions/hook-recipes';
 import type { RecipeTestResult } from '../catalog/types';
@@ -2246,6 +2249,10 @@ export class ConclaveClient {
   patchChatFolder = (id: string, patch: import('./folders').ChatFolderPatch) => this.request<import('./folders').ChatFolder>('PATCH', `/api/chat-folders/${encodeURIComponent(id)}`, patch);
   orderChatFolders = (ids: string[]) => this.request<import('./folders').ChatFolder[]>('PUT', '/api/chat-folders/order', { ids });
   deleteChatFolder = (id: string) => this.request<{ ok: true }>('DELETE', `/api/chat-folders/${encodeURIComponent(id)}`);
+  /** Finding notices of the caller's own Security sessions with their notes, newest first, 100 a page (review/notes.ts). */
+  reviewFindings = (opts?: { cursor?: string; sessionId?: string }) => this.request<ReviewPage>('GET', '/api/review/findings', undefined, { cursor: opts?.cursor, sessionId: opts?.sessionId });
+  /** Save a finding's note and fix; revision is the one read, a stale one throws ApiError 409. */
+  saveReviewNote = (id: string, body: ReviewNoteInput) => this.request<ReviewRow>('PATCH', `/api/review/findings/${encodeURIComponent(id)}`, body);
   /** Put a chat in a folder (out of any other), or in none with null. */
   fileChat = (sessionId: string, folderId: string | null) => this.request<import('./folders').ChatFolder[]>('PUT', `/api/chat-folders/items/${encodeURIComponent(sessionId)}`, { folderId });
   setAssistantPrefs = (patch: PrefsPatch) => this.request<AssistantSettingsDto>('PATCH', '/api/assistant/prefs', patch);

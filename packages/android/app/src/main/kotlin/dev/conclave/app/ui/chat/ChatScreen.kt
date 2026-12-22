@@ -10,7 +10,10 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -386,12 +389,51 @@ fun ChatScreen(
         resuming || session == null -> RimState.IDLE
         else -> RimState.DONE
     }
+    // a Security session: its review desk or the chat (web ReviewSwitch); the composer, Stop and drafts stay in both
+    val security = session?.let { Start.modeOf(it) == StartMode.SECURITY && Start.modeOn(me?.preferences, "security") } == true
+    // the desk first, as on the web; side by side only where both fit (web ReviewSwitch roomy)
+    var reviewView by androidx.compose.runtime.saveable.rememberSaveable(sessionId) { mutableStateOf(dev.conclave.client.logic.ReviewDesk.REVIEW) }
+    val roomy = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 840
+    val shownView = dev.conclave.client.logic.ReviewDesk.shownView(reviewView, roomy)
+    val reviewOn = security && shownView != dev.conclave.client.logic.ReviewDesk.CHAT
+    val reviewSplit = security && shownView == dev.conclave.client.logic.ReviewDesk.SPLIT
+    var deskFocus by remember(sessionId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sessionId, security) {
+        if (!security) return@LaunchedEffect
+        dev.conclave.app.ui.review.ReviewFocus.take(sessionId)?.let { (mid, chat) ->
+            if (chat) { reviewView = dev.conclave.client.logic.ReviewDesk.CHAT; hub.focusMessage.value = sessionId to mid } else { if (shownView == dev.conclave.client.logic.ReviewDesk.CHAT) reviewView = dev.conclave.client.logic.ReviewDesk.REVIEW; deskFocus = mid }
+        }
+    }
+    val asksHere = live.approvals.size + live.questions.size
+    val queuedHere = queued.size
+    val needsChat = dev.conclave.client.logic.ReviewDesk.needsChat(asksHere, queuedHere, waitingOnYou)
+    // a request or your own new message: the desk gives way, so nothing waiting on you stays out of sight
+    val sentHere = live.messages.lastOrNull { it.role == Role.USER && !dev.conclave.client.logic.AgentResults.isContextOnly(it) }?.id
+    val loadedHere = !loading
+    val switchWas = remember(sessionId) { arrayOf<Any?>(needsChat, loadedHere, sentHere) }
+    LaunchedEffect(needsChat, loadedHere, sentHere) {
+        val (wasNeeds, wasLoaded, wasSent) = Triple(switchWas[0] as Boolean, switchWas[1] as Boolean, switchWas[2] as String?)
+        switchWas[0] = needsChat; switchWas[1] = loadedHere; switchWas[2] = sentHere
+        if (security && dev.conclave.client.logic.ReviewDesk.switchToChat(shownView, wasNeeds, needsChat, wasLoaded, wasSent, sentHere)) reviewView = dev.conclave.client.logic.ReviewDesk.CHAT
+    }
+    val deskFindings = remember(live.messages) { live.messages.count { dev.conclave.client.logic.Findings.of(it) != null } }
 
     Scaffold(
         topBar = {
             Column {
                 TopBar(title = session?.title?.ifBlank { null } ?: "New session", onTitle = if (session != null) ({ sheet = true }) else null)
                 if (session?.isIncognito == true) IncognitoMark(code = true)
+                if (security) {
+                    val tabs = listOf(
+                        dev.conclave.client.logic.ReviewDesk.REVIEW to (if (deskFindings > 0) "Review ($deskFindings)" else "Review"),
+                        dev.conclave.client.logic.ReviewDesk.CHAT to (if (asksHere > 0) "Chat ($asksHere)" else "Chat"),
+                    ) + if (roomy) listOf(dev.conclave.client.logic.ReviewDesk.SPLIT to "Side by side") else emptyList()
+                    dev.conclave.app.ui.common.Segmented(shownView, tabs, { reviewView = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                    if (reviewOn && !reviewSplit && needsChat) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(dev.conclave.client.logic.ReviewDesk.needsChatWords(asksHere, queuedHere), style = ConclaveType.meta, color = Conclave.colors.warn, modifier = Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+                        TextButton(onClick = { reviewView = dev.conclave.client.logic.ReviewDesk.CHAT }) { Text("Open chat") }
+                    }
+                }
                 // made from a friend's share: whose turns are quoted here
                 session?.let { FriendShareLine(it, onOpenShare) }
                 NotesStrip(notesVm, addingNote, onAdding = { addingNote = it })
@@ -534,7 +576,24 @@ fun ChatScreen(
         containerColor = Conclave.colors.bg,
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
+            val desk = session
+            val deskPane: @Composable (Modifier) -> Unit = { m ->
+                Box(m) {
+                    if (desk != null) dev.conclave.app.ui.review.ReviewDeskPane(
+                        desk, live.messages, deskFocus,
+                        // side by side the chat is already there: only scroll it to the notice
+                        onShowChat = { mid -> if (!reviewSplit) reviewView = dev.conclave.client.logic.ReviewDesk.CHAT; if (mid != null) hub.focusMessage.value = sessionId to mid },
+                        onOpenRow = { row, chat -> dev.conclave.app.ui.review.ReviewFocus.set(row.sessionId, row.id, chat); onOpenChat(row.sessionId) },
+                    )
+                }
+            }
+            if (reviewOn && !reviewSplit) {
+                deskPane(Modifier.fillMaxSize())
+                return@Box
+            }
+            Row(Modifier.fillMaxSize()) {
+            if (reviewSplit) deskPane(Modifier.weight(0.45f).fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight()) {
                 OfflineBanner(connection)
                 error?.let { ErrorBanner(it, onRetry = { vm.load() }) }
                 // allow and close the gap: a decided prompt confirms in place, then slides away
@@ -641,6 +700,7 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
             }
             if (listState.firstVisibleItemIndex > 2) {
                 SmallFloatingActionButton(

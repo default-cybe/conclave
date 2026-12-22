@@ -67,6 +67,7 @@ const PAGES: Array<{ to: string; label: string }> = [
   { to: '/usage', label: 'Usage' },
   { to: '/devices', label: 'Devices' },
   { to: '/meetings', label: 'Meetings' },
+  { to: '/security', label: 'Security desk' },
   { to: '/settings', label: 'Settings' },
 ];
 
@@ -107,7 +108,7 @@ export function phoneTitle(path: string): { title: string; back?: string } {
   const page = PAGES.find((x) => x.to === p);
   // the pages are in Settings' More list: back goes there when nothing in this app came before
   // Meetings has its own drawer row, not a Settings one: back goes Home
-  if (page) return { title: page.label, back: p === '/settings' || p === '/meetings' ? '/' : '/settings' };
+  if (page) return { title: page.label, back: p === '/settings' || p === '/meetings' || p === '/security' ? '/' : '/settings' };
   if (p === '/workflows/runs') return { title: 'Workflows', back: '/settings' };
   return innerOf(p) ?? { title: '', back: '/' };
 }

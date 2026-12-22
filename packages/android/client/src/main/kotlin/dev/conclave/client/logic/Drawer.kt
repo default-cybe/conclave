@@ -179,17 +179,21 @@ object Drawer {
     const val HISTORY = "history"
 
     /** A page row under Search: Meetings, and Today, Tasks, Goals and Routines in Assistant mode (web nav.ts sidePages). */
-    enum class Page { MEETINGS, TODAY, TASKS, GOALS, ROUTINES }
+    enum class Page { MEETINGS, TODAY, TASKS, GOALS, ROUTINES, REVIEW }
 
     /**
      * The page rows under New and Search, in order (web nav.ts sidePages):
      * Meetings while it is on, then the mode's own, Today, Tasks, Goals and
-     * Routines in Assistant. Workflows, Memory and the rest stay in
-     * Settings, the web's More.
+     * Routines in Assistant, Review (findings across projects) in Security.
+     * Workflows, Memory and the rest stay in Settings, the web's More.
      */
     fun pages(mode: StartMode, meetings: Boolean): List<Page> =
         listOfNotNull(Page.MEETINGS.takeIf { meetings }) +
-            if (mode == StartMode.ASSISTANT) listOf(Page.TODAY, Page.TASKS, Page.GOALS, Page.ROUTINES) else emptyList()
+            when (mode) {
+                StartMode.ASSISTANT -> listOf(Page.TODAY, Page.TASKS, Page.GOALS, Page.ROUTINES)
+                StartMode.SECURITY -> listOf(Page.REVIEW)
+                else -> emptyList()
+            }
 
     /** The account's one Assistant thread, from GET /api/assistant/home: meta.home is true. */
     fun isHome(s: Session): Boolean = (s.meta?.get("home") as? JsonPrimitive)?.booleanOrNull == true

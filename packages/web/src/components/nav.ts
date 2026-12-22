@@ -52,7 +52,7 @@ export function useNav(): NavItem[] {
 export const isActive = (n: Pick<NavItem, 'to' | 'match'>, path: string) => (n.match ? n.match(path) : path === n.to || path.startsWith(n.to + '/'));
 
 /** Rows one mode's sidebar has of its own. Today, Tasks, Goals and Routines are the assistant's; Search, their G keys and their URLs reach them in every mode. */
-export const MODE_PAGES: Partial<Record<SideMode, string[]>> = { assistant: ['/today', '/tasks', '/goals', '/routines'] };
+export const MODE_PAGES: Partial<Record<SideMode, string[]>> = { assistant: ['/today', '/tasks', '/goals', '/routines'], security: ['/security'] };
 
 /** The sidebar's rows after Search and New, in order: Inbox, Meetings when it is on, then the mode's own. */
 export const sidePages = (mode: SideMode, meetings: boolean): string[] => ['/approvals', ...(meetings ? ['/meetings'] : []), ...(MODE_PAGES[mode] ?? [])];

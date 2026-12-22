@@ -10,6 +10,8 @@ final class HubModel {
     let client: ConclaveClient
     /// Canvas's file list, one read shared by the Canvas page and the sidebar.
     let canvasInventory = CanvasInventory()
+    /// The Security review rows, drafts and local notes of this hub and account only: a switch drops them.
+    let review: ReviewStore
     private(set) var sessions: [Session] = []
     private(set) var connection: ConnectionState = .connecting
     private(set) var loaded = false
@@ -92,6 +94,7 @@ final class HubModel {
     init(client: ConclaveClient, transport: any LiveTransport) {
         self.client = client
         self.transport = transport
+        review = ReviewStore(client: client)
         // another hub or account: Classic until its /api/me says otherwise
         NextLook.shared.reset(for: self)
     }

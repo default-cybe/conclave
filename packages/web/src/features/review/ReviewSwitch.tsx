@@ -21,6 +21,7 @@ import { Notice } from '@/components/ui/Section';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { isFinding } from '@/features/chat/FindingCard';
 import { isContextOnly, isToolResultOnly } from '@/features/chat/util';
+import { peekFocus, takeFocus } from './hubRows';
 
 const ReviewDesk = lazy(() => import('./ReviewDesk'));
 
@@ -42,7 +43,11 @@ export function ReviewSwitch({ session, chat }: { session: Session; chat: ReactN
   const panel = useUi((s) => s.contextOpen);
   const roomy = wide && !panel;
   const id = session.id;
-  const [view, setViewState] = useState<ReviewView>(() => VIEWS.get(id) ?? 'review');
+  // a finding opened from the Security desk picks the tab it asked for
+  const [view, setViewState] = useState<ReviewView>(() => {
+    const f = VIEWS.get(id) === 'split' ? undefined : peekFocus(id)?.where;
+    return f ?? VIEWS.get(id) ?? 'review';
+  });
   const setView = (v: ReviewView) => {
     VIEWS.set(id, v);
     setViewState(v);
@@ -74,6 +79,11 @@ export function ReviewSwitch({ session, chat }: { session: Session; chat: ReactN
     if (shown === 'review') setView('chat');
     if (messageId) requestAnimationFrame(() => document.getElementById(`msg-${messageId}`)?.scrollIntoView({ block: 'center' }));
   };
+
+  // Show in chat from another page: the desk may never mount, so the chat scrolls to it here
+  useEffect(() => {
+    if (loaded && peekFocus(id)?.where === 'chat') showInChat(takeFocus(id)?.messageId);
+  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const options = [
     { value: 'review' as const, label: 'Review', count: findings },

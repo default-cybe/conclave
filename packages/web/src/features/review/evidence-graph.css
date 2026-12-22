@@ -1,0 +1,141 @@
+.ev-map {
+  container-type: inline-size;
+  background: var(--bg-sunk);
+  touch-action: none;
+  --xy-edge-stroke: var(--fg-4);
+  --xy-edge-stroke-width: 1.6;
+  --xy-node-boxshadow-selected: none;
+}
+
+.ev-map .ev-node {
+  --ink: var(--fg-2);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 8px 15px;
+  gap: 4px;
+  color: var(--fg);
+  background: var(--bg-raise);
+  border: 1px solid color-mix(in srgb, var(--ink) 46%, var(--rule));
+  border-radius: var(--r-2);
+  transition: opacity var(--dur-1), border-color var(--dur-1);
+}
+
+.ev-map [data-kind='project'] {
+  --ink: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-raise));
+  border-radius: 0 var(--r-3) var(--r-3) var(--r-3);
+  gap: 1px;
+}
+
+.ev-map [data-kind='project']::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  width: 32%;
+  height: 6px;
+  border-radius: var(--r-1) var(--r-2) 0 0;
+  background: var(--warn);
+}
+
+.ev-map [data-location='Endpoint'] {
+  --ink: var(--syn-type);
+  border-radius: 40px;
+  padding-inline: 26px;
+  background: color-mix(in srgb, var(--syn-type) 6%, var(--bg-raise));
+}
+
+.ev-map [data-location='Source'] {
+  --ink: var(--syn-type);
+  border-top-right-radius: 16px;
+  padding-right: 23px;
+}
+
+.ev-map [data-location='Source']::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 0 14px 0 var(--r-1);
+  background: var(--ink);
+}
+
+.ev-map [data-kind='finding'] { --ink: var(--fg); }
+.ev-map [data-kind='fix'] {
+  --ink: var(--ok);
+  border-style: dashed;
+  border-radius: var(--r-3);
+  background: color-mix(in srgb, var(--ok) 6%, var(--bg-raise));
+}
+
+.ev-map .ev-caption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.ev-map .ev-title {
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 560;
+  line-height: 19px;
+}
+
+.ev-map .ev-title.mono { font-size: 14px; }
+.ev-map [data-kind='project'] .ev-title { font-size: 17px; }
+.ev-map .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 2px solid var(--bg-raise);
+}
+
+.ev-map .ev-related,
+.ev-map .react-flow__node:is(:hover, :focus-within) .ev-node {
+  opacity: 1;
+  border-color: var(--ink);
+  background: var(--bg-hover);
+}
+
+.ev-map .react-flow__node.selected .ev-node {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-color: var(--signal);
+}
+
+.ev-map .react-flow__node:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 6px;
+}
+
+.ev-map .ev-shared .react-flow__edge-path {
+  stroke: var(--ok);
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
+  stroke-width: 2.5;
+}
+
+.ev-map .ev-live .react-flow__edge-path {
+  stroke: var(--signal);
+  stroke-width: 3;
+}
+
+.ev-map .react-flow__minimap {
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  cursor: grab;
+}
+
+@container (width < 480px) {
+  .ev-map .react-flow__minimap { display: none; }
+}

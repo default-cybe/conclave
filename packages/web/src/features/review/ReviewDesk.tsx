@@ -5,8 +5,14 @@
  * Markdown draft to copy or download. A SARIF, garak or KTAP file can be
  * opened beside them: it is read in this page only, never sent to the model
  * or the hub, and goes when the session changes.
+ *
+ * Tabs above it open the views across projects (ProjectViews.tsx): every
+ * finding, assets, a comparison of two sessions and the graph. A finding's
+ * notes are saved on the hub when the hub keeps them (hubRows.ts); an
+ * imported file's notes and an incognito session's stay in this window.
  */
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { navigate } from 'wouter/use-browser-location';
 import type { Session } from '@conclave/core/types';
 import { useHub } from '@/store/store';
 import { cn } from '@/lib/text';
@@ -18,16 +24,26 @@ import { Button } from '@/components/ui/Button';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { ListRow, MetaLine, StateWord, type StateTone } from '@/components/ui/List';
 import { Notice, SectionHeading, TextAction } from '@/components/ui/Section';
-import { FilterLinks } from '@/components/ui/Tags';
+import { FilterLinks, Tabs } from '@/components/ui/Tags';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
-import type { FindingMeta } from '@/features/chat/FindingCard';
+import { hrefOf } from '@/lib/recents';
 import { LocalTools } from './LocalTools';
+import { FindingParts } from './Evidence';
+import { HubNotes } from './HubNotes';
+import { ProjectViews, VIEW_WORDS, type ProjectView } from './ProjectViews';
+import { loadSession, setFocus, takeFocus, useReviewRows, type FocusWhere, type ReviewRow } from './hubRows';
 import type { ReviewReport } from './imports';
 import { breakdown, draftMarkdown, filterItems, findingItems, importItems, nextImportId, notesOf, readReport, saveNote, type DeskItem, type DeskSource, type ItemNote, type Slice } from './model';
 
 const FILL: Record<StateTone, string> = { ok: 'var(--ok)', warn: 'var(--warn)', fault: 'var(--fault)', dim: 'var(--fg-4)', neutral: 'var(--fg-2)', signal: 'var(--signal)' };
 const ACCEPT = '.sarif,.json,.jsonl,.ktap,.tap,.txt,application/json,text/plain';
-const arr = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
+
+export type DeskView = 'session' | ProjectView;
+/** The view each session's desk was left on, in memory only. */
+const DESK_VIEWS = new Map<string, DeskView>();
+
+/** Where a desk row's notes live: on the hub, loading from it, or in this window only (and why). */
+type NoteHome = { kind: 'hub'; row: ReviewRow } | { kind: 'loading' } | { kind: 'local'; why: string };
 
 export default function ReviewDesk({ session, onShowChat }: { session: Session; onShowChat: (messageId?: string) => void }) {
   const messages = useHub((s) => s.messages[session.id]);
@@ -40,9 +56,44 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
   const [group, setGroup] = useState('all');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
-  const [notes, setNotes] = useState(() => notesOf(session.id));
+  const [local, setLocal] = useState(() => notesOf(session.id));
+  const [view, setViewState] = useState<DeskView>(() => DESK_VIEWS.get(session.id) ?? 'session');
+  const setView = (v: DeskView) => (DESK_VIEWS.set(session.id, v), setViewState(v));
   const fileInput = useRef<HTMLInputElement>(null);
   const project = sessionRepo(session)?.repo ?? folderName(session.cwd);
+
+  // an incognito session never syncs: its notes stay in this window
+  const hubOn = !session.incognito;
+  const hubLoad = useReviewRows((s) => s.sessions[session.id]);
+  const byId = useReviewRows((s) => s.byId);
+  useEffect(() => {
+    if (!hubOn || !findings.length) return;
+    // a finding the hub has not sent yet: read the session again
+    const missing = findings.some((f) => f.messageId && !byId[f.messageId]);
+    void loadSession(session.id, hubLoad?.status === 'ready' && missing);
+  }, [hubOn, findings.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const noteHome = (i: DeskItem): NoteHome => {
+    if (!i.messageId) return { kind: 'local', why: 'Local only: kept in this window for the imported file, never sent to the hub or the model. Gone when you leave this session.' };
+    if (!hubOn) return { kind: 'local', why: 'Incognito: kept in this window only, never synced to the hub.' };
+    const row = byId[i.messageId];
+    if (row && row.sessionId === session.id) return { kind: 'hub', row };
+    if (!hubLoad || hubLoad.status === 'loading' || hubLoad.status === 'idle') return { kind: 'loading' };
+    if (hubLoad.status === 'unavailable') return { kind: 'local', why: 'This hub cannot keep notes yet: kept in this window for this session only. Never sent to the model.' };
+    if (hubLoad.status === 'error') return { kind: 'local', why: `Saved notes could not be read (${hubLoad.error}): kept in this window only for now.` };
+    return { kind: 'local', why: 'Not on the hub yet: kept in this window for this session only.' };
+  };
+  // the notes on screen and in the draft: the hub's for its rows, this window's for the rest
+  const notes = useMemo(() => {
+    const out = { ...local };
+    if (hubOn) for (const f of findings) {
+      const r = f.messageId ? byId[f.messageId] : undefined;
+      if (r && r.sessionId === session.id) {
+        if (r.note || r.fix) out[f.key] = { note: r.note, fix: r.fix };
+        else delete out[f.key];
+      }
+    }
+    return out;
+  }, [local, findings, byId, hubOn, session.id]);
 
   const src: DeskSource = source === 'import' && imported ? 'import' : 'session';
   const items = src === 'import' ? imported!.items : findings;
@@ -70,7 +121,26 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
   };
   const setNote = (key: string, n: ItemNote) => {
     saveNote(session.id, key, n);
-    setNotes(notesOf(session.id));
+    setLocal(notesOf(session.id));
+  };
+  const openHere = (messageId: string, where: FocusWhere) => {
+    if (where === 'chat') return onShowChat(messageId);
+    setView('session');
+    pickSource('session');
+    setQuery('');
+    setPicked(`f:${messageId}`);
+  };
+  // a finding opened from another session's desk or the Security desk page
+  useEffect(() => {
+    if (!loaded) return;
+    const f = takeFocus(session.id);
+    if (f) openHere(f.messageId, f.where);
+  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openRow = (row: ReviewRow, where: FocusWhere) => {
+    if (row.sessionId === session.id) return openHere(row.id, where);
+    setFocus(row.sessionId, row.id, where);
+    const s = useHub.getState().sessions[row.sessionId];
+    navigate(s ? hrefOf(s) : `/s/${row.sessionId}`);
   };
   const draft = () => draftMarkdown({ project: project || session.title, findings, imported: imported ?? undefined, notes });
   const hasAny = findings.length > 0 || !!imported;
@@ -85,7 +155,7 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="@container mx-auto w-full max-w-[1180px] px-8 pt-6 pb-10 phone:px-4 phone:pt-4">
         <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-hidden tabIndex={-1} onChange={(e) => void onFile(e.target.files?.[0]).finally(() => (e.target.value = ''))} />
-        <header className="flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-6">
+        <header className={view === 'graph' ? 'hidden' : 'flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-6'}>
           <div className="min-w-0 flex-1">
             <p className="text-[12px] text-fg-3 phone:text-[13px]">Review desk</p>
             <h2 className="t-title truncate text-fg" title={session.cwd}>
@@ -93,20 +163,40 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
             </h2>
             <MetaLine parts={[device, session.cwd && <span className="mono truncate">{session.cwd}</span>, 'read-only']} className="mt-0.5" />
           </div>
-          {hasAny && (
+          {(hasAny || view !== 'session') && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {importButton}
+              {view === 'session' && importButton}
               <LocalTools sessionKey={session.id} />
-              <Button size="sm" variant="quiet" onClick={() => void copyAndTell(draft(), 'Copied the review draft.')}>
-                Copy draft
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => void saveFile(`review-draft-${(project || 'session').replace(/[^\w.-]+/g, '-')}.md`, new Blob([draft()], { type: 'text/markdown' }))}>
-                Download draft
-              </Button>
+              {view === 'session' && (
+                <>
+                  <Button size="sm" variant="quiet" onClick={() => void copyAndTell(draft(), 'Copied the review draft.')}>
+                    Copy draft
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void saveFile(`review-draft-${(project || 'session').replace(/[^\w.-]+/g, '-')}.md`, new Blob([draft()], { type: 'text/markdown' }))}>
+                    Download draft
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </header>
 
+        <Tabs
+          label="Security desk views"
+          value={view}
+          onChange={setView}
+          className={cn('flex-wrap gap-y-6 pb-1 phone:gap-x-3', view !== 'graph' && 'mt-4')}
+          options={[
+            { value: 'session' as const, label: <><span className="phone:hidden">This session</span><span className="hidden phone:inline">Session</span></> },
+            { value: 'inbox' as const, label: <><span className="phone:hidden">All findings</span><span className="hidden phone:inline">Inbox</span></> },
+            ...(['assets', 'compare', 'graph'] as const).map((v) => ({ value: v, label: VIEW_WORDS[v] })),
+          ]}
+        />
+
+        {view !== 'session' ? (
+          <ProjectViews view={view} currentProject={session.incognito ? undefined : session} onOpen={openRow} />
+        ) : (
+          <>
         {error && (
           <p role="alert" className="mt-4 text-[13px] leading-[1.45] text-fault phone:text-[14px]">
             {error}
@@ -190,11 +280,13 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
                     <button type="button" className="link mb-3 text-[13px] @3xl:hidden phone:text-[14px]" onClick={() => setPicked(null)}>
                       Back to the list
                     </button>
-                    <Detail key={open.key} item={open} note={notes[open.key]} onNote={(n) => setNote(open.key, n)} onShowChat={onShowChat} />
+                    <Detail key={open.key} item={open} note={local[open.key]} home={noteHome(open)} onNote={(n) => setNote(open.key, n)} onShowChat={onShowChat} />
                   </div>
                 )}
               </div>
             )}
+          </>
+        )}
           </>
         )}
       </div>
@@ -229,76 +321,7 @@ function StatusBar({ slices, totals }: { slices: Slice[]; totals: boolean }) {
   );
 }
 
-function Part({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="mt-5">
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-rule pb-1.5">
-        <h4 className="m-0 text-[13px] font-semibold text-fg phone:text-[14px]">{title}</h4>
-        {meta && <span className="text-[12px] text-fg-3 phone:text-[13px]">{meta}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Line({ k, v, state, tone }: { k: string; v: ReactNode; state: string; tone: StateTone }) {
-  return (
-    <li className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)_auto] items-baseline gap-x-3 py-[7px] text-[13px] phone:grid-cols-[minmax(0,1fr)_auto] phone:text-[14px]">
-      <span className="text-fg-2">{k}</span>
-      <span className="min-w-0 text-fg-3 phone:order-3 phone:col-span-2">{v}</span>
-      <StateWord tone={tone}>{state}</StateWord>
-    </li>
-  );
-}
-
-const PRE = 'mono mt-2 max-h-72 overflow-auto rounded-[var(--r-1)] border border-rule bg-sunk p-3 text-[12px] leading-[1.6] whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere]';
-
-/** The finding card's parts, as the hub sent them: the runs and evidence, the refuter's votes, the assumptions. */
-function FindingParts({ f }: { f: FindingMeta }) {
-  const runs = arr(f.oracle?.runs);
-  const votes = arr(f.refuter?.votes);
-  const assumptions = arr(f.refuter?.assumptions);
-  return (
-    <>
-      <Part title="Evidence" meta={f.oracle ? [f.oracle.on && `on ${f.oracle.on}`, f.oracle.result].filter(Boolean).join(', ') || undefined : 'not run'}>
-        {runs.length > 0 && (
-          <ul className="rows">
-            {runs.map((r, i) => (
-              <Line key={i} k={r.label} v={r.detail} state={r.pass ? 'pass' : 'fail'} tone={r.pass ? 'ok' : 'fault'} />
-            ))}
-          </ul>
-        )}
-        {typeof f.oracle?.evidence === 'string' && f.oracle.evidence && <pre className={PRE}>{f.oracle.evidence}</pre>}
-        {!runs.length && !f.oracle?.evidence && <p className="m-0 py-[7px] text-[13px] text-fg-3 phone:text-[14px]">No run recorded for this finding.</p>}
-      </Part>
-      {votes.length > 0 && (
-        <Part title="Refuter" meta="votes never confirm a finding">
-          <ul className="rows">
-            {votes.map((v, i) => (
-              <Line key={i} k={v.lens} v={v.reason} state={v.vote} tone={v.vote === 'holds' ? 'neutral' : 'fault'} />
-            ))}
-          </ul>
-        </Part>
-      )}
-      {assumptions.length > 0 && (
-        <Part title="Assumptions">
-          <ul className="rows">
-            {assumptions.map((a, i) => (
-              <Line key={i} k={a.tested ? 'tested' : 'untested'} v={<><span className="text-fg">{a.text}</span> {a.how}</>} state={a.tested ? 'checked' : 'open'} tone={a.tested ? 'ok' : 'warn'} />
-            ))}
-          </ul>
-        </Part>
-      )}
-      {typeof f.next === 'string' && f.next && (
-        <Part title="Next">
-          <p className="m-0 py-[7px] text-[13px] text-fg-2 phone:text-[14px]">{f.next}</p>
-        </Part>
-      )}
-    </>
-  );
-}
-
-function Detail({ item, note, onNote, onShowChat }: { item: DeskItem; note?: ItemNote; onNote: (n: ItemNote) => void; onShowChat: (messageId?: string) => void }) {
+function Detail({ item, note, home, onNote, onShowChat }: { item: DeskItem; note?: ItemNote; home: NoteHome; onNote: (n: ItemNote) => void; onShowChat: (messageId?: string) => void }) {
   const n = note ?? { note: '', fix: '' };
   const f = item.finding;
   return (
@@ -316,14 +339,20 @@ function Detail({ item, note, onNote, onShowChat }: { item: DeskItem; note?: Ite
       {item.detail && <p className="m-0 mt-3 text-[14px] leading-[1.55] whitespace-pre-wrap text-fg-2 [overflow-wrap:anywhere] phone:text-[15px]">{item.detail}</p>}
       {f ? <FindingParts f={f} /> : <p className="m-0 mt-3 text-[12px] text-fg-3 phone:text-[13px]">From the imported file. Conclave did not check it.</p>}
       {item.messageId && <TextAction label="Show in chat" onClick={() => onShowChat(item.messageId)} className="mt-4 inline-block" />}
-      <div className="mt-6 grid gap-4">
-        <Field label="Notes" help="Kept in this window for this session only. Never sent to the model.">
-          <Textarea minRows={2} maxRows={8} value={n.note} onChange={(e) => onNote({ ...n, note: e.target.value })} />
-        </Field>
-        <Field label="Remediation">
-          <Textarea minRows={2} maxRows={8} value={n.fix} onChange={(e) => onNote({ ...n, fix: e.target.value })} />
-        </Field>
-      </div>
+      {home.kind === 'hub' ? (
+        <HubNotes key={home.row.id} row={home.row} />
+      ) : home.kind === 'loading' ? (
+        <LoadingRows loading rows={2} className="mt-6" />
+      ) : (
+        <div className="mt-6 grid gap-4" data-local-notes>
+          <Field label="Notes" help={home.why}>
+            <Textarea minRows={2} maxRows={8} value={n.note} onChange={(e) => onNote({ ...n, note: e.target.value })} />
+          </Field>
+          <Field label="Remediation">
+            <Textarea minRows={2} maxRows={8} value={n.fix} onChange={(e) => onNote({ ...n, fix: e.target.value })} />
+          </Field>
+        </div>
+      )}
     </article>
   );
 }

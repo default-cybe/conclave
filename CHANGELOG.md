@@ -7,6 +7,14 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- Security desk across projects: a new page on web, Android, iPhone and iPad lists the findings of all your own Security sessions, newest first, grouped by project (device and full folder). It has an inventory of recorded locations, filters, and a compare of two sessions of one project that says "not seen", never "fixed", and marks partial data.
+- Notes and fixes on findings are now kept on the hub (`GET /api/review/findings`, `PATCH /api/review/findings/:messageId`). Each save has a revision, so a stale save is refused and shown to merge. Only the session's own account sees them, never incognito sessions or shares, and they survive a restart. Imported reports stay local.
+- Evidence graph on the Security desk (web, Android, iOS): a map you can pan, zoom and select, linking each finding to its project, its recorded location and a fix text other findings share. It draws only what was recorded and never infers links between findings.
+- `conclave review` in the CLI: list, group by project, trace one finding, compare two sessions and save a note from a file or stdin with a revision check.
+
 ## [0.4.156] - 2026-12-22
 
 ### Added

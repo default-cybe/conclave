@@ -143,11 +143,13 @@ object Palette {
         Triple("settings", "Settings", "preferences"), Triple("providers", "Providers", "keys api plans logins"),
         Triple("subscriptions", "Subscriptions", "cliproxyapi plans"), Triple("remote", "Remote access", "phone away tunnel tailscale cloudflare"),
         Triple("reflect", "Reflect", "report nightly learnings"),
+        Triple("review", "Security desk", "review security findings assets notes compare graph"),
     )
 
     /** The hub owner's pages (web nav.ts OWNER_PAGES): a member's Search leaves them out, its Recent too. */
     val OWNER_PAGES = setOf("extensions", "friends", "shares", "projects", "remote")
 
-    /** The pages this person may open; Meetings only while it is on. */
-    fun pages(owner: Boolean, meetings: Boolean) = PAGES.filter { (owner || it.first !in OWNER_PAGES) && (meetings || it.first != "meetings") }
+    /** The pages this person may open; Meetings and Review (Security) only while they are on. */
+    fun pages(owner: Boolean, meetings: Boolean, security: Boolean = true) =
+        PAGES.filter { (owner || it.first !in OWNER_PAGES) && (meetings || it.first != "meetings") && (security || it.first != "review") }
 }
