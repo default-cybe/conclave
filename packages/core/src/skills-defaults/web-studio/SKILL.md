@@ -57,6 +57,7 @@ Take the evidence first, then judge it. The builder never grades its own work.
 - Record a scroll through the whole page and tile the frames into contact sheets with ffmpeg, so judges see motion, not stills.
 - Check in Chromium and Firefox, with reduced motion on, through the Motion Off toggle, and in print preview.
 - Machine checks: console errors, failed requests, horizontal overflow at 390, fonts loaded, CLS under 0.1, LCP under 2.5 s, axe-core with zero serious issues, Lighthouse.
+- Before you ShareFile an HTML file, screenshot it with JavaScript disabled (Conclave previews run scripts off). It must show the real content, not a blank page.
 - A blocking failure stops the round before scoring.
 
 ## Phase 5: Score and fix

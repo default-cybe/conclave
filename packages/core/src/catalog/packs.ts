@@ -54,6 +54,13 @@ export const EXTENSION_PACKS: ExtensionPack[] = [
     items: ['plugin:trailofbits', 'mcp:semgrep', 'skill:ctf-skills', 'subagent:reverse-engineering'],
   },
   {
+    id: 'ui',
+    name: 'UI design',
+    line: 'Markdown skills that catch generic AI design defaults and write spec-style UI prompts.',
+    defaultOn: false,
+    items: ['skill:design-slop'],
+  },
+  {
     id: 'homelab',
     name: 'Homelab',
     line: 'Read-only Proxmox access, search through your own SearXNG, and database queries.',

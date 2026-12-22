@@ -14,11 +14,11 @@ import { saveFile } from '@/lib/saveFile';
 import { sizeWords } from '@/features/files/words';
 import { Markdown } from '@/features/chat/Markdown';
 import { CodeBlock } from '@/components/ui/Code';
-import { IconButton } from '@/components/ui/Button';
+import { Button, IconButton } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Field';
 import { Menu } from '@/components/ui/Overlay';
 import type { PreviewDoc } from '@/features/conversation/state';
-import { openInWindow, previewDocument, RENDER_MAX, SANDBOX_HOST, sandboxFor } from './render';
+import { openInWindow, pageScripts, previewDocument, RENDER_MAX, SANDBOX_HOST, sandboxFor, scriptsNote } from './render';
 import './panel.css';
 
 const WORD = { html: 'HTML', svg: 'SVG', markdown: 'Markdown' } as const;
@@ -72,15 +72,25 @@ export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc;
   const big = doc.code.length > RENDER_MAX;
   const empty = !doc.code.trim();
   const [view, setView] = useState<'preview' | 'source'>(big || empty ? 'source' : 'preview');
-  const [scripts, setScripts] = useState(false);
+  // scripts belong to one artifact: the next one opens with them off, even on its first render
+  const [scriptsFor, setScriptsFor] = useState<string>();
+  const [shown, setShown] = useState(doc.key);
+  // any switch clears them, so going back to a page does not turn them on again (reset during render: no frame with them on)
+  if (shown !== doc.key) {
+    setShown(doc.key);
+    setScriptsFor(undefined);
+  }
+  const scripts = scriptsFor === doc.key;
+  const setScripts = (on: boolean) => setScriptsFor(on ? doc.key : undefined);
   const [reload, setReload] = useState(0);
   const [copied, copy] = useCopy();
-  // a new artifact starts at Preview with scripts off
+  // a new artifact starts at Preview
   useEffect(() => {
     setView(big || empty ? 'source' : 'preview');
-    setScripts(false);
   }, [doc.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const framed = doc.lang !== 'markdown';
+  const js = useMemo(() => (doc.lang === 'html' && !big ? pageScripts(doc.code) : { inline: false, external: false }), [doc.lang, doc.code, big]);
+  const note = view === 'preview' || scripts ? scriptsNote(js, scripts) : undefined;
   const srcdoc = useMemo(() => (framed && view === 'preview' ? previewDocument(doc, scripts) : ''), [doc, scripts, view, framed]);
   const title = artifactTitle(doc);
   const bytes = useMemo(() => new Blob([doc.code]).size, [doc.code]);
@@ -130,7 +140,7 @@ export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc;
               </IconButton>
             )}
             items={[
-              ...(doc.lang === 'html' ? [{ label: 'Allow scripts', detail: 'In the sandbox only', checked: scripts, onSelect: () => setScripts((s) => !s) }] : []),
+              ...(doc.lang === 'html' ? [{ label: 'Allow scripts', detail: 'In the sandbox only', checked: scripts, onSelect: () => setScripts(!scripts) }] : []),
               { label: copied ? 'Copied' : 'Copy source', onSelect: () => copy(doc.code) },
               { label: 'Download', onSelect: download },
             ]}
@@ -140,7 +150,17 @@ export function ArtifactView({ doc, onClose, phone = false }: { doc: PreviewDoc;
           </IconButton>
         </span>
       </div>
-      {scripts && <p className="nx-art-note">Scripts run in a sandbox with no network and no access to Conclave.</p>}
+      {note && (
+        <p className="nx-art-note flex items-center gap-3" data-scripts-note>
+          <span className="min-w-0 flex-1">{note}</span>
+          {/* the same switch as the menu's Allow scripts; it goes once scripts are on */}
+          {!scripts && js.inline && (
+            <Button variant="outline" size={phone ? 'touch' : 'xs'} onClick={() => setScripts(true)}>
+              Allow scripts
+            </Button>
+          )}
+        </p>
+      )}
       {(big || empty) && <p className="nx-art-note">{big ? 'Too large to preview. The source is below.' : 'Nothing to preview.'}</p>}
       <div className={cn('nx-art-body', view === 'preview' && framed && 'is-frame')}>
         {view === 'preview' && framed && scripts ? (

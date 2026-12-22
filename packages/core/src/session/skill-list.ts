@@ -12,6 +12,10 @@ import { resolveName } from '../extensions/registry';
  * name as before. When even the names do not fit, plugins are listed with
  * counts and the Skill tool's query finds the rest.
  *
+ * Copies of one skill (same description, or same name in another plugin or
+ * folder) take one description: under the budget they share a line, over it
+ * the others stay listed by name.
+ *
  * The result depends only on its inputs (no clock, no per-turn data), so a
  * session that passes the same first message gets the same text every turn.
  */
@@ -24,7 +28,7 @@ const NAMES_SHARE = 0.6;
 /** Keyword matches that get a description, at most. */
 const MAX_MATCHES = 12;
 
-const HEAD = '# Skills\nSkills are packaged instructions. When a task matches a skill, load it with the Skill tool before starting.';
+const HEAD = '# Skills\nBefore starting, use Skill to load the most relevant skill if one fits. When the task changes, search with Skill(query).';
 
 /** Rough token count: about four characters per token for English text. */
 export function estimateTokens(text: string): number {
@@ -42,9 +46,24 @@ export interface SkillListInput {
 }
 
 const line = (s: SkillDef) => `- ${s.name}: ${s.description}`;
+const shortOf = (s: Pick<SkillDef, 'name' | 'plugin'>) => (s.plugin && s.name.startsWith(`${s.plugin}:`) ? s.name.slice(s.plugin.length + 1) : s.name);
+const descKey = (d: string) => d.trim().replace(/\s+/g, ' ').toLowerCase();
+/** Two skills are copies when they share either key. */
+const copyKeys = (s: Pick<SkillDef, 'name' | 'description' | 'plugin'>) => [`n:${shortOf(s).toLowerCase()}`, `d:${descKey(s.description)}`];
+
+/** One line per description, in first-seen order: copies with the same description share it as `- a, b: text`. */
+export function skillLines(skills: Array<Pick<SkillDef, 'name' | 'description'>>): string[] {
+  const groups = new Map<string, { names: string[]; description: string }>();
+  for (const s of skills) {
+    const g = groups.get(descKey(s.description));
+    if (g) g.names.push(s.name);
+    else groups.set(descKey(s.description), { names: [s.name], description: s.description });
+  }
+  return [...groups.values()].map((g) => `- ${g.names.join(', ')}: ${g.description}`);
+}
 
 export function skillsSection({ skills, budget = DEFAULT_SKILL_TOKENS, wanted = [], context = '' }: SkillListInput): string {
-  const full = `${HEAD}\n${skills.map(line).join('\n')}`;
+  const full = `${HEAD}\n${skillLines(skills).join('\n')}`;
   if (budget <= 0 || estimateTokens(full) <= budget) return full;
 
   const described = new Set<SkillDef>();
@@ -52,10 +71,17 @@ export function skillsSection({ skills, budget = DEFAULT_SKILL_TOKENS, wanted = 
   const add = (s: SkillDef | undefined) => {
     if (s && !order.includes(s)) order.push(s);
   };
-  for (const w of wanted) add(resolveName(skills, w));
+  const own = new Set<SkillDef>();
+  for (const w of wanted) {
+    const s = resolveName(skills, w);
+    if (s) own.add(s);
+    add(s);
+  }
   for (const s of skills) if (s.source === 'project') add(s);
-  for (const s of matchSkills(skills, context).slice(0, MAX_MATCHES)) add(s);
+  for (const s of distinct(matchSkills(skills, context)).slice(0, MAX_MATCHES)) add(s);
   for (const s of skills) if (s.source !== 'plugin') add(s);
+  // a copy of a skill already described stays name-only; the agent's own skills always get theirs
+  const seen = new Set<string>();
 
   let counts = estimateTokens(nameLines(skills, new Set(), false)) > budget * NAMES_SHARE;
   const render = () => {
@@ -64,8 +90,10 @@ export function skillsSection({ skills, budget = DEFAULT_SKILL_TOKENS, wanted = 
     return [HEAD, ...top.map(line), ...(rest ? [restIntro(counts), rest] : [])].join('\n');
   };
   for (const s of order) {
+    if (!own.has(s) && copyKeys(s).some((k) => seen.has(k))) continue;
     described.add(s);
     if (estimateTokens(render()) > budget) described.delete(s);
+    else for (const k of copyKeys(s)) seen.add(k);
   }
   // shortcut: when the described set alone overflows (a huge `skills:` list), names go to counts; fine for real lists
   if (!counts && estimateTokens(render()) > budget) counts = true;
@@ -84,8 +112,7 @@ function nameLines(skills: SkillDef[], described: Set<SkillDef>, counts: boolean
   for (const s of skills) {
     if (described.has(s)) continue;
     const key = s.plugin ?? '';
-    const short = s.plugin && s.name.startsWith(`${s.plugin}:`) ? s.name.slice(s.plugin.length + 1) : s.name;
-    groups.set(key, [...(groups.get(key) ?? []), short]);
+    groups.set(key, [...(groups.get(key) ?? []), shortOf(s)]);
   }
   return [...groups]
     .map(([plugin, names]) => {
@@ -102,9 +129,31 @@ const STOP = new Set(
   ),
 );
 
-/** Lowercase words of three or more letters, a trailing plural s dropped, stop words out. */
+/** Two-letter English words; other two-letter terms (ui, ux, qa, ci, db, go) are kept. */
+const STOP2 = new Set('am an as at be by do eg he ie if in is it me my no of oh ok on or so to up us we'.split(' '));
+
+/** Lowercase words of two or more letters, a trailing plural s or -ing dropped, stop words out. */
 export function words(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z][a-z0-9+#]{2,}/g) ?? []).map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)).filter((w) => !STOP.has(w));
+  return (text.toLowerCase().match(/[a-z][a-z0-9+#]+/g) ?? []).map(stem).filter((w) => !STOP.has(w) && !STOP2.has(w));
+}
+
+function stem(w: string): string {
+  if (w.length > 4 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  if (w.length < 7 || !w.endsWith('ing')) return w;
+  const s = w.slice(0, -3);
+  // debugging: debug, but installing: install
+  return s.at(-1) === s.at(-2) && !'lsz'.includes(s.at(-1)!) ? s.slice(0, -1) : s;
+}
+
+/** The first skill of each copy set (same name past the plugin, or same description), order kept. */
+export function distinct<T extends Pick<SkillDef, 'name' | 'description' | 'plugin'>>(skills: T[]): T[] {
+  const seen = new Set<string>();
+  return skills.filter((s) => {
+    const k = copyKeys(s);
+    const dup = k.some((x) => seen.has(x));
+    for (const x of k) seen.add(x);
+    return !dup;
+  });
 }
 
 /**

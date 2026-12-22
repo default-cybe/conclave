@@ -7,6 +7,20 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- Security review desk: a Security session opens on a desk that lists its findings by state with their evidence, filters, per-row notes and remediation, and a Markdown draft to copy or download. The chat, Stop, approvals and queued messages stay one tab away, and the chat opens by itself when something waits on you.
+- Report import on the review desk: open a local SARIF 2.1.0, garak eval JSONL or KTAP file (up to 2 MiB). It is read on this device only, never sent to the model or the hub, and goes when you leave the session.
+- Local tools on the review desk: a JSON formatter, a time and Unix converter and a side-by-side diff that run only in the tab and clear on close.
+- UI design skills (MengTo, Markdown only) in the catalog and a new UI design pack, both off by default.
+
+### Changed
+- HTML previews on web, Android and iOS say when a page uses scripts that are off and may look blank. Allow scripts now resets for each new preview.
+- The skills list groups copies of one skill under one description and finds two-letter terms (UI, QA) and -ing forms. The Skill tool search shows each copy once.
+- ShareFile and the web-studio skill tell agents that previews run with scripts off, so HTML files show their real content without JavaScript.
+- Catalog pins for superpowers (7.1.0) and mattpocock skills (1.3.2) move to their checked releases.
+
 ## [0.4.155] - 2026-12-22
 
 ### Added

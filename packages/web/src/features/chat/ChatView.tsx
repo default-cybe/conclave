@@ -63,6 +63,7 @@ import { addToSplit, saveSplit, shownSplit } from './split';
 import { IncognitoMark } from '@/features/conversation/incognito';
 import { Slot, useNext } from '@/lib/next';
 import { useNextChatMenu } from '@/features/next/chat/menuItems';
+import { ReviewSwitch } from '@/features/review/ReviewSwitch';
 import '@/features/next/chat/register';
 
 export function ChatView({ session, column }: { session: Session; /** Shown as a column of Side by side. */ column?: { onRemove: () => void } }) {
@@ -72,6 +73,8 @@ export function ChatView({ session, column }: { session: Session; /** Shown as a
   const wide = useIsWide();
   const contextOpen = useUi((s) => s.contextOpen);
   const panelShown = wide && contextOpen;
+  // a Security session with the mode on opens on its review desk, the chat a tab away (features/review)
+  const review = useModeOn('security') && modeOf(session) === 'security';
 
   useEffect(() => retainTranscript(session.id), [session.id]);
   // the transcript says its notices ("Stopped", an error), so the hub's toasts for it are dropped
@@ -132,7 +135,7 @@ export function ChatView({ session, column }: { session: Session; /** Shown as a
         <FriendShareLine session={session} className="shrink-0 px-5 py-1.5" />
         {/* a hunt opened by a link while Security is off in Settings */}
         {modeOf(session) === 'security' && <ModeOffNote mode="security" className="shrink-0 px-5" />}
-        <PhoneTranscript session={session} />
+        {review ? <ReviewSwitch key={session.id} session={session} chat={<PhoneTranscript session={session} />} /> : <PhoneTranscript session={session} />}
         <Docked>
           <RepoBar session={session} />
           <LocationBanner session={session} />
@@ -152,7 +155,7 @@ export function ChatView({ session, column }: { session: Session; /** Shown as a
       <ImportedLine session={session} className="shrink-0 border-b border-rule px-8 py-1.5 phone:px-4" />
       <FriendShareLine session={session} className="shrink-0 border-b border-rule px-8 py-1.5 phone:px-4" />
       {modeOf(session) === 'security' && <ModeOffNote mode="security" className="shrink-0 border-b border-rule px-8 phone:px-4" />}
-      <MessageList session={session} />
+      {review ? <ReviewSwitch key={session.id} session={session} chat={<MessageList session={session} />} /> : <MessageList session={session} />}
       <Docked>
         {todos && !panelShown && <TodoStrip todos={todos} />}
         <LocationBanner session={session} />

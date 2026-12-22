@@ -9,10 +9,18 @@ import WebKit
 struct PreviewSheet: View {
     let code: String
     let lang: String
+    /// Html with inline scripts: blank with them off when its scripts draw it. Worked out once, not per render.
+    private let inline: Bool
     @State private var view = "preview"
     @State private var scripts = "off"
     @State private var copied = false
     @Environment(\.dismiss) private var dismiss
+
+    init(code: String, lang: String) {
+        self.code = code
+        self.lang = lang
+        inline = lang == "html" && Self.hasInlineScript(code)
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,6 +33,13 @@ struct PreviewSheet: View {
                         .accessibilityIdentifier("preview-scripts")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
+                // a page drawn by its scripts (an empty #app) is blank with them off; the switch above is the way on
+                if view == "preview", scripts == "off", inline {
+                    Text("This page uses scripts, which are off, so it may look blank. Turn on Allow scripts to run them in the sandbox.")
+                        .font(.sans(13)).foregroundStyle(Tone.fg3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 8)
+                }
                 Rectangle().fill(Tone.rule).frame(height: 1)
                 if view == "preview" {
                     SandboxPage(html: CodePreview.document(code, lang: lang, scripts: scripts == "on"), scripts: scripts == "on")
@@ -53,6 +68,33 @@ struct PreviewSheet: View {
                 }
             }
         }
+    }
+}
+
+extension PreviewSheet {
+    /// A script with a body and no src (web render.ts pageScripts): those run once scripts are on. Linear: range(of:) only.
+    static func hasInlineScript(_ code: String) -> Bool {
+        let ns = code as NSString
+        func find(_ s: String, _ from: Int) -> Int {
+            ns.range(of: s, options: .caseInsensitive, range: NSRange(location: from, length: ns.length - from)).location
+        }
+        var i = find("<script", 0)
+        while i != NSNotFound {
+            let gt = find(">", i)
+            if gt == NSNotFound { return false }
+            let attrs = ns.substring(with: NSRange(location: i + 7, length: gt - i - 7)).lowercased()
+            // <scripts>, <script-x>: not a script tag
+            if let c = attrs.first, !c.isWhitespace, c != "/" { i = find("<script", gt + 1); continue }
+            let close = find("</script", gt + 1)
+            let end = close == NSNotFound ? ns.length : close
+            let type = attrs.range(of: #"(^|\s)type\s*=\s*["']?[^"'\s>]+"#, options: .regularExpression).map { String(attrs[$0]) }
+            // json, templates and import maps never run
+            let js = type == nil || ["module", "javascript", "ecmascript"].contains { type!.contains($0) }
+            let body = ns.substring(with: NSRange(location: gt + 1, length: end - gt - 1))
+            if js, attrs.range(of: #"(^|\s)src\s*="#, options: .regularExpression) == nil, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+            i = close == NSNotFound ? NSNotFound : find("<script", close)
+        }
+        return false
     }
 }
 
