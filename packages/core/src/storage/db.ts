@@ -3,6 +3,7 @@ import { migratePeople } from '../people/migrate';
 import { migrateSharedChats } from '../people/shared-chats';
 import { ensureColumn } from '../people/tables';
 import { ensureReviewNotes } from '../review/notes';
+import { ensureBugs } from '../review/bugs';
 
 /**
  * One SQLite file holds everything: sessions, messages, tasks, routines,
@@ -411,6 +412,8 @@ export function openDb(file: string): Db {
   migrateGatewayKeys(db);
   // the review desk's notes on finding notices (review/notes.ts)
   ensureReviewNotes(db);
+  // the Bug dashboard (review/bugs.ts)
+  ensureBugs(db);
   // Reflect's report (assistant/recap.ts) reads messages by time: without this every report scanned all of them (7 s on a 3 GB hub)
   db.exec('CREATE INDEX IF NOT EXISTS messages_created ON messages(created_at)');
   // https://www.sqlite.org/pragma.html#pragma_optimize: long-lived connections run this once at open, then periodically

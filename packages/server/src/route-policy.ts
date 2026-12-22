@@ -198,6 +198,8 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   // the review desk (routes-review.ts): the caller's own Security findings; someone else's id is 404 in the handler
   'GET /api/review/findings': 'self',
   'PATCH /api/review/findings/:messageId': 'self',
+  // the Bug dashboard (routes-review.ts): the caller's own bugs, read only
+  'GET /api/bugs': 'self',
   // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
   'GET /api/next/model-speed': 'self',
   // theme packs (routes-themes.ts): 404 unless the owner with ui.next on

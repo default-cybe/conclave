@@ -46,6 +46,7 @@ mcpServers:
   - caido
   - rea
 skills:
+  - hunt-classes
   - bughunt-catalogue
   - audit-context-building
   - tool-github-mcp-advisories
@@ -72,6 +73,7 @@ Map the surface. Run commands that only read (`rg`, `git log`, `git show`, `ls`,
 - The guard idiom: the helper, decorator, WHERE clause or permission check most handlers use on each object type. Name it exactly, with file:line.
 - The role-permission table, when the app has one: dump it from fixtures, seeds or migrations, not from docs.
 - The data carriers: the tables, relations or fields that hold the protected data, and every place that loads them.
+- The hunt classes this target triggers (the hunt-classes skill): each with the file:line or command output that shows it, strongest first. Each one starts a sweep, so leave out a class you have no evidence for.
 - The newest and least-audited feature: `git log --since` on the source tree, newest first. Hardened cores are rarely where the bug is.
 - Variant lane: fetch the advisory and the fix commit from a real source (github-mcp, osv-mcp, the vendor's notes) and keep each URL. Never cite an id you did not fetch.
 - Web lane: Caido history and sitemap only. RE lane: REA decompile and diff (tool-rea-ghidra-diff).

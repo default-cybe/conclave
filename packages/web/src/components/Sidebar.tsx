@@ -32,7 +32,7 @@ import { MoveToFolder } from '@/features/next/side/MoveToFolder';
 import { useNext } from '@/lib/next';
 import { useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation } from 'wouter';
-import { ArrowUpDown, CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, ShieldCheck, SquarePen, Sun, Target } from 'lucide-react';
+import { ArrowUpDown, Bug, CalendarClock, ChevronDown, ChevronRight, Ellipsis, Inbox, ListTodo, PanelLeft, PanelLeftClose, Plus, Presentation, Search, ShieldCheck, SquarePen, Sun, Target } from 'lucide-react';
 import type { Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { attempt, removeKey, upsertSession, useHub } from '@/store/store';
@@ -87,6 +87,7 @@ export const SIDE_ROWS: Record<string, { to: string; label: string; Icon: Icon; 
   '/goals': { to: '/goals', label: 'Goals', Icon: Target },
   '/routines': { to: '/routines', label: 'Routines', Icon: CalendarClock },
   '/security': { to: '/security', label: 'Security desk', Icon: ShieldCheck },
+  '/bugs': { to: '/bugs', label: 'Bug dashboard', Icon: Bug },
 };
 
 /** The mode the sidebar lists and starts: the open one, or Chat when it is a mode turned off in Settings (a hunt or Canvas opened by a link). */

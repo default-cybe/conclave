@@ -8,7 +8,7 @@
  * transcript, so no export, share, search index or model context reads them. A note goes
  * with its message or session (FK cascade) and with its account (people/tables.ts).
  */
-import type { ReviewPage, ReviewRow } from '../client/review';
+import type { ReviewPage, ReviewRow, ReviewSurface } from '../client/review';
 import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE } from '../client/review';
 import type { Db } from '../storage/db';
 import { ensureAccountColumn } from '../people/tables';
@@ -37,15 +37,17 @@ export class ReviewConflictError extends Error {}
 
 // Every rule of what a row is, in one place: list and save both use it. The incognito test is
 // storage/repos.ts notIncognito, written out: openDb imports this file, and repos imports openDb's.
-const VISIBLE = `
+const NOTICES = `
   FROM messages m
   JOIN sessions s ON s.id = m.session_id
   LEFT JOIN review_notes n ON n.message_id = m.id AND n.account_id = $acct
   WHERE s.account_id = $acct AND COALESCE(s.incognito, 0) = 0
     AND json_extract(s.chat, '$.security') = 1
     AND json_extract(s.meta, '$.friendShare') IS NULL
-    AND m.role = 'assistant' AND m.kind = 'notice'
-    AND json_extract(m.meta, '$.type') = 'finding'`;
+    AND m.role = 'assistant' AND m.kind = 'notice'`;
+const VISIBLE = `${NOTICES} AND json_extract(m.meta, '$.type') = 'finding'`;
+/** Hunts whose mapped entry points the first page carries. */
+const SURFACES = 20;
 
 const COLS = 'm.id, m.session_id, m.created_at, m.meta, s.title, s.device, s.cwd, n.note, n.fix, n.revision';
 
@@ -76,6 +78,20 @@ function toRow(r: Row): ReviewRow {
     note: r.note ?? '',
     fix: r.fix ?? '',
     revision: r.revision ?? 0,
+    ...recorded(meta),
+  };
+}
+
+/** What a hunt records beside the finding, each field only when it is well formed. */
+function recorded(meta: Record<string, unknown>): Partial<ReviewRow> {
+  const needs = Array.isArray(meta.needs) ? meta.needs.filter((x): x is string => typeof x === 'string').slice(0, 10) : [];
+  return {
+    ...(str(meta.entry) ? { entry: str(meta.entry).slice(0, 500) } : {}),
+    ...(/^CWE-\d{1,5}$/.test(str(meta.cwe)) ? { cwe: str(meta.cwe) } : {}),
+    ...(str(meta.huntClass) ? { huntClass: str(meta.huntClass).slice(0, 60) } : {}),
+    ...(meta.severity === 'high' || meta.severity === 'medium' || meta.severity === 'low' ? { severity: meta.severity } : {}),
+    ...(str(meta.yields) ? { yields: str(meta.yields).slice(0, 60) } : {}),
+    ...(needs.length ? { needs } : {}),
   };
 }
 
@@ -107,7 +123,20 @@ export class ReviewNotes {
       )
       .all(params as never) as Row[];
     const items = rows.slice(0, REVIEW_PAGE_SIZE).map(toRow);
-    return rows.length > REVIEW_PAGE_SIZE ? { items, next: encodeCursor(items[items.length - 1]) } : { items };
+    const surface = cur ? [] : this.surface(accountId, opts.sessionId);
+    return { items, ...(rows.length > REVIEW_PAGE_SIZE ? { next: encodeCursor(items[items.length - 1]) } : {}), ...(surface.length ? { surface } : {}) };
+  }
+
+  /** The entry points the caller's newest hunts mapped (lib.notice type "surface"). */
+  private surface(accountId: string, sessionId?: string): ReviewSurface[] {
+    const rows = this.db
+      .query(`SELECT ${COLS} ${NOTICES} AND json_extract(m.meta, '$.type') = 'surface' AND ($sid IS NULL OR s.id = $sid) ORDER BY m.created_at DESC, m.id DESC LIMIT ${SURFACES}`)
+      .all({ acct: accountId, sid: sessionId ?? null } as never) as Row[];
+    return rows.map((r) => {
+      const list = (JSON.parse(r.meta!) as { entries?: unknown }).entries;
+      const entries = (Array.isArray(list) ? list : []).map((e) => ({ entry: str(e?.entry), where: str(e?.where) })).filter((e) => e.entry);
+      return { sessionId: r.session_id, device: r.device ?? 'local', cwd: r.cwd, createdAt: r.created_at, entries };
+    });
   }
 
   /** One row the caller may see, or undefined (unknown, someone else's, or not a finding). */

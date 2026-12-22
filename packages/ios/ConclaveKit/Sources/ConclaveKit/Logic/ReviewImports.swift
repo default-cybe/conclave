@@ -407,7 +407,7 @@ public enum ReviewImports {
             let at = "KTAP line \(i + 1)"
             let body = trimStart(raw)
             if body.isEmpty { continue }
-            let indent = raw.utf16.count - body.utf16.count
+            let indent = raw.unicodeScalars.count - body.unicodeScalars.count
             let structural = body.hasPrefix("KTAP version") || body.hasPrefix("TAP version") || body.hasPrefix("1..") || body.hasPrefix("# Subtest:")
                 || startsWord(body, "ok") || startsWord(body, "not ok")
             if !structural {

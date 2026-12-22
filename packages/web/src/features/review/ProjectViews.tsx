@@ -72,7 +72,7 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
   const [graphFilter, setGraphFilter] = useState<RowFilter>();
   const [picked, setPicked] = useState<string | null>(null);
   // A graph always shows one project. Never fall through to a different folder for an empty project.
-  const graphProject = currentProject ?? rows[0];
+  const graphProject = currentProject ?? rows[0] ?? inbox.surface[0];
   const filter = view !== 'graph' ? listFilter : graphFilter ?? { ...NO_FILTER, project: graphProject ? projectKey(graphProject) : '' };
   const setFilter = (next: RowFilter) => {
     setPicked(null);
@@ -119,7 +119,8 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
         </button>
       </p>
     );
-  if (!rows.length)
+  // a hunt maps its endpoints before it finds anything
+  if (!rows.length && !(view === 'graph' && inbox.surface.length))
     return (
       <div className="mt-8 max-w-[640px]">
         <EmptyState>No findings from Security sessions yet. When a hunt posts one, it shows here with its project, session and evidence.</EmptyState>
@@ -168,8 +169,8 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
         </>
       )}
       {view === 'graph' && (
-        <div className={cn('mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4', detail && '@4xl:grid-cols-[minmax(0,1fr)_minmax(280px,30%)]')}>
-          <EvidenceGraph rows={scoped} onSelect={pick} />
+        <div data-graph-frame className={cn('mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4', detail && '@4xl:grid-cols-[minmax(0,1fr)_minmax(280px,30%)]')}>
+          <EvidenceGraph rows={scoped} surface={inbox.surface.filter((s) => (filter.session === 'all' ? projectKey(s) === filter.project : s.sessionId === filter.session))} onSelect={pick} onClear={() => setPicked(null)} />
           {detail && <aside aria-label="Selected evidence" className="min-w-0 border-t border-rule pt-4 @4xl:max-h-[76vh] @4xl:overflow-y-auto @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-4">{detail}</aside>}
         </div>
       )}

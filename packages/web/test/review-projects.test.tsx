@@ -416,14 +416,31 @@ describe('the views as used', () => {
     await v.unmount();
   });
 
-  test('graph labels distinguish recorded endpoints and source references without inferring weaknesses', async () => {
-    const { locationInfo, weaknessTag } = await import('../src/features/review/graphModel');
-    expect(locationInfo('GET /receipts/{id}?key=private')).toEqual({ kind: 'Endpoint', method: 'GET', label: '/receipts/{id}' });
-    expect(locationInfo('https://example.test/profile#x')).toEqual({ kind: 'Endpoint', label: 'example.test/profile' });
-    expect(locationInfo('src/views/receipt.ts:82:3')).toEqual({ kind: 'Source', label: 'receipt.ts', line: '82:3' });
+  test('graph labels distinguish recorded endpoints and source references', async () => {
+    const { locationInfo } = await import('../src/features/review/graphModel');
+    expect(locationInfo('GET /receipts/{id}?key=private')).toEqual({ kind: 'Endpoint', method: 'GET', label: '/receipts/{id}', path: '/receipts/{id}' });
+    expect(locationInfo('https://example.test/profile#x')).toEqual({ kind: 'Endpoint', label: 'example.test/profile', path: 'example.test/profile' });
+    expect(locationInfo('src/views/receipt.ts:82:3')).toEqual({ kind: 'Source', label: 'receipt.ts', line: '82', path: 'src/views/receipt.ts' });
     expect(locationInfo('unmapped component').kind).toBe('Location');
-    expect(weaknessTag('Receipt policy [CWE-200]')).toBe('CWE-200');
-    expect(weaknessTag('Receipt policy')).toBeUndefined();
+  });
+
+  test('the graph opens on mapped endpoints before a hunt has any finding, and only for its own project', async () => {
+    const surface = [{ sessionId: 'h', device: 'arch', cwd: '/live/billing', createdAt: 1, entries: [{ entry: 'GET /receipts', where: '' }] }];
+    Object.assign(api(), { reviewFindings: async () => ({ items: [], surface }) });
+    const { ProjectViews } = await import('../src/features/review/ProjectViews');
+    const v = await mount(<ProjectViews view="graph" onOpen={() => {}} />);
+    try {
+      expect(v.text()).toContain('/receipts');
+      expect(v.text()).toContain('1 with no finding');
+    } finally {
+      await v.unmount();
+    }
+    const other = await mount(<ProjectViews view="graph" currentProject={{ device: 'arch', cwd: '/empty' }} onOpen={() => {}} />);
+    try {
+      expect(other.text()).not.toContain('/receipts');
+    } finally {
+      await other.unmount();
+    }
   });
 
   test('the graph opens in the session project, not the newest look-alike folder', async () => {
@@ -481,8 +498,8 @@ describe('the views as used', () => {
 
 describe('where the desk is', () => {
   test('a Security desk row in Security mode on the sidebar and the phone drawer; a page with a back arrow', () => {
-    expect(MODE_PAGES.security).toEqual(['/security']);
-    expect(sidePages('security', false)).toEqual(['/approvals', '/security']);
+    expect(MODE_PAGES.security).toEqual(['/security', '/bugs']);
+    expect(sidePages('security', false)).toEqual(['/approvals', '/security', '/bugs']);
     expect(sidePages('code', false)).not.toContain('/security');
     expect(phonePlace('/security')).toBe('page');
     expect(phoneTitle('/security?view=assets')).toEqual({ title: 'Security desk', back: '/' });
@@ -492,16 +509,48 @@ describe('where the desk is', () => {
     expect(app).toContain('<Route path="/security" component={SecurityPage} />');
   });
 
-  test('the page has the four views as tabs, and says when Security is off', async () => {
+  test('the page has the four views and the weaknesses as tabs, and says when Security is off', async () => {
     fakeHub([]);
     useHub.setState({ me: { preferences: { modes: { security: false } } } } as never);
     const { default: SecurityPage } = await import('../src/features/review/SecurityPage');
     const { act } = await import('react');
     const v = await mount(<SecurityPage />);
-    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['All findings', 'Assets', 'Compare', 'Graph']);
+    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['All findings', 'Assets', 'Compare', 'Graph', 'Weaknesses']);
     expect(v.text()).toContain('Security is off in Settings.');
     await act(async () => void useHub.setState({ me: { preferences: { modes: { security: true } } } } as never));
     expect(v.text()).not.toContain('Security is off in Settings.');
+    await v.unmount();
+  });
+
+  test('the weaknesses need no hub rows: the tree, a pick, a CVE search and the filter', async () => {
+    const { calls } = fakeHub([]);
+    const { default: Weaknesses } = await import('../src/features/review/ClassificationReference');
+    const v = await mount(<Weaknesses />);
+    expect(calls).toEqual([]);
+    expect(v.text()).toContain('Hunt classes sweep 356 of 957 weaknesses. 601 are not swept.');
+    expect(v.text()).toContain('It does not mean your code was tested or is safe.');
+    expect(v.q('[aria-label="Weakness tree"] > li')).toHaveLength(10);
+    await v.click(v.q('[aria-label="Open CWE-664"]')[0]);
+    expect(v.q('[aria-label="Under CWE-664"] > li')).toHaveLength(29);
+
+    const search = v.q('input[aria-label="Search weaknesses"]')[0];
+    await v.type(search, 'CVE-2024-37032');
+    expect(v.text()).toContain('MITRE cites CVE-2024-37032 under 4 weaknesses.');
+    expect(v.q('[aria-label="Matching weaknesses"] > li')).toHaveLength(4);
+    await v.type(search, 'cve-1999-99999');
+    expect(v.text()).toContain('MITRE cites no weakness for CVE-1999-99999.');
+    expect(v.q('a').map((a) => a.getAttribute('href'))).toEqual(['https://nvd.nist.gov/vuln/detail/CVE-1999-99999']);
+
+    await v.type(search, '787');
+    await v.click(v.q('[aria-label="Matching weaknesses"] button')[0]);
+    const detail = v.q('article[aria-label="CWE-787"]')[0];
+    for (const w of ['length-copy', 'MUS Memory Use', 'CWE-119', 'Also cited under']) expect(detail.textContent).toContain(w);
+    for (const a of detail.querySelectorAll('a')) expect([a.getAttribute('target'), a.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer']);
+    await v.type(search, '20');
+    await v.click(v.q('[aria-label="Matching weaknesses"] button')[0]);
+    expect(v.q('article')[0].textContent).toContain('Discouraged');
+    await v.click(v.button('Not swept'));
+    expect(v.q('[aria-label="Matching weaknesses"] > li')).toHaveLength(1);
     await v.unmount();
   });
 

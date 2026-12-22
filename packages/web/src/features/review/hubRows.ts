@@ -12,7 +12,7 @@
  */
 import { create } from 'zustand';
 import { ApiError, type ReviewRow } from '@conclave/core/client';
-import { REVIEW_NOTE_MAX } from '@conclave/core/client/review';
+import { REVIEW_NOTE_MAX, type ReviewSurface } from '@conclave/core/client/review';
 import type { Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { folderName } from '@/lib/format';
@@ -35,6 +35,8 @@ export interface InboxLoad {
   status: LoadStatus;
   ids: string[];
   next?: string;
+  /** Entry points the newest hunts mapped. */
+  surface: ReviewSurface[];
   /** A Load more is on the way. */
   more: boolean;
   error?: string;
@@ -54,7 +56,7 @@ interface State {
   sessions: Record<string, SessionLoad>;
 }
 
-const EMPTY: State = { byId: {}, inbox: { status: 'idle', ids: [], more: false }, sessions: {} };
+const EMPTY: State = { byId: {}, inbox: { status: 'idle', ids: [], surface: [], more: false }, sessions: {} };
 export const useReviewRows = create<State>(() => EMPTY);
 
 /** Back to nothing loaded (tests, and a new hub connection). */
@@ -92,13 +94,28 @@ export function cleanRow(v: unknown): ReviewRow | undefined {
     note: str(r.note, NOTE_MAX),
     fix: str(r.fix, NOTE_MAX),
     revision: Number.isSafeInteger(r.revision) ? Number(r.revision) : 0,
+    ...(str(r.entry) ? { entry: str(r.entry, 500) } : {}),
+    ...(/^CWE-\d{1,5}$/.test(str(r.cwe)) ? { cwe: str(r.cwe) } : {}),
+    ...(str(r.huntClass) ? { huntClass: str(r.huntClass, 60) } : {}),
+    ...(r.severity === 'high' || r.severity === 'medium' || r.severity === 'low' ? { severity: r.severity } : {}),
+    ...(str(r.yields) ? { yields: str(r.yields, 60) } : {}),
+    ...(Array.isArray(r.needs) ? { needs: r.needs.map((n) => str(n, 60)).filter(Boolean) } : {}),
   };
 }
 
-function rowsOf(page: unknown): { items: ReviewRow[]; next?: string } {
-  const p = (page ?? {}) as { items?: unknown; next?: unknown };
+/** One hunt's mapped entry points, checked like a row. */
+function cleanSurface(v: unknown): ReviewSurface | undefined {
+  const s = (v ?? {}) as Record<string, unknown>;
+  if (!str(s.sessionId) || !Array.isArray(s.entries)) return undefined;
+  const entries = s.entries.map((e) => ({ entry: str(e?.entry, 500), where: str(e?.where, 500) })).filter((e) => e.entry);
+  return { sessionId: str(s.sessionId, 200), device: str(s.device, 200), cwd: str(s.cwd, 2000), createdAt: Number(s.createdAt) || 0, entries };
+}
+
+function rowsOf(page: unknown): { items: ReviewRow[]; next?: string; surface: ReviewSurface[] } {
+  const p = (page ?? {}) as { items?: unknown; next?: unknown; surface?: unknown };
   const items = (Array.isArray(p.items) ? p.items : []).map(cleanRow).filter((r): r is ReviewRow => !!r);
-  return { items, next: typeof p.next === 'string' && p.next ? p.next : undefined };
+  const surface = (Array.isArray(p.surface) ? p.surface : []).map(cleanSurface).filter((s): s is ReviewSurface => !!s);
+  return { items, next: typeof p.next === 'string' && p.next ? p.next : undefined, surface };
 }
 
 /** A hub from before review rows: no route (404 and the like) or a client without the call. */
@@ -135,7 +152,7 @@ export async function loadInbox(more = false): Promise<void> {
     const page = rowsOf(await api().reviewFindings(more ? { cursor: now.next } : undefined));
     putRows(page.items);
     const ids = page.items.map((r) => r.id);
-    setInbox((i) => ({ status: 'ready', ids: more ? [...new Set([...i.ids, ...ids])] : ids, next: page.next, more: false }));
+    setInbox((i) => ({ status: 'ready', ids: more ? [...new Set([...i.ids, ...ids])] : ids, next: page.next, surface: more ? i.surface : page.surface, more: false }));
   } catch (e) {
     if (isUnavailable(e)) setInbox({ status: 'unavailable', ids: [], next: undefined, more: false });
     // a failed Load more keeps the rows already shown

@@ -20,12 +20,30 @@ export interface ReviewRow {
   fix: string;
   /** 0 before the first save; each save adds 1. */
   revision: number;
+  /** What the hunt recorded, absent when it did not: the route that reaches it, its CWE and hunt class, and what it gives and takes. */
+  entry?: string;
+  cwe?: string;
+  huntClass?: string;
+  severity?: 'high' | 'medium' | 'low';
+  yields?: string;
+  needs?: string[];
+}
+
+/** The entry points a hunt's recon mapped, with or without a finding on them. */
+export interface ReviewSurface {
+  sessionId: string;
+  device: string;
+  cwd: string;
+  createdAt: number;
+  entries: Array<{ entry: string; where: string }>;
 }
 
 /** GET /api/review/findings: newest first, 100 a page; next is the cursor for the page after, absent on the last. */
 export interface ReviewPage {
   items: ReviewRow[];
   next?: string;
+  /** On the first page only, newest first, absent when no hunt mapped one. */
+  surface?: ReviewSurface[];
 }
 
 /** PATCH /api/review/findings/:messageId. revision is the one the caller read; a stale one answers 409. */

@@ -203,6 +203,23 @@ describe('listing', () => {
     expect(owner.map((r) => r.id)).toEqual([ownerFinding]);
   });
 
+  test('what a hunt recorded comes through, malformed values do not, and mapped entry points come only to their owner', async () => {
+    const bob = people.bob;
+    const hunt = await security(bob.id);
+    const post = (meta: Record<string, unknown>) => engine.addMessage(hunt, { role: 'assistant', kind: 'notice', content: [{ type: 'text', text: 'x' }], meta: { level: 'info', ...meta } }).id;
+    const good = post({ type: 'finding', title: 'A', state: 'partial', entry: 'GET /orders/{id}', cwe: 'CWE-639', huntClass: 'sibling-gap', severity: 'high', yields: 'read-other-tenant', needs: ['id-disclosure'] });
+    const bad = post({ type: 'finding', title: 'B', state: 'partial', entry: 7, cwe: 'CWE-x', severity: 'urgent', needs: 'id-disclosure' });
+    post({ type: 'surface', target: 'acme', entries: [{ entry: 'GET /orders', where: 'src/o.ts:1' }, { where: 'no entry' }, null] });
+    const page = (await call(bob.token, 'GET', `/api/review/findings?sessionId=${hunt}`)).body;
+    const at = (id: string) => page.items.find((r: ReviewRow) => r.id === id);
+    expect(page.items).toHaveLength(2);
+    expect(at(good)).toMatchObject({ entry: 'GET /orders/{id}', cwe: 'CWE-639', huntClass: 'sibling-gap', severity: 'high', yields: 'read-other-tenant', needs: ['id-disclosure'] });
+    for (const k of ['entry', 'cwe', 'severity', 'needs']) expect(at(bad)).not.toHaveProperty(k);
+    expect(page.surface).toMatchObject([{ sessionId: hunt, entries: [{ entry: 'GET /orders', where: 'src/o.ts:1' }] }]);
+    expect((await call(people.alice.token, 'GET', '/api/review/findings')).body).not.toHaveProperty('surface');
+    engine.repos.sessions.delete(hunt);
+  });
+
   test('a bad cursor is 400', async () => {
     for (const c of ['nope', Buffer.from('1:../x').toString('base64url'), 'x'.repeat(300)]) expect((await call(people.alice.token, 'GET', `/api/review/findings?cursor=${c}`)).status).toBe(400);
   });

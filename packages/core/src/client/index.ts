@@ -255,6 +255,7 @@ export type * from './updates';
 // ----- review desk: finding notes across the caller's Security sessions -----
 import type { ReviewNoteInput, ReviewPage, ReviewRow } from './review';
 export type * from './review';
+export type * from './bugs';
 // ----- hook recipes DTOs: block "hook recipes", docs/design/ECOSYSTEM.md 2.2 -----
 import type { HookRecipe, RecipeTarget } from '../extensions/hook-recipes';
 import type { RecipeTestResult } from '../catalog/types';
@@ -2253,6 +2254,8 @@ export class ConclaveClient {
   reviewFindings = (opts?: { cursor?: string; sessionId?: string }) => this.request<ReviewPage>('GET', '/api/review/findings', undefined, { cursor: opts?.cursor, sessionId: opts?.sessionId });
   /** Save a finding's note and fix; revision is the one read, a stale one throws ApiError 409. */
   saveReviewNote = (id: string, body: ReviewNoteInput) => this.request<ReviewRow>('PATCH', `/api/review/findings/${encodeURIComponent(id)}`, body);
+  /** The caller's Bug dashboard, newest updated first (review/bugs.ts). */
+  bugs = () => this.request<import('./bugs').BugList>('GET', '/api/bugs');
   /** Put a chat in a folder (out of any other), or in none with null. */
   fileChat = (sessionId: string, folderId: string | null) => this.request<import('./folders').ChatFolder[]>('PUT', `/api/chat-folders/items/${encodeURIComponent(sessionId)}`, { folderId });
   setAssistantPrefs = (patch: PrefsPatch) => this.request<AssistantSettingsDto>('PATCH', '/api/assistant/prefs', patch);

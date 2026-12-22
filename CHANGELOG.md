@@ -10,10 +10,18 @@ like `## [0.4.16] - 2026-10-24`.
 ## [Unreleased]
 
 ### Added
+- Bug dashboard in Security mode's side panel: every bug you found and reported, with status, severity, weakness and reference. Tell the Security agent when one changes.
+- Weaknesses tab on the Security desk (web): all 957 MITRE CWE 5.1 weaknesses as a tree, searchable by CWE, CVE, name, hunt class or NIST Bugs Framework class. Each shows its parents and children, MITRE's mapping advice, the hunt classes that sweep it and the example CVEs MITRE cites, with the other weaknesses a CVE is cited under. A filter shows what no hunt class sweeps yet.
+- Convert and Look up in Local tools: Convert detects the encoding by itself and peels nested layers (URL, Base64, hex, gzip, JWT, JSON and more), and you can still pick Base64, URL, hex, HTML entities, JWT, ROT13 or a SHA hash. Look up links to the right sites for a CVE, CWE, domain, hash or product. Nothing leaves the tab until you open a link.
 - Security desk across projects: a new page on web, Android, iPhone and iPad lists the findings of all your own Security sessions, newest first, grouped by project (device and full folder). It has an inventory of recorded locations, filters, and a compare of two sessions of one project that says "not seen", never "fixed", and marks partial data.
 - Notes and fixes on findings are now kept on the hub (`GET /api/review/findings`, `PATCH /api/review/findings/:messageId`). Each save has a revision, so a stale save is refused and shown to merge. Only the session's own account sees them, never incognito sessions or shares, and they survive a restart. Imported reports stay local.
-- Evidence graph on the Security desk (web, Android, iOS): a map you can pan, zoom and select, linking each finding to its project, its recorded location and a fix text other findings share. It draws only what was recorded and never infers links between findings.
+- Attack map on the Security desk (web and desktop): a node map with the project in the middle, its endpoints and files around it, the findings on them by severity, and the weaknesses they share. Endpoints a hunt mapped but found nothing on show too, and dashed arrows mark two findings worth testing as a chain. Point at a mark to see what it connects to, drag it, or switch to Paths or List. Android and iOS have a simpler graph of findings and locations.
+- Hunts pick their own bug classes: `security-hunt` maps the entry points, matches 21 hunt classes to what the code shows, sweeps up to 8 of them in full beside its three open routes, and reports how many sites each sweep listed and read. Leads are kept by priority, carry a CWE and what they give and need, and the run ends with candidate chains. The Security agent starts it when you name a target. You still confirm the scope and approve any live host.
+- Recon skill for in-scope hosts: certificates from crt.sh, ports with nmap and content with gobuster, at the scope's rate.
 - `conclave review` in the CLI: list, group by project, trace one finding, compare two sessions and save a note from a file or stdin with a revision check.
+
+### Fixed
+- The scope guard reads the target of `gobuster -u`, `gobuster dns -d`, `ffuf -u` and similar scanners when it is written without `https://`. Before, such a host was not checked.
 
 ## [0.4.156] - 2026-12-22
 

@@ -1,7 +1,8 @@
 /**
- * Local tools in the review desk (features/review/LocalTools.tsx): JSON
- * formatter, time / Unix converter and side-by-side diff. Pure helpers are
- * checked for caps and errors; the dialog is rendered into linkedom like
+ * Local tools in the review desk (features/review/LocalTools.tsx): Convert
+ * and Look up (their logic is in codec.test.ts), JSON formatter, time / Unix
+ * converter and side-by-side diff. Pure helpers are checked for caps and
+ * errors; the dialog is rendered into linkedom like
  * attached-image-viewer.test.tsx, with network, storage and clipboard watched.
  *
  *   bun test packages/web/test/review-local-tools.test.tsx
@@ -9,6 +10,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { OPS } from '../src/features/review/codec';
 import { DIFF_MAX_CHARS, DIFF_MAX_LINES, JSON_MAX_CHARS, TIME_MAX_CHARS, convertTime, formatJson, sideBySide } from '../src/features/review/LocalTools';
 
 describe('formatJson', () => {
@@ -172,7 +175,94 @@ describe('the Local tools dialog', () => {
       await click(opener);
       expect(dialog()!.getAttribute('aria-label')).toBe('Local tools');
 
+      expect([...dialog()!.querySelectorAll('[role="radio"]')].map((b) => b.textContent)).toEqual(['Convert', 'Look up', 'JSON', 'Time', 'Diff']);
+
+      // Convert: opens on automatic and keeps every manual operation
+      const select = field('Operation') as unknown as HTMLSelectElement;
+      const options = [...select.querySelectorAll('option')];
+      expect(options.map((o) => o.textContent)).toEqual(['Detect automatically', ...OPS.map((o) => o.label)]);
+      expect(options.filter((o) => o.selected || o.hasAttribute('selected')).map((o) => o.value)).toEqual(['auto']);
+      const pick = (value: string) =>
+        act(async () => {
+          for (const o of options) {
+            if (o.value === value) o.setAttribute('selected', '');
+            else o.removeAttribute('selected');
+          }
+          select.dispatchEvent(new win.Event('change', { bubbles: true }));
+        });
+      // detection is async (decompression streams)
+      const settle = (ms = 30) => act(async () => void (await Bun.sleep(ms)));
+      const stepLine = () => dialog()!.querySelector('[aria-label="Decode steps"]');
+
+      // runs as you type
+      await type('Text to convert', '4pyTIG9r');
+      await settle();
+      expect(field('Converted text').textContent).toBe('✓ ok');
+      expect(stepLine()!.textContent).toBe('Base64 decode');
+      expect(byText('Copy')).toBeDefined();
+
+      // several layers: each name is a button that shows that layer
+      await type('Text to convert', encodeURIComponent(gzipSync('{"a":1}').toString('base64')));
+      await settle();
+      expect(stepLine()!.textContent).toBe('URL decode, Base64 decode, Gzip decompress, JSON');
+      const pressed = () => buttons(stepLine()!).map((b) => b.getAttribute('aria-pressed'));
+      expect(pressed()).toEqual(['false', 'false', 'false', 'true']);
+      expect(field('Converted text').textContent).toBe('{\n  "a": 1\n}');
+      await click(byText('Gzip decompress'));
+      expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+      expect(field('Converted text').textContent).toBe('{"a":1}');
+
+      await type('Text to convert', 'password');
+      await settle();
+      expect(dialog()!.textContent).toContain('No encoding recognised. Pick one above to force it.');
+      expect(stepLine()).toBeNull();
+      expect(field('Converted text')).toBeNull();
+
+      // a slow older result never replaces a newer one
+      const Real = globalThis.DecompressionStream;
+      let slow = 0;
+      globalThis.DecompressionStream = class {
+        readable: ReadableStream;
+        writable: WritableStream;
+        constructor(format: ConstructorParameters<typeof Real>[0]) {
+          slow++;
+          const real = new Real(format);
+          this.writable = real.writable;
+          this.readable = (real.readable as ReadableStream).pipeThrough(new TransformStream({ transform: async (c, out) => (await Bun.sleep(100), out.enqueue(c)) }));
+        }
+      } as unknown as typeof Real;
+      try {
+        await type('Text to convert', gzipSync('stale value').toString('base64'));
+        await type('Text to convert', 'aGk=');
+        await settle(300);
+      } finally {
+        globalThis.DecompressionStream = Real;
+      }
+      expect(slow).toBeGreaterThan(0);
+      expect(field('Converted text').textContent).toBe('hi');
+      expect(stepLine()!.textContent).toBe('Base64 decode');
+
+      // a manual operation says why when it cannot
+      await pick('base64-decode');
+      await type('Text to convert', '***');
+      expect(dialog()!.querySelector('[role="alert"]')!.textContent).toStartWith('Could not read it');
+      expect(field('Converted text')).toBeNull();
+      await type('Text to convert', 'aGk=');
+      await pick('auto');
+
+      // Look up: links only, each in a new tab with no referrer
+      await click(byText('Look up'));
+      await type('Value to look up', 'CVE-2021-44228');
+      const found = dialog()!.querySelector('[aria-label="Lookup links"]')!;
+      expect(found.querySelector('h3')!.textContent).toBe('CVE');
+      expect(found.textContent).toContain('Opening a link sends that value to the site.');
+      const links = [...dialog()!.querySelectorAll('a')];
+      expect(links.map((a) => a.getAttribute('href'))).toContain('https://nvd.nist.gov/vuln/detail/CVE-2021-44228');
+      for (const a of links) expect([a.getAttribute('target'), a.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer']);
+      for (const g of ['Tools and lists', 'Practice', 'Reports and write-ups']) expect(dialog()!.querySelector(`section[aria-label="${g}"] a`)).not.toBeNull();
+
       // JSON: an error, then a format
+      await click(byText('JSON'));
       await type('JSON input', '{bad');
       await click(byText('Format'));
       expect(dialog()!.querySelector('[role="alert"]')!.textContent).toStartWith('Not valid JSON');
@@ -203,6 +293,8 @@ describe('the Local tools dialog', () => {
       expect(field('JSON input').value).toBe('');
       expect(dialog()!.querySelector('[aria-label="JSON output"]')).toBeNull();
       expect(field('Original text').value).toBe('');
+      expect(field('Converted text')).toBeNull();
+      expect(dialog()!.querySelector('[aria-label="Lookup links"]')).toBeNull();
 
       // a new session closes and clears too
       await type('JSON input', '[1]');

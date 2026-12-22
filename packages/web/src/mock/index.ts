@@ -30,6 +30,7 @@ import { registerNextThemes } from './next-themes';
 import { registerPim } from './pim';
 import { registerProjects } from './projects';
 import { registerReview } from './review';
+import { registerBugs } from './bugs';
 import { registerImport } from './import';
 import { registerWorkflows } from './workflows';
 import { registerFlows } from './flows';
@@ -591,6 +592,7 @@ registerBrowserLive(ctx);
 // meeting mode: meetings, segments, answers, notes (docs/design/MEETING-MODE.md 3)
 registerMeetings(ctx);
 registerReview(ctx);
+registerBugs(ctx);
 // the hub's key, its password and logging in with it; the offline and stranger scenarios
 registerIdentity(ctx);
 // friends: other owners' hubs, requests, a key change, notes both ways

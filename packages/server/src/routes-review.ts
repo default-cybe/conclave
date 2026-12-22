@@ -2,9 +2,11 @@
  * The review desk across projects (core review/notes.ts): the caller's own Security
  * sessions' finding notices, and a note and fix on each. Someone else's finding, or a
  * message that is not one, answers 404 like an unknown id. Notes are never logged.
+ * Also the Bug dashboard's list (core review/bugs.ts), which only the agent's tools write.
  */
 import type { Hono } from 'hono';
 import { ReviewConflictError, ReviewInputError, ReviewNotes } from '@conclave/core/review/notes.ts';
+import { BugStore } from '@conclave/core/review/bugs.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { HttpError, badRequest, notFound, readJson } from './http';
 import { accountOf } from './scope';
@@ -30,6 +32,8 @@ export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     if (sessionId && sessionId.length > 200) throw badRequest('sessionId is not valid');
     return c.json(run(() => notes.list(accountOf(c), { cursor, sessionId })));
   });
+
+  app.get('/api/bugs', (c) => c.json({ items: new BugStore(ctx.engine.repos.db, accountOf(c)).list() }));
 
   app.patch('/api/review/findings/:messageId', async (c) => {
     const b = await readJson<Record<string, unknown>>(c, BODY_MAX);

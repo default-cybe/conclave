@@ -15,6 +15,7 @@ import { firstUserText, startTestEngine, type RequestBody, type Step, type TestE
 import { afterToolResult, svcOf, noHarnesses } from './helpers';
 import { tempDir } from '../extensions/_helpers';
 import { DEFAULT_WORKFLOWS } from '../../src/workflows/defaults';
+import { builtinSkills } from '../../src/extensions/builtin-skills';
 import { GRANTS_KV, type ScopeGrant } from '../../src/security/scope';
 
 let t: TestEngine;
@@ -72,6 +73,8 @@ function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (ti
     ['Map the attack surface', so({ guardIdiom: 'requireTenant(req)', roles: ['viewer', 'admin'], carriers: ['invoice memo'], summary: '2 routes skip requireTenant' })],
     // round 1, route 1 finds the leads; every other call finds nothing new
     ['Hunt for leads', (body) => (afterToolResult(body) ? done() : so({ leads: hunts++ === 0 ? leads : [] })(body))],
+    ['Sweep target', so({ leads: [], sites: 4, checked: 4, command: 'rg -n "export function"' })],
+    ['Pair the ledger primitives', so({ chains: [] })],
     ['Refute this lead', so(HOLDS)],
     [
       'Run the lane oracle',
@@ -148,6 +151,61 @@ test('an agreeing refuter without a passing step 7 never yields confirmed; the o
   const ledger = svcOf(t.engine).store.ledger(h.run.device, dir);
   expect(ledger.length).toBe(2);
   expect(ledger.find((e) => e.finding.startsWith(LEAD2.title))?.evidence).toBe('findings/acme-hunt/RESULT.txt');
+});
+
+test('recon evidence starts the sweeps, a P0 is never dropped for a P3, and the ledger carries what a chain pairs on', async () => {
+  const dir = huntFolder();
+  roles(dir, [{ ...LEAD1, priority: 'P3' }], () => null);
+  const swept = { ...LEAD2, priority: 'P0', cwe: 'CWE-862', yields: 'write-other-tenant', needs: ['id-disclosure'] };
+  answers.unshift(
+    ['Map the attack surface', so({ guardIdiom: 'requireTenant(req)', carriers: ['memo'], summary: 's', triggers: [{ class: 'race-state', evidence: 'invoices.ts:5' }, { class: 'injection', evidence: ' ' }] })],
+    ['one hunt class: sibling-gap', so({ leads: [swept], sites: 2, checked: 2, command: 'rg -n "export function"' })],
+  );
+  const h = await hunt(dir, { lane: 'source', maxLeads: 1 });
+  expect(h.run.error).toBeUndefined();
+  // sibling-gap always, race-state from its evidence, injection not: it came without any
+  expect(h.calls.filter((c) => c.label?.startsWith('sweep ')).map((c) => c.label).sort()).toEqual(['sweep race-state', 'sweep sibling-gap']);
+  const r = h.result as unknown as { leads: Array<{ title: string }>; overLimit: Array<{ title: string }>; coverage: Array<{ class: string; sites: number }> };
+  expect(r.leads.map((l) => l.title)).toEqual([LEAD2.title]);
+  expect(r.overLimit.map((l) => l.title)).toEqual([LEAD1.title]);
+  expect(r.coverage.find((c) => c.class === 'sibling-gap')?.sites).toBe(2);
+  const card = h.notices.find((m) => m.meta!.type === 'finding')!.meta!;
+  expect([card.cwe, card.huntClass, card.yields, card.needs]).toEqual(['CWE-862', 'sibling-gap', 'write-other-tenant', ['id-disclosure']]);
+  const record = t.requests.filter((x) => x.includes('Write back the hunt ledger')).pop() ?? '';
+  expect(record).toContain('write-other-tenant');
+});
+
+test('args.classes picks the sweeps and unknown ids are named; a sweep that does not answer is not counted as covered', async () => {
+  const dir = huntFolder();
+  roles(dir, [], () => null);
+  answers.unshift(['one hunt class: length-copy', () => [{ text: 'no structured answer' }]]);
+  const h = await hunt(dir, { lane: 'source', classes: ['length-copy', 'nope'] });
+  expect(h.run.error).toBeUndefined();
+  expect(h.calls.filter((c) => c.label?.startsWith('sweep ')).every((c) => c.label === 'sweep length-copy')).toBe(true);
+  expect(h.logs.some((l) => l.includes('Unknown hunt classes ignored: nope'))).toBe(true);
+  expect((h.result as unknown as { coverage: unknown[] }).coverage).toEqual([{ class: 'length-copy', failed: true }]);
+});
+
+test('two usable leads go to the chainer, and what it returns stays a candidate', async () => {
+  const dir = huntFolder();
+  roles(dir, [LEAD1, LEAD2], () => null);
+  answers.unshift(['Pair the ledger primitives', so({ chains: [{ steps: ['a', 'b'], impact: 'reads then writes', unproven: ['ids match'], proofPlan: 'one run' }] })]);
+  const h = await hunt(dir, { lane: 'source' });
+  expect(h.run.error).toBeUndefined();
+  expect((h.result as unknown as { chains: Array<{ state: string }> }).chains.map((c) => c.state)).toEqual(['candidate']);
+  expect(h.calls.find((c) => c.label === 'chain')?.agentType).toBe('sec-chainer');
+});
+
+test('the hunt-classes skill and the workflow list the same classes, and every primitive is in the catalogue vocabulary', () => {
+  const script = DEFAULT_WORKFLOWS.find((d) => d.file === 'security-hunt.js')!.script;
+  const body = (name: string) => builtinSkills().find((s) => s.name === name)!.body!;
+  const inScript = [...script.matchAll(/^ {2}'([a-z-]+)': \{ when:/gm)].map((m) => m[1]);
+  const inSkill = [...body('hunt-classes').matchAll(/^\| ([a-z]+-[a-z-]+|injection) \|/gm)].map((m) => m[1]);
+  expect(inScript.length).toBe(21);
+  expect(inSkill).toEqual(inScript);
+  const words = [.../const PRIMITIVES = \[(.*)\]/.exec(script)![1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+  expect(words.length).toBe(20);
+  for (const w of words) expect(body('bughunt-catalogue')).toContain('`' + w + '`');
 });
 
 test('a RESULT.txt left by an earlier run never confirms a validator that claims passes without running', async () => {
