@@ -90,12 +90,12 @@ object SessionModes {
     }
 
     val DEFAULT_JURY = JuryConfig(
-        jurors = listOf("anthropic/claude-sonnet-5-5", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"),
+        jurors = listOf("anthropic/claude-sonnet-5-6", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"),
         strategy = "synthesize",
         anonymize = true,
         jurorTools = "none",
     )
-    val DEFAULT_DEBATE = DebateConfig(a = "openai/gpt-5.5", b = "anthropic/claude-opus-5-5", rounds = 2)
+    val DEFAULT_DEBATE = DebateConfig(a = "openai/gpt-5.5", b = "anthropic/claude-opus-5-6", rounds = 2)
     val DEFAULT_LOOP = LoopConfig(untilCommand = "bun test", maxIterations = 8)
 
     /** The words of the setup chip beside the Options chip for Jury, Debate and Loop ("4 jurors"); null for the other modes. */

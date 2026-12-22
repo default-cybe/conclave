@@ -426,21 +426,22 @@ describe('release names, checksums and versions', () => {
     expect(assetFor('8.1.31', 'linux', 'ia32')).toBeUndefined();
   });
 
-  test('the hub installs 8.1.31 (Claude Code 2.1.351 baseline, Copilot built in), pinned for every archive it can pick', () => {
+  test('the hub installs 8.1.35, pinned for every archive it can pick', () => {
     const pin = newestPin();
-    expect([pin.version, pin.tag]).toEqual(['8.1.31', 'v8.1.31']);
+    expect([pin.version, pin.tag]).toEqual(['8.1.35', 'v8.1.35']);
     expect(pin.providers).toContain('copilot');
     const names: string[] = [];
     for (const [platform, arch, libc] of [['linux', 'x64', null], ['linux', 'arm64', null], ['linux', 'x64', '2.36'], ['linux', 'arm64', '2.36'], ['darwin', 'x64'], ['darwin', 'arm64'], ['win32', 'x64'], ['win32', 'arm64']] as const)
       names.push(assetFor(pin.version, platform, arch, libc)!.name);
     expect(names.sort()).toEqual(Object.keys(pin.assets).sort());
     for (const a of Object.values(pin.assets)) expect(a.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(pin.assets['CLIProxyAPI_8.1.31_linux_amd64_no-plugin.tar.gz']).toEqual({ sha256: 'c8b443d14af8da87e52cbf5aea8d340fe4c9d0408c4a6f96f4d28001607f43ce', size: 30100733 });
+    expect(pin.assets['CLIProxyAPI_8.1.35_linux_amd64_no-plugin.tar.gz']).toEqual({ sha256: '914dc534a929a1c23d0886a963a41cfd25b46daf4540ffeb65879dcfc7d2773e', size: 30348016 });
     // an external CLIProxyAPI between the pins keeps the older pin's sign-in list
     expect(pinFor('8.0.63').version).toBe('8.0.32');
     expect(pinFor('8.0.70').version).toBe('8.0.64');
     expect(pinFor('8.0.70').providers).not.toContain('copilot');
-    expect(pinFor('8.1.40').version).toBe('8.1.31');
+    expect(pinFor('8.1.34').version).toBe('8.1.31');
+    expect(pinFor('8.1.40').version).toBe('8.1.35');
   });
 
   test('reads checksums.txt, the version line and compares versions', () => {
@@ -1218,7 +1219,7 @@ describe('external: one the owner already runs', () => {
     try {
       const st = (await (await hub.api('/api/subscriptions')).json()) as SubscriptionsStatus;
       expect(st).toMatchObject({ mode: 'off', state: 'off', management: false, accounts: [], models: [] });
-      expect(st.pinned).toEqual({ version: '8.1.31', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' });
+      expect(st.pinned).toEqual({ version: '8.1.35', repo: 'github.com/router-for-me/CLIProxyAPI', license: 'MIT' });
       expect(st.providers.map((p) => p.id)).toContain('claude');
       expect(existsSync(join(hub.engine.home, 'cliproxy'))).toBe(false);
       expect(existsSync(join(hub.engine.home, 'bin'))).toBe(false);

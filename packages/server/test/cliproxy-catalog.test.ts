@@ -33,16 +33,28 @@ const CPA_CLAUDE = [
 // 8.0.64's claude section: 8.0.63 added claude-fable-5-2 after claude-fable-5-1; still no Mythos
 const CPA_CLAUDE_064 = [...CPA_CLAUDE.slice(0, 10), 'claude-fable-5-2', ...CPA_CLAUDE.slice(10)];
 
+const models56 = ['claude-opus-5-6', 'claude-sonnet-5-6'];
+
 describe('claude section extras from Conclave catalog', () => {
+  test('Opus and Sonnet 5.6 require adaptive thinking even when the catalog template allows Off', () => {
+    const base = { claude: [{ id: 'claude-sonnet-5-5', type: 'claude', thinking: { zero_allowed: true, disable_type: 'between_tools' } }] };
+    const { catalog } = withExtras(base, claudeExtras(new Set(CPA_CLAUDE_064)));
+    for (const id of models56) {
+      const rows = catalog.claude.filter((m) => m.id === id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].thinking).toEqual({ dynamic_allowed: true, zero_allowed: false, levels: ['low', 'medium', 'high', 'xhigh', 'max'] });
+    }
+  });
+
   test("against CLIProxyAPI's real list the 5.2 models and Mythos 5.1 are missing; a dated id counts as the model", () => {
     const extras = claudeExtras(new Set(CPA_CLAUDE));
-    expect(extras.map((e) => e.id)).toEqual(['claude-fable-5-2', 'claude-mythos-5-2', 'claude-mythos-5-1']);
+    expect(extras.map((e) => e.id)).toEqual(['claude-fable-5-2', 'claude-mythos-5-2', 'claude-mythos-5-1', ...models56]);
     expect(extras[2]).toEqual({ section: CLAUDE_SECTION, id: 'claude-mythos-5-1', name: 'Claude Mythos 5.1', like: 'claude-fable-5', fields: { context_length: 1_000_000, max_completion_tokens: 128_000 } });
   });
 
-  test("against 8.0.64's list (Fable 5.2 in its registry, no Mythos) only the Mythos models are added; Mythos 5.2 copies Fable 5.2", () => {
+  test("against 8.0.64's list (Fable 5.2 in its registry, no Mythos) Mythos and the 5.6 models are added; Mythos 5.2 copies Fable 5.2", () => {
     const extras = claudeExtras(new Set(CPA_CLAUDE_064));
-    expect(extras.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1']);
+    expect(extras.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1', ...models56]);
     expect(extras[0].like).toBe('claude-fable-5-2');
   });
 
@@ -51,14 +63,14 @@ describe('claude section extras from Conclave catalog', () => {
     const base: Catalog = { claude: CPA_CLAUDE_064.map((id) => ({ id, type: 'claude', owned_by: 'anthropic' })) };
     const extras = claudeExtras(new Set(CPA_CLAUDE));
     const { catalog, added } = withExtras(base, extras);
-    expect(added.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1']);
+    expect(added.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1', ...models56]);
     expect(catalog.claude.filter((m) => m.id === 'claude-fable-5-2')).toHaveLength(1);
-    expect(catalog.claude).toHaveLength(CPA_CLAUDE_064.length + 2);
+    expect(catalog.claude).toHaveLength(CPA_CLAUDE_064.length + added.length);
   });
 
   test('a list with Fable 5.2 but not Mythos 5.2 (the live hub, 2026-11-09): Mythos 5.2 is added and copies Fable 5.2', () => {
     const extras = claudeExtras(new Set([...CPA_CLAUDE, 'claude-fable-5-2']));
-    expect(extras.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1']);
+    expect(extras.map((e) => e.id)).toEqual(['claude-mythos-5-2', 'claude-mythos-5-1', ...models56]);
     expect(extras[0]).toEqual({ section: CLAUDE_SECTION, id: 'claude-mythos-5-2', name: 'Claude Mythos 5.2', like: 'claude-fable-5-2', fields: { context_length: 1_000_000, max_completion_tokens: 128_000 } });
   });
 
@@ -72,7 +84,7 @@ describe('claude section extras from Conclave catalog', () => {
     };
     const listed = new Set([...CPA_CLAUDE, 'claude-fable-5-2', 'claude-mythos-5-2']);
     const { catalog, added } = withExtras(base, claudeExtras(listed));
-    expect(added.map((e) => e.id)).toEqual(['claude-mythos-5-1']);
+    expect(added.map((e) => e.id)).toEqual(['claude-mythos-5-1', ...models56]);
     expect(catalog.claude.slice(0, 2)).toEqual(base.claude);
     expect(catalog.claude[2]).toEqual({
       id: 'claude-mythos-5-1',
@@ -86,6 +98,6 @@ describe('claude section extras from Conclave catalog', () => {
     });
     expect(catalog['codex-plus']).toEqual(base['codex-plus']);
     // nothing to add once CLIProxyAPI has it
-    expect(withExtras(catalog, claudeExtras(new Set([...listed, 'claude-mythos-5-1']))).added).toEqual([]);
+    expect(withExtras(catalog, claudeExtras(new Set([...listed, 'claude-mythos-5-1', ...models56]))).added).toEqual([]);
   });
 });

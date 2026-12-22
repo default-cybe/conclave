@@ -90,17 +90,17 @@ export interface AnthropicThinkingPlan {
 
 /**
  * Thinking request shape per Claude generation (October 2026, providers/effort.ts has the table):
- * - Claude 5 family (Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable, Mythos) and Opus 4.7/4.8:
+ * - Claude 5 family (Opus 5/5.5/5.6, Sonnet 5/5.5/5.6, Haiku 5.5, Fable, Mythos) and Opus 4.7/4.8:
  *   adaptive only, budget_tokens is a 400, depth via output_config.effort, no sampling params.
  *   We always ask for summarized display.
  * - Opus 4.6 / Sonnet 4.6: adaptive, effort without xhigh.
  * - With no level these models think adaptively at their default effort (Effort's
  *   default). Off is the model's own switch: {type: "disabled"}, {type: "between_tools"}
- *   on Sonnet 5.5 (no level with either), nothing on 4.6, and Opus 5.5, Fable and Mythos,
- *   which cannot stop thinking, get their lowest level.
+ *   on Sonnet 5.5 (no level with either), nothing on 4.6, and Opus 5.5/5.6, Sonnet 5.6, Fable
+ *   and Mythos, which cannot stop thinking, get their lowest level.
  * - Older Claude and Anthropic-compatible gateways (GLM, MiniMax, Kimi): enabled + budget_tokens.
- * Opus 5.5, Sonnet 5.5 and the Fable and Mythos 5.x line reject forced tool_choice; so does any request with thinking on.
- * Fable and Mythos 5.2 bind each thinking block to the request prefix before it: an edited prefix
+ * Opus and Sonnet 5.5/5.6 and the Fable and Mythos 5.x line reject forced tool_choice; so does any request with thinking on.
+ * Opus and Sonnet 5.6 and Fable and Mythos 5.2 bind each thinking block to the request prefix before it: an edited prefix
  * (cleared tool output, compaction, a swapped image, a new system prompt) is a 400 unless the request
  * asks the API to drop the bound blocks (block_binding drop_block, BINDING_BETA).
  */
@@ -115,7 +115,7 @@ export function planAnthropicThinking(model: string, req: ChatRequest, info: Mod
   const wants = asked && !off;
   const plan: AnthropicThinkingPlan = {
     dropTemperature: claude && adaptiveOnly,
-    noForcedToolChoice: /^claude-(opus-5-5|sonnet-5-5|fable-5|mythos-5)/.test(id),
+    noForcedToolChoice: /^claude-((opus|sonnet)-5-[56]|fable-5|mythos-5)/.test(id),
     maxTokens,
   };
 
@@ -151,9 +151,9 @@ export function planAnthropicThinking(model: string, req: ChatRequest, info: Mod
 /** The beta that lets a request carry thinking.block_binding. */
 export const BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 
-/** Fable and Mythos 5.2 and later: thinking blocks bound to their prefix (planAnthropicThinking). */
+/** Opus and Sonnet 5.6, Fable and Mythos 5.2 and later: thinking blocks bound to their prefix (planAnthropicThinking). */
 export function bindsThinking(id: string): boolean {
-  return /^claude-(fable|mythos)-5-([2-9]|\d{2})(?!\d)/.test(id);
+  return /^claude-(fable|mythos)-5-([2-9]|\d{2})(?!\d)/.test(id) || /^claude-(opus|sonnet)-5-6(?!\d)/.test(id);
 }
 
 /** The headers plus BINDING_BETA when the body sets block_binding, joined to any anthropic-beta already there. */

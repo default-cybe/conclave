@@ -86,22 +86,25 @@ describe('ProviderRegistry.resolve', () => {
     expect(registry.resolve('anthropic/claude-sonnet-5-5')).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-5-5', acp: false });
     const acp = registry.resolve('claude-code/opus');
     expect(acp).toMatchObject({ provider: 'claude-code', model: 'opus', acp: true });
-    expect(acp.info.name).toBe('Claude Opus 5.5');
+    expect(acp.info.name).toBe('Claude Opus 5.6');
     // A model part with slashes stays intact.
     expect(registry.resolve('openrouter/anthropic/claude-sonnet-4.5')).toMatchObject({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5' });
   });
 
   test('routing aliases', () => {
     expect(registry.resolve('fast')).toMatchObject({ provider: 'anthropic', model: 'claude-haiku-5-5' });
-    expect(registry.resolve('smart')).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    expect(registry.resolve('smart')).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-5-6' });
     // Only OpenAI has a key, so "deep" picks its best model.
     expect(registry.resolve('deep')).toMatchObject({ provider: 'openai', model: 'gpt-5.5' });
   });
 
   test('Claude Code aliases', () => {
-    expect(registry.resolve('opus')).toMatchObject({ provider: 'anthropic', model: 'claude-opus-5-5' });
+    expect(registry.resolve('opus')).toMatchObject({ provider: 'anthropic', model: 'claude-opus-5-6' });
+    expect(registry.resolve('sonnet')).toMatchObject({ provider: 'anthropic', model: 'claude-sonnet-5-6' });
     expect(registry.resolve('haiku').info.tier).toBe('fast');
-    expect(registry.resolve('inherit')).toMatchObject({ model: 'claude-sonnet-5-5' });
+    expect(registry.resolve('inherit')).toMatchObject({ model: 'claude-sonnet-5-6' });
+    // an explicit pin stays
+    expect(registry.resolve('anthropic/claude-opus-5-5').model).toBe('claude-opus-5-5');
   });
 
   test('bare ids search provider model lists, then the serving family', () => {

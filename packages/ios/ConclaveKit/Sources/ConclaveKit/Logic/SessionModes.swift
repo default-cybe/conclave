@@ -48,9 +48,9 @@ public enum SessionModes {
         var c = cfg ?? [:]
         let s = { (xs: [String]) in JSONValue.array(xs.map { .string($0) }) }
         if mode == .jury, c["jury"] == nil {
-            c["jury"] = .object(["jurors": s(["anthropic/claude-sonnet-5-5", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"]), "strategy": .string("synthesize"), "anonymize": .bool(true), "jurorTools": .string("none")])
+            c["jury"] = .object(["jurors": s(["anthropic/claude-sonnet-5-6", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"]), "strategy": .string("synthesize"), "anonymize": .bool(true), "jurorTools": .string("none")])
         }
-        if mode == .debate, c["debate"] == nil { c["debate"] = .object(["a": .string("openai/gpt-5.5"), "b": .string("anthropic/claude-opus-5-5"), "rounds": .number(2)]) }
+        if mode == .debate, c["debate"] == nil { c["debate"] = .object(["a": .string("openai/gpt-5.5"), "b": .string("anthropic/claude-opus-5-6"), "rounds": .number(2)]) }
         if mode == .loop, c["loop"] == nil { c["loop"] = .object(["untilCommand": .string("bun test"), "maxIterations": .number(8)]) }
         return SessionPatch(mode: mode, modeConfig: c)
     }

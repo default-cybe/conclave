@@ -134,7 +134,7 @@ export function mapClaudeOAuthUsage(json: Record<string, any>, now = Date.now(),
 }
 
 /**
- * The plan from the OAuth profile endpoint (/api/oauth/profile): "Max 20x",
+ * The plan from the OAuth profile endpoint (/api/oauth/profile): "Ultra",
  * "Max 5x", "Max", "Pro", "Team", "Free". Undefined when it does not say.
  */
 export function mapClaudeProfile(json: Record<string, any> | undefined): string | undefined {
@@ -144,6 +144,8 @@ export function mapClaudeProfile(json: Record<string, any> | undefined): string 
   const tier = String(org.rate_limit_tier ?? acct.rate_limit_tier ?? '').toLowerCase();
   const x = /max_(\d+)x/.exec(tier);
   if (String(org.organization_type ?? '').toLowerCase() === 'claude_team' && String(org.subscription_status ?? '').toLowerCase() === 'active') return 'Team';
+  // Anthropic renamed Max 20x to Ultra; older profiles still use the original tier id.
+  if (x?.[1] === '20' || /^(?:default_)?(?:claude_)?ultra$/.test(tier)) return 'Ultra';
   if (x) return `Max ${x[1]}x`;
   const flag = (v: unknown) => v === true || v === 1 || v === 'true';
   if (flag(acct.has_claude_max)) return 'Max';

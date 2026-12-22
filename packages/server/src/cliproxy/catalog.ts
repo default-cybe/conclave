@@ -26,6 +26,7 @@ import type { SubscriptionModelExtra, SubscriptionModelExtras } from '@conclave/
 import { HttpError } from '../http';
 import { join } from 'node:path';
 import { CATALOG as CONCLAVE_CATALOG } from '@conclave/core/providers/catalog.ts';
+import { claudeEffort } from '@conclave/core/providers/effort.ts';
 
 /** Where CLIProxyAPI reads its catalog (internal/registry/model_updater.go), first that answers. */
 export const CATALOG_URLS = ['https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json', 'https://models.router-for.me/models.json'];
@@ -100,7 +101,12 @@ export function claudeExtras(listed: Set<string>, catalog = CONCLAVE_CATALOG): C
   for (const [i, e] of claude.entries()) {
     if (has(e.id)) continue;
     const like = claude.slice(0, i).reverse().find((x) => listed.has(x.id))?.id;
-    out.push({ section: CLAUDE_SECTION, id: e.id, name: e.name, ...(like ? { like } : {}), fields: { context_length: e.contextWindow, max_completion_tokens: e.maxOutput } });
+    const fields: Record<string, unknown> = { context_length: e.contextWindow, max_completion_tokens: e.maxOutput };
+    // Older templates allow disabling thinking, which both 5.6 models reject.
+    if (/^claude-(opus|sonnet)-5-6$/.test(e.id)) {
+      fields.thinking = { dynamic_allowed: true, zero_allowed: false, levels: claudeEffort(e.id)?.levels };
+    }
+    out.push({ section: CLAUDE_SECTION, id: e.id, name: e.name, ...(like ? { like } : {}), fields });
   }
   return out;
 }

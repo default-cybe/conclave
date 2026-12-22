@@ -168,8 +168,8 @@ export interface ModeValue {
   loop?: LoopConfig;
 }
 
-export const DEFAULT_JURY: JuryConfig = { jurors: ['anthropic/claude-sonnet-5-5', 'openai/gpt-5.5', 'zai/glm-5', 'google/gemini-3-pro'], strategy: 'synthesize', anonymize: true, jurorTools: 'none' };
-export const DEFAULT_DEBATE: DebateConfig = { a: 'openai/gpt-5.5', b: 'anthropic/claude-opus-5-5', rounds: 2 };
+export const DEFAULT_JURY: JuryConfig = { jurors: ['anthropic/claude-sonnet-5-6', 'openai/gpt-5.5', 'zai/glm-5', 'google/gemini-3-pro'], strategy: 'synthesize', anonymize: true, jurorTools: 'none' };
+export const DEFAULT_DEBATE: DebateConfig = { a: 'openai/gpt-5.5', b: 'anthropic/claude-opus-5-6', rounds: 2 };
 export const DEFAULT_LOOP: LoopConfig = { untilCommand: 'bun test', maxIterations: 8 };
 
 /** A mode change, with that mode's defaults where the session has none yet (the mode chip, /mode, a new session). */

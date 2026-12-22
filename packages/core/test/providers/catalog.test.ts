@@ -38,7 +38,7 @@ describe('normalizeModelId and fuzzy lookup', () => {
   test('lookup by snapshot, router id, alias and prefix', () => {
     expect(findCatalogEntry('claude-sonnet-4-5-20250929')?.id).toBe('claude-sonnet-4-5');
     expect(findCatalogEntry('openrouter/anthropic/claude-opus-5.5')?.id).toBe('claude-opus-5-5');
-    expect(findCatalogEntry('opus')?.id).toBe('claude-opus-5-5');
+    expect(findCatalogEntry('opus')?.id).toBe('claude-opus-5-6');
     expect(findCatalogEntry('gemini-3-pro')?.id).toBe('gemini-3.1-pro-preview');
     expect(findCatalogEntry('glm-4.7-turbo')?.id).toBe('glm-4.7');
     expect(findCatalogEntry('gpt-5.4-mini-2026-03-01')?.id).toBe('gpt-5.4-mini');
@@ -141,6 +141,20 @@ describe('cost', () => {
     expect(computeCost(sonnet, { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 10, cacheWrite1hTokens: 1_000 })).toBeCloseTo((10 * 4) / 1e6, 12);
     // a model with no 1 hour price falls back to 2x input
     expect(computeCost({ inputPrice: 3, outputPrice: 0, cacheReadPrice: 0, cacheWritePrice: 3.75 }, write(100_000))).toBeCloseTo(0.6, 9);
+  });
+
+  test('Opus 5.6 and Sonnet 5.6 (models overview, 2026-12-21): 5.5 limits and prices; aliases name 5.6', () => {
+    const limits = { contextWindow: 1_000_000, maxOutput: 128_000, vision: true, tools: true, thinking: true, caching: 'explicit' };
+    expect(lookupModel('anthropic', 'claude-opus-5-6')).toMatchObject({ ...limits, name: 'Claude Opus 5.6', inputPrice: 4, outputPrice: 20, cacheReadPrice: 0.2, cacheWritePrice: 5, cacheWrite1hPrice: 8, tier: 'deep' });
+    expect(lookupModel('anthropic', 'claude-sonnet-5-6')).toMatchObject({ ...limits, name: 'Claude Sonnet 5.6', inputPrice: 2, outputPrice: 10, cacheReadPrice: 0.1, cacheWritePrice: 2.5, cacheWrite1hPrice: 4, tier: 'smart' });
+    // variants and router ids land on 5.6 itself, not the "claude-opus-5" prefix
+    expect(findCatalogEntry('claude-opus-5-6-high')?.id).toBe('claude-opus-5-6');
+    expect(findCatalogEntry('openrouter/anthropic/claude-sonnet-5.6')?.id).toBe('claude-sonnet-5-6');
+    expect(findCatalogEntry('opus')?.id).toBe('claude-opus-5-6');
+    expect(findCatalogEntry('sonnet')?.id).toBe('claude-sonnet-5-6');
+    // 5.5 stays reachable by its own id
+    expect(findCatalogEntry('claude-opus-5-5')?.id).toBe('claude-opus-5-5');
+    expect(findCatalogEntry('claude-sonnet-5-5')?.id).toBe('claude-sonnet-5-5');
   });
 
   test('an input price override moves the 1 hour price with it; a plan prices nothing', () => {

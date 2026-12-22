@@ -6,12 +6,13 @@
  * this file.
  *
  * Claude (Anthropic's API docs, October 2026), sent as output_config.effort:
- * - Claude 5 family (Fable 5 and 5.1, Opus 5.5 and 5, Sonnet 5.5 and 5, Haiku
- *   5.5) and Opus 4.8 and 4.7: low, medium, high, xhigh and max.
+ * - Claude 5 family (Fable 5 and 5.1, Opus 5.6, 5.5 and 5, Sonnet 5.6, 5.5 and 5,
+ *   Haiku 5.5) and Opus 4.8 and 4.7: low, medium, high, xhigh and max.
  * - Opus 4.6 and Sonnet 4.6: low, medium, high and max (no xhigh).
  * - Haiku 4.5 and older: no effort control.
- * - Default high, except Opus 5.5 and Haiku 5.5 (medium).
- * - Off: Opus 5.5 and Fable cannot turn thinking off. Sonnet 5.5 turns it off
+ * - Default high, except Opus 5.6 and 5.5, Sonnet 5.6 and Haiku 5.5 (medium).
+ * - Off: Opus 5.6 and 5.5, Sonnet 5.6 and Fable cannot turn thinking off
+ *   (5.6 rejects both disabled and between_tools). Sonnet 5.5 turns it off
  *   with thinking {type: "between_tools"}; the others take {type: "disabled"}
  *   (Opus 5 and Haiku 5.5 only at effort high or below, so Off sends no level).
  * Mythos 5.1 is not in that list; it is treated as Fable 5.1.
@@ -63,7 +64,7 @@ const BASIC: Effort[] = ['low', 'medium', 'high'];
 /** A Claude model's levels, or undefined for models without effort control (Haiku 4.5 and older). */
 export function claudeEffort(model: string): ModelEffort | undefined {
   const id = normalizeModelId(model);
-  if (/^claude-opus-5-5/.test(id)) return { levels: ALL, off: false, default: 'medium' };
+  if (/^claude-(opus-5-[56]|sonnet-5-6)/.test(id)) return { levels: ALL, off: false, default: 'medium' };
   if (/^claude-(fable|mythos)-5/.test(id)) return { levels: ALL, off: false, default: 'high' };
   if (/^claude-haiku-5-5/.test(id)) return { levels: ALL, off: true, default: 'medium' };
   if (/^claude-(opus|sonnet)-5/.test(id) || /^claude-opus-4-[78]/.test(id)) return { levels: ALL, off: true, default: 'high' };
@@ -78,7 +79,7 @@ export function claudeEffort(model: string): ModelEffort | undefined {
  */
 export function claudeThinkingOff(model: string): 'disabled' | 'between_tools' | 'omit' | undefined {
   const id = normalizeModelId(model);
-  if (/^claude-(opus-5-5|fable-5|mythos-5)/.test(id)) return undefined;
+  if (/^claude-(opus-5-[56]|sonnet-5-6|fable-5|mythos-5)/.test(id)) return undefined;
   if (/^claude-sonnet-5-5/.test(id)) return 'between_tools';
   if (/^claude-(opus|sonnet|haiku)-5/.test(id) || /^claude-opus-4-[78]/.test(id)) return 'disabled';
   return 'omit';

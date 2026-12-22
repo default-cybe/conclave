@@ -7,6 +7,18 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- Claude Opus 5.6 and Sonnet 5.6. The `opus` and `sonnet` aliases, the default model and the Jury and Debate defaults on web, Android and iOS now use them, and fall back to 5.5 where an account only offers 5.5.
+- Claude subscriptions on the Ultra plan (formerly Max 20x) show as Ultra.
+
+### Changed
+- CLIProxyAPI 8.1.35 is now a pinned, checked release, with Opus 5.6 and Sonnet 5.6 added to its model list.
+
+### Fixed
+- Refresh on the accounts page rereads a Claude plan, so an upgrade shows the same day. A failed plan read is tried again instead of being kept for a day.
+
 ## [0.4.154] - 2026-12-21
 
 ### Changed

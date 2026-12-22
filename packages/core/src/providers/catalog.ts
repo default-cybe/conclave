@@ -59,11 +59,12 @@ const K = 1000;
  * Built-in catalog, October 2026. USD per million tokens.
  * Anthropic: Claude API model reference. cacheWrite is the 5 minute rate
  * (1.25x input); the 1 hour rate is 2x input (cacheWrite1hPrice, set in e()).
- * Cache reads are 0.1x input, except Opus 5.5 and Sonnet 5.5 at 0.05x and
+ * Cache reads are 0.1x input, except Opus 5.5/5.6 and Sonnet 5.5/5.6 at 0.05x and
  * Fable 5.1, Mythos 5.1, Fable 5.2 and Mythos 5.2 at 0.025x. Opus 5.5 and Sonnet 5.5 were checked
  * against platform.claude.com/docs/en/about-claude/pricing on 2026-10-22. Fable 5.2 and
  * Mythos 5.2 (5 minute write 1.25x, 1 hour write 2x) against
- * platform.claude.com/docs/en/models/fable-5-2/overview on 2026-11-09.
+ * platform.claude.com/docs/en/models/fable-5-2/overview on 2026-11-09. Opus 5.6 and Sonnet 5.6
+ * against platform.claude.com/docs/en/models/overview and the pricing page on 2026-12-21.
  * Others: LiteLLM model_prices_and_context_window.json as of 2026-10-16 unless noted.
  * Tiered prices (long prompts) are not modeled; the base tier is used.
  */
@@ -74,14 +75,16 @@ export const CATALOG: CatalogEntry[] = [
   e('anthropic', 'claude-fable-5-1', 'Claude Fable 5.1', M, 128 * K, 'vtr', [10, 50, 0.25, 12.5], 'deep'),
   e('anthropic', 'claude-fable-5', 'Claude Fable 5', M, 128 * K, 'vtr', [10, 50, 1, 12.5], 'deep'),
   e('anthropic', 'claude-mythos-5-1', 'Claude Mythos 5.1', M, 128 * K, 'vtr', [10, 50, 0.25, 12.5], 'deep'),
-  e('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', M, 128 * K, 'vtr', [4, 20, 0.2, 5], 'deep', { aliases: ['opus'] }),
+  e('anthropic', 'claude-opus-5-6', 'Claude Opus 5.6', M, 128 * K, 'vtr', [4, 20, 0.2, 5], 'deep', { aliases: ['opus'] }),
+  e('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', M, 128 * K, 'vtr', [4, 20, 0.2, 5], 'deep'),
   e('anthropic', 'claude-opus-5', 'Claude Opus 5', M, 128 * K, 'vtr', [5, 25, 0.5, 6.25], 'deep'),
   e('anthropic', 'claude-opus-4-8', 'Claude Opus 4.8', M, 128 * K, 'vtr', [5, 25, 0.5, 6.25], 'deep'),
   e('anthropic', 'claude-opus-4-7', 'Claude Opus 4.7', M, 128 * K, 'vtr', [5, 25, 0.5, 6.25], 'deep'),
   e('anthropic', 'claude-opus-4-6', 'Claude Opus 4.6', M, 128 * K, 'vtr', [5, 25, 0.5, 6.25], 'deep'),
   e('anthropic', 'claude-opus-4-5', 'Claude Opus 4.5', 200 * K, 64 * K, 'vtr', [5, 25, 0.5, 6.25], 'deep'),
   e('anthropic', 'claude-opus-4-1', 'Claude Opus 4.1', 200 * K, 32 * K, 'vtr', [15, 75, 1.5, 18.75], 'deep'),
-  e('anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', M, 128 * K, 'vtr', [2, 10, 0.1, 2.5], 'smart', { aliases: ['sonnet'] }),
+  e('anthropic', 'claude-sonnet-5-6', 'Claude Sonnet 5.6', M, 128 * K, 'vtr', [2, 10, 0.1, 2.5], 'smart', { aliases: ['sonnet'] }),
+  e('anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', M, 128 * K, 'vtr', [2, 10, 0.1, 2.5], 'smart'),
   e('anthropic', 'claude-sonnet-5', 'Claude Sonnet 5', M, 128 * K, 'vtr', [2, 10, 0.2, 2.5], 'smart'),
   e('anthropic', 'claude-sonnet-4-6', 'Claude Sonnet 4.6', M, 128 * K, 'vtr', [3, 15, 0.3, 3.75], 'smart'),
   e('anthropic', 'claude-sonnet-4-5', 'Claude Sonnet 4.5', 200 * K, 64 * K, 'vtr', [3, 15, 0.3, 3.75], 'smart'),

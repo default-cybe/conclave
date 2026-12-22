@@ -88,14 +88,15 @@ export interface RegistryOverlay {
   make(providerId: string, cfg: ProviderConfig, hub: Provider | undefined): Provider | undefined;
 }
 
-const CLAUDE_ALIASES: Record<string, string> = {
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-5-5',
+/** Newest first; an older id is used where a provider lists only that one. */
+const CLAUDE_ALIASES: Record<string, string[]> = {
+  opus: ['claude-opus-5-6', 'claude-opus-5-5'],
+  sonnet: ['claude-sonnet-5-6', 'claude-sonnet-5-5'],
+  haiku: ['claude-haiku-5-5'],
 };
 
 /** Preference order for the "deep" alias. */
-const DEEP_ORDER = ['claude-opus-5-5', 'gpt-5.5', 'gemini-3.1-pro-preview', 'glm-5.4', 'glm-5.3', 'kimi-k3', 'deepseek-v4-pro', 'qwen3.8-max'];
+const DEEP_ORDER = ['claude-opus-5-6', 'claude-opus-5-5', 'gpt-5.5', 'gemini-3.1-pro-preview', 'glm-5.4', 'glm-5.3', 'kimi-k3', 'deepseek-v4-pro', 'qwen3.8-max'];
 
 /** Default provider ids that should win when several serve the same family. */
 const FAMILY_HOME: Partial<Record<ModelFamily, string>> = { anthropic: 'anthropic', openai: 'openai', gemini: 'google', zai: 'zai' };
@@ -431,16 +432,41 @@ export class ProviderRegistry {
   }
 
   private claudeAlias(alias: string): ResolvedModel {
-    const target = CLAUDE_ALIASES[alias];
-    const routed = this.routed(target);
-    if (routed) return this.make(routed, target);
+    const targets = CLAUDE_ALIASES[alias];
+    const routed = this.routedAny(targets);
+    if (routed) return this.make(routed.provider, routed.model);
     const [best] = this.ranked((_, cfg) => cfg.type === 'anthropic' && this.family(cfg) === 'anthropic', 'anthropic');
     if (best && !this.usable(best)) {
       // no Anthropic key, but a signed in subscription serves it
-      const gw = this.gatewayFor(target);
-      if (gw) return this.make(gw, target);
+      for (const t of targets) {
+        const gw = this.gatewayFor(t);
+        if (gw) return this.make(gw, t);
+      }
     }
+    const listed = best ? this.providerConfigs()[best]?.models : undefined;
+    const target = targets.find((t) => listed?.includes(t)) ?? targets[0];
     return best ? this.make(best, target) : this.searchBare(target);
+  }
+
+  /** The account order's first usable provider for any of these ids, with the newest id it serves: a plan listing only the older id keeps its place. */
+  private routedAny(models: string[]): { provider: string; model: string } | undefined {
+    const lists = models.map((m) => this.routing?.providersFor(m) ?? []);
+    // one order from the per-model ones (each lists only the plans offering it): a new id goes before the next id it shares
+    const order: string[] = [];
+    for (const list of lists) {
+      list.forEach((id, i) => {
+        if (order.includes(id)) return;
+        const next = list.slice(i + 1).find((x) => order.includes(x));
+        if (next) order.splice(order.indexOf(next), 0, id);
+        else order.push(id);
+      });
+    }
+    for (const id of order) {
+      if (!this.usable(id)) continue;
+      const model = models.find((m, i) => lists[i]!.includes(id) && this.serves(id, m));
+      if (model) return { provider: id, model };
+    }
+    return undefined;
   }
 
   /**
@@ -463,6 +489,8 @@ export class ProviderRegistry {
   }
 
   private bestDeep(): string | undefined {
+    const opus = this.routedAny(CLAUDE_ALIASES.opus);
+    if (opus) return `${opus.provider}/${opus.model}`;
     for (const id of DEEP_ORDER) {
       const p = this.servingProvider(id);
       if (p) return `${p}/${id}`;

@@ -107,8 +107,8 @@ describe('model tiers resolve per session', () => {
 
   test('deep picks the cheapest deep catalog model of the session provider', () => {
     const h = host({ providers: anthropic });
-    expect(deepTierModel(h, 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-opus-5-5');
-    expect(agentModelRef(h, 'deep', 'anthropic/claude-sonnet-5-5')).toEqual({ model: 'anthropic/claude-opus-5-5', tier: 'deep' });
+    expect(deepTierModel(h, 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-opus-5-6');
+    expect(agentModelRef(h, 'deep', 'anthropic/claude-sonnet-5-5')).toEqual({ model: 'anthropic/claude-opus-5-6', tier: 'deep' });
     // also when the deep model is the default model
     const h2 = host({ providers: anthropic, defaultModel: 'anthropic/claude-opus-5-5' });
     expect(agentModelRef(h2, 'opus', 'anthropic/claude-sonnet-5-5').model).toBe('anthropic/claude-opus-5-5');
@@ -180,7 +180,7 @@ describe('model tiers resolve per session', () => {
     const h = host({ providers: anthropic }, (ref) => ref.startsWith('anthropic/'));
     expect(subagentModel(h, 'anthropic/claude-opus-5', 'fast', 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-opus-5');
     expect(subagentModel(h, 'nope/model', 'fast', 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-haiku-5-5');
-    expect(subagentModel(h, undefined, 'deep', 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-opus-5-5');
+    expect(subagentModel(h, undefined, 'deep', 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-opus-5-6');
     expect(subagentModel(h, undefined, undefined, 'anthropic/claude-sonnet-5-5')).toBe('anthropic/claude-sonnet-5-5');
   });
 });

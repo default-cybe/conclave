@@ -308,8 +308,8 @@ describe('accounts on the hub', () => {
     }, 8000, 'accounts with models and plans');
     expect(st.management).toBe(true);
     expect(st.accounts.map((a) => [a.id, a.kind, a.vendor, a.label, a.plan])).toEqual([
-      ['claude-one@example.test', 'subscription', 'anthropic', 'one@example.test', 'Max 20x'],
-      ['claude-two@example.test', 'subscription', 'anthropic', 'two@example.test', 'Max 20x'],
+      ['claude-one@example.test', 'subscription', 'anthropic', 'one@example.test', 'Ultra'],
+      ['claude-two@example.test', 'subscription', 'anthropic', 'two@example.test', 'Ultra'],
       ['codex-me@example.test', 'subscription', 'openai', 'me@example.test', 'Pro'],
       ['api-anthropic', 'api', 'anthropic', 'Claude API key', 'API key'],
     ]);
@@ -554,6 +554,56 @@ describe('accounts on the hub', () => {
     await api('/api/accounts/refresh', { method: 'POST' });
     await api('/api/accounts/refresh', { method: 'POST' });
     expect(count()).toBe(after429);
+  });
+
+  test("a Claude upgrade within the day: an ordinary read keeps the daily profile, Refresh reads it; a failed profile read is not kept for a day", async () => {
+    const id = 'claude-two@example.test';
+    const file = 'claude-two@example.test.json';
+    const plan = async () => (await status()).accounts.find((a) => a.id === id)?.plan;
+    const profiles = () => mgmtCalls().filter((c) => c.path === 'api-call' && c.name === file && c.url.endsWith('/profile')).length;
+    const readNow = () => accountsOf(hub.engine)!.readNow(id, { usage: true });
+    const { profile: _, ...base } = read(file);
+    try {
+      expect(await plan()).toBe('Ultra');
+      write(file, { ...base, profile: { account: { has_claude_pro: true, has_claude_max: false } } });
+      await api('/api/accounts/refresh', { method: 'POST' });
+      expect(await plan()).toBe('Pro');
+      // upgraded: the ordinary read keeps the profile read today, Refresh asks again
+      write(file, { ...base, profile: { account: { has_claude_max: true }, organization: { rate_limit_tier: 'default_claude_max_20x' } } });
+      const before = profiles();
+      await readNow();
+      expect(profiles()).toBe(before);
+      expect(await plan()).toBe('Pro');
+      await api('/api/accounts/refresh', { method: 'POST' });
+      expect(profiles()).toBe(before + 1);
+      expect(await plan()).toBe('Ultra');
+
+      // a day later the profile read fails: the plan stays, and the next read asks again
+      write(file, { ...base, profile: { account: { has_claude_max: true, has_claude_pro: false } } });
+      const real = Date.now.bind(Date);
+      const clock = spyOn(Date, 'now').mockImplementation(() => real() + 2 * 86_400_000);
+      const orig = Management.prototype.usageCall;
+      let failed = 0;
+      const call = spyOn(Management.prototype, 'usageCall').mockImplementation(function (this: Management, kind, ...rest) {
+        if (kind === 'claude-profile' && !failed++) return Promise.resolve({ status: 500 });
+        return orig.call(this, kind, ...rest);
+      });
+      try {
+        await readNow();
+        expect(failed).toBe(1);
+        expect(await plan()).toBe('Ultra');
+        await readNow();
+        expect(failed).toBe(2);
+        expect(await plan()).toBe('Max');
+      } finally {
+        call.mockRestore();
+        clock.mockRestore();
+      }
+    } finally {
+      write(file, base);
+      await api('/api/accounts/refresh', { method: 'POST' });
+    }
+    expect(await plan()).toBe('Ultra');
   });
 
   test('budgets for API keys: set, shown with the period, checked', async () => {

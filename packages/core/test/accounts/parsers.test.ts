@@ -51,7 +51,9 @@ describe('the plan usage endpoint', () => {
   });
 
   test('the plan from the profile', () => {
-    expect(mapClaudeProfile({ organization: { rate_limit_tier: 'default_claude_max_20x' }, account: { has_claude_max: true } })).toBe('Max 20x');
+    expect(mapClaudeProfile({ organization: { rate_limit_tier: 'default_claude_max_20x' }, account: { has_claude_max: true } })).toBe('Ultra');
+    expect(mapClaudeProfile({ organization: { rate_limit_tier: 'default_claude_ultra' }, account: { has_claude_pro: true } })).toBe('Ultra');
+    expect(mapClaudeProfile({ organization: { rate_limit_tier: 'default_claude_max_5x' } })).toBe('Max 5x');
     expect(mapClaudeProfile({ account: { has_claude_max: true } })).toBe('Max');
     expect(mapClaudeProfile({ account: { has_claude_pro: true, has_claude_max: false } })).toBe('Pro');
     expect(mapClaudeProfile({ organization: { organization_type: 'claude_team', subscription_status: 'active' } })).toBe('Team');
