@@ -163,7 +163,8 @@ struct ReviewTests {
                     Self.row("c", location: "", fix: "solo")]
         let g = ReviewBoard.graph(rows, collapsed: [])
         #expect(g.nodes.filter { $0.kind == .project }.count == 1)
-        #expect(g.nodes.filter { $0.kind == .asset }.count == 1)
+        // two recorded locations, two assets (web graphModel.ts keys on the full location); no location, no asset
+        #expect(g.nodes.filter { $0.kind == .asset }.count == 2)
         #expect(g.nodes.filter { $0.kind == .fix }.count == 1)
         // no finding to finding wire
         let findings = Set(g.nodes.filter { $0.kind == .finding }.map(\.id))
