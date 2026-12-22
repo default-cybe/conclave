@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.158] - 2026-12-22
 
 ### Added
 - Weakness map on the Security desk (web and desktop): the CWE catalogue as a node map, 957 weaknesses round the ten kinds MITRE sorts them into. A filled mark is one a hunt sweeps, a hollow one is not, and a bigger one has more example CVEs. Pick one to light what is above and under it and what shares a CVE with it; a search lights what it finds. The tree is now under List.
