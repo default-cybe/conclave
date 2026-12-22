@@ -81,6 +81,7 @@ function innerOf(path: string): { title: string; back: string } | undefined {
   if (path.startsWith('/settings/')) return { title: 'Settings', back: '/settings' };
   if (path === '/shares') return { title: 'Shares', back: '/settings/friends' };
   if (path === '/projects') return { title: 'Shared projects', back: '/settings/friends' };
+  if (path.startsWith('/security/p/')) return { title: 'Project', back: '/security' };
   if (path.startsWith('/routines/')) return { title: path === '/routines/new' ? 'New routine' : 'Routine', back: '/routines' };
   if (path.startsWith('/agents/')) return { title: 'Agent', back: '/agents' };
   if (path.startsWith('/tasks/')) return { title: 'Task', back: '/tasks' };

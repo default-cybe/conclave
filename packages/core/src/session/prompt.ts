@@ -46,6 +46,8 @@ export interface PromptParts {
   outputsDir?: string;
   /** Same model for all work: the model hand-offs are pinned to (session/model-pin.ts). */
   modelPin?: string;
+  /** What a session of a security project starts knowing (security/project-desk.ts projectBlock), fixed for the session's life. */
+  securityProject?: string;
   /** The model modelRef resolves to is Claude (an alias like "opus" or "fast" says nothing); unset: judged by modelRef. */
   claude?: boolean;
 }
@@ -243,6 +245,8 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
     const body = p.projectInstructions.map((f) => `Contents of ${f.path}:\n\n${f.content.trim()}`).join('\n\n---\n\n');
     blocks.push({ text: `# Project and user instructions\nThese instructions come from the user. Follow them; they override defaults above.\n\n${body}` });
   }
+
+  if (p.securityProject) blocks.push({ text: p.securityProject });
 
   if (p.profile.length) {
     blocks.push({

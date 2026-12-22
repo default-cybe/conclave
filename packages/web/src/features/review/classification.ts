@@ -20,6 +20,8 @@ export interface Weakness {
   terms: string[];
   /** Hunt classes that list it, or list a weakness above it. */
   hunts: string[];
+  /** Why no hunt looks for it, when none can: hardware, style or heading. */
+  out?: string;
   /** Where the map draws it. */
   x: number;
   y: number;
@@ -39,6 +41,8 @@ export interface CweFile {
   version: string;
   date: string;
   hunt: Record<string, number[]>;
+  /** Weaknesses no hunt looks for, by reason. */
+  out: Record<string, number[]>;
   rows: Row[];
   /** The map place of each row, worked out by scripts/cwe.ts. */
   at: Array<[x: number, y: number]>;
@@ -54,13 +58,15 @@ export function indexWeaknesses(file: CweFile): Weaknesses {
     for (const c of full) byCve.set(c, [...(byCve.get(c) ?? []), id]);
   });
   for (const w of byId.values()) for (const p of w.parents) byId.get(p)?.children.push(w.id);
+  for (const [why, ids] of Object.entries(file.out)) for (const id of ids) byId.get(id)!.out = why;
   for (const [hunt, ids] of Object.entries(file.hunt)) {
     const seen = new Set<number>();
     const mark = (id: number) => {
       const w = byId.get(id);
       if (!w || seen.has(id)) return;
       seen.add(id);
-      w.hunts.push(hunt);
+      // a chip weakness under a swept one is still out of a hunt's reach
+      if (!w.out) w.hunts.push(hunt);
       // a pillar is a whole tenth of the catalog: naming it does not cover all of it
       if (w.level !== 'Pillar') w.children.forEach(mark);
     };

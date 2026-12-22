@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
-import { BugStore } from '../../src/review/bugs';
+import { BugStore, ensureBugs } from '../../src/review/bugs';
 import { openDb } from '../../src/storage/db';
 import { builtinTools, filterTools } from '../../src/tools';
 import { BugDeleteTool, BugListTool, BugSaveTool } from '../../src/tools/bugs';
@@ -26,7 +26,7 @@ const IDOR = { title: 'Invoice IDOR', target: 'Acme Invoices', status: 'to-repor
 describe('saving', () => {
   test('adds a bug with defaults, then a partial change keeps every other field', () => {
     const [b] = mine.save([{ ...IDOR, severity: 'high', cvss: 7.7, cwe: 'CWE-639', note: 'two tenants' }], 1000);
-    expect(b).toEqual({ id: b.id, ...IDOR, vendor: '', severity: 'high', cvss: 7.7, cwe: 'CWE-639', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: 'two tenants', createdAt: 1000, updatedAt: 1000 });
+    expect(b).toEqual({ id: b.id, ...IDOR, vendor: '', severity: 'high', cvss: 7.7, cvssVector: '', cwe: 'CWE-639', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: 'two tenants', createdAt: 1000, updatedAt: 1000 });
     mine.save([{ id: b.id, status: 'reported', reportedAt: '2026-12-22' }], 2000);
     expect(mine.list()).toEqual([{ ...b, status: 'reported', reportedAt: '2026-12-22', updatedAt: 2000 }]);
     mine.save([{ id: b.id, cvss: null, note: '' }]);
@@ -76,6 +76,50 @@ describe('saving', () => {
     expect(mine.list()).toHaveLength(1);
     mine.save([{ ...IDOR, target: 'Acme Viewer' }]);
     expect(mine.list()).toHaveLength(2);
+  });
+});
+
+describe('CVSS vector', () => {
+  const V31 = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N'; // 6.5
+  const V40 = 'CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N'; // 7.1
+
+  test('gives the score, and a new vector gives a new one', () => {
+    const [b] = mine.save([{ ...IDOR, cvssVector: ` ${V31} ` }]);
+    expect(mine.get(b.id)).toMatchObject({ cvss: 6.5, cvssVector: V31 });
+    mine.save([{ id: b.id, cvssVector: V40, cvss: 7.1 }]);
+    expect(mine.get(b.id)).toMatchObject({ cvss: 7.1, cvssVector: V40 });
+    mine.save([{ id: b.id, status: 'reported' }]);
+    expect(mine.get(b.id)).toMatchObject({ status: 'reported', cvss: 7.1, cvssVector: V40 });
+    // without the vector the score is the owner's to set
+    mine.save([{ id: b.id, cvssVector: '', cvss: 5 }]);
+    expect(mine.get(b.id)).toMatchObject({ cvss: 5, cvssVector: '' });
+  });
+
+  test('a bad vector or a score that disagrees saves nothing, also against the stored vector', () => {
+    expect(() => mine.save([{ ...IDOR, cvssVector: 'CVSS:3.1/AV:N' }])).toThrow('not a CVSS base vector');
+    expect(() => mine.save([{ ...IDOR, cvssVector: V31, cvss: 9.8 }])).toThrow('which scores 6.5');
+    expect(mine.list()).toEqual([]);
+    const [b] = mine.save([{ ...IDOR, cvssVector: V31 }]);
+    for (const cvss of [9.8, null]) expect(() => mine.save([{ id: b.id, cvss }])).toThrow('which scores 6.5');
+    expect(mine.list()).toEqual([b]);
+  });
+
+  test('BugSave takes it and BugList shows it', async () => {
+    expect((await BugSaveTool.run({ bugs: [{ ...IDOR, cvssVector: V31 }] }, ctx(mine))).isError).toBeFalsy();
+    expect(JSON.parse((await BugListTool.run({}, ctx(mine))).content as string)).toMatchObject({ cvss: 6.5, cvssVector: V31 });
+    expect(await BugSaveTool.run({ bugs: [{ ...IDOR, title: 'x', cvssVector: 'high' }] }, ctx(mine))).toMatchObject({ isError: true });
+  });
+
+  test('a table from before the column keeps its rows, and they can still be changed', () => {
+    const db = openDb(':memory:');
+    db.exec('ALTER TABLE bugs DROP COLUMN cvss_vector');
+    db.exec("INSERT INTO bugs (id, account_id, title, target, status, cvss, created_at, updated_at) VALUES ('bug_old', 'owner', 'Old', 'Acme', 'reported', 7.7, 1, 1)");
+    ensureBugs(db);
+    ensureBugs(db);
+    const store = new BugStore(db, 'owner');
+    expect(store.list()).toMatchObject([{ id: 'bug_old', cvss: 7.7, cvssVector: '' }]);
+    store.save([{ id: 'bug_old', status: 'fixed' }]);
+    expect(store.get('bug_old')).toMatchObject({ status: 'fixed', cvss: 7.7, cvssVector: '' });
   });
 });
 

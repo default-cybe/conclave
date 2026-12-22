@@ -1,22 +1,41 @@
 ---
 name: tool-recon-scan
-description: Port, content and certificate discovery on in-scope hosts with nmap, gobuster and crt.sh, at the scope's rate, with the output kept as evidence.
+description: Passive-first discovery on in-scope hosts with crt.sh, subfinder, httpx, katana, nuclei, nmap and gobuster, at the scope's rate, with the output kept as evidence. Has the subdomain takeover check.
 ---
 
 # tool-recon-scan
 
 For authorised testing of in-scope assets only. A lab host needs nothing more. A live host needs the approval grant first, and many programs forbid scanners: read the rules and the `no` list in `scope.yaml` before you start.
 
-1. Check the tool is there with `command -v nmap gobuster`. When it is missing, say so and name the device. Do not install it.
-2. Certificates first, because they send nothing to the target: `curl -s 'https://crt.sh/?q=<domain>&output=json' | jq -r '.[].name_value' | sort -u`. Keep only names that `in_scope` covers. A name in a certificate is not in scope by itself.
-3. Ports: `nmap -sT -sV --top-ports 1000 --max-rate <rate_limit_rps> -oA findings/<target>-hunt/nmap <host>`.
-4. Content: `gobuster dir -u https://<host>/ -w <wordlist> -t 1 --delay 1s -o findings/<target>-hunt/gobuster.txt`. Set the delay so it stays under `rate_limit_rps`. Start with SecLists `Discovery/Web-Content/common.txt`. Count the lines first: each one is a request on the grant's budget.
-5. Write what answered into `targets/<target>/brief.md`: host, port, version, path, status. Hand versions to tool-osv-mcp and paths to the hunt.
+Below, `<out>` is `findings/<target>-hunt` and `<rps>` is `rate_limit_rps` from `scope.yaml`, or the grant's rate when it is lower. Run one tool at a time: each one keeps its own rate.
+
+1. Check what is there: `command -v subfinder httpx katana nuclei nmap gobuster`. When one is missing, say so, name the device and skip its step. Do not install it. `httpx -version` must answer: a Python tool has the same name. Check each flag below in `<tool> -h`, because old versions lack some.
+2. Names, with nothing sent to the target. Fetch `https://crt.sh/?q=<domain>&output=json` with WebFetch: the hunt's gateway refuses it to curl. For a wildcard in `in_scope`, also run `subfinder -d <domain> -silent -duc -o <out>/names.txt`.
+3. Filter. Keep a name only when `in_scope` covers it and `out_of_scope` does not. Save the kept ones to `<out>/hosts.txt` and the rest to `<out>/dropped.txt`. A name in a certificate is not in scope by itself. Filter again after each later step that finds a host.
+4. Alive: `httpx -u <host>,<host> -no-stdin -t 1 -rl <rps> -sc -title -td -location -j -duc -o <out>/httpx.jsonl`. It does not follow redirects. A `location` on another host goes back to step 3.
+5. Crawl: `katana -u https://<host>/ -fs fqdn -dr -jc -d 2 -mdp 100 -ct 5m -c 1 -p 1 -rl <rps> -retry 0 -j -or -ob -duc -proxy "$HTTP_PROXY" -o <out>/katana.jsonl`. `-fs fqdn` keeps it on that host. Give each `out_of_scope` path as `-cos <regex>`, and logout and delete links too. No `-aff`: it fills in forms.
+6. Known issues, only when the program allows scanners. Choose narrow `-tags` from what step 4 saw, such as one product name. List first: `nuclei -tl -tags <tags> -etags intrusive,dos,fuzz,fuzzing,bruteforce,brute-force,creds-stuffing,default-login,fileupload,file-upload -duc`. Each line is one request or more for each host, so cut the tags until it fits the grant. Then run the same tags with `-u https://<host> -ni -dr -no-stdin -c 1 -bs 1 -rl <rps> -retries 0 -or -proxy "$HTTP_PROXY" -jle <out>/nuclei.jsonl` in place of `-tl`. Never use `-itags`, `-dast` or `-headless`.
+7. Ports: `nmap -sT -sV --top-ports 1000 --max-rate <rps> -oA <out>/nmap <host>`.
+8. Content: `gobuster dir -u https://<host>/ -w <wordlist> -t 1 --delay 1s -o <out>/gobuster.txt`. Set the delay so it stays under `rate_limit_rps`. Start with SecLists `Discovery/Web-Content/common.txt`. Count the lines first: each one is a request on the grant's budget.
+9. Write what answered into `targets/<target>/brief.md`: host, port, version, path, status. Hand versions to tool-osv-mcp.
+10. Share the entry points: SecurityProject with `action: "record"` and `entries: [{ "entry": "GET /api/invoices/:id", "where": "https://<host>/api/invoices/:id" }]`. Merge paths that differ only in an id, leave out static files, strip tokens, and send at most 150 in one call. Then use the web-playbooks skill on them.
+
+## Subdomain takeover check
+
+No tool needed. Only for names in `<out>/hosts.txt`.
+1. `dig +short CNAME <name>`. No CNAME to an outside service: stop.
+2. `dig +short A <cname target>`, then one GET of the name. Look for the service's own "no such site" page.
+3. Read the service's current documentation: can anyone claim that name, or must they prove they own the domain?
+4. Control: a working sibling on the same service.
+5. Report the record, the page and the documentation link as a lead. Never register, claim or upload anything, not even to prove it.
 
 ## Pitfalls
 
-- Name each host on the command line. Never pass a host list (`nmap -iL`), an address range or a variable: the scope guard reads the command and cannot check them.
-- nmap does not go through the proxy, so the grant does not count its requests. Count them yourself and report the number.
+- Name each host on the command line. Never pass a host list (`nmap -iL`, `-l`), a pipe, an address range or a variable: the scope guard reads the command and cannot check them.
+- katana and nuclei ignore the proxy variables, so they need `-proxy`. Leave it out only when `$HTTP_PROXY` is empty.
+- The grant counts an HTTPS tunnel as one request, and nmap does not use the proxy at all. Count requests from the output files and report the number.
+- When `<rps>` is under 1, use `-rlm <per minute>` with httpx and katana, and `-rl 1 -rld <seconds>s` with nuclei.
+- A nuclei match is a lead. Repeat it by hand with a control before you record it.
 - A 200 for a made-up path means the site answers everything: exclude that length before you trust a hit.
 - An open port or a version banner is a lead, not a finding.
 - No password guessing, no DoS scripts, and no `--script vuln` on a live host.

@@ -33,14 +33,17 @@ const REST = { has: 120, on: 125, is: 135, fix: 135, chain: 240 } as const;
 /** How hard a link pulls: the tree holds the shape, a chain only leans. */
 const PULL = { has: 0.09, on: 0.09, is: 0.05, fix: 0.04, chain: 0.01 } as const;
 
-/** `tall` for a phone: the map grows down instead of across. */
-export function layoutNetwork(g: EvGraph, tall = false): EvGraph {
+/** `tall` for a phone: the map grows down instead of across. `flat` for a low, wide frame. */
+export function layoutNetwork(g: EvGraph, tall = false, flat = false): EvGraph {
   // a step down counts for more than a step across, so the map takes the shape of its frame
-  const lean = tall ? 0.8 : 1.8;
+  const lean = tall ? 0.8 : flat ? 3.4 : 1.8;
   const nodes = g.nodes.map((n) => ({ ...n, ...sizeOf(n) }));
   const index = new Map(nodes.map((n, i) => [n.id, i]));
   const x = new Float64Array(nodes.length);
   const y = new Float64Array(nodes.length);
+  // sizes on their own: push reads them for every pair, every round
+  const w = Float64Array.from(nodes, (n) => n.w);
+  const h = Float64Array.from(nodes, (n) => n.h);
   const kids = new Map<number, number[]>();
   for (const e of g.edges) if (e.kind === 'has' || e.kind === 'on') kids.set(index.get(e.from)!, [...(kids.get(index.get(e.from)!) ?? []), index.get(e.to)!]);
 
@@ -98,11 +101,12 @@ export function layoutNetwork(g: EvGraph, tall = false): EvGraph {
     let hit = false;
     for (let i = 0; i < nodes.length; i++)
       for (let j = i + 1; j < nodes.length; j++) {
-        const dx = x[j] - x[i];
         const dy = y[j] - y[i];
-        const ox = (nodes[i].w + nodes[j].w) / 2 + PAD - Math.abs(dx);
-        const oy = (nodes[i].h + nodes[j].h) / 2 + PAD - Math.abs(dy);
-        if (ox <= 0 || oy <= 0) continue;
+        const oy = (h[i] + h[j]) / 2 + PAD - Math.abs(dy);
+        if (oy <= 0) continue;
+        const dx = x[j] - x[i];
+        const ox = (w[i] + w[j]) / 2 + PAD - Math.abs(dx);
+        if (ox <= 0) continue;
         hit = true;
         if (ox < oy * lean) {
           const by = ((dx < 0 ? -1 : 1) * (ox + 0.1)) / 2;

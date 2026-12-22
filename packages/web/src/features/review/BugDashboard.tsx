@@ -124,7 +124,7 @@ const columns = (all: Weaknesses | undefined): Column<Bug>[] => [
   { key: 'reportedAt', header: 'Reported', width: 92, numeric: true, dim: true, className: 'whitespace-nowrap', sort: (a, b) => a.reportedAt.localeCompare(b.reportedAt) },
 ];
 
-function BugRows({ bugs }: { bugs: Bug[] }) {
+export function BugRows({ bugs }: { bugs: Bug[] }) {
   const all = useWeaknesses();
   // not 639px: beside the open sidebar a tablet leaves the table under 500px
   const narrow = useMedia('(max-width: 1023px)');

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { BrowserContext, BrowserType, CDPSession, Frame, Locator, Page, Request, Route } from 'playwright-core';
+import type { BrowserContext, BrowserType, CDPSession, Frame, Locator, Page, Request, Response, Route } from 'playwright-core';
 import type { ConfigStore } from '../config';
 import type { ConclaveConfig } from '../config/schema';
 import { currentAccount, isMember } from '../people/context';
@@ -24,6 +24,8 @@ import {
   type BrowserProfileInfo,
 } from './engine';
 import { fillSavedLogin, LoginRefused, type FillOutcome } from './autofill';
+import { EndpointRecorder, MAX_BODY_BYTES } from './endpoints';
+import { checkRequest, ScopeFence, type BrowserScope } from './scope-fence';
 import { cookiesPerSite, parseCookieFile, type PlaywrightCookie } from './cookies';
 import type { BrowserCookieImportResult } from './types';
 import { InputState, validateInputEvent, type BrowserInputEvent } from './input';
@@ -216,6 +218,14 @@ interface PageState {
   guard?: (route: Route) => Promise<void>;
   /** The main frame's navigation that has not committed yet (a form post loading), for settle(). */
   navigating?: Request;
+  /** The scope every request of a guarded Security session's page is checked against (fencePage). */
+  scope?: BrowserScope;
+  /** The last fencePage run on this page. */
+  fencing?: Promise<void>;
+  /** The page's target in its browser's ScopeFence. */
+  fenced?: string;
+  /** The page's WebSockets go through fencePage's route. */
+  socketsRouted?: boolean;
 }
 
 interface Cast {
@@ -250,6 +260,8 @@ interface ProfileState {
   relay?: SocksRelay;
   context: BrowserContext;
   sessions: Map<string, SessionState>;
+  /** The request check of its guarded tabs, once there is one. */
+  fence?: Promise<ScopeFence>;
   /** Pages the browser opened on launch, handed to the first sessions. */
   spare: Page[];
   lastUsed: number;
@@ -437,6 +449,10 @@ export class BrowserManager implements BrowserTakeover {
   private hostChecks = new Map<string, { at: number; refused?: string }>();
   /** The account a chat session belongs to (engine.sessionAccount); the engine sets it. */
   accountFor?: (sessionId: string) => string | undefined;
+  /** The scope of a guarded Security session, undefined for every other session (session/scope-guard.ts sets it). */
+  scopeFor?: (sessionId: string) => BrowserScope | undefined;
+  /** browser_capture's recordings, in memory until their session ends. */
+  readonly captures = new Map<string, EndpointRecorder>();
   /** Why a member's browser may not grow their files now (engine.diskRefusal), or undefined. */
   diskRefusal?: (accountId: string) => string | undefined;
 
@@ -1182,6 +1198,8 @@ export class BrowserManager implements BrowserTakeover {
     this.onActivity?.(sessionId);
     const { p, s } = await this.sessionState(sessionId, profile);
     if (!s.tabs.length) await this.openTab(p, s);
+    // the Security switch can go on or off while tabs are open
+    for (const st of [...s.tabs]) await this.fencePage(p, s, st);
     s.active = Math.min(Math.max(0, s.active), s.tabs.length - 1);
     return s.tabs[s.active];
   }
@@ -1194,6 +1212,11 @@ export class BrowserManager implements BrowserTakeover {
     }
     if (!page) page = await bounded('opening a tab', CDP_MS * 2, p.context.newPage());
     const st: PageState = { page, refs: new Map(), input: new InputState() };
+    // a tab whose requests cannot be checked is not left open
+    await this.fencePage(p, s, st).catch(async (err) => {
+      await this.closePage(page!).catch(() => {});
+      throw err;
+    });
     // a read-only session's tab (and every popup it opens) is guarded before it loads anything more
     if (this.readOnly.has(s.sessionId)) await this.guardPage(s, st);
     if (p.preview) this.watchPreview(page, p.preview);
@@ -1201,7 +1224,13 @@ export class BrowserManager implements BrowserTakeover {
     s.active = s.tabs.length - 1;
     page.on('popup', (popup) => {
       if (p.closing || !p.sessions.has(s.sessionId)) return;
-      void this.openTab(p, s, popup).then(() => addNote(s, `A new tab opened (index ${s.tabs.length - 1}) and is now active.`));
+      this.openTab(p, s, popup)
+        .then(() => addNote(s, `A new tab opened (index ${s.tabs.length - 1}) and is now active.`))
+        .catch((err) => log.warn(`a popup was not opened: ${errText(err)}`));
+    });
+    page.on('response', (r) => {
+      const rec = this.captures.get(s.sessionId);
+      if (rec?.on && st.scope) rec.track(this.record(rec, st.scope, r));
     });
     page.on('close', () => this.onPageClosed(s, st));
     // a navigation is in flight from its request until the main frame commits (or it fails)
@@ -1233,6 +1262,85 @@ export class BrowserManager implements BrowserTakeover {
     });
     this.rebindCasts(s);
     return st;
+  }
+
+  /**
+   * Check every request of a guarded Security session's tab against its scope
+   * and grants (scope-fence.ts), or stop when the session is guarded no more.
+   * Throws when this browser cannot check them. Other sessions: nothing.
+   */
+  private fencePage(p: ProfileState, s: SessionState, st: PageState): Promise<void> {
+    // one at a time per tab: recheckScopes can run beside a tool call
+    return (st.fencing = (st.fencing ?? Promise.resolve()).catch(() => {}).then(() => this.setFence(p, s, st)));
+  }
+
+  /** The Security switch went on or off: open tabs follow now, not at their next use. */
+  recheckScopes(): void {
+    for (const p of [...this.profiles.values(), ...this.proxiedStates.values()]) {
+      for (const s of p.sessions.values()) {
+        if (!s.tabs.length) continue;
+        const scope = this.scopeFor?.(s.sessionId);
+        for (const st of s.tabs) {
+          if (st.scope === scope) continue;
+          this.fencePage(p, s, st).catch(async (err) => {
+            // a tab whose requests cannot be checked is not left open
+            log.warn(`scope guard: ${errText(err)}`);
+            await this.closePage(st.page).catch(() => {});
+          });
+        }
+      }
+    }
+  }
+
+  private async setFence(p: ProfileState, s: SessionState, st: PageState): Promise<void> {
+    const scope = this.scopeFor?.(s.sessionId);
+    if (scope === st.scope) return void (await scope?.load());
+    if (!scope) {
+      st.scope = undefined;
+      this.captures.delete(s.sessionId);
+      if (st.fenced) await (await p.fence)?.release(st.fenced);
+      return;
+    }
+    await scope.load();
+    const blocked = (text: string) => void (s.notes.includes(text) || addNote(s, text));
+    if (!st.socketsRouted) {
+      st.socketsRouted = true;
+      // CDP's Fetch does not see WebSockets
+      await st.page.routeWebSocket(/.*/, async (ws) => {
+        const why = this.readOnly.has(s.sessionId) ? 'this session only reads' : st.scope && checkRequest(st.scope, 'WebSocket', ws.url()).why;
+        if (why) {
+          blocked(`Scope guard blocked a WebSocket: ${oneLine(why, 200)}.`);
+          return void ws.close({ code: 1008, reason: 'blocked' }).catch(() => {});
+        }
+        ws.connectToServer();
+        const rec = this.captures.get(s.sessionId);
+        if (!rec?.on || !st.scope) return;
+        const url = ws.url();
+        // a page's WebSocket has no header of its own but the cookies
+        rec.track(p.context.cookies(url.replace(/^ws/i, 'http')).then((cs) => rec.add({ method: 'WS', url, headers: cs.length ? { cookie: cs.map((c) => `${c.name}=${c.value}`).join('; ') } : {} })));
+      });
+    }
+    if (!p.fence) {
+      p.fence = ScopeFence.open(p.context);
+      p.fence.catch(() => (p.fence = undefined));
+    }
+    st.fenced = await (await p.fence).guard(p.context, st.page, { scope, blocked: (text) => blocked(oneLine(text, 300)) });
+    st.scope = scope;
+  }
+
+  /** Give a recording one answered request, when it is a page or an API call of an in-scope or lab host. */
+  private async record(rec: EndpointRecorder, scope: BrowserScope, res: Response): Promise<void> {
+    const req = res.request();
+    if (!['document', 'fetch', 'xhr'].includes(req.resourceType())) return;
+    const u = new URL(req.url());
+    if (!/^https?:$/.test(u.protocol) || !scope.listed(u.hostname, u.pathname)) return;
+    const [headers, responseHeaders] = await Promise.all([req.allHeaders(), res.allHeaders()]);
+    let responseBody: string | undefined;
+    if (/\bjson\b/i.test(responseHeaders['content-type'] ?? '')) {
+      const size = await req.sizes().then((z) => z.responseBodySize, () => Infinity);
+      if (size <= MAX_BODY_BYTES) responseBody = await res.text().catch(() => undefined);
+    }
+    rec.add({ method: req.method().toUpperCase(), url: req.url(), headers, body: req.postDataBuffer()?.toString('utf8'), status: res.status(), responseHeaders, responseBody });
   }
 
   private onPageClosed(s: SessionState, st: PageState): void {
@@ -1722,6 +1830,7 @@ export class BrowserManager implements BrowserTakeover {
     this.giveBack(sessionId);
     this.sessionProxy.delete(sessionId);
     this.filled.delete(sessionId);
+    this.captures.delete(sessionId);
     await this.closeProxied(sessionId);
     for (const p of this.profiles.values()) {
       const s = p.sessions.get(sessionId);

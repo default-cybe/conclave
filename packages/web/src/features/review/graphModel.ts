@@ -239,6 +239,12 @@ function stepsOf(location: string): { loc: LocKind; steps: string[]; method?: st
   return { loc: info.kind, steps: steps.length ? steps : ['/'], method: info.method };
 }
 
+/** One key for a method and path, whatever its parameters are called. */
+export function placeKey(location: string): string {
+  const { loc, steps, method = '' } = stepsOf(location);
+  return [loc, method, steps.join('')].join('\u0000');
+}
+
 function put(root: Map<string, Place>, location: string): Place {
   const { loc, steps, method } = stepsOf(location);
   let level = root;
@@ -356,7 +362,8 @@ export function buildGraph(rows: ReviewRow[], { surface = [], folded = (_id, ope
     const silent = top.reduce((n, t) => n + quietUnder(t), 0);
     places += top.flatMap(ownUnder).length;
     quiet += silent;
-    const collapsed = folded(p.id, rows.length > COLLAPSE_AT);
+    // one project folded is a map with a single mark on it
+    const collapsed = folded(p.id, projects.size > 1 && rows.length > COLLAPSE_AT);
     nodes.push({ id: p.id, kind: 'project', label: p.label, sub: p.sub, rows: newestFirst(all.map((i) => i.row)), x: 0, y, w: TREE_W, h: PROJECT_H, folds: true, collapsed, quiet: silent });
     if (collapsed) {
       y += PROJECT_H + PROJECT_GAP;

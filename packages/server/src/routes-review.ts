@@ -2,17 +2,22 @@
  * The review desk across projects (core review/notes.ts): the caller's own Security
  * sessions' finding notices, and a note and fix on each. Someone else's finding, or a
  * message that is not one, answers 404 like an unknown id. Notes are never logged.
- * Also the Bug dashboard's list (core review/bugs.ts), which only the agent's tools write.
+ * Also the Bug dashboard's list (core review/bugs.ts), which only the agent's tools write,
+ * and the security projects.
  */
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { ReviewConflictError, ReviewInputError, ReviewNotes } from '@conclave/core/review/notes.ts';
 import { BugStore } from '@conclave/core/review/bugs.ts';
+import { createSecurityProject, securityProjectDetail } from '@conclave/core/security/project-desk.ts';
+import { SecurityProjects } from '@conclave/core/security/projects.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { HttpError, badRequest, notFound, readJson } from './http';
 import { accountOf } from './scope';
 
 // 4000 characters each, a revision and the JSON around them
 const BODY_MAX = 64 * 1024;
+// two lists of 100 hosts of 253 characters and a 4000 character brief
+const PROJECT_BODY_MAX = 128 * 1024;
 
 export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
   const notes = new ReviewNotes(ctx.engine.repos.db);
@@ -34,6 +39,13 @@ export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
   });
 
   app.get('/api/bugs', (c) => c.json({ items: new BugStore(ctx.engine.repos.db, accountOf(c)).list() }));
+
+  // security projects (core security/project-desk.ts); there is no delete, archived hides one. Its errors carry their status
+  const projects = (c: Context<HonoEnv>) => new SecurityProjects(ctx.engine.repos.db, accountOf(c));
+  app.get('/api/security/projects', (c) => c.json({ items: projects(c).list() }));
+  app.get('/api/security/projects/:id', async (c) => c.json(await securityProjectDetail(ctx.engine, accountOf(c), c.req.param('id'))));
+  app.post('/api/security/projects', async (c) => c.json(await createSecurityProject(ctx.engine, accountOf(c), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
+  app.patch('/api/security/projects/:id', async (c) => c.json(projects(c).update(c.req.param('id'), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
 
   app.patch('/api/review/findings/:messageId', async (c) => {
     const b = await readJson<Record<string, unknown>>(c, BODY_MAX);

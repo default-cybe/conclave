@@ -21,6 +21,8 @@ export interface Bug {
   status: BugStatus;
   severity: BugSeverity;
   cvss: number | null;
+  /** The CVSS 3.1 or 4.0 base vector that `cvss` comes from, or ''. An older hub does not send it. */
+  cvssVector?: string;
   /** CWE-<digits>, or ''. */
   cwe: string;
   /** An outside id: a GHSA, a CVE or a case number. */
@@ -42,7 +44,7 @@ export interface BugList {
 }
 
 /** Most characters in each text field. */
-export const BUG_TEXT_MAX = { title: 300, target: 120, vendor: 120, cwe: 12, ref: 120, url: 2000, foundAt: 10, reportedAt: 10, reward: 120, note: 2000 } as const;
+export const BUG_TEXT_MAX = { title: 300, target: 120, vendor: 120, cvssVector: 100, cwe: 12, ref: 120, url: 2000, foundAt: 10, reportedAt: 10, reward: 120, note: 2000 } as const;
 /** Most bugs in one BugSave call. */
 export const BUG_BATCH_MAX = 100;
 

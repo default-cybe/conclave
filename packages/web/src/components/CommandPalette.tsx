@@ -339,6 +339,8 @@ function Palette() {
     // pages
     // Meetings off (Settings, Appearance, Modes): not offered; G N and its link still say it is off
     for (const n of [...NAV.filter((x) => (owner || !OWNER_PAGES.has(x.to)) && (meetingsOn || x.to !== '/meetings')), SETTINGS_NAV]) list.push({ id: `go:${n.to}`, group: 'Pages', text: `${n.label} page go to`, label: n.label, hint: <Kbd>G {n.key.toUpperCase()}</Kbd>, run: go(n.to) });
+    if (securityOn) list.push({ id: 'go:/security', group: 'Pages', text: 'Security projects page security desk targets hunts findings', label: 'Security projects', detail: 'Security', run: go('/security') });
+    if (securityOn) list.push({ id: 'security-project:new', group: 'Actions', text: 'New project security target hunt scope', label: 'New project', detail: 'Security', run: go('/security?new=1') });
     if (securityOn) list.push({ id: 'go:/bugs', group: 'Pages', text: 'Bug dashboard page security reports status severity cwe', label: 'Bug dashboard', detail: 'Security', run: go('/bugs') });
     if (owner) for (const [tab, label, words] of EXTENSION_TABS) list.push({ id: `go:/extensions/${tab}`, group: 'Pages', text: `${label} extensions ${words}`, label, detail: 'Extensions', run: go(`/extensions/${tab}`) });
     for (const [id, label, words] of SETTINGS_SECTIONS.filter(([x]) => owner || MEMBER_SETTINGS.has(x))) list.push({ id: `go:/settings/${id}`, group: 'Pages', text: `${label} settings ${words}`, label, detail: 'Settings', run: go(`/settings/${id}`) });

@@ -200,6 +200,11 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'PATCH /api/review/findings/:messageId': 'self',
   // the Bug dashboard (routes-review.ts): the caller's own bugs, read only
   'GET /api/bugs': 'self',
+  // security projects (routes-review.ts): the caller's own; someone else's id is 404 in the handler
+  'GET /api/security/projects': 'self',
+  'POST /api/security/projects': 'self',
+  'GET /api/security/projects/:id': 'self',
+  'PATCH /api/security/projects/:id': 'self',
   // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
   'GET /api/next/model-speed': 'self',
   // theme packs (routes-themes.ts): 404 unless the owner with ui.next on

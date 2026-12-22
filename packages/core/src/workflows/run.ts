@@ -1357,7 +1357,7 @@ export class LiveRun {
    * runtime oracle whose every run passed; anything else is shown as partial, whatever the script sent.
    */
   private notice(type: string, text: string, meta: Record<string, unknown>): boolean {
-    if (type !== 'finding' && type !== 'lane' && type !== 'surface') throw new Error('lib.notice: type must be finding, lane or surface');
+    if (type !== 'finding' && type !== 'lane' && type !== 'surface' && type !== 'sweep') throw new Error('lib.notice: type must be finding, lane, surface or sweep');
     const sessionId = this.row.sessionId;
     if (!sessionId || !this.engine.getSession(sessionId)) return false;
     const m: Record<string, unknown> = { ...meta, type, level: 'info', workflowRunId: this.id };

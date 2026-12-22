@@ -13,6 +13,7 @@
  * imported file's notes and an incognito session's stay in this window.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'wouter';
 import { navigate } from 'wouter/use-browser-location';
 import type { Session } from '@conclave/core/types';
 import { useHub } from '@/store/store';
@@ -27,13 +28,13 @@ import { ListRow, MetaLine, StateWord, type StateTone } from '@/components/ui/Li
 import { Notice, SectionHeading, TextAction } from '@/components/ui/Section';
 import { FilterLinks, Tabs } from '@/components/ui/Tags';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
-import { hrefOf } from '@/lib/recents';
 import { LocalTools } from './LocalTools';
 import { FindingParts } from './Evidence';
 import { HubNotes } from './HubNotes';
 import { HuntMap } from './HuntMap';
 import { ProjectViews, VIEW_WORDS, type ProjectView } from './ProjectViews';
-import { loadSession, setFocus, takeFocus, useReviewRows, type FocusWhere, type ReviewRow } from './hubRows';
+import { openFinding, projectHref, useProjectAt } from './projects';
+import { loadSession, takeFocus, useReviewRows, type FocusWhere, type ReviewRow } from './hubRows';
 import type { ReviewReport } from './imports';
 import { breakdown, draftMarkdown, filterItems, findingItems, importItems, nextImportId, notesOf, readReport, saveNote, type DeskItem, type DeskSource, type ItemNote, type Slice } from './model';
 
@@ -54,6 +55,7 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
   const findings = useMemo(() => findingItems(messages), [messages]);
   const [imported, setImported] = useState<{ name: string; report: ReviewReport; items: DeskItem[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const target = useProjectAt(session.incognito ? undefined : session);
   const [source, setSource] = useState<DeskSource>('session');
   const [group, setGroup] = useState('all');
   const [query, setQuery] = useState('');
@@ -140,9 +142,7 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
   }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const openRow = (row: ReviewRow, where: FocusWhere) => {
     if (row.sessionId === session.id) return openHere(row.id, where);
-    setFocus(row.sessionId, row.id, where);
-    const s = useHub.getState().sessions[row.sessionId];
-    navigate(s ? hrefOf(s) : `/s/${row.sessionId}`);
+    openFinding(row, where, navigate);
   };
   const draft = () => draftMarkdown({ project: project || session.title, findings, imported: imported ?? undefined, notes });
   const hasAny = findings.length > 0 || !!imported;
@@ -157,6 +157,14 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="@container mx-auto w-full max-w-[1180px] px-8 pt-6 pb-10 phone:px-4 phone:pt-4">
         <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-hidden tabIndex={-1} onChange={(e) => void onFile(e.target.files?.[0]).finally(() => (e.target.value = ''))} />
+        {target && (
+          <p className="m-0 mb-2 text-[13px] text-fg-3 phone:text-[14px]">
+            Project{' '}
+            <Link href={projectHref(target.id)} className="link">
+              {target.name}
+            </Link>
+          </p>
+        )}
         <header className={view === 'map' ? 'hidden' : 'flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-6'}>
           <div className="min-w-0 flex-1">
             <p className="text-[12px] text-fg-3 phone:text-[13px]">Review desk</p>

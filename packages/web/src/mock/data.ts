@@ -339,7 +339,7 @@ export const sessions: Session[] = [
   // Refusal fallback (Settings > Models): Opus on neu declined, Opus on personal answered; the next reply was refused
   session({ id: 's_fw', title: 'Router firmware overflow write-up', agent: 'ctf', model: 'cliproxy/neu/claude-opus-5-5', device: 'kali-vm', cwd: '~/ctf/router-fw', tags: ['security'], meta: { doneAt: ago(9 * MIN) }, createdAt: ago(70 * MIN), updatedAt: ago(9 * MIN), stats: stats(6, 88_000, 2_900, 61_000, 0) }),
   // security-hunt (docs/WORKFLOWS.md): the finding cards the workflow posts, one confirmed by the oracle, one parked without a grant
-  session({ id: 's_hunt_cards', title: 'Hunt acme invoices', agent: 'security', model: 'cliproxy/claude-opus-5-5', device: 'arch-desktop', cwd: '~/hunts', tags: ['security'], meta: { doneAt: ago(3 * MIN) }, createdAt: ago(40 * MIN), updatedAt: ago(3 * MIN), stats: stats(3, 40_000, 2_000, 0, 0.4) }),
+  session({ id: 's_hunt_cards', title: 'Hunt acme invoices', agent: 'security', model: 'cliproxy/claude-opus-5-5', device: 'arch-desktop', cwd: '~/hunts/acme', tags: ['security'], meta: { doneAt: ago(3 * MIN) }, createdAt: ago(40 * MIN), updatedAt: ago(3 * MIN), stats: stats(3, 40_000, 2_000, 0, 0.4) }),
   session({ id: 's_hunt', title: 'Hunt: acme app IDOR leads', agent: 'sec-lead', model: 'anthropic/claude-opus-5-5', status: 'waiting_approval', device: 'local', cwd: '~/hunts/acme', tags: ['security'], createdAt: ago(40 * MIN), updatedAt: ago(MIN), stats: stats(8, 64_000, 3_100, 40_000, 0.22) }),
   session({ id: 's_old', title: 'Hyprland config cleanup', agent: 'assistant', model: 'zai/glm-4.7', archived: true, createdAt: ago(20 * DAY), updatedAt: ago(19 * DAY) }),
 ];

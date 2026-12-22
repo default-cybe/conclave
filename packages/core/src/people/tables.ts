@@ -54,6 +54,8 @@ export const ACCOUNT_TABLES = [
   'review_notes',
   // the Bug dashboard (review/bugs.ts)
   'bugs',
+  // security projects (security/projects.ts)
+  'security_projects',
 ] as const;
 
 /** Child table to the parent table whose account_id scopes it. */

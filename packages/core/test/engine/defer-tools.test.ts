@@ -108,6 +108,7 @@ const INPUT: Record<string, Record<string, unknown>> = {
   BugList: {},
   BugSave: { bugs: [{ id: 'bug_none', status: 'fixed' }] },
   BugDelete: { id: 'bug_none' },
+  LlmProbe: { target: { url: 'http://127.0.0.1:9/chat', preset: 'openai-chat' } },
 };
 const GATE = /is not loaded yet|^Unknown tool|^Invalid input/;
 

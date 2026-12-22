@@ -11,11 +11,12 @@ import { bool, num, str, type ParsedArgs } from '../args';
 import { relativeTime } from '../render/format';
 import { CliError, getClient, json, print, table } from './shared';
 
-/** The two client calls this command uses. */
-export type ReviewApi = Pick<ConclaveClient, 'reviewFindings' | 'saveReviewNote'>;
+/** The client calls this command uses. The last two only tell a clean target from a mistyped one. */
+export type ReviewApi = Pick<ConclaveClient, 'reviewFindings' | 'saveReviewNote' | 'getSession' | 'securityProjects'>;
 
 export const REVIEW_USAGE = [
-  'conclave review [ls] [--state S] [--session ID] [--device D] [--cwd P] [--all]',
+  'conclave review [ls] [--state S] [--session ID] [--device D] [--cwd P] [--all] [--sarif]',
+  'conclave review --fail-on high|medium|low  exit 2 on a confirmed finding at or above it, for CI',
   'conclave review projects                   findings grouped by project (device + folder) and location',
   'conclave review trace <id>                 what the hub recorded with one finding',
   'conclave review compare <session> <session> two sessions of one project, by title and location',
@@ -143,6 +144,59 @@ async function readRaw(path: string, stdin: AsyncIterable<Buffer | string> & { i
   return readFileSync(path, 'utf8');
 }
 
+const SEVERITIES = ['high', 'medium', 'low'] as const;
+
+/** Confirmed findings at or above a severity. One recorded without a severity counts, so a gate never passes on a gap. */
+export function atOrAbove(rows: ReviewRow[], level: (typeof SEVERITIES)[number]): ReviewRow[] {
+  const from = SEVERITIES.indexOf(level);
+  return rows.filter((r) => r.state === 'confirmed' && (!r.severity || SEVERITIES.indexOf(r.severity) <= from));
+}
+
+const folder = (cwd: string) => cwd.replace(/(?<=.)[\\/]+$/, '');
+
+/** Throws when a gate's filters name nothing the hub knows: a typo must not read as "no findings". */
+async function mustExist(api: ReviewApi, items: ReviewRow[], sessionId: string | undefined, here: ((x: { device: string; cwd: string }) => boolean) | undefined): Promise<void> {
+  if (sessionId && !items.length) {
+    const s = await api.getSession(sessionId).catch((e) => {
+      throw e instanceof ApiError && e.status === 404 ? new CliError(`No session ${sessionId}, so --fail-on has nothing to check.`) : e;
+    });
+    if (!here || here({ device: s.device ?? 'local', cwd: s.cwd })) return;
+  } else if (!here || items.some(here) || (!sessionId && (await api.securityProjects()).items.some(here))) return;
+  throw new CliError('No project or finding matches --device and --cwd, so --fail-on has nothing to check.');
+}
+
+/** A file name in a location. Without a folder it needs a code extension: api.test:443 is a host and its port. */
+const FILE = /[\\/]|\.(?:[cm]?[jt]sx?|py|rb|php|go|rs|java|kts?|swift|c|cc|cpp|h|hpp|mm?|cs|scala|sh|sql|html?|vue|svelte|css|json|ya?ml|toml|xml|tf|gradle|lua|pl|exs?|erl|dart|sol|proto|graphql|env|conf|ini|properties|jsp|aspx?|cshtml|erb|ejs|hbs|twig)$|^(?:dockerfile|makefile)$/i;
+
+/** SARIF 2.1.0 for code scanning tools. A refuted finding is left out; a partial one says it is not proven. */
+export function toSarif(rows: ReviewRow[]) {
+  const kept = rows.filter((r) => r.state !== 'refuted');
+  const ruleOf = (r: ReviewRow) => r.cwe || r.huntClass || 'finding';
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: { driver: { name: 'Conclave', rules: [...new Set(kept.map(ruleOf))].map((id) => ({ id })) } },
+        results: kept.map((r) => {
+          // src/api/orders.ts:41; a route or a URL is no file, so it stays in the message
+          const at = /^([^\s?#]+?):(\d{1,9})$/.exec(r.location.trim());
+          const file = at && FILE.test(at[1]) && !at[1].includes('://') && !at[1].startsWith('/') ? at : undefined;
+          const text = [`${r.state === 'partial' ? 'Not proven yet: ' : ''}${clean(r.title) || 'Untitled finding'}.`, clean(r.summary), !file && clean(r.location) && `Where: ${clean(r.location)}.`, r.entry && `Reached by: ${clean(r.entry)}.`].filter(Boolean).join(' ');
+          return {
+            ruleId: ruleOf(r),
+            level: { high: 'error', medium: 'warning', low: 'note' }[r.severity ?? 'medium'],
+            message: { text },
+            ...(file ? { locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(Buffer.from(file[1]).toString()) }, region: { startLine: Math.max(1, Number(file[2])) } } }] } : {}),
+            partialFingerprints: { conclaveFinding: r.id },
+            properties: { state: r.state },
+          };
+        }),
+      },
+    ],
+  };
+}
+
 function rowLine(r: ReviewRow): string[] {
   return [r.id, r.state, truncate(clean(r.title) || 'Untitled finding', 40), truncate(clean(r.location), 30), truncate(clean(r.sessionTitle), 24), String(r.revision), relativeTime(r.createdAt)];
 }
@@ -167,13 +221,25 @@ export async function runReview(args: ParsedArgs, api: ReviewApi): Promise<numbe
     case 'list': {
       const state = str(args, 'state');
       if (state && !(STATES as readonly string[]).includes(state)) throw new CliError(`--state is one of ${STATES.join(', ')}.`);
-      const { items, truncated } = await fetchRows(api, { sessionId: str(args, 'session'), all: bool(args, 'all') });
-      const rows = items.filter((r) => (!state || r.state === state) && (!str(args, 'device') || r.device === str(args, 'device')) && (!str(args, 'cwd') || r.cwd === str(args, 'cwd')));
-      if (bool(args, 'json')) return json({ items: rows, truncated }), 0;
+      const failOn = args.flags['fail-on'] === undefined ? undefined : (str(args, 'fail-on') as (typeof SEVERITIES)[number]);
+      if (args.flags['fail-on'] !== undefined && !SEVERITIES.includes(failOn!)) throw new CliError(`--fail-on is one of ${SEVERITIES.join(', ')}.`);
+      if (failOn && args.flags.state !== undefined) throw new CliError('--fail-on looks at confirmed findings only. Leave --state out.');
+      const sarif = bool(args, 'sarif');
+      const [session, device, cwd] = [str(args, 'session'), str(args, 'device'), str(args, 'cwd')];
+      const here = (x: { device: string; cwd: string }) => (!device || x.device === device) && (!cwd || folder(x.cwd) === folder(cwd));
+      // a gate and an export are about every finding, not the newest page
+      const { items, truncated } = await fetchRows(api, { sessionId: session, all: bool(args, 'all') || !!failOn || sarif });
+      const rows = items.filter((r) => (!state || r.state === state) && here(r));
+      if ((failOn || sarif) && truncated) throw new CliError(`Too many findings to read them all (${items.length} read). Narrow it with --session.`);
+      if (failOn) await mustExist(api, items, session, device || cwd ? here : undefined);
+      const code = failOn && atOrAbove(rows, failOn).length ? 2 : 0;
+      if (sarif) return json(toSarif(rows)), code;
+      if (bool(args, 'json')) return json({ items: rows, truncated }), code;
       if (rows.length) print(table(rows.map(rowLine), { header: HEADER }));
       else print(p.dim('No review findings match.'));
       if (truncated) print(p.dim(bool(args, 'all') ? `Only the newest ${items.length} were read.` : 'More on the hub: --all reads every page.'));
-      return 0;
+      if (failOn) print(code ? `${atOrAbove(rows, failOn).length} confirmed at ${failOn} or above: exit 2.` : `No confirmed finding at ${failOn} or above. That is not proof there is none.`);
+      return code;
     }
     case 'projects': {
       const { items, truncated } = await fetchRows(api, { all: true });

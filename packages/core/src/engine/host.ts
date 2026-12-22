@@ -15,13 +15,16 @@ import { completeText } from '../session/stream';
 import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
 import { BugStore } from '../review/bugs';
+import { sessionProject } from '../security/project-desk';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
 import { watchesOf } from '../watches';
 import { readFileSync } from 'node:fs';
 import { runDelegate } from './delegate';
-import { egressEnv } from '../session/egress';
+import { egressEnv, huntGate } from '../session/egress';
+import { isHubSecretEnv } from '../machine/local';
+import { managedBy } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
 import type { DelegateRequest } from '../tools/delegate';
 import { hubKeyStore, memberKeyStore, memberSearchKeys, storeKeys } from '../tools/search-settings';
@@ -207,6 +210,10 @@ export class EngineToolHost implements ToolHost {
     return new BugStore(this.engine.repos.db, this.engine.accountOf(this.session));
   }
 
+  get securityProject() {
+    return sessionProject(this.engine, this.session, this.engine.isUntrusted(this.session));
+  }
+
   get workflows() {
     return workflowsOf(this.engine);
   }
@@ -298,6 +305,18 @@ export class EngineToolHost implements ToolHost {
   /** Bash in a Security mode hunt: the hunt's egress gateway as HTTP(S)_PROXY (session/egress.ts). */
   egressEnv() {
     return egressEnv(this.engine, this.session);
+  }
+
+  /** LlmProbe: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
+  huntGate() {
+    return huntGate(this.engine, this.session);
+  }
+
+  /** One ${env:NAME} or ${secret:name} of a target's header. The hub's own credentials are never sent to a target: they read as not set. */
+  targetSecret(kind: 'env' | 'secret', name: string): string | undefined {
+    if (this.engine.isMemberSession(this.session)) return undefined;
+    if (kind === 'env') return isHubSecretEnv(name) ? undefined : process.env[name] || undefined;
+    return managedBy(name) ? undefined : this.engine.config.secretValue(name);
   }
 
   outputsDir() {

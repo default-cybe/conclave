@@ -7,6 +7,25 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- Security projects (web and desktop): the Security desk opens on your targets. New project takes a name, a folder on a device, the hosts in and out of scope and a brief. A project page shows what all its chats found together: the attack map, what needs work, every entry point once, the weaknesses, the bugs, the sweeps and the hunt classes not run yet, and it updates while a chat runs. New chat starts in the project's folder.
+- Chats of one security project share what they know: each new chat starts with the project's brief, scope and findings, and the Security agent reads and records findings and entry points for the others with the new SecurityProject tool. A recorded finding stays partial until a hunt proves it.
+- Hunts can sweep 796 of the 957 CWE weaknesses, with 46 hunt classes. The other 161 each say why no hunt looks for them. A first round now takes up to 12 classes.
+- LLM app testing: the LlmProbe tool sends nine families of probes (prompt injection, system prompt and data leaks, unsafe output, tool abuse and more) with a control for each, inside the hunt's scope, grant and rate. The probe ideas come from NVIDIA garak.
+- Web targets without source: `browser_capture` records the endpoints a Security chat browses, their parameters and how they sign in, and never a value. Recon reads that list. A new `web-playbooks` skill has a short test, control and proof for each bug class, and recon can use subfinder, httpx, katana and nuclei when they are installed.
+- Reports follow the format of HackerOne, Bugcrowd, GitHub, Apple or Microsoft and carry a CVSS vector. The Bug dashboard computes the score from a CVSS 3.1 or 4.0 vector.
+- `conclave review --fail-on high|medium|low` ends with exit code 2 on a confirmed finding at or above that level, for CI. A filter that matches nothing is an error, not a pass. `--sarif` prints the findings for code scanning tools.
+
+### Changed
+- A Security chat's browser follows the scope: a click, redirect, popup or page request to a host out of scope is blocked and the chat says why, and requests to a live target count on its grant. An open tab follows an edited `scope.yaml` within seconds.
+- An agent that wants to write a project's brief asks you first in every permission mode, bypass too, because later chats follow the brief as your words.
+
+### Fixed
+- An address with a doubled slash (`//billing/x`) no longer gets past an out-of-scope path.
+- The weakness map on a phone: group names no longer overlap, and the zoom buttons no longer cover a group.
+
 ## [0.4.158] - 2026-12-22
 
 ### Added

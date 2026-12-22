@@ -179,6 +179,8 @@ import { quotedOf } from '../session/quoted';
 import { assistantFor } from '../assistant/registry';
 import { DEFAULT_LANE, detectLanes, isLane, LANES, laneLabel, laneOf, type SessionLane } from '../security/lanes';
 import { ensureHuntFolder, SECURITY_AGENT } from '../security/workspace';
+import { projectBlock, sessionProject } from '../security/project-desk';
+import { SecurityProjects } from '../security/projects';
 
 const log = logger('engine');
 /** A session still called New chat after its start is named again after each of its first turns, up to this one. */
@@ -663,7 +665,9 @@ export class Engine implements EngineApi {
     if (off) throw new EngineError(400, off);
     const machine = this.devices.get(device) ?? this.deps.localMachine;
     // a member's session on the hub has no folder there: a placeholder, never the hub's home
-    const cwd = input.cwd ?? (isMember(acct) && device === 'local' ? '~' : await this.safeHome(machine));
+    const folder = input.cwd ?? (isMember(acct) && device === 'local' ? '~' : await this.safeHome(machine));
+    // a hunt keeps the full path: "~/x" and "/home/me/x" are one security project, and the scope guard reads the path as is
+    const cwd = chat?.security && !isChat && folder.startsWith('~') && this.devices.get(device) && !(isMember(acct) && device === 'local') ? machine.resolve(folder, '') : folder;
     // a folder asked for must be there (machine/folder-check.ts). A hunt makes its own folder. An offline device
     // cannot be checked: the pickers ask "Use anyway" first, so the session is made and the folder found when it is back
     if (opts.byPerson && input.cwd !== undefined && !chat?.security && this.devices.get(device)) {
@@ -712,6 +716,8 @@ export class Engine implements EngineApi {
       const made = await ensureHuntFolder(machine, cwd).catch((err: Error) => `Could not set up the hunt folder: ${err.message}`);
       if (typeof made === 'string') this.notice(session.id, made, 'warning');
       else if (made.length) this.notice(session.id, `Hunt folder ready: made ${made.join(', ')} in ${cwd}. Fill in scope.yaml before any live target.`, 'info');
+      // the folder's security project, made when it has none
+      new SecurityProjects(this.repos.db, acct).ofSession(session.id);
     }
     if (input.prompt) await this.send(session.id, { text: input.prompt });
     return session;
@@ -986,7 +992,9 @@ export class Engine implements EngineApi {
       this.repos.sessions.insert({ ...fork, stats });
       for (const m of msgs) {
         const about = typeof m.meta?.messageId === 'string' ? ids.get(m.meta.messageId) : undefined;
-        this.repos.messages.insert({ ...m, id: ids.get(m.id)!, sessionId: fork.id, ...(about ? { meta: { ...m.meta, messageId: about } } : {}) });
+        // a copied finding or map names its original, so a project counts it once (review/notes.ts NOT_A_COPY)
+        const copy = ['finding', 'surface', 'sweep'].includes(m.meta?.type as string) ? { copyOf: m.meta!.copyOf ?? m.id } : undefined;
+        this.repos.messages.insert({ ...m, id: ids.get(m.id)!, sessionId: fork.id, ...(about || copy ? { meta: { ...m.meta, ...(about ? { messageId: about } : {}), ...copy } } : {}) });
       }
     })();
     this.bus.emit({ type: 'session.created', session: { ...fork, stats } });
@@ -2762,6 +2770,18 @@ export class Engine implements EngineApi {
     return buildSystemPrompt(await this.systemPromptParts(session, agent, modelRef, mode, toolNames, depth));
   }
 
+  /** The "This project" block of a security project's session. Built at the first turn and kept, so the prompt cache holds for the session's life. */
+  private async projectBlockFor(session: Session): Promise<string | undefined> {
+    const own = sessionProject(this, session, this.isUntrusted(session));
+    if (!own) return undefined;
+    const kept = this.repos.sessions.get(session.id)?.meta?.securityBlock as { project: string; text: string } | undefined;
+    if (kept?.project === own.project.id) return kept.text;
+    const text = projectBlock(await own.read());
+    // the context meter also builds a prompt: only a turn keeps the block
+    if (this.runners.get(session.id)?.busy) this.patchMeta(session.id, { securityBlock: { project: own.project.id, text } });
+    return text;
+  }
+
   /** The memory profile a session's system prompt shows. */
   profileFor(session: Session, agent: AgentDef): MemoryEntry[] {
     return agent.memory !== 'none' && this.memorySettings(this.accountOf(session)).enabled && chatUsesMemory(session) && !isUntrusted(session, agent.untrusted)
@@ -2821,7 +2841,9 @@ export class Engine implements EngineApi {
       claude = isClaudeModel(modelRef);
     }
     const pin = modelPin(this, session);
+    const securityProject = depth === 0 ? await this.projectBlockFor(session) : undefined;
     return {
+      ...(securityProject ? { securityProject } : {}),
       claude,
       session, agent, modelRef, mode, toolNames,
       platform: info?.platform ?? process.platform,

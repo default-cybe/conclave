@@ -28,6 +28,16 @@ const BF: Record<string, string> = {
 // names hunters search by that MITRE does not list
 const COMMON: Record<number, string[]> = { 78: ['RCE'], 94: ['RCE', 'Remote code execution'], 269: ['Privilege escalation'], 284: ['Broken access control'], 287: ['Authentication bypass'] };
 
+// Weaknesses no hunt looks for, and why. By hand: one that a new catalog adds shows as not swept until someone decides.
+const OUT: Record<string, string> = {
+  // needs the chip, its design files or lab equipment
+  hardware: '1037 1189 1190 1191 1192 1193 1209 1222 1223 1224 1231 1239 1243 1244 1245 1246 1247 1248 1251 1252 1253 1256 1257 1259 1260 1261 1263 1267 1270 1274 1276 1278 1279 1281 1283 1290 1292 1294 1296 1297 1298 1299 1302 1304 1310 1311 1312 1313 1314 1315 1316 1317 1318 1319 1320 1323 1326 1328 1330 1331 1332 1334 1338 1342 1351 1384 1423 1429 1431 1461 1476',
+  // how code is written or documented: a reader's problem, with no attacker in it
+  style: '107 110 477 487 546 547 561 563 570 571 585 586 594 637 655 671 1041 1043 1044 1045 1047 1048 1053 1054 1055 1056 1057 1060 1061 1062 1064 1066 1068 1069 1070 1071 1074 1075 1079 1080 1082 1083 1085 1086 1087 1090 1092 1093 1095 1097 1098 1099 1100 1101 1106 1107 1108 1109 1110 1111 1112 1113 1114 1115 1116 1117 1118 1119 1120 1121 1122 1123 1124 1125 1126 1127 1164',
+  // a name for the group under it, which the hunts sweep
+  heading: '118 435 610 657 664 682 691 703 707 710 1059 1076 1078',
+};
+
 const file = process.argv[2];
 if (!file) throw new Error('usage: bun scripts/cwe.ts <cwec.xml>');
 const doc = new DOMParser().parseFromString(readFileSync(file, 'utf8'), 'text/xml');
@@ -57,6 +67,9 @@ const hunt = Object.fromEntries(
 );
 for (const [name, ids] of Object.entries(hunt)) for (const id of ids) if (!known.has(id)) throw new Error(`${name}: CWE-${id} is not a weakness in this catalog`);
 for (const id of bf.keys()) if (!known.has(id)) throw new Error(`BF: CWE-${id} is not a weakness in this catalog`);
+const out = Object.fromEntries(Object.entries(OUT).map(([why, ids]) => [why, ids.split(' ').map(Number)]));
+const named = new Set(Object.values(hunt).flat());
+for (const id of Object.values(out).flat()) if (!known.has(id) || named.has(id)) throw new Error(`OUT: CWE-${id} is not in this catalog, or a hunt class names it`);
 
 /**
  * Where the map draws each weakness: one round group per pillar, each weakness by its first parent, and the
@@ -147,5 +160,5 @@ function layout(): Array<[number, number]> {
   return rows.map((_, i) => [Math.round(x[i] - left), Math.round(y[i] - top)]);
 }
 
-writeFileSync(join(root, 'packages/web/src/features/review/cwe.json'), JSON.stringify({ version: catalog.getAttribute('Version'), date: catalog.getAttribute('Date'), hunt, rows, at: layout() }) + '\n');
+writeFileSync(join(root, 'packages/web/src/features/review/cwe.json'), JSON.stringify({ version: catalog.getAttribute('Version'), date: catalog.getAttribute('Date'), hunt, out, rows, at: layout() }) + '\n');
 console.log(`${rows.length} weaknesses, ${new Set(rows.flatMap((r) => r[5] as string[])).size} example CVEs, ${bf.size} with a BF class, ${Object.keys(hunt).length} hunt classes`);
