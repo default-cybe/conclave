@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.155] - 2026-12-22
 
 ### Added
 - Claude Opus 5.6 and Sonnet 5.6. The `opus` and `sonnet` aliases, the default model and the Jury and Debate defaults on web, Android and iOS now use them, and fall back to 5.5 where an account only offers 5.5.
