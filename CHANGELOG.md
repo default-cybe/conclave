@@ -7,6 +7,11 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- Review desk local tools: browse a local MITRE CWE 5.1 catalog by name, ID and hierarchy. Check labels and gaps in an optional NVD JSON import, separate from MITRE examples, with a NIST Bugs Framework note. Files stay in the tab and clear on close.
+
 ## [0.4.156] - 2026-12-22
 
 ### Added

@@ -1,10 +1,10 @@
 /**
  * Local tools for the review desk: a JSON formatter, a time / Unix converter
- * and a side-by-side text diff. Everything runs in this tab: no eval, no
+ * a side-by-side text diff and a classification reference. Everything runs in this tab: no eval, no
  * network, no storage, no clipboard reads. Inputs are dropped on close, on a
  * new `sessionKey` and on unmount.
  */
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 import { Button, Dialog, Help, Input, Segmented, Textarea } from '@/components/ui';
 import { makeDiff } from '@/lib/text';
@@ -86,7 +86,8 @@ export function sideBySide(a: string, b: string): Result<DiffRow[]> {
   return { ok: true, value: rows };
 }
 
-type Tool = 'json' | 'time' | 'diff';
+const Reference = lazy(() => import('./ClassificationReference'));
+type Tool = 'json' | 'time' | 'diff' | 'reference';
 
 // fields stop one past a cap, so a big paste shows the limit error instead of being cut silently
 const over = (cap: number) => cap + 1;
@@ -215,6 +216,7 @@ function DiffTool() {
 export function LocalTools({ sessionKey, className }: { sessionKey?: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const [tool, setTool] = useState<Tool>('json');
+  const [showReference, setShowReference] = useState(false);
   // a new key remounts the tools, which drops every input and result
   const [gen, setGen] = useState(0);
   const close = () => {
@@ -238,11 +240,16 @@ export function LocalTools({ sessionKey, className }: { sessionKey?: string; cla
           <Segmented<Tool>
             label="Tool"
             value={tool}
-            onChange={setTool}
+            size="sm"
+            onChange={(next) => {
+              if (next === 'reference') setShowReference(true);
+              setTool(next);
+            }}
             options={[
               { value: 'json', label: 'JSON' },
               { value: 'time', label: 'Time' },
               { value: 'diff', label: 'Diff' },
+              { value: 'reference', label: 'Reference' },
             ]}
           />
           <div key={gen}>
@@ -255,6 +262,13 @@ export function LocalTools({ sessionKey, className }: { sessionKey?: string; cla
             <div hidden={tool !== 'diff'}>
               <DiffTool />
             </div>
+            {showReference && open && (
+              <div hidden={tool !== 'reference'}>
+                <Suspense fallback={<Help>Loading reference…</Help>}>
+                  <Reference />
+                </Suspense>
+              </div>
+            )}
           </div>
         </div>
       </Dialog>
