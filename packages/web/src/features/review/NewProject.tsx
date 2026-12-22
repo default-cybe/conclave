@@ -3,12 +3,12 @@
  * every chat of it is told. The hub makes the folder and its scope.yaml when
  * they are missing. A folder that is a project already offers that project.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { ApiError } from '@conclave/core/client';
 import { PROJECT_HOSTS_MAX, PROJECT_TEXT_MAX } from '@conclave/core/client/security-projects';
 import { api } from '@/lib/api';
-import { memberNow, useHub } from '@/store/store';
+import { memberNow, toast, useHub } from '@/store/store';
 import { Button } from '@/components/ui/Button';
 import { Field, Help, Input, Textarea } from '@/components/ui/Field';
 import { Dialog } from '@/components/ui/Overlay';
@@ -41,6 +41,11 @@ function Form({ onClose }: { onClose: () => void }) {
   const [brief, setBrief] = useState('');
   const [problem, setProblem] = useState<Problem>();
   const [busy, setBusy] = useState(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => void (shown.current = false);
+  }, []);
   const device = useHub((s) => s.devices[place.device]);
 
   const wrong = (): Problem | undefined => {
@@ -62,7 +67,10 @@ function Form({ onClose }: { onClose: () => void }) {
     try {
       const made = await api().createSecurityProject({ name: name.trim(), device: place.device, cwd: place.cwd.trim(), brief: brief.trim() || undefined, inScope: hostsOf(inside), outOfScope: hostsOf(outside) });
       void loadProjects();
-      navigate(projectHref(made.id));
+      // closed while the hub was still making it: say it is there, and do not pull the owner to it
+      if (!shown.current) return toast({ title: `Created ${made.name}`, level: 'success' });
+      // Back goes to the desk, not to an empty form
+      navigate(projectHref(made.id), { replace: true });
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         // the folder is a project already: the list says which
@@ -128,7 +136,7 @@ function Form({ onClose }: { onClose: () => void }) {
           <p role="alert" className="m-0 text-[13px] leading-[1.45] text-fault [overflow-wrap:anywhere] phone:text-[14px]">
             {problem.text}{' '}
             {problem.open && (
-              <button type="button" className="link" onClick={() => navigate(projectHref(problem.open!))}>
+              <button type="button" className="link" onClick={() => navigate(projectHref(problem.open!), { replace: true })}>
                 Open it
               </button>
             )}

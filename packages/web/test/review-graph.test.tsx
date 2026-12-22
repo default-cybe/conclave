@@ -153,11 +153,13 @@ describe('attack map model', () => {
     expect([g.drawn, g.omitted]).toEqual([DRAW_LIMIT, 25]);
     // newest first
     expect(kinds(g, 'finding')[0].rows[0].id).toBe(rows.at(-1)!.id);
-    // this many opens folded
-    const folded = buildGraph(rows);
-    expect(folded.nodes).toHaveLength(1);
-    expect(folded.nodes[0]).toMatchObject({ collapsed: true });
-    expect(folded.nodes[0].rows).toHaveLength(rows.length);
+    // a project on its own opens unfolded, however many it has: folded, the map is one mark
+    expect(buildGraph(rows).drawn).toBe(DRAW_LIMIT);
+    // beside another one, this many opens folded
+    const folded = buildGraph([...rows, row({ cwd: '/other' })]);
+    expect(folded.nodes).toHaveLength(2);
+    expect(folded.nodes.every((n) => n.collapsed)).toBe(true);
+    expect(folded.nodes.map((n) => n.rows.length).sort((a, b) => a - b)).toEqual([1, rows.length]);
   });
 
   test('filters by state and words', () => {

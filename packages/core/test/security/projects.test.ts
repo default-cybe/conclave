@@ -133,6 +133,15 @@ describe('store', () => {
     expect(() => store.update(p.id, { archived: 1 })).toThrow('archived must be');
     expect(() => store.update(p.id, { brief: 'x'.repeat(4001) })).toThrow('at most 4000');
   });
+
+  test('a change made from an older copy is refused, so an open editor does not undo a chat', async () => {
+    const p = await make({ brief: 'go' });
+    const chat = store.update(p.id, { brief: 'from a chat' }, p.updatedAt);
+    expect(chat.updatedAt).toBeGreaterThan(p.updatedAt);
+    expect(() => store.update(p.id, { brief: 'mine', updatedAt: p.updatedAt })).toThrow('changed since you opened it');
+    expect(store.get(p.id)!.brief).toBe('from a chat');
+    expect(store.update(p.id, { brief: 'mine', updatedAt: chat.updatedAt }).brief).toBe('mine');
+  });
 });
 
 describe('create', () => {

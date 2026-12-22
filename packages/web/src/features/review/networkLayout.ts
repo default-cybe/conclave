@@ -41,6 +41,9 @@ export function layoutNetwork(g: EvGraph, tall = false, flat = false): EvGraph {
   const index = new Map(nodes.map((n, i) => [n.id, i]));
   const x = new Float64Array(nodes.length);
   const y = new Float64Array(nodes.length);
+  // sizes on their own: push reads them for every pair, every round
+  const w = Float64Array.from(nodes, (n) => n.w);
+  const h = Float64Array.from(nodes, (n) => n.h);
   const kids = new Map<number, number[]>();
   for (const e of g.edges) if (e.kind === 'has' || e.kind === 'on') kids.set(index.get(e.from)!, [...(kids.get(index.get(e.from)!) ?? []), index.get(e.to)!]);
 
@@ -98,11 +101,12 @@ export function layoutNetwork(g: EvGraph, tall = false, flat = false): EvGraph {
     let hit = false;
     for (let i = 0; i < nodes.length; i++)
       for (let j = i + 1; j < nodes.length; j++) {
-        const dx = x[j] - x[i];
         const dy = y[j] - y[i];
-        const ox = (nodes[i].w + nodes[j].w) / 2 + PAD - Math.abs(dx);
-        const oy = (nodes[i].h + nodes[j].h) / 2 + PAD - Math.abs(dy);
-        if (ox <= 0 || oy <= 0) continue;
+        const oy = (h[i] + h[j]) / 2 + PAD - Math.abs(dy);
+        if (oy <= 0) continue;
+        const dx = x[j] - x[i];
+        const ox = (w[i] + w[j]) / 2 + PAD - Math.abs(dx);
+        if (ox <= 0) continue;
         hit = true;
         if (ox < oy * lean) {
           const by = ((dx < 0 ? -1 : 1) * (ox + 0.1)) / 2;

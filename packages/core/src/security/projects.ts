@@ -131,17 +131,19 @@ export class SecurityProjects {
   update(id: string, patch: Record<string, unknown>, now = Date.now()): SecurityProject {
     const old = this.get(id);
     if (!old) throw new SecurityProjectError(404, 'No such project');
-    const unknown = Object.keys(patch).find((k) => k !== 'name' && k !== 'brief' && k !== 'archived');
+    const unknown = Object.keys(patch).find((k) => k !== 'name' && k !== 'brief' && k !== 'archived' && k !== 'updatedAt');
     if (unknown) throw bad(`${unknown} cannot be changed`);
+    if (patch.updatedAt !== undefined && patch.updatedAt !== old.updatedAt) throw new SecurityProjectError(409, 'The project changed since you opened it. Save again to replace it.');
     if (patch.archived !== undefined && typeof patch.archived !== 'boolean') throw bad('archived must be true or false');
     const next: SecurityProject = {
       ...old,
       ...(patch.name !== undefined ? { name: checkName(patch.name) } : {}),
       ...(patch.brief !== undefined ? { brief: checkBrief(patch.brief) } : {}),
       ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
-      updatedAt: now,
+      // always later than the last one, so two changes in one millisecond are still told apart
+      updatedAt: Math.max(now, old.updatedAt + 1),
     };
-    this.db.query('UPDATE security_projects SET name = ?, brief = ?, archived = ?, updated_at = ? WHERE account_id = ? AND id = ?').run(next.name, next.brief, Number(next.archived), now, this.accountId, id);
+    this.db.query('UPDATE security_projects SET name = ?, brief = ?, archived = ?, updated_at = ? WHERE account_id = ? AND id = ?').run(next.name, next.brief, Number(next.archived), next.updatedAt, this.accountId, id);
     return next;
   }
 

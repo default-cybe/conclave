@@ -7,6 +7,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Ellipsis } from 'lucide-react';
 import { useLocation, useParams, useSearch } from 'wouter';
+import { ApiError } from '@conclave/core/client';
 import type { SecurityProject, SecurityProjectDetail, SecurityProjectPatch, SecurityProjectSession, SecurityScopeView, SecuritySweep } from '@conclave/core/client/security-projects';
 import { PROJECT_TEXT_MAX } from '@conclave/core/client/security-projects';
 import { api } from '@/lib/api';
@@ -32,7 +33,7 @@ import { ProjectPlace } from './ProjectList';
 import { ListAndDetail, RowDetail, RowItem } from './ProjectViews';
 import { useWeaknesses } from './classification';
 import { countStates, newest, NO_FILTER, pickRows, STATES, useReviewRows, type FocusWhere, type ReviewRow, type RowState } from './hubRows';
-import { endpointsOf, loadProject, needsWork, notRun, openFinding, projectHref, putProject, useProject, weaknessGroups, type Endpoint } from './projects';
+import { endpointsOf, loadProject, needsWork, notRun, openFinding, projectHref, putProject, useProject, useProjectStore, weaknessGroups, type Endpoint } from './projects';
 
 const VIEWS = ['overview', 'map', 'findings', 'endpoints', 'weaknesses', 'bugs', 'chats'] as const;
 type View = (typeof VIEWS)[number];
@@ -104,7 +105,11 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
   const scope = scopeWords(d.scope, device);
 
   const go = (v: View, replace = true) => navigate(projectHref(project.id, v === 'overview' ? undefined : v), { replace });
-  const newChat = () => openNew('security', navigate, { device: project.device, cwd: project.cwd });
+  const newChat = () => {
+    // the composer puts an online device in place of an offline one, and the chat would not be this project's
+    if (!useHub.getState().devices[project.device]?.online) return toast({ title: `${device} is offline. A chat of this project can start once it is back.`, level: 'error' });
+    openNew('security', navigate, { device: project.device, cwd: project.cwd });
+  };
   /** From a list that has no room for it, a finding opens on the Findings tab; Back returns. */
   const show = (r: ReviewRow) => (setPicked(r.id), go('findings', false));
   const onOpen = (row: ReviewRow, where: FocusWhere) => openFinding(row, where, navigate);
@@ -114,6 +119,7 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
       if (done) toast({ title: done, level: 'success' });
       return undefined;
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) await loadProject(project.id);
       return e instanceof Error ? e.message : String(e);
     }
   };
@@ -194,15 +200,19 @@ const Empty = ({ children }: { children: ReactNode }) => (
 /** Edit brief and Rename: one field, saved on the hub. */
 function Edit({ what, project, onClose, onSave }: { what: 'brief' | 'name'; project: SecurityProject; onClose: () => void; onSave: (p: SecurityProjectPatch, done: string) => Promise<string | undefined> }) {
   const [text, setText] = useState(project[what]);
+  /** The copy the text was edited from: a chat can write the brief while this is open. */
+  const [from, setFrom] = useState(project);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const save = async () => {
     if (what === 'name' && !text.trim()) return setError('Give the project a name.');
     setBusy(true);
-    const failed = await onSave({ [what]: text.trim() }, what === 'name' ? 'Renamed the project' : 'Saved the brief');
+    const failed = await onSave({ [what]: text.trim(), updatedAt: from.updatedAt }, what === 'name' ? 'Renamed the project' : 'Saved the brief');
     setBusy(false);
-    if (failed) setError(failed);
-    else onClose();
+    if (!failed) return onClose();
+    const now = useProjectStore.getState().details[project.id]?.detail?.project ?? from;
+    setFrom(now);
+    setError(now[what] === from[what] ? failed : `It changed while you were editing, and now reads: ${now[what] || '(empty)'} Save again to replace it with yours.`);
   };
   return (
     <Dialog

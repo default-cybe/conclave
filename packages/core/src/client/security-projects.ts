@@ -34,8 +34,8 @@ export interface SecurityProjectInput {
   outOfScope?: string[];
 }
 
-/** PATCH /api/security/projects/:id. */
-export type SecurityProjectPatch = Partial<Pick<SecurityProject, 'name' | 'brief' | 'archived'>>;
+/** PATCH /api/security/projects/:id. `updatedAt` is that of the copy the change was made from: 409 when the project changed since. */
+export type SecurityProjectPatch = Partial<Pick<SecurityProject, 'name' | 'brief' | 'archived' | 'updatedAt'>>;
 
 /** scope.yaml as the scope guard reads it. `none`: no file. `offline`: the device cannot be read now. */
 export interface SecurityScopeView {

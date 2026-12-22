@@ -352,7 +352,7 @@ describe('secrets', () => {
   });
   test('a token in the path and a short one in the query are not shown', () => {
     const at = parseTarget({ url: 'https://app.test/hooks/tok_A1b2C3d4E5f6/chat?k=abc1234&stream=true', body: { q: '$INPUT' } }, () => undefined) as Target;
-    expect(at.label).toBe('https://app.test/hooks/{token}/chat');
+    expect(at.label).toBe('https://app.test/hooks/{hash}/chat');
     expect(at.url.pathname).toContain('tok_A1b2C3d4E5f6');
     expect(at.redact('POST /hooks/tok_A1b2C3d4E5f6/chat k abc1234 is true')).toBe('POST /hooks/[redacted]/chat k [redacted] is true');
   });

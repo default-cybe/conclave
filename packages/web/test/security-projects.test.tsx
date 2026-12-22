@@ -244,7 +244,27 @@ describe('New project', () => {
       expect(sent[0]).toEqual({ name: 'Acme', device: 'arch', cwd: '~/hunts/acme', brief: undefined, inScope: ['app.acme.test', '*.api.acme.test'], outOfScope: [] });
       fail = false;
       await v.click(v.button('Create project'));
-      expect(v.history().at(-1)).toBe('/security/p/p9');
+      // in place of the form, so Back does not open it again
+      expect(v.history()).toEqual(['/security/p/p9']);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('closed while the hub is still making it, the page stays where it is', async () => {
+    const { savePicks } = await import('../src/features/home/start');
+    savePicks({ device: 'arch', cwd: '~/hunts/acme', cwdDevice: 'arch' } as never, 'security');
+    let made = (_: unknown) => {};
+    Object.assign(api(), { securityProjects: async () => ({ items: [] }), createSecurityProject: () => new Promise((r) => (made = r)) });
+    const v = await desk('/security?new=1');
+    try {
+      await fill(v);
+      await v.click(v.button('Create project'));
+      await v.click(v.button('Cancel'));
+      made(item({ id: 'p9' }));
+      await v.settle();
+      expect(v.history()).not.toContain('/security/p/p9');
+      expect(useHub.getState().toasts.at(-1)?.title).toBe('Created Acme');
     } finally {
       await v.unmount();
     }
@@ -316,6 +336,64 @@ describe('the project page', () => {
       expect(v.all('ul[aria-label="Findings"] button')).toHaveLength(2);
       expect(v.all('ul[aria-label="Findings"] [aria-pressed=true]').map((b) => b.textContent)).toEqual([expect.stringContaining('Invoice leak')]);
       expect(v.text()).toContain('Reads any invoice');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test("New chat does not start on another device when the project's is offline", async () => {
+    serve(detail({ project: { ...detail().project, device: 'mac' } }));
+    const v = await page();
+    try {
+      await v.click(v.button('New chat'));
+      expect(v.history()).toEqual(['/security/p/p1']);
+      expect(useHub.getState().toasts.at(-1)?.title).toContain('macbook is offline');
+      await v.hub({ devices: { mac: { id: 'mac', name: 'macbook', online: true } } });
+      await v.click(v.button('New chat'));
+      expect(v.history().at(-1)).toBe('/');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('a read that began before a save does not put the old name back', async () => {
+    const { loadProject, loadProjects, putProject, useProjectStore } = await import('../src/features/review/projects');
+    serve(detail());
+    await loadProjects();
+    await loadProject('p1');
+    putProject({ ...detail().project, name: 'New name', brief: 'new', updatedAt: 5 });
+    // both answers still hold updatedAt 1
+    await loadProjects();
+    await loadProject('p1');
+    expect(useProjectStore.getState().details.p1.detail!.project).toMatchObject({ name: 'New name', brief: 'new' });
+    expect(useProjectStore.getState().list.items[0]).toMatchObject({ name: 'New name', confirmed: 3 });
+  });
+
+  test('Edit brief shows what a chat wrote meanwhile before it replaces it', async () => {
+    let project = { ...detail().project, brief: 'go', updatedAt: 1 };
+    const sent: Array<Record<string, unknown>> = [];
+    Object.assign(api(), {
+      securityProjects: async () => ({ items: [item()] }),
+      securityProject: async () => detail({ project }),
+      updateSecurityProject: async (_id: string, p: Record<string, unknown>) => {
+        sent.push(p);
+        if (p.updatedAt !== project.updatedAt) throw new ApiError(409, 'changed');
+        return (project = { ...project, ...p, updatedAt: project.updatedAt + 1 });
+      },
+    });
+    const v = await page();
+    try {
+      await v.click(v.button('Project actions'));
+      await v.click(v.button('Edit brief'));
+      await v.type(v.all('textarea')[0], 'mine');
+      project = { ...project, brief: 'from a chat', updatedAt: 2 };
+      await v.click(v.button('Save'));
+      expect(v.text()).toContain('now reads: from a chat');
+      expect(project.brief).toBe('from a chat');
+      await v.click(v.button('Save'));
+      expect(project.brief).toBe('mine');
+      expect(sent.map((s) => s.updatedAt)).toEqual([1, 2]);
+      expect(v.all('textarea')).toHaveLength(0);
     } finally {
       await v.unmount();
     }

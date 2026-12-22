@@ -362,7 +362,8 @@ export function buildGraph(rows: ReviewRow[], { surface = [], folded = (_id, ope
     const silent = top.reduce((n, t) => n + quietUnder(t), 0);
     places += top.flatMap(ownUnder).length;
     quiet += silent;
-    const collapsed = folded(p.id, rows.length > COLLAPSE_AT);
+    // one project folded is a map with a single mark on it
+    const collapsed = folded(p.id, projects.size > 1 && rows.length > COLLAPSE_AT);
     nodes.push({ id: p.id, kind: 'project', label: p.label, sub: p.sub, rows: newestFirst(all.map((i) => i.row)), x: 0, y, w: TREE_W, h: PROJECT_H, folds: true, collapsed, quiet: silent });
     if (collapsed) {
       y += PROJECT_H + PROJECT_GAP;

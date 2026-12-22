@@ -61,6 +61,10 @@ function oneAtATime(key: string, read: () => Promise<void>): Promise<void> {
   return run;
 }
 
+/** A read that began before a save answers with the old name and brief: the copy that changed last stands. */
+const newer = <T extends SecurityProject>(read: T, held: SecurityProject | undefined): T =>
+  held && held.updatedAt > read.updatedAt ? { ...read, name: held.name, brief: held.brief, archived: held.archived, updatedAt: held.updatedAt } : read;
+
 const setList = (list: ListLoad) => useProjectStore.setState({ list });
 
 export function loadProjects(): Promise<void> {
@@ -69,10 +73,11 @@ export function loadProjects(): Promise<void> {
     if (was.status !== 'ready') setList({ status: 'loading', items: [] });
     try {
       const { items } = await api().securityProjects();
-      setList({ status: 'ready', items: Array.isArray(items) ? items : [] });
+      const held = new Map(useProjectStore.getState().list.items.map((i) => [i.id, i]));
+      setList({ status: 'ready', items: Array.isArray(items) ? items.map((i) => newer(i, held.get(i.id))) : [] });
     } catch (e) {
       if (isUnavailable(e)) setList({ status: 'unavailable', items: [] });
-      else setList({ ...was, status: was.status === 'ready' ? 'ready' : 'error', error: words(e) });
+      else setList({ ...useProjectStore.getState().list, status: was.status === 'ready' ? 'ready' : 'error', error: words(e) });
     }
   });
 }
@@ -94,14 +99,15 @@ export function loadProject(id: string): Promise<void> {
     try {
       const detail = cleanDetail(id, await api().securityProject(id));
       putRows(detail.findings);
-      setDetail(id, { status: 'ready', detail });
+      const held = useProjectStore.getState().details[id]?.detail?.project;
+      setDetail(id, { status: 'ready', detail: { ...detail, project: newer(detail.project, held) } });
     } catch (e) {
       if (isUnavailable(e)) {
         // an old hub and a deleted project both answer 404: the list tells them apart
         await loadProjects();
         const { status, error } = useProjectStore.getState().list;
         setDetail(id, status === 'unavailable' ? { status } : status === 'ready' ? { status: 'gone' } : { status: 'error', error });
-      } else setDetail(id, was?.detail ? { ...was, error: words(e) } : { status: 'error', error: words(e) });
+      } else setDetail(id, was?.detail ? { ...useProjectStore.getState().details[id], error: words(e) } : { status: 'error', error: words(e) });
     }
   });
 }

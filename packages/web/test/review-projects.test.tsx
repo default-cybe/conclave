@@ -96,6 +96,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Bun.sleep(100);
+  // the store is shared with the other test files: a chat left loaded here is counted by theirs
+  useHub.setState({ messages: {}, messagesLoaded: {} } as never);
   const g = globalThis as Record<string, unknown>;
   for (const k of GLOBALS) {
     if (saved[k] === undefined) delete g[k];
