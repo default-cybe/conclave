@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { artifactLang, CSP, previewDocument, sandboxFor, windowDocument } from '../src/features/next/panel/render';
+import { artifactLang, CSP, pageScripts, previewDocument, sandboxFor, scriptsNote, windowDocument } from '../src/features/next/panel/render';
 
 const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
 const firstTag = (doc: string) => /<(?!!doctype)[a-z][^>]*>/i.exec(doc)?.[0] ?? '';
@@ -72,6 +72,28 @@ describe('artifact sandbox', () => {
     expect(w).not.toContain('<script>');
     expect(firstTag(w)).toContain('Content-Security-Policy');
     expect(windowDocument({ lang: 'svg', code: '<svg/>' }, true)).toContain('<iframe sandbox="allow-scripts"');
+  });
+
+  test('a page with inline scripts says so while they are off; scripts from an address are never offered', () => {
+    const app = '<div id="app"></div><script>document.getElementById("app").textContent = "hi"</script>';
+    expect(pageScripts(app)).toEqual({ inline: true, external: false });
+    expect(pageScripts('<SCRIPT type="module">x()</SCRIPT>')).toEqual({ inline: true, external: false });
+    expect(pageScripts('<script src="https://cdn.test/a.js"></script><div id="app"></div>')).toEqual({ inline: false, external: true });
+    expect(pageScripts('<script data-src="x">go()</script>')).toEqual({ inline: true, external: false });
+    for (const p of ['<p>hi</p>', '<script type="application/json">{"a":1}</script>', '<script type="importmap">{}</script>', '<script>  </script>', '<scripts>x</scripts>', '<script'])
+      expect(pageScripts(p)).toEqual({ inline: false, external: false });
+    // an unclosed script is one script to the end; İ (two chars lowercased) does not shift the indexes
+    expect(pageScripts('İİ<script>x()')).toEqual({ inline: true, external: false });
+    const t0 = performance.now();
+    pageScripts('<script '.repeat(250_000));
+    pageScripts('<script>'.repeat(250_000));
+    expect(performance.now() - t0).toBeLessThan(1000);
+
+    expect(scriptsNote({ inline: true, external: false }, false)).toBe('This page uses scripts, which are off, so it may look blank.');
+    expect(scriptsNote({ inline: false, external: true }, false)).toContain('never load in a preview');
+    expect(scriptsNote({ inline: false, external: true }, false)).not.toContain('which are off');
+    expect(scriptsNote({ inline: true, external: true }, true)).toBe('Scripts run in a sandbox with no network and no access to Conclave. Scripts from other addresses never load in a preview.');
+    expect(scriptsNote({ inline: false, external: false }, false)).toBeUndefined();
   });
 
   test('html, svg and markdown files render; other files do not', () => {

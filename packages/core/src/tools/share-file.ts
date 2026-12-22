@@ -23,12 +23,13 @@ function sizeText(n: number): string {
 
 export const ShareFileTool: Tool<ShareFileInput> = {
   name: 'ShareFile',
-  description: `Give the owner a file you made, as a file card they can open and download in the chat. Save the file first (Write; RenderFile for a PDF or PNG from HTML, SVG or Markdown; or Bash for binary files such as DOCX or ZIP), then call ShareFile with its path.
+  description: `Give the owner a file you made as a card to open and download in chat. Save it first (Write; RenderFile for PDF or PNG from HTML, SVG or Markdown; Bash for binaries like DOCX or ZIP), then call ShareFile with its path.
 
-Use it when the owner asks for a whole file: a complete program, a full source, config or document file, or a chart or graph saved as a PNG or SVG image. Give the file a fitting name and extension, then reply in a few lines instead of pasting the whole file. Keep short commands, diffs and small examples inline. The owner has the file only once this tool returns a card; do not say a file is shared or attached before that.
+Use when the owner asks for a whole file: a complete program, a full source, config or document file, or a chart or graph saved as a PNG or SVG image. Give it a fitting name and extension, then reply in a few lines instead of pasting the whole file. Keep short commands, diffs and small examples inline. The owner has it only once this returns a card; do not say a file is shared or attached before that.
+Conclave previews HTML with scripts off: put real content in static HTML, enhance with JS.
 
-- path: the file. A relative path is read from the session folder, or from the outputs folder when the session has none.
-- title: optional words for the card.
+- path: relative to the session folder, or to the outputs folder if the session has none.
+- title: optional card words.
 
 Only files in the session folder, the outputs folder, or the folder of a job you delegated can be shared, at most 30 MB each.`,
   inputSchema: {

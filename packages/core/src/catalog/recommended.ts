@@ -248,7 +248,8 @@ const AT = '2026-10-17';
 export const PINS = {
   ponytail: '16352ac229eb08a9598dcae48fe9f2b342567d86',
   caveman: '81958ad82f2e2da4417778f81f8a3c838d81b798',
-  superpowers: 'bb92a77741419a4ab5f06e711a283343f1ada0c3',
+  /** v7.1.0, checked 2026-12-22: same one SessionStart hook (adds only a powershell variant), no new permissions. */
+  superpowers: '522986dabe61efd8bee711a6ffe30df679cf6195',
   claudePluginsOfficial: 'ea10b213686c90bb1984b2016937310e05336cf3',
   anthropicSkills: 'dbd4588f9e1033efb41dad4bef2f7947c8993d44',
   karpathy: '2c606141936f1eeef17fa3043a72095b4765b9c2',
@@ -259,7 +260,8 @@ export const PINS = {
   voltagent: '408d3c9eee2d0c75c12a3abb5de29e53c2ca6b9e',
   avoidAiWriting: '0a4f1ad101683fd8734241ed46430a0b4a9af729',
   alirezarezvani: '19392f7a08264ed00486a251f5b2098321771f94',
-  mattpocock: '49dd158d1076134a641b33efb035946536778336',
+  /** v1.3.2, checked 2026-12-22: still no hooks, same 27 plugin skills. */
+  mattpocock: '6634aff3416b6cd9cc6ac825ab68349096ff35eb',
   contextMode: '5f6298a9bdc480ebc7c88a29c9fbdf38ae2f8cb6',
   ccSafetyNet: '4fd49ef94fa9a34ce5dd690f6e964d3bdf49888d',
   iHaveAdhd: '1ecea1993b7fce257ffbd686c070948b5e07eda6',
@@ -268,7 +270,16 @@ export const PINS = {
   agenticTools: 'a32e2099b38b06c6e6224a39b8b8dbb46d8781aa',
   /** Checked 2026-10-20: rules/linux holds 376 rules (97 persistence, 52 privilege escalation), hunting/linux/queries 43 hunts. */
   elasticDetectionRules: 'c6d1199c90b1eb43aa4a00e728c51bef99918d3a',
+  /** Checked 2026-12-22: the three agent-skills/ui folders used here are Markdown only, MIT. */
+  mengtoSkills: 'e822e1e038c94172ed35ecf986c81249795bb7a8',
 } as const;
+
+/** MengTo/Skills UI skills: Markdown files and the MIT LICENSE only; no demo HTML, images or Codex yaml. */
+const MENGTO_UI_FILES: Record<string, string[]> = {
+  'no-ai-design-slop': ['SKILL.md', 'ARTICLE.md', 'REFERENCES.md'],
+  'audit-ai-design-slop': ['SKILL.md', 'REFERENCES.md'],
+  'design-first-ui-prompting': ['SKILL.md', 'ARTICLE.md', 'REFERENCES.md'],
+};
 
 const NODE_HUB: CatalogNeed = { bin: 'node', where: 'hub', why: 'Its hooks run node on the hub. The Docker image has node only as the Bun fallback, which works.' };
 const UV_HUB: CatalogNeed = { bin: 'uvx', where: 'hub', why: 'Conclave starts stdio servers on the hub, and this one runs through uv.' };
@@ -497,7 +508,7 @@ export const RECOMMENDED: CatalogItem[] = [
     category: 'workflow',
     tags: ['tdd', 'debugging', 'planning', 'verification'],
     license: 'MIT',
-    updatedAt: '2026-10-09',
+    updatedAt: '2026-12-12',
     install: { type: 'plugin', plugins: ['superpowers@claude-plugins-official'], sha: PINS.superpowers, hooks: 'on' },
     touches: ['hub-code'],
     needs: [{ bin: 'bash', where: 'hub', why: 'Its SessionStart hook is a bash script.' }],
@@ -1386,11 +1397,11 @@ export const RECOMMENDED: CatalogItem[] = [
     repo: 'mattpocock/skills',
     stars: 294322,
     starsAt: AT,
-    description: '38 engineering skills: tdd, diagnosing bugs, grill-me, to-spec, to-tickets, implement, code review, handoff, domain modeling.',
+    description: '27 engineering skills: tdd, diagnosing bugs, grill-me, to-spec, to-tickets, implement, code review, handoff, domain modeling.',
     category: 'workflow',
     tags: ['typescript', 'tdd', 'specs'],
     license: 'MIT',
-    updatedAt: '2026-10-09',
+    updatedAt: '2026-12-19',
     install: { type: 'plugin', plugins: ['mattpocock-skills@claude-plugins-official'], sha: PINS.mattpocock },
     touches: [],
     recommended: false,
@@ -1399,6 +1410,35 @@ export const RECOMMENDED: CatalogItem[] = [
     fit: 'A strong TypeScript-centric method pack, if you prefer it to superpowers.',
     risk: 'No hooks. Overlaps superpowers, so keep one method pack.',
     overlaps: ['plugin:superpowers'],
+  },
+  {
+    id: 'skill:design-slop',
+    kind: 'skill',
+    name: 'design slop skills (MengTo)',
+    repo: 'MengTo/Skills',
+    stars: 12669,
+    starsAt: '2026-12-22',
+    description: 'Three UI design skills: no-ai-design-slop as a passive quality gate, audit-ai-design-slop for an evidence-backed review, and design-first-ui-prompting for spec-style UI prompts.',
+    category: 'dev',
+    tags: ['ui', 'design', 'review', 'no hooks', 'markdown only'],
+    license: 'MIT',
+    updatedAt: '2026-12-21',
+    install: {
+      type: 'files',
+      repo: 'MengTo/Skills',
+      sha: PINS.mengtoSkills,
+      files: Object.entries(MENGTO_UI_FILES).flatMap(([d, fs]) => [
+        ...fs.map((f) => ({ from: `agent-skills/ui/${d}/${f}`, to: `skills/${d}/${f}` })),
+        { from: 'LICENSE', to: `skills/${d}/LICENSE` },
+      ]),
+    },
+    touches: [],
+    recommended: false,
+    source: 'recommended',
+    verified: true,
+    fit: 'A review pass for web and app UI work that keeps the chosen art direction. Plain Markdown, so Sync can send it to every CLI.',
+    risk: 'Markdown only. audit-ai-design-slop reads ../no-ai-design-slop/ARTICLE.md, so the three install together.',
+    warnings: ['REFERENCES.md lists outside links (x.com, YouTube, design sites). Nothing fetches them unless the agent decides to.'],
   },
   {
     id: 'mcp:agentic-tools',

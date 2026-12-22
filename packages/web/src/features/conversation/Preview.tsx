@@ -22,6 +22,7 @@ import { useFocusTrap } from '@/components/ui/Overlay';
 import { EASE, Swap, growFrames, useHeld, usePresence, useReducedMotion } from '@/components/motion';
 import { saveFile } from '@/lib/saveFile';
 import { ArtifactView, ScriptFrame } from '@/features/next/panel/ArtifactView';
+import { pageScripts, scriptsNote } from '@/features/next/panel/render';
 import { useNext } from '@/lib/next';
 import { closePreview, useChatUi, usePreviewHost, type PreviewDoc } from './state';
 
@@ -49,13 +50,23 @@ function PreviewBody(p: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) 
 }
 
 /** sheet: phone and tablet sizes. stacked: the header in two rows (a sheet, or a narrow panel). */
-function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) {
+export function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; sheet: boolean; stacked?: boolean }) {
   const [view, setView] = useState<'preview' | 'code'>('preview');
-  const [scripts, setScripts] = useState(false);
+  // scripts belong to one block: the next one opens with them off, even on its first render
+  const [scriptsFor, setScriptsFor] = useState<string>();
+  const [shown, setShown] = useState(doc.key);
+  // any switch clears them, so going back to a block does not turn them on again (reset during render: no frame with them on)
+  if (shown !== doc.key) {
+    setShown(doc.key);
+    setScriptsFor(undefined);
+  }
+  const scripts = scriptsFor === doc.key;
   const [copied, copy] = useCopy();
   const srcdoc = useMemo(() => previewDocument(doc, scripts), [doc, scripts]);
   const html = useMemo(() => (view === 'code' ? highlight(doc.code, doc.lang === 'svg' ? 'xml' : 'html') : null), [doc, view]);
-  // a new block resets the view; scripts reset when the panel closes (this unmounts)
+  const js = useMemo(() => (doc.lang === 'html' ? pageScripts(doc.code) : { inline: false, external: false }), [doc.lang, doc.code]);
+  const note = view === 'preview' || scripts ? scriptsNote(js, scripts) : undefined;
+  // a new block resets the view
   useEffect(() => setView('preview'), [doc.key]);
 
   const scriptsControl = (
@@ -65,7 +76,7 @@ function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; 
         size={sheet ? 'md' : 'sm'}
         label="Allow scripts"
         value={scripts ? 'on' : 'off'}
-        onChange={(v) => setScripts(v === 'on')}
+        onChange={(v) => setScriptsFor(v === 'on' ? doc.key : undefined)}
         options={[
           { value: 'on', label: 'On' },
           { value: 'off', label: 'Off' },
@@ -119,7 +130,12 @@ function ClassicPreviewBody({ doc, sheet, stacked = sheet }: { doc: PreviewDoc; 
           {tools}
         </div>
       )}
-      {scripts && <p className="shrink-0 border-b border-rule px-5 py-2 text-[12px] text-fg-3 phone:px-4 phone:text-[13px]">Scripts run in a sandbox with no network and no access to Conclave.</p>}
+      {note && (
+        <p data-scripts-note className="shrink-0 border-b border-rule px-5 py-2 text-[12px] text-fg-3 phone:px-4 phone:text-[13px]">
+          {/* the Allow scripts switch is in the header: no second control here */}
+          {!scripts && js.inline ? `${note} Turn on Allow scripts to run them in the sandbox.` : note}
+        </p>
+      )}
       <div className="relative min-h-0 flex-1 bg-sunk">
         {view === 'preview' && scripts ? (
           // a srcdoc frame inherits the app's CSP and refuses inline scripts: sandbox.html has its own

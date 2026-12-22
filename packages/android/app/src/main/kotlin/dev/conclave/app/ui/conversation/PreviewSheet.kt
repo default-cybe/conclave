@@ -113,6 +113,7 @@ internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = M
     var source by remember(code) { mutableStateOf(big || empty) }
     var scripts by remember(code) { mutableStateOf(false) }
     var confirm by remember(code) { mutableStateOf<String?>(null) }
+    val inline = remember(code, lang) { lang == PreviewLang.HTML && !big && hasInlineScript(code) }
     val ctx = LocalContext.current
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,6 +135,8 @@ internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = M
             big -> "Too large to preview. The source is below."
             empty -> "Nothing to preview."
             scripts && !source -> "Scripts run in a sandbox with no network and no access to Conclave."
+            // a page drawn by its scripts (an empty #app) is blank with them off; the switch above is the way on
+            inline && !source -> "This page uses scripts, which are off, so it may look blank. Turn on Allow scripts to run them in the sandbox."
             else -> null
         }
         note?.let { Text(it, style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
@@ -160,6 +163,32 @@ internal fun PreviewBody(code: String, lang: PreviewLang, modifier: Modifier = M
         )
     }
 }
+
+/** A script with a body and no src (web render.ts pageScripts): those run once scripts are on. Linear: indexOf only. */
+internal fun hasInlineScript(code: String): Boolean {
+    var i = code.indexOf("<script", ignoreCase = true)
+    while (i >= 0) {
+        val gt = code.indexOf('>', i)
+        if (gt < 0) return false
+        val attrs = code.substring(i + 7, gt)
+        // <scripts>, <script-x>: not a script tag
+        if (attrs.isNotEmpty() && !attrs[0].isWhitespace() && attrs[0] != '/') {
+            i = code.indexOf("<script", gt + 1, ignoreCase = true)
+            continue
+        }
+        val end = code.indexOf("</script", gt + 1, ignoreCase = true).let { if (it < 0) code.length else it }
+        val type = SCRIPT_TYPE.find(attrs)?.groupValues?.get(1)?.lowercase()
+        // json, templates and import maps never run
+        val js = type.isNullOrEmpty() || JS_TYPE.matches(type)
+        if (js && !SCRIPT_SRC.containsMatchIn(attrs) && code.substring(gt + 1, end).isNotBlank()) return true
+        i = code.indexOf("<script", end, ignoreCase = true)
+    }
+    return false
+}
+
+private val SCRIPT_TYPE = Regex("""(?:^|\s)type\s*=\s*["']?([^"'\s>]*)""", RegexOption.IGNORE_CASE)
+private val SCRIPT_SRC = Regex("""(?:^|\s)src\s*=""", RegexOption.IGNORE_CASE)
+private val JS_TYPE = Regex("module|(text|application)/(java|ecma)script")
 
 private fun openLink(ctx: Context, url: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }

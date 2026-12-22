@@ -1,6 +1,6 @@
 import type { Tool } from './types';
 import { fail } from './util';
-import { matchSkills } from '../session/skill-list';
+import { matchSkills, skillLines } from '../session/skill-list';
 import type { SkillDef } from '../extensions/types';
 
 export interface SkillInput {
@@ -73,7 +73,8 @@ function findSkills(query: string, all: Array<Pick<SkillDef, 'name' | 'descripti
     const short = (d: string) => (d.length > 140 ? `${d.slice(0, 137).replace(/\s+\S*$/, '')}...` : d);
     return { content: `${plugin.length} skills in ${plugin[0].plugin}:\n${plugin.map((s) => `- ${s.name}: ${short(s.description)}`).join('\n')}`, meta: { count: plugin.length } };
   }
-  const hits = matchSkills(all as SkillDef[], query).slice(0, QUERY_LIMIT);
+  // copies with one description share a line, so the limit counts distinct skills
+  const hits = skillLines(matchSkills(all as SkillDef[], query)).slice(0, QUERY_LIMIT);
   if (!hits.length) return { content: `No skill matches "${query}". Try other words, or a plugin name from your instructions.`, meta: { count: 0 } };
-  return { content: `Skills matching "${query}", best first. Load one with skill set to its name.\n${hits.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`, meta: { count: hits.length } };
+  return { content: `Skills matching "${query}", best first. Load one with skill set to its name.\n${hits.join('\n')}`, meta: { count: hits.length } };
 }

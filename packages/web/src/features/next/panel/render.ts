@@ -63,6 +63,48 @@ export function previewDocument(doc: { lang: ArtifactLang; code: string }, scrip
   return `<!doctype html>${meta}${code}`;
 }
 
+export interface PageScripts {
+  /** Inline scripts: they run once the owner allows scripts, in the sandbox. */
+  inline: boolean;
+  /** Scripts from an address: the CSP has no script host, so these never load. */
+  external: boolean;
+}
+
+const JS_TYPE = /^(module|(text|application)\/(java|ecma)script)$/;
+
+/** Which scripts an html page has (a loop over indexOf, not one regex: linear on any input). */
+export function pageScripts(code: string): PageScripts {
+  const out = { inline: false, external: false };
+  // ASCII only: toLowerCase can change the length (İ), and the indexes must match code
+  const low = code.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+  for (let i = low.indexOf('<script'); i >= 0 && !(out.inline && out.external); i = low.indexOf('<script', i)) {
+    const gt = low.indexOf('>', i);
+    if (gt < 0) break;
+    const attrs = code.slice(i + 7, gt);
+    i = gt + 1;
+    // <scripts>, <script-x>: not a script tag
+    if (attrs && !/^[\s/]/.test(attrs)) continue;
+    const end = low.indexOf('</script', i);
+    const body = code.slice(i, end < 0 ? code.length : end);
+    // unclosed: the rest is its body, and nothing after it is a tag
+    i = end < 0 ? low.length : end;
+    const type = /(?:^|\s)type\s*=\s*["']?([^"'\s>]*)/i.exec(attrs)?.[1].toLowerCase();
+    // json, templates and import maps never run
+    if (type && !JS_TYPE.test(type)) continue;
+    if (/(?:^|\s)src\s*=/i.test(attrs)) out.external = true;
+    else if (body.trim()) out.inline = true;
+  }
+  return out;
+}
+
+/** The scripts line over a page, or undefined. Off with inline scripts, the page may look blank (an empty #app). */
+export function scriptsNote(s: PageScripts, scripts: boolean): string | undefined {
+  const ext = s.external ? ' Scripts from other addresses never load in a preview.' : '';
+  if (scripts) return `Scripts run in a sandbox with no network and no access to Conclave.${ext}`;
+  if (s.inline) return `This page uses scripts, which are off, so it may look blank.${ext}`;
+  return s.external ? 'This page loads its scripts from other addresses, which never load in a preview, so it may look blank.' : undefined;
+}
+
 /** Where the leading comments and whitespace end (a loop, not a regex: no backtracking on many comments). */
 function afterComments(code: string): number {
   let i = 0;
