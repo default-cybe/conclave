@@ -1624,11 +1624,14 @@ export class CliproxyManager {
         s.usageError = undefined;
         s.usageNext = at + this.jitter();
         changed = true;
-        // the plan from the profile, once a day
-        if (kind === 'claude-usage' && (!s.planAt || at - s.planAt > DAY_MS)) {
-          s.planAt = at;
+        // the plan from the profile, once a day or on Refresh (an upgrade); a failed read is tried again
+        if (kind === 'claude-usage' && (opts.force || !s.planAt || at - s.planAt > DAY_MS)) {
           const p = await mgmt.usageCall('claude-profile', c.authIndex).catch(() => undefined);
-          if (p && p.status === 200 && p.json && typeof p.json === 'object') s.plan = mapClaudeProfile(p.json as Record<string, any>) ?? s.plan;
+          const plan = p && p.status === 200 && p.json && typeof p.json === 'object' ? mapClaudeProfile(p.json as Record<string, any>) : undefined;
+          if (plan) {
+            s.plan = plan;
+            s.planAt = at;
+          }
         }
       } catch (err) {
         // never the request or its headers: only that it failed
