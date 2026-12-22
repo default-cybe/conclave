@@ -33,6 +33,25 @@ const REST = { has: 120, on: 125, is: 135, fix: 135, chain: 240 } as const;
 /** How hard a link pulls: the tree holds the shape, a chain only leans. */
 const PULL = { has: 0.09, on: 0.09, is: 0.05, fix: 0.04, chain: 0.01 } as const;
 
+const WEIGHT = { high: 9, medium: 3, low: 1 } as const;
+/** The finding to centre a `w` by `h` frame on, so the most severe open ones are in sight. Undefined when none is open. */
+export function busiest(nodes: EvNode[], w: number, h: number): EvNode | undefined {
+  const open = nodes.filter((n) => n.kind === 'finding' && stateOf(n.rows[0]) !== 'refuted');
+  const mid = (n: EvNode) => [n.x + n.w / 2, n.y + n.h / 2];
+  let best: EvNode | undefined;
+  let most = 0;
+  for (const c of open) {
+    const [cx, cy] = mid(c);
+    let sum = 0;
+    for (const n of open) {
+      const [x, y] = mid(n);
+      if (Math.abs(x - cx) <= (w - n.w) / 2 && Math.abs(y - cy) <= (h - n.h) / 2) sum += WEIGHT[n.rows[0].severity ?? 'low'];
+    }
+    if (sum > most) [best, most] = [c, sum];
+  }
+  return best;
+}
+
 /** `tall` for a phone: the map grows down instead of across. `flat` for a low, wide frame. */
 export function layoutNetwork(g: EvGraph, tall = false, flat = false): EvGraph {
   // a step down counts for more than a step across, so the map takes the shape of its frame
