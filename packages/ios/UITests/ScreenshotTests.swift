@@ -134,6 +134,40 @@ final class ScreenshotTests: XCTestCase {
     /// A Security finding at the chat's top: the oracle's runs and evidence, the refuter, the assumptions.
     @MainActor func testFindingCardLight() throws { try page("findingcard", "light", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Refuter"] } }
     @MainActor func testFindingCardDark() throws { try page("findingcard", "dark", ["-openChat", "j1", "-scrollTop"]) { $0.staticTexts["Refuter"] } }
+
+    // MARK: Security review desk (MockHub+Review: h2 and h3 hunt one project, f1 saves, f2 answers 409)
+
+    /// h2 opens on its review desk, not the chat; f1's evidence picked.
+    @MainActor func testReviewDeskLight() throws { try reviewDesk("light") }
+    @MainActor func testReviewDeskDark() throws { try reviewDesk("dark") }
+    /// iPad: the desk and the live chat side by side (the chat's box keeps its draft).
+    @MainActor func testReviewSplitLight() throws { try reviewSplit("light") }
+    @MainActor func testReviewSplitDark() throws { try reviewSplit("dark") }
+    /// The Security desk page: every finding across projects, one picked with its notes.
+    @MainActor func testSecurityDeskLight() throws { try securityDesk("securitydesk", "light", nil) { $0.buttons["review-open-session"] } }
+    @MainActor func testSecurityDeskDark() throws { try securityDesk("securitydesk", "dark", nil) { $0.buttons["review-open-session"] } }
+    /// Assets by documented location; findings with none stay apart.
+    @MainActor func testReviewAssetsLight() throws { try securityDesk("reviewassets", "light", "Assets") { $0.staticTexts["packages/server/src/routes/files.ts"] } }
+    @MainActor func testReviewAssetsDark() throws { try securityDesk("reviewassets", "dark", "Assets") { $0.staticTexts["packages/server/src/routes/files.ts"] } }
+    /// h3 against h2: a repeat, a state change, one new, one not seen (not fixed).
+    @MainActor func testReviewCompareLight() throws { try securityDesk("reviewcompare", "light", "Compare") { $0.staticTexts["Not seen in the later session (1)"] } }
+    @MainActor func testReviewCompareDark() throws { try securityDesk("reviewcompare", "dark", "Compare") { $0.staticTexts["Not seen in the later session (1)"] } }
+    /// The evidence map: projects, locations, findings and the shared fix.
+    @MainActor func testReviewGraphLight() throws { try securityDesk("reviewgraph", "light", "Graph") { $0.descendants(matching: .any)["Evidence map"] } }
+    @MainActor func testReviewGraphDark() throws { try securityDesk("reviewgraph", "dark", "Graph") { $0.descendants(matching: .any)["Evidence map"] } }
+    /// A note saved over f1's revision.
+    @MainActor func testReviewSaveLight() throws { try reviewNote("reviewsave", "f1") { $0.staticTexts["Saved on the hub."] } }
+    /// f2 was saved elsewhere: 409, the saved text beside what was typed, nothing overwritten.
+    @MainActor func testReviewConflictLight() throws {
+        try reviewNote("reviewconflict", "f2") { $0.staticTexts["These notes were saved elsewhere while you typed. Nothing was overwritten."] }
+    }
+    /// Open in its session: h3's desk opens on f3.
+    @MainActor func testReviewOpenLight() throws {
+        try securityDesk("reviewopen", "light", nil, row: "f3") { app in
+            Self.tap(app.buttons["review-open-session"])
+            return app.staticTexts["Review desk"]
+        }
+    }
     /// The chat's end: a second opinion as its last word, with Continue with and Dismiss.
     @MainActor func testSecondOpinionLight() throws { try page("secondopinion", "light", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
     @MainActor func testSecondOpinionDark() throws { try page("secondopinion", "dark", ["-openChat", "j1"]) { $0.buttons["Dismiss"] } }
@@ -1383,6 +1417,52 @@ final class ScreenshotTests: XCTestCase {
         try page(name.lowercased(), appearance, ["-openChat", name == "Code" ? "s2" : "a1", "-sideMode", name.lowercased()]) { app in
             // the row's Button label now carries its state too ("…, resumes Thu"), so wait on the title text
             name == "Code" ? app.staticTexts["Kener status page theme"] : app.staticTexts["History"]
+        }
+    }
+
+    /// Waits for an element, then taps it; a missing one is left for `ready` to report.
+    @MainActor
+    private static func tap(_ e: XCUIElement) { if e.waitForExistence(timeout: 10) { e.tap() } }
+
+    @MainActor
+    private func reviewDesk(_ appearance: String) throws {
+        try page("reviewdesk", appearance, ["-openChat", "h2"]) { app in
+            Self.tap(app.buttons["desk-item-f:f1"])
+            return app.buttons["Show in chat"]
+        }
+    }
+
+    @MainActor
+    private func reviewSplit(_ appearance: String) throws {
+        guard prefix == "ipad" else { throw XCTSkip("iPad only") }
+        try page("reviewsplit", appearance, ["-openChat", "h2"]) { app in
+            Self.tap(app.buttons["review-switch-Side by side"])
+            Self.tap(app.buttons["desk-item-f:f1"])
+            return app.buttons["Show in chat"]
+        }
+    }
+
+    /// The Security desk page; `tab` picks a view, else `row` is opened in All findings.
+    @MainActor
+    private func securityDesk(_ name: String, _ appearance: String, _ tab: String?, row: String = "f1",
+                              ready: (XCUIApplication) -> XCUIElement) throws {
+        try page(name, appearance, ["-openPage", "security"]) { app in
+            if let tab { Self.tap(app.buttons["security-view-" + tab]) } else { Self.tap(app.buttons["review-row-" + row]) }
+            return ready(app)
+        }
+    }
+
+    /// Types a note on `row` and saves it.
+    @MainActor
+    private func reviewNote(_ name: String, _ row: String, ready: (XCUIApplication) -> XCUIElement) throws {
+        try securityDesk(name, "light", nil, row: row) { app in
+            let notes = app.descendants(matching: .any)["review-notes"].firstMatch
+            if notes.waitForExistence(timeout: 10) {
+                notes.tap()
+                app.typeText(" Checked again on the fixed build.")
+            }
+            Self.tap(app.buttons["Save notes"])
+            return ready(app)
         }
     }
 

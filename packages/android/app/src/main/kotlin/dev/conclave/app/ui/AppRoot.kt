@@ -232,6 +232,7 @@ object Routes {
 
     /** The day plan, today's calendar and the proposals waiting (docs/DESIGN.md, Calendar and mail). */
     const val TODAY = "today"
+    const val REVIEW = "review"
 
     /** The Map: every device, project and agent as one picture (docs/DESIGN.md 29). */
     const val MAP = "map"
@@ -288,6 +289,7 @@ object Routes {
     fun ofPage(key: String): String? = when (key) {
         "inbox" -> INBOX
         "today" -> TODAY
+        "review" -> REVIEW
         "chats" -> chats()
         "sessions" -> code()
         "tasks" -> TASKS
@@ -516,6 +518,10 @@ private fun MainScaffold() {
                 nav.navigate(Routes.TODAY) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            DeepLink.Review -> {
+                nav.navigate(Routes.REVIEW) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
         }
     }
 
@@ -569,6 +575,8 @@ private fun MainScaffold() {
                     onMeetings = { close { navigateTop(nav, Routes.MEETINGS) } },
                     inRoutines = route == Routes.ROUTINES,
                     onRoutines = { close { navigateTop(nav, Routes.ROUTINES) } },
+                    inReview = route == Routes.REVIEW,
+                    onReview = { close { navigateTop(nav, Routes.REVIEW) } },
                     inToday = route == Routes.TODAY,
                     onToday = { close { navigateTop(nav, Routes.TODAY) } },
                     inTasks = route == Routes.TASKS,
@@ -777,6 +785,12 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.LOGS) { LogsScreen(onBack = back) }
             composable(Routes.ALL) { SessionsScreen(chats = null, archived = false, onOpen = openChat, onOpenArchive = {}, onBack = null) }
             composable(Routes.TODAY) { dev.conclave.app.ui.home.TodayScreen(onBack = back) }
+            composable(Routes.REVIEW) {
+                dev.conclave.app.ui.review.ReviewPage(onBack = back, onOpenRow = { row, chat ->
+                    dev.conclave.app.ui.review.ReviewFocus.set(row.sessionId, row.id, chat)
+                    openChat(row.sessionId)
+                })
+            }
             composable(
                 Routes.CHAT,
                 arguments = listOf(navArgument("id") { type = NavType.StringType }),

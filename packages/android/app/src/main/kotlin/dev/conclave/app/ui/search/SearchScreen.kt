@@ -248,7 +248,7 @@ fun SearchScreen(
             list.add(Item("s:" + s.id, Group.SESSIONS, Panel.title(s), "${s.agent}, $model", text = "${Panel.title(s)} ${s.agent} $model", top = i < 6))
         }
         // a member's Search has no owner pages; Meetings off (Settings, Modes): not offered
-        Palette.pages(owner, Start.modeOn(me?.preferences, "meetings")).forEach { (key, label, words) ->
+        Palette.pages(owner, Start.modeOn(me?.preferences, "meetings"), security = Start.modeOn(me?.preferences, "security")).forEach { (key, label, words) ->
             list.add(Item("go:$key", Group.PAGES, label, text = "$label page go to $words"))
         }
         agents.filter { it.primary != false }.forEach { list.add(Item("agent:" + it.name, Group.AGENTS, it.name, it.description.ifBlank { null }, text = "${it.name} ${it.description}")) }

@@ -105,6 +105,9 @@ const INPUT: Record<string, Record<string, unknown>> = {
   MapImage: { route: 'Pittsburgh to Erie' },
   MailDraft: { to: ['a@example.com'], body: 'x', send: false },
   NotebookEdit: { notebook_path: 'n.ipynb', new_source: 'x' },
+  BugList: {},
+  BugSave: { bugs: [{ id: 'bug_none', status: 'fixed' }] },
+  BugDelete: { id: 'bug_none' },
 };
 const GATE = /is not loaded yet|^Unknown tool|^Invalid input/;
 

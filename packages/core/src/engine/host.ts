@@ -14,6 +14,7 @@ import type { SessionRunner } from '../session/runner';
 import { completeText } from '../session/stream';
 import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
+import { BugStore } from '../review/bugs';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
@@ -200,6 +201,10 @@ export class EngineToolHost implements ToolHost {
 
   get assistant() {
     return assistantFor(this.engine, this.engine.accountOf(this.session));
+  }
+
+  get bugs() {
+    return new BugStore(this.engine.repos.db, this.engine.accountOf(this.session));
   }
 
   get workflows() {

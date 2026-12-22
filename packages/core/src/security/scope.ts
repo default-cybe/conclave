@@ -291,19 +291,25 @@ export function targetsInCommand(cmd: string): Target[] {
     const words = seg.trim().split(/\s+/).map((w) => w.replace(/^['"]|['"]$/g, ''));
     const at = words.findIndex((w) => NET_CMDS.test(w.replace(/^.*\//, '')));
     if (at < 0) continue;
+    // -u and gobuster's -d name the target in these, not a user or a body
+    const cmdName = words[at].replace(/^.*\//, '');
+    const takesTarget = (w: string) => (w === '-u' && /^(gobuster|feroxbuster|ffuf|httpx|nuclei|sqlmap)$/.test(cmdName)) || (w === '-d' && cmdName === 'gobuster');
     let skip = false;
     for (const w of words.slice(at + 1)) {
       if (skip) {
         skip = false;
         continue;
       }
-      if (VALUE_FLAG.test(w)) {
+      if (VALUE_FLAG.test(w) && !takesTarget(w)) {
         skip = true;
         continue;
       }
-      if (w.startsWith('-') || w.includes('://') || FILE_EXT.test(w.replace(/\/.*$/, ''))) continue;
-      const hm = HOSTISH.exec(w);
-      if (hm) out.push({ host: normHost(hm[1]), ...(hm[2] ? { path: hm[2] } : {}) });
+      // -u=host, and httpx's -u a.com,b.com
+      for (const v of w.replace(/^--?(?:u|url|d|domain)=/, '').split(',')) {
+        if (v.startsWith('-') || v.includes('://') || FILE_EXT.test(v.replace(/\/.*$/, ''))) continue;
+        const hm = HOSTISH.exec(v);
+        if (hm) out.push({ host: normHost(hm[1]), ...(hm[2] ? { path: hm[2] } : {}) });
+      }
     }
   }
   return out;

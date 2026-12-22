@@ -1,13 +1,17 @@
 /**
- * Local tools for the review desk: a JSON formatter, a time / Unix converter
- * and a side-by-side text diff. Everything runs in this tab: no eval, no
- * network, no storage, no clipboard reads. Inputs are dropped on close, on a
- * new `sessionKey` and on unmount.
+ * Local tools for the Security desk and the review desk: encoders, decoders
+ * and hashes, lookup links, a JSON formatter, a time / Unix converter and a
+ * side-by-side text diff. Everything runs in this tab: no eval, no network, no
+ * storage, no clipboard reads. A site learns a looked up value only when its
+ * link is opened. Inputs are dropped on close, on a new `sessionKey` and on
+ * unmount.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
-import { Button, Dialog, Help, Input, Segmented, Textarea } from '@/components/ui';
+import { Button, Dialog, Help, Input, Segmented, Select, Textarea } from '@/components/ui';
+import { useCopy } from '@/lib/hooks';
 import { makeDiff } from '@/lib/text';
+import { CODEC_MAX_CHARS, detect, indentJson, lookup, OPS, RESOURCES, runOp, type Detection, type Lookup, type Op, type Result } from './codec';
 
 export const JSON_MAX_CHARS = 200_000;
 export const TIME_MAX_CHARS = 64;
@@ -15,13 +19,12 @@ export const DIFF_MAX_CHARS = 50_000;
 // 500 x 500 stays under makeDiff's LCS limit, so the diff is real, not all-removed/all-added
 export const DIFF_MAX_LINES = 500;
 
-type Result<T> = { ok: true; value: T } | { ok: false; error: string };
-
 export function formatJson(text: string, indent: 0 | 2 = 2): Result<string> {
   if (!text.trim()) return { ok: false, error: 'Paste some JSON first.' };
   if (text.length > JSON_MAX_CHARS) return { ok: false, error: `Too long: the limit is ${JSON_MAX_CHARS.toLocaleString('en-US')} characters.` };
   try {
-    return { ok: true, value: JSON.stringify(JSON.parse(text), null, indent || undefined) };
+    const value = indent ? indentJson(text) : JSON.stringify(JSON.parse(text));
+    return value === undefined ? { ok: false, error: 'Nested too deep to format.' } : { ok: true, value };
   } catch (e) {
     return { ok: false, error: `Not valid JSON: ${(e as Error).message}` };
   }
@@ -86,12 +89,129 @@ export function sideBySide(a: string, b: string): Result<DiffRow[]> {
   return { ok: true, value: rows };
 }
 
-type Tool = 'json' | 'time' | 'diff';
+type Tool = 'convert' | 'lookup' | 'json' | 'time' | 'diff';
 
 // fields stop one past a cap, so a big paste shows the limit error instead of being cut silently
 const over = (cap: number) => cap + 1;
 
 const FIELD = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false } as const;
+
+function ConvertTool() {
+  const [text, setText] = useState('');
+  const [op, setOp] = useState<Op | 'auto'>('auto');
+  const [out, setOut] = useState<Result<Detection> | null>(null);
+  // the step being looked at; null is the last one
+  const [at, setAt] = useState<number | null>(null);
+  const [copied, copy] = useCopy();
+  useEffect(() => {
+    setAt(null);
+    if (!text) return setOut(null);
+    // an older result can finish after a newer one: only the last counts
+    let live = true;
+    const run = op === 'auto' ? detect(text) : runOp(op, text).then((r): Result<Detection> => (r.ok ? { ok: true, value: { steps: [], text: r.value } } : r));
+    void run.then((r) => live && setOut(r));
+    return () => {
+      live = false;
+    };
+  }, [op, text]);
+  const steps = out?.ok ? out.value.steps : [];
+  const current = at ?? steps.length - 1;
+  const shown = out?.ok ? (steps[current]?.text ?? out.value.text) : '';
+  // automatic with nothing decoded has nothing new to show
+  const decoded = out?.ok && (op !== 'auto' || steps.length > 0);
+  return (
+    <div className="flex flex-col gap-2">
+      <Select aria-label="Operation" value={op} onChange={(e) => setOp(e.target.value as Op | 'auto')}>
+        <option value="auto">Detect automatically</option>
+        {OPS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </Select>
+      <Textarea mono aria-label="Text to convert" placeholder="Paste text here" value={text} maxLength={over(CODEC_MAX_CHARS)} invalid={out?.ok === false} onChange={(e) => setText(e.target.value)} {...FIELD} />
+      {out && !out.ok && (
+        <Help error>
+          <span role="alert">{out.error}</span>
+        </Help>
+      )}
+      {steps.length > 0 && (
+        <p role="status" aria-label="Decode steps" className="m-0 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px] text-fg-3 phone:gap-y-5 phone:text-[13px]">
+          {steps.map((s, i) => (
+            <span key={i} className="inline-flex items-center">
+              {steps.length === 1 ? (
+                s.name
+              ) : (
+                <Button size="sm" variant="quiet" aria-pressed={i === current} className={i === current ? '!px-1 bg-hover !text-fg' : '!px-1'} onClick={() => setAt(i)}>
+                  {s.name}
+                </Button>
+              )}
+              {i < steps.length - 1 && ', '}
+            </span>
+          ))}
+        </p>
+      )}
+      {out?.ok && op === 'auto' && (out.value.found || !steps.length) && (
+        <p role="status" className="m-0 text-[12px] leading-[1.4] text-fg-3 phone:text-[13px]">
+          {out.value.found ?? 'No encoding recognised. Pick one above to force it.'}
+        </p>
+      )}
+      {decoded && (
+        <>
+          <pre aria-label="Converted text" className="max-h-[40vh] select-all overflow-auto rounded-[var(--r-1)] border border-rule px-2.5 py-2 font-mono text-[12.5px] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
+            {shown}
+          </pre>
+          <div>
+            <Button size="sm" onClick={() => copy(shown)}>
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SiteLinks({ links }: Pick<Lookup, 'links'>) {
+  return (
+    <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0 text-[13px] phone:gap-y-3 phone:text-[14px]">
+      {links.map((l) => (
+        <li key={l.url}>
+          <a href={l.url} target="_blank" rel="noopener noreferrer" className="link">
+            {l.label}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LookupTool() {
+  const [text, setText] = useState('');
+  const found = lookup(text);
+  return (
+    <div className="flex flex-col gap-3">
+      <Input type="text" mono aria-label="Value to look up" placeholder="CVE, CWE, domain, hash or product" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} {...FIELD} />
+      {found && (
+        <section aria-label="Lookup links" className="flex flex-col gap-2">
+          <h3 role="status" className="m-0 text-[13px] font-medium text-fg phone:text-[14px]">
+            {found.kind}
+          </h3>
+          <SiteLinks links={found.links} />
+          <Help>Opening a link sends that value to the site.</Help>
+        </section>
+      )}
+      <div className="mt-1 flex flex-col gap-3 border-t border-rule pt-3">
+        {RESOURCES.map((g) => (
+          <section key={g.kind} aria-label={g.kind}>
+            <h3 className="m-0 mb-1.5 text-[12px] font-[450] text-fg-3 phone:text-[13px]">{g.kind}</h3>
+            <SiteLinks links={g.links} />
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function JsonTool() {
   const [text, setText] = useState('');
@@ -214,7 +334,7 @@ function DiffTool() {
 /** A compact "Local tools" opener and its dialog. Pass the open session's id as `sessionKey` to wipe inputs when it changes. */
 export function LocalTools({ sessionKey, className }: { sessionKey?: string; className?: string }) {
   const [open, setOpen] = useState(false);
-  const [tool, setTool] = useState<Tool>('json');
+  const [tool, setTool] = useState<Tool>('convert');
   // a new key remounts the tools, which drops every input and result
   const [gen, setGen] = useState(0);
   const close = () => {
@@ -238,14 +358,23 @@ export function LocalTools({ sessionKey, className }: { sessionKey?: string; cla
           <Segmented<Tool>
             label="Tool"
             value={tool}
+            size="sm"
             onChange={setTool}
             options={[
+              { value: 'convert', label: 'Convert' },
+              { value: 'lookup', label: 'Look up' },
               { value: 'json', label: 'JSON' },
               { value: 'time', label: 'Time' },
               { value: 'diff', label: 'Diff' },
             ]}
           />
           <div key={gen}>
+            <div hidden={tool !== 'convert'}>
+              <ConvertTool />
+            </div>
+            <div hidden={tool !== 'lookup'}>
+              <LookupTool />
+            </div>
             <div hidden={tool !== 'json'}>
               <JsonTool />
             </div>

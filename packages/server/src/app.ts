@@ -57,6 +57,7 @@ import { SECURITY_HEADERS, placeholderPage, resolveWebDir, serveStatic, webDirCa
 import { UpdateService, type UpdateOptions } from './update/service';
 import { registerUpdateRoutes } from './routes-update';
 import { registerMeetingRoutes } from './routes-meetings';
+import { registerReviewRoutes } from './routes-review';
 
 const log = logger('server');
 
@@ -392,6 +393,9 @@ export function createServer(opts: ServerOptions): ConclaveServer {
 
   // ----- meeting mode: meetings, segments from the desktop app, answers, notes (docs/design/MEETING-MODE.md 3.1)
   registerMeetingRoutes(app, ctx);
+
+  // ----- review desk: finding notes across the caller's Security sessions (core review/notes.ts)
+  registerReviewRoutes(app, ctx);
 
   // ----- gateway -------------------------------------------------------------
   const gw = (type: WireType | undefined, prefix: (c: { req: { param: (k: string) => string } }) => string) => async (c: any) => {

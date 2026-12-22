@@ -55,7 +55,7 @@ enum MockHub {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let p = path.split(separator: "/").map(String.init) // ["api", "sessions", id, ...]
         // each page's own routes (MockHub+*.swift) before the shared ones
-        for r in [actionsReply, sharedReply, devicesReply, searchReply, memoryReply, boardReply, browserReply] {
+        for r in [actionsReply, sharedReply, devicesReply, searchReply, memoryReply, boardReply, browserReply, reviewReply] {
             if let hit = r(method, url, body) { return hit }
         }
         if p.count >= 3, p[0] == "api", p[1] == "sessions" {
@@ -89,6 +89,7 @@ enum MockHub {
             if p.count == 4, p[3] == "messages", method == "GET", id == "sdg" { return (200, diagramMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "smt" { return (200, meetingMessages) }
             if p.count == 4, p[3] == "messages", method == "GET", id == "j1" { return (200, juryMessages) }
+            if p.count == 4, p[3] == "messages", method == "GET", let review = reviewMessages(id) { return (200, review) }
             if p.count == 4, p[3] == "messages" { return (200, method == "POST" ? #"{"messageId":"m-sent"}"# : id == "s2" ? fanoutMessages : messages) }
             // s2's plan: the strip above its composer
             if p.count == 4, p[3] == "todos" { return (200, id == "s2" ? todos : "[]") }
@@ -638,6 +639,7 @@ enum MockHub {
          {"id":"a3","title":"Evening check-in","agent":"assistant","device":"local","routineId":"r1","updatedAt":\(ago(20))},
          {"id":"h1","title":"macOS AudioToolbox fuzzing, crash triage of the gmalloc run","agent":"security","cwd":"/Users/kai/fuzz/audiotoolbox","device":"d1","status":"running","chat":{"security":true},"meta":{"lane":{"lane":"re","detected":["re","exploit"]}},"updatedAt":\(ago(2))},
          {"id":"h2","title":"Variant hunt: path traversal in the files route","agent":"security","cwd":"/home/conclave/work/conclave","updatedAt":\(ago(40))},
+         {"id":"h3","title":"Earlier hunt on the files route","agent":"security","cwd":"/home/conclave/work/conclave","device":"d1","updatedAt":\(ago(400))},
          {"id":"dl1","title":"Read the Sonarr import logs on the NAS","agent":"coder","cwd":"/srv/media","device":"d3","parentId":"s12","status":"running","tags":["delegated"],"meta":{"delegate":{"to":"code","deviceName":"NAS"}},"updatedAt":\(ago(0.6))},
          {"id":"im1","title":"Thesis outline brainstorm","kind":"chat","archived":true,"tags":["imported","claude-ai"],"meta":{"import":{"source":"claude-ai","createdAt":\(ago(24 * 40))}},"updatedAt":\(ago(1))},
          {"id":"ar1","title":"Old router config notes","kind":"chat","archived":true,"updatedAt":\(ago(300))},

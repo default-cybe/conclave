@@ -1,0 +1,173 @@
+/* The attack map. A finding carries the weight: its left bar is its severity, its word is its state. The tree stays quiet. */
+.ev-canvas { height: clamp(420px, calc(100dvh - 345px), 860px); }
+
+.ev-map {
+  container-type: inline-size;
+  background: var(--bg-sunk);
+  touch-action: none;
+  --xy-edge-stroke: var(--rule-2);
+  --xy-edge-stroke-width: 1.4;
+  --xy-node-boxshadow-selected: none;
+}
+
+.ev-map .ev-node {
+  --ink: var(--fg-2);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--fg);
+  background: var(--bg-raise);
+  border: 1px solid var(--rule-2);
+  border-radius: var(--r-2);
+  transition: opacity var(--dur-1), border-color var(--dur-1), background-color var(--dur-1);
+}
+
+.ev-map .ev-title { font-size: 14px; font-weight: 550; line-height: 18px; overflow-wrap: anywhere; }
+.ev-map .ev-meta { color: var(--fg-3); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ev-map .ev-ink { color: var(--ink); font-weight: 550; }
+
+.ev-map .ev-node[data-kind='project'] { border-color: var(--edge); }
+.ev-map .ev-node[data-kind='project'] .ev-title { font-size: 15px; font-weight: 620; }
+
+.ev-map .ev-node[data-kind='asset'] { background: var(--bg); border-color: var(--rule); }
+.ev-map .ev-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.ev-map .ev-node[data-quiet] { background: transparent; border-style: dashed; }
+.ev-map .ev-node[data-quiet] .ev-path { color: var(--fg-3); }
+
+.ev-map .ev-method { color: var(--syn-type); font-family: var(--font-mono); font-size: 11px; font-weight: 650; }
+.ev-map .ev-method:is([data-method='POST'], [data-method='PUT'], [data-method='PATCH']) { color: var(--syn-num); }
+.ev-map .ev-method[data-method='DELETE'] { color: var(--fault); }
+
+.ev-map .ev-count {
+  --ink: var(--fg-3);
+  flex: none;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+.ev-map .ev-count[data-heat='hot'] { --ink: var(--fault); }
+.ev-map .ev-count[data-heat='warm'] { --ink: var(--warn); }
+
+.ev-map .ev-fold { display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin-inline: -5px -3px; border-radius: var(--r-1); color: var(--fg-3); }
+.ev-map .ev-fold:hover { background: var(--bg-hover); color: var(--fg); }
+.ev-map .ev-fold svg { width: 14px; height: 14px; }
+
+.ev-map .ev-node:is([data-kind='finding'], [data-kind='weakness'], [data-kind='fix']) {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+}
+.ev-map .ev-node[data-kind='finding'] { padding-left: 14px; }
+.ev-map .ev-node[data-kind='finding']::before {
+  content: '';
+  position: absolute;
+  inset: -1px auto -1px -1px;
+  width: 4px;
+  border-radius: var(--r-2) 0 0 var(--r-2);
+  background: var(--ink);
+}
+.ev-map .ev-node[data-severity='high'] { --ink: var(--fault); }
+.ev-map .ev-node[data-severity='medium'] { --ink: var(--warn); }
+.ev-map .ev-node[data-severity='low'] { --ink: var(--syn-type); }
+.ev-map .ev-sev { color: var(--ink); font-weight: 550; }
+.ev-map .ev-node[data-state='refuted'] { --ink: var(--rule-2); background: var(--bg); border-color: var(--rule); }
+.ev-map .ev-node[data-state='refuted'] .ev-title { color: var(--fg-3); text-decoration: line-through; text-decoration-color: var(--fg-4); }
+
+.ev-map .ev-node[data-kind='weakness'] { --ink: var(--syn-kw); }
+.ev-map .ev-node[data-kind='fix'] { --ink: var(--ok); }
+.ev-map :is([data-kind='weakness'], [data-kind='fix']) .ev-title { font-size: 13px; }
+
+/* The network. The mark carries the meaning: its colour is severity, filled is confirmed, a ring is not yet. */
+.net-node { --ink: var(--fg-3); display: flex; flex-direction: column; align-items: center; gap: 5px; color: var(--fg); transition: opacity var(--dur-1); }
+.net-mark { position: relative; z-index: 1; display: grid; flex: none; place-items: center; border: 2px solid var(--ink); border-radius: 50%; background: var(--ink); transition: box-shadow var(--dur-1); }
+.net-node[data-kind='project'] { --ink: var(--signal); }
+.net-node[data-kind='project'] .net-mark { background: color-mix(in srgb, var(--signal) 18%, var(--bg-sunk)); color: var(--fg); font-size: 18px; font-weight: 620; font-variant-numeric: tabular-nums; }
+.net-node[data-severity='high'] { --ink: var(--fault); }
+.net-node[data-severity='medium'] { --ink: var(--warn); }
+.net-node[data-severity='low'] { --ink: var(--syn-type); }
+.net-node[data-state='partial'] .net-mark { border-width: 3px; background: color-mix(in srgb, var(--ink) 16%, var(--bg-sunk)); }
+.net-node[data-state='refuted'] { --ink: var(--fg-4); }
+.net-node[data-state='refuted'] .net-mark { background: var(--bg-sunk); }
+.net-node[data-state='refuted'] .net-title { color: var(--fg-3); text-decoration: line-through; text-decoration-color: var(--fg-4); }
+.net-node[data-heat='hot'] { --ink: var(--fg-2); }
+.net-node[data-heat='warm'] { --ink: var(--fg-2); }
+.net-node[data-quiet] .net-mark { border-style: dashed; border-width: 1.5px; background: var(--bg-sunk); }
+.net-node:is([data-kind='weakness'], [data-kind='fix']) .net-mark { border-radius: 4px; }
+.net-node[data-kind='weakness'] { --ink: var(--syn-kw); }
+.net-node[data-kind='weakness'] .net-mark { transform: rotate(45deg) scale(0.8); }
+.net-node[data-kind='fix'] { --ink: var(--ok); }
+
+/* words sit on the ground colour, so a line under them never cuts through a letter */
+.net-words { display: flex; flex-direction: column; align-items: center; gap: 1px; max-width: 100%; text-align: center; }
+.net-title { padding: 0 3px; background: var(--bg-sunk); font-size: 13px; font-weight: 550; line-height: 17px; overflow-wrap: anywhere; }
+.net-node[data-kind='project'] .net-title { max-width: 170px; font-size: 15px; font-weight: 620; line-height: 20px; }
+.net-node[data-kind='weakness'] .net-title { color: var(--fg-2); font-size: 12px; font-weight: 450; line-height: 16px; }
+.net-node .ev-ink { padding: 0 3px; background: var(--bg-sunk); color: var(--ink); font-size: 13px; font-weight: 620; line-height: 17px; }
+.net-state { padding: 0 3px; background: var(--bg-sunk); color: var(--ink); font-size: 12px; font-weight: 550; line-height: 16px; }
+.net-node[data-state='refuted'] .net-state { color: var(--fg-3); }
+.net-place { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 0 3px; background: var(--bg-sunk); font-family: var(--font-mono); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.net-node[data-quiet] .net-place { color: var(--fg-3); }
+.net-more { padding: 0 5px; border: 1px solid var(--rule-2); border-radius: var(--r-2); background: var(--bg-raise); color: var(--fg-2); font-size: 11px; line-height: 16px; }
+.net-more:hover { border-color: var(--edge); color: var(--fg); }
+
+.ev-map .react-flow__node:is(:hover, .selected) .net-mark { box-shadow: 0 0 0 5px color-mix(in srgb, var(--ink) 24%, transparent); }
+.ev-map .react-flow__node.selected .net-title { color: var(--fg); text-decoration: none; }
+
+/* the legend's marks, the same shapes smaller */
+.net-key { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+.net-key.is-high { --ink: var(--fault); }
+.net-key.is-medium { --ink: var(--warn); }
+.net-key.is-low { --ink: var(--syn-type); }
+.net-key.is-ring { border: 2px solid var(--fg-2); }
+.net-key.is-place { --ink: var(--fg-2); width: 8px; height: 8px; }
+.net-key.is-quiet { width: 8px; height: 8px; border: 1px dashed var(--fg-3); }
+.net-key.is-weakness { --ink: var(--syn-kw); width: 8px; height: 8px; border-radius: 2px; transform: rotate(45deg); }
+.net-key.is-chain { width: 18px; height: 0; border-top: 2px dashed var(--signal); border-radius: 0; }
+
+.ev-map .react-flow__handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; background: transparent; }
+
+.ev-map .react-flow__node:is(:hover, :focus-within) .ev-node { background: var(--bg-hover); border-color: var(--edge); }
+.ev-map .react-flow__node.selected .ev-node { border-color: var(--signal); outline: 1px solid var(--signal); }
+.ev-map .react-flow__node:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+
+.ev-map .ev-dim { opacity: 0.28; }
+.ev-map .react-flow__edge { transition: opacity var(--dur-1); }
+.ev-map .ev-high .react-flow__edge-path { stroke: color-mix(in srgb, var(--fault) 60%, var(--rule-2)); }
+.ev-map .ev-medium .react-flow__edge-path { stroke: color-mix(in srgb, var(--warn) 50%, var(--rule-2)); }
+.ev-map .ev-chain .react-flow__edge-path { stroke: var(--signal); stroke-width: 2; stroke-dasharray: 6 4; }
+.ev-map .ev-live .react-flow__edge-path { stroke-width: 2.4; }
+.ev-map .ev-live:is(.ev-has, .ev-is, .ev-fix) .react-flow__edge-path { stroke: var(--edge); }
+.ev-map .react-flow__edge-text { fill: var(--signal); font-size: 12px; font-weight: 550; }
+.ev-map .react-flow__edge-textbg { fill: var(--bg-sunk); }
+
+.ev-map .react-flow__minimap { overflow: hidden; border: 1px solid var(--rule-2); border-radius: var(--r-2); cursor: grab; }
+
+/* full screen: the map and the open finding side by side, edge to edge */
+[data-graph-frame]:fullscreen { margin: 0; padding: 12px; overflow: auto; background: var(--bg); }
+[data-graph-frame]:fullscreen .ev-canvas { height: calc(100dvh - 150px); }
+
+@container (width < 480px) {
+  .ev-map .react-flow__minimap { display: none; }
+}
+
+@media (max-width: 640px) {
+  .ev-canvas { height: 62vh; }
+}

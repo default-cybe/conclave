@@ -74,6 +74,8 @@ export interface ToolHost {
   audit(sessionId: string, action: string, detail: string): void;
   /** Goals, preferences and day plans (assistant/service.ts), when the hub has them. */
   assistant?: import('../assistant/service').AssistantService;
+  /** The session's account's Bug dashboard (review/bugs.ts), when the hub has it. */
+  bugs?: import('../review/bugs').BugStore;
   /** Places, directions and map images (maps/service.ts), when the hub has them. */
   maps?: import('../maps/service').MapsService;
   /** Watches (watches/service.ts): WatchReport and WatchCreate. */

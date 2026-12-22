@@ -1,0 +1,363 @@
+/**
+ * The Weaknesses view of the Security desk: MITRE's CWE tree with the hunt
+ * classes that sweep each weakness, its NIST BF class and the CVEs MITRE cites.
+ * Everything comes from the bundled cwe.json (classification.ts); it needs no hub rows.
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { cn } from '@/lib/text';
+import { plural } from '@/lib/format';
+import { useLoad } from '@/lib/hooks';
+import { FilterLinks, IconButton, Input, ListRow, LoadingRows, SectionHeading } from '@/components/ui';
+import { findWeaknesses, loadWeaknesses, type Weakness, type Weaknesses } from './classification';
+
+const T13 = 'text-[13px] leading-[1.5] phone:text-[14px]';
+const FIRST_CVES = 8;
+
+const BF_NAMES: Record<string, string> = {
+  DVL: 'Data Validation',
+  DVR: 'Data Verification',
+  MMN: 'Memory Management',
+  MUS: 'Memory Use',
+  TCV: 'Type Conversion',
+  TCM: 'Type Computation',
+};
+
+const USAGE: Record<string, { text: string; warn?: boolean }> = {
+  Allowed: { text: 'MITRE allows mapping a finding to it.' },
+  'Allowed-with-Review': { text: 'MITRE allows mapping a finding to it after a review. Check first whether a more specific weakness fits.' },
+  Discouraged: { text: 'Discouraged: MITRE advises against mapping a finding to it. Use a more specific weakness.', warn: true },
+  Prohibited: { text: 'Prohibited: MITRE says not to map a finding to it. Use a more specific weakness.', warn: true },
+};
+
+type Filter = 'all' | 'swept' | 'not';
+const passes = (w: Weakness, f: Filter) => f === 'all' || !!w.hunts.length === (f === 'swept');
+
+/** Every weakness under this one, once each: a weakness can have several parents. */
+function under(all: Weaknesses, id: number): Weakness[] {
+  const seen = new Set([id]);
+  const walk = (at: number) => {
+    for (const c of all.byId.get(at)?.children ?? []) if (!seen.has(c)) walk((seen.add(c), c));
+  };
+  walk(id);
+  seen.delete(id);
+  return [...seen].map((x) => all.byId.get(x)!);
+}
+
+function Nvd({ cve, children }: { cve: string; children?: ReactNode }) {
+  return (
+    <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cve)}`} target="_blank" rel="noopener noreferrer" className="link">
+      {children ?? cve}
+    </a>
+  );
+}
+
+export default function ClassificationReference() {
+  const { data, error, loading, reload } = useLoad(loadWeaknesses, []);
+  if (data) return <Catalogue all={data} />;
+  if (error && !loading)
+    return (
+      <p role="alert" className={cn('mt-6 text-fault', T13)}>
+        The weakness catalogue could not be read.{' '}
+        <button type="button" className="link" onClick={reload}>
+          Try again
+        </button>
+      </p>
+    );
+  return <LoadingRows loading rows={4} className="mt-6" />;
+}
+
+function Catalogue({ all }: { all: Weaknesses }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [picked, setPicked] = useState<number>();
+  // a narrow desk shows the list or the picked weakness, not both
+  const [reading, setReading] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  const every = useMemo(() => [...all.byId.values()], [all]);
+  const below = useMemo(() => new Map(every.map((w) => [w.id, under(all, w.id)])), [all, every]);
+  const swept = every.filter((w) => w.hunts.length).length;
+
+  const q = query.trim();
+  const found = useMemo(() => (q ? findWeaknesses(all, q) : every), [all, every, q]);
+  const shown = found.filter((w) => passes(w, filter));
+  const foundSwept = found.filter((w) => w.hunts.length).length;
+  const chosen = picked === undefined ? undefined : all.byId.get(picked);
+
+  // the pressed row or link can be gone or hidden by now: move focus to what replaced it
+  useEffect(() => {
+    if (picked === undefined) return;
+    if (!reading) listRef.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus();
+    else if (!listRef.current?.offsetParent || document.activeElement === document.body) titleRef.current?.focus();
+  }, [picked, reading]);
+
+  const pick = (id: number) => {
+    setPicked(id);
+    setReading(true);
+  };
+  const search = (text: string) => {
+    setQuery(text);
+    setFilter('all');
+    setReading(false);
+  };
+  const toggle = (path: string, on: boolean) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (on) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+
+  const row = (w: Weakness) => {
+    const kids = below.get(w.id)!;
+    return (
+      <ListRow
+        title={w.name}
+        titleClassName="whitespace-normal [overflow-wrap:anywhere]"
+        meta={`CWE-${w.id}${kids.length ? `, ${kids.length} under it, ${kids.filter((k) => k.hunts.length).length} swept` : ''}`}
+        // a hunt that names a pillar does not sweep all of it, so the word would mislead there
+        state={w.hunts.length && w.level !== 'Pillar' ? 'swept' : undefined}
+        selected={w.id === picked}
+        onClick={() => pick(w.id)}
+      />
+    );
+  };
+
+  /** One level of the tree. `path` holds the ids above, so a cycle stops and each place opens by itself. */
+  const branch = (ids: number[], path: number[]): ReactNode => (
+    <ul className={cn('rows', path.length > 0 && 'ml-3 border-l border-rule')} aria-label={path.length ? `Under CWE-${path.at(-1)}` : 'Weakness tree'}>
+      {ids
+        .filter((id) => !path.includes(id) && [all.byId.get(id)!, ...below.get(id)!].some((w) => passes(w, filter)))
+        .map((id) => {
+          const w = all.byId.get(id)!;
+          const here = [...path, id];
+          const key = here.join('/');
+          const isOpen = open.has(key);
+          return (
+            <li key={id}>
+              <div className="flex items-start">
+                {w.children.length ? (
+                  <IconButton label={`${isOpen ? 'Close' : 'Open'} CWE-${id}`} size="sm" tooltip={false} aria-expanded={isOpen} className="mt-1.5" onClick={() => toggle(key, !isOpen)}>
+                    <ChevronRight aria-hidden className={cn('transition-transform duration-[var(--dur-1)]', isOpen && 'rotate-90')} />
+                  </IconButton>
+                ) : (
+                  <span className="w-[26px] shrink-0" />
+                )}
+                <div className="min-w-0 flex-1">{row(w)}</div>
+              </div>
+              {isOpen && branch(w.children, here)}
+            </li>
+          );
+        })}
+    </ul>
+  );
+
+  return (
+    <div className="mt-4">
+      <div className={cn(reading && '@max-3xl:hidden')}>
+        <p className={cn('m-0 max-w-[80ch] text-fg-3', T13)}>
+          Hunt classes sweep {swept} of {every.length} weaknesses. {every.length - swept} are not swept. Swept means a hunt class looks for it when its trigger shows in the target. It does not mean your code was tested or is safe.
+        </p>
+        <div className="mt-4 grid gap-3">
+          <Input
+            type="search"
+            aria-label="Search weaknesses"
+            placeholder="SSRF, CWE-639, CVE id, hunt class or BF class"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={200}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(undefined);
+              setReading(false);
+            }}
+          />
+          <FilterLinks<Filter>
+            label="Filter by hunt"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: 'All', count: found.length },
+              { value: 'swept', label: 'Swept by a hunt', count: foundSwept },
+              { value: 'not', label: 'Not swept', count: found.length - foundSwept },
+            ]}
+          />
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-8 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div ref={listRef} className={cn(reading && '@max-3xl:hidden')}>
+          {q ? (
+            <>
+              <SearchNote all={all} q={q} found={found.length} />
+              {found.length > 0 && !shown.length && (
+                <p className={cn('m-0 text-fg-3', T13)}>
+                  None of them pass this filter.{' '}
+                  <button type="button" className="link" onClick={() => setFilter('all')}>
+                    Show all
+                  </button>
+                </p>
+              )}
+              <ul className="rows" aria-label="Matching weaknesses">
+                {shown.map((w) => (
+                  <li key={w.id}>{row(w)}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            branch(all.roots, [])
+          )}
+        </div>
+        <div className={cn('@3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100dvh-6rem)] @3xl:self-start @3xl:overflow-y-auto', !reading && '@max-3xl:hidden')} key={picked}>
+          {chosen ? (
+            <>
+              <button type="button" className={cn('link mb-3 @3xl:hidden', T13)} onClick={() => setReading(false)}>
+                Back to the list
+              </button>
+              <Detail all={all} w={chosen} titleRef={titleRef} onPick={pick} onSearch={search} />
+            </>
+          ) : (
+            <p className={cn('m-0 pt-2 text-fg-3', T13)}>Pick a weakness to see where it sits, which hunts sweep it and the CVEs MITRE cites for it.</p>
+          )}
+        </div>
+      </div>
+
+      <p className="m-0 mt-8 border-t border-rule pt-3 text-[12px] leading-[1.5] text-fg-3 phone:text-[13px]">
+        CWE {all.version}, The MITRE Corporation. Example CVEs are MITRE's, not a full list. BF classes from NIST, which publishes them for input and memory bugs only.
+      </p>
+    </div>
+  );
+}
+
+/** What a search found, in words: a CVE and an unknown number need more than an empty list. */
+function SearchNote({ all, q, found }: { all: Weaknesses; q: string; found: number }) {
+  const cve = /^CVE-\d{4}-\d{4,19}$/i.test(q) ? q.toUpperCase() : undefined;
+  let note: ReactNode;
+  if (cve)
+    note = (
+      <>
+        {all.byCve.has(cve) ? `MITRE cites ${cve} under ${plural(found, 'weakness', 'weaknesses')}.` : `MITRE cites no weakness for ${cve}. One may still apply.`} <Nvd cve={cve}>Read it on NVD</Nvd>
+      </>
+    );
+  else if (found) return null;
+  else if (/^(cwe-?)?\d+$/i.test(q)) note = `CWE-${q.replace(/\D/g, '')} is not in this list. It may be a category, a view or a deprecated entry, which are left out.`;
+  else if (q.toLowerCase() === 'incomplete-fix') note = 'The incomplete-fix hunt has no weakness of its own. It uses the CWE of the original bug.';
+  else note = 'No weakness matches. Try fewer words, or a full CVE id.';
+  return (
+    <p role="status" className={cn('m-0 mb-3 text-fg-2 [overflow-wrap:anywhere]', T13)}>
+      {note}
+    </p>
+  );
+}
+
+function Part({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="mt-6" aria-label={title}>
+      <SectionHeading as="h3" count={count}>
+        {title}
+      </SectionHeading>
+      <div className={cn('pt-2 text-fg-2', T13)}>{children}</div>
+    </section>
+  );
+}
+
+function Detail({ all, w, titleRef, onPick, onSearch }: { all: Weaknesses; w: Weakness; titleRef: React.Ref<HTMLHeadingElement>; onPick: (id: number) => void; onSearch: (q: string) => void }) {
+  const [more, setMore] = useState(false);
+  const usage = USAGE[w.usage] ?? { text: `MITRE's mapping advice: ${w.usage || 'none given'}.` };
+  const cves = more ? w.cves : w.cves.slice(0, FIRST_CVES);
+  const ref = (id: number) => (
+    <button type="button" className="link text-left" onClick={() => onPick(id)}>
+      CWE-{id} {all.byId.get(id)?.name}
+    </button>
+  );
+  const refs = (ids: number[]) => (
+    <ul className="m-0 grid list-none gap-1.5 p-0">
+      {ids.map((id) => (
+        <li key={id}>{ref(id)}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <article aria-label={`CWE-${w.id}`}>
+      <h2 ref={titleRef} tabIndex={-1} className="m-0 text-[16px] leading-[1.4] font-semibold text-fg outline-none [overflow-wrap:anywhere] phone:text-[17px]">
+        CWE-{w.id} {w.name}
+      </h2>
+      {w.terms.length > 0 && <p className={cn('m-0 mt-1 text-fg-2', T13)}>Also called {w.terms.join(', ')}.</p>}
+      <p className={cn('m-0 mt-1 text-fg-3', T13)}>
+        {w.level}. <span className={cn(usage.warn && 'text-warn')}>{usage.text}</span>
+      </p>
+
+      <Part title="Hunt classes" count={w.hunts.length}>
+        {w.hunts.length ? (
+          <>
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {w.hunts.map((h) => (
+                <button key={h} type="button" className="link" onClick={() => onSearch(h)}>
+                  {h}
+                </button>
+              ))}
+            </div>
+            {w.level === 'Pillar' && <p className="m-0 mt-1.5 text-fg-3">They list this pillar itself, not everything under it.</p>}
+          </>
+        ) : (
+          'No hunt class sweeps it.'
+        )}
+      </Part>
+
+      <Part title="NIST Bugs Framework">
+        {w.bf ? (
+          <button type="button" className="link" onClick={() => onSearch(w.bf)}>
+            {w.bf} {BF_NAMES[w.bf]}
+          </button>
+        ) : (
+          'NIST publishes no BF class for it.'
+        )}
+      </Part>
+
+      <Part title="Parents" count={w.parents.length}>
+        {w.parents.length ? refs(w.parents) : 'None. It is a top level pillar.'}
+      </Part>
+      {w.children.length > 0 && (
+        <Part title="Children" count={w.children.length}>
+          {refs(w.children)}
+        </Part>
+      )}
+
+      <Part title="Example CVEs" count={w.cves.length}>
+        {w.cves.length ? (
+          <ul className="m-0 grid list-none gap-2.5 p-0">
+            {cves.map((c) => {
+              const others = all.byCve.get(c)!.filter((id) => id !== w.id);
+              return (
+                <li key={c}>
+                  <Nvd cve={c} />
+                  {others.length > 0 && (
+                    <div className="mt-1 ml-3 grid gap-1 text-fg-3">
+                      <span>Also cited under</span>
+                      {others.map((id) => (
+                        <div key={id}>{ref(id)}</div>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          'MITRE cites none.'
+        )}
+        {w.cves.length > cves.length && (
+          <button type="button" className="link mt-3" onClick={() => setMore(true)}>
+            Show all {w.cves.length}
+          </button>
+        )}
+      </Part>
+    </article>
+  );
+}

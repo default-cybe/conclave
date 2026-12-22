@@ -1,0 +1,173 @@
+/**
+ * The review desk's data across projects: every finding notice (lib.notice type "finding",
+ * workflows/run.ts) in the caller's own Security sessions, newest first, with the caller's note
+ * and fix on it.
+ *
+ * Only the session's account sees a row: never an incognito session, a friend's share, a
+ * shared chat's participant or another account. Notes live in their own table, out of the
+ * transcript, so no export, share, search index or model context reads them. A note goes
+ * with its message or session (FK cascade) and with its account (people/tables.ts).
+ */
+import type { ReviewPage, ReviewRow, ReviewSurface } from '../client/review';
+import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE } from '../client/review';
+import type { Db } from '../storage/db';
+import { ensureAccountColumn } from '../people/tables';
+
+export { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE };
+
+/** Made from openDb, so the table exists before any account purge or schema check. */
+export function ensureReviewNotes(db: Db): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS review_notes (
+    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    fix TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS review_notes_session ON review_notes(session_id)');
+  ensureAccountColumn(db, 'review_notes');
+}
+
+/** A bad cursor, an over-long note, a bad revision: the route answers 400. */
+export class ReviewInputError extends Error {}
+/** The revision read is not the stored one: the route answers 409. */
+export class ReviewConflictError extends Error {}
+
+// Every rule of what a row is, in one place: list and save both use it. The incognito test is
+// storage/repos.ts notIncognito, written out: openDb imports this file, and repos imports openDb's.
+const NOTICES = `
+  FROM messages m
+  JOIN sessions s ON s.id = m.session_id
+  LEFT JOIN review_notes n ON n.message_id = m.id AND n.account_id = $acct
+  WHERE s.account_id = $acct AND COALESCE(s.incognito, 0) = 0
+    AND json_extract(s.chat, '$.security') = 1
+    AND json_extract(s.meta, '$.friendShare') IS NULL
+    AND m.role = 'assistant' AND m.kind = 'notice'`;
+const VISIBLE = `${NOTICES} AND json_extract(m.meta, '$.type') = 'finding'`;
+/** Hunts whose mapped entry points the first page carries. */
+const SURFACES = 20;
+
+const COLS = 'm.id, m.session_id, m.created_at, m.meta, s.title, s.device, s.cwd, n.note, n.fix, n.revision';
+
+type Row = { id: string; session_id: string; created_at: number; meta: string | null; title: string; device: string | null; cwd: string; note: string | null; fix: string | null; revision: number | null };
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+function toRow(r: Row): ReviewRow {
+  let meta: Record<string, unknown> = {};
+  try {
+    meta = JSON.parse(r.meta ?? '{}') ?? {};
+  } catch {
+    /* the SQL already read it as JSON */
+  }
+  // as the finding card reads it: an unknown state is partial
+  const state = meta.state === 'confirmed' || meta.state === 'refuted' ? meta.state : 'partial';
+  return {
+    id: r.id,
+    sessionId: r.session_id,
+    sessionTitle: r.title,
+    device: r.device ?? 'local',
+    cwd: r.cwd,
+    createdAt: r.created_at,
+    title: str(meta.title),
+    state,
+    location: str(meta.where),
+    summary: str(meta.summary),
+    note: r.note ?? '',
+    fix: r.fix ?? '',
+    revision: r.revision ?? 0,
+    ...recorded(meta),
+  };
+}
+
+/** What a hunt records beside the finding, each field only when it is well formed. */
+function recorded(meta: Record<string, unknown>): Partial<ReviewRow> {
+  const needs = Array.isArray(meta.needs) ? meta.needs.filter((x): x is string => typeof x === 'string').slice(0, 10) : [];
+  return {
+    ...(str(meta.entry) ? { entry: str(meta.entry).slice(0, 500) } : {}),
+    ...(/^CWE-\d{1,5}$/.test(str(meta.cwe)) ? { cwe: str(meta.cwe) } : {}),
+    ...(str(meta.huntClass) ? { huntClass: str(meta.huntClass).slice(0, 60) } : {}),
+    ...(meta.severity === 'high' || meta.severity === 'medium' || meta.severity === 'low' ? { severity: meta.severity } : {}),
+    ...(str(meta.yields) ? { yields: str(meta.yields).slice(0, 60) } : {}),
+    ...(needs.length ? { needs } : {}),
+  };
+}
+
+/** The cursor is the last row's (createdAt, id), opaque to clients. */
+const encodeCursor = (r: ReviewRow) => Buffer.from(`${r.createdAt}:${r.id}`).toString('base64url');
+
+function decodeCursor(c: string): { at: number; id: string } {
+  const m = c.length <= 200 ? /^(\d{1,16}):([A-Za-z0-9_-]{1,100})$/.exec(Buffer.from(c, 'base64url').toString()) : null;
+  if (!m) throw new ReviewInputError('cursor is not valid');
+  return { at: Number(m[1]), id: m[2] };
+}
+
+// UTF-16 units, as web (JS length), Android (Kotlin length) and iOS (utf16.count) count and cap a field
+const chars = (s: string) => s.length;
+
+export class ReviewNotes {
+  constructor(readonly db: Db) {}
+
+  /** One page, newest first; ties on time go by id, so pages never repeat or skip a row. */
+  list(accountId: string, opts: { cursor?: string; sessionId?: string } = {}): ReviewPage {
+    const cur = opts.cursor ? decodeCursor(opts.cursor) : undefined;
+    const params: Record<string, string | number | null> = { acct: accountId, sid: opts.sessionId ?? null, at: cur?.at ?? null, cid: cur?.id ?? null, lim: REVIEW_PAGE_SIZE + 1 };
+    const rows = this.db
+      .query(
+        `SELECT ${COLS} ${VISIBLE}
+          AND ($sid IS NULL OR s.id = $sid)
+          AND ($at IS NULL OR m.created_at < $at OR (m.created_at = $at AND m.id < $cid))
+        ORDER BY m.created_at DESC, m.id DESC LIMIT $lim`,
+      )
+      .all(params as never) as Row[];
+    const items = rows.slice(0, REVIEW_PAGE_SIZE).map(toRow);
+    const surface = cur ? [] : this.surface(accountId, opts.sessionId);
+    return { items, ...(rows.length > REVIEW_PAGE_SIZE ? { next: encodeCursor(items[items.length - 1]) } : {}), ...(surface.length ? { surface } : {}) };
+  }
+
+  /** The entry points the caller's newest hunts mapped (lib.notice type "surface"). */
+  private surface(accountId: string, sessionId?: string): ReviewSurface[] {
+    const rows = this.db
+      .query(`SELECT ${COLS} ${NOTICES} AND json_extract(m.meta, '$.type') = 'surface' AND ($sid IS NULL OR s.id = $sid) ORDER BY m.created_at DESC, m.id DESC LIMIT ${SURFACES}`)
+      .all({ acct: accountId, sid: sessionId ?? null } as never) as Row[];
+    return rows.map((r) => {
+      const list = (JSON.parse(r.meta!) as { entries?: unknown }).entries;
+      const entries = (Array.isArray(list) ? list : []).map((e) => ({ entry: str(e?.entry), where: str(e?.where) })).filter((e) => e.entry);
+      return { sessionId: r.session_id, device: r.device ?? 'local', cwd: r.cwd, createdAt: r.created_at, entries };
+    });
+  }
+
+  /** One row the caller may see, or undefined (unknown, someone else's, or not a finding). */
+  get(accountId: string, messageId: string): ReviewRow | undefined {
+    const r = this.db.query(`SELECT ${COLS} ${VISIBLE} AND m.id = $mid`).get({ acct: accountId, mid: messageId } as never) as Row | null;
+    return r ? toRow(r) : undefined;
+  }
+
+  /**
+   * Save the note and fix when `revision` is the stored one; the row comes back one revision on.
+   * Undefined for a row the caller may not see. Throws ReviewInputError or ReviewConflictError.
+   */
+  save(accountId: string, messageId: string, body: { note: unknown; fix: unknown; revision: unknown }, now = Date.now()): ReviewRow | undefined {
+    const { note, fix, revision } = body;
+    if (typeof note !== 'string' || typeof fix !== 'string') throw new ReviewInputError('note and fix must be strings');
+    if (chars(note) > REVIEW_NOTE_MAX || chars(fix) > REVIEW_NOTE_MAX) throw new ReviewInputError(`note and fix take at most ${REVIEW_NOTE_MAX} characters each`);
+    if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new ReviewInputError('revision must be a whole number, 0 or more');
+    return this.db.transaction(() => {
+      const row = this.get(accountId, messageId);
+      if (!row) return undefined;
+      if (row.revision !== revision) throw new ReviewConflictError('This note changed since you read it. Load it again.');
+      // compare-and-set in SQL too, so two writers can never both win
+      const changed = this.db
+        .query(
+          `INSERT INTO review_notes (message_id, session_id, account_id, note, fix, revision, updated_at) VALUES ($mid, $sid, $acct, $note, $fix, 1, $now)
+           ON CONFLICT(message_id) DO UPDATE SET note = excluded.note, fix = excluded.fix, revision = review_notes.revision + 1, updated_at = excluded.updated_at
+           WHERE review_notes.account_id = $acct AND review_notes.revision = $rev`,
+        )
+        .run({ mid: messageId, sid: row.sessionId, acct: accountId, note, fix, now, rev: revision } as never).changes;
+      if (!changed) throw new ReviewConflictError('This note changed since you read it. Load it again.');
+      return { ...row, note, fix, revision: revision + 1 };
+    })();
+  }
+}

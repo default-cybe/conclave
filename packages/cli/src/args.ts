@@ -56,6 +56,8 @@ export const GLOBAL_SPEC: ArgSpec = {
     'email',
     'providers',
     'memory',
+    'note-file',
+    'fix-file',
   ],
   alias: {
     h: 'help',

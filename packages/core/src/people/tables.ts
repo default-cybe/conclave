@@ -50,6 +50,10 @@ export const ACCOUNT_TABLES = [
   'account_avatars',
   // Canvas's run queue (canvas/queue.ts): each account's queued runs per file
   'canvas_queue',
+  // review desk notes on finding notices (review/notes.ts): the session's account only
+  'review_notes',
+  // the Bug dashboard (review/bugs.ts)
+  'bugs',
 ] as const;
 
 /** Child table to the parent table whose account_id scopes it. */

@@ -1,9 +1,9 @@
 export const meta = {
   name: 'security-hunt',
-  description: 'A Security mode hunt on one target: scope preflight, hunt memory read first, recon, three hunter routes until two rounds find nothing new, citation and dedupe filters, one refuter call per lead, an approval grant before any live host, the lane oracle at runtime, the 7-Question Gate, then the ledger and catalogue written last and draft reports. A lead is confirmed only when the runtime oracle passed, checked in this script',
-  whenToUse: 'In a hunt folder with targets/<target>/scope.yaml. args: { lane: "source" | "web" | "variant", target: a target name, url?: the live app (web lane, or proof on web), hosts?: live hosts, scopeFile?: default targets/<target>/scope.yaml, device?: where the validator runs, fix?: the fix commit (variant), advisory?: its text (variant), proofLane?: "source" | "web" (variant), maxLeads?: 10, round? }',
+  description: 'A Security mode hunt on one target: scope preflight, hunt memory read first, recon that picks the bug classes to sweep from what the code shows, one sweep per class beside three hunter routes until two rounds find nothing new, citation and dedupe filters, one refuter call per lead, an approval grant before any live host, the lane oracle at runtime, the 7-Question Gate, then the ledger and catalogue written last, candidate chains and draft reports. A lead is confirmed only when the runtime oracle passed, checked in this script',
+  whenToUse: 'In a hunt folder with targets/<target>/scope.yaml. args: { lane: "source" | "web" | "variant", target: a target name, url?: the live app (web lane, or proof on web), hosts?: live hosts, scopeFile?: default targets/<target>/scope.yaml, device?: where the validator runs, fix?: the fix commit (variant), advisory?: its text (variant), proofLane?: "source" | "web" (variant), maxLeads?: 10, classes?: hunt class ids to sweep instead of the ones recon picks (the hunt-classes skill lists them), round? }',
   runtime: 'conclave',
-  phases: [{ title: 'Preflight' }, { title: 'Load' }, { title: 'Recon' }, { title: 'Hunt' }, { title: 'Filter' }, { title: 'Refute' }, { title: 'Approve' }, { title: 'Validate' }, { title: 'Gate' }, { title: 'Record' }, { title: 'Report' }],
+  phases: [{ title: 'Preflight' }, { title: 'Load' }, { title: 'Recon' }, { title: 'Hunt' }, { title: 'Filter' }, { title: 'Refute' }, { title: 'Approve' }, { title: 'Validate' }, { title: 'Gate' }, { title: 'Record' }, { title: 'Chain' }, { title: 'Report' }],
 }
 
 // docs/design/SECURITY-MODE.md 3.1 and 3.2. Roles go by agentType (sec-*), never a model: routing and the pin pick the model.
@@ -30,8 +30,45 @@ const ORACLES = {
   'auth-bypass': { proof: 'A protected resource returns its content with no or wrong credentials.', controls: ['the same request with valid credentials of a user without access is denied'] },
   xss: { proof: 'A unique marker runs in a second Playwright browser session (a window flag or a call to a lab listener).', controls: ['the same input with an inert payload renders as text and the marker never fires'] },
   ssrf: { proof: 'The target fetches a unique path on a listener the owner controls (lab host or a callback host in scope.yaml).', controls: ['a request with a harmless URL makes no listener hit with that path'] },
+  'account-link': { proof: 'In the lab, a sign-in whose identity provider says the email is not verified lands in the seeded test account with that email.', controls: ['the same sign-in with an email no account has never reaches the seeded account'] },
+  signature: { proof: 'The verifier accepts a lab message whose signed content, key or identity was changed after signing.', controls: ['the untouched message is accepted', 'a message signed by an unrelated key is refused'] },
+  injection: { proof: 'The interpreter runs the input as syntax: the result holds a value computed from the marker, not the marker as text.', controls: ['the same marker in a field that is bound or escaped comes back as text'] },
+  path: { proof: 'A read or write reaches the canary file seeded outside the allowed folder in the lab.', controls: ['a file inside the allowed folder works', 'the canary is unreachable by its plain path'] },
+  sandbox: { proof: 'Code in the sandbox returns the canary seeded in the host process of the lab.', controls: ['the sandbox refuses the direct read of the same canary'] },
+  memory: { proof: 'The shipped code, built with a sanitizer and fed through its real entry point, reports the bad access in the cited function.', controls: ['an input just inside the bound runs clean'] },
 }
 const CLASSES = Object.keys(ORACLES).concat('other')
+
+// Hunt classes: recon matches `when` against the target, and each match gets one hunter that checks every site.
+// The hunt-classes skill holds the same ids with their invariants, proofs, CWE and NIST BF mapping.
+const HUNT_CLASSES = {
+  'sibling-gap': { when: 'handlers load or change an object by id', sweep: 'List every handler per object type and the guard each one calls. A handler that skips the guard its siblings call is the lead. Check admin and service paths that bypass row-level security too.' },
+  'missing-auth': { when: 'routes, RPC methods, queues or sockets are registered in code or config', sweep: 'List every entry point with its middleware chain. Look for ones registered outside the authenticated group, alternate paths to the same action, and debug, health or webhook routes that do more than they say.' },
+  'account-linking': { when: 'OAuth, OIDC, SAML or social sign-in', sweep: 'Follow each provider from token decode to the match by email and the account link. The verified-email claim must be read and enforced on every provider and on the merge path.' },
+  'dead-guard': { when: 'a variable, column or flag records a security decision', sweep: 'For each decision, compare the places that set it with the places that read it. A path that acts without reading it is the lead.' },
+  'signature-check': { when: 'signatures, certificates, tokens or webhooks are verified', sweep: 'List every verify call. Check that the result is used, that the algorithm and key come from trusted config, and that the bytes verified are the bytes used afterwards.' },
+  'incomplete-fix': { when: 'the target has a past advisory or a security fix commit', sweep: 'Read each fix as shipped. State the class it should close, then check sibling paths, other encodings and other callers for the same missing property.' },
+  'injection': { when: 'input reaches SQL, a shell, a template, an expression engine or HTML', sweep: 'List every sink that takes a string built at runtime. Trace each one back to its input, and name the binding, escaping or allowlist on the way. A sink with none is the lead.' },
+  'path-boundary': { when: 'file names, archive entries or upload names come from input', sweep: 'List every file open, extract, move and serve. Check that the path is resolved first and compared with the base folder after, links included, and that upload types are decided by the server.' },
+  'outbound-fetch': { when: 'the server fetches a URL that a user or tenant sets', sweep: 'List every outbound client call with a URL from input or stored config. Check that the address is validated where it is used, after redirects and name resolution.' },
+  'unsafe-decode': { when: 'serialized objects, YAML, XML or plugin data from input are decoded', sweep: 'List every decoder that can build types or load external entities. Check which ones get bytes that cross a trust boundary, and whether a safe mode or type allowlist is set.' },
+  'sandbox-boundary': { when: 'code written by a user or a model is run', sweep: 'List every interpreter call and every host object passed into it. A language-level sandbox in the same process is not a boundary: check what separates it from the host.' },
+  'model-output-trust': { when: 'model output or fetched text drives a tool call, a query or a render', sweep: 'List every place model output is used as an action or as markup. Check that the action is authorised as the user, not the model, and that outside text cannot widen it.' },
+  'parser-mismatch': { when: 'two components parse the same input, such as a proxy and an app or a checker and a consumer', sweep: 'Pair each checker with its consumer. Compare how each one normalises, truncates, picks duplicates and handles encoding. The next validator must accept the input too, or it is not a lead.' },
+  'race-state': { when: 'a balance, quota, one-time token or status is checked and then changed', sweep: 'List every check followed by a write. Look for a missing transaction, lock, unique constraint or conditional update between them.' },
+  'data-exposure': { when: 'responses, errors, logs, exports or caches carry private fields', sweep: 'List every serializer, export, error handler, log call and shared cache key that touches a private field. Compare the fields sent with the ones the reader\u2019s role may see.' },
+  'weak-crypto': { when: 'code picks a cipher, mode, IV, random source or password hash', sweep: 'List every use of a random source, cipher, IV, nonce and password hash. Check which ones protect a secret or a token, and whether the value can be guessed or repeats.' },
+  'load-path': { when: 'code, libraries, plugins or updates are loaded from a path or URL', sweep: 'List every load, include, plugin scan, update fetch and privileged file read. Check who can write each location and whether what arrives is verified before it runs.' },
+  'length-copy': { when: 'C, C++ or unsafe code reads lengths from input', sweep: 'For each copy, compare the length that is checked with the length that is copied and the size of the destination. Nested length fields can disagree; integer width and sign can change between them.' },
+  'unbounded-walk': { when: 'C, C++ or unsafe code walks strings, labels, lists or arrays', sweep: 'List every caller of each walk helper and the limit it passes. Look for a missing limit, or one checked after the read.' },
+  'inverted-compare': { when: 'C or C++ code decides on memcmp, strcmp or a similar result', sweep: 'List every comparison result used as a boolean. Zero means equal: check the direction of each branch and what it decides.' },
+  'object-lifetime': { when: 'C, C++ or unsafe code frees, refcounts or shares objects across callbacks', sweep: 'For each free and release, list who can still hold the pointer: error paths, callbacks, timers and other threads. A later use without a held reference is the lead.' },
+}
+const HUNT_IDS = Object.keys(HUNT_CLASSES)
+const MAX_SWEEPS = 8
+const MAX_SURFACE = 150
+// what a finding gives an attacker, in the vocabulary of the bughunt-catalogue skill: chains pair on these words
+const PRIMITIVES = ['read-other-tenant', 'write-other-tenant', 'read-role-denied', 'id-disclosure', 'email-link', 'session-fixation', 'ssrf-internal', 'file-read', 'file-write', 'secret-read', 'signed-token-forge', 'code-exec-sandboxed', 'code-exec-host', 'auth-bypass-route', 'role-escalation', 'cache-poison', 'path-canonicalization', 'policy-wrong-accept', 'mem-read', 'mem-write']
 const GATE = ['The impact is real now, on the shipped version', 'Someone can reproduce it in under 5 minutes', 'It is in scope for the program', 'Confidence is above 90%', 'It is not a known or fixed issue (CVE, advisory, latest release)', 'The program pays for this class', 'The impact fits in one sentence']
 
 // ----- 0. Preflight: the scope file, parsed by the scope guard's own parser -----
@@ -74,12 +111,17 @@ const brief = await agent(
     'Map the attack surface of target ' + T + ' for a ' + LANE_NAME[LANE] + ' hunt and write targets/' + T + '/brief.md: facts, open questions, checks not to repeat.',
     RECON[LANE],
     'Return the guard idiom (the permission-check helper and how routes call it), the role or tenant table if one exists, and the data carriers (fields that move data across a boundary).',
+    'In triggers, name every hunt class below whose condition you saw in this target, strongest first, each with the file:line, route or command output that shows it. Leave out a class you have no evidence for.\n' + HUNT_IDS.map((id) => '- ' + id + ': ' + HUNT_CLASSES[id].when).join('\n'),
+    'In surface, list the entry points an outsider or a low role can reach (at most ' + MAX_SURFACE + ', the least guarded first): entry as METHOD /path/{id}, or the file for a parser, command or handler with no route; where as the handler\u2019s file:line. List them with a command, not from memory.',
     memoryFence,
   ].join('\n\n'),
-  { label: 'recon', agentType: 'sec-recon', schema: { type: 'object', properties: { guardIdiom: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } }, carriers: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' } }, required: ['guardIdiom', 'carriers', 'summary'] }, conclave: ON },
+  { label: 'recon', agentType: 'sec-recon', schema: { type: 'object', properties: { surface: { type: 'array', items: { type: 'object', properties: { entry: { type: 'string' }, where: { type: 'string' } }, required: ['entry', 'where'] } }, guardIdiom: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } }, carriers: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, triggers: { type: 'array', items: { type: 'object', properties: { class: { type: 'string', enum: HUNT_IDS }, evidence: { type: 'string' } }, required: ['class', 'evidence'] } } }, required: ['guardIdiom', 'carriers', 'summary'] }, conclave: ON },
 )
 if (!brief) return stop('recon', 'the recon brief came back empty')
 if (!brief.guardIdiom || !brief.carriers.length) log('Recon brief has no ' + (!brief.guardIdiom ? 'guard idiom' : 'carriers') + '; hunting on what it has')
+// the graph on the Security desk draws these, with or without a finding on them
+const surface = (Array.isArray(brief.surface) ? brief.surface : []).filter((s) => s && String(s.entry || '').trim()).slice(0, MAX_SURFACE)
+if (surface.length) await lib.notice('surface', 'Attack surface of ' + T + ': ' + surface.length + ' entry points mapped', { target: T, entries: surface.map((s) => ({ entry: String(s.entry).slice(0, 300), where: String(s.where || '').slice(0, 300) })) })
 
 let rule = null
 if (LANE === 'variant') {
@@ -95,7 +137,19 @@ if (LANE === 'variant') {
   log('Variant rule ' + rule.rule + ': ' + rule.onParent + ' matches on ' + A.fix + '^, 0 on ' + A.fix)
 }
 
-// ----- 3. Hunt: three routes in parallel, until two rounds find nothing new -----
+// the classes to sweep: args.classes, else what recon saw with evidence. Sibling gaps are always swept; a variant hunt sweeps its fix.
+const triggers = (Array.isArray(brief.triggers) ? brief.triggers : []).filter((x) => x && HUNT_CLASSES[x.class] && String(x.evidence || '').trim())
+const asked = (Array.isArray(A.classes) ? A.classes : []).map(String)
+const unknown = asked.filter((id) => !HUNT_CLASSES[id])
+if (unknown.length) log('Unknown hunt classes ignored: ' + unknown.join(', '))
+const askedKnown = asked.filter((id) => HUNT_CLASSES[id])
+const matched = [...new Set(askedKnown.length ? askedKnown : [LANE === 'variant' ? 'incomplete-fix' : 'sibling-gap'].concat(triggers.map((x) => x.class)))]
+const sweeps = matched.slice(0, MAX_SWEEPS)
+const unswept = matched.slice(MAX_SWEEPS)
+const evidenceOf = (id) => triggers.filter((x) => x.class === id).map((x) => x.evidence)
+log('Sweeping ' + sweeps.length + ' hunt classes: ' + sweeps.join(', ') + (unswept.length ? '. Over the limit of ' + MAX_SWEEPS + ', not swept: ' + unswept.join(', ') + ' (run again with args.classes)' : ''))
+
+// ----- 3. Hunt: one sweep per class in round 1, beside three routes in parallel, until two rounds find nothing new -----
 phase('Hunt')
 const LEAD = {
   type: 'object',
@@ -111,30 +165,59 @@ const LEAD = {
     negativeControl: { type: 'string', description: 'Class other only: the negative control, written before the run' },
     needsLive: { type: 'boolean', description: 'True when only the live host can prove it (the lab stack cannot)' },
     priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+    entry: { type: 'string', description: 'The entry point an attacker reaches it by, written as in the brief\u2019s surface list (GET /api/v2/invoices/{id}); leave out when you did not trace one' },
+    cwe: { type: 'string', description: 'The most specific CWE that fits, as CWE-862' },
+    yields: { type: 'string', enum: PRIMITIVES, description: 'What it gives an attacker once proven' },
+    needs: { type: 'array', items: { type: 'string', enum: PRIMITIVES }, description: 'What an attacker must already have; empty when nothing' },
   },
   required: ['file', 'line', 'quote', 'title', 'class', 'invariant', 'proofPlan', 'priority'],
 }
+const SWEEP = { type: 'object', properties: { leads: { type: 'array', items: LEAD }, sites: { type: 'integer', minimum: 0, description: 'How many sites the command listed' }, checked: { type: 'integer', minimum: 0, description: 'How many of them you read' }, command: { type: 'string', description: 'The command that listed them' } }, required: ['leads', 'sites', 'checked', 'command'] }
 const LEADS = { type: 'object', properties: { leads: { type: 'array', items: LEAD } }, required: ['leads'] }
 const ROUTES = ['continue the leader: take the strongest lead so far, or the most promising route from the brief, and push it to a proof plan', 'isolate the blocker: find what stops the leader (a guard, a later filter, a role check) and test whether it holds everywhere', 'try an alternative: a different route, carrier or bug class from the brief']
 const keyOf = (l) => (l.file || '') + ':' + (l.line || '') + ':' + (l.class || '')
+const coverage = []
+const sweep = async (id) => {
+  const seen = evidenceOf(id)
+  const r = await agent(
+    [
+      'Sweep target ' + T + ' (' + LANE_NAME[LANE] + ') for one hunt class: ' + id + '. ' + HUNT_CLASSES[id].sweep,
+      'List the sites with a command, not from memory, then read them all. Report how many the command listed and how many you read. Name the sibling that does it right for each lead. No lead is a good answer when every site holds.',
+      'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: use the violation rule below.' : ''),
+      rule ? lib.fence('violation-rule', rule.rule) : '',
+      seen.length ? lib.fence('why-this-class', seen.join('\n')) : '',
+      lib.fence('recon-brief', brief),
+      memoryFence,
+    ].filter(Boolean).join('\n\n'),
+    { label: 'sweep ' + id, agentType: 'sec-hunter', schema: SWEEP, conclave: ON },
+  )
+  coverage.push(r ? { class: id, sites: r.sites, checked: r.checked, command: r.command, leads: r.leads.length } : { class: id, failed: true })
+  log('Sweep ' + id + ': ' + (r ? r.checked + ' of ' + r.sites + ' sites read, ' + r.leads.length + ' leads' : 'no answer, so this class is not covered'))
+  return r ? { leads: r.leads.map((l) => Object.assign({}, l, { huntClass: id })) } : null
+}
 const found = await lib.loopUntilDry(async (round, sofar) => {
   if (sofar.length >= MAX_LEADS) return []
-  const got = await parallel(ROUTES.map((route, i) => () =>
+  const got = await parallel((round === 1 ? sweeps : []).map((id) => () => sweep(id)).concat(ROUTES.map((route, i) => () =>
     agent(
       [
         'Hunt for leads on target ' + T + ' (' + LANE_NAME[LANE] + '), round ' + round + ', route ' + (i + 1) + ': ' + route + '.',
-        'Each lead needs file:line with the exact quote, the invariant it breaks, its class, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (LANE === 'variant' ? ' You never see the fixed build: hunt the target with the violation rule ' + rule.rule + '.' : ''),
+        'Other hunters sweep these classes in full: ' + sweeps.join(', ') + '. Spend your time on logic the sweeps do not list.',
+        'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: hunt the target with the violation rule below.' : ''),
+        rule ? lib.fence('violation-rule', rule.rule) : '',
         lib.fence('recon-brief', brief),
         sofar.length ? lib.fence('leads-so-far', sofar.map((l) => keyOf(l) + ' ' + l.title).join('\n')) : '',
         memoryFence,
       ].filter(Boolean).join('\n\n'),
       { label: 'hunt r' + round + ' route ' + (i + 1), agentType: 'sec-hunter', schema: LEADS, conclave: ON },
     ),
-  ))
+  )))
   return got.filter(Boolean).flatMap((g) => g.leads || [])
 }, { k: 2, maxRounds: 4, key: keyOf })
-if (found.length > MAX_LEADS) log('Hunt found ' + found.length + ' leads; kept the first ' + MAX_LEADS)
-const hunted = found.slice(0, MAX_LEADS)
+// the most serious first, so the limit never drops a P0 for a P3 that came back sooner
+const byPriority = found.slice().sort((a, b) => String(a.priority).localeCompare(String(b.priority)))
+const overLimit = byPriority.slice(MAX_LEADS)
+if (overLimit.length) log('Hunt found ' + found.length + ' leads; kept the ' + MAX_LEADS + ' most serious. Not checked: ' + overLimit.map((l) => keyOf(l) + ' ' + l.title).join('; '))
+const hunted = byPriority.slice(0, MAX_LEADS)
 
 // ----- 4. Filter: citations at the shipped version, dismissed before, dedupe against the memory and the ledger -----
 phase('Filter')
@@ -321,6 +404,8 @@ for (const l of leads.filter((x) => x.status === 'confirmed')) {
 }
 
 // finding cards in the session: evidence, the refuter's votes and the untested assumptions
+const CWE = /^CWE-\d{1,5}$/
+const SEV = { P0: 'high', P1: 'high', P2: 'medium', P3: 'low' }
 for (const l of leads) {
   const untested = l.assumptions.filter((a) => !a.tested).length
   await lib.notice('finding', 'Finding ' + l.n + ' ' + l.status + ': ' + l.title, {
@@ -329,6 +414,11 @@ for (const l of leads) {
     state: l.status === 'open' ? 'partial' : l.status,
     where: l.file + ':' + l.line,
     summary: l.invariant,
+    severity: SEV[l.priority] || 'medium',
+    ...(l.entry ? { entry: l.entry } : {}),
+    ...(CWE.test(l.cwe || '') ? { cwe: l.cwe } : {}),
+    ...(l.huntClass ? { huntClass: l.huntClass } : {}),
+    ...(l.yields ? { yields: l.yields, needs: l.needs || [] } : {}),
     ...(l.oracle ? { oracle: l.oracle } : {}),
     refuter: { model: l.refuter.model, votes: l.refuter.votes, assumptions: l.assumptions },
     next: l.parked || l.reason || (untested ? untested + ' untested assumptions go into the proof plan' : 'not run'),
@@ -339,11 +429,10 @@ for (const l of leads) {
 phase('Record')
 const round = Number.isInteger(A.round) ? A.round : ledger.reduce((m, e) => Math.max(m, e.round || 0), 0) + 1
 const VERDICT = { confirmed: 'open', partial: 'open', open: 'open', refuted: 'rejected' }
-const SEV = { P0: 'high', P1: 'high', P2: 'medium', P3: 'low' }
 const findings = leads.map((l) => ({ id: l.id, file: l.file, line: l.line, quote: l.quote, title: l.title, class: l.class, priority: l.priority, scenario: l.invariant, status: l.status, reason: l.reason || '', parked: l.parked || '', proven: l.status === 'confirmed', votes: l.refuter.votes.map((x) => x.vote), untested: l.assumptions.filter((a) => !a.tested).map((a) => a.text), proofLane: l.proofLane || LANE }))
 await lib.recordFindings(findings)
 await lib.ledger.write('.', leads.map((l) => ({ id: l.id, finding: l.title + ' (' + l.file + ':' + l.line + ')', severity: SEV[l.priority] || 'medium', verdict: VERDICT[l.status] || 'open', round, ...(l.status === 'confirmed' ? { evidence: (l.oracle && l.oracle.result) || RESULT } : {}) })))
-const jsonl = leads.map((l) => JSON.stringify({ target: T, lead: l.id, title: l.title, class: l.class, status: l.status, yields: l.class, needs: l.status === 'confirmed' ? '' : l.reason || '', result: l.status === 'confirmed' ? (l.oracle && l.oracle.result) || RESULT : '', parked: l.parked || '', round }))
+const jsonl = leads.map((l) => JSON.stringify({ target: T, lead: l.id, title: l.title, class: l.class, huntClass: l.huntClass || '', cwe: l.cwe || '', where: l.file + ':' + l.line, status: l.status, yields: l.yields || '', needs: l.needs || [], reason: l.reason || '', result: l.status === 'confirmed' ? (l.oracle && l.oracle.result) || RESULT : '', parked: l.parked || '', round }))
 const written = await agent(
   [
     'Write back the hunt ledger for target ' + T + '. Append these lines, exactly as given, to targets/' + T + '/ledger.jsonl (create it if missing), and add every partial or parked lead to PARKED.md with its reason. Then propose the catalogue changes this run supports (new classes, routes proved safe, guard idioms) as a unified diff of targets/' + T + '/catalogue.md. Do not edit catalogue.md.',
@@ -361,7 +450,23 @@ if (written && written.catalogueDiff.trim()) {
   } else catalogue = 'proposed, not applied'
 }
 
-// ----- 10. Report: drafts for confirmed findings the gate passed; the owner submits -----
+// ----- 10. Chain: candidates only, from the ledger this run just wrote; a chain is a finding when one run proves it end to end -----
+phase('Chain')
+const usable = leads.filter((l) => l.status === 'confirmed' || l.status === 'partial')
+let chains = []
+if (usable.length && usable.length + ledger.filter((e) => e.verdict === 'open').length > 1) {
+  const c = await agent(
+    [
+      'Pair the ledger primitives of target ' + T + ' into candidate chains of two or three steps. Read targets/' + T + '/ledger.jsonl. A pairs with B only when A yields a word B needs. Say first whether one finding alone already has the impact. Read only; send nothing.',
+      lib.fence('this-run', usable.map((l) => ({ id: l.id, title: l.title, status: l.status, yields: l.yields || '', needs: l.needs || [] }))),
+    ].join('\n\n'),
+    { label: 'chain', agentType: 'sec-chainer', schema: { type: 'object', properties: { chains: { type: 'array', maxItems: 3, items: { type: 'object', properties: { steps: { type: 'array', minItems: 2, maxItems: 3, items: { type: 'string', description: 'Ledger lead id' } }, impact: { type: 'string' }, unproven: { type: 'array', items: { type: 'string' } }, proofPlan: { type: 'string' } }, required: ['steps', 'impact', 'unproven', 'proofPlan'] } } }, required: ['chains'] }, conclave: ON },
+  )
+  chains = ((c && c.chains) || []).map((x) => Object.assign({}, x, { state: 'candidate' }))
+  log(chains.length ? chains.length + ' candidate chains, none proved end to end yet' : 'No candidate chain in the ledger')
+}
+
+// ----- 11. Report: drafts for confirmed findings the gate passed; the owner submits -----
 phase('Report')
 const reportable = leads.filter((l) => l.status === 'confirmed' && !l.parked)
 const drafts = await pipeline(reportable, (l) =>
@@ -377,6 +482,10 @@ return {
   target: T,
   leads: leads.map((l) => ({ n: l.n, title: l.title, where: l.file + ':' + l.line, class: l.class, status: l.status, reason: l.reason || '', parked: l.parked || '', proofLane: l.proofLane || LANE })),
   findings,
+  coverage,
+  unswept,
+  overLimit: overLimit.map((l) => ({ title: l.title, where: l.file + ':' + l.line, priority: l.priority })),
+  chains,
   laneChanges,
   grants: { asked: grantAsks, granted: grant ? grant.id : null, denied: grantDenied },
   catalogue,

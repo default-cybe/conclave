@@ -21,6 +21,7 @@ const COMMANDS: Record<string, Handler> = {
   remote: async (a) => (await import('./commands/remote')).remoteCommand(a),
   friends: async (a) => (await import('./commands/friends')).friendsCommand(a),
   projects: async (a) => (await import('./commands/projects')).projectsCommand(a),
+  review: async (a) => (await import('./commands/review')).reviewCommand(a),
   sessions: async (a) => (await import('./commands/data')).sessionsCommand(a),
   github: async (a) => (await import('./commands/github')).githubCommand(a),
   models: async (a) => (await import('./commands/data')).modelsCommand(a),

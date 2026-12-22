@@ -13,6 +13,7 @@ import { useHub } from '../src/store/store';
 import { breakdown, draftMarkdown, filterItems, findingItems, importItems, nextImportId, notesOf, readReport, saveNote } from '../src/features/review/model';
 import { needsChat, shownView } from '../src/features/review/ReviewSwitch';
 import ReviewDesk from '../src/features/review/ReviewDesk';
+import { useReviewRows } from '../src/features/review/hubRows';
 import { REPORT_LIMITS, type ReviewReport } from '../src/features/review/imports';
 
 const msg = (id: string, meta?: Record<string, unknown>, role: 'user' | 'assistant' = 'assistant'): Message =>
@@ -159,7 +160,13 @@ describe('review desk render', () => {
     const s = useHub.getInitialState();
     s.messages = { s1: [msg('m1', finding(1, 'confirmed', { summary: '<img src=x onerror=alert(1)>', oracle: { evidence: '<script>x</script>', runs: [{ label: 'Run 1', detail: 'ok', pass: true }] } })), msg('m2', finding(2, 'refuted'))] };
     s.messagesLoaded = { s1: true };
+    // an older hub: the notes stay in this window (hub notes: test/review-projects.test.tsx)
+    const rs = useReviewRows.getInitialState();
+    const sessions = rs.sessions;
+    rs.sessions = { s1: { status: 'unavailable', ids: [], complete: false } };
     const h = render();
+    rs.sessions = sessions;
+    expect(h).toContain('This hub cannot keep notes yet');
     expect(h).not.toContain('<img src=x');
     expect(h).not.toContain('<script>');
     expect(h).toContain('&lt;img src=x onerror=alert(1)&gt;');

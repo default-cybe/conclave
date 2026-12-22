@@ -53,6 +53,8 @@ const SharesPage = lazy(() => import('./features/friends/SharesPage'));
 const SharedProjectsPage = lazy(() => import('./features/friends/SharedProjects'));
 const ReflectPage = lazy(() => import('./features/settings/ReflectPage'));
 const MapPage = lazy(() => import('./features/map/MapPage'));
+const SecurityPage = lazy(() => import('./features/review/SecurityPage'));
+const BugDashboard = lazy(() => import('./features/review/BugDashboard'));
 const TodayPage = lazy(() => import('./features/home/TodayPage'));
 const MeetingPage = lazy(() => import('./features/meeting/MeetingPage'));
 const Gallery = lazy(() => import('./components/dev/Gallery'));
@@ -277,6 +279,8 @@ export function App() {
               <Route path="/usage" component={UsagePage} />
               <Route path="/dashboard" component={DashboardRoute} />
               <Route path="/map" component={MapPage} />
+              <Route path="/security" component={SecurityPage} />
+              <Route path="/bugs" component={BugDashboard} />
               <Route path="/devices" component={DevicesPage} />
               <Route path="/devices/:id/files" component={DevicesPage} />
               <Route path="/settings/:section/:item" component={SettingsPage} />
