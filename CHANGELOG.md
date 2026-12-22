@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.157] - 2026-12-22
 
 ### Added
 - Bug dashboard in Security mode's side panel: every bug you found and reported, with status, severity, weakness and reference. Tell the Security agent when one changes.
