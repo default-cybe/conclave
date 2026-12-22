@@ -99,6 +99,21 @@ export const PINS: Pin[] = [
       'CLIProxyAPI_8.1.31_windows_aarch64.zip': { sha256: '2772ddadac184bb8dc902676203f96b5b4a2742fe473b564265bbf4270440493', size: 27234692 },
     },
   },
+  {
+    version: '8.1.35',
+    tag: 'v8.1.35',
+    providers: ['claude', 'codex', 'antigravity', 'xai', 'kimi', 'kimi-ai', 'meta', 'devin', 'copilot'],
+    assets: {
+      'CLIProxyAPI_8.1.35_linux_amd64_no-plugin.tar.gz': { sha256: '914dc534a929a1c23d0886a963a41cfd25b46daf4540ffeb65879dcfc7d2773e', size: 30348016 },
+      'CLIProxyAPI_8.1.35_linux_aarch64_no-plugin.tar.gz': { sha256: '5a8a0bcfe30ef9ba42ea45438fbf14b94d47b99eda7fb7f70e1768dd135ab481', size: 27285745 },
+      'CLIProxyAPI_8.1.35_linux_amd64.tar.gz': { sha256: '9dfbfa57a837fbb444a4ade0ac8a654329456fd04bd3c93800aa67b480f9dbaf', size: 30512226 },
+      'CLIProxyAPI_8.1.35_linux_aarch64.tar.gz': { sha256: '060890f2d3019e700d6ca5cfa3d01eb1f48f1f918614f1c71263b47619651f90', size: 27430673 },
+      'CLIProxyAPI_8.1.35_darwin_amd64.tar.gz': { sha256: '199054591ebba64c36c910b19a25f22cb6cec65acd9fece32b135c345f95dd69', size: 30456496 },
+      'CLIProxyAPI_8.1.35_darwin_aarch64.tar.gz': { sha256: '0e5ecd8c327bdc2a29509b960d204d82ac0833ddef24e3e09dec38dcb0ad9671', size: 28047947 },
+      'CLIProxyAPI_8.1.35_windows_amd64.zip': { sha256: '1c80c1057e6a2819e9c49e95d8dfcaa0d3e7af072d3b14217ee5217b18e6a4c5', size: 30831438 },
+      'CLIProxyAPI_8.1.35_windows_aarch64.zip': { sha256: '03912e23ec70f1ece50d4dd425ac587d136bf3427b1f28c6cb6c2eef6d70b8a3', size: 27458449 },
+    },
+  },
 ];
 
 /** Releases checked by hand: the install a new hub starts on, and the floor the updater never goes below (updater.ts). */

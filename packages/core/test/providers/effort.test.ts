@@ -39,6 +39,11 @@ describe('Claude', () => {
       expect(claudeThinkingOff(m)).toBeUndefined();
     }
     expect(claudeEffort('claude-sonnet-5-5')?.off).toBe(true);
+    // Opus and Sonnet 5.6 always think: all five levels, medium by default, no Off; account and vendor prefixes too
+    for (const m of ['claude-opus-5-6', 'claude-sonnet-5-6', 'cliproxy/claude-opus-5-6', 'anthropic/claude-sonnet-5-6', 'us.anthropic.claude-opus-5-6', 'claude-sonnet-5.6']) {
+      expect(claudeEffort(m)).toEqual({ levels: [...ALL], off: false, default: 'medium' });
+      expect(effortChoices(claudeEffort(m))).toEqual([...ALL]);
+    }
   });
 
   test('how Off is sent', () => {
@@ -49,6 +54,8 @@ describe('Claude', () => {
     expect(claudeThinkingOff('claude-haiku-5-5')).toBe('disabled');
     expect(claudeThinkingOff('anthropic/claude-opus-4-7')).toBe('disabled');
     expect(claudeThinkingOff('claude-opus-4-6')).toBe('omit');
+    // 5.6 rejects both disabled and between_tools
+    for (const m of ['claude-opus-5-6', 'claude-sonnet-5-6', 'cliproxy/claude-sonnet-5-6']) expect(claudeThinkingOff(m)).toBeUndefined();
   });
 });
 

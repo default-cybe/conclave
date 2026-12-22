@@ -196,6 +196,13 @@ describe('a gateway comes after the vendor', () => {
     expect(registry.resolve('claude-sonnet-5-5').provider).toBe('cliproxy');
   });
 
+  test('a subscription that lists 5.6 gets it for the aliases', () => {
+    config.setRuntime({ providers: { cliproxy: entry(['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5']) } } as any, 'cliproxy');
+    expect(registry.resolve('opus')).toMatchObject({ provider: 'cliproxy', model: 'claude-opus-5-6' });
+    expect(registry.resolve('sonnet')).toMatchObject({ provider: 'cliproxy', model: 'claude-sonnet-5-5' });
+    expect(registry.resolve('deep')).toMatchObject({ provider: 'cliproxy', model: 'claude-opus-5-6' });
+  });
+
   test('with an Anthropic key the vendor wins, as before', () => {
     config.setSecret('providers', 'anthropic', 'sk-ant-test');
     try {

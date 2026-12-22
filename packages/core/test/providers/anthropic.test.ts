@@ -629,6 +629,45 @@ describe('planAnthropicThinking', () => {
     expect(server.requests.at(-1)!.headers['anthropic-beta']).toBeUndefined();
   });
 
+  test('Opus and Sonnet 5.6: always adaptive with drop_block, Off runs at low, no forced tool choice', () => {
+    const bound = { type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' } };
+    for (const m of ['claude-opus-5-6', 'claude-sonnet-5-6', 'cliproxy/claude-opus-5-6', 'anthropic/claude-sonnet-5-6']) {
+      const info = lookupModel('anthropic', m.slice(m.indexOf('claude-')), { type: 'anthropic' });
+      const p = (req: Partial<ChatRequest>) => planAnthropicThinking(m, base({ model: m, ...req }), info, 64_000);
+      for (const req of [{}, { thinking: { off: true } }, { thinking: { budgetTokens: 20_000 } }, { thinking: { effort: 'max' as const } }]) {
+        expect(p(req).thinking).toEqual(bound);
+        expect(p(req).noForcedToolChoice).toBe(true);
+        expect(p(req).dropTemperature).toBe(true);
+      }
+      expect(p({}).effort).toBeUndefined();
+      expect(p({ thinking: { off: true } }).effort).toBe('low');
+      expect(p({ thinking: { effort: 'xhigh' } }).effort).toBe('xhigh');
+      expect(p({ thinking: { effort: 'medium' } }).effort).toBe('medium');
+    }
+    // forced tool choice is off even when the model is set not to think
+    const noThink = { ...lookupModel('anthropic', 'claude-sonnet-5-6', { type: 'anthropic' }), thinking: false };
+    expect(planAnthropicThinking('claude-sonnet-5-6', base({ model: 'claude-sonnet-5-6' }), noThink, 64_000).noForcedToolChoice).toBe(true);
+    // 5.5 keeps its shape: no binding
+    expect(plan('claude-opus-5-5', {}).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+    expect(plan('claude-sonnet-5-5', { thinking: { off: true } }).thinking).toEqual({ type: 'between_tools' });
+  });
+
+  test('Opus and Sonnet 5.6 bodies: binding beta, tool_choice auto, never disabled, between_tools or a budget', async () => {
+    const tools = [{ name: 'A', description: 'a', inputSchema: { type: 'object' } }];
+    for (const m of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+      const b = provider().buildBody(base({ model: m, tools, toolChoice: { name: 'A' }, temperature: 0.2, thinking: { off: true } })) as any;
+      expect(b.tool_choice).toEqual({ type: 'auto' });
+      expect(b.temperature).toBeUndefined();
+      expect(b.output_config).toEqual({ effort: 'low' });
+      for (const t of [{ off: true }, { budgetTokens: 20_000 }, { effort: 'max' as const }]) {
+        const s = JSON.stringify(provider().buildBody(base({ model: m, thinking: t })));
+        for (const bad of ['budget_tokens', 'disabled', 'between_tools']) expect(s).not.toContain(bad);
+      }
+      await collect(provider().stream(base({ model: m })));
+      expect(server.requests.at(-1)!.headers['anthropic-beta']).toBe('thinking-binding-controls-2026-08-01');
+    }
+  });
+
   test('Opus 4.7: adaptive at its default effort with no level, disabled for Off', () => {
     expect(plan('claude-opus-4-7', {}).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
     expect(plan('claude-opus-4-7', {}).effort).toBeUndefined();

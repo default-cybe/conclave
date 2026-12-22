@@ -539,7 +539,7 @@ export interface ConclaveConfig {
   /**
    * Prompt cache lifetime on Claude models. Price per token, relative to plain
    * input: a write costs 1.25x at 5m and 2x at 1h; a read costs 0.1x on most
-   * models, 0.05x on Opus 5.5 and Sonnet 5.5 and 0.025x on Fable 5.1 and
+   * models, 0.05x on Opus 5.5/5.6 and Sonnet 5.5/5.6 and 0.025x on Fable 5.1 and
    * Mythos 5.1, and a read resets the timer. Requests less than 5 minutes
    * apart keep a 5m entry warm, so a 1h write pays off only across a longer
    * gap, such as a person reading the reply before the next turn.
@@ -889,7 +889,7 @@ export interface MapsConfig {
 }
 
 export const DEFAULT_CONFIG: ConclaveConfig = {
-  defaultModel: 'anthropic/claude-sonnet-5-5',
+  defaultModel: 'anthropic/claude-sonnet-5-6',
   smallModel: 'anthropic/claude-haiku-5-5',
   defaultAgent: 'assistant',
   providers: {
@@ -985,7 +985,7 @@ export const DEFAULT_CONFIG: ConclaveConfig = {
   },
   modes: {
     jury: {
-      jurors: ['anthropic/claude-sonnet-5-5', 'openai/gpt-5.5', 'zai/glm-5'],
+      jurors: ['anthropic/claude-sonnet-5-6', 'openai/gpt-5.5', 'zai/glm-5'],
       strategy: 'synthesize',
       anonymize: true,
       jurorTools: 'none',

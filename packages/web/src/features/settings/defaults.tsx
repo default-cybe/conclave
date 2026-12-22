@@ -97,7 +97,7 @@ export function DefaultsSection() {
   const mobile = useIsMobile();
   const config = useHub((s) => s.config);
   const agents = useHub((s) => s.agents);
-  const defaultModel = (config?.defaultModel as string | undefined) ?? 'anthropic/claude-sonnet-5-5';
+  const defaultModel = (config?.defaultModel as string | undefined) ?? 'anthropic/claude-sonnet-5-6';
   const smallModel = config?.smallModel as string | undefined;
   const imageModel = (config?.imageModel as string | undefined) ?? DEFAULT_IMAGE_MODEL;
   const defaultAgent = config?.defaultAgent as string | undefined;

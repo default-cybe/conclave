@@ -80,7 +80,7 @@ export function DefaultsStep() {
   const config = useHub((s) => s.config);
   const agents = useHub((s) => s.agents);
   const devices = useHub((s) => s.devices);
-  const defaultModel = (config?.defaultModel as string | undefined) ?? 'anthropic/claude-sonnet-5-5';
+  const defaultModel = (config?.defaultModel as string | undefined) ?? 'anthropic/claude-sonnet-5-6';
   const smallModel = config?.smallModel as string | undefined;
   const defaultAgent = config?.defaultAgent as string | undefined;
   const defaultDevice = config?.defaultDevice as string | undefined;

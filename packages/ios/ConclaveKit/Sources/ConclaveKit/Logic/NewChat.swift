@@ -6,7 +6,7 @@ public enum NewChat {
     public static let incognitoLine = "Not kept: no history, search or summaries, deleted when closed. Messages still go to the model provider."
     public static let codeIncognitoLine = "Only the conversation is not kept: file changes and commands on the device are real and stay."
     /// web pickers.tsx DEFAULT_JURY, DEFAULT_DEBATE, DEFAULT_LOOP
-    public static let defaultJurors = ["anthropic/claude-sonnet-5-5", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"]
+    public static let defaultJurors = ["anthropic/claude-sonnet-5-6", "openai/gpt-5.5", "zai/glm-5", "google/gemini-3-pro"]
 
     /// "Good evening, Kai." by the local hour; no name, no comma.
     public static func greeting(_ name: String?, hour: Int) -> String {
@@ -38,7 +38,7 @@ public enum NewChat {
         /// Nil: the session's model judges.
         public var judge: String?
         public var debateA = "openai/gpt-5.5"
-        public var debateB = "anthropic/claude-opus-5-5"
+        public var debateB = "anthropic/claude-opus-5-6"
         public var rounds = 2
         public var untilCommand = "bun test"
         public var maxIterations = 8
