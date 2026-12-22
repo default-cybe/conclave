@@ -2,12 +2,12 @@ import ConclaveKit
 import SwiftUI
 
 /// Findings across Security sessions (web features/review/ProjectViews.tsx): every finding with project,
-/// session and state filters, assets by documented location, a comparison of two sessions of one
-/// project, and the evidence map. Read from the hub only; incognito sessions' rows never show.
+/// session and state filters, assets by documented location, and a comparison of two sessions of one
+/// project. Read from the hub only; incognito sessions' rows never show.
 struct ReviewBoardView: View {
     enum Tab: String, CaseIterable, Hashable {
-        case inbox, assets, compare, graph
-        var label: String { switch self { case .inbox: "All findings"; case .assets: "Assets"; case .compare: "Compare"; case .graph: "Graph" } }
+        case inbox, assets, compare
+        var label: String { switch self { case .inbox: "All findings"; case .assets: "Assets"; case .compare: "Compare" } }
     }
 
     let hub: HubModel
@@ -28,7 +28,7 @@ struct ReviewBoardView: View {
             switch store.inbox.status {
             case .idle, .loading: LoadingLine()
             case .unavailable:
-                EmptyLine(text: "This hub does not list findings across sessions yet. Update the hub to use All findings, Assets, Compare and the graph, and to keep notes on the hub. Each session's own desk still works.")
+                EmptyLine(text: "This hub does not list findings across sessions yet. Update the hub to use All findings, Assets and Compare, and to keep notes on the hub. Each session's own desk still works.")
             case .error(let e): ErrorBox(message: "The findings could not be read: \(e).") { Task { await store.loadInbox() } }
             case .ready:
                 if rows.isEmpty {
@@ -61,17 +61,12 @@ struct ReviewBoardView: View {
         let chosen = picked.flatMap { store.byId[$0] }
         switch tab {
         case .inbox, .assets:
-            filters(withState: true)
+            filters()
             listAndDetail(chosen) {
                 if shown.isEmpty { clearLine } else if tab == .inbox { rowList(shown) } else { assets(shown) }
             }
         case .compare:
             ReviewCompareView(hub: hub, rows: rows, picked: picked) { picked = $0.id }
-            detailBelow(chosen)
-        case .graph:
-            filters(withState: false)
-            // the map filters state and words itself; project and session scope it here
-            ReviewGraphView(rows: ReviewBoard.pick(rows, scopeOnly)) { picked = $0.id }
             detailBelow(chosen)
         }
     }
@@ -92,7 +87,7 @@ struct ReviewBoardView: View {
         return f
     }
 
-    private func filters(withState: Bool) -> some View {
+    private func filters() -> some View {
         let projects = ReviewBoard.projects(rows)
         let scoped = ReviewBoard.pick(rows, scopeOnly)
         let sessions = ReviewBoard.sessions(rows.filter { filter.project == "all" || $0.projectKey == filter.project })
@@ -111,13 +106,10 @@ struct ReviewBoardView: View {
                 .accessibilityIdentifier("review-session")
             }
             .pickerStyle(.menu).tint(Tone.fg)
-            if withState {
-                Segmented(options: [(nil as ReviewState?, "All \(scoped.count)")] + ReviewBoard.states.map { (Optional($0), "\($0.rawValue.capitalized) \(counts[$0] ?? 0)") },
-                          selection: $filter.state, id: "review-state")
-                // the graph has its own state and word filters
-                TextField("Filter by words", text: $filter.query).font(.sans(14)).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .padding(8).panel(Tone.raise, radius: Radius.r2, border: Tone.rule)
-            }
+            Segmented(options: [(nil as ReviewState?, "All \(scoped.count)")] + ReviewBoard.states.map { (Optional($0), "\($0.rawValue.capitalized) \(counts[$0] ?? 0)") },
+                      selection: $filter.state, id: "review-state")
+            TextField("Filter by words", text: $filter.query).font(.sans(14)).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .padding(8).panel(Tone.raise, radius: Radius.r2, border: Tone.rule)
         }
     }
 

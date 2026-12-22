@@ -1,9 +1,8 @@
 /**
  * The Security desk's views across projects (data in hubRows.ts): the
- * findings inbox, assets by documented location, a comparison of two
- * sessions of one project, and the evidence graph. Each row opens beside
- * the list with its recorded evidence, a way to its session and chat, and
- * notes saved on the hub.
+ * findings inbox, assets by documented location and a comparison of two
+ * sessions of one project. Each row opens beside the list with its recorded
+ * evidence, a way to its session and chat, and notes saved on the hub.
  *
  * Rows come from the hub's finding index only: never an imported file, never
  * an incognito session. Nothing is scanned or probed; assets are the
@@ -22,7 +21,6 @@ import { FilterLinks } from '@/components/ui/Tags';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
 import { isFinding, type FindingMeta } from '@/features/chat/FindingCard';
 import { modeOf } from '@/features/home/start';
-import { EvidenceGraph } from './EvidenceGraph';
 import { FindingParts } from './Evidence';
 import { HubNotes } from './HubNotes';
 import {
@@ -50,9 +48,9 @@ import {
   type RowFilter,
 } from './hubRows';
 
-export type ProjectView = 'inbox' | 'assets' | 'compare' | 'graph';
+export type ProjectView = 'inbox' | 'assets' | 'compare';
 
-export const VIEW_WORDS: Record<ProjectView, string> = { inbox: 'All findings', assets: 'Assets', compare: 'Compare', graph: 'Graph' };
+export const VIEW_WORDS: Record<ProjectView, string> = { inbox: 'All findings', assets: 'Assets', compare: 'Compare' };
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const T13 = 'text-[13px] phone:text-[14px]';
@@ -65,24 +63,18 @@ function useInboxRows(): ReviewRow[] {
   return useMemo(() => visibleRows(ids.map((id) => byId[id]).filter(Boolean), sessions), [ids, byId, sessions]);
 }
 
-export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectView; onOpen: (row: ReviewRow, where: FocusWhere) => void; currentProject?: Pick<ReviewRow, 'device' | 'cwd'> }) {
+export function ProjectViews({ view, onOpen }: { view: ProjectView; onOpen: (row: ReviewRow, where: FocusWhere) => void }) {
   const inbox = useReviewRows((s) => s.inbox);
   const rows = useInboxRows();
-  const [listFilter, setListFilter] = useState<RowFilter>(NO_FILTER);
-  const [graphFilter, setGraphFilter] = useState<RowFilter>();
+  const [filter, setListFilter] = useState<RowFilter>(NO_FILTER);
   const [picked, setPicked] = useState<string | null>(null);
-  // A graph always shows one project. Never fall through to a different folder for an empty project.
-  const graphProject = currentProject ?? rows[0] ?? inbox.surface[0];
-  const filter = view !== 'graph' ? listFilter : graphFilter ?? { ...NO_FILTER, project: graphProject ? projectKey(graphProject) : '' };
   const setFilter = (next: RowFilter) => {
     setPicked(null);
-    if (view === 'graph') setGraphFilter(next);
-    else setListFilter(next);
+    setListFilter(next);
   };
   const byId = useReviewRows((s) => s.byId);
   const sessions = useHub((s) => s.sessions);
-  const selected = picked ? byId[picked] : undefined;
-  const chosen = view === 'graph' && selected && !pickRows([selected], filter).length ? undefined : selected;
+  const chosen = picked ? byId[picked] : undefined;
   const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -93,21 +85,14 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
 
   const pick = (r: ReviewRow) => {
     setPicked(r.id);
-    if (view === 'graph' || view === 'compare') requestAnimationFrame(() => {
-      const detail = detailRef.current;
-      const panel = detail?.parentElement;
-      const map = panel?.previousElementSibling;
-      if (view === 'compare' || (panel && map && panel.getBoundingClientRect().top >= map.getBoundingClientRect().bottom)) {
-        detail?.scrollIntoView?.({ block: 'start' });
-      }
-    });
+    if (view === 'compare') requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start' }));
   };
 
   if (inbox.status === 'idle' || inbox.status === 'loading') return <LoadingRows loading rows={4} className="mt-6" />;
   if (inbox.status === 'unavailable')
     return (
       <div className="mt-8 max-w-[640px]">
-        <EmptyState>This hub does not list findings across sessions yet. Update the hub to use All findings, Assets, Compare and the graph, and to keep notes on the hub. Each session's own desk still works.</EmptyState>
+        <EmptyState>This hub does not list findings across sessions yet. Update the hub to use All findings, Assets and Compare, and to keep notes on the hub. Each session's own desk still works.</EmptyState>
       </div>
     );
   if (inbox.status === 'error')
@@ -119,20 +104,18 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
         </button>
       </p>
     );
-  // a hunt maps its endpoints before it finds anything
-  if (!rows.length && !(view === 'graph' && inbox.surface.length))
+  if (!rows.length)
     return (
       <div className="mt-8 max-w-[640px]">
         <EmptyState>No findings from Security sessions yet. When a hunt posts one, it shows here with its project, session and evidence.</EmptyState>
       </div>
     );
 
-  const scoped = pickRows(rows, { ...filter, state: 'all', query: '' });
   const shown = pickRows(rows, filter);
   const detail = chosen && (
     <div ref={detailRef} className="scroll-mt-4">
-      <button type="button" className={cn('link mb-3', T13, view !== 'graph' && view !== 'compare' && '@3xl:hidden')} onClick={() => setPicked(null)}>
-        {view === 'graph' || view === 'compare' ? 'Close' : 'Back to the list'}
+      <button type="button" className={cn('link mb-3', T13, view !== 'compare' && '@3xl:hidden')} onClick={() => setPicked(null)}>
+        {view === 'compare' ? 'Close' : 'Back to the list'}
       </button>
       <RowDetail key={chosen.id} row={chosen} onOpen={onOpen} />
     </div>
@@ -141,9 +124,9 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
   return (
     <div>
       {/* a narrow desk shows the open row alone, under the tabs */}
-      <div className={cn(chosen && (view === 'inbox' || view === 'assets') && '@max-3xl:hidden')}>
+      <div className={cn(chosen && view !== 'compare' && '@max-3xl:hidden')}>
         <LoadedLine count={rows.length} more={!!inbox.next} loading={inbox.more} error={inbox.error} />
-        {view !== 'compare' && <Filters rows={rows} mapped={view === 'graph' ? inbox.surface : []} filter={filter} onChange={setFilter} withState={view !== 'graph'} />}
+        {view !== 'compare' && <Filters rows={rows} filter={filter} onChange={setFilter} />}
       </div>
 
       {view === 'inbox' && (
@@ -167,12 +150,6 @@ export function ProjectViews({ view, onOpen, currentProject }: { view: ProjectVi
           <Compare rows={rows} sessions={sessions} picked={picked} onPick={pick} />
           {detail && <div className="mt-8 border-t border-rule pt-5">{detail}</div>}
         </>
-      )}
-      {view === 'graph' && (
-        <div data-graph-frame className={cn('mt-4 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4', detail && '@4xl:grid-cols-[minmax(0,1fr)_minmax(280px,30%)]')}>
-          <EvidenceGraph rows={scoped} surface={inbox.surface.filter((s) => (filter.session === 'all' ? projectKey(s) === filter.project : s.sessionId === filter.session))} onSelect={pick} onClear={() => setPicked(null)} />
-          {detail && <aside aria-label="Selected evidence" className="min-w-0 border-t border-rule pt-4 @4xl:max-h-[76vh] @4xl:overflow-y-auto @4xl:border-t-0 @4xl:border-l @4xl:pt-0 @4xl:pl-4">{detail}</aside>}
-        </div>
       )}
     </div>
   );
@@ -200,25 +177,17 @@ function LoadedLine({ count, more, loading, error }: { count: number; more: bool
   );
 }
 
-/** `mapped`: projects whose endpoints a hunt mapped, so one without a finding can still be opened. */
-function Filters({ rows, mapped, filter, onChange, withState }: { rows: ReviewRow[]; mapped: Array<Pick<ReviewRow, 'device' | 'cwd'>>; filter: RowFilter; onChange: (f: RowFilter) => void; withState: boolean }) {
+function Filters({ rows, filter, onChange }: { rows: ReviewRow[]; filter: RowFilter; onChange: (f: RowFilter) => void }) {
   const devices = useHub((s) => s.devices);
   const projects = projectsOf(rows);
-  const bare = [...new Map(mapped.map((s) => [projectKey(s), s])).entries()].filter(([key]) => !projects.some((p) => p.key === key));
   const inProject = filter.project === 'all' ? rows : rows.filter((r) => projectKey(r) === filter.project);
   const sessions = sessionsOf(inProject);
   const counts = countStates(pickRows(rows, { ...filter, state: 'all' }));
   return (
     <div className="mt-4 grid gap-3">
-      <div className={cn('grid gap-2 phone:grid-cols-1', withState ? 'grid-cols-3' : 'grid-cols-2')}>
+      <div className="grid grid-cols-3 gap-2 phone:grid-cols-1">
         <Select aria-label="Project" value={filter.project} onChange={(e) => onChange({ ...filter, project: e.target.value, session: 'all' })}>
-          {withState && <option value="all">All projects ({projects.length})</option>}
-          {!withState && !inProject.length && !bare.some(([key]) => key === filter.project) && <option value={filter.project}>No loaded findings for this project</option>}
-          {bare.map(([key, s]) => (
-            <option key={key} value={key}>
-              {s.cwd} on {devices[s.device]?.name ?? (s.device || 'unknown device')} (no findings yet)
-            </option>
-          ))}
+          <option value="all">All projects ({projects.length})</option>
           {projects.map((p) => (
             <option key={p.key} value={p.key}>
               {p.cwd || p.name} on {devices[p.device]?.name ?? (p.device || 'unknown device')} ({p.count})
@@ -233,16 +202,14 @@ function Filters({ rows, mapped, filter, onChange, withState }: { rows: ReviewRo
             </option>
           ))}
         </Select>
-        {withState && <Input size="sm" type="search" value={filter.query} onChange={(e) => onChange({ ...filter, query: e.target.value })} placeholder="Search findings, places, notes" aria-label="Search findings" />}
+        <Input size="sm" type="search" value={filter.query} onChange={(e) => onChange({ ...filter, query: e.target.value })} placeholder="Search findings, places, notes" aria-label="Search findings" />
       </div>
-      {withState && (
-        <FilterLinks
-          label="Filter by state"
-          value={filter.state}
-          onChange={(state) => onChange({ ...filter, state })}
-          options={[{ value: 'all' as const, label: 'All', count: counts.confirmed + counts.partial + counts.refuted }, ...STATES.map((s) => ({ value: s, label: cap(s), count: counts[s] }))]}
-        />
-      )}
+      <FilterLinks
+        label="Filter by state"
+        value={filter.state}
+        onChange={(state) => onChange({ ...filter, state })}
+        options={[{ value: 'all' as const, label: 'All', count: counts.confirmed + counts.partial + counts.refuted }, ...STATES.map((s) => ({ value: s, label: cap(s), count: counts[s] }))]}
+      />
     </div>
   );
 }

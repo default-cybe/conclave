@@ -58,5 +58,94 @@ const hunt = Object.fromEntries(
 for (const [name, ids] of Object.entries(hunt)) for (const id of ids) if (!known.has(id)) throw new Error(`${name}: CWE-${id} is not a weakness in this catalog`);
 for (const id of bf.keys()) if (!known.has(id)) throw new Error(`BF: CWE-${id} is not a weakness in this catalog`);
 
-writeFileSync(join(root, 'packages/web/src/features/review/cwe.json'), JSON.stringify({ version: catalog.getAttribute('Version'), date: catalog.getAttribute('Date'), hunt, rows }) + '\n');
+/**
+ * Where the map draws each weakness: one round group per pillar, each weakness by its first parent, and the
+ * groups packed into a wide frame. Worked out here because it is slow. It has no random step, so the same
+ * catalog always gives the same map.
+ */
+function layout(): Array<[number, number]> {
+  const at = new Map(rows.map((r, i) => [r[0] as number, i]));
+  const up = rows.map((r) => at.get((r[4] as number[])[0]) ?? -1);
+  const kids = rows.map((_, i) => up.flatMap((p, k) => (p === i ? [k] : [])));
+  const radius = rows.map((r, i) => (up[i] < 0 ? 26 : 9 + Math.min(9, Math.sqrt((r[5] as string[]).length) * 2)));
+  const x = rows.map(() => 0);
+  const y = rows.map(() => 0);
+  const leaves = (i: number): number => (kids[i].length ? kids[i].reduce((s, k) => s + leaves(k), 0) : 1);
+  const under = (i: number): number[] => [i, ...kids[i].flatMap(under)];
+  const fan = (i: number, from: number, to: number, depth: number) => {
+    let a = from;
+    for (const k of kids[i]) {
+      const share = ((to - from) * leaves(k)) / leaves(i);
+      x[k] = Math.cos(a + share / 2) * depth * 90;
+      y[k] = Math.sin(a + share / 2) * depth * 90;
+      fan(k, a, a + share, depth + 1);
+      a += share;
+    }
+  };
+  const groups = up.flatMap((p, root) => {
+    if (p >= 0) return [];
+    const all = under(root);
+    fan(root, 0, Math.PI * 2, 1);
+    for (let round = 0; round < 700; round++) {
+      const cool = 1 - round / 700;
+      for (const i of all.slice(1)) {
+        // toward the parent, and a little toward the middle so the group stays round
+        const dx = x[up[i]] - x[i];
+        const dy = y[up[i]] - y[i];
+        const d = Math.hypot(dx, dy) || 1;
+        const pull = ((d - radius[i] - radius[up[i]] - 14) / d) * 0.12 * cool;
+        x[i] += dx * pull - x[i] * 0.004 * cool;
+        y[i] += dy * pull - y[i] * 0.004 * cool;
+      }
+      for (let m = 0; m < all.length; m++)
+        for (let n = m + 1; n < all.length; n++) {
+          const [i, j] = [all[m], all[n]];
+          const dx = x[j] - x[i];
+          const dy = y[j] - y[i];
+          const d = Math.hypot(dx, dy) || 0.01;
+          const need = radius[i] + radius[j] + (i === root ? 34 : 13);
+          if (d >= need) continue;
+          // the pillar stays in the middle
+          const push = ((need - d) / d) * (i === root ? 1 : 0.5);
+          if (i !== root) {
+            x[i] -= dx * push;
+            y[i] -= dy * push;
+          }
+          x[j] += dx * push;
+          y[j] += dy * push;
+        }
+    }
+    // the middle of the group is the middle of its marks: a big branch can lean to one side
+    const mid = (at: number[]) => (Math.max(...all.map((i) => at[i])) + Math.min(...all.map((i) => at[i]))) / 2;
+    const [mx, my] = [mid(x), mid(y)];
+    for (const i of all) {
+      x[i] -= mx;
+      y[i] -= my;
+    }
+    // room for the pillar's name above it, which is wider than a small group
+    return [{ all, r: Math.max(250, Math.max(...all.map((i) => Math.hypot(x[i], y[i]) + radius[i])) + 48) }];
+  });
+  // the largest group first; each next one takes the free place nearest the middle of a wide frame
+  const placed: Array<{ cx: number; cy: number; r: number }> = [];
+  for (const g of groups.sort((a, b) => b.r - a.r)) {
+    let best = { cx: 0, cy: 0, r: g.r, cost: placed.length ? Infinity : 0 };
+    for (const q of placed)
+      for (let step = 0; step < 180; step++) {
+        const cx = q.cx + Math.cos((step * Math.PI) / 90) * (q.r + g.r);
+        const cy = q.cy + Math.sin((step * Math.PI) / 90) * (q.r + g.r);
+        const cost = Math.hypot(cx, cy * 2.6);
+        if (cost < best.cost && placed.every((o) => Math.hypot(o.cx - cx, o.cy - cy) >= o.r + g.r - 0.5)) best = { cx, cy, r: g.r, cost };
+      }
+    placed.push(best);
+    for (const i of g.all) {
+      x[i] += best.cx;
+      y[i] += best.cy;
+    }
+  }
+  const left = Math.min(...x);
+  const top = Math.min(...y);
+  return rows.map((_, i) => [Math.round(x[i] - left), Math.round(y[i] - top)]);
+}
+
+writeFileSync(join(root, 'packages/web/src/features/review/cwe.json'), JSON.stringify({ version: catalog.getAttribute('Version'), date: catalog.getAttribute('Date'), hunt, rows, at: layout() }) + '\n');
 console.log(`${rows.length} weaknesses, ${new Set(rows.flatMap((r) => r[5] as string[])).size} example CVEs, ${bf.size} with a BF class, ${Object.keys(hunt).length} hunt classes`);

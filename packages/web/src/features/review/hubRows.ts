@@ -35,8 +35,6 @@ export interface InboxLoad {
   status: LoadStatus;
   ids: string[];
   next?: string;
-  /** Entry points the newest hunts mapped. */
-  surface: ReviewSurface[];
   /** A Load more is on the way. */
   more: boolean;
   error?: string;
@@ -47,6 +45,8 @@ export interface SessionLoad {
   ids: string[];
   /** Every page was read; false when SESSION_PAGES ran out first. */
   complete: boolean;
+  /** Entry points this session mapped. */
+  surface: ReviewSurface[];
   error?: string;
 }
 
@@ -56,7 +56,7 @@ interface State {
   sessions: Record<string, SessionLoad>;
 }
 
-const EMPTY: State = { byId: {}, inbox: { status: 'idle', ids: [], surface: [], more: false }, sessions: {} };
+const EMPTY: State = { byId: {}, inbox: { status: 'idle', ids: [], more: false }, sessions: {} };
 export const useReviewRows = create<State>(() => EMPTY);
 
 /** Back to nothing loaded (tests, and a new hub connection). */
@@ -152,7 +152,7 @@ export async function loadInbox(more = false): Promise<void> {
     const page = rowsOf(await api().reviewFindings(more ? { cursor: now.next } : undefined));
     putRows(page.items);
     const ids = page.items.map((r) => r.id);
-    setInbox((i) => ({ status: 'ready', ids: more ? [...new Set([...i.ids, ...ids])] : ids, next: page.next, surface: more ? i.surface : page.surface, more: false }));
+    setInbox((i) => ({ status: 'ready', ids: more ? [...new Set([...i.ids, ...ids])] : ids, next: page.next, more: false }));
   } catch (e) {
     if (isUnavailable(e)) setInbox({ status: 'unavailable', ids: [], next: undefined, more: false });
     // a failed Load more keeps the rows already shown
@@ -170,9 +170,10 @@ export function loadSession(sessionId: string, force = false): Promise<SessionLo
   if (held && !force && held.status !== 'error' && held.status !== 'idle') return Promise.resolve(held);
   const set = (l: SessionLoad) => (useReviewRows.setState((s) => ({ sessions: { ...s.sessions, [sessionId]: l } })), l);
   const read = (async (): Promise<SessionLoad> => {
-    if (!hasApi()) return set({ status: 'unavailable', ids: [], complete: false });
-    set({ status: 'loading', ids: held?.ids ?? [], complete: false });
+    if (!hasApi()) return set({ status: 'unavailable', ids: [], complete: false, surface: [] });
+    set({ status: 'loading', ids: held?.ids ?? [], complete: false, surface: held?.surface ?? [] });
     const ids: string[] = [];
+    const surface: ReviewSurface[] = [];
     let cursor: string | undefined;
     try {
       for (let n = 0; n < SESSION_PAGES; n++) {
@@ -181,12 +182,13 @@ export function loadSession(sessionId: string, force = false): Promise<SessionLo
         const mine = page.items.filter((r) => r.sessionId === sessionId);
         putRows(mine);
         ids.push(...mine.map((r) => r.id));
+        surface.push(...page.surface.filter((s) => s.sessionId === sessionId));
         cursor = page.next;
         if (!cursor) break;
       }
-      return set({ status: 'ready', ids: [...new Set(ids)], complete: !cursor });
+      return set({ status: 'ready', ids: [...new Set(ids)], complete: !cursor, surface });
     } catch (e) {
-      return set(isUnavailable(e) ? { status: 'unavailable', ids: [], complete: false } : { status: 'error', ids, complete: false, error: words(e) });
+      return set(isUnavailable(e) ? { status: 'unavailable', ids: [], complete: false, surface: [] } : { status: 'error', ids, complete: false, surface, error: words(e) });
     } finally {
       sessionReads.delete(sessionId);
     }
